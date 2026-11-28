@@ -556,39 +556,45 @@ def test_options_load_corrupt_json_cast_value_bool_and_concurrent_save(tmp_path,
     opts.load(str(non_dict))
     assert opts.data == {}
 
-    opts.add_option("remi_test_bool", OptionInfo(True, "Test bool"))
-    assert opts.cast_value("remi_test_bool", "False") is False
-    assert opts.cast_value("remi_test_bool", "false") is False
-    assert opts.cast_value("remi_test_bool", "0") is False
-    assert opts.cast_value("remi_test_bool", "no") is False
-    assert opts.cast_value("remi_test_bool", "off") is False
-    assert opts.cast_value("remi_test_bool", "") is False
-    assert opts.cast_value("remi_test_bool", "true") is True
-    assert opts.cast_value("remi_test_bool", "1") is True
+    added_keys = ["remi_test_bool", *(f"remi_conc_{idx}" for idx in range(50))]
+    try:
+        opts.add_option("remi_test_bool", OptionInfo(True, "Test bool"))
+        assert opts.cast_value("remi_test_bool", "False") is False
+        assert opts.cast_value("remi_test_bool", "false") is False
+        assert opts.cast_value("remi_test_bool", "0") is False
+        assert opts.cast_value("remi_test_bool", "no") is False
+        assert opts.cast_value("remi_test_bool", "off") is False
+        assert opts.cast_value("remi_test_bool", "") is False
+        assert opts.cast_value("remi_test_bool", "true") is True
+        assert opts.cast_value("remi_test_bool", "1") is True
 
-    target = tmp_path / "concurrent.json"
-    errors: list[BaseException] = []
+        target = tmp_path / "concurrent.json"
+        errors: list[BaseException] = []
 
-    def mutator():
-        try:
-            for idx in range(50):
-                opts.add_option(f"remi_conc_{idx}", OptionInfo(idx, f"c{idx}"))
-                opts.hold_for_run(f"remi_conc_{idx}", idx + 1)
-        except BaseException as exc:
-            errors.append(exc)
+        def mutator():
+            try:
+                for idx in range(50):
+                    opts.add_option(f"remi_conc_{idx}", OptionInfo(idx, f"c{idx}"))
+                    opts.hold_for_run(f"remi_conc_{idx}", idx + 1)
+            except BaseException as exc:
+                errors.append(exc)
 
-    def saver():
-        try:
-            for _ in range(25):
-                opts.save(str(target))
-        except BaseException as exc:
-            errors.append(exc)
+        def saver():
+            try:
+                for _ in range(25):
+                    opts.save(str(target))
+            except BaseException as exc:
+                errors.append(exc)
 
-    t1 = threading.Thread(target=mutator)
-    t2 = threading.Thread(target=saver)
-    t1.start()
-    t2.start()
-    t1.join(timeout=10)
-    t2.join(timeout=10)
-    assert errors == []
-    assert json.loads(target.read_text(encoding="utf-8")) is not None
+        t1 = threading.Thread(target=mutator)
+        t2 = threading.Thread(target=saver)
+        t1.start()
+        t2.start()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+        assert errors == []
+        assert json.loads(target.read_text(encoding="utf-8")) is not None
+    finally:
+        for key in added_keys:
+            opts.data_labels.pop(key, None)
+            opts.data.pop(key, None)

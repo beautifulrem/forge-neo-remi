@@ -3,59 +3,9 @@ paste, ``/infotext/parse`` and the API's infotext replay all read it through
 the panel's ``remi.ui`` layout."""
 
 import json
-from types import SimpleNamespace
 
 import pytest
-from test_remi_params import harness, layout_of
-from test_runtime_dispatch import _run_args, _sampling_pass, mixer, runtime
-
-
-def _row(artist, weight=1.0, blocks="0-51", start=0.0, end=1.0, peak=0.5, curve=mixer.CURVE_HOLD, stage=mixer.PRESET_CUSTOM, auto=False, enabled=True):
-    return [enabled, artist, weight, blocks, start, end, peak, curve, stage, auto]
-
-
-def _panel(language="en", hires_independent=True, disable_hires_mixing=False):
-    """Named values of a panel: three base rows (one disabled, one on an
-    auto-shifted stage) and two independent hires rows. ``language``: the
-    labels its options are given in (templates and API callers may use the
-    Gradio panel's labels in either language)."""
-    def label(group, key):
-        return mixer._option_label(group, key, language)
-    yes, no = mixer._bool_label(True, language), mixer._bool_label(False, language)
-    base = [
-        _row('artist "quoted", 米山舞', 0.35, "0,3,5-12", 0.1, 0.8, 0.3, label("curve", mixer.CURVE_TRIANGLE), label("stage", mixer.PRESET_CUSTOM), no, yes),
-        _row("disabled artist", enabled=no),
-        _row("(wlop:1.2)", -0.5, "10-18", curve=label("curve", mixer.CURVE_SMOOTH), stage=label("stage", mixer.PRESET_STYLE), auto=yes, enabled=yes),
-    ]
-    hires = [_row("hires one", 0.8, curve=label("curve", mixer.CURVE_BACK)), _row("hires two", 1.5, "-1", 0.2, 0.9, 0.6)]
-    return {
-        "enable": True,
-        "hires_independent": hires_independent,
-        "disable_hires_mixing": disable_hires_mixing,
-        "global_strength": 0.85,
-        "optimization": mixer.OPT_QUALITY,
-        "combine_mode": mixer.COMBINE_CONCAT,
-        "fusion_mode": mixer.FUSION_QUALITY_DELTA,
-        "apply_uncond": True,
-        "enable_cache": False,
-        "base_rows": mixer._table(base),
-        "hires_rows": mixer._table(hires),
-    }
-
-
-def _p(enable_hr=True):
-    return SimpleNamespace(enable_hr=enable_hr, distilled_cfg_scale=5.0, hr_distilled_cfg=3.0)
-
-
-def _args(values=None):
-    """The script args of a panel (the API may give the options as labels)."""
-    values = values or _panel()
-    return [values.get(name, default) for name, default in zip(mixer.PARAM_NAMES, layout_of().defaults().values(), strict=True)]
-
-
-def _recorded(values=None, p=None):
-    p = p or _p()
-    return mixer.generation_params(p, mixer._MixerArgs.from_args(_args(values), p))
+from artist_mixer_testlib import _infotext, _p, _panel, _recorded, _row, _run_args, _sampling_pass, harness, layout_of, mixer, runtime
 
 
 def test_a_generation_records_the_rows_and_controls_in_internal_values():
@@ -103,10 +53,6 @@ def test_the_sampling_pass_writes_the_record_beside_the_summary(monkeypatch):
         assert json.loads(expected[mixer.INFOTEXT_BASE])[0][0] == "(base artist:-1)"
     finally:
         runtime._cleanup_runtime()
-
-
-def _infotext(params):
-    return {"Steps": "20", "Distilled CFG Scale": "5.0", "Hires Distilled CFG Scale": "3.0", **params, "Seed": "1"}
 
 
 @pytest.mark.parametrize("record_language", ["en", "zh"])

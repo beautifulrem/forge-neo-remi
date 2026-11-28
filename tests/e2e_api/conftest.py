@@ -28,7 +28,6 @@ import websockets.sync.client
 
 _UNSET = object()
 _WORKER_ENV_KEYS = ("REMI_WORKER_PROCESS", "REMI_WORKER_GPUS", "REMI_WORKER_MLX")
-_PORT_CURSOR = itertools.count(18900, 10)
 _SERVER_SEQ = itertools.count(1)
 
 
@@ -82,17 +81,9 @@ def _build_output_options(out_root: Path) -> dict[str, str]:
 
 
 def _pick_free_port(host: str = "127.0.0.1") -> int:
-    from remi.server import launch
-
-    start = next(_PORT_CURSOR)
-    if start > 45000:
-        start = 18900
-    try:
-        return launch.pick_port(host, None, start)
-    except OSError:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.bind((host, 0))
-            return int(probe.getsockname()[1])
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind((host, 0))
+        return int(probe.getsockname()[1])
 
 
 def _merge_ws_headers(
@@ -137,7 +128,7 @@ class OpaqueServer:
         opts: dict[str, Any] = {
             "base_url": self.base_url,
             "trust_env": False,
-            "timeout": 15.0,
+            "timeout": 120.0,
             **kwargs,
         }
         return self._http_stack.enter_context(httpx.Client(**opts))
@@ -421,7 +412,7 @@ def make_live_server(webui_env: Any, tmp_path: Path) -> Iterator[Callable[..., O
                     forwarded_allow_ips=forwarded_allow_ips,
                 )
                 try:
-                    candidate_thread.start(timeout=15)
+                    candidate_thread.start(timeout=30)
                     thread = candidate_thread
                     bound_port = candidate_port
                     break
@@ -433,7 +424,7 @@ def make_live_server(webui_env: Any, tmp_path: Path) -> Iterator[Callable[..., O
 
             base_url = f"http://127.0.0.1:{bound_port}{subpath}"
             ws_url = f"ws://127.0.0.1:{bound_port}{subpath}/api/v2/ws"
-            http_client = httpx.Client(base_url=base_url, trust_env=False, timeout=15.0)
+            http_client = httpx.Client(base_url=base_url, trust_env=False, timeout=120.0)
             server = OpaqueServer(
                 base_url=base_url,
                 ws_url=ws_url,
@@ -514,66 +505,91 @@ def tiny_anima_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Opaq
     env["YOLO_OFFLINE"] = "1"
     env["REMI_TEST_HELPER"] = "tiny_anima_server"
 
-    port = _pick_free_port("127.0.0.1")
-    base_url = f"http://127.0.0.1:{port}"
-    ws_url = f"ws://127.0.0.1:{port}/api/v2/ws"
-
-    log_file = log_path.open("w", encoding="utf-8")
     proc: subprocess.Popen[str] | None = None
     server: OpaqueServer | None = None
+    log_file = None
     try:
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-W",
-                "ignore",
-                str(repo_root / "tools" / "tiny_anima.py"),
-                "serve",
-                "--data-dir",
-                str(data_dir),
-                "--port",
-                str(port),
-                "--cpu",
-                "--api",
-                "--skip-version-check",
-                "--skip-torch-cuda-test",
-            ],
-            cwd=str(repo_root),
-            env=env,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        http_client = httpx.Client(base_url=base_url, trust_env=False, timeout=60.0)
-        server = OpaqueServer(
-            base_url=base_url,
-            ws_url=ws_url,
-            root=data_dir,
-            outputs_dir=outputs_dir,
-            config_states_dir=config_states_dir,
-            http=http_client,
-        )
+        last_error: Exception | None = None
+        for _attempt in range(2):
+            port = _pick_free_port("127.0.0.1")
+            base_url = f"http://127.0.0.1:{port}"
+            ws_url = f"ws://127.0.0.1:{port}/api/v2/ws"
+            log_file = log_path.open("w", encoding="utf-8")
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-W",
+                    "ignore",
+                    str(repo_root / "tools" / "tiny_anima.py"),
+                    "serve",
+                    "--data-dir",
+                    str(data_dir),
+                    "--port",
+                    str(port),
+                    "--cpu",
+                    "--api",
+                    "--skip-version-check",
+                    "--skip-torch-cuda-test",
+                ],
+                cwd=str(repo_root),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            http_client = httpx.Client(base_url=base_url, trust_env=False, timeout=120.0)
+            server = OpaqueServer(
+                base_url=base_url,
+                ws_url=ws_url,
+                root=data_dir,
+                outputs_dir=outputs_dir,
+                config_states_dir=config_states_dir,
+                http=http_client,
+            )
 
-        deadline = time.monotonic() + 120.0
-        while True:
-            rc = proc.poll()
-            if rc is not None:
-                log_file.flush()
-                tail = log_path.read_text(encoding="utf-8", errors="replace")[-4000:]
-                raise RuntimeError(f"tiny_anima_server exited early with code {rc}:\n{tail}")
-            try:
-                ping = http_client.get("/internal/ping", timeout=2.0)
-                if ping.status_code == 200:
-                    app_resp = http_client.get("/api/v2/app", timeout=5.0)
-                    if app_resp.status_code == 200:
-                        break
-            except httpx.HTTPError:
-                pass
-            if time.monotonic() >= deadline:
-                log_file.flush()
-                tail = log_path.read_text(encoding="utf-8", errors="replace")[-4000:]
-                raise TimeoutError(f"tiny_anima_server did not become ready within 120s:\n{tail}")
-            time.sleep(0.2)
+            deadline = time.monotonic() + 300.0
+            ready = False
+            while True:
+                rc = proc.poll()
+                if rc is not None:
+                    log_file.flush()
+                    tail = log_path.read_text(encoding="utf-8", errors="replace")[-4000:]
+                    last_error = RuntimeError(f"tiny_anima_server exited early with code {rc}:\n{tail}")
+                    break
+                try:
+                    ping = http_client.get("/internal/ping", timeout=5.0)
+                    if ping.status_code == 200:
+                        app_resp = http_client.get("/api/v2/app", timeout=15.0)
+                        if app_resp.status_code == 200:
+                            ready = True
+                            break
+                except httpx.HTTPError:
+                    pass
+                if time.monotonic() >= deadline:
+                    log_file.flush()
+                    tail = log_path.read_text(encoding="utf-8", errors="replace")[-4000:]
+                    last_error = TimeoutError(f"tiny_anima_server did not become ready within 300s:\n{tail}")
+                    break
+                time.sleep(0.2)
+
+            if ready:
+                break
+
+            server.close_clients()
+            server = None
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            proc = None
+            log_file.close()
+            log_file = None
+        else:
+            assert last_error is not None
+            raise last_error
 
         yield server
     finally:
@@ -590,4 +606,5 @@ def tiny_anima_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Opaq
                         proc.kill()
                         proc.wait(timeout=5)
             finally:
-                log_file.close()
+                if log_file is not None:
+                    log_file.close()

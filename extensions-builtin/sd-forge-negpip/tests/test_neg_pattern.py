@@ -98,12 +98,12 @@ def test_unclosed_weights_do_not_backtrack_for_seconds(prompt):
 
 
 def _search_seconds(prompt: str, search=has_negative) -> float:
-    """Best of five runs of ``search(prompt)``."""
+    """Best of five runs of ``search(prompt)`` (CPU time to ignore lane contention)."""
     best = float("inf")
     for _ in range(5):
-        start = time.perf_counter()
+        start = time.process_time()
         search(prompt)
-        best = min(best, time.perf_counter() - start)
+        best = min(best, time.process_time() - start)
     return best
 
 

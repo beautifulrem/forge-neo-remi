@@ -1,3 +1,4 @@
+import importlib.util
 import pathlib
 import sys
 import unittest
@@ -426,11 +427,25 @@ class ForecasterTests(unittest.TestCase):
         self.assertEqual(state_for(25, 0.9, tail=5).tail_actual_steps, 5)  # the safer value wins
 
 
+def _fast_forward_module():
+    name = "sd_forge_spectrum_test_fast_forward"
+    mod = sys.modules.get(name)
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(name, pathlib.Path(__file__).with_name("test_fast_forward.py"))
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
 def run_anima_pass(steps=8, warmup=3, tail=2):
     """A Conservative Spectrum pass over a tiny real Anima DiT (CFG batch):
     per step, whether the feature capture was armed, the features the
     forecasters keep and their steps, and the denoised output."""
-    from test_fast_forward import _anima_predictor, _tiny_anima
+    fast_forward = _fast_forward_module()
+    _anima_predictor = fast_forward._anima_predictor
+    _tiny_anima = fast_forward._tiny_anima
 
     dit, generator = _tiny_anima()
     predictor = _anima_predictor()

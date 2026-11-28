@@ -66,7 +66,8 @@ def test_list_names_every_step_including_legacy_ui():
     assert listed.returncode == 0, listed.stderr
     steps = listed.stdout.split()
     assert "legacy-ui" in steps and "legacy-ui:fixtures" in steps
-    assert {"env:gradio-free", "ruff:remi", "pytest:tests", "contract:openapi", "pnpm:build", "api-docs", "pnpm:lint", "pnpm:vitest", "e2e"} <= set(steps)
+    assert {"env:gradio-free", "ruff:remi", "pytest:tests", "pytest:extensions", "contract:openapi", "pnpm:build", "api-docs", "pnpm:lint", "pnpm:vitest", "e2e"} <= set(steps)
+    assert [step for step in steps if step.startswith("pytest:")] == ["pytest:tests", "pytest:extensions", "pytest:coverage"]
     assert steps.index("api-docs") == steps.index("pnpm:build") + 1
 
 
@@ -91,7 +92,7 @@ def test_the_tests_of_the_build_run_after_it_and_not_beside_it(checkout: Path, t
     assert result.returncode == 0, result.stdout + result.stderr
     calls = record.read_text(encoding="utf-8").splitlines()
     tests = next(call for call in calls if " -m pytest tests " in call and "--cov=remi" in call)
-    assert "-m not spa_build " in tests and tests.startswith("python unset "), tests
+    assert "-n auto " in tests and "--dist loadscope " in tests and "-m not spa_build " in tests and tests.startswith("python unset "), tests
     # (pytest:tests runs beside the build, so its calls may come before or after it)
     api_docs = [i for i, call in enumerate(calls) if "-m spa_build " in call]
     assert len(api_docs) == 1 and api_docs[0] > calls.index("pnpm build"), calls
@@ -264,12 +265,14 @@ def test_serial_runs_one_step_at_a_time(checkout: Path, tmp_path: Path):
     [
         ("contract:sdapi", "Running 1 steps one at a time;"),
         ("pytest:tests,contract:sdapi", "Running 2 steps in two lanes at once (python, suites);"),
+        ("pytest:tests,pytest:extensions", "Running 2 steps in two lanes at once (python, suites);"),
         ("pytest:tests,contract:sdapi,pnpm:lint", "Running 3 steps in three lanes at once (python, suites, frontend);"),
         ("pnpm:install,pnpm:lint", "Running 2 steps one at a time;"),
         ("pytest:tests,pytest:coverage", "Running 2 steps one at a time;"),
+        ("pytest:extensions,pytest:coverage", "Running 2 steps one at a time;"),
         ("pytest:coverage,pnpm:lint", "Running 2 steps in two lanes at once (frontend, after);"),
     ],
-    ids=["one step", "python and suites", "all three", "frontend alone", "after follows python", "after beside frontend"],
+    ids=["one step", "python and suites", "python and extensions", "all three", "frontend alone", "after follows python", "after follows extensions", "after beside frontend"],
 )
 def test_the_first_line_names_the_lanes_that_start_at_once(checkout: Path, tmp_path: Path, only: str, first: str):
     """A subset can leave lanes empty (CI's SPA job runs the frontend lane alone): the line that
@@ -325,7 +328,54 @@ def test_pytest_coverage_waits_for_both_python_lanes(checkout: Path, tmp_path: P
     calls = record.read_text(encoding="utf-8").splitlines()
     strict = next(i for i, call in enumerate(calls) if "check_coverage.py strict" in call)
     assert any("-m pytest tests " in call for call in calls[:strict]), calls
+    assert any("--import-mode=importlib" in call for call in calls[:strict]), calls
     assert any("test_remi_core_zh_cn" in call for call in calls[:strict]), calls
+
+
+def test_pytest_lanes_use_xdist_importlib_and_separate_coverage_files(checkout: Path, tmp_path: Path):
+    """pytest:tests runs with xdist and checks remi/ coverage, pytest:extensions runs all
+    extension suites once with --import-mode=importlib, and pytest:coverage combines both files."""
+
+    (checkout / "extensions-builtin" / "ext_a" / "tests").mkdir(parents=True)
+    (checkout / "extensions-builtin" / "ext_b" / "tests").mkdir(parents=True)
+    record = tmp_path / "calls.txt"
+    python = tmp_path / "bin" / "python"
+    python.parent.mkdir()
+    python.write_text(
+        f'#!/bin/sh\n'
+        f'case "$*" in\n'
+        f'  *"check_coverage.py sources"*) echo "--cov=modules.redact"; exit 0 ;;\n'
+        f'  *"-m pytest"*) [ -n "${{COVERAGE_FILE:-}}" ] && : > "$COVERAGE_FILE" ;;\n'
+        f'esac\n'
+        f'echo "${{COVERAGE_FILE-unset}} $*" >> "{record}"\n'
+        f'exit 0\n',
+        encoding="utf-8",
+    )
+    python.chmod(python.stat().st_mode | stat.S_IXUSR)
+
+    result = run(checkout, "--only", "pytest", python=str(python))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    calls = record.read_text(encoding="utf-8").splitlines()
+    logs = checkout.parent / "logs"
+    pytest_calls = [call for call in calls if " -m pytest " in call]
+    assert len(pytest_calls) == 2, calls
+
+    tests_call = next(call for call in pytest_calls if " -m pytest tests " in call)
+    assert tests_call.startswith(f"{logs / '.coverage.pytest_tests'} "), tests_call
+    assert "-n auto --dist loadscope -m not spa_build --cov=remi --cov=modules.redact" in tests_call, tests_call
+
+    ext_calls = [call for call in pytest_calls if "--import-mode=importlib" in call]
+    assert len(ext_calls) == 1, pytest_calls
+    assert ext_calls[0].startswith(f"{logs / '.coverage.pytest_extensions'} "), ext_calls[0]
+    assert "extensions-builtin/ext_a/tests extensions-builtin/ext_b/tests --import-mode=importlib --cov=modules.redact" in ext_calls[0], ext_calls[0]
+
+    remi_cov = [call for call in calls if "tools/check_coverage.py remi " in call]
+    assert len(remi_cov) == 1 and f"--data {logs / '.coverage.pytest_tests'} --floor 92" in remi_cov[0], remi_cov
+
+    strict_cov = [call for call in calls if "tools/check_coverage.py strict " in call]
+    assert len(strict_cov) == 1
+    assert f"--data {logs / '.coverage.pytest_extensions'} {logs / '.coverage.pytest_tests'}" in strict_cov[0], strict_cov
 
 
 def lane_tool(path: Path, pids: Path) -> Path:

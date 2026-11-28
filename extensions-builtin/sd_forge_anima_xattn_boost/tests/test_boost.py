@@ -2,7 +2,6 @@ import functools
 import importlib.util
 import pathlib
 import sys
-import types
 from types import SimpleNamespace
 
 import pytest
@@ -348,13 +347,6 @@ def _artist_mixer():
     spec = importlib.util.spec_from_file_location("extension_script_harness", ROOT.parents[1] / "tests" / "extension_script_harness.py")
     harness = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(harness)
-    import modules
-
-    try:
-        from modules import sd_models  # noqa: F401
-    except ImportError:
-        # The model loader needs the full WebUI install; the Mixer's wrapper does not use it
-        modules.sd_models = sys.modules["modules.sd_models"] = types.ModuleType("modules.sd_models")
     return harness.load_script(mixer_root / "scripts" / "anima_artist_scheduled_mixer.py", "anima_artist_mixer_under_boost_test")
 
 

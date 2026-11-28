@@ -30,7 +30,7 @@ def submit(server, prompt="a cat", **extra):
     return response.json()
 
 
-def wait_until(predicate, timeout=5):
+def wait_until(predicate, timeout=15):
     deadline = time.time() + timeout
     while time.time() < deadline:
         if predicate():

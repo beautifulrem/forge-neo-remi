@@ -5,8 +5,7 @@ inherit someone's artists. The browser keeps the user's panel as a draft."""
 import json
 from types import SimpleNamespace
 
-from test_remi_params import layout_of
-from test_runtime_dispatch import mixer
+from artist_mixer_testlib import layout_of, mixer
 
 
 def test_a_generation_does_not_change_the_defaults(data_dir):

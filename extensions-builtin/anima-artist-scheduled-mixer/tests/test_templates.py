@@ -2,8 +2,7 @@
 unreadable template file is never overwritten."""
 
 import pytest
-from test_remi_params import layout_of
-from test_runtime_dispatch import mixer
+from artist_mixer_testlib import layout_of, mixer
 
 from remi import ui
 

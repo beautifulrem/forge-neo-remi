@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from typing import Any
 
 PROCESSING_SCRIPTS = ("seed", "sampler", "refiner", "comments", "mahiro", "rescale_cfg")
+_SCRIPT_OPTION_TEMPLATES: dict[str, Any] = {}
 
 
 def processing_script_classes(names=PROCESSING_SCRIPTS) -> list:
@@ -67,8 +68,9 @@ def webui_state(options: dict | None = None, *, script_classes=None, postprocess
     os.environ.setdefault("REMI_TEST_HELPER", "webui_state")
 
     saved = {name: getattr(shared, name) for name in ("opts", "options_templates", "prompt_styles", "config_filename")}
-    shared.options_templates = shared_options.options_templates
-    shared.opts = options_module.Options(shared_options.options_templates, shared_options.restricted_opts)
+    shared.options_templates = dict(shared_options.options_templates)
+    shared.options_templates.update(_SCRIPT_OPTION_TEMPLATES)
+    shared.opts = options_module.Options(shared.options_templates, shared_options.restricted_opts)
     # saving styles writes the file and a .bak: not in the data folder (the repository under pytest)
     styles_dir = tempfile.TemporaryDirectory(prefix=_OWN_FOLDER_PREFIX)
     try:
@@ -87,7 +89,13 @@ def webui_state(options: dict | None = None, *, script_classes=None, postprocess
         shared.prompt_styles = styles.StyleDatabase([str(Path(styles_dir.name) / "styles.csv")])
         saved_scripts = (scripts.scripts_txt2img, scripts.scripts_img2img, scripts.scripts_postproc, list(scripts.scripts_data))
         try:
-            scripts.scripts_data[:] = processing_script_classes()
+            before_templates = set(shared.options_templates)
+            classes = processing_script_classes()
+            for key, info in shared.options_templates.items():
+                if key not in before_templates:
+                    _SCRIPT_OPTION_TEMPLATES[key] = info
+                    shared.opts.add_option(key, info)
+            scripts.scripts_data[:] = classes
             for extra in script_classes or ():
                 if isinstance(extra, type):
                     extra = scripts.ScriptClassData(extra, f"{extra.__name__}.py", "", None)

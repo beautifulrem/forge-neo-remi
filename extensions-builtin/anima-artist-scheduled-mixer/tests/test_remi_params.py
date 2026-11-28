@@ -3,24 +3,11 @@
 row controls are two artist-mix-table values, which a run reads into the same
 processing arguments. Also the schema, actions and the Gradio-free load."""
 
-import importlib.util
 import json
 import re
-from pathlib import Path
 
 import pytest
-from test_runtime_dispatch import _run_p, mixer
-
-ROOT = Path(__file__).parents[1]
-SCRIPT = ROOT / "scripts" / "anima_artist_scheduled_mixer.py"
-_spec = importlib.util.spec_from_file_location("remi_anima_lora_harness", ROOT.parents[1] / "tests" / "remi_anima_lora_harness.py")
-harness = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(harness)
-
-
-def layout_of(tab="txt2img"):
-    return harness.script_layout(mixer.Script(), tab)
-
+from artist_mixer_testlib import ROOT, SCRIPT, _args, _infotext, _panel, _recorded, _run_p, harness, layout_of, mixer
 
 # Choices take the internal values (the Gradio panel's values were the labels
 # of the UI language); combine / fusion bind their preset by that value.
@@ -126,8 +113,6 @@ def test_the_tables_run_exactly_as_the_640_row_arguments(monkeypatch, hires):
     """The same panel given as params() arguments and as the Gradio panel's
     positional arguments: equal run arguments, rows, infotext and NegPiP
     prompts: the port processes exactly what the Gradio panel did."""
-    from test_infotext import _args, _panel
-
     values = _panel(hires_independent=hires)
     p = _run_p(enable_hr=True, distilled_cfg_scale=5.0, hr_distilled_cfg=3.0)
     compact = mixer._MixerArgs.from_args(_args(values), p)
@@ -148,8 +133,6 @@ def test_the_tables_run_exactly_as_the_640_row_arguments(monkeypatch, hires):
 
 
 def test_the_template_controls_are_optional_trailing_arguments():
-    from test_infotext import _args
-
     args = _args()
     assert mixer._MixerArgs.from_args(args[: -len(mixer.TEMPLATE_ARGS)]) == mixer._MixerArgs.from_args(args)
     for count in (5, len(args) - 1, len(args) + 1):
@@ -195,8 +178,6 @@ def test_choosing_an_optimization_preset_rewrites_the_blocks():
 def test_pasting_keeps_the_recorded_blocks():
     """The SPA paste runs the pasted params' on_change actions: none of them
     may put the pasted rows back on the optimization preset's Blocks."""
-    from test_infotext import _infotext, _panel, _recorded
-
     params = _recorded(_panel())
     mixer._paste_plan.cache_clear()
     values = harness.spa_paste(mixer.Script(), layout_of(), _infotext(params), {"optimization": mixer.OPT_PERFORMANCE}, core={"distilled_cfg_scale": 5.0, "hr_distilled_cfg": 3.0})

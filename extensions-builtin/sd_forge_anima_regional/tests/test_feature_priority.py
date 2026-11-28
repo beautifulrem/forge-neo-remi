@@ -1,6 +1,5 @@
 import importlib.util
 import sys
-import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,16 +15,17 @@ _spec.loader.exec_module(harness)
 
 
 def _load():
-    import modules
-
-    try:
-        from modules import sd_models  # noqa: F401
-    except ImportError:
-        # The model loader needs the full WebUI install; the encode cache key reads model_data only
-        modules.sd_models = sys.modules["modules.sd_models"] = types.ModuleType("modules.sd_models")
     module = harness.load_script(SCRIPT, "anima_regional_under_test")
     module.is_anima_engine = lambda model: True
     return module
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _webui():
+    from remi.testing import webui_state
+
+    with webui_state():
+        yield
 
 
 regional = _load()

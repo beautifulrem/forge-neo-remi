@@ -22,13 +22,19 @@ OPTIONS = {
 
 @pytest.fixture(scope="module")
 def env(ext_kit):
-    from modules import scripts
+    from modules import scripts, shared, shared_options
     from remi.testing import webui_state
 
     with webui_state():
+        before = set(shared_options.options_templates)
         module = ext_kit.load_script(SCRIPT, "extra_options_under_test")
+        added = {key: info for key, info in shared.options_templates.items() if key not in before}
     data = scripts.ScriptClassData(module.ExtraOptionsSection, str(SCRIPT), str(EXTENSION), module)
     with webui_state({key: list(value) if isinstance(value, list) else value for key, value in OPTIONS.items()}, script_classes=[data]) as webui:
+        for key, info in added.items():
+            webui.opts.add_option(key, info)
+        webui.txt2img.initialize_scripts(is_img2img=False)
+        webui.img2img.initialize_scripts(is_img2img=True)
         yield SimpleNamespace(kit=ext_kit, module=module, webui=webui)
 
 

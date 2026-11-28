@@ -1,72 +1,8 @@
-import importlib.util
 import sys
-import types
-from pathlib import Path
 
 import pytest
 import torch
-from lib_artist_mixer import runtime
-
-sys.argv = sys.argv[:1]
-SCRIPT = Path(__file__).parents[1] / "scripts" / "anima_artist_scheduled_mixer.py"
-
-
-_spec = importlib.util.spec_from_file_location("remi_anima_lora_harness", Path(__file__).resolve().parents[3] / "tests" / "remi_anima_lora_harness.py")
-harness = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(harness)
-
-
-def _load():
-    import modules
-
-    try:
-        from modules import sd_models  # noqa: F401
-    except ImportError:
-        # The model loader needs the full WebUI install; the dispatch does not use it
-        modules.sd_models = sys.modules["modules.sd_models"] = types.ModuleType("modules.sd_models")
-    return harness.load_script(SCRIPT, "anima_artist_mixer_under_test")
-
-
-mixer = _load()
-
-
-class _Attention:
-    """Row-independent stand-in for a cross-attention forward that records calls."""
-
-    def __init__(self, fail=False):
-        self.calls = []
-        self.fail = fail
-
-    def __call__(self, x, context=None, rope_emb=None, transformer_options=None):
-        opts = transformer_options or {}
-        self.calls.append((x.shape[0], context, dict(opts)))
-        if self.fail and opts.get("anima_nag_skip"):
-            raise RuntimeError("artist forward failed")
-        return attend(x, context)
-
-
-def attend(x, context):
-    return torch.tanh(x * context.mean(dim=(1, 2)).view(-1, 1, 1) + context.sum(dim=(1, 2)).view(-1, 1, 1) * 0.01)
-
-
-def _state(combine=runtime.COMBINE_OUTPUT_AVG, fusion=runtime.FUSION_INTERPOLATE, apply_uncond=False, batched=False, weights=(0.6, 0.3)):
-    torch.manual_seed(0)
-    artists = [
-        runtime.ArtistRuntime(f"artist{index}", weight, {0}, 0.0, 1.0, 0.5, mixer.CURVE_HOLD, torch.randn(1, 3, 4))
-        for index, weight in enumerate(weights)
-    ]
-    # Output average batches its artist forwards until that fails once:
-    # batched=False takes the serial path it falls back to.
-    return runtime.MixerState("run", True, 0.8, combine, fusion, apply_uncond, artists, batched_disabled=not batched)
-
-
-def _inputs(batch=2):
-    torch.manual_seed(1)
-    return torch.randn(batch, 6, 4), torch.randn(batch, 3, 4)
-
-
-def _dispatch(state, forward, x, context, markers):
-    return runtime._dispatch_cross_attn(forward, 0, state, x, context=context, transformer_options={"cond_or_uncond": markers})
+from artist_mixer_testlib import _Attention, _dispatch, _inputs, _run_args, _run_p, _sampling_pass, _state, attend, mixer, runtime
 
 
 @pytest.mark.parametrize("batched", [False, True])
@@ -185,43 +121,6 @@ def test_artist_mixer_yields_to_regional_in_headless_runs():
     assert not is_feature_active(p, ARTIST_MIXER)
 
 
-class _CrossAttn(torch.nn.Module):
-    context_dim = 4
-
-    def forward(self, x, context=None, rope_emb=None, transformer_options=None):
-        return attend(x, context)
-
-
-class _Unet:
-    """Anima-shaped patcher stand-in: one block whose cross-attn can be patched."""
-
-    def __init__(self):
-        self.model = types.SimpleNamespace(diffusion_model=types.SimpleNamespace(blocks=[types.SimpleNamespace(cross_attn=_CrossAttn())]))
-        self.model_options = {}
-
-    def clone(self):
-        return self
-
-
-def _run_args(enable_hires_rows=False, disable_hires_mixing=False):
-    width = len(mixer.TABLE_HEADERS)
-
-    def row(artist):
-        return [True, artist, 1.0, "0-51", 0.0, 1.0, 0.5, mixer.CURVE_HOLD, mixer.PRESET_CUSTOM, False]
-    base = row("(base artist:-1)") + [None] * (width * (mixer.MAX_ARTIST_ROWS - 1))
-    hires = row("hires artist") + [None] * (width * (mixer.MAX_ARTIST_ROWS - 1))
-    head = [True, 1, 1, enable_hires_rows, disable_hires_mixing, 3.0, 3.0, 0.7, mixer.OPT_BALANCE, runtime.COMBINE_OUTPUT_AVG, runtime.FUSION_INTERPOLATE, False, False]
-    return head + base + hires
-
-
-def _run_p(**kwargs):
-    from types import SimpleNamespace
-
-    # firstpass_steps: the base pass's total steps, as setup_conds sets them
-    kwargs.setdefault("firstpass_steps", 20)
-    return SimpleNamespace(is_api=True, extra_generation_params={}, sd_model=SimpleNamespace(forge_objects=SimpleNamespace(unet=_Unet())), **kwargs)
-
-
 def test_superseded_and_finished_runs_release_their_device_tensors(monkeypatch):
     monkeypatch.setattr(mixer, "_build_artists", lambda *args: _state().artists)
     p = _run_p()
@@ -245,15 +144,6 @@ def test_superseded_and_finished_runs_release_their_device_tensors(monkeypatch):
         assert second.dispatch_calls == 1  # the counters stay for the summary
     finally:
         runtime._cleanup_runtime()
-
-
-def _sampling_pass(monkeypatch, **kwargs):
-    """A pass set up by process_before_every_sampling: ``(p, unet, cross_attn)``."""
-    monkeypatch.setattr(mixer, "_build_artists", lambda *args: _state().artists)
-    p = _run_p(**kwargs)
-    mixer.Script().process_before_every_sampling(p, *_run_args())
-    unet = p.sd_model.forge_objects.unet
-    return p, unet, unet.model.diffusion_model.blocks[0].cross_attn
 
 
 def _model_call(unet, attention, apply_model=None):
@@ -488,7 +378,9 @@ def test_conditioning_cache_key_follows_the_text_encoder_patches(monkeypatch):
 
     import modules
 
-    monkeypatch.setattr(modules, "sd_models", SimpleNamespace(model_data=SimpleNamespace(forge_hash="h")), raising=False)
+    fake_sd_models = SimpleNamespace(model_data=SimpleNamespace(forge_hash="h"))
+    monkeypatch.setattr(modules, "sd_models", fake_sd_models, raising=False)
+    monkeypatch.setitem(sys.modules, "modules.sd_models", fake_sd_models)
     patcher = SimpleNamespace(patches_uuid="te-1")
     model = SimpleNamespace(current_lora_hash="['a.safetensors']", forge_objects=SimpleNamespace(clip=SimpleNamespace(patcher=patcher)))
     p = SimpleNamespace(sd_model=model)

@@ -6,6 +6,7 @@ extension folder goes on sys.path, as Forge has it (modules/scripts.py), so
 ``lib_artist_mixer`` imports from wherever pytest is started."""
 
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,13 @@ _spec = importlib.util.spec_from_file_location("remi_anima_lora_harness", Path(_
 _harness = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_harness)
 _harness.prepare_imports(Path(__file__).resolve().parents[1])
+
+if "artist_mixer_testlib" not in sys.modules:
+    _lib_spec = importlib.util.spec_from_file_location("artist_mixer_testlib", Path(__file__).with_name("artist_mixer_testlib.py"))
+    assert _lib_spec is not None and _lib_spec.loader is not None
+    _lib_mod = importlib.util.module_from_spec(_lib_spec)
+    sys.modules["artist_mixer_testlib"] = _lib_mod
+    _lib_spec.loader.exec_module(_lib_mod)
 
 
 @pytest.fixture(autouse=True)

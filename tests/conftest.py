@@ -31,3 +31,17 @@ def _fresh_api_auth_throttle():
 
     API_AUTH_THROTTLE._failures.clear()
     yield
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    if hasattr(item.config, "workerinput") and report.sections:
+        report.sections = [
+            (
+                name.encode("utf-8", "replace").decode("utf-8"),
+                text.encode("utf-8", "replace").decode("utf-8"),
+            )
+            for name, text in report.sections
+        ]

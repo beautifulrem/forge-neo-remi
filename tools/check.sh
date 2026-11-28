@@ -13,7 +13,7 @@
 # scripts and libraries, the upstream-origin runtime, the whole tree for syntax errors and
 # Gradio imports) - pytest for
 # tests/ (with a coverage floor for remi/) and for every extensions-builtin/*/tests directory
-# separately, then a coverage floor for each Remi file outside remi/ over all of them - OpenAPI,
+# together (pytest:extensions), then a coverage floor for each Remi file outside remi/ over all of them - OpenAPI,
 # /sdapi/v1 (against Forge Neo's; skipped, with the reason, when a shallow clone cannot fetch the
 # upstream commit), settings and tab schema contracts, upstream line endings - the legacy ui() recorder's self-test
 # (skipped, with the reason, without its Gradio interpreter) - i18n coverage (server zh_CN catalog, SPA
@@ -31,7 +31,7 @@
 # no further step (the running ones go on, as a step did when one ran at a time).
 #
 # Python: $PYTHON, else venv/ or .venv/ in the repo, else python3 - the first one with
-# requirements.txt and requirements-dev.txt (pytest, pytest-cov) installed, preferring one
+# requirements.txt and requirements-dev.txt (pytest, pytest-cov, pytest-xdist) installed, preferring one
 # without Gradio (env:gradio-free fails when the chosen one can import Gradio: the WebUI
 # must start without it). Ruff is taken from that environment, then PATH, then `uvx ruff`.
 # COMMANDLINE_ARGS is unset for every step (modules.paths_internal would add it to the WebUI's
@@ -86,7 +86,7 @@ pick_python() {
   fi
   for candidate in "$ROOT/venv/bin/python" "$ROOT/.venv/bin/python" "$(command -v python3 || true)"; do
     [ -n "$candidate" ] && [ -x "$candidate" ] || continue
-    "$candidate" -c "import fastapi, pytest, pytest_cov, torch" >/dev/null 2>&1 || continue
+    "$candidate" -c "import fastapi, pytest, pytest_cov, torch, xdist" >/dev/null 2>&1 || continue
     if "$candidate" -c "$GRADIO_PROBE" >/dev/null 2>&1; then
       echo "$candidate"
       return 0
@@ -254,17 +254,21 @@ pytest_cov() {
 pytest_tests() {
   local status=0
   # -m: the spa_build tests read webui/dist, which pnpm:build (another lane) empties while it runs
-  pytest_cov pytest:tests tests -m "not spa_build" --cov=remi || status=$?
+  pytest_cov pytest:tests tests -n auto --dist loadscope -m "not spa_build" --cov=remi || status=$?
   py tools/check_coverage.py remi --data "$(coverage_data pytest:tests)" --floor "$COVERAGE_FLOOR_PYTHON" || status=$((status ? status : 1))
   return $status
 }
 step pytest:tests pytest_tests
 LANE=suites
-for dir in extensions-builtin/*/tests; do
-  [ -d "$dir" ] || continue
-  ext="${dir#extensions-builtin/}"
-  step "pytest:${ext%/tests}" pytest_cov "pytest:${ext%/tests}" "$dir"
-done
+pytest_extensions() {
+  local dirs=() dir
+  for dir in extensions-builtin/*/tests; do
+    [ -d "$dir" ] && dirs+=("$dir")
+  done
+  [ ${#dirs[@]} -gt 0 ] || dirs=(extensions-builtin/*/tests)
+  pytest_cov pytest:extensions "${dirs[@]}" --import-mode=importlib
+}
+step pytest:extensions pytest_extensions
 strict_coverage() {
   py tools/check_coverage.py strict --floor "$COVERAGE_FLOOR_STRICT" --data "$LOGS"/.coverage.pytest_*
 }
