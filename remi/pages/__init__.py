@@ -93,7 +93,6 @@ class TaskCancelled(Exception):
     """Raised by :meth:`Task.check` once the user cancelled the task."""
 
 
-TASK_STATES = ("queued", "running", "completed", "failed", "cancelled")
 _FINISHED = frozenset({"completed", "failed", "cancelled"})
 _TASK_TTL = 3600.0  # finished tasks are kept this long for late polls
 

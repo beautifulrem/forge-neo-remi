@@ -201,10 +201,6 @@ def _presets_from_template(name: str) -> list[str]:
     return [_template_preset_value(config)]
 
 
-def _builder_presets_from_template(name: str) -> list[str]:
-    return [BUILDER_PRESET_LABELS.get(preset, preset) for preset in _presets_from_template(name)]
-
-
 def _template_stage_from_name(name: str, fallback=STAGE_CHARACTER) -> str:
     config = _template_config(name)
     primary_part = _primary_template_part(config, fallback)

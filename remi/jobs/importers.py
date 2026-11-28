@@ -255,7 +255,7 @@ def _array_class() -> type:
     return ndarray
 
 
-def _reconstruct_array(subtype: Any, shape: Any, typecode: Any) -> Any:
+def _reconstruct_array(subtype: Any, shape: Any, _typecode: Any) -> Any:
     """numpy pickles an array as ``_reconstruct(ndarray, (0,), b"b")`` and
     its state: only that form is taken (any other shape was allocated as
     declared before the state could be checked)."""

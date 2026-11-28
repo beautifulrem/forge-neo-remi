@@ -253,12 +253,6 @@ def _get_credentials(source_key: str) -> Tuple[str, str]:
             cfg.get(f"{source_key}_user_id", "").strip())
 
 
-# Back-compat shim: existing config.json files use the gelbooru_* keys
-# directly, so the helper for Gelbooru is unchanged in behaviour.
-def _get_gelbooru_credentials() -> Tuple[str, str]:
-    return _get_credentials("gelbooru")
-
-
 def save_credentials(source_key: str, api_key: str, user_id: str) -> str:
     """Persist credentials for a single source. Returns a status string for
     the UI Markdown box."""
@@ -272,15 +266,6 @@ def save_credentials(source_key: str, api_key: str, user_id: str) -> str:
         return f"✓ {pretty} credentials saved."
     return (f"{pretty} credentials cleared. {pretty} calls will now fail "
             "with 401.")
-
-
-def save_gelbooru_credentials(api_key: str, user_id: str) -> str:
-    """Back-compat wrapper, kept so existing handlers don't need rewiring."""
-    return save_credentials("gelbooru", api_key, user_id)
-
-
-def save_rule34_credentials(api_key: str, user_id: str) -> str:
-    return save_credentials("rule34", api_key, user_id)
 
 
 # ----------------------------------------------------------------------------
@@ -1190,14 +1175,6 @@ def _gelbooru_lookup_tag_info(tag_names: List[str],
                 cat = "general"
             out[name] = (cat, count)
     return out
-
-
-def _gelbooru_lookup_categories(tag_names: List[str]) -> Dict[str, str]:
-    """
-    Back-compat wrapper -- returns just the category map. Kept so external
-    callers (if any) don't break. New code should use _gelbooru_lookup_tag_info.
-    """
-    return {n: info[0] for n, info in _gelbooru_lookup_tag_info(tag_names).items()}
 
 
 def _rule34_scrape_tag_categories(post_id: str

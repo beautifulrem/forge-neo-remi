@@ -28,7 +28,6 @@ from remi.ui.sentence import Sentence
 
 log = logging.getLogger(__name__)
 
-PROVIDERS = ("none", "dictionary", "libretranslate", "openai", "deepl")
 NETWORK_PROVIDERS = ("libretranslate", "openai", "deepl")
 MAX_TEXTS = 200
 MAX_CHARS = 20_000

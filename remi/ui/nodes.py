@@ -183,9 +183,6 @@ class Input(Node):
     and handed to actions, but not a processing argument at all — not
     positional, never submitted, no infotext, paste or preset)."""
 
-    nullable: ClassVar[bool] = False
-    """Whether ``None`` is a regular value (images, files, JSON)."""
-
     def __init__(
         self,
         name: str,
@@ -727,8 +724,6 @@ class Color(Input):
 
 
 class _UploadInput(Input):
-    nullable = True
-
     def _check_item(self, value: Any) -> Any:
         if value is None or _is_image(value):
             return value
@@ -802,7 +797,6 @@ class ImageList(_UploadInput):
     still the list of upload ids, ``props`` go to the widget)."""
 
     type = "image_list"
-    nullable = False
 
     def __init__(self, name: str, *, widget: str | None = None, props: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None, **common):
         if widget is not None and not (isinstance(widget, str) and widget):
@@ -859,7 +853,6 @@ class Json(Input):
     value`` may normalize or raise ``ParamError``/``ValueError``."""
 
     type = "json"
-    nullable = True
 
     def __init__(self, name: str, default: Any = None, *, validate: Callable[[Any], Any] | None = None, **common):
         self.validate = validate

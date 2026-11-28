@@ -70,35 +70,3 @@ def compute_sigmas(n: int, shift_start: float, shift_end: float, curve: str = "L
 
     sigmas.append(0.0)
     return sigmas
-
-
-def preview_svg(n: int, shift_start: float, shift_end: float, curve: str,
-                width: int = 360, height: int = 140) -> str:
-    """Small inline SVG plotting the dynamic schedule vs. both constant-shift
-    references, for the UI accordion. Pure cosmetics."""
-    dyn = compute_sigmas(n, shift_start, shift_end, curve)[:-1]
-    ref0 = compute_sigmas(n, shift_start, shift_start, "Linear")[:-1]
-    ref1 = compute_sigmas(n, shift_end, shift_end, "Linear")[:-1]
-
-    pad = 8
-
-    def path(vals, color, dash=""):
-        pts = []
-        for i, v in enumerate(vals):
-            x = pad + (width - 2 * pad) * (i / max(len(vals) - 1, 1))
-            y = pad + (height - 2 * pad) * (1.0 - v)
-            pts.append(f"{x:.1f},{y:.1f}")
-        d = "M" + " L".join(pts)
-        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
-        return f'<path d="{d}" fill="none" stroke="{color}" stroke-width="2"{dash_attr}/>'
-
-    return (
-        f'<svg width="{width}" height="{height}" xmlns="http://www.w3.org/2000/svg" '
-        f'style="background:transparent">'
-        f'{path(ref0, "#888888", dash="4 4")}'
-        f'{path(ref1, "#888888", dash="1 3")}'
-        f'{path(dyn, "#ff7b00")}'
-        f'<text x="{pad}" y="{height - 2}" font-size="10" fill="#888">'
-        f'orange = dynamic &#183; dashed = constant {shift_start:g} / dotted = constant {shift_end:g}'
-        f"</text></svg>"
-    )

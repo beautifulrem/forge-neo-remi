@@ -223,10 +223,6 @@ class PromptToolsStore:
         with self._tx() as db:
             return db.execute("DELETE FROM usage WHERE name = ? AND type = ?", (name, type)).rowcount > 0
 
-    def most_used(self, limit: int = 50) -> list[dict[str, Any]]:
-        rows = self._all("SELECT name, type, uses_pos, uses_neg, last_used FROM usage ORDER BY uses_pos + uses_neg DESC LIMIT ?", (limit,))
-        return [dict(row) for row in rows]
-
     # endregion
 
     # region History

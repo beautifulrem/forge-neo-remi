@@ -22,8 +22,6 @@ TOOLS_SECTION = ("prompt_tools", "Prompt Tools", "ui")
 FREQUENCY_FUNCTIONS = ("Logarithmic (weak)", "Logarithmic (strong)", "Usage first")
 WILDCARD_MODES = ("To next folder level", "To first difference", "Always fully")
 KEYWORD_LOCATIONS = ("Start of prompt", "End of prompt", "Before LORA/LyCO", "After LORA/LyCO")
-MODEL_LIST_MODES = ("Blacklist", "Whitelist")
-"""``tac_activeIn_modelList`` is a list of checkpoints without completion, or the only ones with it"""
 TRANSLATION_PROVIDERS = (("None", "none"), ("Offline dictionary", "dictionary"), ("LibreTranslate", "libretranslate"), ("OpenAI-compatible API", "openai"), ("DeepL", "deepl"))
 TRANSLATION_PROVIDER_IDS = tuple(value for _, value in TRANSLATION_PROVIDERS)
 TOOLBAR_SCOPES = ("All prompt fields", "Main prompts only")

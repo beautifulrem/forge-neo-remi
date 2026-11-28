@@ -1039,7 +1039,6 @@ class DiTControlNetUnionPatcher:
     Fun ControlNet-Union models (registered via ``add_supported_control_model``)."""
 
     anima_compatible: bool = False
-    supported_dit_families: tuple[str, ...] = ("qwen21", "zimage")
 
     def __init__(self, control_model: Qwen21FunControlNet | ZImageFunControlNet) -> None:
         self.model_patcher = None

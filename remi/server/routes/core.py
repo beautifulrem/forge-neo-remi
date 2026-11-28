@@ -255,7 +255,7 @@ def run_action(owner: str, action: str, body: m.ActionRequest, request: Request,
 
     extra = dict(body.model_extra or {})
     if owner == "settings":
-        return _settings_action(action, services)
+        return _settings_action(action)
     target = _action_target(owner, body.tab)
     spec = ui.actions_of(target).get(action)
     if spec is None:
@@ -307,7 +307,7 @@ def run_action(owner: str, action: str, body: m.ActionRequest, request: Request,
     return deep_json_response(patch)
 
 
-def _settings_action(action: str, services: Any) -> dict[str, Any]:
+def _settings_action(action: str) -> dict[str, Any]:
     from remi.ui.settings import refresh_setting
 
     if not action.startswith("refresh:"):

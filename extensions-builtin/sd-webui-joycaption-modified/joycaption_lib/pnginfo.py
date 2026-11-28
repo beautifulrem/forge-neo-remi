@@ -117,15 +117,3 @@ def extract_positive_prompt(image) -> str:
     Returns an empty string if the image has no recognisable metadata.
     """
     return extract_positive_prompt_from_text(_extract_parameters_text(image))
-
-
-def extract_positive_prompt_from_path(path) -> str:
-    """Convenience: open a file path and extract the positive prompt."""
-    if Image is None or not path:
-        return ""
-    try:
-        with Image.open(path) as im:
-            im.load()
-            return extract_positive_prompt(im)
-    except Exception:
-        return ""

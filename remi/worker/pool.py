@@ -209,12 +209,6 @@ class WorkerPool:
     def list_statuses(self, iso: Callable[[float | None], str | None] | None = None) -> list[dict[str, Any]]:
         return [worker.status().to_status_dict(iso=iso) for worker in self.workers()]
 
-    def restart_worker(self, worker_id: str) -> WorkerHeartbeat:
-        worker = self.get_worker(worker_id)
-        if worker is None:
-            raise KeyError(f"no worker {worker_id!r}")
-        return worker.restart()
-
     @staticmethod
     def _score_hb(hb: WorkerHeartbeat, *, preferred_model: str | None) -> tuple[int, int, int]:
         caps = hb.capabilities

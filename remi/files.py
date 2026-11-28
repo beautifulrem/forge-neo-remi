@@ -42,7 +42,6 @@ MAX_UPLOAD_PIXELS = 2 * 89_478_485
 else lifted ``Image.MAX_IMAGE_PIXELS`` for the process (X/Y/Z plot does)"""
 MAX_UPLOAD_FRAMES = 2_000
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif", ".jxl", ".tif", ".tiff")
-VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov", ".mkv", ".avi", ".gif")
 TEXT_EXTENSIONS = (".txt", ".csv", ".json", ".yaml", ".yml", ".cube")  # .cube: 3D LUTs (Post Processing Suite)
 
 

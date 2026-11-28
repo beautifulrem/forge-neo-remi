@@ -261,8 +261,4 @@ class ScriptLayout:
     # endregion
 
 
-def empty_layout(owner: str) -> ScriptLayout:
-    return ScriptLayout(None, owner=owner)
-
-
-__all__ = ["ScriptLayout", "ValidationError", "empty_layout"]
+__all__ = ["ScriptLayout", "ValidationError"]

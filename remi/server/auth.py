@@ -290,12 +290,6 @@ class Auth:
             self._revoked_stat = stat
         return self._revoked
 
-    def _revocations(self) -> dict[str, int]:
-        """Revoked signatures → their expiry."""
-
-        with self._lock:
-            return self._revocations_locked()
-
     def revoke(self, token: str | None) -> None:
         """Log out ``token`` for good (if it is a valid session)."""
 

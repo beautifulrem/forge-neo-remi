@@ -161,10 +161,6 @@ def _split_scheduler_suffix(name: str) -> tuple[str, str | None]:
     return name, None
 
 
-def _strip_scheduler_suffix(name: str) -> str:
-    return _split_scheduler_suffix(name)[0]
-
-
 def _resolve_sampler_and_scheduler(sampler_name: str | None, sampler_index: str | None, scheduler_name: str | None) -> tuple[str, str]:
     requested = sampler_name or sampler_index
     if requested:

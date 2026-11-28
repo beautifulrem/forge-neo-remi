@@ -453,7 +453,6 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have model state dict!"
             pre_func: Callable[[torch.nn.Module], torch.nn.Module] = lambda mdl: mdl
             model_loader = None
-            # post_func: Callable[[torch.nn.Module], torch.nn.Module] = lambda mdl: mdl
 
             if cls_name == "UNet2DConditionModel":
                 from backend.nn.unet import IntegratedUNet2DConditionModel
@@ -612,7 +611,6 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                 if missing := sorted(expected - state_dict.keys()):
                     raise ValueError(f"Anima-3.8B checkpoint without its semantic connector weights: missing {len(missing)} ({', '.join(missing[:3])}...)")
             load_state_dict(model, state_dict)
-            # model = post_func(model)
 
             model.config = unet_config
             model.storage_dtype = storage_dtype

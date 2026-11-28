@@ -68,11 +68,6 @@ def _target_mode_choices():
     return [(TARGET_MODE_EN[item], item) for item in TARGET_MODE_CHOICES]
 
 
-def _display_target_mode(value):
-    """The control value of a target scope given as its choice, code or label."""
-    return _normalize_target_mode(value)
-
-
 def _lookup_choice(value, codes, aliases=None):
     """The choice ``value`` names, else None: the choice itself (a key of
     ``codes``, which maps choices to their infotext codes), its code, or its
@@ -92,10 +87,6 @@ def _normalize_target_mode(value):
 
 def _disable_choices():
     return [(DISABLE_EN[item], item) for item in DISABLE_CHOICES]
-
-
-def _display_disable_mode(value):
-    return _normalize_disable_mode(value)
 
 
 def _normalize_disable_mode(value):
@@ -139,7 +130,6 @@ BUILDER_PRESET_LABELS = {
     PRESET_COMPOSITION_BAN: "单禁止构图阶段",
     PRESET_CHARACTER_BAN: "单禁止人物特征阶段",
 }
-BUILDER_PRESET_CHOICES = list(BUILDER_PRESET_LABELS.values())
 BUILDER_PRESET_NAMES = {value: key for key, value in BUILDER_PRESET_LABELS.items()}
 # English labels of the canonical values the panels keep (template names,
 # stages, curves stay what infotext and templates.json record)
@@ -194,7 +184,6 @@ PANEL_ARGS = (
     ("stage_strength", "strength"),
     ("curve", "curve"),
 )
-PANEL_INFOTEXT_FIELDS = tuple(field for _, field in PANEL_ARGS)
 INFOTEXT_ENABLED = "Anima LoRA stage enabled"
 INFOTEXT_HIRES_INDEPENDENT = "Anima LoRA stage hires independent"
 INFOTEXT_HIRES_DISABLE = "Anima LoRA stage hires disable"

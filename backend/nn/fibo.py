@@ -75,8 +75,6 @@ FIBO_INT8_LINEAR_SUFFIXES: tuple[str, ...] = (
 
 # region VGL 2.0 JSON structured prompt protocol
 
-VGL_SCHEMA_VERSION = "2.0"
-
 VGL_REQUIRED_FIELDS: tuple[str, ...] = (
     "short_description",
     "objects",
@@ -85,23 +83,6 @@ VGL_REQUIRED_FIELDS: tuple[str, ...] = (
     "aesthetics",
     "photographic_characteristics",
     "style_medium",
-)
-
-VGL_OPTIONAL_FIELDS: tuple[str, ...] = (
-    "context",
-    "artistic_style",
-    "text_render",
-    "edit_instruction",
-    "reference_binding",
-    "negative_elements",
-)
-
-VGL_OBJECT_FIELDS: tuple[str, ...] = (
-    "description",
-    "location",
-    "relationship",
-    "relative_size",
-    "shape_and_color",
 )
 
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
