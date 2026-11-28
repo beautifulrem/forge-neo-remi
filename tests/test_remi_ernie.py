@@ -86,7 +86,6 @@ def _tiny_ernie(*, hidden_size: int = 32, num_heads: int = 2, num_layers: int = 
 
 
 def test_ernie_capability_quantization_and_sensitive_prefixes():
-    dit_capabilities_ext.register_extended_dit_capabilities()
     cap = get_dit_capability("ernie")
     assert cap is not None
     assert capability_for_dit_cls("ErnieImageTransformer2DModel") is cap

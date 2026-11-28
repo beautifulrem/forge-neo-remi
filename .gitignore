@@ -41,3 +41,8 @@ notification.mp3
 /.coverage
 /.coverage.*
 /htmlcov
+*.log
+*.py[cod]
+/.pytest_cache/
+/.ruff_cache/
+/extensions-builtin/*/presets.json

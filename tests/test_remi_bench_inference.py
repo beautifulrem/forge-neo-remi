@@ -169,7 +169,6 @@ def test_real_checkpoint_harness_supports_remi_neo_and_comfyui(bench, monkeypatc
             runs=2,
             reference_image=ref_path,
         ),
-        torch.device("cpu"),
     )
     assert remi_suites["model_lifecycle"]["switch_s"] >= 0
     assert remi_suites["inference"]["fidelity"]["psnr_db"] == 99.99
@@ -188,7 +187,6 @@ def test_real_checkpoint_harness_supports_remi_neo_and_comfyui(bench, monkeypatc
     monkeypatch.setattr(bench, "_http_json", fake_neo)
     neo_suites = bench.run_real_checkpoint_benchmark(
         bench.RealBenchConfig(target="forge-neo", base_url="http://127.0.0.1:7860", checkpoint="a.safetensors", warmup_runs=0, runs=2),
-        torch.device("cpu"),
     )
     assert neo_suites["inference"]["target"] == "forge-neo"
     assert neo_suites["inference"]["runs"] == 2
@@ -208,7 +206,6 @@ def test_real_checkpoint_harness_supports_remi_neo_and_comfyui(bench, monkeypatc
     monkeypatch.setattr(bench, "_http_json", fake_comfy)
     comfy_suites = bench.run_real_checkpoint_benchmark(
         bench.RealBenchConfig(target="comfyui", base_url="http://127.0.0.1:8188", checkpoint="a.safetensors", comfy_workflow=comfy_wf, warmup_runs=0, runs=1),
-        torch.device("cpu"),
     )
     assert comfy_suites["inference"]["target"] == "comfyui"
     assert comfy_suites["inference"]["peak_device_mb"] == 3072.0

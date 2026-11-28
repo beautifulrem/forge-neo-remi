@@ -61,12 +61,6 @@ def test_sd_turbo_schedules_are_unchanged(turbo_scheduler):
     assert torch.allclose(turbo_scheduler(4, 0.0, 1.0, inner_model, "cpu"), expected)
 
 
-def _unused():
-    sigmas = None
-
-    return sigmas
-
-
 def test_sd_uniform_schedules_are_unchanged():
     linker = ForgeScheduleLinker(_sd())
     # what the indices gave before

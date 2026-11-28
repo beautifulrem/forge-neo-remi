@@ -138,7 +138,6 @@ def test_fibo_vgl_issues_are_sentences_the_ui_translates():
 
 
 def test_fibo_dit_forward_caches_multiref_and_spectrum():
-    dit_capabilities_ext.register_extended_dit_capabilities()
     dev_model = _tiny_fibo(hidden_size=32, num_heads=2, num_layers=2, is_edit_turbo=False)
     turbo_model = _tiny_fibo(hidden_size=32, num_heads=2, num_layers=2, is_edit_turbo=True)
     assert dev_model.guidance_in is not None
@@ -178,7 +177,6 @@ def test_fibo_dit_forward_caches_multiref_and_spectrum():
 
 
 def test_fibo_quantization_diffusers_dir_lora_compile_and_engine(tmp_path, monkeypatch):
-    dit_capabilities_ext.register_extended_dit_capabilities()
     cap = get_dit_capability("fibo")
     assert cap is not None
     assert capability_for_dit_cls("FiboTransformer2DModel") is cap

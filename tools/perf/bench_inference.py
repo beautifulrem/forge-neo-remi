@@ -63,7 +63,6 @@ SCHEMA_VERSION = 1
 DEFAULT_SUITES = ("inference", "model_lifecycle", "quantization", "optimizations", "soak")
 ALL_SUITES = (*DEFAULT_SUITES, "parity_diagnosis")
 ALL_QUANT_FORMATS = ("bf16", "fp8_e4m3", "fp8_rowwise", "int8_convrot", "gguf_q8_0", "svdquant_w4a4", "nvfp4")
-ALL_ATTN_BACKENDS = ("basic", "sdpa", "sage", "flash", "xformers")
 
 # Loopback / direct HTTP without picking up desktop SOCKS/HTTP proxies.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1486,7 +1485,7 @@ def _run_comfyui_once(cfg: RealBenchConfig) -> tuple[float, Any]:
     return elapsed, image
 
 
-def run_real_checkpoint_benchmark(cfg: RealBenchConfig, device: torch.device) -> dict[str, Any]:
+def run_real_checkpoint_benchmark(cfg: RealBenchConfig) -> dict[str, Any]:
     """Execute standardized real-checkpoint load, switch, and steady-state runs against a live server."""
     base = cfg.base_url.rstrip("/")
     target = cfg.target.lower()
@@ -1682,7 +1681,7 @@ def _fmt_num(val: Any, suffix: str = "", digits: int = 2) -> str:
     return str(val)
 
 
-def _pct_delta(val: float | None, base: float | None, *, higher_is_better: bool = True) -> str:
+def _pct_delta(val: float | None, base: float | None) -> str:
     if val is None or base is None or base == 0:
         return "—"
     pct = ((val - base) / abs(base)) * 100.0
@@ -1993,7 +1992,7 @@ def main(argv: list[str] | None = None) -> int:
             comfy_workflow=args.comfy_workflow,
             reference_image=args.reference_image,
         )
-        suites = run_real_checkpoint_benchmark(real_cfg, device)
+        suites = run_real_checkpoint_benchmark(real_cfg)
         cfg_dict = asdict(real_cfg)
         cfg_dict["comfy_workflow"] = str(real_cfg.comfy_workflow) if real_cfg.comfy_workflow else None
         cfg_dict["reference_image"] = str(real_cfg.reference_image) if real_cfg.reference_image else None

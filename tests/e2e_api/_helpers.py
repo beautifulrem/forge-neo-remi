@@ -39,26 +39,6 @@ class OpaqueHelpers:
         return buf.getvalue()
 
     @staticmethod
-    def make_jpeg_bytes(
-        size: tuple[int, int] = (32, 32),
-        color: tuple[int, int, int] = (120, 80, 40),
-        quality: int = 85,
-    ) -> bytes:
-        buf = io.BytesIO()
-        with Image.new("RGB", size, color) as image:
-            image.save(buf, format="JPEG", quality=quality)
-        return buf.getvalue()
-
-    @classmethod
-    def make_b64_png(
-        cls,
-        size: tuple[int, int] = (32, 32),
-        color: tuple[int, ...] = (120, 80, 40),
-        **kwargs: Any,
-    ) -> str:
-        return base64.b64encode(cls.make_png_bytes(size=size, color=color, **kwargs)).decode("ascii")
-
-    @staticmethod
     def make_safetensors_bytes(metadata: dict[str, Any] | None = None) -> bytes:
         header_obj: dict[str, Any] = {"__metadata__": metadata or {"format": "pt"}}
         header = json.dumps(header_obj, separators=(",", ":")).encode("utf-8")

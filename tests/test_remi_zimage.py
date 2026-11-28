@@ -90,7 +90,6 @@ def _tiny_zimage(*, dim: int = 32, n_heads: int = 2, n_layers: int = 2) -> NextD
 
 
 def test_zimage_capability_registration_quantization_and_sensitive_prefixes():
-    dit_capabilities_ext.register_extended_dit_capabilities()
     cap = get_dit_capability("zimage")
     assert cap is not None
     assert capability_for_dit_cls("ZImageTransformer2DModel") is cap
