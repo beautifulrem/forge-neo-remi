@@ -15,10 +15,10 @@ import pytest
 from PIL import Image
 
 from remi.jobs import importers
-from remi.jobs.importers import SafeUnpickler, note_text, read_script_params
+from remi.jobs.importers import SafeUnpickler, read_script_params
 from remi.jobs.store import CANCELLED, COMPLETED, QUEUED, Job, JobStore
 from remi.server.testing import server_app
-from remi.testing import webui_state
+from remi.testing import note_text, webui_state
 
 
 @pytest.fixture(scope="module")

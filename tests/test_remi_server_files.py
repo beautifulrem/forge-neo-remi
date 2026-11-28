@@ -585,7 +585,7 @@ def test_the_output_scan_walks_each_folder_once(tmp_path):
     """Two settings naming one folder in different case, or a folder inside another
     configured one, were walked twice on every scan (realpath keeps the case it is given)."""
 
-    from remi.files import _walk_images
+    from remi.files import _walk_images_under
 
     folder = tmp_path / "Saved"
     (folder / "sub").mkdir(parents=True)
@@ -593,10 +593,10 @@ def test_the_output_scan_walks_each_folder_once(tmp_path):
     (folder / "sub" / "2.png").write_bytes(png())
     (tmp_path / "Saved-link").symlink_to(folder / "sub", target_is_directory=True)  # not followed, not marked seen
     for directories in ([folder, folder / "sub"], [folder / "sub", folder], [tmp_path / "Saved-link", folder]):
-        found = list(_walk_images(directories))
+        found = [path for path, _root in _walk_images_under(directories)]
         assert sorted(os.path.basename(path) for path in found) == ["1.png", "2.png"], directories
     if _ignores_case(tmp_path):
-        found = list(_walk_images([folder, tmp_path / "saved"]))
+        found = [path for path, _root in _walk_images_under([folder, tmp_path / "saved"])]
         assert sorted(os.path.basename(path) for path in found) == ["1.png", "2.png"]
 
 
@@ -747,8 +747,8 @@ def test_output_scan_goes_on_past_text_utf8_cannot_hold(server, tmp_path, monkey
     info.add_text("Comment", '{"uc": "bad \\udc80", "sampler": "k_euler", "steps": 20, "scale": 7, "seed": 1}')
     Image.new("RGB", (16, 16)).save(folder / "a-novelai.png", pnginfo=info)
     Image.new("RGB", (16, 16)).save(folder / "b.png")
-    walk = files_module._walk_images
-    monkeypatch.setattr(files_module, "_walk_images", lambda directories: iter([str(folder / "0-\udcff.png"), *walk(directories)]))
+    walk = files_module._walk_images_under
+    monkeypatch.setattr(files_module, "_walk_images_under", lambda directories: iter([(str(folder / "0-\udcff.png"), str(folder)), *walk(directories)]))
     monkeypatch.setattr(services, "output_dirs", lambda: [str(folder)])
     assert server.client.post("/api/v2/outputs/refresh").json() == {"added": 2}
     records = {record.name: record for record in server.services.files.list_outputs()[0]}

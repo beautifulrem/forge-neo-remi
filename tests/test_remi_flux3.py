@@ -266,13 +266,13 @@ def _to_diffusers(native_sd):
 
 
 def test_diffusers_conversion_round_trip_and_sidecars():
-    from backend.nn.flux3_diffusers import convert_diffusers_flux3_transformer, is_diffusers_flux3_transformer, is_native_flux3_transformer
+    from backend.nn.flux3_diffusers import convert_diffusers_flux3_transformer, is_diffusers_flux3_transformer
 
     native = _tiny(flow_map=True).state_dict()
     diff = _to_diffusers(native)
     assert "context_embedder.weight" in diff and "norm_out.linear.weight" in diff and "target_timestep_embedder.linear_1.weight" in diff
     assert "single_transformer_blocks.0.attn.to_out.0.weight" in diff and "early_stream_modulations.txt.linear.weight" in diff
-    assert is_diffusers_flux3_transformer(diff) and not is_native_flux3_transformer(diff) and is_native_flux3_transformer(native)
+    assert is_diffusers_flux3_transformer(diff) and not is_diffusers_flux3_transformer(native)
     back = convert_diffusers_flux3_transformer(diff)
     assert set(back) == set(native)
     for k in native:

@@ -1,7 +1,7 @@
 from modules import scripts, sd_samplers, sd_schedulers
 from remi import ui
 from remi.core import hints
-from remi.core.presets import preset_default
+from remi.core.presets import forge_preset_patch
 
 
 def sampler_names() -> list[str]:
@@ -25,7 +25,7 @@ class ScriptSampler(scripts.ScriptBuiltinUI):
 
         def from_preset(name, fallback):
             # Defaults follow the UI preset, as its page-load update did
-            return lambda: preset_default(tab, f"sampler.{name}", fallback)
+            return lambda: forge_preset_patch(tab).get(f"sampler.{name}", {}).get("value", fallback)
 
         return ui.Row(
             ui.Choice("sampler_name", sampler_names, from_preset("sampler_name", None), label="Sampling Method", hint=hints.SAMPLER, paste=sd_samplers.get_sampler_from_infotext, preset="native.sampler"),

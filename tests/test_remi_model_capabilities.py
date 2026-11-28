@@ -33,7 +33,6 @@ from backend.nn.model_capabilities import (
     check_script_applicability,
     detect_model_badges,
     ensure_ext_capabilities_loaded,
-    resolve_capabilities_for_preset,
 )
 from remi import ui
 from remi.testing import webui_state
@@ -320,7 +319,6 @@ def test_capability_summary_covers_all_15_presets_as_strict_json():
     # Aliases normalize cleanly
     assert capability_summary_for_preset("krea2")["preset"] == "krea"
     assert capability_summary_for_preset("krea2")["dit_name"] == "krea2"
-    assert "anima_hooks" in resolve_capabilities_for_preset("anima")
 
 
 def test_detect_model_badges_and_live_metadata():

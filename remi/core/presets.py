@@ -130,13 +130,6 @@ def forge_preset_patch(tab: str, preset: str | None = None, opts: Any = None) ->
     return patch
 
 
-def preset_default(tab: str, ref: str, fallback: Any) -> Any:
-    """The current UI preset's value for ``ref`` (e.g. ``"sampler.steps"``),
-    or ``fallback`` when the preset leaves it alone."""
-
-    return forge_preset_patch(tab).get(ref, {}).get("value", fallback)
-
-
 def apply_form_patch(layout: Any, patch: Mapping[str, Any]) -> None:
     """Make ``patch``'s core entries (bare param names) the declared state of
     ``layout``'s nodes: defaults, labels, slider bounds, visibility. Only for

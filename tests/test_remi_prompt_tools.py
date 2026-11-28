@@ -645,13 +645,14 @@ def test_every_old_tag_autocomplete_setting_is_kept_or_explained():
     readme = (Path(__file__).resolve().parents[1] / "extensions-builtin" / "sd-webui-tagcomplete-neo" / "README.md").read_text(encoding="utf8")
     table = readme.split("### Not carried over", 1)[1]
     explained = dict(re.findall(r"^\| `(tac_[\w.]+)` \| (.+) \|$", table, re.MULTILINE))
-    kept = {key for key in LEGACY_TAC_SETTINGS if options.RENAMED.get(key, key) in options.TAG_OPTION_KEYS}
+    tag_keys = {key for key in options.DEFAULTS if key.startswith("tac_")}
+    kept = {key for key in LEGACY_TAC_SETTINGS if options.RENAMED.get(key, key) in tag_keys}
     assert sorted(set(LEGACY_TAC_SETTINGS) - kept - set(explained)) == []
     # the table only lists what really is gone, each with a reason
     assert kept.isdisjoint(explained) and set(explained) <= set(LEGACY_TAC_SETTINGS)
     assert all(len(reason) > 30 for reason in explained.values())
     # dotted keys are renamed, never dropped
-    assert all(options.RENAMED[key] in options.TAG_OPTION_KEYS for key in LEGACY_TAC_SETTINGS if "." in key and key not in explained)
+    assert all(options.RENAMED[key] in tag_keys for key in LEGACY_TAC_SETTINGS if "." in key and key not in explained)
 
 
 # region Translation
@@ -837,7 +838,9 @@ def tool_settings(webui):
     from remi.prompt_tools import options
 
     labels = webui.opts.data_labels
-    added = (set(options.TAG_OPTION_KEYS) | set(options.TOOL_OPTION_KEYS)) - set(labels)
+    tag_keys = tuple(key for key in options.DEFAULTS if key.startswith("tac_"))
+    tool_keys = tuple(key for key in options.DEFAULTS if key.startswith("prompt_tools_"))
+    added = (set(tag_keys) | set(tool_keys)) - set(labels)
     options.register_tag_options(pt.tag_dir, pt.refresh)
     options.register_tool_options()
     yield options
@@ -850,9 +853,11 @@ def test_settings_export_cleanly(webui, data, tool_settings):
     from remi.ui.settings import settings_schema
 
     options = tool_settings
+    tag_keys = tuple(key for key in options.DEFAULTS if key.startswith("tac_"))
+    tool_keys = tuple(key for key in options.DEFAULTS if key.startswith("prompt_tools_"))
     schema = settings_schema(webui.opts)
     sections = {section["id"]: section for category in schema["categories"] for section in category["sections"]}
-    for section_id, keys in (("tac", options.TAG_OPTION_KEYS), ("prompt_tools", options.TOOL_OPTION_KEYS)):
+    for section_id, keys in (("tac", tag_keys), ("prompt_tools", tool_keys)):
         items = sections[section_id]["items"]
         assert [item["type"] for item in items if item["type"] == "html"] == []
         assert {item["name"] for item in items} == set(keys)

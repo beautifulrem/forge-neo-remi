@@ -378,16 +378,13 @@ class GalleryIndex:
             args += [len(prefix), prefix]
         return where, args
 
-    def _prune_meta(self) -> None:
+    def prune_meta(self) -> None:
+        """Remove orphaned gallery metadata, board items, and lineage rows."""
+
         with self._transaction():
             self._db.execute("DELETE FROM gallery_meta WHERE file_id NOT IN (SELECT id FROM files WHERE kind = 'output')")
             self._db.execute("DELETE FROM board_items WHERE file_id NOT IN (SELECT id FROM files WHERE kind = 'output')")
             self._db.execute("DELETE FROM asset_lineage WHERE child_id NOT IN (SELECT id FROM files) OR parent_id NOT IN (SELECT id FROM files)")
-
-    def prune_meta(self) -> None:
-        """Remove orphaned gallery metadata, board items, and lineage rows."""
-
-        self._prune_meta()
 
     def _mark_missing(self, ids: list[str]) -> None:
         """Hide temporarily vanished outputs from gallery queries without
@@ -621,7 +618,7 @@ class GalleryIndex:
             if self.files.delete(file_id, delete_file=delete_files):
                 removed += 1
         if removed:
-            self._prune_meta()
+            self.prune_meta()
         return removed
 
     def prune_exports(self, max_age: float = EXPORT_MAX_AGE, exports_dir: Path | None = None) -> int:
@@ -818,22 +815,6 @@ class GalleryIndex:
             if removed:
                 self._db.execute("UPDATE boards SET updated = ? WHERE id = ?", (now, board_id))
         return removed
-
-    def boards_for_file(self, file_id: str) -> list[dict[str, Any]]:
-        with self._lock:
-            rows = self._db.execute(
-                """
-                SELECT b.id, b.name, b.description, b.color, b.created, b.updated,
-                       (SELECT COUNT(*) FROM board_items bi2 WHERE bi2.board_id = b.id),
-                       (SELECT bi3.file_id FROM board_items bi3 WHERE bi3.board_id = b.id ORDER BY bi3.added DESC LIMIT 1)
-                FROM boards b
-                JOIN board_items bi ON bi.board_id = b.id
-                WHERE bi.file_id = ?
-                ORDER BY b.name ASC
-                """,
-                (file_id,),
-            ).fetchall()
-        return [self._board_dict(row) for row in rows]
 
     # endregion
 

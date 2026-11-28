@@ -42,13 +42,3 @@ HIRES_STEPS = "Sampling Steps for the img2img pass; use original if 0"
 UPSCALE_BY = "Multiply the txt2img dimension by this ratio, to serve as the target dimension"
 RESIZE_WIDTH_TO = 'Resize image to this width; use "Upscale by" if 0'
 RESIZE_HEIGHT_TO = 'Resize image to this height; use "Upscale by" if 0'
-
-
-def all_hints() -> list[str]:
-    """Every text above (those of hints.js)."""
-
-    texts: list[str] = []
-    for name, value in globals().items():
-        if name.isupper():
-            texts += list(value.values()) if isinstance(value, dict) else [value]
-    return texts

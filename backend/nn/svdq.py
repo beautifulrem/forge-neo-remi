@@ -49,25 +49,8 @@ except ImportError:
 
 from backend.args import dynamic_args
 from backend.memory_management import logger, soft_empty_cache
-from backend.nn.quant_formats import QuantFormatInfo, detect_quant_format, is_svdq_state_dict
 from backend.utils import process_img
 from modules import shared
-
-SVDQ_SUPPORTED_ARCHITECTURES: tuple[str, ...] = ("flux", "qwen", "zimage")
-
-
-def svdq_supported_architectures() -> tuple[str, ...]:
-    """DiT families with native Nunchaku SVDQuant W4A4 / NVFP4 adapters."""
-
-    return SVDQ_SUPPORTED_ARCHITECTURES
-
-
-def svdq_quant_metadata(state_dict: dict[str, torch.Tensor], metadata: dict | None = None) -> QuantFormatInfo | None:
-    """Return :class:`QuantFormatInfo` when ``state_dict`` is SVDQuant W4A4/NVFP4, else ``None``."""
-
-    if not is_svdq_state_dict(state_dict):
-        return None
-    return detect_quant_format(state_dict, metadata)
 
 
 class NunchakuModelMixin(nn.Module):

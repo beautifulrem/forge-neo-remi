@@ -779,7 +779,7 @@ def test_mlx_sidecar_pool_and_bridge_edge_cases(tmp_path, monkeypatch):
     assert pool.remove_worker("ip-1") is True
     assert pool.remove_worker("ip-1") is False
 
-    # 3. RuntimeBridge full coverage (None state, loaded_model_hash, loaded_weights, skip, stop_generating, CUDA & MPS torch snapshots)
+    # 3. RuntimeBridge full coverage (None state, loaded_model_hash, skip, stop_generating, CUDA & MPS torch snapshots)
     empty_bridge = RuntimeBridge(state_getter=lambda: None)
     assert empty_bridge.progress_snapshot()["step"] == 0
     assert empty_bridge.is_busy() is False
@@ -795,24 +795,6 @@ def test_mlx_sidecar_pool_and_bridge_edge_cases(tmp_path, monkeypatch):
     fake_sd_models.model_data = SimpleNamespace(sd_model=SimpleNamespace(sd_checkpoint_info=SimpleNamespace(title="ckpt.safetensors", sha256="abc123")))
     monkeypatch.setitem(sys.modules, "modules.sd_models", fake_sd_models)
     assert b_state.loaded_model_hash() == "abc123"
-
-    class GoodEntry:
-        model = SimpleNamespace(model=SimpleNamespace())
-        device = "cuda:0"
-
-        def model_loaded_memory(self):
-            return 512 * 1024 * 1024
-
-    class BadEntry:
-        @property
-        def model(self):
-            raise RuntimeError("corrupt")
-
-    fake_mm = types.ModuleType("backend.memory_management")
-    fake_mm.current_loaded_models = [GoodEntry(), BadEntry()]
-    monkeypatch.setitem(sys.modules, "backend.memory_management", fake_mm)
-    weights = b_state.loaded_weights()
-    assert len(weights) == 2 and weights[0]["memory_mb"] == 512 and "RuntimeError" in weights[1]["name"]
 
     # Torch CUDA & MPS capability probes
     fake_torch_cuda = types.ModuleType("torch")

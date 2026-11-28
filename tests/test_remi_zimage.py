@@ -36,7 +36,6 @@ from backend.nn.lumina import NextDiT
 from backend.nn.moss_diffusers import (
     is_dmd2_lora,
     is_kromoss_variant,
-    kromoss_dmd2_workflow_advice,
     moss_lora_key_map,
 )
 from backend.nn.zimage_diffusers import (
@@ -337,13 +336,4 @@ def test_moss_kromoss_dmd2_detection_lora_mapping_and_advice():
     assert km["base_model.model.transformer.layers.0.proj.q"] == ("diffusion_model.layers.0.proj.qkv.weight", (0, 0, 32))
     assert km["transformer.layers.0.proj.ffn_up"] == ("diffusion_model.layers.0.proj.ffn_up_gate.weight", (0, 0, 64))
     assert km["lycoris_layers_0_proj_ffn_gate"] == ("diffusion_model.layers.0.proj.ffn_up_gate.weight", (0, 64, 64))
-
-    p_kromoss = SimpleNamespace(
-        sd_model=SimpleNamespace(sd_checkpoint_info=SimpleNamespace(name="Kromoss-BF16.safetensors")),
-        prompt="poster design <lora:moss_dmd2_8steps:1.0>",
-        steps=30,
-        cfg_scale=4.0,
-    )
-    notes = kromoss_dmd2_workflow_advice(p_kromoss)
-    assert any("8 steps" in n and "CFG 1.0" in n for n in notes)
     assert dynamic_args is not None

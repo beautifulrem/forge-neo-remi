@@ -147,17 +147,18 @@ def test_dit_capabilities_ext_structured_advice_and_dir_loaders(tmp_path, monkey
     assert ext._ernie_structured_advice(None) == []
     assert ext._fibo_structured_advice(None) == []
 
-    for key, cls_name, loader in (
-        ("z", "ZImageTransformer2DModel", (ext._is_zimage_dir, ext._load_zimage_dir)),
-        ("e", "ErnieImageTransformer2DModel", (ext._is_ernie_dir, ext._load_ernie_dir)),
-        ("f", "FiboTransformer2DModel", (ext._is_fibo_dir, ext._load_fibo_dir)),
+    caps = {cap.name: cap for cap in ext.register_extended_dit_capabilities()}
+    for key, cls_name in (
+        ("zimage", "ZImageTransformer2DModel"),
+        ("ernie", "ErnieImageTransformer2DModel"),
+        ("fibo", "FiboTransformer2DModel"),
     ):
         d = tmp_path / f"dir_{key}"
         (d / "transformer").mkdir(parents=True)
         (d / "transformer" / "config.json").write_text(json.dumps({"_class_name": cls_name}))
         save_file({"img_in.weight": torch.zeros(2, 2)}, str(d / "transformer" / "diffusion_pytorch_model.safetensors"))
-        assert loader[0](d) is True
-        sd, _ = loader[1](d)
+        assert caps[key].is_diffusers_dir(d) is True
+        sd, _ = caps[key].load_diffusers_dir(d)
         assert "model.diffusion_model.img_in.weight" in sd
 
 
@@ -228,7 +229,6 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
         }
     )
     assert "layers.0.proj.qkv" in split_km
-    assert md.kromoss_dmd2_workflow_advice(SimpleNamespace(sd_model=None, prompt="a")) == []
 
     # ERNIE
     with pytest.raises(FileNotFoundError):
@@ -390,57 +390,6 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
         )
     )
     assert len(f_advice) == 2
-
-
-def test_quant_formats_and_attention_selection(monkeypatch):
-    from backend import attention as attn_mod
-    from backend.nn import dit_registry
-    from backend.nn import quant_formats as qf
-
-    def comfy_meta(fmt: str, extra: dict | None = None) -> torch.Tensor:
-        payload = {"format": fmt, **(extra or {})}
-        return torch.tensor(list(json.dumps(payload).encode("utf-8")), dtype=torch.uint8)
-
-    info_int8 = qf.detect_quant_format({"a.weight": torch.zeros(2, 2, dtype=torch.int8), "a.comfy_quant": comfy_meta("int8_tensorwise")})
-    assert info_int8.to_dict()["format_id"] == "int8_tensorwise"
-    assert qf.detect_quant_format({"a.weight": torch.zeros(2, 2), "a.comfy_quant": comfy_meta("float8_e4m3fn_rowwise")}).format_id == "fp8_e4m3_rowwise"
-    assert qf.detect_quant_format({"a.weight": torch.zeros(2, 2), "a.comfy_quant": comfy_meta("float8_e5m2")}).format_id == "fp8_e5m2"
-    assert qf.detect_quant_format({"a.weight": torch.zeros(2, 2), "a.comfy_quant": comfy_meta("fp8")}).format_id == "fp8_e4m3"
-
-    assert qf._decode_comfy_quant(torch.tensor([255], dtype=torch.uint8)) == {}
-    assert qf._parse_unsloth_meta({"unsloth_metadata": {"a": 1}}) == {"a": 1}
-    assert qf._parse_unsloth_meta({"unsloth_metadata": "{bad"}) == {}
-
-    assert qf.detect_quant_format({"a._weight_qdata": torch.zeros(2, 2, dtype=torch.int8)}, {"unsloth_metadata": {"activation_rotation": "convrot"}}).format_id == "int8_convrot"
-    assert qf.detect_quant_format({"a._weight_qdata": torch.zeros(2, 2, dtype=torch.int8)}).format_id == "int8_tensorwise"
-    assert qf.detect_quant_format({"a._weight_qdata": torch.zeros(2, 2, dtype=torch.float8_e4m3fn)}, {"unsloth_metadata": {"fp8_granularity": "per_row"}}).format_id == "fp8_e4m3_rowwise"
-    assert qf.detect_quant_format({"a._weight_qdata": torch.zeros(2, 2, dtype=torch.uint8)}, {"unsloth_metadata": {"scheme": "nvfp4"}}).format_id == "nvfp4"
-
-    assert qf.detect_quant_format({"a.weight": torch.zeros(2, 2, dtype=torch.float8_e5m2)}).format_id == "fp8_e5m2"
-    assert qf.detect_quant_format({"a.weight": torch.zeros(2, 2, dtype=torch.float16)}).format_id == "fp16"
-    assert qf.detect_quant_format({"a.weight": torch.zeros(2, 2, dtype=torch.float32)}).format_id == "fp32"
-    assert qf.detect_quant_format({"a.weight": torch.zeros(2, 2, dtype=torch.bfloat16)}).format_id == "bf16"
-
-    monkeypatch.setattr(dit_registry, "get_dit_capability", lambda key: SimpleNamespace(int8_convrot_filter=lambda _: True) if key == "custom_dit" else None)
-    assert qf.quant_formats_for_dit("unknown_dit") == ("bf16", "fp8", "gguf")
-    assert qf.quant_formats_for_dit("custom_dit") == ("bf16", "fp8", "int8_convrot", "gguf")
-
-    assert "unknown" in (qf.backend_incompatibility_reason("nope") or "")
-    assert "max head_dim" in (qf.backend_incompatibility_reason("flash", device="cuda", head_dim=512) or "")
-    assert "head_dims" in (qf.backend_incompatibility_reason("sage3", device="cuda", head_dim=96) or "")
-    assert qf.backend_incompatibility_reason("flash", device="cuda", head_dim=128, has_mask=True, mask_is_causal=True) is None
-    assert "boolean" in (qf.backend_incompatibility_reason("xformers", device="cuda", head_dim=128, has_mask=True, mask_is_bool=True) or "")
-    assert "additive" in (qf.backend_incompatibility_reason("sage3", device="cuda", head_dim=128, has_mask=True, mask_is_bool=False) or "")
-    assert "GQA" in (qf.backend_incompatibility_reason("sage2", device="cuda", head_dim=128, needs_gqa=True) or "")
-    assert "graph-safe" in (qf.backend_incompatibility_reason("xformers", device="cuda", head_dim=128, compiled=True) or "")
-
-    assert qf.select_attention_backend(preferred="sdpa", device="cpu", available_backends=["sdpa"])[0] == "sdpa"
-    assert qf.select_attention_backend(device="meta", available_backends=["unknown"]) == ("basic", "fallback to basic attention")
-
-    monkeypatch.setattr(attn_mod, "attention_pytorch", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("sdpa fail")))
-    monkeypatch.setattr(attn_mod, "attention_basic", lambda q, k, v, heads, **kw: q + 1.0)
-    out = qf.safe_attention_call(torch.zeros(1, 4, 8), torch.zeros(1, 4, 8), torch.zeros(1, 4, 8), 2, causal=True)
-    assert float(out.sum()) == 32.0
 
 
 def test_dit_control_patch_edge_cases_and_union_patcher(tmp_path, monkeypatch):

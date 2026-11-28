@@ -17,9 +17,9 @@ import pytest
 from PIL import Image, ImageFile, PngImagePlugin
 
 from remi.jobs import importers
-from remi.jobs.importers import ImportFailed, ImportItem, ImportReport, Mapper, note, note_text
+from remi.jobs.importers import ImportFailed, ImportItem, ImportReport, Mapper, note
 from remi.server.testing import server_app
-from remi.testing import webui_state
+from remi.testing import note_text, webui_state
 
 
 @pytest.fixture(scope="module")

@@ -290,10 +290,6 @@ def iso(timestamp: float | None) -> str | None:
 # region Git
 
 
-def git_executable() -> str:
-    return os.environ.get("GIT", "git")
-
-
 def git_environment() -> dict[str, str]:
     """The environment of every git command: never ask for anything.
 
@@ -343,7 +339,7 @@ def run_git(args: list[str], *, cwd: str | os.PathLike | None = None, timeout: f
         options["start_new_session"] = True  # no controlling terminal: ssh cannot prompt
     try:
         process = subprocess.Popen(
-            [git_executable(), *args],
+            [os.environ.get("GIT", "git"), *args],
             cwd=cwd,
             env={**git_environment(), **(extra_env or {})},
             stdin=subprocess.DEVNULL,

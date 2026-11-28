@@ -27,7 +27,6 @@ from remi.prompt_tools.translate import (
     _libretranslate,
     _openai,
     generate_prompt,
-    has_cjk,
     translate,
 )
 
@@ -676,8 +675,6 @@ def test_upsample_prompt_warnings_modes_and_validation_errors():
 def test_translate_http_post_and_provider_error_paths(monkeypatch):
     cfg = _openai_cfg()
     assert cfg.cache_key == "openai:http://127.0.0.1:8080/v1:qwen3.5-9b-pup"
-    assert has_cjk("一只猫") is True
-    assert has_cjk("a cat") is False
 
     # MAX_CHARS guard
     with pytest.raises(TranslationError) as too_big:

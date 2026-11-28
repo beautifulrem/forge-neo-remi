@@ -79,27 +79,6 @@ class RuntimeBridge:
         sha256 = getattr(self._loaded_checkpoint_info(), "sha256", None)
         return sha256 if isinstance(sha256, str) and sha256 else None
 
-    def loaded_weights(self) -> list[dict[str, Any]]:
-        """Loaded weights held by the memory manager."""
-
-        memory_management = sys.modules.get("backend.memory_management")
-        items: list[dict[str, Any]] = []
-        for entry in list(getattr(memory_management, "current_loaded_models", None) or []):
-            try:
-                patcher = entry.model
-                inner = getattr(patcher, "model", None) if patcher is not None else None
-                memory = int(entry.model_loaded_memory())
-                items.append(
-                    {
-                        "name": type(inner).__name__ if inner is not None else "?",
-                        "memory_mb": memory // 2**20 if memory > 0 else None,
-                        "device": str(entry.device) if entry.device is not None else None,
-                    }
-                )
-            except Exception as error:
-                items.append({"name": f"? ({type(error).__name__})", "memory_mb": None, "device": None})
-        return items
-
     def is_busy(self) -> bool:
         state = self._state()
         if state is None:

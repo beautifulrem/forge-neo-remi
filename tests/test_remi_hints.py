@@ -92,6 +92,6 @@ def test_the_core_params_carry_the_legacy_hint_map(webui):
 
 def test_every_hint_is_translated():
     catalog = json.loads((ROOT / "localizations" / "zh_CN.json").read_text(encoding="utf-8"))
-    texts = hints.all_hints()
+    texts = [text for name, value in vars(hints).items() if name.isupper() for text in (value.values() if isinstance(value, dict) else (value,))]
     assert len(texts) == 26
     assert [text for text in texts if not catalog.get(text)] == []

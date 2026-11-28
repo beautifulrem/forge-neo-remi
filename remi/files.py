@@ -809,7 +809,7 @@ class FileStore:
                     if self._db.execute("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ? AND missing_since IS NOT NULL", (existing.id,)).rowcount:
                         added += 1
                 continue
-            if self._was_removed(real):
+            if self._removed_as(real):
                 continue
             infotext = width = height = None
             try:
@@ -826,13 +826,10 @@ class FileStore:
             added += 1
         return added
 
-    def _was_removed(self, path: str) -> bool:
-        return bool(self._removed_as(path))
-
     def is_removed(self, path: str | os.PathLike) -> bool:
         """``path`` was taken out of the gallery (kept on disk)."""
 
-        return self._was_removed(os.path.realpath(path))
+        return bool(self._removed_as(os.path.realpath(path)))
 
     # endregion
 
@@ -996,12 +993,3 @@ def _walk_images_under(directories: Iterable[str | os.PathLike]) -> Iterator[tup
                     candidate = os.path.join(current, name)
                     if not os.path.islink(candidate):
                         yield candidate, real
-
-
-def _walk_images(directories: Iterable[str | os.PathLike]) -> Iterator[str]:
-    """The image files below ``directories``, each folder walked once: two
-    settings can name one folder in different case (macOS keeps the case it
-    is given, realpath too), or one folder inside another."""
-
-    for path, _root in _walk_images_under(directories):
-        yield path

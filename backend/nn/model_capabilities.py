@@ -506,13 +506,6 @@ def capability_summary_for_preset(
     return summary.to_dict()
 
 
-def resolve_capabilities_for_preset(preset: str | None) -> frozenset[str]:
-    """Return the capability token set for ``preset``."""
-
-    summary = capability_summary_for_preset(preset)
-    return frozenset(summary["capabilities"])
-
-
 def all_preset_capability_summaries() -> dict[str, dict[str, Any]]:
     """Capability summaries for all 15 ``PresetArch`` values plus any extra registered DiTs."""
 

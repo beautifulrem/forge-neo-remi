@@ -70,11 +70,6 @@ def is_diffusers_flux3_transformer(state_dict: dict) -> bool:
     return "early_stream_modulations.image.linear.weight" in keys and ("x_embedders.image.weight" in keys or any(k.startswith("single_transformer_blocks.0.") for k in keys))
 
 
-def is_native_flux3_transformer(state_dict: dict) -> bool:
-    keys = {_strip_prefix(k) for k in state_dict}
-    return "content_mode_blocks.image.0.attn_out.weight" in keys and "single_stream_modulations.txt.lin.weight" in keys
-
-
 def _split_param(key: str) -> tuple[str, str]:
     module, _, param = key.rpartition(".")
     if param in _PARAMS and module:

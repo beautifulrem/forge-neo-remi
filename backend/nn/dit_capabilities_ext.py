@@ -13,10 +13,7 @@ and by each extended engine on initialization.
 
 from __future__ import annotations
 
-import os
 from typing import Any
-
-import torch
 
 from backend.nn.dit_registry import DiTCapability, register_dit_capability
 from backend.nn.ernie_diffusers import (
@@ -156,30 +153,6 @@ def _fibo_structured_advice(p, *, opts=None) -> list:
     return items
 
 
-def _is_zimage_dir(path: os.PathLike | str) -> bool:
-    return is_zimage_checkpoint_dir(path)
-
-
-def _load_zimage_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    return load_zimage_diffusers_dir(path)
-
-
-def _is_ernie_dir(path: os.PathLike | str) -> bool:
-    return is_ernie_checkpoint_dir(path)
-
-
-def _load_ernie_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    return load_ernie_diffusers_dir(path)
-
-
-def _is_fibo_dir(path: os.PathLike | str) -> bool:
-    return is_fibo_checkpoint_dir(path)
-
-
-def _load_fibo_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    return load_fibo_diffusers_dir(path)
-
-
 def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
     """Idempotently register ``zimage``, ``ernie``, and ``fibo`` in ``dit_registry``."""
 
@@ -196,9 +169,9 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             fp8_rowwise=True,
             int8_convrot_filter=lambda k: k.startswith(("layers.", "noise_refiner.", "context_refiner.")) and k.endswith(ZIMAGE_INT8_LINEAR_SUFFIXES),
             diffusers_arch="z-image/diffusers",
-            is_diffusers_dir=_is_zimage_dir,
+            is_diffusers_dir=is_zimage_checkpoint_dir,
             diffusers_primary_file=zimage_diffusers_primary_file,
-            load_diffusers_dir=_load_zimage_dir,
+            load_diffusers_dir=load_zimage_diffusers_dir,
             is_diffusers_single_file=is_diffusers_zimage_transformer,
             convert_diffusers_single_file=convert_diffusers_zimage_transformer,
             block_attr="layers",
@@ -234,9 +207,9 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             fp8_rowwise=True,
             int8_convrot_filter=lambda k: k.startswith("layers.") and k.endswith(ERNIE_INT8_LINEAR_SUFFIXES),
             diffusers_arch="ernie-image/diffusers",
-            is_diffusers_dir=_is_ernie_dir,
+            is_diffusers_dir=is_ernie_checkpoint_dir,
             diffusers_primary_file=ernie_diffusers_primary_file,
-            load_diffusers_dir=_load_ernie_dir,
+            load_diffusers_dir=load_ernie_diffusers_dir,
             block_attr="layers",
             compile_preset="ERNIE-Image per-block",
             matches_engine=lambda model: bool(getattr(model, "is_ernie_engine", False) or type(model).__name__ == "ErnieImage"),
@@ -270,9 +243,9 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             fp8_rowwise=True,
             int8_convrot_filter=lambda k: k.startswith("transformer_blocks.") and k.endswith(FIBO_INT8_LINEAR_SUFFIXES),
             diffusers_arch="fibo-2.0/diffusers",
-            is_diffusers_dir=_is_fibo_dir,
+            is_diffusers_dir=is_fibo_checkpoint_dir,
             diffusers_primary_file=fibo_diffusers_primary_file,
-            load_diffusers_dir=_load_fibo_dir,
+            load_diffusers_dir=load_fibo_diffusers_dir,
             block_attr="transformer_blocks",
             compile_preset="Fibo-2.0 per-block",
             matches_engine=lambda model: bool(getattr(model, "is_fibo_engine", False) or type(model).__name__ == "Fibo2"),

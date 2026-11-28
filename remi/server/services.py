@@ -236,7 +236,7 @@ class Services:
             if callable(prune_missing):
                 days = _positive(option("remi_upload_retention_days", 7), 7)
                 prune_missing(days * 86400)
-            prune_meta = getattr(gallery, "prune_meta", None) or getattr(gallery, "_prune_meta", None)
+            prune_meta = getattr(gallery, "prune_meta", None)
             if callable(prune_meta):
                 prune_meta()
         except Exception:

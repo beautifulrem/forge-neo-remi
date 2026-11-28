@@ -62,15 +62,6 @@ def pack_frame(fmt: int, job_seq: int, step: int, data: bytes) -> bytes:
     return _HEADER.pack(FRAME_PREVIEW, fmt, job_seq & 0xFFFFFFFF, max(0, step) & 0xFFFFFFFF) + data
 
 
-def unpack_frame(frame: bytes) -> PreviewFrame:
-    if len(frame) < HEADER_SIZE:
-        raise ValueError("frame too short")
-    kind, fmt, job_seq, step = _HEADER.unpack_from(frame)
-    if kind != FRAME_PREVIEW or fmt not in FORMAT_NAMES:
-        raise ValueError(f"unknown frame type {kind}/{fmt}")
-    return PreviewFrame(fmt, job_seq, step, frame[HEADER_SIZE:])
-
-
 class Subscriber(Protocol):
     """Receives events from any thread; must not block."""
 

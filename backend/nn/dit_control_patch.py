@@ -46,17 +46,6 @@ logger = logging.getLogger("ControlNet")
 
 _CONTROL_PREFIXES = ("control_model.", "diffusion_model.", "model.", "net.")
 
-FUN_UNION_CONTROL_TYPES: tuple[str, ...] = (
-    "canny",
-    "hed",
-    "depth",
-    "pose",
-    "mlsd",
-    "scribble",
-    "inpaint",
-    "tile",
-)
-
 
 # region Prefix stripping & family auto-detection
 
@@ -142,12 +131,6 @@ def detect_dit_control_family(state_dict_or_keys: Mapping[str, Any] | Iterable[s
                 return "zimage"
 
     return None
-
-
-def is_fun_controlnet_union(state_dict: Mapping[str, Any]) -> bool:
-    """True for Qwen-Image-2.1 or Z-Image Fun ControlNet-Union checkpoints."""
-
-    return detect_dit_control_family(state_dict) in ("qwen21", "zimage")
 
 
 def active_control_family() -> str:

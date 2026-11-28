@@ -247,27 +247,4 @@ def moss_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
     return key_map
 
 
-def kromoss_dmd2_workflow_advice(p, *, opts=None) -> list[str]:
-    """Targeted workflow hints for Kromoss / MOSS-Image 8-step DMD/DMD2 runs."""
-
-    from backend.nn.dit_registry import _prompt_and_checkpoint_names
-
-    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
-    is_kromoss = is_kromoss_variant(ckpt_name)
-    has_dmd2 = any(is_dmd2_lora(name) for name in lora_names) or bool(ckpt_name and _DMD2_RE.search(ckpt_name))
-    if not (is_kromoss or has_dmd2):
-        return []
-
-    advice: list[str] = []
-    steps = getattr(p, "steps", None)
-    cfg = getattr(p, "cfg_scale", None)
-    if (isinstance(steps, (int, float)) and steps > 12) or (isinstance(cfg, (int, float)) and cfg > 1.5):
-        label = "Kromoss" if is_kromoss else "MOSS-Image DMD2"
-        advice.append(
-            f"{label} 8-step DMD/DMD2 detected with steps={steps}, cfg={cfg}: "
-            "switch to 8 steps and CFG 1.0 for optimal speed and typography fidelity."
-        )
-    return advice
-
-
 # endregion

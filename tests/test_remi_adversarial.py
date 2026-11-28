@@ -22,9 +22,9 @@ from remi import networks as networks_mod
 from remi.files import FileError, FileStore
 from remi.jobs import JobQueue, JobStore
 from remi.jobs.chains import ChainRunner, ChainStore, StageSpec
-from remi.realtime import FORMAT_JPEG, EventBus, PreviewFrame, unpack_frame
+from remi.realtime import FORMAT_JPEG, EventBus, PreviewFrame
 from remi.server.limits import BodyLimitMiddleware, size
-from remi.server.testing import WS_URL, StubExecutor, server_app
+from remi.server.testing import WS_URL, StubExecutor, server_app, unpack_frame
 from remi.testing import webui_state
 from remi.ui import Context, ParamError, nodes
 from remi.worker import JobEnvelope, MlxEnvironment, MlxSidecarWorker, SubprocessWorker, WorkerMessage, WorkerProgress, encode_message

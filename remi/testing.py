@@ -17,7 +17,7 @@ import json
 import os
 import tempfile
 import warnings
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -333,6 +333,17 @@ def verify_extension_contract(
     )
 
 
+def note_text(entry: Mapping[str, Any] | str) -> str:
+    """A note as plain English text (tests)."""
+
+    if isinstance(entry, str):
+        return entry
+    text = str(entry.get("message", ""))
+    for key, value in (entry.get("values") or {}).items():
+        text = text.replace("{{" + key + "}}", str(value))
+    return text
+
+
 def assert_extension_contract(extension_dir: str | Path, **kwargs: Any) -> ExtensionContractReport:
     """Assert that :func:`verify_extension_contract` succeeds and return the report."""
 
@@ -349,6 +360,7 @@ __all__ = [
     "ExtensionContractReport",
     "assert_extension_contract",
     "collect_ui_strings",
+    "note_text",
     "processing_script_classes",
     "verify_extension_contract",
     "webui_state",

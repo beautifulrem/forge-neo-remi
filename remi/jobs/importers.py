@@ -123,17 +123,6 @@ def note(message: str, **values: str | int) -> Note:
     return {"message": message, "values": values}
 
 
-def note_text(entry: Note | str) -> str:
-    """A note as plain English text (logs)."""
-
-    if isinstance(entry, str):
-        return entry
-    text = str(entry.get("message", ""))
-    for key, value in (entry.get("values") or {}).items():
-        text = text.replace("{{" + key + "}}", str(value))
-    return text
-
-
 class ImportFailed(ValueError):
     """An import that cannot start (no database, unreadable file)."""
 

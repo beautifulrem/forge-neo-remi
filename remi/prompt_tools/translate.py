@@ -34,7 +34,6 @@ MAX_CHARS = 20_000
 TIMEOUT = (5, 60)
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 """what is read of a provider's answer (a long prompt and its JSON envelope fit well within)"""
-CJK_RE = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]")
 
 
 class TranslationError(RuntimeError):
@@ -92,10 +91,6 @@ class ProviderConfig:
 
 def language_name(code: str) -> str:
     return {"en": "English", "zh": "Simplified Chinese", "zh_CN": "Simplified Chinese", "zh_TW": "Traditional Chinese", "ja": "Japanese", "ko": "Korean", "ru": "Russian", "de": "German", "fr": "French", "es": "Spanish"}.get(code, code)
-
-
-def has_cjk(text: str) -> bool:
-    return CJK_RE.search(text) is not None
 
 
 Post = Callable[[str, Mapping[str, str], Any], Any]

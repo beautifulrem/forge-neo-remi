@@ -1,11 +1,9 @@
-"""Unit tests for Unified DiT ControlNet-Union (``backend/nn/dit_control_patch.py``),
-quantization format detection & attention backend matrix (``backend/nn/quant_formats.py``),
+"""Unit tests for Unified DiT ControlNet-Union (``backend/nn/dit_control_patch.py``)
 and ControlNet UI family filtering hooks.
 """
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +14,6 @@ from safetensors.torch import save_file
 from backend import operations
 from backend.args import dynamic_args
 from backend.nn.dit_control_patch import (
-    FUN_UNION_CONTROL_TYPES,
     DiTControlNetUnionPatcher,
     DiTControlPatch,
     FunControlNetUnionPatch,
@@ -24,19 +21,10 @@ from backend.nn.dit_control_patch import (
     ZImageFunControlNet,
     active_control_family,
     detect_dit_control_family,
-    is_fun_controlnet_union,
     normalize_zimage_control_state_dict,
 )
 from backend.nn.lumina import NextDiT
-from backend.nn.quant_formats import (
-    ATTENTION_CAPABILITY_MATRIX,
-    detect_quant_format,
-    quant_formats_for_dit,
-    safe_attention_call,
-    select_attention_backend,
-)
 from backend.nn.qwen21 import QwenImage21Transformer2DModel
-from backend.nn.svdq import svdq_quant_metadata, svdq_supported_architectures
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -85,7 +73,6 @@ def _tiny_nextdit(n_layers: int = 4) -> NextDiT:
 
 
 def test_qwen21_fun_controlnet_union_zero_gate_129ch_and_prefix_kv_invalidation():
-    assert len(FUN_UNION_CONTROL_TYPES) == 8
     dit = _tiny_qwen21(num_layers=4)
 
     # 129-ch equivalent in tiny space: 8 control + 1 mask + 8 masked_latent = 17
@@ -109,7 +96,6 @@ def test_qwen21_fun_controlnet_union_zero_gate_129ch_and_prefix_kv_invalidation(
     # Auto-detection + from_state_dict round-trip (also test 16 even layers on 32-layer config)
     sd = ctrl.state_dict()
     assert detect_dit_control_family(sd) == "qwen21"
-    assert is_fun_controlnet_union(sd) is True
     assert detect_dit_control_family({f"control_model.{k}": v for k, v in sd.items()}) == "qwen21"
 
     reloaded = Qwen21FunControlNet.from_state_dict(sd, metadata={"control_num_base_layers": "4"})
@@ -200,7 +186,6 @@ def test_zimage_fun_controlnet_union_zero_gate_and_diffusers_key_normalization()
 
     sd = ctrl.state_dict()
     assert detect_dit_control_family(sd) == "zimage"
-    assert is_fun_controlnet_union(sd) is True
 
     # Verify Diffusers-style split to_q/to_k/to_v + control_all_x_embedder.2-1 normalization
     diffusers_sd: dict[str, torch.Tensor] = {}
@@ -301,74 +286,6 @@ def test_patcher_builder_and_global_state_family_filtering(tmp_path, monkeypatch
     monkeypatch.setattr(dynamic_args, "qwen21", False)
     monkeypatch.setattr(dynamic_args, "zimage", True, raising=False)
     assert active_control_family() == "zimage"
-
-
-def test_quant_format_detection_and_attention_capability_matrix():
-    # 1. INT8-ConvRot (comfy_quant)
-    int8_sd = {
-        "layers.0.proj.weight": torch.zeros(16, 256, dtype=torch.int8),
-        "layers.0.proj.weight_scale": torch.ones(16, 1),
-        "layers.0.proj.comfy_quant": torch.tensor(list(b'{"format":"int8_tensorwise","convrot":true,"convrot_groupsize":256}'), dtype=torch.uint8),
-    }
-    info_int8 = detect_quant_format(int8_sd)
-    assert info_int8.format_id == "int8_convrot" and info_int8.label == "INT8-ConvRot" and info_int8.convrot_groupsize == 256
-
-    # 2. TorchAO FP8 per-row
-    fp8_sd = {
-        "layers.0.q._weight_qdata": torch.zeros(16, 16, dtype=torch.float8_e4m3fn),
-        "layers.0.q._weight_scale": torch.ones(16, 1),
-    }
-    info_fp8 = detect_quant_format(fp8_sd, {"unsloth_metadata": json.dumps({"scheme": "fp8", "fp8_granularity": "per_row"})})
-    assert info_fp8.format_id == "fp8_e4m3_rowwise" and info_fp8.label == "FP8"
-
-    # 3. NVFP4
-    nvfp4_sd = {
-        "blocks.0.w.weight": torch.zeros(16, 8, dtype=torch.uint8),
-        "blocks.0.w.comfy_quant": torch.tensor(list(b'{"format":"nvfp4"}'), dtype=torch.uint8),
-    }
-    info_nvfp4 = detect_quant_format(nvfp4_sd)
-    assert info_nvfp4.format_id == "nvfp4" and info_nvfp4.label == "NVFP4"
-
-    # 4. SVDQuant W4A4 + svdq.py helper
-    svdq_sd = {
-        "layers.0.qkv.qweight": torch.zeros(16, 8, dtype=torch.int8),
-        "layers.0.qkv.wscales": torch.ones(16, 1),
-        "layers.0.qkv.proj_down": torch.zeros(32, 16),
-        "layers.0.qkv.proj_up": torch.zeros(16, 32),
-    }
-    info_svdq = detect_quant_format(svdq_sd)
-    assert info_svdq.format_id == "svdq_w4a4" and info_svdq.svdq_rank == 16
-    assert svdq_quant_metadata(svdq_sd) == info_svdq
-    assert "zimage" in svdq_supported_architectures()
-
-    # 5. GGUF synthetic tensor
-    fake_gguf = torch.zeros(16, dtype=torch.uint8)
-    fake_gguf.gguf_cls = object()
-    fake_gguf.tensor_type = SimpleNamespace(name="Q4_K_M")
-    info_gguf = detect_quant_format({"blocks.0.weight": fake_gguf})
-    assert info_gguf.format_id == "gguf" and "Q4_K_M" in info_gguf.gguf_types
-
-    # 6. Per-DiT format matrix
-    assert {"bf16", "fp8", "int8_convrot", "gguf"} <= set(quant_formats_for_dit("zimage"))
-
-    # 7. Attention backend capability matrix & safe fallbacks
-    assert set(ATTENTION_CAPABILITY_MATRIX) >= {"sage3", "sage2", "sage1", "flash", "sdpa", "basic"}
-    sel, reason = select_attention_backend(preferred="flash", device="cuda", head_dim=128, has_mask=True, mask_is_causal=False, available_backends=["flash", "sdpa", "basic"])
-    assert sel == "sdpa" and reason is not None and "mask" in reason
-
-    sel_mps, reason_mps = select_attention_backend(preferred="sage2", device="mps", head_dim=128, available_backends=["sage2", "sdpa"])
-    assert sel_mps == "sdpa" and reason_mps is not None and "mps" in reason_mps
-
-    sel_head, reason_head = select_attention_backend(preferred="sage1", device="cuda", head_dim=80, available_backends=["sage1", "sdpa"])
-    assert sel_head == "sdpa" and reason_head is not None
-
-    # Real CPU safe_attention_call with 4D bool mask falls back cleanly to SDPA/basic
-    q = torch.randn(1, 4, 32)
-    k = torch.randn(1, 4, 32)
-    v = torch.randn(1, 4, 32)
-    bool_mask = torch.ones(1, 1, 4, 4, dtype=torch.bool).tril()
-    out = safe_attention_call(q, k, v, heads=2, mask=bool_mask, preferred="flash")
-    assert out.shape == (1, 4, 32) and torch.isfinite(out).all()
 
 
 def test_fun_controlnet_union_follows_the_units_start_and_end_steps():

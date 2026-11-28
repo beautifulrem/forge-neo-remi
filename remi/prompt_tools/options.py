@@ -83,9 +83,6 @@ DEFAULTS: dict[str, Any] = {
     "prompt_tools_generate_instructions": "",
 }
 
-TAG_OPTION_KEYS = tuple(key for key in DEFAULTS if key.startswith("tac_"))
-TOOL_OPTION_KEYS = tuple(key for key in DEFAULTS if key.startswith("prompt_tools_"))
-
 
 def option(name: str, default: Any = None) -> Any:
     """A setting's value (its default here when unset or unregistered)."""

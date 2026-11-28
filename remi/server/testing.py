@@ -23,11 +23,21 @@ from PIL import Image
 
 from remi.core import JobContext
 from remi.jobs import Job, JobResult, run_inline
+from remi.realtime import _HEADER, FORMAT_NAMES, FRAME_PREVIEW, HEADER_SIZE, PreviewFrame
 from remi.server.auth import Auth
 
 BASE_URL = "http://127.0.0.1:7860"
 WS_URL = "ws://127.0.0.1:7860/api/v2/ws"
 """TestClient.websocket_connect ignores ``base_url``: pass full URLs."""
+
+
+def unpack_frame(frame: bytes) -> PreviewFrame:
+    if len(frame) < HEADER_SIZE:
+        raise ValueError("frame too short")
+    kind, fmt, job_seq, step = _HEADER.unpack_from(frame)
+    if kind != FRAME_PREVIEW or fmt not in FORMAT_NAMES:
+        raise ValueError(f"unknown frame type {kind}/{fmt}")
+    return PreviewFrame(fmt, job_seq, step, frame[HEADER_SIZE:])
 
 
 class FakeState:

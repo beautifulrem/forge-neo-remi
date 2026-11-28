@@ -475,7 +475,7 @@ def test_gallery_list_is_non_destructive_on_transient_missing_file_and_nan_curso
         assert restored_total == 2
         restored_child = next(it for it in restored_items if it.record.id == child.id)
         assert restored_child.starred is True
-        assert [b["id"] for b in index.boards_for_file(child.id)] == [board["id"]]
+        assert [it.record.id for it in index.list(GalleryQuery(board_id=board["id"]))[0]] == [child.id]
         assert [n["file_id"] for n in index.lineage_for(child.id)["ancestors"]] == [parent.id]
         assert json.loads(json.dumps(board["id"])) == board["id"]
     finally:

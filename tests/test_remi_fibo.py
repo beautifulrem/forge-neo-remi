@@ -39,7 +39,6 @@ from backend.nn.fibo import (
     FIBO_LICENSE_NOTICE,
     VGL_REQUIRED_FIELDS,
     FiboTransformer2DModel,
-    build_vgl_prompt,
     fast_forward_fibo,
     fibo_lora_key_map,
     fibo_workflow_advice,
@@ -98,11 +97,15 @@ def test_fibo_vgl_json_protocol_and_license_metadata():
     assert Fibo2.license == "CC-BY-NC-4.0"
     assert Fibo2.commercial_use is False
 
-    vgl = build_vgl_prompt(
-        "A red ceramic teapot on a walnut table",
-        objects=[{"description": "glossy red ceramic teapot", "location": "center", "relationship": "resting on table", "relative_size": "medium", "shape_and_color": "round red"}],
-        style_medium="studio photograph",
-    )
+    vgl = {
+        "short_description": "A red ceramic teapot on a walnut table",
+        "objects": [{"description": "glossy red ceramic teapot", "location": "center", "relationship": "resting on table", "relative_size": "medium", "shape_and_color": "round red"}],
+        "background_setting": "natural cohesive environment",
+        "lighting": {"conditions": "natural daylight", "direction": "soft front-side key", "shadows": "gentle grounded shadows"},
+        "aesthetics": {"composition": "balanced rule-of-thirds framing", "color_scheme": "natural rich tones", "mood_atmosphere": "clear and lifelike"},
+        "photographic_characteristics": {"depth_of_field": "moderate", "focus": "sharp on primary subject", "camera_angle": "eye-level", "lens_focal_length": "50mm"},
+        "style_medium": "studio photograph",
+    }
     assert set(VGL_REQUIRED_FIELDS) <= set(vgl.keys())
     assert validate_vgl_prompt(vgl) == []
 
@@ -239,7 +242,18 @@ def test_fibo_quantization_diffusers_dir_lora_compile_and_engine(tmp_path, monke
     eng.ini_latent = torch.ones(1, 8, 2, 2)
     eng.fibo_do_reference = True
 
-    vgl_str = json.dumps(build_vgl_prompt("a lantern"), indent=2)
+    vgl_str = json.dumps(
+        {
+            "short_description": "a lantern",
+            "objects": [],
+            "background_setting": "dark alley",
+            "lighting": {"conditions": "warm glow", "direction": "center", "shadows": "soft"},
+            "aesthetics": {"composition": "centered", "color_scheme": "amber", "mood_atmosphere": "quiet"},
+            "photographic_characteristics": {"depth_of_field": "shallow", "focus": "sharp", "camera_angle": "eye-level", "lens_focal_length": "50mm"},
+            "style_medium": "photograph",
+        },
+        indent=2,
+    )
     eng.get_learned_conditioning([vgl_str])
     assert len(seen) == 1 and "\n" not in seen[0][0]
     assert len(dynamic_args.ref_latents) == 2 and eng.ini_latent is None

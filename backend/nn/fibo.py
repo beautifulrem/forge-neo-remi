@@ -140,62 +140,6 @@ def validate_vgl_prompt(vgl: Mapping[str, Any]) -> list[str]:
     return issues
 
 
-def build_vgl_prompt(
-    short_description: str,
-    *,
-    objects: list[dict[str, Any]] | None = None,
-    background_setting: str = "natural cohesive environment",
-    lighting: dict[str, str] | None = None,
-    aesthetics: dict[str, str] | None = None,
-    photographic_characteristics: dict[str, str] | None = None,
-    style_medium: str = "photograph",
-    edit_instruction: str | None = None,
-    reference_binding: dict[str, str] | None = None,
-    **extra: Any,
-) -> dict[str, Any]:
-    """Build a canonical, valid VGL 2.0 JSON dict for Bria Fibo 2.0."""
-
-    doc: dict[str, Any] = {
-        "short_description": short_description.strip(),
-        "objects": list(objects) if objects is not None else [],
-        "background_setting": background_setting,
-        "lighting": dict(
-            lighting
-            or {
-                "conditions": "natural daylight",
-                "direction": "soft front-side key",
-                "shadows": "gentle grounded shadows",
-            }
-        ),
-        "aesthetics": dict(
-            aesthetics
-            or {
-                "composition": "balanced rule-of-thirds framing",
-                "color_scheme": "natural rich tones",
-                "mood_atmosphere": "clear and lifelike",
-            }
-        ),
-        "photographic_characteristics": dict(
-            photographic_characteristics
-            or {
-                "depth_of_field": "moderate",
-                "focus": "sharp on primary subject",
-                "camera_angle": "eye-level",
-                "lens_focal_length": "50mm",
-            }
-        ),
-        "style_medium": style_medium,
-    }
-    if edit_instruction:
-        doc["edit_instruction"] = edit_instruction
-    if reference_binding:
-        doc["reference_binding"] = dict(reference_binding)
-    for k, v in extra.items():
-        if v is not None:
-            doc[k] = v
-    return doc
-
-
 def format_vgl_for_encoder(prompt: str) -> str:
     """Canonicalize VGL JSON into deterministic compact JSON for Qwen3-VL-4B,
     or return plain prose prompts untouched."""

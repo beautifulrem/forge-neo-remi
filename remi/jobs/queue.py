@@ -196,12 +196,6 @@ def _state() -> Any:
     return shared.state
 
 
-def _interrupt_after_current() -> bool:
-    """The setting "Don't Interrupt in the middle" (``interrupt_after_current``)."""
-
-    return bool(_option("interrupt_after_current", False))
-
-
 def _option(name: str, default: Any) -> Any:
     """A setting as the kind of ``default`` (``default`` without the WebUI, when
     unset or of another kind)."""
@@ -758,7 +752,7 @@ class JobQueue:
         once."""
 
         with self._cv:
-            if job_id not in self._interrupted and _interrupt_after_current():
+            if job_id not in self._interrupted and bool(_option("interrupt_after_current", False)):
                 self._after_current.add(job_id)
         self._signal(job_id, self._interrupted)
 
