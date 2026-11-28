@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import img2img from "@/api/mock/contract/img2img.json"
 import type { TabSchema } from "@/ui/schema"
-import { editorBinding, modeLayers, modeParams } from "./modes"
+import { editorBinding, modeLayers } from "./modes"
 
 const schema = img2img as unknown as TabSchema
 
@@ -22,16 +22,15 @@ describe("img2img modes → core params (real schema)", () => {
   const layersFor = (mode: string) => modeLayers(binding, (owner, name) => (owner === "core" && name === "mode" ? mode : schema.core.defaults[name]))
 
   it.each([
-    ["img2img", { canvas: true, active: null, mask: null }, ["init_img"]],
-    ["Sketch", { canvas: true, active: "sketch", mask: null }, ["init_img", "sketch"]],
-    ["Inpaint", { canvas: true, active: "mask", mask: "painted" }, ["init_img", "mask"]],
-    ["Inpaint sketch", { canvas: true, active: "sketch", mask: "sketch" }, ["init_img", "sketch"]],
-    ["Inpaint upload", { canvas: true, active: "mask_upload", mask: "uploaded" }, ["init_img", "mask_upload"]],
-    ["Batch", { canvas: false, active: null, mask: null }, []],
-  ])("%s", (mode, expected, params) => {
+    ["img2img", { canvas: true, active: null, mask: null }],
+    ["Sketch", { canvas: true, active: "sketch", mask: null }],
+    ["Inpaint", { canvas: true, active: "mask", mask: "painted" }],
+    ["Inpaint sketch", { canvas: true, active: "sketch", mask: "sketch" }],
+    ["Inpaint upload", { canvas: true, active: "mask_upload", mask: "uploaded" }],
+    ["Batch", { canvas: false, active: null, mask: null }],
+  ])("%s", (mode, expected) => {
     const layers = layersFor(mode)
     expect({ canvas: layers.canvas, active: layers.active?.param ?? null, mask: layers.mask }).toEqual(expected)
-    expect(modeParams(layers, binding)).toEqual(params)
   })
 
   it("has no editor without an image input", () => {

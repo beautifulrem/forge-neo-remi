@@ -10,7 +10,7 @@ import img2img from "@/api/mock/contract/img2img.json"
 import txt2img from "@/api/mock/contract/txt2img.json"
 import { buildIndex, inputsIn } from "./form-index"
 import { createFormStore } from "./form-store"
-import { TabForm } from "./SchemaForm"
+import { TabForm } from "@/test/schema-form"
 import { isInput, type TabSchema } from "./schema"
 import { jobRequest, tabOwners } from "./tab"
 

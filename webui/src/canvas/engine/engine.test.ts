@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { EditorDocument } from "./document"
-import { createMemoryRaster, MemoryRaster } from "./memory-raster"
+import { createMemoryRaster, MemoryRaster } from "@/test/memory-raster"
 import { createUploadCache, LayerSync } from "./sync"
 
 const W = 16

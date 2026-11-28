@@ -4,7 +4,7 @@ import type { ReactNode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { queryClient } from "@/api/queries"
 import { promptToolsApi } from "../api"
-import { TEST_CONFIG } from "../testing"
+import { TEST_CONFIG } from "@/test/prompt-tools-fixtures"
 import HistoryPanel from "./HistoryPanel"
 
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>

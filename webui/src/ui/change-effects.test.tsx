@@ -6,7 +6,7 @@ import { keys, queryClient } from "@/api/queries"
 import type { Bootstrap } from "@/api/types"
 import { actionRequest, resetOwners, runAction, runBulkChangeEffects } from "./actions"
 import { createFormStore, type FormStore } from "./form-store"
-import { TabForm } from "./SchemaForm"
+import { TabForm } from "@/test/schema-form"
 import { preloadViews } from "./lazy-views"
 import type { TabSchema } from "./schema"
 

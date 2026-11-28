@@ -49,7 +49,7 @@ describe("Gallery Boards, Lineage & Lightbox RGBA 4-backdrop", () => {
       const url = typeof input === "string" ? input : (input as Request).url
       const method = init?.method ?? (typeof input === "string" ? "GET" : (input as Request).method)
       if (url.endsWith("/boards") && method === "GET") {
-        return new Response(JSON.stringify(boards), { status: 200, headers: { "Content-Type": "application/json" } })
+        return new Response(JSON.stringify({ items: boards, total: boards.length }), { status: 200, headers: { "Content-Type": "application/json" } })
       }
       if (url.endsWith("/boards") && method === "POST") {
         const body = JSON.parse(String(init?.body ?? "{}")) as { name: string }

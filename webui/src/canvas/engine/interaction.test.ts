@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { isPainting } from "../state/activity"
 import { EditorDocument } from "./document"
 import { Interaction, type InteractionContext } from "./interaction"
-import { createMemoryRaster } from "./memory-raster"
+import { createMemoryRaster } from "@/test/memory-raster"
 
 function setup(layer: InteractionContext["layer"] = { key: "mask", kind: "mask" }) {
   const doc = new EditorDocument({ createRaster: createMemoryRaster, sync: { encode: async () => new Blob(), upload: async () => "id", delay: 10_000 } })

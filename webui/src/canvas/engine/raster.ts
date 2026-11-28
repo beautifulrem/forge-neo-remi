@@ -5,7 +5,7 @@
  * overlapping dabs of one stroke never build up.
  *
  * `CanvasRaster` is the browser implementation (a 2D canvas, GPU-backed);
- * `MemoryRaster` (memory-raster.ts) implements the same operations on a
+ * `MemoryRaster` (test/memory-raster.ts) implements the same operations on a
  * typed array for tests.
  */
 import type { Rect } from "../core/geometry"

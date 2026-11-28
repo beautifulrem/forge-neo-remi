@@ -11,7 +11,7 @@ import { IDLE } from "@/features/progress/run-machine"
 import { TOUCH_ONLY_QUERY } from "@/lib/use-media-query"
 import { useGenerateShortcuts } from "@/pages/generate/shortcuts"
 import { EditorDocument } from "../engine/document"
-import { createMemoryRaster, testImage } from "../engine/memory-raster"
+import { createMemoryRaster, testImage } from "@/test/memory-raster"
 import { useCanvasStaging } from "../state/staging"
 import { EditorBody } from "./EditorBody"
 

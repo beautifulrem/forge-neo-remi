@@ -73,15 +73,6 @@ export function resolutionFor(mp: number, ar: string): { width: number; height: 
   return { width: round16(w), height: round16(area / w) }
 }
 
-/** The box shrunk to fit the canvas if larger, then moved inside it, keeping its size. */
-export function clampBox(bbox: Box, width: number, height: number): Box {
-  const bw = Math.min(bbox[2] - bbox[0], width)
-  const bh = Math.min(bbox[3] - bbox[1], height)
-  const x1 = clamp(bbox[0], 0, width - bw)
-  const y1 = clamp(bbox[1], 0, height - bh)
-  return [x1, y1, x1 + bw, y1 + bh]
-}
-
 /** `bbox` moved by (dx, dy) pixels, kept inside the canvas. */
 export function moveBox(bbox: Box, dx: number, dy: number, width: number, height: number): Box {
   const w = bbox[2] - bbox[0]

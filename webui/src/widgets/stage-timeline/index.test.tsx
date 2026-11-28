@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { api } from "@/api/endpoints"
 import { createFormStore, type FormStore } from "@/ui/form-store"
-import { TabForm } from "@/ui/SchemaForm"
+import { TabForm } from "@/test/schema-form"
 import type { TabSchema } from "@/ui/schema"
 import { stageWindow } from "../_anima/schedule"
 import { widgetKeys } from "../_lib/i18n"

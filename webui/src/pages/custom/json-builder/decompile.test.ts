@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { compilePrompt } from "./compile"
-import { COMPILED, DRAFT } from "./testdata"
+import { COMPILED, DRAFT } from "@/test/json-builder-fixtures"
 import { decompilePrompt, restoreJsonParens, splitPrompt } from "./decompile"
 
 const errorOf = (input: unknown, width = 1024, height = 768) => {

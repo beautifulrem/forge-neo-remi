@@ -9,6 +9,7 @@ import { Check, Folder, FolderPlus, Images, MoreHorizontal, Pencil, Plus, Trash2
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
+import { api } from "@/api/endpoints"
 import { FadeStrip } from "@/components/FadeStrip"
 import {
   AlertDialog,
@@ -32,7 +33,7 @@ import { ON_BACKDROP } from "@/features/lightbox/tone"
 import { sendToReferenceWithFeedback } from "@/features/send-to/result-actions"
 import type { SendItem } from "@/features/send-to/send-to"
 import { cn } from "@/lib/utils"
-import { addBoardItemsApi, type Board, boardsQuery, createBoardApi, deleteBoardApi, refreshBoards, removeBoardItemsApi, updateBoardApi } from "./boards-api"
+import { type Board, boardsQuery, refreshBoards } from "./boards-api"
 import { refreshGallery } from "./cache"
 import { activeFilters, useGalleryView } from "./filters"
 import { galleryFacetsQuery } from "./queries"
@@ -82,7 +83,7 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
   const showCount = count !== undefined && !failed
 
   const create = useMutation({
-    mutationFn: (name: string) => createBoardApi({ name }),
+    mutationFn: (name: string) => api.boards.create({ name }),
     onSuccess: (board) => {
       refreshBoards()
       setNewName("")
@@ -94,7 +95,7 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
   })
 
   const rename = useMutation({
-    mutationFn: ({ id, name }: { id: string; name: string }) => updateBoardApi(id, { name }),
+    mutationFn: ({ id, name }: { id: string; name: string }) => api.boards.update(id, { name }),
     onSuccess: () => {
       refreshBoards()
       setRenaming(null)
@@ -104,7 +105,7 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
   })
 
   const remove = useMutation({
-    mutationFn: (id: string) => deleteBoardApi(id),
+    mutationFn: (id: string) => api.boards.delete(id),
     onSuccess: (_data, id) => {
       if (boardId === id) setView({ boardId: null })
       refreshBoards()
@@ -362,7 +363,7 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
 
   const assign = useMutation({
     mutationFn: async (board: Board) => {
-      await addBoardItemsApi(board.id, fileIds)
+      await api.boards.addItems(board.id, fileIds)
       return board
     },
     onSuccess: (board) => {
@@ -376,7 +377,7 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
 
   const unassign = useMutation({
     mutationFn: async (board: Board) => {
-      await removeBoardItemsApi(board.id, fileIds)
+      await api.boards.removeItems(board.id, fileIds)
       return board
     },
     onSuccess: (board) => {
@@ -390,8 +391,8 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
 
   const createAndAssign = useMutation({
     mutationFn: async (name: string) => {
-      const board = await createBoardApi({ name })
-      await addBoardItemsApi(board.id, fileIds)
+      const board = await api.boards.create({ name })
+      await api.boards.addItems(board.id, fileIds)
       return board
     },
     onSuccess: (board) => {

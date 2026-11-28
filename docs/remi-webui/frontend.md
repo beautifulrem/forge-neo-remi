@@ -35,7 +35,7 @@ main.tsx            boot: load locale, mount providers, <App/>
 index.css           design tokens (Tailwind @theme), base styles, renderer row classes
 styles/shadcn.css   vendored keyframes and variants from shadcn/tailwind.css
 app/                shell: App, router, routes (nav + lazy pages), NavRail/BottomBar/MoreSheet,
-                    Header (+ header slot, ModelQuickBar, AppearanceMenu), command palette,
+                    Header (+ header slot, ModelBar, AppearanceMenu), command palette,
                     ws-bridge (WS events → query cache / progress / toasts)
 api/                http transport, typed endpoints, models, query keys, WS store + frames,
                     progress store, mock/ (fixtures, in-browser server, mock socket)
@@ -972,7 +972,7 @@ defaults and re-derives patch locks;
 `ensureSchemaLoaded` does the same for code that reads a form away from its
 page). The generation pages render it with `CoreForm` and `ScriptsPanel`,
 Extras with `RenderLayout` directly; both build on `RenderNode` /
-`RenderLayout`. `ui/SchemaForm.tsx` (`TabForm`, `PageForm`) is a harness for
+`RenderLayout`. `test/schema-form.tsx` (`TabForm`, `PageForm`) is a harness for
 the renderer's tests only. `jobRequest(store, schema)` (`ui/tab.ts`) builds the
 `POST /jobs` body.
 
@@ -1365,7 +1365,7 @@ mode's schema is prefetched).
   The paste toast names the pasted params the form does not have
   (`PastePlan.skipped`, "Not in this form: …", core ones bare) under the
   values a lock kept.
-- **Model bar** (`features/model-bar`, the header's `ModelQuickBar`): UI
+- **Model bar** (`features/model-bar`): UI
   preset (`__forge_preset__` on the form on screen, then all schemas
   refresh), checkpoint (searchable, architecture and size), VAE / text
   encoders (applied when the picker closes, so one change loads the model
@@ -1377,10 +1377,11 @@ mode's schema is prefetched).
 
 ## Image editor (`src/canvas`)
 
-Replaces ForgeCanvas (core-frontend-features.md §3.33, §10.G). Public
-surface (`@/canvas`): `<ImageEditor>` (lazy; Konva and the editor UI are one
-chunk, `preloadImageEditor()` fetches it early), the img2img integration
-(`Img2imgSourcePanel`, `Img2imgStage`) and the schema binding helpers.
+Replaces ForgeCanvas (core-frontend-features.md §3.33, §10.G). Entry points:
+`<ImageEditor>` (`canvas/ImageEditor.tsx`, lazy; Konva and the editor UI are
+one chunk, `preloadImageEditor()` in `canvas/preload.ts` fetches it early), the
+img2img integration (`Img2imgSourcePanel`, `Img2imgStage` in
+`canvas/img2img/lazy.tsx`) and the schema binding helpers (`canvas/core/modes.ts`).
 
 | directory | role |
 | --- | --- |

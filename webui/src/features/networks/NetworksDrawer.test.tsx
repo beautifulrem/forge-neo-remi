@@ -6,7 +6,7 @@ import { queryClient } from "@/api/queries"
 import NetworksDrawer from "./NetworksDrawer"
 import { NetworksDrawerHost } from "./NetworksDrawerHost"
 import { DRAWER_WIDTH, DEFAULT_SURFACE, useNetworksUi } from "./store"
-import { layout, mockApi, seedBootstrap, slow } from "./test-helpers"
+import { layout, mockApi, seedBootstrap, slow } from "@/test/networks-helpers"
 
 /** A desktop window (the drawer is a side panel with a resize handle). */
 function desktop() {

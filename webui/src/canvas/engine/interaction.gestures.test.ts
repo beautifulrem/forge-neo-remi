@@ -8,7 +8,7 @@ import type { View } from "../core/geometry"
 import type { Tool } from "../state/tools"
 import { EditorDocument } from "./document"
 import { type CursorState, Interaction, type InteractionContext } from "./interaction"
-import { createMemoryRaster } from "./memory-raster"
+import { createMemoryRaster } from "@/test/memory-raster"
 
 const SIZE = 64
 

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { tabSchema } from "@/api/mock/fixtures"
 import { createFormStore, type FormStore } from "./form-store"
-import { TabForm } from "./SchemaForm"
+import { TabForm } from "@/test/schema-form"
 import { preloadViews } from "./lazy-views"
 import { flushPendingWrites } from "./pending-writes"
 import type { Node, OwnerDefaults, ScriptSchema, TabSchema } from "./schema"

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { decompilePrompt } from "./decompile"
 import { restore, useBuilder } from "./store"
-import { COMPILED } from "./testdata"
+import { COMPILED } from "@/test/json-builder-fixtures"
 
 const initial = useBuilder.getState()
 

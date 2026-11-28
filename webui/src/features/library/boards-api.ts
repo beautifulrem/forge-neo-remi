@@ -1,12 +1,12 @@
 /**
- * Thin typed API client for Gallery Boards (`/api/v2/boards`) and Asset
+ * Query keys and cache helpers for Gallery Boards (`/api/v2/boards`) and Asset
  * Lineage (`/api/v2/gallery/{file_id}/lineage`), backed by `@/api/endpoints`.
  */
 import { queryOptions } from "@tanstack/react-query"
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
 import { queryClient } from "@/api/queries"
-import type { Board, BoardCreate, BoardItemsResult, BoardList, BoardUpdate, LineageNode, LineageResponse } from "@/api/types"
+import type { Board, LineageNode, LineageResponse } from "@/api/types"
 
 export type { Board, LineageNode, LineageResponse }
 
@@ -28,34 +28,12 @@ function absent(error: unknown): boolean {
 
 export async function listBoards(signal?: AbortSignal): Promise<Board[]> {
   try {
-    const data = (await api.boards.list(signal)) as BoardList | Board[] | undefined
-    if (Array.isArray(data)) return data
-    if (data && typeof data === "object" && Array.isArray(data.items)) return data.items
-    return []
+    const data = await api.boards.list(signal)
+    return Array.isArray(data?.items) ? data.items : []
   } catch (error) {
     if (absent(error)) return []
     throw error // a failure is shown (and retried), not cached as "no boards"
   }
-}
-
-export async function createBoardApi(body: BoardCreate): Promise<Board> {
-  return api.boards.create(body)
-}
-
-export async function updateBoardApi(boardId: string, body: BoardUpdate): Promise<Board> {
-  return api.boards.update(boardId, body)
-}
-
-export async function deleteBoardApi(boardId: string): Promise<void> {
-  await api.boards.delete(boardId)
-}
-
-export async function addBoardItemsApi(boardId: string, fileIds: readonly string[]): Promise<BoardItemsResult> {
-  return api.boards.addItems(boardId, fileIds)
-}
-
-export async function removeBoardItemsApi(boardId: string, fileIds: readonly string[]): Promise<BoardItemsResult> {
-  return api.boards.removeItems(boardId, fileIds)
 }
 
 // ---------------------------------------------------------------- lineage API
@@ -70,7 +48,7 @@ export async function fetchLineage(fileId: string, signal?: AbortSignal): Promis
       file_id: data.file_id ?? fileId,
       item: data.item ?? null,
       ancestors: data.ancestors,
-      siblings: Array.isArray(data.siblings) ? data.siblings : [],
+      siblings: data.siblings ?? [],
       descendants: data.descendants,
     }
   } catch (error) {

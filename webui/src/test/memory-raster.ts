@@ -3,10 +3,9 @@
  * (source-over, destination-out with global alpha). Dabs and polygons are
  * rasterised without antialiasing. Used by tests (jsdom has no 2D canvas).
  */
-import type { Rect } from "../core/geometry"
-import type { Rgb } from "../core/pixels"
-import type { Raster, RasterFactory } from "./raster"
-import { HARD } from "./raster"
+import type { Rect } from "@/canvas/core/geometry"
+import type { Rgb } from "@/canvas/core/pixels"
+import { HARD, type Raster, type RasterFactory } from "@/canvas/engine/raster"
 
 export class MemoryRaster implements Raster {
   readonly width: number

@@ -1,14 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { Button } from "./button"
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./popover"
+import { Popover, PopoverContent, PopoverTrigger } from "./popover"
 
 function Panel({ onOpenChange, onTriggerClick }: { onOpenChange?: (open: boolean) => void; onTriggerClick?: () => void }) {
   return (
     <Popover onOpenChange={onOpenChange}>
       <PopoverTrigger render={<Button variant="ghost" aria-label="Aspect ratio" onClick={onTriggerClick} />}>1:1</PopoverTrigger>
       <PopoverContent aria-labelledby="title">
-        <PopoverTitle id="title">Aspect ratio</PopoverTitle>
+        <span id="title">Aspect ratio</span>
         <button type="button">3:2</button>
       </PopoverContent>
     </Popover>

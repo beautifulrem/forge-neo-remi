@@ -111,13 +111,13 @@ describe("header control ErrorBoundary recovery", () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.resetModules()
-    vi.doUnmock("./ModelQuickBar")
+    vi.doUnmock("@/features/model-bar/ModelBar")
   })
 
   it("shows a compact retry control when a header widget throws and recovers on retry", async () => {
     let shouldThrow = true
     vi.resetModules()
-    vi.doMock("./ModelQuickBar", () => ({
+    vi.doMock("@/features/model-bar/ModelBar", () => ({
       default: () => {
         if (shouldThrow) throw new Error("model bar boom")
         return <div data-testid="recovered-model-bar">Model ready</div>

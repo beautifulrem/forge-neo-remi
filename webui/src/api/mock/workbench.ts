@@ -18,8 +18,6 @@ import { findLibraryItem } from "./library"
 import { conflictPatch, MockHttpError, refused } from "./server"
 import { broadcast } from "./socket"
 
-export { mockAdviceFor, mockCapabilitiesForPreset, normalizeMockPreset }
-
 /** The capability names of backend/nn/model_capabilities.py (CAPABILITY_LABELS): catalog keys. */
 const CAPABILITY_LABELS: Record<string, string> = {
   anima_hooks: "Anima engine hooks",

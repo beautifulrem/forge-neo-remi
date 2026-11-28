@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { compilePrompt, DraftError } from "./compile"
-import { COMPILED } from "./testdata"
+import { COMPILED } from "@/test/json-builder-fixtures"
 import { decompilePrompt } from "./decompile"
 import {
   type BuilderDraft,
   buildDraft,
-  clampBox,
   defaultBbox,
   finalPrompt,
   fromDraft,
@@ -75,11 +74,6 @@ describe("boxes", () => {
   it("resizes from the bottom-right corner, at least 16 px and inside the canvas", () => {
     expect(resizeBox([10, 10, 110, 60], -500, 30, 1024, 768)).toEqual([10, 10, 26, 90])
     expect(resizeBox([10, 10, 110, 60], 5000, 5000, 1024, 768)).toEqual([10, 10, 1024, 768])
-  })
-
-  it("clamps into a smaller canvas, shrinking what does not fit", () => {
-    expect(clampBox([900, 600, 1000, 700], 512, 512)).toEqual([412, 412, 512, 512])
-    expect(clampBox([0, 0, 1024, 100], 512, 512)).toEqual([0, 0, 512, 100])
   })
 })
 

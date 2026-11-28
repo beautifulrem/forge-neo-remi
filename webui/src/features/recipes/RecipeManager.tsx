@@ -10,6 +10,7 @@ import { useDeferredValue, useRef, useState } from "react"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
+import { api } from "@/api/endpoints"
 import { queryClient, schemaQuery } from "@/api/queries"
 import type { FormTab } from "@/api/types"
 import { Segmented } from "@/components/Segmented"
@@ -36,7 +37,7 @@ import { ensureSchemaLoaded, schemaSettled } from "@/pages/generate/use-form-loa
 import { getFormStore } from "@/ui/form-store"
 import { lockNote } from "@/ui/locks"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
-import { applyRecipeApi, createRecipeApi, deleteRecipeApi, exportRecipesApi, importRecipesApi, recipesQuery, refreshRecipes, updateRecipeApi } from "./api"
+import { recipesQuery, refreshRecipes } from "./api"
 import { CATEGORY_LABELS } from "@/features/library/labels"
 import { appliedRecipeValues, applyRecipeEntries, type CapturedOverrides, captureTabOverrides, conflictOverrides, countRecipeParams, recipeHighlights } from "./capture"
 import type { Recipe } from "./types"
@@ -112,7 +113,7 @@ export function RecipeManager() {
 
   const save = useMutation({
     mutationFn: () =>
-      createRecipeApi({
+      api.recipes.create({
         name: name.trim(),
         description: description.trim(),
         model_family: modelFamily.trim(),
@@ -138,7 +139,7 @@ export function RecipeManager() {
 
   const update = useMutation({
     mutationFn: ({ id, ...body }: { id: string; name: string; description: string; model_family: string | null; tags: string[] }) =>
-      updateRecipeApi(id, body),
+      api.recipes.update(id, body),
     onSuccess: () => {
       refreshRecipes()
       setEditing(null)
@@ -148,7 +149,7 @@ export function RecipeManager() {
   })
 
   const remove = useMutation({
-    mutationFn: (id: string) => deleteRecipeApi(id),
+    mutationFn: (id: string) => api.recipes.delete(id),
     onSuccess: () => {
       refreshRecipes()
       setDeleting(null)
@@ -164,7 +165,7 @@ export function RecipeManager() {
       await schemaSettled(formStore)
       const store = formStore.getState()
       // the server checks conflicts and capabilities: a failed apply is reported, not replaced by a local one
-      const res = await applyRecipeApi(recipe.id, {
+      const res = await api.recipes.apply(recipe.id, {
         tab: recipe.tab,
         core: store.values.core ?? {},
         scripts: Object.fromEntries(Object.entries(store.values).filter(([k]) => k !== "core")),
@@ -191,7 +192,7 @@ export function RecipeManager() {
   /** Every recipe, or with a search or family filter on, the recipes it shows (as one recipe's own export). */
   const handleExport = async () => {
     try {
-      const bundle = filtered ? { version: 1, recipes } : await exportRecipesApi()
+      const bundle = filtered ? { version: 1, recipes } : await api.recipes.exportRecipes()
       downloadJson("remi-recipes.json", bundle)
       toast.success(t("Exported {{count}} recipes", { count: bundle.recipes.length }))
     } catch (error) {
@@ -217,7 +218,7 @@ export function RecipeManager() {
         : "recipes" in bundle && Array.isArray(bundle.recipes)
           ? bundle.recipes
           : [bundle as Partial<Recipe>]
-      const res = await importRecipesApi({ version: 1, recipes: listToImport, overwrite: true })
+      const res = await api.recipes.importRecipes({ version: 1, recipes: listToImport as Record<string, unknown>[], overwrite: true })
       refreshRecipes()
       toast.success(t("Imported {{count}} recipes ({{updated}} updated)", { count: res.added, updated: res.updated }))
     } catch (error) {

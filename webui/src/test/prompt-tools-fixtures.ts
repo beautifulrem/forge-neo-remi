@@ -1,5 +1,5 @@
 /** A full prompt tools config for tests (every feature on, no translation provider). */
-import type { PromptToolsConfig } from "./api"
+import type { PromptToolsConfig } from "@/features/prompt-tools/api"
 
 export const TEST_CONFIG: PromptToolsConfig = {
   tags: {

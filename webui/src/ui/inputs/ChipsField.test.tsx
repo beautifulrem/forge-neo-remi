@@ -8,7 +8,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it } from "vitest"
 import { createFormStore, type FormStore } from "../form-store"
 import type { TabSchema } from "../schema"
-import { TabForm } from "../SchemaForm"
+import { TabForm } from "@/test/schema-form"
 
 const choices = [
   { value: "x", label: "Ex" },

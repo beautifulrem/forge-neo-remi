@@ -4,14 +4,17 @@
  * worker monitor and the tabular extension health matrix, rows with a
  * hairline between them. Lazily loaded on `#/extensions?tab=diagnostics`.
  */
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { queryOptions, useMutation, useQuery } from "@tanstack/react-query"
 import { LoadFailed } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
 import { RefreshCw, RotateCw, Search } from "@/components/icons"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
+import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
+import { keys, queryClient, workersQuery } from "@/api/queries"
+import type { ExtensionDiagnosticItem, WorkersResponse } from "@/api/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -21,23 +24,29 @@ import { i18n } from "@/i18n"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
 import { sentenceText } from "@/ui/messages"
-import {
-  type ExtensionDiagnosticItem,
-  extensionDiagnosticsQuery,
-  refreshDiagnostics,
-  restartWorkerApi,
-  type WorkersStatusResponse,
-  workersStatusQuery,
-} from "./diagnostics-api"
 
 type DiagFilter = "all" | "issues" | "manifest" | "disabled"
+
+const DIAGNOSTICS_KEY = ["extensions", "diagnostics"] as const
+
+const extensionDiagnosticsQuery = queryOptions({
+  queryKey: DIAGNOSTICS_KEY,
+  queryFn: ({ signal }) => api.extensions.diagnostics(signal),
+  staleTime: 15_000,
+  retry: false,
+})
+
+function refreshDiagnostics() {
+  void queryClient.invalidateQueries({ queryKey: DIAGNOSTICS_KEY })
+  void queryClient.invalidateQueries({ queryKey: keys.workers })
+}
 
 function formatMb(mb: number | null | undefined): string {
   if (mb == null || !Number.isFinite(mb)) return "—"
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`
 }
 
-function modeLabel(mode: WorkersStatusResponse["mode"], t: (key: string) => string): string {
+function modeLabel(mode: WorkersResponse["mode"], t: (key: string) => string): string {
   switch (mode) {
     case "pool":
       return t("Multi-GPU pool")
@@ -106,10 +115,10 @@ export function DiagnosticsView() {
 
   const diag = useQuery(extensionDiagnosticsQuery)
   const failure = useLoadFailure(diag)
-  const workers = useQuery(workersStatusQuery)
+  const workers = useQuery(workersQuery)
 
   const restart = useMutation({
-    mutationFn: (workerId: string) => restartWorkerApi(workerId),
+    mutationFn: (workerId: string) => api.workers.restart(workerId),
     onSuccess: (res) => {
       refreshDiagnostics()
       toast.success(t("Worker restarted"), res.note ? { description: serverText(res.note, language) } : undefined)

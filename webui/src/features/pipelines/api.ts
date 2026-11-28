@@ -1,12 +1,12 @@
 /**
- * Thin typed API client for Multi-Stage Linear Pipelines (`/api/v2/chains`),
+ * Query keys and cache helpers for Multi-Stage Linear Pipelines (`/api/v2/chains`),
  * backed by `@/api/endpoints`.
  */
 import { queryOptions } from "@tanstack/react-query"
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
 import { queryClient } from "@/api/queries"
-import type { ChainListResponse, ChainPreviewResponse, ChainTemplate, JobChain, StageSpec } from "./types"
+import type { ChainListResponse, ChainTemplate, JobChain } from "./types"
 
 export const chainKeys = {
   all: ["chains"] as const,
@@ -21,15 +21,11 @@ export function refreshChains() {
   void queryClient.invalidateQueries({ queryKey: chainKeys.templates })
 }
 
-export async function getChain(id: string, signal?: AbortSignal): Promise<JobChain> {
-  return api.chains.get(id, signal)
-}
-
 /** One run, kept current by `chain.updated` events (see {@link storeChainRun}). */
 export const chainRunQuery = (id: string) =>
   queryOptions({
     queryKey: chainKeys.run(id),
-    queryFn: ({ signal }) => getChain(id, signal),
+    queryFn: ({ signal }) => api.chains.get(id, signal),
     staleTime: 5_000,
   })
 
@@ -48,8 +44,7 @@ export function storeChainRun(chain: JobChain) {
 
 export async function listChains(signal?: AbortSignal): Promise<ChainListResponse> {
   try {
-    const data = (await api.chains.list({ limit: 25 }, signal)) as ChainListResponse | JobChain[] | undefined
-    if (Array.isArray(data)) return { items: data, next_cursor: null, total: data.length }
+    const data = await api.chains.list({ limit: 25 }, signal)
     return {
       items: Array.isArray(data?.items) ? data.items : [],
       next_cursor: data?.next_cursor ?? null,
@@ -63,10 +58,8 @@ export async function listChains(signal?: AbortSignal): Promise<ChainListRespons
 
 export async function listChainTemplates(signal?: AbortSignal): Promise<ChainTemplate[]> {
   try {
-    const data = (await api.chains.templates(signal)) as ChainTemplate[] | { items?: ChainTemplate[] } | undefined
-    if (Array.isArray(data)) return data
-    if (data && typeof data === "object" && Array.isArray(data.items)) return data.items
-    return []
+    const data = await api.chains.templates(signal)
+    return Array.isArray(data?.items) ? data.items : []
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return []
     throw error
@@ -84,54 +77,3 @@ export const chainTemplatesQuery = queryOptions({
   queryFn: ({ signal }) => listChainTemplates(signal),
   staleTime: 30_000,
 })
-
-/**
- * The server's cache plan for `stages`. `chainId`: plan a re-run of that run
- * (stages with a random seed can reuse its outputs; in a new run they cannot).
- */
-export async function previewChainApi(stages: readonly StageSpec[], chainId?: string, signal?: AbortSignal): Promise<ChainPreviewResponse> {
-  return api.chains.preview({ stages, ...(chainId ? { chain_id: chainId } : {}) }, signal)
-}
-
-export async function createChainApi(body: {
-  name?: string
-  stages: readonly StageSpec[]
-  run_now?: boolean
-  priority?: number
-  model_fingerprint?: string
-}): Promise<JobChain> {
-  return api.chains.create({ run_now: true, ...body })
-}
-
-export async function rerunChainApi(
-  id: string,
-  body: { stages?: readonly StageSpec[]; from_stage?: number; force_stages?: number[]; model_fingerprint?: string },
-): Promise<JobChain> {
-  return api.chains.rerun(id, body)
-}
-
-export async function pauseChainApi(id: string): Promise<JobChain> {
-  return api.chains.pause(id)
-}
-
-export async function resumeChainApi(id: string): Promise<JobChain> {
-  return api.chains.resume(id)
-}
-
-export async function cancelChainApi(id: string): Promise<JobChain> {
-  return api.chains.cancel(id)
-}
-
-export async function saveChainTemplateApi(body: {
-  name: string
-  description?: string
-  model_family?: string
-  stages: readonly StageSpec[]
-  tags?: string[]
-}): Promise<ChainTemplate> {
-  return api.chains.createTemplate(body)
-}
-
-export async function deleteChainTemplateApi(id: string): Promise<void> {
-  await api.chains.deleteTemplate(id)
-}

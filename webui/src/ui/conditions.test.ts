@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { evaluate, jsonEqual, pyEqual, references, splitRef, truthy } from "./conditions"
+import { evaluate, jsonEqual, pyEqual, splitRef, truthy } from "./conditions"
 import type { Condition } from "./schema"
 
 const values: Record<string, Record<string, unknown>> = {
@@ -100,16 +100,6 @@ describe("evaluate", () => {
   it("never hides controls because of a malformed condition", () => {
     expect(run({ bogus: 1 } as unknown as Condition)).toBe(true)
     expect(run({ all: "x" } as unknown as Condition)).toBe(true)
-  })
-})
-
-describe("references", () => {
-  it("lists every param a condition reads", () => {
-    expect(references({ all: [{ param: "a" }, { not: { param: "core.b" } }, { any: [{ param: "s.c", eq: 1 }] }] }, "me")).toEqual([
-      ["me", "a"],
-      ["core", "b"],
-      ["s", "c"],
-    ])
   })
 })
 

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { dispatchRun, useRuns } from "@/features/progress/run-controller"
 import { IDLE } from "@/features/progress/run-machine"
@@ -27,7 +27,7 @@ describe("the generate keys", { timeout: 30_000 }, () => {
       <Popover defaultOpen>
         <PopoverTrigger>Aspect ratio</PopoverTrigger>
         <PopoverContent aria-labelledby="ratio-title">
-          <PopoverTitle id="ratio-title">Aspect ratio</PopoverTitle>
+          <span id="ratio-title">Aspect ratio</span>
         </PopoverContent>
       </Popover>,
     )

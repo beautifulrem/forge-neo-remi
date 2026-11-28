@@ -52,19 +52,11 @@ import { captureTabOverrides } from "@/features/recipes/capture"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
 import {
-  cancelChainApi,
   chainKeys,
   chainRunQuery,
   chainsQuery,
   chainTemplatesQuery,
-  createChainApi,
-  deleteChainTemplateApi,
-  pauseChainApi,
-  previewChainApi,
   refreshChains,
-  rerunChainApi,
-  resumeChainApi,
-  saveChainTemplateApi,
   storeChainRun,
 } from "./api"
 import { defaultStage, firstExecuteStage, planPipelineCache, STAGE_KINDS, STAGE_META, STARTER_PIPELINES } from "./cache-hash"
@@ -182,7 +174,7 @@ export function PipelineBuilder() {
   useEffect(() => {
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      void previewChainApi(stages, activeRunId ?? undefined, controller.signal).then(
+      void api.chains.preview({ stages, ...(activeRunId ? { chain_id: activeRunId } : {}) }, controller.signal).then(
         (res) => {
           if (!controller.signal.aborted) {
             setPreviewError(null)
@@ -216,9 +208,9 @@ export function PipelineBuilder() {
   const run = useMutation({
     mutationFn: async (fromStage?: number) => {
       if (activeRun && fromStage !== undefined) {
-        return rerunChainApi(activeRun.id, { stages, from_stage: fromStage })
+        return api.chains.rerun(activeRun.id, { stages, from_stage: fromStage })
       }
-      return createChainApi({ name: name.trim() || t("Linear stage pipeline"), stages, run_now: true })
+      return api.chains.create({ name: name.trim() || t("Linear stage pipeline"), stages, run_now: true })
     },
     onSuccess: (chain) => {
       followRun(chain)
@@ -229,7 +221,7 @@ export function PipelineBuilder() {
   })
 
   const pause = useMutation({
-    mutationFn: (id: string) => pauseChainApi(id),
+    mutationFn: (id: string) => api.chains.pause(id),
     onSuccess: (chain) => {
       followRun(chain)
       refreshChains()
@@ -239,7 +231,7 @@ export function PipelineBuilder() {
   })
 
   const resume = useMutation({
-    mutationFn: (id: string) => resumeChainApi(id),
+    mutationFn: (id: string) => api.chains.resume(id),
     onSuccess: (chain) => {
       followRun(chain)
       refreshChains()
@@ -249,7 +241,7 @@ export function PipelineBuilder() {
   })
 
   const cancel = useMutation({
-    mutationFn: (id: string) => cancelChainApi(id),
+    mutationFn: (id: string) => api.chains.cancel(id),
     onSuccess: (chain) => {
       followRun(chain)
       refreshChains()
@@ -259,7 +251,7 @@ export function PipelineBuilder() {
   })
 
   const saveTemplate = useMutation({
-    mutationFn: (title: string) => saveChainTemplateApi({ name: title, stages }),
+    mutationFn: (title: string) => api.chains.createTemplate({ name: title, stages }),
     onSuccess: () => {
       refreshChains()
       setTemplateName("")
@@ -270,7 +262,7 @@ export function PipelineBuilder() {
   })
 
   const deleteTemplate = useMutation({
-    mutationFn: (id: string) => deleteChainTemplateApi(id),
+    mutationFn: (id: string) => api.chains.deleteTemplate(id),
     onSuccess: () => {
       refreshChains()
       toast.success(t("Template deleted"))

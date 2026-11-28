@@ -140,12 +140,3 @@ export function evaluate(cond: Condition | null | undefined, owner: string, reso
   }
   return truthy(value)
 }
-
-/** All `[owner, name]` pairs a condition reads (for dependency tracking / debugging). */
-export function references(cond: Condition | null | undefined, owner: string): [string, string][] {
-  if (!cond || typeof cond !== "object") return []
-  if ("all" in cond) return cond.all.flatMap((c) => references(c, owner))
-  if ("any" in cond) return cond.any.flatMap((c) => references(c, owner))
-  if ("not" in cond) return references(cond.not, owner)
-  return "param" in cond && typeof cond.param === "string" ? [splitRef(cond.param, owner)] : []
-}

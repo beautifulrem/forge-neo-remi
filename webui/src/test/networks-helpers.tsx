@@ -5,16 +5,16 @@ import { vi } from "vitest"
 import { networkRoutes } from "@/api/mock/networks"
 import { keys, queryClient } from "@/api/queries"
 import type { Bootstrap } from "@/api/types"
-import { bootstrapWith } from "@/test/api-fixtures"
-import { NetworkBrowser } from "./NetworkBrowser"
-import type { Surface } from "./store"
+import { NetworkBrowser } from "@/features/networks/NetworkBrowser"
+import type { Surface } from "@/features/networks/store"
+import { bootstrapWith } from "./api-fixtures"
 
-export type Call = { method: string; path: string; url: URL; body: unknown }
+type Call = { method: string; path: string; url: URL; body: unknown }
 
-export const BASE_OPTIONS: Record<string, unknown> = { extra_networks_add_text_separator: " ", sd_model_checkpoint: null }
+const BASE_OPTIONS: Record<string, unknown> = { extra_networks_add_text_separator: " ", sd_model_checkpoint: null }
 
 /** A bootstrap for the browser (`folders.open` on unless `features` says otherwise). */
-export const networksBootstrap = (options: Record<string, unknown> = {}, features: string[] = ["folders.open"]): Bootstrap => ({
+const networksBootstrap = (options: Record<string, unknown> = {}, features: string[] = ["folders.open"]): Bootstrap => ({
   ...bootstrapWith({ ...BASE_OPTIONS, ...options }),
   features,
 })

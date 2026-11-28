@@ -42,7 +42,7 @@ function mockServer(items: GalleryItem[], boards: unknown[] = []) {
     else if (path === "/gallery/facets")
       data = { models: [{ name: "anima", count: items.length }], categories: [{ name: "txt2img", count: items.length }], oldest: null, newest: null, total: items.length, starred: 0 }
     else if (path === "/gallery/star" || path === "/gallery/delete") data = { count: 1 }
-    else if (path === "/boards") data = boards
+    else if (path === "/boards") data = { items: boards, total: boards.length }
     return new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } })
   })
   return calls

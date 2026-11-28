@@ -3,11 +3,11 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event"
 import { toast } from "sonner"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { ImageEditorProps } from "@/canvas"
+import type { ImageEditorProps } from "@/canvas/types"
 import { tabsKey } from "@/ui/form-index"
 import { panelTitleClass } from "@/ui/layout/panel"
 import { createFormStore, type FormStore } from "@/ui/form-store"
-import { TabForm } from "@/ui/SchemaForm"
+import { TabForm } from "@/test/schema-form"
 import type { Json, TabSchema, TabsNode } from "@/ui/schema"
 import { widgetKeys } from "../_lib/i18n"
 import contract from "./contract.json"
@@ -17,7 +17,7 @@ import poseSource from "./PosePanel.tsx?raw"
 import { defaultUnit, PASTE_MARKER, type UnitValue } from "./unit"
 
 // The editor itself (Konva) is tested in src/canvas; here it reports what it was given and fakes its events
-vi.mock("@/canvas", () => ({
+vi.mock("@/canvas/ImageEditor", () => ({
   ImageEditor: (props: ImageEditorProps) => {
     const role = props.docKey.split(":").at(-1)
     return (

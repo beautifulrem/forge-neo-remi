@@ -17,7 +17,7 @@ import { finalPrompt } from "./draft"
 import JsonBuilderPage from "./index"
 import { sizeLimit } from "./size-limit"
 import { useBuilder } from "./store"
-import { COMPILED, DRAFT } from "./testdata"
+import { COMPILED, DRAFT } from "@/test/json-builder-fixtures"
 import { shownReason } from "@/test/says-why"
 
 // The real editor is CodeMirror: a plain textarea stands in for it here.

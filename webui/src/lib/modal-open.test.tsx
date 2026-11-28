@@ -5,7 +5,7 @@ import { SearchSelect } from "@/components/SearchSelect"
 import { AlertDialog, AlertDialogContent, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { modalOpen } from "./modal-open"
 
@@ -67,7 +67,7 @@ describe("modalOpen", { timeout: 30_000 }, () => {
         <Popover defaultOpen>
           <PopoverTrigger>Aspect ratio</PopoverTrigger>
           <PopoverContent aria-labelledby="ratio-title">
-            <PopoverTitle id="ratio-title">Aspect ratio</PopoverTitle>
+            <span id="ratio-title">Aspect ratio</span>
           </PopoverContent>
         </Popover>
         <SearchSelect options={[{ value: "Euler", label: "Euler" }]} value="Euler" onValueChange={() => {}} aria-label="Sampler" />

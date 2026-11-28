@@ -32,7 +32,7 @@ describe("Add to board", () => {
     let fail = true
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       // a client error: the query client does not retry it, so the test needs no backoff
-      fail ? new Response(JSON.stringify({ detail: "database is locked" }), { status: 400 }) : new Response(JSON.stringify([]), { status: 200 }),
+      fail ? new Response(JSON.stringify({ detail: "database is locked" }), { status: 400 }) : new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }),
     )
     renderPopover()
     const retry = await screen.findByRole("button", { name: "Retry" })
@@ -45,7 +45,7 @@ describe("Add to board", () => {
   // It read "Removed from “Portraits”", a done state, though nothing had been removed yet.
   it("names the removal from the board being viewed as an action", async () => {
     const board = { id: "b1", name: "Portraits", description: "", item_count: 1, cover_file_id: null, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" }
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify([board]), { status: 200 }))
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ items: [board], total: 1 }), { status: 200 }))
     render(
       <QueryClientProvider client={queryClient}>
         <AssignBoardPopover fileIds={["file-1"]} activeBoardId="b1" />
@@ -66,7 +66,7 @@ describe("Boards bar", () => {
 
   it("goes back to All boards when the remembered board no longer exists", async () => {
     const board = { id: "b1", name: "Portraits", description: "", item_count: 1, cover_file_id: null, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" }
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify([board]), { status: 200 }))
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ items: [board], total: 1 }), { status: 200 }))
     // deleted in another tab, or on another device
     useGalleryView.setState({ boardId: "gone" })
     render(
@@ -89,7 +89,7 @@ describe("Boards bar", () => {
         boards.push(created)
         return new Response(JSON.stringify(created), { status: 200 })
       }
-      return new Response(JSON.stringify(boards), { status: 200 })
+      return new Response(JSON.stringify({ items: boards, total: boards.length }), { status: 200 })
     })
     render(
       <QueryClientProvider client={queryClient}>
@@ -111,7 +111,7 @@ describe("Boards bar", () => {
       const method = init?.method ?? (input instanceof Request ? input.method : "GET")
       return method === "POST"
         ? new Response(JSON.stringify({ detail: "a board named 'Portraits' already exists" }), { status: 409 })
-        : new Response(JSON.stringify([board]), { status: 200 })
+        : new Response(JSON.stringify({ items: [board], total: 1 }), { status: 200 })
     })
     const error = vi.spyOn(toast, "error").mockReturnValue(0)
     render(
@@ -128,7 +128,7 @@ describe("Boards bar", () => {
 
   it("keeps a board that exists", async () => {
     const board = { id: "b1", name: "Portraits", description: "", item_count: 1, cover_file_id: null, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" }
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify([board]), { status: 200 }))
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ items: [board], total: 1 }), { status: 200 }))
     useGalleryView.setState({ boardId: "b1" })
     render(
       <QueryClientProvider client={queryClient}>

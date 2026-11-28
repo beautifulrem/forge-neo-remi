@@ -80,11 +80,6 @@ export class StrokeWalker {
   }
 }
 
-/** All dabs of a whole stroke (what redo replays). */
-export function strokeDabs(points: readonly StrokePoint[], spec: DabSpec): Dabs {
-  return new StrokeWalker(spec).add(points)
-}
-
 /** Bounds `[x0, y0, x1, y1]` of dabs, grown by `pad` px for antialiasing. */
 export function dabBounds(dabs: ArrayLike<number>, pad = 1): [number, number, number, number] | null {
   if (dabs.length < 3) return null

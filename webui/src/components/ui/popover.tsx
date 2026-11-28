@@ -10,9 +10,7 @@
  * not carry the popover (docs/research/ui-performance.md, "Bundle"); the
  * dropdown menu does the same (`dropdown-menu.tsx`).
  *
- * The popup is anchored to the trigger and returns focus to it on close;
- * the parts inside the popup (title, description) render with it, after the
- * implementation has loaded.
+ * The popup is anchored to the trigger and returns focus to it on close.
  */
 import { mergeProps } from "@base-ui/react/merge-props"
 import * as React from "react"
@@ -160,18 +158,4 @@ function PopoverContent(props: ContentProps) {
   )
 }
 
-/** A popup part that renders the implementation's (it only renders inside an open popover). */
-function deferred<K extends keyof Module>(name: K): Module[K] {
-  function Part(props: Record<string, unknown>) {
-    const module = implementation.useModule()
-    if (!module) return null
-    const Component = module[name] as unknown as React.ComponentType<Record<string, unknown>>
-    return <Component {...props} />
-  }
-  Part.displayName = name
-  return Part as unknown as Module[K]
-}
-
-const PopoverTitle = deferred("PopoverTitle")
-
-export { Popover, PopoverContent, PopoverTitle, PopoverTrigger }
+export { Popover, PopoverContent, PopoverTrigger }

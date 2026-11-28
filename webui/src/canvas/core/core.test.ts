@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { floodFill, regionPixels } from "./flood-fill"
+import { floodFill } from "./flood-fill"
 import { clipRect, constrainView, fitView, nextZoomStep, pinchView, rectFromBounds, screenToImage, unionRect, zoomAt } from "./geometry"
 import { History } from "./history"
 import { aspectFrame, blurReach, cropRegion, expandCropRegion, inpaintArea } from "./overlays"
 import { decodePatch, encodePatch, patchBytes } from "./patch"
 import { alphaBounds, hashBytes, maskAlphaFromImage, parseHex, tintAlpha, toHex, toMaskExport } from "./pixels"
 import { commandFor, isTyping, shortcutList } from "./shortcuts"
-import { StrokeWalker, strokeDabs } from "./stroke"
+import { StrokeWalker } from "./stroke"
 import { sizeToSlider, sliderToSize, stepSize } from "../state/tools"
 
 const entry = (bytes: number, name = "") => ({ bytes, name })
@@ -160,7 +160,6 @@ describe("flood fill", () => {
     const region = floodFill(image(), W, H, 2, 1)
     expect(region.count).toBe(2)
     expect(region.bounds).toEqual({ x: 2, y: 1, width: 1, height: 2 })
-    expect([...regionPixels(region, W, [9, 8, 7])]).toEqual([9, 8, 7, 255, 9, 8, 7, 255])
   })
 
   it("stops at the wall on either side", () => {
@@ -188,13 +187,13 @@ describe("strokes", () => {
   const spec = { size: 10, spacing: 0.2, pressure: true }
 
   it("spaces dabs by the size", () => {
-    const dabs = strokeDabs(points.slice(0, 2), { ...spec, pressure: false })
+    const dabs = new StrokeWalker({ ...spec, pressure: false }).add(points.slice(0, 2))
     const xs = dabs.filter((_, i) => i % 3 === 0)
     expect(xs).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30])
   })
 
   it("gives the same dabs however the points are batched", () => {
-    const whole = strokeDabs(points, spec)
+    const whole = new StrokeWalker(spec).add(points)
     const walker = new StrokeWalker(spec)
     const batched = [...walker.add(points.slice(0, 1)), ...walker.add(points.slice(1, 3)), ...walker.add([]), ...walker.add(points.slice(3))]
     expect(batched.length).toBe(whole.length)
@@ -202,7 +201,7 @@ describe("strokes", () => {
   })
 
   it("scales dabs with pen pressure", () => {
-    const dabs = strokeDabs([{ x: 0, y: 0, pressure: 0.5 }], spec)
+    const dabs = new StrokeWalker(spec).add([{ x: 0, y: 0, pressure: 0.5 }])
     expect(dabs[2]).toBe(2.5)
   })
 })

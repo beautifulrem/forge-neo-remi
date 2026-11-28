@@ -9,7 +9,7 @@ import { completionExtension, completionSlot } from "@/features/prompt-editor/ex
 import { promptKind, type PromptScope, promptScope } from "@/features/prompt-editor/facets"
 import { type CompletionItem, type PromptToolsConfig, promptToolsApi } from "../api"
 import { toolKeys } from "../queries"
-import { TEST_CONFIG } from "../testing"
+import { TEST_CONFIG } from "@/test/prompt-tools-fixtures"
 import { clearCompletionCache, matchRanges, promptToolsCompletions } from "./source"
 
 const CONFIG: PromptToolsConfig = { ...TEST_CONFIG, tags: { ...TEST_CONFIG.tags, negative: false } }

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import { createFormStore } from "./form-store"
-import { TabForm } from "./SchemaForm"
+import { TabForm } from "@/test/schema-form"
 import type { Node, OwnerDefaults, TabSchema } from "./schema"
 
 // No preloadViews() here: this file checks the deferred path itself.

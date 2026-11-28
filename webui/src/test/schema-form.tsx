@@ -1,15 +1,14 @@
 /** Top-level renderers: a generation tab (core form + scripts) and a single-owner page. */
 import { useLayoutEffect, useState } from "react"
-import { CONFLICTS_ACTION, runAction } from "./actions"
-import { splitRef } from "./conditions"
-import { FormProvider, OwnerProvider } from "./context"
-import type { OwnerSpec } from "./form-index"
-import { type FormStore, getFormStore, isModified } from "./form-store"
-import { DEFAULT_SLOT } from "./form-index"
-import { ScriptsProvider, Slot } from "./layout/Slot"
-import { RenderLayout } from "./Renderer"
-import type { PageSchema, TabSchema } from "./schema"
-import { tabOwners } from "./tab"
+import { CONFLICTS_ACTION, runAction } from "@/ui/actions"
+import { splitRef } from "@/ui/conditions"
+import { FormProvider, OwnerProvider } from "@/ui/context"
+import { DEFAULT_SLOT, type OwnerSpec } from "@/ui/form-index"
+import { type FormStore, getFormStore, isModified } from "@/ui/form-store"
+import { ScriptsProvider, Slot } from "@/ui/layout/Slot"
+import { RenderLayout } from "@/ui/Renderer"
+import type { PageSchema, TabSchema } from "@/ui/schema"
+import { tabOwners } from "@/ui/tab"
 
 /**
  * Loads `owners` into the store before the first paint; renders nothing until

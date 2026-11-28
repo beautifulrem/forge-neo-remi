@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { queryClient } from "@/api/queries"
-import { TEST_CONFIG } from "../testing"
+import { TEST_CONFIG } from "@/test/prompt-tools-fixtures"
 import { type PromptToolsConfig, promptToolsApi } from "../api"
 import ChipsView from "./ChipsView"
 

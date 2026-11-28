@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { compilePrompt, DraftError, escapeParens, parseUniqueJson } from "./compile"
-import { COMPILED, DRAFT } from "./testdata"
+import { COMPILED, DRAFT } from "@/test/json-builder-fixtures"
 
 const errorOf = (input: unknown) => {
   try {

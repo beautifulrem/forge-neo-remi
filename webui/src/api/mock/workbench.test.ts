@@ -3,9 +3,10 @@
  * `fixtures.ts`, `server.ts`) exercising every Workbench endpoint via `handleMockRequest`.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { mockAdviceFor, mockCapabilitiesForPreset } from "./capabilities"
 import { bootstrap, tabSchema } from "./fixtures"
 import { handleMockRequest } from "./server"
-import { coerceCompareScalar, mockAdviceFor, mockCapabilitiesForPreset, resetMockWorkbench } from "./workbench"
+import { coerceCompareScalar, resetMockWorkbench } from "./workbench"
 
 async function call(method: string, path: string, body?: unknown, headers?: Record<string, string>) {
   const init: RequestInit = { method, headers: { Accept: "application/json", ...headers } }

@@ -45,7 +45,7 @@ const H = 6
 const loads = vi.hoisted(() => ({ calls: [] as string[], flaky: { failing: true, gate: Promise.resolve() } }))
 vi.mock("../engine/registry", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../engine/registry")>()
-  const { createMemoryRaster, testImage } = await import("../engine/memory-raster")
+  const { createMemoryRaster, testImage } = await import("@/test/memory-raster")
   const { EditorDocument } = await import("../engine/document")
   const documents = new Map<string, InstanceType<typeof EditorDocument>>()
   let uploads = 0

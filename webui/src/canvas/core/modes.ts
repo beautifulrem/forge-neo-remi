@@ -117,12 +117,3 @@ export function modeLayers(binding: EditorBinding, get: Lookup, owner = "core", 
   else if (active?.kind === "sketch" && inpaint) mask = "sketch"
   return { canvas: true, active, mask }
 }
-
-/**
- * The image params a submit reads in a mode (what must be set, in order):
- * the background and the edited layer.
- */
-export function modeParams(layers: ModeLayers, binding: EditorBinding): string[] {
-  if (!layers.canvas) return []
-  return [binding.background, ...(layers.active ? [layers.active.param] : [])]
-}

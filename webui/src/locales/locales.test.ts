@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest"
 import en from "./en.json"
 import zh from "./zh-CN.json"
 
-const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.*", "!../api/mock/**"], {
+const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.*", "!../api/mock/**", "!../test/**"], {
   query: "?raw",
   import: "default",
   eager: true,

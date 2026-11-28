@@ -17,7 +17,7 @@ import { retryFailedLoads, retryableLazy } from "@/lib/retryable-lazy"
 
 // Menus and the model picker pull in Base UI's menu/combobox; load them after first paint.
 const AppearanceMenu = retryableLazy(() => import("./AppearanceMenu"))
-const ModelQuickBar = retryableLazy(() => import("./ModelQuickBar"))
+const ModelBar = retryableLazy(() => import("@/features/model-bar/ModelBar"))
 const QuickSettings = retryableLazy(() => import("@/features/quicksettings/QuickSettings"))
 
 const STATUS_LABEL: Record<WsStatus, string> = {
@@ -159,7 +159,7 @@ export function Header({ title, locales }: { title: string; locales: LocaleInfo[
         <div className="hidden min-w-0 sm:block">
           <HeaderControlBoundary label={t("Model")}>
             <Suspense fallback={<div aria-hidden className="h-7 w-[min(22rem,40vw)] rounded-sm bg-field" />}>
-              <ModelQuickBar />
+              <ModelBar />
             </Suspense>
           </HeaderControlBoundary>
         </div>

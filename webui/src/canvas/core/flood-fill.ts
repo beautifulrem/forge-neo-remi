@@ -71,21 +71,3 @@ export function floodFill(rgba: ArrayLike<number>, width: number, height: number
   }
   return { mask, bounds: { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 }, count }
 }
-
-/** The region's pixels inside `bounds` as opaque RGBA in one colour (transparent elsewhere). */
-export function regionPixels(region: FillRegion, imageWidth: number, [r, g, b]: readonly [number, number, number]): Uint8ClampedArray {
-  const { bounds, mask } = region
-  const out = new Uint8ClampedArray(bounds.width * bounds.height * 4)
-  for (let y = 0; y < bounds.height; y++) {
-    const src = (bounds.y + y) * imageWidth + bounds.x
-    for (let x = 0; x < bounds.width; x++) {
-      if (!mask[src + x]) continue
-      const j = (y * bounds.width + x) * 4
-      out[j] = r
-      out[j + 1] = g
-      out[j + 2] = b
-      out[j + 3] = 255
-    }
-  }
-  return out
-}

@@ -1,8 +1,5 @@
 /** Shared test data: a draft and its prompt as upstream compiles it (tests only, not bundled). */
 
-// Items through a helper: a literal label property in pages/ reads as a chrome string to translate (locales.test.ts).
-const item = (label: string, caption: string, bbox: number[]) => ({ label, caption, bbox })
-
 /** A draft as the builder writes it ("Save JSON"). */
 export const DRAFT = {
   width: 1024,
@@ -11,8 +8,8 @@ export const DRAFT = {
   bbox_format: "xyxy",
   summary: { meta: ["photo", "soft light"], canvas: "single", caption: "A cat (orange) on a sofa" },
   items: [
-    item("character", "an orange cat", [100.4, 200, 500.2, 700]),
-    { ...item("text", "a neon sign", [600, 50, 1000, 150]), text: "OPEN (24h)" },
+    { label: "character", caption: "an orange cat", bbox: [100.4, 200, 500.2, 700] },
+    { label: "text", caption: "a neon sign", bbox: [600, 50, 1000, 150], text: "OPEN (24h)" },
   ],
 }
 
