@@ -6,8 +6,8 @@ the completion runs in the SPA (`webui/src/features/prompt-tools`) against
 `/api/v2/prompt-tools` (`remi/prompt_tools`). Disabling the extension turns
 completion off.
 
-- Booru tags from `tags/*.csv` (`name,category,count,"aliases"`): danbooru,
-  e621, derpibooru, the merged list, an English dictionary. Prefix, word,
+- Booru tags from `tags/*.csv` (`name,category,count,"aliases"`): danbooru
+  and e621 (or custom CSV files placed in `tags/`). Prefix, word,
   alias, translation, `*substring` and abbreviation (`detco` →
   `detached_collar`) matches, ranked by match, post count and your own usage.
 - Extra tags (`extra-quality-tags.csv`: `name,category,description,aliases,translation`),
