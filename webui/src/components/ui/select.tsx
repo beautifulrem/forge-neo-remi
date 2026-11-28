@@ -225,22 +225,12 @@ function deferred<K extends keyof typeof Impl>(name: K): (typeof Impl)[K] {
 }
 
 const SelectContent = deferred("SelectContent")
-const SelectGroup = deferred("SelectGroup")
 const SelectItem = deferred("SelectItem")
-const SelectLabel = deferred("SelectLabel")
-const SelectSeparator = deferred("SelectSeparator")
-const SelectScrollUpButton = deferred("SelectScrollUpButton")
-const SelectScrollDownButton = deferred("SelectScrollDownButton")
 
 export {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
-  SelectScrollDownButton,
-  SelectScrollUpButton,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 }

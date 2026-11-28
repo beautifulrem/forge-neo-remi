@@ -150,6 +150,3 @@ export const useTools = create<ToolState & ToolActions>()(
     },
   ),
 )
-
-/** Tools that need a paintable layer. */
-export const PAINT_TOOLS: ReadonlySet<Tool> = new Set(["brush", "eraser", "fill", "rect", "lasso"])

@@ -32,8 +32,6 @@ export type LoraDiff = ApiLoraDiff
 
 export type ExtensionDiff = ExtensionParamDiff
 
-export type { AdoptPatch }
-
 export type CompareDiffResult = Omit<CompareResult, "infotext_a" | "infotext_b" | "adopt_a_patch" | "adopt_b_patch"> & {
   infotext_a?: string | null
   infotext_b?: string | null

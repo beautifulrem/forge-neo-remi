@@ -3,7 +3,6 @@ import type { Size } from "./core/geometry"
 import type { LayerKind } from "./core/modes"
 
 export type { LayerKind } from "./core/modes"
-export type { Size } from "./core/geometry"
 
 export type EditorLayer = {
   kind: LayerKind

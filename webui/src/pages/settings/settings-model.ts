@@ -143,10 +143,6 @@ export function settingHaystack(node: SettingNode, translate: Translate): string
   return parts.join("\n").toLowerCase()
 }
 
-export function matches(haystack: string, terms: readonly string[]): boolean {
-  return terms.every((term) => haystack.includes(term))
-}
-
 // ---------------------------------------------------------------- filtering
 
 export type FilterMode = "all" | "changed" | "unsaved" | "pinned"

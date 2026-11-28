@@ -59,8 +59,8 @@ describe("escapeIsFree", () => {
 
   // The form's schema tabs are a `tabs-content` slot: a switch or a button in a tab kept Escape
   // from interrupting, as if it sat in a popup.
-  it("interrupts from a button in a form tab, an accordion, a card or a field", () => {
-    for (const slot of ["tabs-content", "accordion-content", "collapsible-content", "card-content", "field-content"]) {
+  it("interrupts from a button in a form tab or a collapsible section", () => {
+    for (const slot of ["tabs-content", "collapsible-content"]) {
       document.body.innerHTML = `<div data-slot="${slot}"><button>Hires. fix</button></div>`
       expect(escapeFrom(document.querySelector("button")!), slot).toBe(true)
     }
@@ -68,7 +68,7 @@ describe("escapeIsFree", () => {
 
   // No role and no data-open here: only the slot says the focus is in a popup.
   it("leaves Escape to a popover's or a menu's content", () => {
-    for (const slot of ["popover-content", "hover-card-content", "dropdown-menu-content", "context-menu-sub-content"]) {
+    for (const slot of ["popover-content", "dropdown-menu-content", "dropdown-menu-sub-content"]) {
       document.body.innerHTML = `<div data-slot="${slot}"><button>Item</button></div>`
       expect(escapeFrom(document.querySelector("button")!), slot).toBe(false)
     }
@@ -78,18 +78,14 @@ describe("escapeIsFree", () => {
 /**
  * Every `*-content` slot in the sources is sorted here, so a new one gets a decision. A popup
  * (`POPUP_SLOTS`) floats over the page in a portal and closes on Escape itself: dialog, alert
- * dialog, sheet, popover, hover card, tooltip (no focus ever lands in one, but it is dismissed
+ * dialog, sheet, popover, tooltip (no focus ever lands in one, but it is dismissed
  * the same way), menus and their sub-menus, select, combobox. The rest are in the page, where
  * Escape has no use and interrupts.
  */
 const IN_PAGE_SLOTS = [
   "tabs-content", // a tab's panel: the generate form's schema tabs
-  "accordion-content",
   "collapsible-content",
-  "card-content",
   "empty-content", // an empty state's actions
-  "field-content", // a field's label and description column
-  "field-separator-content",
 ]
 
 describe("the slots that keep Escape", () => {

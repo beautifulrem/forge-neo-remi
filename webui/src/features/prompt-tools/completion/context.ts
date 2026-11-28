@@ -26,7 +26,6 @@ const LOOKBACK = 400
 
 /** Characters that end a tag (an escaped one, `\(`, does not). */
 const DELIMITERS = new Set([",", "\n", "(", ")", "[", "]", "{", "}", "|", "<", ">", ":"])
-const CLOSERS = /^[)\]}>|:]/
 const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)$/
 const KEYWORDS = new Set(["BREAK", "AND"])
 
@@ -140,10 +139,3 @@ export function tokenEnd(doc: string, target: CompletionTarget): number {
   if (doc[end] === ">") end++
   return end
 }
-
-/** The text right after `to`: what decides the separator after an inserted tag. */
-export function followingText(doc: string, to: number): string {
-  return doc.slice(to, to + 8)
-}
-
-export { CLOSERS }

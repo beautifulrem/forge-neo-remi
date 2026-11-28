@@ -358,8 +358,3 @@ export const useWs = create<WsState>()((set, get) => {
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => void useWs.getState().send({ type: "visibility", visible: pageVisible() }))
 }
-
-/** Whether the server announced a feature in its hello. */
-export function useServerFeature(feature: string): boolean {
-  return useWs((s) => s.serverFeatures.includes(feature))
-}

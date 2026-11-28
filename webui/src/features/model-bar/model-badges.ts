@@ -6,7 +6,7 @@
 import type { MlxStatus, WorkerInfo, WorkersResponse } from "@/api/types"
 import type { ModelCapabilitySummary } from "@/ui/schema"
 
-export type { MlxStatus, WorkerInfo, WorkersResponse }
+export type { WorkersResponse }
 
 export type ModelBadge = {
   label: string

@@ -6,8 +6,6 @@
  * `contract.json` is the server's export these tests compare against.
  */
 
-export type ImageKey = "image" | "sketch" | "image_fg" | "mask_image" | "mask_image_fg" | "generated_image"
-
 export type UnitValue = {
   enabled: boolean
   type_filter: string

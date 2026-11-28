@@ -39,7 +39,3 @@ const registry = new Map<string, AnyWidget>(
 export function getWidget(name: string): AnyWidget | undefined {
   return registry.get(name)
 }
-
-export function widgetNames(): string[] {
-  return [...registry.keys()].sort()
-}

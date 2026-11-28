@@ -63,7 +63,6 @@ export { CaretRightIcon as ChevronRight } from "@phosphor-icons/react/dist/csr/C
 export { CaretRightIcon as ChevronRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight"
 export { CaretUpIcon as ChevronUpIcon } from "@phosphor-icons/react/dist/csr/CaretUp"
 export { ArrowsHorizontalIcon as ChevronsLeftRight } from "@phosphor-icons/react/dist/csr/ArrowsHorizontal"
-export { CaretUpDownIcon as ChevronsUpDown } from "@phosphor-icons/react/dist/csr/CaretUpDown"
 export { WarningCircleIcon as CircleAlert } from "@phosphor-icons/react/dist/csr/WarningCircle"
 export { CheckCircleIcon as CircleCheck } from "@phosphor-icons/react/dist/csr/CheckCircle"
 export { CheckCircleIcon as CircleCheckIcon } from "@phosphor-icons/react/dist/csr/CheckCircle"

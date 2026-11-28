@@ -418,5 +418,3 @@ export const api = {
     hashCheckpoints: (threads: number) => unwrap(client.POST("/api/v2/models/hashes", { body: { threads } })),
   },
 }
-
-export type Api = typeof api

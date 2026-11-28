@@ -35,7 +35,7 @@ type NodeBase = {
 }
 
 /** 12-column span, or "auto"/"fill". */
-export type Width = "auto" | "fill" | number
+type Width = "auto" | "fill" | number
 
 export type InputBase = NodeBase & {
   name: string
@@ -147,7 +147,7 @@ export type SectionNode = NodeBase & {
 }
 export type GroupNode = NodeBase & { type: "group"; title?: string | null; open?: boolean; children: Node[] }
 export type RowNode = NodeBase & { type: "row"; children: Node[] }
-export type ColumnNode = NodeBase & { type: "column"; width?: Width; children: Node[] }
+type ColumnNode = NodeBase & { type: "column"; width?: Width; children: Node[] }
 export type TabNode = NodeBase & { type: "tab"; title: string; value?: string | number | null; children: Node[] }
 export type TabsNode = NodeBase & { type: "tabs"; bind?: string | null; children: TabNode[] }
 export type MarkdownNode = NodeBase & { type: "markdown"; text: string }
@@ -166,7 +166,7 @@ export type OutputNode = NodeBase & {
   kind?: "text" | "html" | "image" | "json"
   label?: string | null
 }
-export type SlotNode = NodeBase & { type: "slot"; section: string }
+type SlotNode = NodeBase & { type: "slot"; section: string }
 
 export type LayoutNode =
   | SectionNode
@@ -184,7 +184,6 @@ export type LayoutNode =
   | SlotNode
 
 export type Node = InputNode | LayoutNode
-export type NodeType = Node["type"]
 
 const INPUT_TYPES: ReadonlySet<string> = new Set<InputType>([
   "toggle",
@@ -354,6 +353,3 @@ export type FieldMessage = { message: string; template?: string; params?: Senten
 export type ValidationError = FieldMessage & { owner: string; param: string }
 /** A value a job refused when it ran, as the server stores it: with its field when the entry names one. */
 export type RefusedValue = FieldMessage & { owner?: string; param?: string }
-
-/** Body of a rejected request (§3). */
-export type ValidationErrors = { errors: ValidationError[] }

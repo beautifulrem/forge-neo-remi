@@ -4,8 +4,6 @@ import type { Bootstrap, Job, JobCreated, JobDetail, JobOutput } from "@/api/typ
 /** `POST /jobs` answer for one job. */
 export const created = (id: string, seq = 1): JobCreated => ({ job_id: id, job_ids: [id], seq })
 
-export const output = (id: string, extra: Partial<JobOutput> = {}): JobOutput => ({ id, kind: "image", ...extra })
-
 export const jobOf = (id: string, status: Job["status"], outputs: JobOutput[] = []): Job => ({
   id,
   seq: 1,

@@ -12,7 +12,6 @@ export type ExtensionInfo = Schemas["ExtensionInfo"]
 export type ExtensionList = Schemas["ExtensionList"]
 export type IndexEntry = Schemas["IndexEntry"]
 export type ExtensionIndex = Schemas["ExtensionIndex"]
-export type ConfigStateInfo = Schemas["ConfigStateInfo"]
 export type ConfigStateDetail = Schemas["ConfigStateDetail"]
 
 // ---------------------------------------------------------------- backups

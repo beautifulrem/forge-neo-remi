@@ -10,7 +10,6 @@ export function quantile(values, q) {
 }
 export const mean = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null)
 export const round = (value, digits = 1) => (value == null ? null : Number(value.toFixed(digits)))
-export const summary = (values) => ({ n: values.length, mean: round(mean(values)), p50: round(quantile(values, 0.5)), p95: round(quantile(values, 0.95)), p99: round(quantile(values, 0.99)), max: round(values.length ? Math.max(...values) : null) })
 
 // two-sided 95 % Student t quantiles by degrees of freedom
 export const T95 = [12.71, 4.3, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23, 2.2, 2.18, 2.16, 2.14, 2.13, 2.12, 2.11, 2.1, 2.09, 2.09, 2.08, 2.07, 2.07, 2.06, 2.06, 2.06, 2.05, 2.05, 2.05, 2.04]

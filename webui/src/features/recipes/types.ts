@@ -5,7 +5,6 @@ export type {
   RecipeApplyResponse,
   RecipeCreate,
   RecipeExportBundle,
-  RecipeImportRequest,
   RecipeImportResponse,
   RecipeListResponse,
   RecipeQuery,

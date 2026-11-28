@@ -15,7 +15,7 @@ function positioners(source: string): string[] {
 describe("positioned popups", () => {
   it("keep their collision padding inside the safe area", () => {
     const found = Object.entries(sources).flatMap(([file, source]) => positioners(source).map((tag) => ({ file: file.replace(/^\.\.\//, ""), tag })))
-    expect(found.length).toBeGreaterThanOrEqual(9)
+    expect(found.length).toBeGreaterThanOrEqual(7)
     expect(found.filter(({ tag }) => !/collisionPadding=\{collisionPadding\}/.test(tag)).map(({ file }) => file)).toEqual([])
   })
 })

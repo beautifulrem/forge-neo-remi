@@ -10,10 +10,10 @@ import type { ResultItem } from "@/features/gallery/session-store"
 import { t } from "@/i18n"
 import { applyRemoved, applyStars, batches, galleryKeys, MAX_BATCH, PAGE_SIZE, refreshFacets, refreshGallery } from "./cache"
 import { errorText } from "@/features/errors/error-text"
-import { boardKeys, boardsQuery, lineageQuery, refreshBoards } from "./boards-api"
+import { refreshBoards } from "./boards-api"
 import type { ExtendedGalleryQuery } from "./filters"
 
-export { boardKeys, boardsQuery, galleryKeys, lineageQuery, MAX_BATCH, PAGE_SIZE, refreshBoards }
+export { galleryKeys }
 
 export const galleryListQuery = (query: ExtendedGalleryQuery) =>
   infiniteQueryOptions({

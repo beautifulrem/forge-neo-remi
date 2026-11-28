@@ -23,10 +23,6 @@ type Defaulted<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>
 /** An extension page (former `on_ui_tabs`); `icon` is a kebab-case lucide name, `widget` a dedicated view. */
 export type PageInfo = Schemas["PageInfo"]
 export type LocaleInfo = Schemas["LocaleInfo"]
-export type ModelRef = Schemas["ModelRef"]
-export type ModelsSummary = Schemas["ModelsSummary"]
-/** A script file, script or Extras operation that could not be loaded (bootstrap `not_ported`). */
-export type NotPorted = Schemas["NotPorted"]
 export type QueueStatus = Schemas["QueueStatus"]
 export type AuthStatus = Schemas["AuthStatus"]
 
@@ -43,10 +39,6 @@ export type TokenCountRequest = Defaulted<Schemas["TokenCountRequest"], "steps" 
 
 /** Token count and the chunked limit ("12/75"); `null` while no model is loaded. */
 export type TokenCount = Schemas["TokenCount"]
-
-/** `POST /styles/apply`: the prompts with the styles written into them. */
-export type StylesApplied = Schemas["StylesApplied"]
-export type StylesApplyRequest = Schemas["StylesApplyRequest"]
 
 /** `POST /jobs` answer: the first job, every job (`repeat` > 1) and the first job's preview sequence. */
 export type JobCreated = Schemas["JobCreated"]
@@ -67,9 +59,6 @@ export type JobStatus = Schemas["Job"]["status"]
 /** A job output: file id for /files/{id} and /thumbs/{id}. */
 export type JobOutput = Schemas["JobOutput"]
 
-/** A running job's progress snapshot (`progress` is 0..1 when the server knows it). */
-export type JobProgress = Schemas["JobProgress"]
-
 export type Job = Schemas["Job"]
 export type JobDetail = Schemas["JobDetail"]
 
@@ -77,8 +66,6 @@ export type Page<T> = { items: T[]; next_cursor?: string | null; total?: number 
 
 /** `GET /jobs` query: cursor, statuses (comma-separated), search, stars, form. */
 export type JobsQuery = NonNullable<paths["/api/v2/jobs"]["get"]["parameters"]["query"]>
-/** Why an imported job cannot run as it is: the arguments that do not map to the current parameters. */
-export type OpaqueArgs = Schemas["OpaqueArgs"]
 
 export type ImportSource = Schemas["ImportSourceInfo"]["id"]
 export type ImportSourceInfo = Schemas["ImportSourceInfo"]
@@ -91,7 +78,6 @@ export type JobNote = Schemas["Note"]
 /** One output in the Gallery (`category`: the form or folder it came from). */
 export type GalleryItem = Schemas["GalleryItem"]
 export type GalleryCategory = GalleryItem["category"]
-export type GalleryFacets = Schemas["GalleryFacets"]
 /** `GET /gallery` query: search, filters (dates as ISO strings), sort and cursor. */
 export type GalleryQuery = NonNullable<paths["/api/v2/gallery"]["get"]["parameters"]["query"]>
 export type GallerySort = NonNullable<GalleryQuery["sort"]>
@@ -99,31 +85,20 @@ export type GallerySort = NonNullable<GalleryQuery["sort"]>
 /** `POST /pnginfo`: an image's generation parameters, metadata entries and PNG chunks. */
 export type ImageMetadata = Schemas["ImageMetadata"]
 export type MetadataEntry = Schemas["MetadataEntry"]
-export type PngChunk = Schemas["PngChunk"]
 
 export type Upload = Schemas["Upload"]
-
-/** `POST /outputs/save`: file names written to the Save folder, and the zip's file id when asked for. */
-export type SaveResult = Schemas["SaveResult"]
 
 export type OutputItem = Schemas["OutputItem"]
 
 export type NetworkItem = Schemas["NetworkItem"]
 export type NetworkMeta = Schemas["NetworkMeta"]
 export type NetworkKind = Schemas["NetworkKind"]
-export type NetworkFacets = Schemas["NetworkFacets"]
 export type NetworkFolder = Schemas["NetworkFolder"]
 /** `GET /networks/{kind}` query: search, filters, sort and cursor. */
 export type NetworkQuery = NonNullable<paths["/api/v2/networks/{kind}"]["get"]["parameters"]["query"]>
 
 /** GET/PATCH /options: settings values and layout (schema-format.md §6). */
 export type OptionsResponse = SettingsSchema
-
-/** A parsed value that did not fit its param (schema-format.md §7). */
-export type InfotextProblem = Schemas["ErrorItem"]
-
-/** `POST /infotext/image`: what PNG Info shows for an uploaded or generated image. */
-export type ImageInfo = Schemas["ImageInfo"]
 
 export type InfotextParsed = Defaulted<Omit<Schemas["InfotextParsed"], "scripts">, "params" | "problems"> & {
   scripts: Record<string, ParamValues>
@@ -305,7 +280,6 @@ export type ExtensionDiagnosticsResponse = Schemas["ExtensionDiagnosticsResponse
 
 // ---------------------------------------------------------------- Prompt Tools (PUP)
 
-export type PromptToolsConfig = Schemas["PromptToolsConfig"]
 export type PromptUpsampleRequest = Defaulted<
   Schemas["PromptUpsampleRequest"],
   "reference_file_ids" | "reference_images" | "mode" | "current" | "negative" | "instructions" | "temperature" | "max_tokens"

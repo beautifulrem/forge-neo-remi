@@ -16,7 +16,6 @@
  */
 import { mergeProps } from "@base-ui/react/merge-props"
 import * as React from "react"
-import { cn } from "cn"
 import { lazyModule, loadForUse, prefetch } from "@/lib/lazy-module"
 import type * as Impl from "./popover-impl"
 import { finalFocus } from "./final-focus"
@@ -174,10 +173,5 @@ function deferred<K extends keyof Module>(name: K): Module[K] {
 }
 
 const PopoverTitle = deferred("PopoverTitle")
-const PopoverDescription = deferred("PopoverDescription")
 
-function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="popover-header" className={cn("flex flex-col gap-0.5 text-sm", className)} {...props} />
-}
-
-export { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger }
+export { Popover, PopoverContent, PopoverTitle, PopoverTrigger }

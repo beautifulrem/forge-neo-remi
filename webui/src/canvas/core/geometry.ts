@@ -45,30 +45,8 @@ export function intersectRect(a: Rect, b: Rect): Rect {
 /** `rect` clipped to an image of `size`. */
 export const clipRect = (rect: Rect, size: Size) => intersectRect(rect, { x: 0, y: 0, ...size })
 
-/** Bounding box of a flat `[x0, y0, x1, y1, …]` point list. */
-export function polygonBounds(points: ArrayLike<number>): Rect {
-  if (points.length < 2) return EMPTY_RECT
-  let x0 = Infinity
-  let y0 = Infinity
-  let x1 = -Infinity
-  let y1 = -Infinity
-  for (let i = 0; i + 1 < points.length; i += 2) {
-    const x = points[i]!
-    const y = points[i + 1]!
-    if (x < x0) x0 = x
-    if (x > x1) x1 = x
-    if (y < y0) y0 = y
-    if (y > y1) y1 = y
-  }
-  return rectFromBounds(x0, y0, x1, y1)
-}
-
 export function screenToImage(view: View, point: Point): Point {
   return { x: (point.x - view.x) / view.scale, y: (point.y - view.y) / view.scale }
-}
-
-export function imageToScreen(view: View, point: Point): Point {
-  return { x: point.x * view.scale + view.x, y: point.y * view.scale + view.y }
 }
 
 /** The view that shows the whole image centred in the viewport with `margin` CSS px around it. */

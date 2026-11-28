@@ -14,7 +14,6 @@ import { api } from "@/api/endpoints"
 import { validationErrors } from "@/api/http"
 import { keys, queryClient } from "@/api/queries"
 import { failureText, validationText } from "@/features/errors/error-text"
-import { jsonEqual } from "@/ui/conditions"
 import { createFormStore, type FormStore } from "@/ui/form-store"
 import type { GroupNode, SettingNode, SettingsSchema, ValidationError } from "@/ui/schema"
 import { settingInputs, unsavedKeys } from "./settings-model"
@@ -149,9 +148,4 @@ function noteEffects(applied: readonly string[], inputs: ReadonlyMap<string, Set
   useSettingsEditor.setState((s) => ({
     notice: { restart: [...new Set([...s.notice.restart, ...restart])], reload: [...new Set([...s.notice.reload, ...reload])] },
   }))
-}
-
-/** Whether `key`'s editor value equals the stored one. */
-export function isSaved(key: string): boolean {
-  return jsonEqual(editorValues()[key], useSettingsEditor.getState().saved[key])
 }

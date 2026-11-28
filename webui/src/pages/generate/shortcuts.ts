@@ -28,12 +28,9 @@ export const POPUP_SLOTS = [
   "alert-dialog-content",
   "sheet-content",
   "popover-content",
-  "hover-card-content",
   "tooltip-content",
   "dropdown-menu-content",
   "dropdown-menu-sub-content",
-  "context-menu-content",
-  "context-menu-sub-content",
   "select-content",
   "combobox-content",
 ] as const

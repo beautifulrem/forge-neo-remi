@@ -1,5 +1,5 @@
 /** TanStack Query setup: one client, query-key factory and `queryOptions` per resource. */
-import { infiniteQueryOptions, QueryClient, queryOptions, useInfiniteQuery, useQuery, useSuspenseQuery } from "@tanstack/react-query"
+import { QueryClient, queryOptions, useSuspenseQuery } from "@tanstack/react-query"
 import { ApiError } from "./http"
 import { api } from "./endpoints"
 import type { FormTab } from "./types"
@@ -50,15 +50,6 @@ export const schemaQuery = (tab: FormTab) =>
 export const pageSchemaQuery = (id: string) =>
   queryOptions({ queryKey: keys.page(id), queryFn: ({ signal }) => api.pageSchema(id, signal), staleTime: Infinity })
 
-/** Queue + history, newest first, paged by the server's cursor. */
-export const jobsQuery = infiniteQueryOptions({
-  queryKey: keys.jobs,
-  queryFn: ({ pageParam, signal }) => api.jobs.list({ cursor: pageParam, limit: 50 }, signal),
-  initialPageParam: null as string | null,
-  getNextPageParam: (page) => page.next_cursor ?? undefined,
-  staleTime: 5_000,
-})
-
 /** Queued jobs in run order (priorities and the user's reordering applied). */
 export const queueItemsQuery = queryOptions({ queryKey: keys.queueItems, queryFn: ({ signal }) => api.queue.items(signal), staleTime: 5_000 })
 
@@ -76,7 +67,4 @@ export const workersQuery = queryOptions({
   retry: false,
 })
 
-export const useBootstrap = () => useQuery(bootstrapQuery)
 export const useSchema = (tab: FormTab) => useSuspenseQuery(schemaQuery(tab))
-export const useModels = () => useQuery(modelsQuery)
-export const useJobs = () => useInfiniteQuery(jobsQuery)

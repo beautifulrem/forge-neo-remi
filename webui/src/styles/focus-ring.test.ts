@@ -236,7 +236,7 @@ function appTags(name: RegExp): { file: string; name: string; tag: string; sourc
 }
 
 /** Popup slots whose edge in forced colours is their own bare outline-hidden, not the rule's outline. */
-const OWN_EDGE = ["popover-content", "hover-card-content"]
+const OWN_EDGE = ["popover-content"]
 
 /** Popups with no edge to draw, with the reason: `look` pins the tag to what makes it so. */
 const FILLS_THE_SCREEN = [
@@ -263,7 +263,7 @@ const NOT_OVER_THE_PAGE = [
  * comboboxes), a ring (dialogs), a shadow (sheets) or a plain fill (tooltips). None of the popover kind,
  * whose outline-hidden is its edge.
  */
-const SURFACES =["dialog-content", "alert-dialog-content", "sheet-content", "dropdown-menu-content", "dropdown-menu-sub-content", "context-menu-content", "context-menu-sub-content", "select-content", "combobox-content", "tooltip-content"]
+const SURFACES =["dialog-content", "alert-dialog-content", "sheet-content", "dropdown-menu-content", "dropdown-menu-sub-content", "select-content", "combobox-content", "tooltip-content"]
 
 /** The opening JSX tag around `marker` in `source`: from its `<` to the `>` outside braces and strings. */
 function tagAround(source: string, marker: string): string {

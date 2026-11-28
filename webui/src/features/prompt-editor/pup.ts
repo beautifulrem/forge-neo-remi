@@ -4,7 +4,7 @@
  * (`api.promptTools.upsample`).
  */
 import { api } from "@/api/endpoints"
-import type { PromptUpsampled, PromptUpsampleRequest, PromptUpsampleWarning } from "@/api/types"
+import type { PromptUpsampled, PromptUpsampleRequest } from "@/api/types"
 import type { FormState } from "@/ui/form-store"
 
 export const PUP_FAMILIES = ["auto", "flux3", "qwen21", "moss", "fibo", "zimage", "ernie", "anima"] as const
@@ -38,7 +38,6 @@ export const PUP_MODE_LABELS: Record<PupMode, string> = {
 
 export type PupRequest = PromptUpsampleRequest
 export type PupResponse = PromptUpsampled
-export type PupWarning = PromptUpsampleWarning
 
 /** Detects the best PUP model family from the active preset, checkpoint name, or schema capability family. */
 export function detectPupFamily(preset?: string | null, checkpoint?: string | null, capabilityFamily?: string | null): PupFamily {

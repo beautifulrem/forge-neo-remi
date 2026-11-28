@@ -920,8 +920,7 @@ generated interfaces (sources: Linear's
 - `ws.ts`: `useWs` (Zustand). One connection to `/api/v2/ws`; on open sends
   `{"type":"hello","features":[…],"visible":…}` (and `{"type":"visibility",
   "visible":…}` when the page is hidden or shown: a hidden page gets no
-  previews) and stores the server's `hello.features`
-  (`useServerFeature`). JSON events are dispatched to `onWsEvent(type, fn)`
+  previews) and stores the server's `hello.features`. JSON events are dispatched to `onWsEvent(type, fn)`
   subscribers (`"*"` for all); both `{type, …fields}` and
   `{type, data: {…}}` envelopes are accepted, and `events.ts` validates the
   required fields per type (unknown or malformed events are dropped). Binary frames

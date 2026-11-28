@@ -1,6 +1,6 @@
 /**
  * Bria Fibo 2.0 VGL 2.0 JSON structured prompt compiler & decompiler for the
- * JSON Builder (matches `backend/nn/fibo.py` `VGL_SCHEMA_VERSION = "2.0"`).
+ * JSON Builder (matches `backend/nn/fibo.py`).
  *
  * Bria Fibo 2.0 weights are licensed under CC BY-NC 4.0 (non-commercial use
  * only without a commercial license from Bria).
@@ -8,7 +8,6 @@
 import { check, DraftError, isObject } from "./compile"
 import type { Box, Label, LayoutDraft } from "./decompile"
 
-export const VGL_SCHEMA_VERSION = "2.0"
 export const VGL_LICENSE = "CC BY-NC 4.0"
 
 export const VGL_STYLE_MEDIUMS = [

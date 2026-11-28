@@ -130,13 +130,3 @@ export function parseHex(color: string): Rgb | null {
 export function toHex([r, g, b]: Rgb): string {
   return `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`
 }
-
-/** `src` over `dst` (both unpremultiplied RGBA, alpha 0–255) → RGBA. */
-export function blendOver(dst: readonly number[], src: readonly number[]): [number, number, number, number] {
-  const sa = src[3]! / 255
-  const da = dst[3]! / 255
-  const a = sa + da * (1 - sa)
-  if (a <= 0) return [0, 0, 0, 0]
-  const channel = (i: number) => Math.round((src[i]! * sa + dst[i]! * da * (1 - sa)) / a)
-  return [channel(0), channel(1), channel(2), Math.round(a * 255)]
-}

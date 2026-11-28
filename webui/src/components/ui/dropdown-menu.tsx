@@ -26,11 +26,6 @@ type Module = typeof Impl
 /** The menu implementation, fetched on intent (again after a failed fetch). */
 const implementation = lazyModule<Module>(() => import("./dropdown-menu-impl"))
 
-/** Fetches the menu implementation (once it loaded, at once); resolves with it. */
-function loadDropdownMenu(): Promise<Module> {
-  return implementation.load()
-}
-
 function useImplementation(): Module | null {
   return implementation.useModule()
 }
@@ -190,7 +185,6 @@ function deferred<K extends keyof Module>(name: K): Module[K] {
   return Part as unknown as Module[K]
 }
 
-const DropdownMenuPortal = deferred("DropdownMenuPortal")
 const DropdownMenuGroup = deferred("DropdownMenuGroup")
 const DropdownMenuLabel = deferred("DropdownMenuLabel")
 const DropdownMenuItem = deferred("DropdownMenuItem")
@@ -214,7 +208,6 @@ function DropdownMenuShortcut({ className, ...props }: React.ComponentProps<"spa
 
 export {
   DropdownMenu,
-  DropdownMenuPortal,
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -228,5 +221,4 @@ export {
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
-  loadDropdownMenu,
 }

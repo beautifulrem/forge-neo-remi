@@ -7,7 +7,6 @@
 
 export type StageKind = "composition" | "character" | "style"
 export type Window = { start: number; end: number; peak: number }
-export type CurveShape = "hold" | "front" | "back" | "triangle" | "smooth"
 
 export const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high)
 

@@ -9,7 +9,6 @@ import type {
   StageKind,
   StageRun as ApiStageRun,
   StageSpec,
-  StageStatus,
 } from "@/api/types"
 
 export type {
@@ -19,7 +18,6 @@ export type {
   ChainTemplate,
   StageKind,
   StageSpec,
-  StageStatus,
 }
 
 export type StageRun = Omit<ApiStageRun, "name" | "enabled" | "tab" | "core" | "scripts" | "config"> & StageSpec
