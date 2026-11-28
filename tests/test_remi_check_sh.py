@@ -96,7 +96,7 @@ def test_the_tests_of_the_build_run_after_it_and_not_beside_it(checkout: Path, t
     # (pytest:tests runs beside the build, so its calls may come before or after it)
     api_docs = [i for i, call in enumerate(calls) if "-m spa_build " in call]
     assert len(api_docs) == 1 and api_docs[0] > calls.index("pnpm build"), calls
-    assert calls[api_docs[0]].startswith("python 1 -m pytest tests -m spa_build "), calls
+    assert calls[api_docs[0]].startswith("python 1 -m pytest tests/test_remi_api_docs.py -m spa_build --noconftest "), calls
 
 
 def test_missing_legacy_interpreter_is_reported_as_skipped(checkout: Path):
@@ -308,11 +308,12 @@ def test_a_missing_build_fails_api_docs_only_after_this_runs_build(checkout: Pat
     env.update(PYTHON=str(python), REMI_CHECK_LOGS=str(checkout.parent / "logs"), PATH=f"{tmp_path / 'bin'}{os.pathsep}{env.get('PATH', '')}")
     result = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", only], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
     assert summary_row(result.stdout, "api-docs")[1] == "pass", result.stdout + result.stderr
-    calls = [call.split()[0] for call in record.read_text(encoding="utf-8").splitlines() if "-m spa_build" in call]
-    assert calls == [flag], calls
+    api_calls = [call for call in record.read_text(encoding="utf-8").splitlines() if "-m spa_build" in call]
+    assert [call.split()[0] for call in api_calls] == [flag], api_calls
+    assert all(" -m pytest tests/test_remi_api_docs.py -m spa_build --noconftest " in call for call in api_calls), api_calls
 
 
-@pytest.mark.parametrize("slow", ['*"-m pytest tests "*', "*test_remi_core_zh_cn*"], ids=["pytest:tests", "i18n:server"])
+@pytest.mark.parametrize("slow", ['*"-m pytest tests "*', "*--import-mode=importlib*", "*test_remi_core_zh_cn*"], ids=["pytest:tests", "pytest:extensions", "i18n:server"])
 def test_pytest_coverage_waits_for_both_python_lanes(checkout: Path, tmp_path: Path, slow: str):
     """pytest:coverage combines the coverage data of every pytest step, so it starts only after
     pytest:tests (one lane) and the other Python steps (the other lane) have ended, whichever

@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   # a newer push to a pull request replaces its run; a push to remi (or a run by hand) is a group of
@@ -26,8 +27,82 @@ env:
   FORCE_COLOR: "1"
 
 jobs:
+  changes:
+    name: Detect changed paths
+    if: ${{ github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.filter.outputs.python }}
+      webui: ${{ steps.filter.outputs.webui }}
+    steps:
+      - if: ${{ github.event_name == 'push' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          base: ${{ github.event_name == 'push' && github.ref || '' }}
+          filters: |
+            python:
+              - 'remi/**'
+              - 'modules/**'
+              - 'modules_forge/**'
+              - 'backend/**'
+              - 'scripts/**'
+              - 'extensions-builtin/**'
+              - 'tests/**'
+              - 'tools/**'
+              - 'localizations/**'
+              - 'html/**'
+              - 'docker/**'
+              - 'docs/**'
+              - 'README.md'
+              - 'README.zh-CN.md'
+              - 'launch.py'
+              - 'webui.py'
+              - 'webui.sh'
+              - 'webui-user.sh'
+              - 'webui.bat'
+              - 'webui-user.bat'
+              - 'extensions/**'
+              - 'models/**'
+              - 'download_configs.py'
+              - 'pyproject.toml'
+              - 'pyrightconfig.json'
+              - 'requirements.txt'
+              - 'requirements-dev.txt'
+              - '.dockerignore'
+              - '.github/dependabot.yml'
+              - '.github/workflows/check.yml'
+              - 'webui/package.json'
+              - 'webui/pnpm-lock.yaml'
+              - 'webui/vite.config.ts'
+              - 'webui/tools/**/*.py'
+              - 'webui/tools/*.LICENSE.txt'
+              - 'webui/src/api/openapi.json'
+              - 'webui/src/api/mock/contract/**'
+              - 'webui/src/api/mock/fixtures.ts'
+              - 'webui/src/api/app-options.ts'
+              - 'webui/src/features/model-bar/model-options.ts'
+              - 'webui/src/**/zh-CN.json'
+              - 'webui/src/widgets/**/*.json'
+            webui:
+              - 'webui/**'
+              - 'localizations/**'
+              - 'extensions-builtin/*/localizations/**'
+              - 'remi/server/spa.py'
+              - 'remi/server/api_docs.py'
+              - 'docs/remi-webui/frontend.md'
+              - 'tools/check.sh'
+              - '.github/workflows/check.yml'
+
   python:
     name: Python (Gradio-free env, ruff, pytest + coverage, contracts, i18n)
+    needs: changes
+    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.python == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -75,6 +150,8 @@ jobs:
 
   webui:
     name: SPA (build, api-docs, oxlint, vitest + coverage, Playwright + axe)
+    needs: changes
+    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.webui == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -89,16 +166,13 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: true
-          cache-dependency-glob: |
-            requirements.txt
-            requirements-dev.txt
+          cache-dependency-glob: .github/workflows/check.yml
 
       - name: Install Python environment for api-docs
         working-directory: .
         run: |
           uv venv .venv
-          uv pip install --python .venv/bin/python torch==2.14.0 torchvision==0.29.0 --index-url https://download.pytorch.org/whl/cpu
-          uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt
+          uv pip install --python .venv/bin/python pytest==9.1.1 fastapi==0.136.3 starlette==1.10.0 pydantic==2.10.6 pydantic-core==2.27.2 httpx==0.28.1 Pillow==13.0.0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:

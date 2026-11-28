@@ -362,9 +362,9 @@ built_this_run() { # pnpm:build ran in this run and passed (its result file)
 }
 api_docs() {
   if built_this_run; then
-    (export REMI_SPA_BUILT=1 && run_pytest tests -m spa_build)
+    (export REMI_SPA_BUILT=1 && run_pytest tests/test_remi_api_docs.py -m spa_build --noconftest)
   else
-    run_pytest tests -m spa_build
+    run_pytest tests/test_remi_api_docs.py -m spa_build --noconftest
   fi
 }
 step api-docs api_docs

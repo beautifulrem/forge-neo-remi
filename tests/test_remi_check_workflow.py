@@ -1,0 +1,243 @@
+"""Path filtering and torch-free SPA job checks for ``.github/workflows/check.yml``."""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW_PATH = ROOT / ".github" / "workflows" / "check.yml"
+REQUIREMENTS_PATH = ROOT / "requirements.txt"
+REQUIREMENTS_DEV_PATH = ROOT / "requirements-dev.txt"
+MINIMAL_WEBUI_PACKAGES = ("pytest", "fastapi", "starlette", "pydantic", "pydantic-core", "httpx", "Pillow")
+
+
+def _load_workflow() -> dict:
+    return yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+
+
+def _triggers(workflow: dict) -> dict:
+    triggers = workflow.get("on")
+    if triggers is None:
+        triggers = workflow[True]
+    return triggers
+
+
+def _filter_step(workflow: dict) -> dict:
+    steps = workflow["jobs"]["changes"]["steps"]
+    return next(step for step in steps if str(step.get("uses", "")).startswith("dorny/paths-filter@"))
+
+
+def _parse_filters(workflow: dict) -> dict[str, list[str]]:
+    raw = _filter_step(workflow)["with"]["filters"]
+    parsed = yaml.safe_load(raw)
+    assert isinstance(parsed, dict)
+    return {key: [str(pattern) for pattern in patterns] for key, patterns in parsed.items()}
+
+
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+    assert not pattern.startswith("!"), f"negated pattern {pattern!r} requires non-default quantifier"
+    assert "{" not in pattern and "}" not in pattern, f"unsupported brace pattern {pattern!r}"
+    parts: list[str] = [r"\A"]
+    i = 0
+    n = len(pattern)
+    while i < n:
+        if pattern.startswith("**/", i):
+            parts.append("(?:.+/)?")
+            i += 3
+        elif pattern[i : i + 2] == "**":
+            parts.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            parts.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            parts.append("[^/]")
+            i += 1
+        else:
+            parts.append(re.escape(pattern[i]))
+            i += 1
+    parts.append(r"\Z")
+    return re.compile("".join(parts))
+
+
+def _matches_any(patterns: list[str], rel_path: str) -> bool:
+    return any(_glob_to_regex(pattern).fullmatch(rel_path) is not None for pattern in patterns)
+
+
+def _pinned_versions() -> dict[str, str]:
+    pins: dict[str, str] = {}
+    for req in (REQUIREMENTS_PATH, REQUIREMENTS_DEV_PATH):
+        for match in re.finditer(r"^([A-Za-z0-9_.-]+)==([^\s;#]+)", req.read_text(encoding="utf-8"), re.M):
+            pins[match[1].lower()] = match[2]
+    return pins
+
+
+def _read_upstream_crlf_manifest() -> list[str]:
+    spec = importlib.util.spec_from_file_location("check_line_endings", ROOT / "tools" / "check_line_endings.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.read_manifest(str(ROOT / "tools" / "upstream_crlf.txt"))
+
+
+def test_workflow_triggers_permissions_and_sha_pinning():
+    raw_text = WORKFLOW_PATH.read_text(encoding="utf-8")
+    workflow = _load_workflow()
+    triggers = _triggers(workflow)
+
+    assert triggers["push"]["branches"] == ["remi"]
+    assert "pull_request" in triggers
+    assert "workflow_dispatch" in triggers
+
+    workflow_perms = workflow.get("permissions", {})
+    changes_perms = workflow["jobs"]["changes"].get("permissions", {})
+    assert workflow_perms.get("contents") == "read"
+    assert workflow_perms.get("pull-requests") == "read" or (changes_perms.get("contents") == "read" and changes_perms.get("pull-requests") == "read")
+
+    uses = re.findall(r"uses: (\S+)", raw_text)
+    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", use) for use in uses), uses
+    assert any(use.startswith("dorny/paths-filter@") for use in uses), uses
+
+
+def test_changes_job_handles_push_pull_request_and_workflow_dispatch():
+    workflow = _load_workflow()
+    jobs = workflow["jobs"]
+    changes = jobs["changes"]
+
+    assert "workflow_dispatch" in str(changes["if"])
+    assert "!=" in str(changes["if"])
+    assert set(changes["outputs"]) >= {"python", "webui"}
+
+    checkout_steps = [step for step in changes["steps"] if str(step.get("uses", "")).startswith("actions/checkout@")]
+    assert len(checkout_steps) == 1
+    checkout = checkout_steps[0]
+    assert "github.event_name == 'push'" in str(checkout["if"])
+    assert checkout["with"]["fetch-depth"] == 0 or int(checkout["with"]["fetch-depth"]) >= 2
+    assert checkout["with"]["persist-credentials"] is False
+
+    filter_step = _filter_step(workflow)
+    base_expr = str(filter_step["with"].get("base", ""))
+    assert "github.event_name == 'push'" in base_expr and "github.ref" in base_expr
+
+    for job_name in ("python", "webui"):
+        job = jobs[job_name]
+        needs = job["needs"]
+        assert needs == "changes" or (isinstance(needs, list) and "changes" in needs)
+        condition = str(job["if"])
+        assert "always()" in condition
+        assert "!cancelled()" in condition
+        assert "github.event_name == 'workflow_dispatch'" in condition
+        assert "needs.changes.result == 'success'" in condition
+        assert f"needs.changes.outputs.{job_name} == 'true'" in condition
+
+
+def test_webui_job_does_not_install_torch_or_full_backend_requirements():
+    workflow = _load_workflow()
+    webui_steps = workflow["jobs"]["webui"]["steps"]
+
+    for step in webui_steps:
+        run_cmd = str(step.get("run", ""))
+        assert "torch" not in run_cmd, run_cmd
+        assert "requirements.txt" not in run_cmd, run_cmd
+        assert "requirements-dev.txt" not in run_cmd, run_cmd
+        if str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
+            cache_glob = str(step.get("with", {}).get("cache-dependency-glob", ""))
+            assert "requirements.txt" not in cache_glob
+            assert "requirements-dev.txt" not in cache_glob
+
+    install_step = next(step for step in webui_steps if "uv pip install" in str(step.get("run", "")))
+    install_cmd = str(install_step["run"])
+    pins = _pinned_versions()
+    for pkg in MINIMAL_WEBUI_PACKAGES:
+        expected = f"{pkg}=={pins[pkg.lower()]}"
+        assert expected in install_cmd, f"missing {expected!r} in {install_cmd!r}"
+
+    checks_step = next(step for step in webui_steps if "tools/check.sh" in str(step.get("run", "")))
+    assert "tools/check.sh --only pnpm,i18n:spa,api-docs,perf,e2e" in str(checks_step["run"])
+    assert checks_step["env"]["PYTHON"] == ".venv/bin/python"
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "expect_python", "expect_webui"),
+    [
+        # Pure frontend changes -> webui only
+        ("webui/src/components/Button.tsx", False, True),
+        ("webui/src/styles/app.css", False, True),
+        ("webui/src/pages/Txt2ImgPage.tsx", False, True),
+        ("webui/src/features/lightbox/Lightbox.tsx", False, True),
+        ("webui/tests/e2e/smoke.spec.ts", False, True),
+        ("webui/src/App.test.tsx", False, True),
+        ("webui/src/features/errors/error-text.test.ts", False, True),
+        ("webui/tools/perf/budget.json", False, True),
+        ("webui/tools/vite-config.test.mjs", False, True),
+        ("webui/src/widgets/sigma-curve/SigmaCurve.tsx", False, True),
+        # Pure backend/docs/tests changes -> python only
+        ("backend/loader.py", True, False),
+        ("modules/shared_options.py", True, False),
+        ("modules_forge/forge_sampler.py", True, False),
+        ("remi/server/routes/core.py", True, False),
+        ("extensions-builtin/sd_forge_lora/networks.py", True, False),
+        ("tests/test_remi_server_app.py", True, False),
+        ("tools/check_coverage.py", True, False),
+        ("docs/remi-webui/api.md", True, False),
+        ("docker/Dockerfile", True, False),
+        ("README.md", True, False),
+        ("requirements.txt", True, False),
+        ("webui.sh", True, False),
+        ("webui-user.sh", True, False),
+        ("webui.bat", True, False),
+        ("webui-user.bat", True, False),
+        ("extensions/Put Extensions here.txt", True, False),
+        ("models/Stable-diffusion/Put Checkpoint here.txt", True, False),
+        ("models/VAE/Put VAE here.txt", True, False),
+        ("models/embeddings/Put Textual Inversion here.txt", True, False),
+        # Cross-boundary files -> both python and webui
+        ("remi/server/spa.py", True, True),
+        ("remi/server/api_docs.py", True, True),
+        ("localizations/zh_CN.json", True, True),
+        ("extensions-builtin/sd_forge_controlnet/localizations/zh_CN.json", True, True),
+        ("webui/src/api/openapi.json", True, True),
+        ("webui/src/api/mock/contract/settings.json", True, True),
+        ("webui/src/api/mock/contract/nested/schema.json", True, True),
+        ("webui/src/api/mock/fixtures.ts", True, True),
+        ("webui/src/api/app-options.ts", True, True),
+        ("webui/src/features/model-bar/model-options.ts", True, True),
+        ("webui/src/locales/zh-CN.json", True, True),
+        ("webui/src/widgets/controlnet-unit/contract.json", True, True),
+        ("webui/src/widgets/sigma-curve/schedule.fixture.json", True, True),
+        ("webui/package.json", True, True),
+        ("webui/pnpm-lock.yaml", True, True),
+        ("webui/vite.config.ts", True, True),
+        ("webui/tools/dump_schemas.py", True, True),
+        ("webui/tools/nested/helper.py", True, True),
+        ("webui/tools/react-remove-scroll-bar.LICENSE.txt", True, True),
+        ("webui/tools/shadcn-ui.LICENSE.txt", True, True),
+        ("docs/remi-webui/frontend.md", True, True),
+        ("tools/check.sh", True, True),
+        (".github/workflows/check.yml", True, True),
+    ],
+)
+def test_path_filters_route_frontend_backend_and_cross_boundary_files(rel_path: str, expect_python: bool, expect_webui: bool):
+    filters = _parse_filters(_load_workflow())
+    assert set(filters) == {"python", "webui"}
+    assert _matches_any(filters["python"], rel_path) is expect_python, rel_path
+    assert _matches_any(filters["webui"], rel_path) is expect_webui, rel_path
+
+
+def test_upstream_crlf_manifest_and_webui_licenses_match_python_filter():
+    filters = _parse_filters(_load_workflow())
+    manifest = _read_upstream_crlf_manifest()
+    assert manifest
+    missed = [rel_path for rel_path in manifest if not _matches_any(filters["python"], rel_path)]
+    assert not missed, f"upstream_crlf.txt entries missed by python filter: {missed}"
+
+    licenses = sorted(f"webui/tools/{path.name}" for path in (ROOT / "webui" / "tools").glob("*.LICENSE.txt"))
+    assert "webui/tools/react-remove-scroll-bar.LICENSE.txt" in licenses
+    for rel_path in licenses:
+        assert _matches_any(filters["python"], rel_path), rel_path
+        assert _matches_any(filters["webui"], rel_path), rel_path
