@@ -209,7 +209,7 @@ def test_the_build_context_leaves_out_generated_tokenizers_and_local_tool_folder
     files and folders of webui/ (local tool settings, some kept out of Git by .git/info/exclude
     only) stay out too: the build reads none of them, Vite's ``.env`` files excepted."""
 
-    from backend.huggingface import Token
+    from backend.huggingface import ASSETS, Token, folder
 
     generated = {name: path for name, path in vars(Token).items() if not name.startswith("_") and not name.endswith("_compress")}
     assert generated
@@ -218,6 +218,12 @@ def test_the_build_context_leaves_out_generated_tokenizers_and_local_tool_folder
     for name in vars(Token):
         if name.endswith("_compress"):
             assert "/" + Path(getattr(Token, name)).relative_to(ROOT).as_posix() not in IGNORE, name
+    hf_root = Path(folder)
+    for asset in ASSETS:
+        target_rel = (hf_root / asset.rel_dir / asset.filename).relative_to(ROOT).as_posix()
+        assert "/" + target_rel in IGNORE, target_rel
+        archive_rel = Path(asset.archive).relative_to(ROOT).as_posix()
+        assert "/" + archive_rel not in IGNORE, archive_rel
     assert not any("tokenizer" in pattern and "*" in pattern for pattern in IGNORE)
     chroma = "backend/huggingface/Chroma/tokenizer/tokenizer.json"
     assert (ROOT / chroma).is_file() and "/" + chroma not in IGNORE

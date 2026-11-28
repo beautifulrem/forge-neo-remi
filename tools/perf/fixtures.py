@@ -88,7 +88,9 @@ def write_prompt(path: Path, tokens: int = 300) -> None:
 
     from transformers import CLIPTokenizer
 
-    tokenizer = CLIPTokenizer.from_pretrained(ROOT / "backend/huggingface/runwayml/stable-diffusion-inpainting/tokenizer")
+    from backend.huggingface import ensure_tokenizer
+
+    tokenizer = CLIPTokenizer.from_pretrained(ensure_tokenizer(ROOT / "backend/huggingface/runwayml/stable-diffusion-inpainting/tokenizer"))
     with open(ROOT / "extensions-builtin/sd-webui-tagcomplete-neo/tags/danbooru.csv", encoding="utf8") as file:
         general = [row[0].replace("_", " ") for row in csv.reader(file) if len(row) > 1 and row[1] == "0"][:600]
     random.Random(7).shuffle(general)

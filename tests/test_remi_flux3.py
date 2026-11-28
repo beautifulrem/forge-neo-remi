@@ -343,12 +343,17 @@ class _StubQwen3VL(torch.nn.Module):
 
 
 @pytest.fixture(scope="module")
-def qwen_tokenizer():
+def qwen_tokenizer(tmp_path_factory):
     from transformers import Qwen2Tokenizer
 
+    from backend.huggingface import prepare_tokenizer_dir
     from backend.loader import HF
 
-    return Qwen2Tokenizer.from_pretrained(f"{HF}/black-forest-labs/FLUX.3-Image-Klein/tokenizer")
+    tokenizer_dir = prepare_tokenizer_dir(
+        f"{HF}/black-forest-labs/FLUX.3-Image-Klein/tokenizer",
+        tmp_path_factory.mktemp("flux3-tokenizer"),
+    )
+    return Qwen2Tokenizer.from_pretrained(tokenizer_dir)
 
 
 def test_text_window_padding_positions_and_layers(qwen_tokenizer):

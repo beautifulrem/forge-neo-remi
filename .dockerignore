@@ -67,7 +67,7 @@
 !/webui/.env.*
 
 # tokenizers the launcher writes at start from the .xz archives next to them
-# (backend/huggingface: Token, process()); the tracked Chroma tokenizer stays
+# (backend/huggingface: Token, process(), ASSETS); the tracked Chroma tokenizer stays
 /backend/huggingface/Wan-AI/Wan2.1-T2V-14B/tokenizer/tokenizer.json
 /backend/huggingface/Wan-AI/Wan2.1-I2V-14B/tokenizer/tokenizer.json
 /backend/huggingface/neta-art/Neta-Lumina/tokenizer/tokenizer.json
@@ -79,3 +79,43 @@
 /backend/huggingface/baidu/ERNIE-Image/tokenizer/tokenizer.json
 /backend/huggingface/OpenMOSS-Team/MOSS-Image-SFT/tokenizer/tokenizer.json
 /backend/huggingface/Qwen/Qwen3.5-4B/tokenizer/tokenizer.json
+/backend/huggingface/CabalResearch/Mugen/tokenizer/vocab.json
+/backend/huggingface/CabalResearch/Mugen/tokenizer/merges.txt
+/backend/huggingface/CabalResearch/Mugen/tokenizer_2/vocab.json
+/backend/huggingface/CabalResearch/Mugen/tokenizer_2/merges.txt
+/backend/huggingface/OpenMOSS-Team/MOSS-Image-SFT/tokenizer/vocab.json
+/backend/huggingface/OpenMOSS-Team/MOSS-Image-SFT/tokenizer/merges.txt
+/backend/huggingface/Qwen/Qwen-Image/tokenizer/vocab.json
+/backend/huggingface/Qwen/Qwen-Image/tokenizer/merges.txt
+/backend/huggingface/Qwen/Qwen-Image-2.1/tokenizer/vocab.json
+/backend/huggingface/Qwen/Qwen-Image-2.1/tokenizer/merges.txt
+/backend/huggingface/Tongyi-MAI/Z-Image-Turbo/tokenizer/vocab.json
+/backend/huggingface/Tongyi-MAI/Z-Image-Turbo/tokenizer/merges.txt
+/backend/huggingface/black-forest-labs/FLUX.1-dev/tokenizer/vocab.json
+/backend/huggingface/black-forest-labs/FLUX.1-dev/tokenizer/merges.txt
+/backend/huggingface/black-forest-labs/FLUX.1-schnell/tokenizer/vocab.json
+/backend/huggingface/black-forest-labs/FLUX.1-schnell/tokenizer/merges.txt
+/backend/huggingface/black-forest-labs/FLUX.2-klein-4B/tokenizer/vocab.json
+/backend/huggingface/black-forest-labs/FLUX.2-klein-4B/tokenizer/merges.txt
+/backend/huggingface/black-forest-labs/FLUX.2-klein-9B/tokenizer/vocab.json
+/backend/huggingface/black-forest-labs/FLUX.2-klein-9B/tokenizer/merges.txt
+/backend/huggingface/black-forest-labs/FLUX.3-Image-Klein/tokenizer/vocab.json
+/backend/huggingface/black-forest-labs/FLUX.3-Image-Klein/tokenizer/merges.txt
+/backend/huggingface/circlestone-labs/Anima/tokenizer/vocab.json
+/backend/huggingface/circlestone-labs/Anima/tokenizer/merges.txt
+/backend/huggingface/diffusers/stable-diffusion-xl-1.0-inpainting-0.1/tokenizer/vocab.json
+/backend/huggingface/diffusers/stable-diffusion-xl-1.0-inpainting-0.1/tokenizer/merges.txt
+/backend/huggingface/diffusers/stable-diffusion-xl-1.0-inpainting-0.1/tokenizer_2/vocab.json
+/backend/huggingface/diffusers/stable-diffusion-xl-1.0-inpainting-0.1/tokenizer_2/merges.txt
+/backend/huggingface/krea/Krea-2-Raw/tokenizer/vocab.json
+/backend/huggingface/krea/Krea-2-Raw/tokenizer/merges.txt
+/backend/huggingface/runwayml/stable-diffusion-inpainting/tokenizer/vocab.json
+/backend/huggingface/runwayml/stable-diffusion-inpainting/tokenizer/merges.txt
+/backend/huggingface/runwayml/stable-diffusion-v1-5/tokenizer/vocab.json
+/backend/huggingface/runwayml/stable-diffusion-v1-5/tokenizer/merges.txt
+/backend/huggingface/stabilityai/stable-diffusion-xl-base-1.0/tokenizer/vocab.json
+/backend/huggingface/stabilityai/stable-diffusion-xl-base-1.0/tokenizer/merges.txt
+/backend/huggingface/stabilityai/stable-diffusion-xl-base-1.0/tokenizer_2/vocab.json
+/backend/huggingface/stabilityai/stable-diffusion-xl-base-1.0/tokenizer_2/merges.txt
+/backend/huggingface/stabilityai/stable-diffusion-xl-refiner-1.0/tokenizer/vocab.json
+/backend/huggingface/stabilityai/stable-diffusion-xl-refiner-1.0/tokenizer/merges.txt

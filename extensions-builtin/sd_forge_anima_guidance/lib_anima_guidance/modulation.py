@@ -172,8 +172,10 @@ def _load_clip(path: str, config_dir: str, tokenizer_dir: str):
             return cached
         from transformers import CLIPTextConfig, CLIPTextModel, CLIPTokenizer
 
+        from backend.huggingface import ensure_tokenizer
+
         config = CLIPTextConfig.from_pretrained(config_dir, local_files_only=True)
-        tokenizer = CLIPTokenizer.from_pretrained(tokenizer_dir, local_files_only=True)
+        tokenizer = CLIPTokenizer.from_pretrained(ensure_tokenizer(tokenizer_dir), local_files_only=True)
         state = load_file(path, device="cpu")
         with torch.device("meta"):
             model = CLIPTextModel(config)

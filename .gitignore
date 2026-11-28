@@ -1,5 +1,7 @@
 __pycache__
 **/tokenizer/tokenizer.json
+/backend/huggingface/**/vocab.json
+/backend/huggingface/**/merges.txt
 *.bin
 *.ckpt
 *.gguf

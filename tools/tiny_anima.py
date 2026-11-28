@@ -268,6 +268,7 @@ def load(path: Path | str):
     import backend.args
     from backend import memory_management
     from backend.diffusion_engine.anima import Anima
+    from backend.huggingface import ensure_tokenizer
     from backend.state_dict import load_state_dict
     from backend.utils import load_torch_file
 
@@ -307,7 +308,7 @@ def load(path: Path | str):
         "transformer": transformer,
         "text_encoder": components["text_encoder"],
         "vae": components["vae"],
-        "tokenizer": Qwen2Tokenizer.from_pretrained(str(repo / "tokenizer")),
+        "tokenizer": Qwen2Tokenizer.from_pretrained(ensure_tokenizer(str(repo / "tokenizer"))),
         "tokenizer_2": T5TokenizerFast.from_pretrained(str(repo / "tokenizer_2")),
     }
     for name in ("tokenizer", "tokenizer_2"):
