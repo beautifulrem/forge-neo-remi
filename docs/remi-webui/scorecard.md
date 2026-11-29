@@ -1,107 +1,47 @@
-# Remi WebUI rewrite — scorecard
+# Remi WebUI Rewrite — Scorecard
 
-The rewrite is accepted when an independent reviewer scores **100 on every
-dimension** below. A score of 100 means "every criterion in the row holds, with
-evidence the reviewer reproduced", not "good enough". Each criterion that fails
-costs points proportional to its user impact. The reviewer records the evidence
-(commands and outputs, screenshots, file:line) for every deduction and every
-criterion checked.
+Acceptance bar: **100 on every dimension** verified independently with reproducible commands, outputs, screenshots, or `file:line` evidence. Deductions scale with user impact.
 
 ## Dimensions
 
 ### 1. Gradio removal and architecture
-- No `gradio` / `gradio_client` / `gradio_rangeslider` import anywhere in the
-  repository, including built-in extensions and tests. `requirements*.txt` and
-  `modules/launch_utils.py` do not install them. The WebUI starts and generates
-  in an environment where Gradio is not installed.
-- The layers in `architecture.md` hold: `remi.ui` declares parameters,
-  `remi.server` serves REST/WS, the SPA renders schemas; no server-rendered HTML
-  UI and no DOM coupling between server and client.
-- No dead legacy code: old `modules/ui*.py`, `javascript/`, `script.js`,
-  `style.css`, the Gradio templates in `html/`, `forge_canvas`, the
-  `remi/ui/legacy*` bridge, and Gradio-only callbacks are gone or have a
-  documented non-UI reason to stay.
-- Contract documents match the code.
+- Zero `gradio`, `gradio_client`, or `gradio_rangeslider` imports anywhere in the repo (including built-in extensions and tests); omitted from `requirements*.txt` and `modules/launch_utils.py`. WebUI boots and generates without Gradio installed.
+- Strict layering from `architecture.md`: `remi.ui` declares parameters, `remi.server` serves REST/WS, SPA renders schemas; no server-rendered HTML UI or server/DOM coupling.
+- Legacy UI code (`modules/ui*.py`, `javascript/`, `script.js`, `style.css`, Gradio `html/` templates, `forge_canvas`, `remi/ui/legacy*`) removed or explicitly justified for non-UI use; contract docs match code.
 
 ### 2. Built-in extension adaptation
-- Every directory in `extensions-builtin/` and every file in `scripts/` and
-  `modules/processing_scripts/` loads, exposes its full functionality in the new
-  UI (params, pages, actions, widgets), and keeps its processing behaviour.
-- For each extension with UI: argument order and defaults match the legacy
-  snapshot, or a documented test covers the intentional change. Infotext keys,
-  paste, and presets still work.
-- JS-only extensions' features are reimplemented in the SPA or documented as
-  merged into core features.
-- Extension tests run and pass (none silently collect zero tests when tests
-  exist).
+- Every directory under `extensions-builtin/`, `scripts/`, and `modules/processing_scripts/` loads, exposes full UI functionality (params, pages, actions, widgets), and preserves processing behavior.
+- Argument order and defaults match legacy snapshots (or intentional deltas are test-covered); infotext keys, paste, and presets work.
+- JS-only extensions are reimplemented in the SPA or documented as core features; existing extension test suites run and pass (no silent 0-test collection).
 
 ### 3. Generation correctness
-- txt2img with the baseline parameters is pixel-identical to the pre-rewrite
-  baseline (`/tmp/remi-parity`), and its infotext matches.
-- img2img, inpaint (mask respected), sketch, extras, hires fix, and refiner
-  produce correct results. Every Anima feature produces the expected effect and
-  infotext.
-- Interrupt, skip, queue order, repeat, and forever behave correctly. Infotext
-  paste round-trips restore all values.
-- `/sdapi/v1` request/response compatibility holds, including `alwayson_scripts`.
+- Baseline `txt2img` is pixel-identical to `/tmp/remi-parity` with matching infotext; `img2img`, masked inpaint, sketch, extras, hires fix, refiner, and every Anima feature produce expected outputs and infotext.
+- Interrupt, skip, queue order, repeat, forever, infotext paste round-trips, and `/sdapi/v1` compatibility (including `alwayson_scripts`) all hold.
 
 ### 4. Feature completeness (SPA)
-- Every item of `inventory/core-frontend-features.md` §10 is implemented, or
-  explicitly replaced by a better equivalent that is documented and justified.
-- Pages: Generate (txt2img/img2img with canvas), Extras, PNG Info, Gallery,
-  Networks, Queue, Settings, Extensions, and extension pages all work against
-  the real server.
+- Every item in `inventory/core-frontend-features.md` §10 is implemented or replaced by a documented equivalent.
+- All pages work against the real server: Generate (`txt2img`/`img2img`/canvas), Extras, PNG Info, Gallery, Networks, Queue, Settings, Extensions, and extension pages.
 
-### 5. Performance
-Measured and recorded in `docs/research/ui-performance.md` with the method and
-raw numbers:
-- Initial JS ≤ 300 KB gzip; no route chunk > 150 KB gzip except the lazy
-  canvas/editor chunks, which are justified.
-- Generate view: ≤ 3,000 DOM nodes with all built-in extensions loaded; INP
-  p95 ≤ 50 ms while typing a 300-token prompt.
-- 5,000 network cards and 10,000 gallery items scroll at 60 fps.
-- Preview frame latency p95 ≤ 150 ms. UI overhead on generation speed ≤ 1 %.
-- Server startup no slower than before the rewrite.
+### 5. Performance (recorded in `docs/research/ui-performance.md`)
+- Initial JS `<= 300 KB` gzip; route chunks `<= 150 KB` gzip (excluding justified lazy canvas/editor chunks).
+- Generate view `<= 3,000` DOM nodes with all built-in extensions loaded; typing a 300-token prompt keeps INP p95 `<= 50 ms`.
+- 5,000 network cards and 10,000 gallery items scroll at 60 fps; preview frame latency p95 `<= 150 ms`; UI overhead on generation `<= 1%`; server startup no slower than pre-rewrite.
 
 ### 6. Visual design and UX
-Assessed in a real browser (light and dark, desktop and narrow widths):
-- Consistent spacing, typography, color, and component styling on every page.
-- No overflow, clipping, or wrapped tab strips. The image area has a sensible
-  size at 1280×720 and 1920×1080.
-- Clear hierarchy, discoverable features, empty and loading states, and toast
-  and error states.
-- Keyboard shortcuts documented in-app. No console errors or warnings.
+- Verified in a real browser (light/dark, desktop and narrow): consistent spacing/typography/color, no overflow/clipping/wrapped tab strips, well-sized image stage at `1280×720` and `1920×1080`.
+- Clear hierarchy, empty/loading/error/toast states, in-app keyboard shortcut reference, and zero console errors or warnings.
 
-### 7. Accessibility and internationalisation
-- axe reports no serious or critical violations on any page.
-- Full keyboard operation, visible focus, labelled controls, and correct roles.
-- zh-CN covers 100 % of core and built-in-extension strings, verified by a
-  test. Switching languages needs no reload. No mixed-language labels in zh-CN
-  except technical names.
+### 7. Accessibility and internationalization
+- Zero serious or critical axe violations on any page; full keyboard operation, visible focus, proper labels/roles.
+- `zh-CN` covers 100% of core and built-in-extension strings (test-verified), switches without reload, and avoids mixed-language labels outside technical terms.
 
 ### 8. Tests and quality gates
-- Python and frontend suites pass. New code has meaningful unit tests.
-- Playwright end-to-end tests cover the main flows against mock mode, and a
-  documented real-server smoke test exists.
-- Lint and type checks are clean (`pnpm build`, `oxlint`, `ruff` on new Python
-  code).
-- One documented command runs every check (for example `tools/check.sh`).
+- Python, Vitest, Playwright mock e2e, and real-server smoke tests pass; `pnpm build`, `oxlint`, and `ruff` pass cleanly; single command (`tools/check.sh`) runs the full gate.
 
 ### 9. Security
-- Auth covers REST, WS, files, and pages. WebSocket checks the Origin.
-- Files are served only by opaque id. Uploads are size- and type-limited.
-- No path traversal. No XSS through infotext, markdown, metadata, or extension
-  HTML.
-- No external network calls without explicit user configuration. Git and
-  extension-install inputs are validated.
+- Auth guards REST, WS (with `Origin` check), files, and pages; files served only by opaque ID; uploads size- and type-capped.
+- No path traversal, no XSS via infotext/markdown/metadata/extension HTML, no unconfigured external network calls, and strict validation of git/extension install inputs.
 
 ### 10. Documentation and upstream absorption
-- The README and the usage guide (`usage.md`; both en and zh-CN) describe the
-  new UI, installation (including the prebuilt-SPA or Node requirement), and
-  launch flags.
-- `docs/remi-webui/` covers the architecture, schema format, frontend
-  conventions, an extension developer guide (porting from A1111 `ui()` to
-  `params()`), and the API.
-- An upstream-absorption guide maps upstream Forge Neo UI and runtime files to
-  their Remi equivalents and gives a repeatable procedure for applying Neo
-  updates.
+- `README` and `usage.md` (en + `zh-CN`) cover UI, installation (prebuilt SPA / Node), and launch flags.
+- `docs/remi-webui/` documents architecture, schema format, frontend conventions, extension porting (`ui()` -> `params()`), API, and repeatable Forge Neo upstream absorption.

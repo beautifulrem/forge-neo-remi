@@ -1,108 +1,28 @@
-# Absorbing Forge Neo updates into Remi
+# Absorbing Forge Neo Updates into Remi
 
-Remi started as a downstream branch of
-[Forge Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
-(`neo`) and still shares its **runtime**: `backend/`, the processing
-pipeline, samplers, model loading, the scripts runtime, the extensions'
-processing code and the `/sdapi/v1` API. Its **user interface** no longer
-shares anything: the Gradio UI (`modules/ui*.py`, `javascript/`, `html/`,
-`style.css`, `script.js`, ForgeCanvas, every `ui()`) was deleted and replaced
-by the declarative parameter model (`remi/ui`), the FastAPI server
-(`remi/server`, `remi/jobs`) and the React SPA (`webui/`)
-([architecture.md](architecture.md)).
+Remi shares Forge Neo's (`neo`) **runtime** (`backend/`, processing pipeline, samplers, model loading, scripts runner, `/sdapi/v1`), while its **UI** is completely replaced by `remi/ui`, `remi/server`, `remi/jobs`, and `webui/` ([architecture.md](architecture.md)).
 
-So an upstream update is two kinds of work:
-
-- **runtime changes** are merged as before (Git merge, conflicts resolved in
-  favour of Remi's Anima hooks; see [remi-architecture-notes.md](../remi-architecture-notes.md));
-- **UI changes** cannot be merged: their *intent* is translated into
-  `params()`, `remi.core` forms, actions, settings widgets or SPA code, and
-  the upstream file stays deleted.
-
-History of earlier syncs:
-[2026-10-02](../upstream-sync-2026-10-02.md) (selective port from reviewed
-diffs), [2026-10-14](../upstream-sync-2026-10-14.md) (Git merge of `neo`
-at `46af880c`, the last upstream commit absorbed before the UI rewrite) and
-[2026-10-27](../upstream-sync-2026-10-27.md) (merge of `c6c2b43d`, the first
-one done with this procedure),
-[2026-11-18](../upstream-sync-2026-11-18.md) (merge of `89e2e09d`) and
-[2026-11-22](../upstream-sync-2026-11-22.md) (merge of `5998fb39`).
-Each new sync adds a `docs/upstream-sync-YYYY-MM-DD.md` from the template in
-[§5](#5-sync-note-template).
+- **Runtime changes:** Merge via Git, keeping Remi's Anima/DiT hooks ([remi-architecture-notes.md](../remi-architecture-notes.md)).
+- **UI changes:** Translate intent into `params()`, `remi.core`, actions, settings, or SPA code; keep upstream Gradio/JS/CSS/HTML files deleted.
+- **Sync history:** [2026-10-02](../upstream-sync-2026-10-02.md) · [2026-10-14](../upstream-sync-2026-10-14.md) (`46af880c`) · [2026-10-27](../upstream-sync-2026-10-27.md) (`c6c2b43d`) · [2026-11-18](../upstream-sync-2026-11-18.md) (`89e2e09d`) · [2026-11-22](../upstream-sync-2026-11-22.md) (`5998fb39`). Record each sync in `docs/upstream-sync-YYYY-MM-DD.md` ([§5](#5-sync-note-template)).
 
 ## 1. Where upstream files went
 
-| upstream file(s) | in Remi | what to do with an upstream change |
+| Upstream path(s) | In Remi | Action on upstream change |
 |---|---|---|
-| `backend/**`, `modules_forge/packages/**` | same files (with Remi's Anima / DiT capability hooks: `dit_registry.py`, `dit_capabilities_ext.py`, `model_capabilities.py`, `dit_control_patch.py`, Z-Image/ERNIE/Fibo engine & `lumina.py`/`svdq.py` hooks, lazy `loader.py` capability hook, and MPS dequant cache in `operations_mixed_precision.py`) | merge; keep Remi's hooks and run `test_remi_mps_perf.py`, `test_remi_zimage.py`, `test_remi_ernie.py`, `test_remi_fibo.py`, `test_remi_dit_control_patch.py` |
-| `modules/processing.py`, `modules/sd_models.py`, `modules/sd_samplers*.py`, `modules/sd_schedulers.py`, `modules/sd_vae*.py`, `modules/sd_unet.py`, `modules/prompt_parser.py`, `modules/images.py`, `modules/masking.py`, `modules/rng*.py`, `modules/devices.py`, `modules/upscaler*.py`, `modules/*_model.py`, `modules/textual_inversion/**`, `modules/extra_networks.py` | same files | merge; check Remi's hooks listed in remi-architecture-notes.md |
-| `modules/scripts.py`, `modules/scripts_postprocessing.py`, `modules/scripts_auto_postprocessing.py` | same files: hooks unchanged, `ui()` / Gradio wiring replaced by `params()` layouts (`build_layouts`, `script_args_from_values`, `disable_script`), plus `Script.requires_capabilities` applicability metadata in `scripts_schema()` | merge hook and runner changes; translate anything about controls into the layout code |
-| `modules/script_callbacks.py` | same file without the UI-building callbacks (`on_ui_tabs`, `on_ui_train_tabs`, `on_before_component`, `on_after_component`) | merge non-UI callbacks; a new UI callback has no equivalent: translate what it builds into params, a page or a widget ([extension-guide.md §14](extension-guide.md#14-porting-an-a1111--forge-extension)) |
-| `modules/txt2img.py`, `modules/img2img.py`, `modules/postprocessing.py` | same files; entry points take named values (`run_txt2img(core, scripts, job)`, `run_img2img`, `run_extras_named`); the Gradio handler signatures are gone | merge changes to how `p` is built; a new argument of the old handler is a new core param (§2.3) |
-| `modules/infotext_utils.py` | same file (parsing, `create_override_settings_dict`; Remi made `re_param` linear-time with the same matches); paste bindings are `infotext=` / `paste=` on inputs and `remi/core/infotext.py` | merge parsing changes, keeping the `re_param_code` lookbehind and atomic group (`tests/test_remi_image_meta.py` times a 200,000-character line); new paste fields of `ui.py` become `infotext=` keys in `remi/core/forms.py` |
-| `modules/shared_state.py` | same file plus `State.live_preview_listeners`: called after each `assign_current_image`, it calls Remi's preview encoder (`remi/realtime.py`), which encodes a small preview right there or wakes its thread, so a live preview leaves as soon as it exists | merge; keep the listener list and its call in `assign_current_image` |
-| `modules/errors.py` | same file; while a job runs, `remi/jobs/queue.py` (`script_errors`) wraps `errors.report(message, *, exc_info)` to turn "Error running <hook>: <script>" reports into the job's warnings | merge; keep `report`'s name and signature (or adapt `script_errors`) |
-| `modules/call_queue.py`, `modules/progress.py` | `queue_lock` and the progress registry kept for `/sdapi` and `/internal/progress`; jobs run in `remi/jobs` (queue, worker) with `remi/core/job.py` (`job_state`, what `wrap_gradio_gpu_call` did) | merge lock / progress fixes into both places |
-| `modules/shared_options.py`, `modules_forge/shared_options.py`, options in extensions | same files; `component` is a `remi.ui` class (`ui.Slider`, `ui.Choice`, …) | merge; convert `gr.*` components (§2.2) |
-| `modules/shared_items.py`, `modules/shared.py`, `modules/options.py`, `modules/shared_cmd_options.py`, `modules/cmd_args.py` | same files (no Gradio types; `--auth`, `--worker-process`, `--worker-gpus`, `--worker-mlx`, etc. added; Gradio-only flags are no-ops) | merge; a new flag that configures Gradio needs a server equivalent or a no-op |
-| `modules/api/api.py`, `modules/api/models.py` | same files, mounted on the Remi app; script args and infotext go through the `remi.ui` layouts (`init_default_script_args`, `apply_infotext`) | merge; keep the layout-based script-argument code |
-| `modules/launch_utils.py`, `launch.py`, `webui.py`, `requirements*.txt`, `webui.sh`, `webui.bat`, `webui-user.sh`, `webui-user.bat`, `download_configs.py` | same files: no Gradio install, `build_webui()` builds the SPA, `webui.py` serves `remi.server`; `webui-user.sh` keeps a `COMMANDLINE_ARGS` from the environment and passes its arguments on; `requirements.txt` adds the server's packages and pins `fastapi` / `starlette` past their advisories ([security.md](security.md#dependency-advisories)) | merge installer changes; drop Gradio pins and Gradio launch code; keep Remi's `fastapi` / `starlette` pins unless upstream's are newer (`tests/test_dependencies.py`); a package Remi adds or pins above upstream's also goes into `.github/dependabot.yml`'s `allow` list (`REMI_PINS` in `tests/test_dependabot_config.py`) |
-| `modules/initialize.py`, `modules/initialize_util.py` | same files without Gradio setup | merge |
-| `modules/extensions.py` | same file (discovery, metadata, `Extension` objects); the git work of `Extension.check_updates` / `fetch_and_reset_hard` is delegated to `remi/extensions_admin.py` (`check_repo`, `reset_repo`: no terminal prompt, timeouts, per-repo locks) | merge discovery and metadata changes; port changes to the git commands into `extensions_admin.py` |
-| `modules/config_states.py` | same file; `remi/extensions_admin.py` uses it for the backups of `/api/v2/extensions/config-states` | merge |
-| `modules/sysinfo.py` | same file; credentials are redacted with `modules/redact.py` (config, `COMMANDLINE_ARGS`, URLs); served by `GET /api/v2/sysinfo` | merge; keep the redaction on every new field that can hold a secret |
-| `modules/styles.py` | same file (`StyleDatabase`); `/api/v2/styles` and the style editor read and write through it | merge |
-| `modules/localization.py` | same file without `localization_js`; `remi/server/i18n.py` merges the catalogs for `GET /api/v2/i18n/<locale>` | merge; a change to how catalogs are found goes into `i18n.py` too |
-| `modules/fifo_lock.py` | same file plus `acquire(timeout=)`, used by `remi/jobs` | merge; keep the timeout |
-| `modules/util.py`, `modules/profiling.py` | same files without the helpers that served Gradio HTML / file paths (`html()`, `webpath()`) | merge; a new helper for Gradio has no use |
-| other `modules/*.py` (`script_loading`, `shared_init`, `restart`, `timer`, `paths`, `paths_internal`, `hashes`, `cache`, `modelloader`, `memmon`, `safe`, `gitpython_hack`, `torch_utils`, `logging_config`, `face_restoration*`, `codeformer_model`, `gfpgan_model`, `extras`, …), `modules/uni_pc/`, `modules/Roboto-Regular.ttf` | same files, unchanged or with small hooks (`paths_internal`: `config_states_dir` is under the data folder, not the installation folder; `tests/test_remi_server_admin.py`) | merge; keep the hooks |
-| `modules_forge/*.py` (`initialization`, `main_thread`, `shared`, `config`, `uv_hook`, `cuda_malloc`, `patch_basic`, `utils`, `supported_controlnet`, `supported_preprocessor`, `forge_alter_samplers`, `diffusers_patcher`, `forge_version`) | same files; `main_thread` runs the jobs of `remi/jobs`, `patch_basic` lost its Gradio URL patch, `cuda_malloc` appends `backend:cudaMallocAsync` to whichever `PYTORCH_*_ALLOC_CONF` variable torch reads | merge; drop anything that patches Gradio |
-| `modules/web/` (Source Sans fonts and CSS for Gradio) | deleted: the SPA bundles its own fonts | none |
-| `modules_forge/main_entry.py` | the model-selection logic only (`checkpoint_change`, `modules_change`, `dtype_change`, loading parameters); the model bar is the SPA's `features/model-bar` with `/api/v2/models` and `remi/core/presets.py` | merge selection logic; translate model-bar UI changes into the SPA |
-| `modules_forge/presets.py` | same file; applied to forms by `remi/core/presets.py` (`apply_forge_preset`, `forge_preset_patch`) | merge; a new preset value that changes a control becomes a form patch entry |
-| `modules/ui.py` (txt2img / img2img / PNG Info tabs, paste fields, top-level layout) | `remi/core/forms.py` (core params, infotext keys, presets, slots), `remi/core/tabs.py` (schema, validation), `remi/core/actions.py` (size swap, Hires resolution), `webui/src/pages/generate`, `features/*` | translate (§2.3) |
-| `modules/ui_toprow.py` | `webui/src/features/prompt-editor` (prompt fields, token counter, styles), `features/progress` (Generate / Interrupt / Skip, forever) | translate |
-| `modules/ui_common.py` | `webui/src/features/send-to` (result actions), `POST /api/v2/outputs/save`, `features/lightbox` | translate |
-| `modules/ui_components.py`, `modules/gradio_extensions.py`, `modules/ui_gradio_extensions.py`, `modules/shared_gradio_themes.py` | `remi.ui` nodes (`InputAccordion` → `Section(enable=)`, `ToolButton` → `Button(variant="tool")`, `FormRow` → `Row`, `DropdownMulti` → `MultiChoice`), the SPA design system and appearance menu | none (a new component is a new node kind or widget only if a feature needs it) |
-| `modules/ui_postprocessing.py` | `remi/core/forms.py` / `remi/core/extras.py` (the `extras` form), `webui/src/pages/extras` | translate |
-| `modules/ui_extra_networks*.py`, `html/extra-networks-*.html`, `javascript/extraNetworks.js` | `remi/networks.py`, `remi/network_metadata.py`, `/api/v2/networks/*`, `webui/src/features/networks`; the extension-facing `ExtraNetworksPage` data API is Gradio-free in `modules/extra_networks_pages.py` (`modules/ui_extra_networks.py` re-exports it for A1111 extensions; `remi.networks` adapts registered pages) | translate UI; merge changes to item data (`list_items`, metadata) |
-| `modules/ui_extensions.py`, `javascript/extensions.js` | `remi/extensions_admin.py`, `/api/v2/extensions/*`, `webui/src/pages/extensions` | translate (git logic changes: port into `extensions_admin.py`) |
-| `modules/ui_settings.py`, `javascript/settings.js`, `javascript/ui_settings_hints.js` | `remi/ui/settings.py` (settings schema), `remi/server/options.py`, `PATCH /api/v2/options`, `webui/src/pages/settings` | translate |
-| `modules/ui_prompt_styles.py` | `/api/v2/styles`, the style editor dialog in `features/prompt-editor` | translate |
-| `modules/ui_loadsave.py` (`ui-config.json`) | not carried over: forms start from schema defaults, UI presets and browser drafts | none |
-| `modules/ui_tempdir.py` | `remi/files.py` (uploads, outputs, thumbnails by opaque id) | translate if it is about saving or serving files |
-| `modules/ui_checkpoint_merger.py` | `remi/core/merger.py` (the Checkpoint Merger page, registered by `scripts/checkpoint_merger.py`); `modules/extras.run_modelmerger` is the processing code | merge processing changes in `extras.py`; new or changed controls in `CheckpointMerger.params()` (keep `tests/test_remi_merger.py`'s legacy order), new texts in `localizations/zh_CN.json` |
-| `modules_forge/forge_canvas/**` | `webui/src/canvas` (Konva editor) | translate (upstream's 2026-10-02 single-click drawing is already covered) |
-| `javascript/*.js` (other) | SPA features: `edit-attention.js` / `edit-order.js` / `promptField.js` / `token-counters.js` → prompt editor; `imageviewer*.js` → lightbox; `progressbar.js` → WebSocket progress; `contextMenus.js` (generate forever) → run controller; `dragdrop.js` / `imageDragAndDrop.js` → drop zones; `aspectRatioOverlay.js` / `imageMaskFix.js` → canvas; `hires_fix.js` → `hr_resolution` action; `localization.js` → i18n; `notification.js` → completion notifications; `resizeHandle.js` → resizable panes; `ui.js` → app shell | translate |
-| `html/licenses.html` | `GET /api/v2/licenses` (parsed into data; kept in `html/`) | merge the license list |
-| `html/footer.html`, `html/ui.webp`, other `html/*` | none: `html/licenses.html` is the only file Remi keeps in `html/`. The others were Gradio page templates and assets (`footer.html`, the `extra-networks-*.html` cards, `card-no-preview.jpg`) or a screenshot of the old Gradio UI (`ui.webp`), and the SPA has its own | none: delete them again when a merge brings them back; a new runtime data file (read by Python, like `licenses.html`) is merged |
-| `scripts/*.py`, `modules/processing_scripts/*.py` | same files; `ui()` replaced by `params()` with the same arguments | merge processing; translate `ui()` changes into `params()` (§2.1) |
-| `extensions-builtin/<upstream ext>/` (ControlNet, LoRA, MultiDiffusion, Spectrum, …) | same folders; `ui()` → `params()`, `on_ui_tabs` → `remi.pages`, extension JS → widgets | merge `lib_*` / processing, **except the files Remi forked ([§1.1](#11-built-ins-whose-processing-remi-forked)): keep Remi's and port upstream fixes selectively**; translate UI (§2.1); upstream `mobile` and `prompt-bracket-checker` are SPA features and stay deleted |
-| `docker/` | Remi's own image recipe: `docker/Dockerfile` builds this checkout (build context: the repository root, `.dockerignore`), the SPA in a Node.js stage, the server with `requirements.txt` and the launcher's PyTorch build; one data volume (`--data-dir`), no Gradio-era `ui-config.json`. Upstream's recipe cloned Forge Neo (the Gradio UI) at build time | translate: carry over base-image, apt-package and user changes by hand; never the `git clone` of upstream or the Gradio-era config files. `tests/test_remi_docker.py` keeps the torch pins and pnpm in step with the launcher: every `docker/Dockerfile*` pins each PyTorch package it installs (`==version+build`), and `docker/Dockerfile.rocm` pins the launcher's versions as builds of its `TORCH_INDEX` (`torch==2.14.0+rocm7.2`); an upstream ROCm recipe that installs PyTorch unpinned is translated with the pins |
-| `README.md`, `pyproject.toml`, `.gitignore`, `.github/`, `LICENSE`, `models/**/Put … here.txt`, `extensions/`, `localizations/` placeholders | Remi's own README (en, zh-CN), lint config and CI; placeholders unchanged | carry over what applies (README model-family list; launch options, Docker and other user-facing details go into [usage.md](usage.md) and [usage.zh-CN.md](usage.zh-CN.md); new placeholder folders); keep Remi's versions otherwise |
-| **any other file** (including files upstream adds) | — | **merge** when it is runtime code or data; **translate** when it builds UI (imports `gradio`, defines `ui()` / `on_ui_tabs`, or is JavaScript / CSS / HTML for the page) and delete it again |
+| `backend/**`, `modules_forge/packages/**` | Same files + Remi DiT/Anima/MPS hooks (`dit_registry.py`, `dit_capabilities_ext.py`, `model_capabilities.py`, `dit_control_patch.py`, `operations_mixed_precision.py`) | Merge; keep hooks and run `test_remi_{mps_perf,zimage,ernie,fibo,dit_control_patch}.py` |
+| `modules/{processing,sd_*,prompt_parser,images,masking,rng*,devices,upscaler*,*_model,extra_networks}.py`, `textual_inversion/**` | Same files | Merge; preserve hooks in [remi-architecture-notes.md](../remi-architecture-notes.md) |
+| `modules/scripts*.py`, `script_callbacks.py`, `txt2img.py`, `img2img.py`, `postprocessing.py`, `infotext_utils.py` | `ui()` & UI callbacks removed -> `params()` layouts, `run_*` named entry points, `requires_capabilities`, linear `re_param_code` | Merge runtime/hook logic; translate new controls/paste fields into `remi/core/forms.py` |
+| `modules/{shared_state,errors,call_queue,progress,fifo_lock,extensions,config_states,sysinfo,styles,localization,initialize*,util,profiling}.py`, `modules/api/*`, `modules_forge/*.py` | Same files + Remi hooks (`live_preview_listeners`, `script_errors`, `redact.py`, `extensions_admin.py` git ops, `i18n.py`, `timeout=`, `config_states_dir` under data dir) | Merge; keep Remi hooks/redaction; drop Gradio helpers |
+| `modules/shared_options.py`, `modules_forge/shared_options.py`, `shared_items.py`, `shared.py`, `options.py`, `cmd_args.py`, `shared_cmd_options.py`, `presets.py`, `main_entry.py` | Same files (`ui.*` option components; no Gradio types; `remi/core/presets.py` applies presets) | Merge; convert `gr.*` components (§2.2) and translate model-bar UI to SPA |
+| `launch.py`, `webui.py`, `modules/launch_utils.py`, `requirements*.txt`, `webui*.{sh,bat}` | No Gradio install; `build_webui()` builds SPA; `requirements.txt` pins `fastapi`/`starlette` past advisories ([security.md](security.md#dependency-advisories)) | Merge installer fixes; drop Gradio; keep Remi security pins (`test_dependencies.py`, `test_dependabot_config.py`) |
+| `modules/ui*.py`, `gradio_extensions.py`, `shared_gradio_themes.py`, `modules/web/`, `modules_forge/forge_canvas/**`, `javascript/**`, `script.js`, `style.css`, `html/*` (except `html/licenses.html`) | Deleted -> replaced by `remi/core/*`, `remi/ui/*`, `remi/networks.py`, `remi/extensions_admin.py`, `remi/files.py`, `remi/core/merger.py`, and `webui/src/*` (`ui_extra_networks.py` kept as 3-line alias; `html/licenses.html` feeds `/api/v2/licenses`) | Translate intent (§2), then `git rm` |
+| `scripts/*.py`, `modules/processing_scripts/*.py`, `extensions-builtin/*/` | Same folders; `ui()` -> `params()`, `on_ui_tabs` -> `remi.pages`, JS -> SPA/widgets (`mobile` and `prompt-bracket-checker` stay deleted) | Merge `lib_*`/processing **except §1.1 forks**; translate UI (§2.1) |
+| `docker/`, `README.md`, `pyproject.toml`, `.github/` | Remi-owned Dockerfiles (pinned PyTorch + SPA build, no upstream `git clone`), docs, lint & CI | Carry over applicable model families/base-image updates by hand ([usage.md](usage.md), [usage.zh-CN.md](usage.zh-CN.md)) |
 
 ### 1.1 Built-ins whose processing Remi forked
 
-Most upstream built-ins only lost their UI, and their processing merges as
-the table says. A few had their processing rewritten or extended by Remi;
-a merge must not let upstream's version replace Remi's. For these files the
-rule is **keep Remi's version; read upstream's diff and port its fixes
-selectively** (the ones Remi's version does not already cover, with a test);
-then name each upstream commit and what was taken or left in the sync note
-(§5, "Adapted for Remi"). Conflicts are not the only risk: Git merges a
-forked file **without a conflict** whenever Remi left it as it was at the
-merge base, and upstream's version then replaces Remi's silently (Remi's
-`lib_spectrum/__init__.py` holds only a logger; upstream's 2026-10 Spectrum
-rewrite fills it with code that imports a `Spectrum` class Remi's
-`forecaster.py` does not have, so the extension stops importing). So right
-after `git merge`, `python tools/upstream_forks.py restore` puts **every**
-file under these paths that the merge touched (merged cleanly, conflicted,
-added or deleted by upstream) back to Remi's version, and prints the
-`git diff` of each to read for the selective port (§3). Never take
-`--theirs` for them. `tools/upstream_forks.py` holds the same list of paths
-as the first column below (`tests/test_remi_upstream_forks.py` keeps them
-equal).
+Remi rewrote or substantially extended these files. Even clean Git merges can overwrite them silently (e.g., upstream editing a file Remi kept minimal). Run `python tools/upstream_forks.py restore` immediately after `git merge` to reset all paths below to Remi's `HEAD`, then port needed upstream fixes selectively with tests and log them in §5 "Adapted for Remi". `FORKED` in `tools/upstream_forks.py` mirrors column 1 (`tests/test_remi_upstream_forks.py`).
 
 | upstream file(s) | Remi's version | seams it relies on ([remi-architecture-notes.md](../remi-architecture-notes.md#seams)) |
 |---|---|---|
@@ -110,43 +30,16 @@ equal).
 | `extensions-builtin/sd_forge_compile/scripts/compile.py` (`process_batch` and the compile presets) | upstream's presets plus Remi's "Anima per-block" preset (Remi-only `anima_block_compile.py`), the Windows compiler probe and the eager fallback while a forward override is active | "Temporary forward overrides", "Per-call block forward pre-hooks" (Modulation keeps the compiled blocks) |
 | `extensions-builtin/sd_forge_controlnet/lib_controlnet/controlnet_ui/` (deleted in Remi, stays deleted), `extensions-builtin/sd_forge_controlnet/lib_controlnet/infotext.py`, `extensions-builtin/sd_forge_controlnet/lib_controlnet/external_code.py` (infotext and API unit parsing) | the Gradio unit UI is replaced by Remi-only `unit_param.py` / `unit_actions.py` / `openpose.py` / `region_canvas.py`; `infotext.py` parses an entry into unit fields (`parse_unit_fields`) instead of wiring Gradio components; `external_code.py` also reads the A1111 API's `{"image", "mask"}` dict | none (UI port); processing in `lib_controlnet` other than these files merges normally |
 
-Small Remi hooks inside otherwise upstream files (for example the Anima
-key formats and the failed-name list of `sd_forge_lora/networks.py`, or
-`backend/nn/anima.py`) are not forks: merge, keeping the hooks.
-
-To see what a sync must look at here, list the upstream commits and the
-diffstat on these paths before merging (`git diff "$BASE" upstream/neo --
-<path>` for each file then shows the change to port):
-
 ```bash
-python tools/upstream_forks.py review    # optional: commits after a reference rev on forked/diverged paths
-python tools/upstream_forks.py budget    # verify §1.1/§1.2 parity, classifications, and 100% pinning tests on disk
+python tools/upstream_forks.py review   # diffstat on FORKED & DIVERGED paths
+python tools/upstream_forks.py budget   # verify §1.1/§1.2 parity, categories & pinning tests
 ```
 
-When Remi forks another shared-origin file, add its row here and its path to
-`FORKED` in `tools/upstream_forks.py` in the same commit (verified by
-`tools/upstream_forks.py budget`; see
-[upstream-pr-candidates.md](upstream-pr-candidates.md) for the in-tree runtime
-divergence inventory and refactoring audit).
+New forks must be added here and to `FORKED` in the same commit (see [upstream-pr-candidates.md](upstream-pr-candidates.md)).
 
 ### 1.2 Upstream bugs Remi fixes (divergences)
 
-**Policy: deterministic upstream bugs are fixed in Remi and maintained directly
-in-tree as Remi progressively decouples from Forge Neo; do NOT open issues or
-submit pull requests to upstream.** Remi does not inherit a bug it can
-reproduce (a fixed input that fails or gives a wrong result every time) just to
-stay close to upstream. Every shared-origin runtime fix gets a regression
-pinning test on disk and a row here.
-
-These files are not forks: a merge takes upstream's changes to them as usual,
-and `tools/upstream_forks.py restore` never touches them (it lists §1.1 only).
-`tools/upstream_forks.py review` lists the upstream commits on them
-(`DIVERGED`, kept equal to the first column below by
-`tests/test_remi_upstream_forks.py`). On a conflict there, keep Remi's fix and
-take the rest of upstream's change; if upstream fixed the same bug, take
-upstream's fix, keep the test, and drop the row once nothing of Remi's is left.
-A clean merge can still undo a fix (upstream rewrites the function around it):
-the test the row names fails then, so run it after every sync.
+**Policy: deterministic upstream bugs are fixed in Remi and maintained directly in-tree as Remi progressively decouples from Forge Neo; do NOT open issues or submit pull requests to upstream.** Every shared-origin fix carries a pinning test below and a matching `DIVERGED` entry in `tools/upstream_forks.py` (`restore` never touches these files; keep Remi's fix on merge conflicts and re-run the pinning test after every sync).
 
 | upstream file | Remi's fix | pinning test |
 |---|---|---|
@@ -203,388 +96,86 @@ the test the row names fails then, so run it after every sync.
 | `modules_forge/packages/comfy/lora.py` | `model_lora_keys_unet` / `model_lora_keys_clip` take a fresh key map per call: the shared `key_map={}` default kept every earlier model's keys (a 3.8B's blocks 28-51 matched on a 2B); dispatches Anima / MOSS / Krea 2 / FLUX.3 / Qwen-Image-2.1 multi-trainer LoRA key maps | `tests/test_anima_lora_formats.py` |
 | `modules_forge/supported_controlnet.py` | the built ControlNet cache is keyed on the file's contents (real path, mtime, size) and the dtypes, not the path (a replaced file kept its old weights until a restart); the setting's 0 caches nothing | `tests/test_controlnet_model_cache.py` |
 
-When Remi fixes another upstream bug, add its row here and its path to
-`DIVERGED` in the same commit.
-
 ## 2. Translating each kind of change
 
-### 2.1 A script or extension changes its `ui()`
-
-Upstream adds, removes or reorders controls in a `ui()` (a built-in script,
-a processing script, a bundled extension).
-
-1. Read the upstream diff of `ui()` **and** of the processing hook signature
-   (`process`, `process_before_every_sampling`, …). The hook signature is the
-   contract: `params()` must declare the inputs in exactly that positional
-   order (use `param_order` when the visual order differs).
-2. Edit `params()`: the component mapping is in
-   [extension-guide.md §14](extension-guide.md#14-porting-an-a1111--forge-extension)
-   (`gr.Slider` → `ui.Slider`, `gr.Radio` → `ui.Choice(style="radio")`,
-   `.change` visibility → `visible_if`, buttons → actions, …). Carry the
-   infotext key (`infotext=`), paste logic (`paste=`) and Anima preset field.
-3. Update the extension's tests: the argument-order assertion
-   (`layout.names` / `values_to_args({})`) and, for ports with a legacy
-   snapshot, list the change in `assert_matches_snapshot(..., changes=...)`
-   instead of re-recording the snapshot.
-4. Add the new strings to `localizations/zh_CN.json` (the localization test
-   fails otherwise).
-5. If a control moved between scripts or a positional index changed,
-   imported Agent Scheduler tasks and API clients are affected: keep the
-   order compatible with upstream's `ui()` so `/sdapi` `alwayson_scripts`
-   payloads written for Forge Neo still work.
-
-### 2.2 A new or changed setting
-
-Upstream `shared_options.py` uses Gradio classes. Convert while merging:
-
-| upstream | Remi |
-|---|---|
-| `gr.Checkbox` / no component with a `bool` default | `ui.Toggle` or no component |
-| `gr.Slider, {"minimum", "maximum", "step"}` | `ui.Slider, {same}` |
-| `gr.Number` | `ui.Number` |
-| `gr.Textbox` | `ui.Text` (`{"lines": n}`) |
-| `gr.Dropdown, {"choices"}` | `ui.Choice, {"choices"}` (`"allow_custom": True` for an editable dropdown) |
-| `gr.Radio, {"choices"}` | `ui.Choice, {"choices", "style": "radio"}` |
-| `ui_components.DropdownMulti`, `gr.Dropdown(multiselect=True)` | `ui.MultiChoice` |
-| `gr.CheckboxGroup` | `ui.MultiChoice, {"style": "checkboxes"}` |
-| `gr.ColorPicker` | `ui.Color` |
-| `gr.HTML` | `ui.Markdown` (a help block: write it as `OptionMarkdown`) |
-| `OptionHTML("…<b>…</b><br><a href=…>…</a>")` | `OptionMarkdown("…**…**\n\n[…](…)")`: the same text in Markdown, with its `localizations/zh_CN.json` entry re-keyed (`tests/test_remi_ui_schema.py` fails on an `html` node or `OptionHTML` in the core settings) |
-
-Keep `.info()`, `.link()`, `.needs_restart()`, `.needs_reload_ui()`,
-`refresh=` and `onchange=`. Then check the setting in the SPA (Settings page
-search), add its label and help to `localizations/zh_CN.json`, and, if the
-SPA itself must react to it (a client-side behaviour such as a lightbox
-option), add the key to the bootstrap `options` subset in
-`remi/server/routes/core.py` and implement it in `webui/src`. Settings that
-only configured Gradio (themes, queue, `gradio_*`) have no effect in Remi:
-leave them out or keep them hidden.
-
-### 2.3 A change to the generation forms (`modules/ui.py`)
-
-A new core control (a new txt2img/img2img parameter) touches:
-
-1. `modules/processing.py` / `txt2img.py` / `img2img.py`: merged as usual.
-2. `remi/core/forms.py`: the param (name = the processing attribute), its
-   infotext key, preset field, slot/category, UI-preset patch if any.
-3. `remi/core/tabs.py` / `forms.check_core`: cross-param rules, if any.
-4. `modules/api/api.py` mapping (`INFOTEXT_API_FIELDS`) when the infotext
-   key differs from the API field.
-5. The SPA only when the control needs more than the schema renderer (the
-   curated generate view frames blocks by content: `pages/generate/curate.ts`).
-6. Refresh what the frontend tests and the typed client read, from the
-   repository root: `python webui/tools/dump_schemas.py` (the tab schemas),
-   `python tools/dump_settings.py` for settings (`tools/check.sh` runs both
-   with `--check`), and `python tools/export_openapi.py` followed by
-   `pnpm gen:api` in `webui/` when a route or model changed
-   ([frontend.md "Scripts"](frontend.md#scripts) lists the command,
-   ["API layer"](frontend.md#api-layer-srcapi) what it generates).
-
-### 2.4 A JavaScript or styling change
-
-Find the SPA feature that replaced the file (§1 table, or
-[inventory/core-frontend-features.md](inventory/core-frontend-features.md),
-which maps every upstream JS function to its feature) and implement the
-behaviour there with a test. Cosmetic upstream CSS changes are ignored: the
-SPA has its own design system.
+- **2.1 Script `ui()` change:** Mirror the processing hook's positional arg order in `params()` (`param_order` if visual order differs; see [extension-guide.md §14](extension-guide.md#14-porting-an-a1111--forge-extension)), update `assert_matches_snapshot(..., changes=...)`, and add `zh_CN` strings.
+- **2.2 Settings (`shared_options.py`):** Map `gr.Checkbox` -> `ui.Toggle`, `gr.Slider` -> `ui.Slider`, `gr.Number` -> `ui.Number`, `gr.Textbox` -> `ui.Text`, `gr.Dropdown`/`gr.Radio` -> `ui.Choice`, `DropdownMulti`/`CheckboxGroup` -> `ui.MultiChoice`, `gr.ColorPicker` -> `ui.Color`, and `gr.HTML`/`OptionHTML` -> `OptionMarkdown` (`ui.Markdown`; `test_remi_ui_schema.py` forbids core `html` nodes). Add SPA-consumed keys to bootstrap `options` in `remi/server/routes/core.py`.
+- **2.3 Core generation forms (`modules/ui.py`):** Update `remi/core/forms.py`, `remi/core/tabs.py` (`check_core`), and `INFOTEXT_API_FIELDS` (`modules/api/api.py`), then regenerate `python webui/tools/dump_schemas.py`, `python tools/dump_settings.py`, and `python tools/export_openapi.py` + `pnpm gen:api` ([frontend.md](frontend.md#scripts), [API layer](frontend.md#api-layer-srcapi)).
+- **2.4 JS / CSS:** Map to the replacing SPA feature via §1 or [inventory/core-frontend-features.md](inventory/core-frontend-features.md); ignore cosmetic upstream CSS.
 
 ### 2.5 A new built-in extension upstream
 
-Port it like Remi's own ports ([extension-guide.md §14](extension-guide.md#14-porting-an-a1111--forge-extension),
-architecture.md "Built-in extension porting rule"): snapshot its `ui()` with
-`tools/record_legacy_ui.py` (it runs the `ui()` in an export of the last
-Gradio-era revision, with an interpreter that has that era's Gradio, set up
-once outside the checkout from the requirements `record_legacy_ui.py
---requirements` derives from the git history, as
-[extension-guide.md §13](extension-guide.md#13-testing) shows; the current
-`requirements.txt` cannot be installed next to that Gradio):
+Before merging, record the upstream `ui()` snapshot using an isolated Gradio-era interpreter derived via `record_legacy_ui.py --requirements` ([extension-guide.md §13](extension-guide.md#13-testing)):
 
 ```bash
-tools/legacy_ui_env.sh        # once (network): builds ../remi-gradio-env, then runs --self-test
-../remi-gradio-env/bin/python tools/record_legacy_ui.py --self-test   # the setup still records a known
-                              # script (Spectrum before its port) exactly as its committed fixtures
+tools/legacy_ui_env.sh                                           # one-time build of ../remi-gradio-env + --self-test
 ../remi-gradio-env/bin/python tools/record_legacy_ui.py \
-    extensions-builtin/<ext>/scripts/<script>.py --script-rev upstream/neo
-# -> extensions-builtin/<ext>/tests/fixtures/legacy_ui_txt2img.json, legacy_ui_img2img.json
+  extensions-builtin/<ext>/scripts/<script>.py --script-rev upstream/neo
 ```
 
-`REMI_LEGACY_PYTHON=../remi-gradio-env/bin/python tools/check.sh --only legacy-ui`
-runs the self-test as a gate, and `legacy-ui:fixtures` records every committed
-fixture again (`record_legacy_ui.py --fixtures --check`); add the new
-fixture to `RECORDINGS` in `tools/legacy_ui_recordings.py` (its script,
-the revision, its format and context), which
-`tests/test_remi_legacy_ui_fixtures.py` requires. A script already ported to `params()` at the
-given revision is refused (its `ui()` would record nothing): record the
-revision before its port.
-
-then write `params()`, move tabs to pages and JavaScript to widgets or core
-features, add `zh_CN` strings and the parity (`assert_matches_snapshot`) /
-localization / standalone-import tests, and list it in
-[inventory/extensions.md](inventory/extensions.md). Record before merging
-(`--script-rev upstream/neo` reads the upstream file, whatever the working
-tree holds).
-
-### 2.6 A new upstream model family, sampler or scheduler
-
-Merge. The SPA picks up new samplers, schedulers, checkpoints, modules and UI
-presets from `/api/v2/models` and the forms' callable choices; a new UI
-preset (`forge_preset`) needs its defaults in `modules_forge/presets.py` and
-appears in the model bar automatically.
+Port to `params()` / `remi.pages` / widgets, add `zh_CN` strings and parity tests, register the fixture in `tools/legacy_ui_recordings.py`, and document in [inventory/extensions.md](inventory/extensions.md). (Tab-only / JS-only extensions or scripts without `ui()` need no snapshot.) New model families, samplers, schedulers, and `forge_preset` defaults merge directly and surface via `/api/v2/models`.
 
 ## 3. Procedure
 
-Once per clone, add Forge Neo as the `upstream` remote:
-
 ```bash
-git remote add upstream https://github.com/Haoming02/sd-webui-forge-classic.git
+git remote add upstream https://github.com/Haoming02/sd-webui-forge-classic.git  # once
+git fetch upstream && BASE=$(git merge-base HEAD upstream/neo)
+git log --oneline --no-merges "$BASE"..upstream/neo
+python tools/upstream_forks.py review   # inspect §1.1 forks & §1.2 divergences first
 ```
 
-Then review what is new (bash or zsh, from the repository root):
-
-```bash
-git fetch upstream
-BASE=$(git merge-base HEAD upstream/neo)             # last absorbed upstream commit (c6c2b43d after the 2026-10-27 sync)
-git log --oneline --no-merges "$BASE"..upstream/neo  # what is new
-
-# Review by path group (the §1 rows); "other" is everything the groups leave out
-review() { echo "== $1"; shift; git diff --stat=200 "$BASE" upstream/neo -- "$@"; }
-RUNTIME=(backend modules_forge/packages modules/processing.py 'modules/sd_*.py' modules/prompt_parser.py modules/images.py
-         modules/masking.py modules/textual_inversion modules/extra_networks.py modules/devices.py 'modules/rng*.py'
-         'modules/upscaler*.py' 'modules/*_model.py' modules/uni_pc)
-RUNNER=(modules/scripts.py modules/scripts_postprocessing.py modules/scripts_auto_postprocessing.py modules/script_callbacks.py
-        modules/txt2img.py modules/img2img.py modules/postprocessing.py modules/infotext_utils.py modules/call_queue.py
-        modules/progress.py modules/shared_state.py modules/errors.py modules/fifo_lock.py modules/api)
-SETTINGS=(modules/shared_options.py modules_forge/shared_options.py modules/shared_items.py modules/shared.py modules/options.py
-          modules/shared_cmd_options.py modules/cmd_args.py modules_forge/presets.py modules_forge/main_entry.py)
-DELEGATED=(modules/extensions.py modules/config_states.py modules/sysinfo.py modules/styles.py modules/localization.py)
-UI=(modules/ui.py 'modules/ui_*.py' modules/gradio_extensions.py modules/shared_gradio_themes.py javascript html style.css
-    script.js modules_forge/forge_canvas modules/web)
-SCRIPTS=(scripts modules/processing_scripts extensions-builtin)
-INSTALL=(launch.py webui.py webui.sh webui.bat webui-user.sh webui-user.bat download_configs.py modules/launch_utils.py
-         modules/initialize.py modules/initialize_util.py 'requirements*.txt')
-review runtime   "${RUNTIME[@]}"
-review runner    "${RUNNER[@]}"
-review settings  "${SETTINGS[@]}"
-review delegated "${DELEGATED[@]}"   # Remi moved part of these into remi/ (§1)
-review ui        "${UI[@]}"
-review scripts   "${SCRIPTS[@]}"
-review install   "${INSTALL[@]}"
-GROUPED=("${RUNTIME[@]}" "${RUNNER[@]}" "${SETTINGS[@]}" "${DELEGATED[@]}" "${UI[@]}" "${SCRIPTS[@]}" "${INSTALL[@]}")
-review other . "${GROUPED[@]/#/:(exclude)}"  # modules_forge/*.py, other modules/*.py, docker/, README, …: §1 rows or the default row
-
-git diff "$BASE" upstream/neo -- "${UI[@]}"                                                          # translated, not merged
-# ui() changes: the whole diff of every script file, because a ui() also shows module-level texts and
-# constants (image_stitch.py's t2i_info / i2i_info HTML, choice lists) that a pattern on ui() lines misses
-git diff "$BASE" upstream/neo -- scripts modules/processing_scripts 'extensions-builtin/*/scripts/*' \
-    'extensions-builtin/*/javascript/*' 'extensions-builtin/*.css'
-git diff "$BASE" upstream/neo -G'gradio|gr\.|def ui\(|on_ui_tabs|ui_components' -- extensions-builtin \
-    ':(exclude)extensions-builtin/*/scripts/*'                                                       # UI built in lib_* code
-git diff --name-status --diff-filter=A "$BASE" upstream/neo                                          # new files
-python tools/upstream_forks.py review                                # files Remi forked (§1.1): port, never merge;
-                                                                     # files with Remi's upstream-bug fixes (§1.2): merge, keep each fix
-```
-
-Record the legacy snapshot of every new upstream `Script` class that has a
-`ui()` now, before merging (§2.5). Two kinds of new items have no snapshot:
-
-- **Tab-only or JavaScript-only extensions** (`on_ui_tabs`, `javascript/`,
-  no `Script.ui()`): port the tab to a `remi.pages` page (or an SPA feature
-  for pure JavaScript behaviour), list it in
-  [inventory/extensions.md](inventory/extensions.md), and delete the Gradio and
-  JavaScript files after the port.
-- **Scripts without UI** (an `AlwaysVisible` script whose controls are
-  settings, or with no controls): register its options through §2.2
-  (`OptionInfo` with `ui.*` widgets); nothing to snapshot.
-
-`record_legacy_ui.py` refuses both kinds: a file with no `Script` class
-reports `found [] (use --class)`, and a script with no Gradio `ui()` at the
-upstream revision reports `has no Gradio ui() at upstream/neo`. For a new
-upstream item either message is the signal to take one of these two routes
-(the `--script-rev` hint in the second one applies only to a script Remi
-already ported).
-
-Then merge on a branch. **Step A — merge and list the work:**
-
-```bash
-git switch -c sync/neo-$(date +%Y-%m-%d)
-git merge --no-ff --no-commit upstream/neo
-python tools/upstream_forks.py restore   # first, before anything else: every file Remi forked (§1.1)
-                                   # that the merge touched, clean merge or conflict, back to Remi's
-                                   # version; then port the printed `git diff`s selectively, with tests
-
-git status --short | grep '^DU'     # upstream edited a file Remi deleted (modules/ui*.py, javascript/, …):
-                                   # translate the change (§2), then: git rm <file>
-git diff --name-only --diff-filter=A --cached | grep -E '(^|/)(javascript/|style\.css$)|^(html/|modules/ui|script\.js$)'
-                                   # new upstream UI files (core or extension): translate, then git rm them
-git diff --name-only --diff-filter=A --cached -- '*.py' | xargs -r git grep --cached -lE 'import gradio|from gradio|on_ui_tabs' --
-                                   # new upstream Python that builds Gradio UI: translate (§2, §2.5), then
-                                   # git rm it or remove its Gradio code
-git diff --name-only --diff-filter=U                       # content conflicts: resolve keeping Remi's hooks
-```
-
-Now work through those lists: resolve every content conflict (keeping
-Remi's hooks), translate each `DU` file and new upstream UI file (§2) and
-`git rm` it, and `git add` the results. The checks below read and import the
-merged tree, so they only mean something once nothing is left:
-`git diff --name-only --diff-filter=U` prints nothing and no file holds a
-`<<<<<<<` marker. Before that, ruff reports the conflict markers as syntax
-errors and `tools/sdapi_contract.py` stops with the list of unresolved files.
-
-**Step B — after every conflict is resolved and the upstream UI files are
-translated and removed:**
-
-```bash
-git diff --name-only --diff-filter=U  # must print nothing
-git grep -nE '^(<<<<<<<|>>>>>>>) '   # leftover conflict markers, also in files already added: must print nothing
-ruff check . --select TID251 --output-format concise  # Gradio imports (banned in pyproject.toml): must report none;
-                                     # a hit is upstream UI still to translate (§2) and then git rm
-python tools/check_line_endings.py   # upstream files keep upstream's line endings (below); --fix repairs
-python tools/sdapi_contract.py --rev upstream/neo   # /sdapi/v1 routes and models still match upstream's
-```
-
-`tools/sdapi_contract.py` compares the merged `modules/api/api.py` and
-`modules/api/models.py` with upstream's: every upstream route (method, path,
-response model, endpoint parameters) and every model field (name, default,
-required, a type that accepts upstream's) must be in Remi's; differences Remi
-keeps on purpose are listed with their reason in its `ALLOWED`. Without
-`--rev` it compares with the last absorbed commit (the merge base with
-`upstream/neo`, or `LAST_ABSORBED` in a clone without that remote), as
-`tests/test_remi_sdapi_contract.py` and the `contract:sdapi` step do in
-`tools/check.sh`. A shallow clone (CI checks out one commit) fetches that
-commit from its remote first (`tools/git_history.py`); only when it cannot
-does the check skip, naming the reason (a `skip` row in the summary of
-`tools/check.sh`). Set `LAST_ABSORBED` to the new upstream commit when
-committing the merge (the test checks it against the merge base).
-
-**Line endings.** Forge Neo commits about a hundred files with CRLF line
-endings (most of `modules/`, `launch.py`, …) and the rest with LF. Remi
-keeps every file it shares with upstream byte for byte in upstream's line
-endings, and its own files in LF. There is no `.gitattributes` and no
-renormalization: the repository stores what upstream stores, so `git merge`
-compares real lines and a conflict is a real conflict. An editor or tool
-that saves a CRLF file as LF turns every line into a change and makes the
-next merge conflict on the whole file; `tools/check_line_endings.py` (run by
-`tools/check.sh` as `contract:line-endings`) fails on that, and `--fix`
-converts the listed files back. The list, `tools/upstream_crlf.txt`, holds
-the files that are CRLF at the merge base; after committing the merge,
-regenerate it with `python tools/check_line_endings.py --update` (it reads
-`git merge-base HEAD upstream/neo`), so new upstream CRLF files are guarded
-and deleted ones dropped. The UI rewrite had saved 19 of these files as LF
-(`modules/scripts.py`, `scripts_postprocessing.py`,
-`scripts_auto_postprocessing.py`, `script_callbacks.py`, `launch_utils.py`,
-`shared_options.py`, `shared_items.py`, `shared.py`, `options.py`,
-`cmd_args.py`, `extensions.py`, `sysinfo.py`, `localization.py`,
-`postprocessing.py`, `txt2img.py`, `img2img.py`,
-`processing_scripts/comments.py`, `html/licenses.html` and
-`extensions-builtin/extra-options-section/scripts/extra_options_section.py`);
-they were converted back to CRLF on 2026-10-19, so `git diff 46af880c --
-modules/extensions.py` shows Remi's 37 changed lines instead of all 603.
-
-With step B passing, test (`tools/check.sh` runs every Python suite, the
-OpenAPI check, i18n coverage and the frontend build, lint and tests; then the
-real-model smoke test `tools/smoke_real.py` on a GPU or Apple Silicon
-machine), write the sync note (§5), and commit the merge. Then refresh the
-line-ending list and commit it with the sync:
-
-```bash
-python tools/check_line_endings.py --update   # tools/upstream_crlf.txt from the new merge base
-python tools/check_line_endings.py            # must pass
-```
-
-Because it is a real merge, `git log HEAD..upstream/neo` is empty afterwards
-and the next sync starts from the new merge base.
-
-A selective port (cherry-picking reviewed commits, as on 2026-10-02) is
-possible when only a few fixes are wanted; record the commits in the sync
-note, because the merge base does not move.
+1. **Snapshot new upstream scripts** with `ui()` using `--script-rev upstream/neo` (§2.5).
+2. **Merge and restore forks:**
+   ```bash
+   git switch -c sync/neo-$(date +%Y-%m-%d)
+   git merge --no-ff --no-commit upstream/neo
+   python tools/upstream_forks.py restore            # reset §1.1 forks immediately (even clean merges!)
+   git status --short | grep '^DU'                   # upstream UI edits -> translate (§2), then git rm
+   git diff --name-only --diff-filter=U              # resolve conflicts keeping Remi hooks
+   ```
+3. **Verify hygiene & contracts:**
+   ```bash
+   git grep -nE '^(<<<<<<<|>>>>>>>) '                # must print nothing
+   ruff check . --select TID251 --output-format concise  # zero Gradio imports
+   python tools/check_line_endings.py                # preserve upstream CRLF (--fix repairs)
+   python tools/sdapi_contract.py --rev upstream/neo # update LAST_ABSORBED when committing
+   python tools/upstream_forks.py budget             # 100% FORKED/DIVERGED/pinning-test parity
+   ```
+4. **Test, commit, and refresh CRLF list:** Run `tools/check.sh` + `tools/smoke_real.py`, write the sync note (§5), commit the merge, then update `tools/upstream_crlf.txt` via `python tools/check_line_endings.py --update`.
 
 ## 4. Checklist
 
-- [ ] `git log $BASE..upstream/neo` reviewed; every commit classified (merge /
-      translate / skip) in the sync note.
-- [ ] Runtime conflicts resolved without dropping Remi's Anima hooks
-      ([remi-architecture-notes.md](../remi-architecture-notes.md) "Seams").
-- [ ] Files Remi forked (§1.1) keep Remi's version: `python
-      tools/upstream_forks.py restore` ran right after `git merge` (clean
-      merges included, not only conflicts); the upstream fixes they lacked
-      are ported with tests, and each upstream commit that
-      `tools/upstream_forks.py review` lists is in the sync note's "Adapted
-      for Remi" table. A new fork is in §1.1 and in `FORKED`.
-- [ ] Remi's fixes of upstream bugs (§1.2) survived the merge: the test
-      each row names passes; a row whose bug upstream fixed itself is
-      dropped (the test stays). A new fix is in §1.2 and in `DIVERGED`, and
-      `python tools/upstream_forks.py budget` passes (every pinning test
-      verified on disk, every `DIVERGED` entry classified).
-- [ ] No Gradio: the `ruff --select TID251` check above reports nothing;
-      `requirements.txt` and `modules/launch_utils.py` install no Gradio.
-- [ ] Line endings: `tools/check_line_endings.py` passes, and
-      `tools/upstream_crlf.txt` was regenerated with `--update` after the
-      merge commit.
-- [ ] Upstream UI files are deleted again (`DU` conflicts and new UI files
-      resolved with `git rm` after translating).
-- [ ] Each `ui()` change is in `params()` with the hook's argument order;
-      parity tests and `zh_CN` catalogs updated; new upstream extensions or
-      scripts have a legacy snapshot (`tools/record_legacy_ui.py`, whose
-      `--self-test` and `--fixtures --check` pass in the recorder's
-      environment), listed in `tools/legacy_ui_recordings.py`.
-- [ ] New settings use `ui.*` widgets, have `zh_CN` labels, and are in the
-      bootstrap `options` subset when the SPA reads them.
-- [ ] New core params are in `remi/core/forms.py` with infotext keys;
-      schema fixtures (`webui/tools/dump_schemas.py`) and the OpenAPI
-      document (`tools/export_openapi.py`, then `pnpm gen:api`) regenerated.
-- [ ] `/sdapi/v1` request and response models still match upstream's:
-      `python tools/sdapi_contract.py --rev upstream/neo` passes (a
-      difference kept on purpose is in its `ALLOWED` with the reason), and
-      `LAST_ABSORBED` in that file is the new upstream commit.
-- [ ] `tools/check.sh` passes; the real-model smoke test passes (txt2img
-      pixel parity with the previous baseline where the change should not
-      alter images).
-- [ ] `docs/upstream-sync-YYYY-MM-DD.md` written; README model-family list and
-      [remi-architecture-notes.md](../remi-architecture-notes.md) updated when
-      the change adds a family or a seam.
+- [ ] Every `$BASE..upstream/neo` commit classified (merge / translate / skip) in the sync note.
+- [ ] `tools/upstream_forks.py restore` ran right after `git merge`; §1.1 ports tested; §1.2 pinning tests pass; `budget` green.
+- [ ] Zero Gradio imports (`TID251`), zero leftover `DU`/UI files, CRLF preserved (`check_line_endings.py --update`).
+- [ ] New `ui()`/settings/core params translated, `zh_CN` updated, schema/OpenAPI fixtures regenerated, `sdapi_contract.py` & `LAST_ABSORBED` updated.
+- [ ] `tools/check.sh` and `tools/smoke_real.py` green; `docs/upstream-sync-YYYY-MM-DD.md` written.
 
 ## 5. Sync note template
 
-Copy into `docs/upstream-sync-YYYY-MM-DD.md` (examples:
-[2026-10-14](../upstream-sync-2026-10-14.md), a merge, and
-[2026-10-02](../upstream-sync-2026-10-02.md), a selective port):
+Copy into `docs/upstream-sync-YYYY-MM-DD.md`:
 
 ```markdown
 # Remi upstream sync — YYYY-MM-DD
 
-This sync merges Forge Neo `neo` at
-[`<short sha>`](https://github.com/Haoming02/sd-webui-forge-classic/commit/<full sha>)
-into `remi`. The previous merge base was `<short sha>` (<previous sync note>).
-<For a selective port: the commits taken, and why the rest waits.>
+Merges Forge Neo `neo` at [`<short sha>`](https://github.com/Haoming02/sd-webui-forge-classic/commit/<full sha>) into `remi` (previous base `<short sha>`).
 
 ## Integrated as upstream
-
-Merged unchanged, or with conflicts that only kept Remi's hooks:
-
 | Upstream commit | Change |
-| --- | --- |
-| `<sha>` <subject> | <what users get; where it shows up in Remi> |
+|---|---|
 
 ## Translated into the Remi UI
-
 | Upstream commit / file | Remi change |
-| --- | --- |
-| `<sha>` `modules/ui.py` <subject> | <param in remi/core/forms.py, SPA feature, setting widget, …> |
+|---|---|
 
 ## Adapted for Remi
-
 | File | Resolution |
-| --- | --- |
-| `<path>` | <conflict and how it was resolved, which Remi hook it keeps; for a file Remi forked (§1.1): Remi's version kept, and which upstream fixes were ported or left out> |
+|---|---|
 
 ## Skipped
-
 | Upstream commit | Why |
-| --- | --- |
-| `<sha>` <subject> | <Gradio-only, superseded by a Remi feature, …> |
+|---|---|
 
 ## Validation
-
-`tools/check.sh` (all steps), `tools/smoke_real.py` on <machine> (txt2img
-pixel parity with <baseline>), and what still needs a manual check.
+`tools/check.sh` (all steps), `tools/smoke_real.py` on <machine> (parity vs <baseline>).
 ```
