@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next"
 import { HeaderSlot } from "@/app/header-slot"
 import { routeHref } from "@/app/router"
 import { Button } from "@/components/ui/button"
+import { useMediaQuery } from "@/lib/use-media-query"
 import { NetworkBrowser } from "@/features/networks/NetworkBrowser"
 import { useNetworksUi } from "@/features/networks/store"
 import { FormTargetSwitch, PromptTargetSwitch } from "@/features/networks/TargetSwitch"
@@ -35,13 +36,18 @@ export function InsertTargets({ phone = false }: { phone?: boolean }) {
 export default function NetworksPage() {
   const { t } = useTranslation()
   const form = useNetworksUi((s) => s.pageForm)
+  const headerTargets = useMediaQuery("(min-width: 96rem)")
   return (
     <>
-      <HeaderSlot>
-        <div className="hidden items-center gap-2 2xl:flex" role="group" aria-label={t("Insert into")}>
-          <InsertTargets />
-        </div>
-      </HeaderSlot>
+      {/* in the header from 2xl only; below it nothing goes there, so the header draws no hairline
+          before its Networks button beside an empty slot */}
+      {headerTargets ? (
+        <HeaderSlot>
+          <div className="hidden items-center gap-2 2xl:flex" role="group" aria-label={t("Insert into")}>
+            <InsertTargets />
+          </div>
+        </HeaderSlot>
+      ) : null}
       <div className="flex h-full min-h-0 flex-col">
         {/* Below 2xl the header (model bar, quick settings) has no room: the targets end the kinds row, and on
             a phone, where the kinds are a full-width select, they get a row of their own. */}

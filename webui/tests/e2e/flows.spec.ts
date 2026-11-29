@@ -95,6 +95,46 @@ test.describe("networks drawer", () => {
     await expect(drawer).toBeHidden()
     console.assertClean()
   })
+
+  // Alt+N and the header's Networks button are global (docs/remi-webui/usage.md): off Generate the
+  // drawer inserts into the form chosen in it, which keeps the card for when its page opens.
+  test("opens on another page and inserts into the chosen form", async ({ page }) => {
+    const console = watchConsole(page)
+    await openGenerate(page, "img2img")
+    await setPrompt(page, "1girl")
+    await go(page, "#/gallery")
+    await expect(page.getByRole("button", { name: /^Networks/ })).toBeVisible()
+    await page.locator("body").press("Alt+N")
+    const drawer = page.getByRole("dialog", { name: "Networks" })
+    await expect(drawer).toBeVisible()
+    await drawer.getByRole("radiogroup", { name: "Form" }).getByRole("radio", { name: "img2img" }).click()
+    await drawer.getByRole("searchbox", { name: "Search networks" }).fill("comic_sketch_v1_700")
+    await expect(drawer.getByRole("option")).toHaveCount(1)
+    await drawer.getByRole("option", { name: /^comic_sketch_v1_700(?!\d)/ }).click()
+    await page.locator("body").press("Alt+N")
+    await expect(drawer).toBeHidden()
+    await go(page, "#/img2img")
+    await expect(page.getByRole("textbox", { name: "Prompt", exact: true })).toContainText("<lora:comic_sketch_v1_700:")
+    console.assertClean()
+  })
+})
+
+test.describe("recipes picker", () => {
+  // usage.md: Generate's Parameters pane has a Recipes picker applying a saved recipe to the form.
+  test("applies a recipe saved in Queue onto the Generate form", async ({ page }) => {
+    const console = watchConsole(page)
+    await openGenerate(page)
+    const picker = page.getByRole("form", { name: "Parameters" }).getByRole("button", { name: "Recipes", exact: true })
+    await picker.click()
+    const popover = page.getByRole("dialog", { name: "Apply a recipe" })
+    await expect(popover.getByRole("searchbox", { name: "Search recipes…" })).toBeFocused()
+    const first = popover.getByRole("list", { name: "Recipes" }).getByRole("button").first()
+    await expect(first).toBeVisible()
+    await first.click()
+    await expect(page.getByText(/^Recipe “.+” applied/)).toBeVisible()
+    await expect(popover).toBeHidden()
+    console.assertClean()
+  })
 })
 
 test.describe("queue", () => {

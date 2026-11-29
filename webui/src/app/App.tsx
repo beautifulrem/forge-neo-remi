@@ -11,6 +11,7 @@ import { PageSkeleton } from "@/components/PageSkeleton"
 import { Toaster } from "@/components/ui/sonner"
 import { useSignOutCommand } from "@/features/auth/session-actions"
 import { ServerControlHost } from "@/features/server-control/ServerControlHost"
+import { NetworksDrawerHost } from "@/features/networks/NetworksDrawerHost"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { activateLocale, browserLocale, useLocale } from "@/i18n"
 import { useAppearance, useApplyAppearance } from "@/lib/theme"
@@ -193,6 +194,7 @@ function AppShell() {
             </Suspense>
           </ErrorBoundary>
         ) : null}
+        <NetworksDrawerHost />
         <AppToaster />
         <ServerControlHost />
       </TooltipProvider>

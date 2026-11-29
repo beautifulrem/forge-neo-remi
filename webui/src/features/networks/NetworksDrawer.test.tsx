@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query"
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetMockNetworks } from "@/api/mock/networks"
 import { queryClient } from "@/api/queries"
@@ -16,12 +16,12 @@ function desktop() {
   )
 }
 
-function renderDrawer() {
+function renderDrawer({ chooseForm = false } = {}) {
   const onClose = vi.fn()
   const returnFocus = vi.fn()
   render(
     <QueryClientProvider client={queryClient}>
-      <NetworksDrawer tab="txt2img" autoFocus onClose={onClose} returnFocus={returnFocus} />
+      <NetworksDrawer tab="txt2img" chooseForm={chooseForm} autoFocus onClose={onClose} returnFocus={returnFocus} />
     </QueryClientProvider>,
   )
   return { panel: screen.getByRole("dialog", { name: "Networks" }), onClose, returnFocus }
@@ -50,6 +50,26 @@ describe("networks drawer", { timeout: 60_000 }, () => {
     fireEvent.keyDown(panel, { key: "Escape" })
     expect(onClose).toHaveBeenCalledOnce()
     expect(returnFocus).toHaveBeenCalledOnce()
+  })
+
+  // Off Generate no form is in view: the drawer offers the form cards go into, as the Networks page does.
+  it("offers the target form off Generate only", async () => {
+    mockApi()
+    layout(900, 700)
+    renderDrawer({ chooseForm: true })
+    expect(screen.getByRole("radiogroup", { name: "Form" })).toBeInTheDocument()
+    cleanup()
+    renderDrawer()
+    expect(screen.queryByRole("radiogroup", { name: "Form" })).toBeNull()
+  })
+
+  // The page is the same browser, full size: the drawer closed over it rather than staying on top.
+  it("closes when it opens the Networks page", async () => {
+    mockApi()
+    layout(900, 700)
+    const { onClose } = renderDrawer()
+    fireEvent.click(screen.getByRole("button", { name: "Open the Networks page" }))
+    expect(onClose).toHaveBeenCalledOnce()
   })
 
   it("leaves Escape to a dialog opened from it", async () => {
@@ -85,7 +105,7 @@ describe("networks drawer", { timeout: 60_000 }, () => {
     layout(900, 700)
     render(
       <QueryClientProvider client={queryClient}>
-        <NetworksDrawerHost tab="txt2img" />
+        <NetworksDrawerHost />
       </QueryClientProvider>,
     )
     fireEvent.keyDown(window, { key: "n", code: "KeyN", altKey: true })

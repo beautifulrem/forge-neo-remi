@@ -9,6 +9,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react, { reactCompilerPreset } from "@vitejs/plugin-react"
 import { defineConfig, loadEnv, type Plugin } from "vite"
 import { collectNotices, cssImportedPackages, devNotices, formatNotices, runtimeDependencies, vendoredNotices } from "./tools/notices.mjs"
+import { STAMP_FILE, sourceStamp } from "./tools/build-stamp.mjs"
 
 // The WebUI server (python launch.py) serves the built app from webui/dist;
 // `pnpm dev` proxies its API and WebSocket to that server.
@@ -257,10 +258,29 @@ function phosphorWeights(): Plugin {
   }
 }
 
+/**
+ * Writes dist/.remi-build-stamp, the hash of the sources launch.py compares
+ * (tools/build-stamp.mjs): a build made on another machine and copied into webui/dist is
+ * current, not rebuilt or reported out of date. Taken before the build reads the sources.
+ */
+function buildStamp(): Plugin {
+  let stamp = ""
+  return {
+    name: "remi-build-stamp",
+    apply: "build",
+    buildStart() {
+      stamp = sourceStamp(import.meta.dirname)
+    },
+    async writeBundle(options) {
+      await writeFile(path.join(options.dir ?? "dist", STAMP_FILE), stamp)
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const mock = loadEnv(mode, process.cwd(), "VITE_").VITE_MOCK === "1"
   return {
-    plugins: [phosphorWeights(), react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss(), mock && mockFiles(), devThirdPartyNotices(), apiDocs(), thirdPartyNotices(), precompress()],
+    plugins: [phosphorWeights(), react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss(), mock && mockFiles(), devThirdPartyNotices(), apiDocs(), thirdPartyNotices(), precompress(), buildStamp()],
     resolve: { alias: { "@": path.resolve(import.meta.dirname, "./src") } },
     server: {
       proxy: mock

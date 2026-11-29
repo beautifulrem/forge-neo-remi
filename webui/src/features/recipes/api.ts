@@ -5,9 +5,13 @@
 import { queryOptions } from "@tanstack/react-query"
 import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
+import { routeHref } from "@/app/router"
 import type { RecipeListResponse, RecipeQuery } from "./types"
 
 export type { RecipeQuery }
+
+/** The Recipes library (Queue's Recipes view). */
+export const RECIPES_HREF = routeHref({ name: "queue", query: new URLSearchParams({ view: "recipes" }) })
 
 export const recipeKeys = {
   all: ["recipes"] as const,

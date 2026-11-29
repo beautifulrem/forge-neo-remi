@@ -32,7 +32,7 @@ const blocks: Node = {
     ],
   },
 }
-const modules: Node = { type: "custom", name: "lora_module_weights", label: "Module weights", widget: "block-weight-grid", props: { mode: "modules", modules: ["self_attn", "cross_attn", "mlp", "adaln", "norm"] } }
+const modules: Node = { type: "custom", name: "lora_module_weights", label: "Module weights", widget: "block-weight-grid", props: { mode: "modules", modules: ["self_attn", "cross_attn", "mlp", "adaln"] } }
 const qwen: Node = { type: "custom", name: "lora_text_layer_weights", label: "Qwen text-encoder layer weights", widget: "block-weight-grid", props: { mode: "layers", count: 28 } }
 
 function renderWidgets(defaults: Record<string, string>): FormStore {
@@ -158,12 +158,12 @@ describe("block-weight-grid", { timeout: 60_000 }, () => {
     expect(value(store, "lora_block_weights")).toBe("all=0.8")
   })
 
-  it("shows norm and keeps the modules it has no row for", async () => {
+  it("has no norm row and keeps the modules it has no row for (an older norm= too)", async () => {
     const store = renderWidgets({ ...DEFAULTS, lora_module_weights: "norm=0.5\nfinal_layer=0.3\nmlp=oops" })
     const moduleGroup = within(await screen.findByRole("group", { name: "Module weights" }, { timeout: 40_000 }))
-    expect(moduleGroup.getByRole("textbox", { name: "norm" })).toHaveValue("0.5")
+    expect(moduleGroup.queryByRole("textbox", { name: "norm" })).toBeNull()
     const [kept, ignored] = moduleGroup.getAllByRole("note")
-    expect(kept).toHaveTextContent("a run applies them; editing the grid keeps them): final_layer=0.3")
+    expect(kept).toHaveTextContent("a run applies them; editing the grid keeps them): norm=0.5, final_layer=0.3")
     expect(ignored).toHaveTextContent("a run ignores them; editing the grid drops them): mlp=oops")
     const mlp = moduleGroup.getByRole("textbox", { name: "mlp" })
     fireEvent.change(mlp, { target: { value: "0.7" } })

@@ -24,6 +24,11 @@ const SIZES: [number, number][] = [
 const CATEGORIES = ["txt2img", "txt2img", "txt2img", "img2img", "extras", "grids"] as const
 const PROMPTS = ["a red fox in fresh snow", "lighthouse at dusk, volumetric light", "portrait of a knight, intricate armor", "city street in the rain, neon", "watercolor garden with koi pond"]
 
+/** The output folders (A1111's defaults): txt2img and img2img outputs in a folder per day. */
+const FOLDERS: Record<(typeof CATEGORIES)[number], string> = { txt2img: "txt2img-images", img2img: "img2img-images", extras: "extras-images", grids: "txt2img-grids" }
+const mockFolder = (category: (typeof CATEGORIES)[number], created: string) =>
+  category === "txt2img" || category === "img2img" ? `${FOLDERS[category]}/${created.slice(0, 10)}` : FOLDERS[category]
+
 const now = Date.now()
 // VITE_MOCK_GALLERY_SIZE=10000 gives the gallery scrolling measurement its 10,000 images
 const library: GalleryItem[] = Array.from({ length: Number(import.meta.env.VITE_MOCK_GALLERY_SIZE) || 260 }, (_, index) => {
@@ -31,6 +36,7 @@ const library: GalleryItem[] = Array.from({ length: Number(import.meta.env.VITE_
   const category = CATEGORIES[index % CATEGORIES.length]!
   const model = MODELS[index % MODELS.length]!
   const prompt = PROMPTS[index % PROMPTS.length]!
+  const created = new Date(now - index * 3_600_000 * 5).toISOString()
   return {
     id: `mock-lib${index}-${(index * 37) % 360}`,
     name: `${String(index).padStart(5, "0")}-${index * 7919}.png`,
@@ -38,10 +44,11 @@ const library: GalleryItem[] = Array.from({ length: Number(import.meta.env.VITE_
     height,
     size: 900_000 + ((index * 7717) % 600_000),
     mime: "image/png",
-    created_at: new Date(now - index * 3_600_000 * 5).toISOString(),
+    created_at: created,
     job_id: null,
     tab: category === "grids" ? "txt2img" : category,
     category,
+    folder: mockFolder(category, created),
     model,
     starred: index % 11 === 0,
     infotext: `${prompt}\nNegative prompt: lowres, blurry\nSteps: 28, Sampler: Euler a, Schedule type: Karras, CFG scale: 5, Seed: ${100000 + index}, Size: ${width}x${height}, Model: ${model}`,
@@ -81,6 +88,7 @@ function filtered(query: MockGalleryQuery): GalleryItem[] {
     return (
       (!boardIds || boardIds.has(item.id)) &&
       (!query.category || item.category === query.category) &&
+      (!query.folder || item.folder === query.folder) &&
       (!query.model || item.model === query.model) &&
       (since === null || time >= since) &&
       (until === null || time < until) &&
@@ -105,6 +113,7 @@ function queryOf(url: URL): MockGalleryQuery {
     q: get("q"),
     board_id: get("board_id"),
     category: get("category") as GalleryQuery["category"],
+    folder: get("folder"),
     model: get("model"),
     since: get("since"),
     until: get("until"),
@@ -209,10 +218,12 @@ export const libraryRoutes: [method: string, pattern: RegExp, handler: Handler][
       }
       const models = count((item) => item.model)
       const categories = count((item) => item.category)
+      const folders = count((item) => item.folder)
       const times = library.map((item) => item.created_at).sort()
       return {
         models: [...models].map(([name, n]) => ({ name, count: n })).sort((a, b) => b.count - a.count),
         categories: ["txt2img", "img2img", "extras", "grids", "saved", "other"].map((name) => ({ name, count: categories.get(name) ?? 0 })),
+        folders: [...folders].map(([name, n]) => ({ name, count: n })).sort((a, b) => a.name.localeCompare(b.name)),
         oldest: times[0] ?? null,
         newest: times.at(-1) ?? null,
         total: library.length,

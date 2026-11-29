@@ -1381,7 +1381,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Filter values: models, categories, date bounds */
+        /** Filter values: models, categories, folders, date bounds */
         get: operations["gallery_facets_api_v2_gallery_facets_get"];
         put?: never;
         post?: never;
@@ -3206,6 +3206,12 @@ export interface components {
             models: components["schemas"]["FacetCount"][];
             /** Categories */
             categories: components["schemas"]["FacetCount"][];
+            /**
+             * Folders
+             * @description the folders holding outputs, each named by the output folder it is in and its path below it (never an absolute path)
+             * @default []
+             */
+            folders: components["schemas"]["FacetCount"][];
             /** Oldest */
             oldest?: string | null;
             /** Newest */
@@ -3247,6 +3253,11 @@ export interface components {
              * @default false
              */
             starred: boolean;
+            /**
+             * Folder
+             * @description its folder: the output folder it is in and the path below it, never an absolute path (a `folders` name of /gallery/facets)
+             */
+            folder?: string | null;
             /** Infotext */
             infotext?: string | null;
         };
@@ -9350,6 +9361,8 @@ export interface operations {
                 sort?: "newest" | "oldest" | "name" | "largest";
                 /** @description only outputs assigned to this board */
                 board_id?: string | null;
+                /** @description only outputs directly in this folder (a `folders` name of /gallery/facets) */
+                folder?: string | null;
             };
             header?: never;
             path?: never;

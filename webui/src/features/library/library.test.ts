@@ -69,6 +69,12 @@ describe("gallery filters", () => {
     expect(localDayStart(null)).toBeNull()
     expect(activeFilters({ ...NO_FILTERS, sort: "name" })).toBe(0)
     expect(activeFilters({ ...NO_FILTERS, sort: "name", q: "x", from: "2026-01-01", starred: true })).toBe(3)
+    expect(activeFilters({ ...NO_FILTERS, sort: "name", folder: "txt2img-images" })).toBe(1)
+  })
+
+  it("sends the folder when one is chosen", () => {
+    expect(galleryQuery({ ...NO_FILTERS, folder: "txt2img-images/2026-11-29", sort: "newest" })).toEqual({ folder: "txt2img-images/2026-11-29", sort: "newest" })
+    expect(galleryQuery({ ...NO_FILTERS, folder: null, sort: "newest" })).toEqual({ sort: "newest" })
   })
 })
 

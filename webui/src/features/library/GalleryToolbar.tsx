@@ -1,4 +1,4 @@
-/** Gallery filters: search, form / folder, model, date range, stars, sort, layout and tile size. */
+/** Gallery filters: search, form / folder kind, folder, model, date range, stars, sort, layout and tile size. */
 import { useQuery } from "@tanstack/react-query"
 import { CalendarRange, FilterX, Search, SlidersHorizontal, Star } from "@/components/icons"
 import { useEffect, useRef, useState } from "react"
@@ -190,6 +190,9 @@ export function GalleryToolbar() {
   const facets = useQuery(galleryFacetsQuery)
   const categories = facets.data?.categories ?? []
   const models = facets.data?.models ?? []
+  const folders = facets.data?.folders ?? []
+  // a folder kept from an earlier visit that holds no output now stays named (with 0), not a blank select
+  const folderOptions = view.folder && !folders.some((entry) => entry.name === view.folder) ? [...folders, { name: view.folder, count: 0 }] : folders
   const filtered = activeFilters(view)
 
   return (
@@ -225,6 +228,16 @@ export function GalleryToolbar() {
               ...categories.filter((entry) => entry.count > 0 || entry.name === view.category).map((entry) => ({ value: entry.name, label: `${t(CATEGORY_LABELS[entry.name as GalleryCategory] ?? entry.name)} · ${entry.count}` })),
             ]}
           />
+          {folderOptions.length > 0 ? (
+            <SearchSelect
+              size="sm"
+              aria-label={t("Folder")}
+              className="w-40"
+              value={view.folder ?? ALL}
+              onValueChange={(value) => view.set({ folder: value === ALL ? null : value })}
+              options={[{ value: ALL, label: t("All folders") }, ...folderOptions.map((folder) => ({ value: folder.name, label: folder.name, hint: String(folder.count) }))]}
+            />
+          ) : null}
           <SearchSelect
             size="sm"
             aria-label={t("Model")}

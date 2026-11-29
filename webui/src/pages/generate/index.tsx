@@ -22,11 +22,11 @@ import { useIsDesktop, useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
 import { selectedItem, useSession } from "@/features/gallery/session-store"
 import { GENERATE_FORMS, type GenerateTab } from "@/features/progress/run-controller"
-import { NetworksDrawerHost } from "@/features/networks/NetworksDrawerHost"
 import { GenerateBar } from "./GenerateBar"
 import { HistoryPane } from "./HistoryPane"
 import { useOwnRunningJob } from "./hooks"
 import { useResetRequest } from "./reset-request"
+import { GENERATE_LAYOUTS, useLayoutEpoch } from "./ui-reset"
 import { useGenerateCommands, useGenerateRuntime } from "./runtime"
 import { useGenerateShortcuts } from "./shortcuts"
 import { Stage } from "./Stage"
@@ -186,7 +186,8 @@ const SHORT_WINDOW_STAGE = "[@media(max-height:32rem)]:min-h-[calc(100%-(--spaci
 
 function DesktopLayout({ tab, openViewer, wide }: { tab: GenerateTab; openViewer: (key?: string) => void; wide: boolean }) {
   const { t } = useTranslation()
-  const layout = useDefaultLayout({ id: wide ? "remi-generate-3" : "remi-generate-2", panelIds: wide ? ["params", "stage", "history"] : ["params", "stage"] })
+  const group = wide ? GENERATE_LAYOUTS.wide : GENERATE_LAYOUTS.medium
+  const layout = useDefaultLayout({ id: group.id, panelIds: [...group.panelIds] })
   const paramsRef = usePanelRef()
   const historyRef = usePanelRef()
   const [paramsCollapsed, setParamsCollapsed] = useState(false)
@@ -311,6 +312,8 @@ export default function GeneratePage({ route }: { route: Extract<Route, { name: 
   const wide = useMediaQuery("(min-width: 72rem)")
   const { openViewer, viewer } = useViewer(tab)
   const resetPending = useResetRequest((s) => s.tab !== null)
+  // "Reset all parameters" resets the pane sizes too: the panes start again from their defaults
+  const layoutEpoch = useLayoutEpoch((s) => s.epoch)
   useGenerateShortcuts(tab)
   useGenerateCommands(tab, openViewer)
 
@@ -320,9 +323,8 @@ export default function GeneratePage({ route }: { route: Extract<Route, { name: 
       <HeaderSlot>
         <ModeSwitch tab={tab} />
       </HeaderSlot>
-      <NetworksDrawerHost tab={tab} />
       {desktop ? (
-        <DesktopLayout key={wide ? "wide" : "medium"} tab={tab} openViewer={openViewer} wide={wide} />
+        <DesktopLayout key={`${wide ? "wide" : "medium"}-${layoutEpoch}`} tab={tab} openViewer={openViewer} wide={wide} />
       ) : (
         <PhoneLayout tab={tab} openViewer={openViewer} />
       )}

@@ -25,6 +25,7 @@ const SHORTCUT_GROUPS: { group: string; entries: Entry[] }[] = [
     entries: [
       { label: "Command palette", keys: ["Mod+K"] },
       { label: "Keyboard shortcuts", keys: ["?"] },
+      { label: "Networks panel", keys: ["Alt+N"] },
       { label: "Skip to content", keys: ["Tab"] },
     ],
   },
@@ -40,7 +41,6 @@ const SHORTCUT_GROUPS: { group: string; entries: Entry[] }[] = [
       { label: "Add to queue", keys: ["Mod+Shift+Enter"] },
       { label: "Skip the current image", keys: ["Alt+Enter"] },
       { label: "Interrupt", keys: ["Esc"] },
-      { label: "Networks panel", keys: ["Alt+N"] },
       { label: "Results: select, open, remove", keys: ["←", "→", "Enter", "Delete"] },
     ],
   },

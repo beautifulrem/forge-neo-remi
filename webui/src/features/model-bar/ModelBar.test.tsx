@@ -317,4 +317,55 @@ describe("model badges route reactivity", () => {
       expect(updated).not.toHaveTextContent("Diffusers")
     })
   })
+
+  // From 1280 to 1535 px the header showed no badge at all (inline from 2xl only, the popover listing
+  // them below xl only), and from 1536 px a fourth badge could not be seen anywhere.
+  it("reaches every badge at every width: the first inline, the rest through a +N popover", async () => {
+    getFormStore("txt2img").getState().setCapabilities({
+      preset: "qwen21",
+      dit_name: "qwen21",
+      engine_label: "Qwen-Image-2.1",
+      capabilities: [],
+      max_references: 0,
+      reference_slot_format: null,
+      supports_rgba: true,
+      supports_control_blocks: true,
+      badges: ["GGUF", "FP8", "Turbo", "RGBA", "Control"],
+    })
+    act(() => navigate({ name: "generate", tab: "txt2img" }))
+    renderBar()
+    const badges = document.querySelector('[data-slot="model-badges"]') as HTMLElement
+    // inline from xl (1280 px), where the header has the room; below it the model settings popover lists them
+    expect(badges).toHaveClass("hidden", "xl:flex")
+    const inline = [...badges.querySelectorAll(":scope > span")]
+    expect(inline.map((span) => span.textContent)).toEqual(["GGUF", "FP8", "Turbo"])
+    expect(inline[0]).not.toHaveClass("hidden")
+    expect(inline[1]).toHaveClass("hidden", "2xl:inline-flex")
+    // one "+N" per width: +4 beside the one badge below 2xl, +2 beside the three from 2xl
+    const narrow = within(badges).getByRole("button", { name: "All model capabilities (+4)" })
+    const wide = within(badges).getByRole("button", { name: "All model capabilities (+2)" })
+    expect(narrow).toHaveClass("2xl:hidden")
+    expect(wide).toHaveClass("hidden", "2xl:inline-flex")
+    fireEvent.click(narrow)
+    const popover = await screen.findByRole("dialog", { name: "All model capabilities" })
+    for (const label of ["GGUF", "FP8", "Turbo", "RGBA", "Control"]) expect(within(popover).getByText(label)).toBeInTheDocument()
+  })
+
+  it("shows no +N when every badge fits inline", () => {
+    getFormStore("txt2img").getState().setCapabilities({
+      preset: "xl",
+      dit_name: null,
+      engine_label: "SDXL",
+      capabilities: [],
+      max_references: 0,
+      reference_slot_format: null,
+      supports_rgba: false,
+      supports_control_blocks: false,
+      badges: ["Diffusers"],
+    })
+    act(() => navigate({ name: "generate", tab: "txt2img" }))
+    renderBar()
+    const badges = document.querySelector('[data-slot="model-badges"]') as HTMLElement
+    expect(within(badges).queryByRole("button")).toBeNull()
+  })
 })

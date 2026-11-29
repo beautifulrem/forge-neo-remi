@@ -311,18 +311,32 @@ function LoadingStatus({ className }: { className?: string }) {
   )
 }
 
-/** Quiet inline mono capability tags for the active checkpoint/preset (`Diffusers`, `FP8`, `Turbo`, `RGBA`, …). */
-function ModelBadges({ className, limit }: { className?: string; limit?: number }) {
-  const { t } = useTranslation()
+/** The active checkpoint/preset's capability tags (`Diffusers`, `FP8`, `Turbo`, `RGBA`, …). */
+function useModelBadges() {
   const checkpoint = useClientOption("sd_model_checkpoint")
   const dtype = useClientOption("forge_unet_storage_dtype")
   const preset = useClientOption("forge_preset")
   const route = useRoute()
   const tab = route.name === "generate" ? route.tab : "txt2img"
   const capabilities = useStore(getFormStore(tab), (s) => s.capabilities)
-  const all = deriveModelBadges({ checkpoint, dtype, preset, capabilities })
+  return deriveModelBadges({ checkpoint, dtype, preset, capabilities })
+}
+
+/**
+ * Header badges shown inline (from 1536 px wide, `2xl`). Below that the header holds the full
+ * model bar beside the page's controls: the first one only.
+ */
+const INLINE_BADGES = { narrow: 1, wide: 3 }
+
+/**
+ * Quiet inline mono capability tags. With `overflow` (the header), the first ones inline as the
+ * width allows (`INLINE_BADGES`) and a "+N" button listing every one in a popover.
+ */
+function ModelBadges({ className, overflow = false }: { className?: string; overflow?: boolean }) {
+  const { t } = useTranslation()
+  const all = useModelBadges()
   if (all.length === 0) return null
-  const shown = limit ? all.slice(0, limit) : all
+  const shown = overflow ? all.slice(0, INLINE_BADGES.wide) : all
   return (
     <div
       aria-label={t("Model capabilities")}
@@ -330,12 +344,47 @@ function ModelBadges({ className, limit }: { className?: string; limit?: number 
       className={cn("flex shrink-0 flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] tracking-tight", className)}
     >
       {shown.map((badge, index) => (
-        <span key={badge.label} className="inline-flex items-center gap-1.5">
+        <span
+          key={badge.label}
+          // past the narrow count, inline from 2xl only (the "+N" below lists them meanwhile)
+          className={cn("inline-flex items-center gap-1.5", overflow && index >= INLINE_BADGES.narrow && "hidden 2xl:inline-flex")}
+        >
           {index > 0 ? <span aria-hidden className="size-0.5 rounded-full bg-muted-foreground/50" /> : null}
           <span className={badge.kind === "variant" ? "font-medium text-primary" : "text-muted-foreground"}>{badge.label}</span>
         </span>
       ))}
+      {overflow && all.length > INLINE_BADGES.narrow ? (
+        <BadgesOverflow count={all.length - INLINE_BADGES.narrow} className="2xl:hidden" />
+      ) : null}
+      {overflow && all.length > INLINE_BADGES.wide ? <BadgesOverflow count={all.length - INLINE_BADGES.wide} className="hidden 2xl:inline-flex" /> : null}
     </div>
+  )
+}
+
+/** "+N": every capability tag in a popover (the ones the header has no room for). */
+function BadgesOverflow({ count, className }: { count: number; className?: string }) {
+  const { t } = useTranslation()
+  const label = t("All model capabilities")
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="xs"
+            className={cn("h-5 px-1 font-mono text-[0.6875rem] font-normal tracking-tight text-muted-foreground", className)}
+            aria-label={`${label} (+${count})`}
+            title={label}
+          />
+        }
+      >
+        +{count}
+      </PopoverTrigger>
+      <PopoverContent aria-label={label} align="end" className="w-auto max-w-[min(22rem,calc(100vw-2rem))] gap-2">
+        <span className="text-xs font-medium text-muted-foreground">{t("Model capabilities")}</span>
+        <ModelBadges />
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -381,7 +430,7 @@ export default function ModelBar() {
         <span aria-hidden className="hidden h-3.5 w-px shrink-0 bg-border xl:block" />
         <DtypeSelect className="hidden rounded-none rounded-r-sm bg-transparent hover:bg-field-hover focus-visible:z-10 xl:flex" />
       </div>
-      <ModelBadges className="hidden 2xl:flex" limit={3} />
+      <ModelBadges className="hidden xl:flex" overflow />
       <WorkerHealthPill className="hidden xl:inline-flex" />
       <ModelSettingsPopover className="xl:hidden" />
       <LoadingStatus className="sr-only" />

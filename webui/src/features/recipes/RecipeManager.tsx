@@ -11,7 +11,6 @@ import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
-import { queryClient, schemaQuery } from "@/api/queries"
 import type { FormTab } from "@/api/types"
 import { Segmented } from "@/components/Segmented"
 import {
@@ -30,16 +29,12 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
 import { errorText } from "@/features/errors/error-text"
 import { PRESET_LABELS, presetLabel } from "@/features/model-bar/model-options"
-import { noteText } from "@/features/queue/notes"
-import { noteLines } from "@/lib/toast"
 import { cn } from "@/lib/utils"
-import { ensureSchemaLoaded, schemaSettled } from "@/pages/generate/use-form-loader"
-import { getFormStore } from "@/ui/form-store"
-import { lockNote } from "@/ui/locks"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
 import { recipesQuery, refreshRecipes } from "./api"
 import { CATEGORY_LABELS } from "@/features/library/labels"
-import { appliedRecipeValues, applyRecipeEntries, type CapturedOverrides, captureTabOverrides, conflictOverrides, countRecipeParams, recipeHighlights } from "./capture"
+import { type CapturedOverrides, captureTabOverrides, countRecipeParams, recipeHighlights } from "./capture"
+import { useApplyRecipe } from "./use-apply-recipe"
 import type { Recipe } from "./types"
 import { LoadFailed } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
@@ -158,36 +153,7 @@ export function RecipeManager() {
     onError: (error) => toast.error(t("Could not delete recipe"), { description: errorText(error, { 404: t("The recipe was deleted meanwhile.") }) }),
   })
 
-  const apply = useMutation({
-    mutationFn: async (recipe: Recipe) => {
-      const formStore = getFormStore(recipe.tab)
-      if (formStore.getState().revision === 0) ensureSchemaLoaded(formStore, await queryClient.ensureQueryData(schemaQuery(recipe.tab)))
-      await schemaSettled(formStore)
-      const store = formStore.getState()
-      // the server checks conflicts and capabilities: a failed apply is reported, not replaced by a local one
-      const res = await api.recipes.apply(recipe.id, {
-        tab: recipe.tab,
-        core: store.values.core ?? {},
-        scripts: Object.fromEntries(Object.entries(store.values).filter(([k]) => k !== "core")),
-      })
-      const { core, scripts } = appliedRecipeValues(res, recipe)
-      const tab = res.tab ?? recipe.tab
-      const warnings = res.warning_notes ?? res.warnings ?? []
-      const applied = await applyRecipeEntries(tab, core, scripts)
-      // values a toggle lock kept, then the ones the conflict locks change once the form resolves them again
-      const { index } = getFormStore(tab).getState()
-      const inForm = (ref: string) => index.inputs.get(ref.slice(0, ref.indexOf(".")))?.has(ref.slice(ref.indexOf(".") + 1)) ?? false
-      const resolved = conflictOverrides(res).filter((ref) => inForm(ref) && !applied.locked.includes(ref))
-      const overridden = [...applied.locked, ...resolved]
-      return { recipe, count: Math.max(0, applied.count - resolved.length), warnings, overridden: lockNote(index, overridden) }
-    },
-    onSuccess: ({ recipe, count, warnings, overridden }) => {
-      toast.success(t("Recipe “{{name}}” applied ({{count}} params)", { name: recipe.name, count }), {
-        description: noteLines(...warnings.map((warning) => noteText(warning)), overridden),
-      })
-    },
-    onError: (error) => toast.error(t("Could not apply recipe"), { description: errorText(error, { 404: t("The recipe was deleted meanwhile.") }) }),
-  })
+  const apply = useApplyRecipe()
 
   /** Every recipe, or with a search or family filter on, the recipes it shows (as one recipe's own export). */
   const handleExport = async () => {

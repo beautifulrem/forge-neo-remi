@@ -523,8 +523,13 @@ function siteStorage(): Storage | undefined {
  * and format, so layouts saved before carry over): pass `defaultLayout` and `onLayoutChanged` to
  * the group.
  */
+/** Where `useDefaultLayout` keeps a group's layout (react-resizable-panels' key). */
+function layoutStorageKey(id: string, panelIds: readonly string[]) {
+  return `react-resizable-panels:${[id, ...panelIds].join(":")}`
+}
+
 function useDefaultLayout({ id, panelIds, storage }: { id: string; panelIds: string[]; storage?: Pick<Storage, "getItem" | "setItem"> }) {
-  const key = `react-resizable-panels:${[id, ...panelIds].join(":")}`
+  const key = layoutStorageKey(id, panelIds)
   const store = storage ?? siteStorage()
   const defaultLayout = React.useMemo(() => {
     try {
@@ -548,4 +553,4 @@ function useDefaultLayout({ id, panelIds, storage }: { id: string; panelIds: str
   return { defaultLayout, onLayoutChanged }
 }
 
-export { ResizableHandle, ResizablePanel, ResizablePanelGroup, useDefaultLayout, usePanelRef }
+export { layoutStorageKey, ResizableHandle, ResizablePanel, ResizablePanelGroup, useDefaultLayout, usePanelRef }

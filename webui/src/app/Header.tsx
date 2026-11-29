@@ -13,6 +13,7 @@ import { formatShortcut, useCommands } from "./commands"
 import { useHeaderSlotTarget } from "./header-slot-store"
 import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { renderFailureText } from "@/features/errors/error-text"
+import { NetworksButton } from "@/features/networks/NetworksDrawerHost"
 import { retryFailedLoads, retryableLazy } from "@/lib/retryable-lazy"
 
 // Menus and the model picker pull in Base UI's menu/combobox; load them after first paint.
@@ -153,7 +154,14 @@ export function Header({ title, locales }: { title: string; locales: LocaleInfo[
       >
         {title}
       </h1>
-      <div ref={setSlot} className="flex shrink-0 items-center gap-2 max-sm:gap-1" />
+      <div ref={setSlot} data-header-slot="" className="flex shrink-0 items-center gap-2 max-sm:gap-1" />
+      {/* the networks drawer opens on every page. A hairline after a page's own controls (Generate's
+          txt2img / img2img tabs): it opens a drawer, it is not a third mode (on a phone, which has no
+          room for it, the button's icon alone sets it apart from the tabs' words) */}
+      <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border max-sm:hidden [[data-header-slot]:empty+&]:hidden" />
+      <HeaderControlBoundary label={t("Networks")}>
+        <NetworksButton />
+      </HeaderControlBoundary>
       {/* 4 px apart on a phone: room for a page's tabs beside four of them at 320 px */}
       <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 max-sm:gap-1 max-sm:group-has-data-page-tabs/header:shrink sm:shrink">
         <div className="hidden min-w-0 sm:block">

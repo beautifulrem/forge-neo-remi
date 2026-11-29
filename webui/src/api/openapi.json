@@ -4629,6 +4629,25 @@
               "title": "Board Id"
             },
             "description": "only outputs assigned to this board"
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "only outputs directly in this folder (a `folders` name of /gallery/facets)",
+              "title": "Folder"
+            },
+            "description": "only outputs directly in this folder (a `folders` name of /gallery/facets)"
           }
         ],
         "responses": {
@@ -4657,7 +4676,7 @@
     },
     "/api/v2/gallery/facets": {
       "get": {
-        "summary": "Filter values: models, categories, date bounds",
+        "summary": "Filter values: models, categories, folders, date bounds",
         "operationId": "gallery_facets_api_v2_gallery_facets_get",
         "responses": {
           "200": {
@@ -11243,6 +11262,15 @@
             "type": "array",
             "title": "Categories"
           },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "type": "array",
+            "title": "Folders",
+            "description": "the folders holding outputs, each named by the output folder it is in and its path below it (never an absolute path)",
+            "default": []
+          },
           "oldest": {
             "anyOf": [
               {
@@ -11376,6 +11404,18 @@
             "type": "boolean",
             "title": "Starred",
             "default": false
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder",
+            "description": "its folder: the output folder it is in and the path below it, never an absolute path (a `folders` name of /gallery/facets)"
           },
           "infotext": {
             "anyOf": [

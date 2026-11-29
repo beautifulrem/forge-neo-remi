@@ -28,7 +28,7 @@ const item = (index: number, extra: Partial<GalleryItem> = {}): GalleryItem => (
   ...extra,
 })
 
-function mockServer(items: GalleryItem[], boards: unknown[] = []) {
+function mockServer(items: GalleryItem[], boards: unknown[] = [], folders: { name: string; count: number }[] = []) {
   const calls: Call[] = []
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     // the typed client sends a Request; the boards client a URL and its init
@@ -40,7 +40,7 @@ function mockServer(items: GalleryItem[], boards: unknown[] = []) {
     let data: unknown = {}
     if (path === "/gallery") data = { items, next_cursor: null, total: items.length }
     else if (path === "/gallery/facets")
-      data = { models: [{ name: "anima", count: items.length }], categories: [{ name: "txt2img", count: items.length }], oldest: null, newest: null, total: items.length, starred: 0 }
+      data = { models: [{ name: "anima", count: items.length }], categories: [{ name: "txt2img", count: items.length }], folders, oldest: null, newest: null, total: items.length, starred: 0 }
     else if (path === "/gallery/star" || path === "/gallery/delete") data = { count: 1 }
     else if (path === "/boards") data = { items: boards, total: boards.length }
     return new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } })
@@ -58,7 +58,7 @@ function renderPage() {
 
 describe("gallery page", { timeout: 20_000 }, () => {
   beforeEach(() => {
-    useGalleryView.setState({ q: "", category: null, model: null, from: null, to: null, starred: false, sort: "newest", layout: "justified", size: "m" })
+    useGalleryView.setState({ q: "", category: null, folder: null, model: null, from: null, to: null, starred: false, sort: "newest", layout: "justified", size: "m" })
     // jsdom has no layout: give the grid a size so the virtualizer renders rows.
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(900)
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(900)
@@ -283,6 +283,33 @@ describe("gallery page", { timeout: 20_000 }, () => {
     expect(query.get("sort")).toBe("oldest")
     expect(query.get("since")).toMatch(/^2026-09-30T|^2026-10-01T/)
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument()
+  })
+
+  // "filter by form, folder, model, …" (docs/remi-webui/usage.md): the folder is its own filter,
+  // beside the form (the category), named as the server lists the folders.
+  it("filters by folder", async () => {
+    const calls = mockServer([item(1)], [], [
+      { name: "txt2img-images/2026-11-28", count: 3 },
+      { name: "txt2img-images/2026-11-29", count: 1 },
+    ])
+    useGalleryView.setState({ folder: "txt2img-images/2026-11-29" })
+    renderPage()
+    await screen.findAllByRole("listitem")
+    expect(calls.find((call) => call.path === "/gallery")!.query.get("folder")).toBe("txt2img-images/2026-11-29")
+    expect(await screen.findByRole("combobox", { name: "Folder" })).toHaveTextContent("txt2img-images/2026-11-29")
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }))
+    expect(useGalleryView.getState().folder).toBeNull()
+    await waitFor(() => expect(calls.filter((call) => call.path === "/gallery").at(-1)!.query.has("folder")).toBe(false))
+  })
+
+  // A folder kept from an earlier visit that holds nothing now: the select names it rather than
+  // showing a blank filter over an empty gallery.
+  it("keeps a stored folder that is gone named in its select", async () => {
+    mockServer([], [], [{ name: "extras-images", count: 2 }])
+    useGalleryView.setState({ folder: "txt2img-images/2025-01-01" })
+    renderPage()
+    expect(await screen.findByRole("combobox", { name: "Folder" })).toHaveTextContent("txt2img-images/2025-01-01")
   })
 
   it("filters Today from today on, so images made after midnight still show", async () => {

@@ -16,7 +16,7 @@ import type { GenerateTab } from "@/features/progress/run-controller"
 import { type BrowserHandle, NetworkBrowser } from "./NetworkBrowser"
 import { DRAWER_ID } from "./shortcut"
 import { DRAWER_WIDTH, useNetworksUi } from "./store"
-import { PromptTargetSwitch } from "./TargetSwitch"
+import { FormTargetSwitch, PromptTargetSwitch } from "./TargetSwitch"
 
 function ResizeHandle() {
   const { t } = useTranslation()
@@ -63,7 +63,23 @@ function ResizeHandle() {
   )
 }
 
-export default function NetworksDrawer({ tab, autoFocus, onClose, returnFocus }: { tab: GenerateTab; autoFocus: boolean; onClose: () => void; returnFocus: () => void }) {
+/**
+ * `chooseForm`: off Generate, where no form is in view, the drawer offers the form cards go into (the
+ * Networks page's choice) and confirms each insertion with a toast, as the Networks page does.
+ */
+export default function NetworksDrawer({
+  tab,
+  chooseForm = false,
+  autoFocus,
+  onClose,
+  returnFocus,
+}: {
+  tab: GenerateTab
+  chooseForm?: boolean
+  autoFocus: boolean
+  onClose: () => void
+  returnFocus: () => void
+}) {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
   const width = useNetworksUi((s) => s.drawerWidth)
@@ -106,16 +122,21 @@ export default function NetworksDrawer({ tab, autoFocus, onClose, returnFocus }:
       style={desktop ? { width: `min(${width}px, calc(100vw - 4rem))` } : undefined}
     >
       {desktop ? <ResizeHandle /> : <div aria-hidden className="mx-auto mt-2 h-1 w-10 rounded-full bg-muted-foreground/30" />}
-      <header className="flex items-center gap-2 px-3 pt-2">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 pt-2">
         <h2 className="font-heading text-[0.9375rem] font-semibold">{t("Networks")}</h2>
-        <PromptTargetSwitch className="ml-2" />
+        {/* with the form choice too, a phone's sheet gives the targets a row of their own */}
+        <div className={cn("ml-2 flex min-w-0 items-center gap-1.5", chooseForm && "max-sm:order-last max-sm:ml-0 max-sm:w-full")} role="group" aria-label={t("Insert into")}>
+          {chooseForm ? <FormTargetSwitch /> : null}
+          <PromptTargetSwitch />
+        </div>
         <div className="ml-auto flex items-center gap-0.5">
           <Button
             variant="ghost"
             size="icon-sm"
             aria-label={t("Open the Networks page")}
             title={t("Open the Networks page")}
-            render={<a href={routeHref({ name: "networks" })} />}
+            // the page is the same browser, full size: the drawer does not stay over it
+            render={<a href={routeHref({ name: "networks" })} onClick={onClose} />}
             nativeButton={false}
           >
             <Maximize2 />
@@ -125,7 +146,7 @@ export default function NetworksDrawer({ tab, autoFocus, onClose, returnFocus }:
           </Button>
         </div>
       </header>
-      <NetworkBrowser ref={browser} surface="drawer" form={tab} className="min-h-0 flex-1" />
+      <NetworkBrowser ref={browser} surface="drawer" form={tab} toastOnApply={chooseForm} className="min-h-0 flex-1" />
     </aside>
   )
 }

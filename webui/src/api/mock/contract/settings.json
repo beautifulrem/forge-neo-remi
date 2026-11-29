@@ -884,7 +884,7 @@
        "type": "choice",
        "name": "auto_launch_browser",
        "label": "Launch the webui in browser on startup",
-       "default": "Local",
+       "default": "Disable",
        "choices": [
         {
          "value": "Disable",
@@ -902,7 +902,7 @@
        "style": "radio",
        "allow_custom": false,
        "notes": [
-        "Remote = always automatically start; Local = only when not sharing the server, such as --share"
+        "Disable = only with --autolaunch; Local = only when the server is not reachable from other machines (no --listen, --server-name or --ngrok); Remote = always automatically start"
        ]
       },
       {
@@ -1546,6 +1546,123 @@
        ]
       },
       {
+       "type": "slider",
+       "name": "krea2_ref_boost",
+       "label": "[Krea2] Reference Boost",
+       "default": 1.0,
+       "minimum": 0.0,
+       "maximum": 8.0,
+       "step": 0.05,
+       "integer": false,
+       "infotext": "Krea2 ref boost",
+       "notes": [
+        "the last reference image (the subject); multiplies the image's attention to it; 1 = off",
+        "Identity Edit V2: 2 ; General Edit V2: 4"
+       ]
+      },
+      {
+       "type": "slider",
+       "name": "krea2_ref_boost_first",
+       "label": "[Krea2] Reference Boost (first image)",
+       "default": 1.0,
+       "minimum": 0.0,
+       "maximum": 8.0,
+       "step": 0.05,
+       "integer": false,
+       "infotext": "Krea2 ref boost first",
+       "notes": [
+        "the earlier reference images (the scene) when there are two or more; 1 = off"
+       ]
+      },
+      {
+       "type": "choice",
+       "name": "krea2_ref_position",
+       "label": "[Krea2] Reference Placement",
+       "default": "aligned",
+       "choices": [
+        {
+         "value": "aligned",
+         "label": "aligned"
+        },
+        {
+         "value": "beside",
+         "label": "beside"
+        },
+        {
+         "value": "bag of features",
+         "label": "bag of features"
+        }
+       ],
+       "style": "dropdown",
+       "allow_custom": false,
+       "infotext": "Krea2 ref position",
+       "notes": [
+        "the last reference image; aligned = pinned onto the output layout (trained) ; beside = next to the canvas, restaged more freely ; bag of features = experimental"
+       ]
+      },
+      {
+       "type": "choice",
+       "name": "krea2_ref_position_first",
+       "label": "[Krea2] Reference Placement (first image)",
+       "default": "aligned",
+       "choices": [
+        {
+         "value": "aligned",
+         "label": "aligned"
+        },
+        {
+         "value": "beside",
+         "label": "beside"
+        },
+        {
+         "value": "bag of features",
+         "label": "bag of features"
+        }
+       ],
+       "style": "dropdown",
+       "allow_custom": false,
+       "infotext": "Krea2 ref position first",
+       "notes": [
+        "the earlier reference images; to add a person to a scene: scene aligned, person beside"
+       ]
+      },
+      {
+       "type": "choice",
+       "name": "krea2_ref_fit",
+       "label": "[Krea2] Reference Fit",
+       "default": "fit",
+       "choices": [
+        {
+         "value": "fit",
+         "label": "fit"
+        },
+        {
+         "value": "crop",
+         "label": "crop"
+        }
+       ],
+       "style": "dropdown",
+       "allow_custom": false,
+       "infotext": "Krea2 ref fit",
+       "notes": [
+        "a reference of another aspect ratio: fit = resampled to the output's grid, no crop (Edit V2) ; crop = cropped to the output's aspect ratio (Edit v1 / v1.1)"
+       ]
+      },
+      {
+       "type": "slider",
+       "name": "krea2_grounding_px",
+       "label": "[Krea2] Grounding Size",
+       "default": 768,
+       "minimum": 0,
+       "maximum": 2048,
+       "step": 64,
+       "integer": true,
+       "infotext": "Krea2 grounding px",
+       "notes": [
+        "longest side of the reference images the text encoder sees; 0 = as is"
+       ]
+      },
+      {
        "type": "choice",
        "name": "moss_do_reference",
        "label": "[Moss-Image] Reference Method",
@@ -1579,6 +1696,27 @@
        "default": true,
        "notes": [
         "enable Edit / multi-reference ; disable img2img",
+        "pin to Quicksettings is recommended if changed often"
+       ]
+      },
+      {
+       "type": "toggle",
+       "name": "fibo_do_reference",
+       "label": "[Fibo 2.0] Enable Reference",
+       "default": true,
+       "notes": [
+        "enable Edit (up to 5 images) ; disable img2img",
+        "pin to Quicksettings is recommended if changed often"
+       ]
+      },
+      {
+       "type": "toggle",
+       "name": "zimage_do_reference",
+       "label": "[Z-Image] Enable Reference",
+       "default": true,
+       "notes": [
+        "Z-Image-Omni / Edit: enable Edit (up to 4 images) ; disable img2img",
+        "Turbo and Base never take references",
         "pin to Quicksettings is recommended if changed often"
        ]
       },
@@ -3051,6 +3189,10 @@
          "label": "face_restoration_unload"
         },
         {
+         "value": "fibo_do_reference",
+         "label": "fibo_do_reference"
+        },
+        {
          "value": "flux3_do_reference",
          "label": "flux3_do_reference"
         },
@@ -3665,6 +3807,30 @@
         {
          "value": "krea2_do_reference",
          "label": "krea2_do_reference"
+        },
+        {
+         "value": "krea2_grounding_px",
+         "label": "krea2_grounding_px"
+        },
+        {
+         "value": "krea2_ref_boost",
+         "label": "krea2_ref_boost"
+        },
+        {
+         "value": "krea2_ref_boost_first",
+         "label": "krea2_ref_boost_first"
+        },
+        {
+         "value": "krea2_ref_fit",
+         "label": "krea2_ref_fit"
+        },
+        {
+         "value": "krea2_ref_position",
+         "label": "krea2_ref_position"
+        },
+        {
+         "value": "krea2_ref_position_first",
+         "label": "krea2_ref_position_first"
         },
         {
          "value": "krea_i2i_batch_size",
@@ -4975,6 +5141,10 @@
          "label": "xyz_use_cost"
         },
         {
+         "value": "zimage_do_reference",
+         "label": "zimage_do_reference"
+        },
+        {
          "value": "zit_i2i_batch_size",
          "label": "zit_i2i_batch_size"
         },
@@ -5294,6 +5464,30 @@
         {
          "value": "SLG End Percent",
          "label": "SLG End Percent"
+        },
+        {
+         "value": "Krea2 ref boost",
+         "label": "Krea2 ref boost"
+        },
+        {
+         "value": "Krea2 ref boost first",
+         "label": "Krea2 ref boost first"
+        },
+        {
+         "value": "Krea2 ref position",
+         "label": "Krea2 ref position"
+        },
+        {
+         "value": "Krea2 ref position first",
+         "label": "Krea2 ref position first"
+        },
+        {
+         "value": "Krea2 ref fit",
+         "label": "Krea2 ref fit"
+        },
+        {
+         "value": "Krea2 grounding px",
+         "label": "Krea2 grounding px"
         },
         {
          "value": "VAE Encoder",
@@ -14872,7 +15066,7 @@
   "face_restoration_unload": false,
   "setting_allocated_vram": 1.0,
   "res_step": 64,
-  "auto_launch_browser": "Local",
+  "auto_launch_browser": "Disable",
   "enable_console_prompts": false,
   "samples_log_stdout": false,
   "show_warnings": false,
@@ -14921,8 +15115,16 @@
   "qwen21_do_reference": true,
   "anima_do_reference": false,
   "krea2_do_reference": false,
+  "krea2_ref_boost": 1.0,
+  "krea2_ref_boost_first": 1.0,
+  "krea2_ref_position": "aligned",
+  "krea2_ref_position_first": "aligned",
+  "krea2_ref_fit": "fit",
+  "krea2_grounding_px": 768,
   "moss_do_reference": "Disable",
   "flux3_do_reference": true,
+  "fibo_do_reference": true,
+  "zimage_do_reference": true,
   "sd_vae": "Automatic",
   "sd_vae_encode_method": "Full",
   "sd_vae_decode_method": "Full",
@@ -15476,7 +15678,7 @@
   "face_restoration_unload": false,
   "setting_allocated_vram": 1.0,
   "res_step": 64,
-  "auto_launch_browser": "Local",
+  "auto_launch_browser": "Disable",
   "enable_console_prompts": false,
   "samples_log_stdout": false,
   "show_warnings": false,
@@ -15525,8 +15727,16 @@
   "qwen21_do_reference": true,
   "anima_do_reference": false,
   "krea2_do_reference": false,
+  "krea2_ref_boost": 1.0,
+  "krea2_ref_boost_first": 1.0,
+  "krea2_ref_position": "aligned",
+  "krea2_ref_position_first": "aligned",
+  "krea2_ref_fit": "fit",
+  "krea2_grounding_px": 768,
   "moss_do_reference": "Disable",
   "flux3_do_reference": true,
+  "fibo_do_reference": true,
+  "zimage_do_reference": true,
   "sd_vae": "Automatic",
   "sd_vae_encode_method": "Full",
   "sd_vae_decode_method": "Full",

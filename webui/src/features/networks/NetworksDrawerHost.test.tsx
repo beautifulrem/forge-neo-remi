@@ -1,18 +1,19 @@
 import { QueryClientProvider } from "@tanstack/react-query"
-import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { toast } from "sonner"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ApiError } from "@/api/http"
 import { queryClient } from "@/api/queries"
-import { useHeaderSlotTarget } from "@/app/header-slot-store"
-import { NetworksDrawerHost } from "./NetworksDrawerHost"
+import { navigate } from "@/app/router"
+import { NetworksButton, NetworksDrawerHost } from "./NetworksDrawerHost"
 import { useNetworksUi } from "./store"
 
-const drawer = vi.hoisted(() => ({ error: new Error("the drawer broke") as Error | null }))
+const drawer = vi.hoisted(() => ({ error: new Error("the drawer broke") as Error | null, props: null as Record<string, unknown> | null }))
 
 vi.mock("./NetworksDrawer", () => ({
-  default: () => {
+  default: (props: Record<string, unknown>) => {
     if (drawer.error) throw drawer.error
+    drawer.props = props
     return <p>the drawer</p>
   },
 }))
@@ -25,36 +26,63 @@ describe("networks drawer host", () => {
   })
 
   describe("in the header", () => {
-    let header: HTMLElement
     beforeEach(() => {
-      header = document.createElement("div")
-      document.body.append(header)
-      act(() => useHeaderSlotTarget.getState().setElement(header))
-      render(
-        <QueryClientProvider client={queryClient}>
-          <NetworksDrawerHost tab="txt2img" />
-        </QueryClientProvider>,
-      )
-    })
-    afterEach(() => {
-      act(() => useHeaderSlotTarget.getState().setElement(null))
-      header.remove()
+      render(<NetworksButton />)
     })
 
     // Below lg, where its label is hidden, the button was 36 px wide beside the header's 28 px icon
     // buttons, which a phone's header has no room for. The label is still read out there: hidden
     // (display: none), the toggle took its name from its title, "Show networks" or "Hide networks".
     it("is a 28 px square where its label is hidden, keeping its one name", () => {
-      const label = within(header).getByText("Networks")
+      const label = screen.getByText("Networks")
       expect(label).toHaveClass("max-lg:sr-only")
       expect(label).not.toHaveClass("hidden")
       expect(label.closest("button")).toHaveClass("max-lg:size-7", "max-lg:px-0")
     })
 
-    // On a 320 px phone the hairline after the tabs and its margins were the room a pinned quick
-    // setting needed; there the button's icon sets it apart from the tabs' words.
-    it("leaves out the hairline after the tabs on a phone", () => {
-      expect(header.querySelector(".w-px")).toHaveClass("max-sm:hidden")
+    it("toggles the drawer", () => {
+      const button = screen.getByRole("button", { name: /^Networks/ })
+      expect(button).toHaveAttribute("aria-pressed", "false")
+      fireEvent.click(button)
+      expect(useNetworksUi.getState().drawerOpen).toBe(true)
+      expect(button).toHaveAttribute("aria-pressed", "true")
+    })
+  })
+
+  // Alt+N and the header button are global (docs/remi-webui/usage.md, "Keyboard Shortcuts"): the
+  // drawer opens on every page, and inserts into Generate's form in view or, elsewhere, into the
+  // form chosen in the drawer (the Networks page's choice).
+  describe("on every page", () => {
+    afterEach(() => {
+      act(() => navigate({ name: "generate", tab: "txt2img" }))
+      useNetworksUi.setState({ pageForm: "txt2img" })
+    })
+    const renderHost = () =>
+      render(
+        <QueryClientProvider client={queryClient}>
+          <NetworksDrawerHost />
+        </QueryClientProvider>,
+      )
+
+    it("inserts into the Generate form in view, without a form choice", async () => {
+      drawer.error = null
+      act(() => navigate({ name: "generate", tab: "img2img" }))
+      useNetworksUi.setState({ pageForm: "txt2img" })
+      renderHost()
+      fireEvent.keyDown(window, { key: "n", code: "KeyN", altKey: true })
+      await screen.findByText("the drawer")
+      expect(drawer.props).toMatchObject({ tab: "img2img", chooseForm: false })
+    })
+
+    it("opens on another page with Alt+N, inserting into the chosen form", async () => {
+      drawer.error = null
+      act(() => navigate({ name: "gallery" }))
+      useNetworksUi.setState({ pageForm: "img2img" })
+      renderHost()
+      fireEvent.keyDown(window, { key: "n", code: "KeyN", altKey: true })
+      expect(useNetworksUi.getState().drawerOpen).toBe(true)
+      await screen.findByText("the drawer")
+      expect(drawer.props).toMatchObject({ tab: "img2img", chooseForm: true, autoFocus: true })
     })
   })
 
@@ -67,7 +95,7 @@ describe("networks drawer host", () => {
     render(
       <QueryClientProvider client={queryClient}>
         <p>the prompts</p>
-        <NetworksDrawerHost tab="txt2img" />
+        <NetworksDrawerHost />
       </QueryClientProvider>,
     )
     await waitFor(() => expect(useNetworksUi.getState().drawerOpen).toBe(false))
@@ -82,7 +110,7 @@ describe("networks drawer host", () => {
     useNetworksUi.setState({ drawerOpen: true })
     render(
       <QueryClientProvider client={queryClient}>
-        <NetworksDrawerHost tab="txt2img" />
+        <NetworksDrawerHost />
       </QueryClientProvider>,
     )
     await waitFor(() => expect(failed).toHaveBeenCalled())
@@ -102,7 +130,7 @@ describe("networks drawer host", () => {
     useNetworksUi.setState({ drawerOpen: true })
     render(
       <QueryClientProvider client={queryClient}>
-        <NetworksDrawerHost tab="txt2img" />
+        <NetworksDrawerHost />
       </QueryClientProvider>,
     )
     await waitFor(() => expect(failed).toHaveBeenCalledWith("The networks panel could not be shown", expect.objectContaining({ description: "The server is busy; try again shortly." })))

@@ -301,7 +301,7 @@
   "Error": "错误",
   "Errors": "错误",
   "Every extension is reset to its recorded commit, and those not in the backup are disabled. The UI reloads to apply it.": "每个扩展都会重置到记录的提交，不在备份中的扩展会被禁用。界面将重新加载以应用。",
-  "Every parameter returns to its default, including the prompts and the source images.": "所有参数都将恢复默认值，包括提示词和源图像。",
+  "Every parameter returns to its default, including the prompts and the source images. The appearance (theme, density, accent), language and pane sizes this browser keeps are reset too.": "所有参数都将恢复默认值，包括提示词和源图像。此浏览器保存的外观（主题、密度、强调色）、语言和面板尺寸也将一并重置。",
   "Everything is up to date": "全部已是最新",
   "No user extensions to check": "没有可检查的用户扩展",
   "Only enabled extensions installed from a Git repository are checked; built-in ones update with the WebUI.": "只检查已启用且从 Git 仓库安装的扩展；内置扩展随 WebUI 一起更新。",
@@ -1732,5 +1732,10 @@
   "Enter width x height, such as 1216x832.": "请输入 宽x高，例如 1216x832。",
   "Enter a hex color, such as #ff8800.": "请输入十六进制颜色，例如 #ff8800。",
   "Required": "必填",
-  "Stage {{n}} ({{name}}): {{reason}}": "阶段 {{n}}（{{name}}）：{{reason}}"
+  "Stage {{n}} ({{name}}): {{reason}}": "阶段 {{n}}（{{name}}）：{{reason}}",
+  "Apply a recipe": "应用参数配方",
+  "Manage recipes": "管理参数配方",
+  "All model capabilities": "全部模型能力",
+  "Folder": "文件夹",
+  "All folders": "全部文件夹"
 }

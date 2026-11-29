@@ -44,7 +44,7 @@ type Props = {
   step?: number
 }
 
-const MODULES = ["self_attn", "cross_attn", "mlp", "adaln", "norm"]
+const MODULES = ["self_attn", "cross_attn", "mlp", "adaln"]
 
 /** The smallest layout holding every written index (a 40-block LoRA's 39 needs 40). */
 function layoutFor(indexes: Iterable<number>, layouts: readonly number[]): number {

@@ -64,6 +64,20 @@ test.describe("gallery", () => {
     await expect(details).toBeHidden()
   })
 
+  // usage.md: the gallery filters "by form, folder, model, …": the folder is a filter of its own.
+  test("filters by folder", async ({ page }) => {
+    const grid = await openGallery(page)
+    await page.getByRole("combobox", { name: "Folder", exact: true }).click()
+    const list = page.getByRole("dialog", { name: "Folder", exact: true })
+    await list.getByRole("combobox").fill("extras-images")
+    await list.getByRole("option", { name: /^extras-images/ }).click()
+    await expect(page.getByRole("combobox", { name: "Folder", exact: true })).toHaveText(/extras-images/)
+    await expect(page.getByText(/\d+ of \d+ match/)).toBeVisible()
+    await expect(grid.getByRole("listitem").first()).toBeVisible()
+    await page.getByRole("button", { name: "Clear filters" }).first().click()
+    await expect(page.getByRole("combobox", { name: "Folder", exact: true })).toHaveText(/All folders/)
+  })
+
   test("selects two images and compares them", async ({ page }) => {
     const grid = await openGallery(page)
     const tiles = grid.getByRole("listitem")

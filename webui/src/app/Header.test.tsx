@@ -134,3 +134,18 @@ describe("header control ErrorBoundary recovery", () => {
     expect(await screen.findByTestId("recovered-model-bar")).toHaveTextContent("Model ready")
   })
 })
+
+// The Networks button is the header's own (Alt+N opens the drawer on every page): after a page's
+// tabs a hairline sets it apart, which a page without header controls does not draw.
+describe("the header's Networks button", () => {
+  it("is on every page, a hairline after the page's own header controls only", () => {
+    render(<Header title="Gallery" locales={[]} />)
+    const header = screen.getByRole("banner")
+    expect(screen.getByRole("button", { name: /^Networks/ })).toBeInTheDocument()
+    const slot = header.querySelector("[data-header-slot]")!
+    const hairline = slot.nextElementSibling!
+    expect(hairline).toHaveAttribute("aria-hidden")
+    expect(hairline).toHaveClass("max-sm:hidden", "[[data-header-slot]:empty+&]:hidden")
+    expect(slot).toBeEmptyDOMElement()
+  })
+})

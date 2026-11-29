@@ -15,6 +15,8 @@ export type GalleryLayout = (typeof GALLERY_LAYOUTS)[number]
 export type GalleryFilters = {
   q: string
   category: GalleryCategory | null
+  /** A folder name of `GET /gallery/facets` (outputs directly in it). */
+  folder?: string | null
   model: string | null
   boardId?: string | null
   /** Local dates `YYYY-MM-DD` (both inclusive). */
@@ -26,8 +28,9 @@ export type GalleryFilters = {
 
 export type ExtendedGalleryQuery = GalleryQuery & { board_id?: string | null }
 
-export type GalleryView = Omit<GalleryFilters, "boardId"> & {
+export type GalleryView = Omit<GalleryFilters, "boardId" | "folder"> & {
   boardId: string | null
+  folder: string | null
   layout: GalleryLayout
   size: TileSize
   set: (patch: Partial<Omit<GalleryView, "set" | "reset">>) => void
@@ -35,9 +38,10 @@ export type GalleryView = Omit<GalleryFilters, "boardId"> & {
   reset: () => void
 }
 
-export const NO_FILTERS: Omit<GalleryFilters, "sort"> & { boardId: string | null } = {
+export const NO_FILTERS: Omit<GalleryFilters, "sort"> & { boardId: string | null; folder: string | null } = {
   q: "",
   category: null,
+  folder: null,
   model: null,
   boardId: null,
   from: null,
@@ -68,7 +72,7 @@ export const useGalleryView = create<GalleryView>()(
       version: 1,
       storage: createJSONStorage(() => localStorage),
       // The search text is per visit; everything else is kept.
-      partialize: ({ category, model, boardId, from, to, starred, sort, layout, size }) => ({ category, model, boardId, from, to, starred, sort, layout, size }),
+      partialize: ({ category, folder, model, boardId, from, to, starred, sort, layout, size }) => ({ category, folder, model, boardId, from, to, starred, sort, layout, size }),
       merge: (persisted, current) => mergeTyped(persisted, current, VIEW_RULES),
     },
   ),
@@ -90,6 +94,7 @@ export function galleryQuery(filters: GalleryFilters): ExtendedGalleryQuery {
   const q = filters.q.trim()
   if (q) query.q = q
   if (filters.category) query.category = filters.category
+  if (filters.folder) query.folder = filters.folder
   if (filters.model) query.model = filters.model
   if (filters.boardId) query.board_id = filters.boardId
   const since = localDayStart(filters.from)
@@ -102,5 +107,5 @@ export function galleryQuery(filters: GalleryFilters): ExtendedGalleryQuery {
 
 /** How many filters narrow the view (for the "clear filters" affordance). */
 export function activeFilters(filters: GalleryFilters): number {
-  return [filters.q.trim(), filters.category, filters.model, filters.boardId, filters.from || filters.to, filters.starred].filter(Boolean).length
+  return [filters.q.trim(), filters.category, filters.folder, filters.model, filters.boardId, filters.from || filters.to, filters.starred].filter(Boolean).length
 }

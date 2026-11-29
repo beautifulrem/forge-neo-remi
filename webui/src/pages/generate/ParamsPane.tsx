@@ -8,6 +8,7 @@ import { FormProvider, OwnerProvider, SeedSourceProvider } from "@/ui/context"
 import { getFormStore } from "@/ui/form-store"
 import { ScriptsProvider } from "@/ui/layout/Slot"
 import type { TabSchema } from "@/ui/schema"
+import { RecipePicker } from "@/features/recipes/RecipePicker"
 import { CoreForm, SourceSlot } from "./CoreForm"
 import { curateCore } from "./curate"
 import { PromptsPanel } from "./PromptsPanel"
@@ -50,6 +51,10 @@ export function ParamsPane({ schema: latest, tab, showModelBar = false }: { sche
                 <ModelBarStacked />
               </Suspense>
             ) : null}
+            {/* the saved recipes, applied onto this form (the library itself is in Queue) */}
+            <div className="-my-1 flex items-center">
+              <RecipePicker tab={tab} className="-ml-2" />
+            </div>
             <OwnerProvider owner="core">
               <PromptsPanel prompt={curated.prompt} negative={curated.negative} styles={curated.styles} />
             </OwnerProvider>
