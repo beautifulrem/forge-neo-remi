@@ -72,6 +72,14 @@ describe("networks drawer", { timeout: 60_000 }, () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  // Its title row is no second page banner: the header's toggle stays the one "Networks" button there.
+  it("adds no banner landmark", async () => {
+    mockApi()
+    layout(900, 700)
+    const { panel } = renderDrawer()
+    expect(within(panel).queryByRole("banner")).toBeNull()
+  })
+
   it("leaves Escape to a dialog opened from it", async () => {
     mockApi()
     layout(900, 700)

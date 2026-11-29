@@ -122,7 +122,8 @@ export default function NetworksDrawer({
       style={desktop ? { width: `min(${width}px, calc(100vw - 4rem))` } : undefined}
     >
       {desktop ? <ResizeHandle /> : <div aria-hidden className="mx-auto mt-2 h-1 w-10 rounded-full bg-muted-foreground/30" />}
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 pt-2">
+      {/* a div, not <header>: under role="dialog" a header would be a second page banner landmark */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 pt-2">
         <h2 className="font-heading text-[0.9375rem] font-semibold">{t("Networks")}</h2>
         {/* with the form choice too, a phone's sheet gives the targets a row of their own */}
         <div className={cn("ml-2 flex min-w-0 items-center gap-1.5", chooseForm && "max-sm:order-last max-sm:ml-0 max-sm:w-full")} role="group" aria-label={t("Insert into")}>
@@ -145,7 +146,7 @@ export default function NetworksDrawer({
             <X />
           </Button>
         </div>
-      </header>
+      </div>
       <NetworkBrowser ref={browser} surface="drawer" form={tab} toastOnApply={chooseForm} className="min-h-0 flex-1" />
     </aside>
   )
