@@ -965,7 +965,8 @@ def record(recording: Recording, tree: Path, scratch: Path, out: Path, export: C
 
     with webui_state():  # the WebUI's import order first, so modules.infotext_utils imports for real
         pass
-    harness = _load(tree / "tests" / "extension_script_harness.py", "extension_script_harness")
+    # its own module name: this checkout's harnesses (_harness) share "extension_script_harness"
+    harness = _load(tree / "tests" / "extension_script_harness.py", "legacy_extension_script_harness")
     harness.prepare_webui_imports()
     with webui_state(dict(recording.options)):
         for name in recording.contexts:
