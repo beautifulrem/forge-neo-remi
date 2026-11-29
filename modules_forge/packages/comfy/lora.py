@@ -353,6 +353,11 @@ def model_lora_keys_unet(model, key_map=None):
                 key_lora = k[: -len(".weight")]
                 _register_krea2_prefixes(key_lora, to)
 
+    if getattr(model.diffusion_model, "is_fibo1", False):  # Remi: Bria FIBO v1 family (diffusers names: PEFT / diffusers / kohya / OneTrainer prefixes)
+        from backend.nn.fibo import fibo_lora_key_map
+
+        key_map.update(fibo_lora_key_map(sd))
+
     if "flux.3" in _model_name:  # Remi: FLUX.3 Image Klein (native, Diffusers / PEFT, fused-qkv slices)
         from backend.nn.flux3_diffusers import flux3_lora_key_map
 

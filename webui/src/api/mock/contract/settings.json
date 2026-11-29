@@ -1711,6 +1711,17 @@
       },
       {
        "type": "toggle",
+       "name": "fibo1_do_reference",
+       "label": "[FIBO Edit] Enable Reference",
+       "default": true,
+       "notes": [
+        "Fibo-Edit 1.0 / 1.5: enable Edit (1.0: one image, 1.5: up to 4) ; disable img2img",
+        "FIBO and Fibo-lite never take references",
+        "pin to Quicksettings is recommended if changed often"
+       ]
+      },
+      {
+       "type": "toggle",
        "name": "zimage_do_reference",
        "label": "[Z-Image] Enable Reference",
        "default": true,
@@ -3187,6 +3198,10 @@
         {
          "value": "face_restoration_unload",
          "label": "face_restoration_unload"
+        },
+        {
+         "value": "fibo1_do_reference",
+         "label": "fibo1_do_reference"
         },
         {
          "value": "fibo_do_reference",
@@ -15124,6 +15139,7 @@
   "moss_do_reference": "Disable",
   "flux3_do_reference": true,
   "fibo_do_reference": true,
+  "fibo1_do_reference": true,
   "zimage_do_reference": true,
   "sd_vae": "Automatic",
   "sd_vae_encode_method": "Full",
@@ -15736,6 +15752,7 @@
   "moss_do_reference": "Disable",
   "flux3_do_reference": true,
   "fibo_do_reference": true,
+  "fibo1_do_reference": true,
   "zimage_do_reference": true,
   "sd_vae": "Automatic",
   "sd_vae_encode_method": "Full",

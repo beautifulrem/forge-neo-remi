@@ -53,6 +53,7 @@ Remi 自动识别 2B（28 层）、2.9B（40 层）与 3.8B（52 层）DiT 深�
 
 - **`Fun-Controlnet-Union`（`DiTControlPatch`）：** 单文件零门控 `control_blocks` 支持 **Qwen-Image-2.1-Fun-Controlnet-Union**（16 层偶数层、64/129 通道）与 **Z-Image-Turbo-Fun-Controlnet-Union**（16/33 通道），按加载模型自动过滤。
 - **Z-Image 与 ERNIE-Image：** Diffusers/分片目录加载、敏感层量化保护、跨步文本/RoPE 缓存、per-block `torch.compile` 与 Spectrum 接缝。
+- **Bria FIBO 与 Fibo-Edit（v1）：** FIBO 1.0、FIBO 1.5、Fibo-lite、Fibo-Edit 1.0 与 Fibo-Edit 1.5（base、Turbo）可从 Diffusers 目录或单文件加载。按权重本身（bf16/fp16）识别版本，与文件名无关；FP8 与 GGUF 文件按文件名识别。开启 **[FIBO Edit] Enable Reference** 时，Fibo-Edit 编辑图生图的图片（可带重绘蒙版）；Fibo-Edit 1.5 另可接收最多 4 张 ImageStitch 参考图，Fibo-Edit 1.0 只接收一张 *（权重为 CC BY-NC 4.0 非商业许可）*。
 - **Bria Fibo 2.0 与 MOSS-Image / Kromoss：** Fibo 2.0 集成 VGL 2.0（JSON Builder/PUP）与 4 步 Edit Turbo 建议 *（权重为 CC BY-NC 4.0 非商业许可）*；MOSS-Image/Kromoss 内置 Layout JSON 与 8 步 DMD2 LoRA 建议（`steps=8, cfg=1.0`）。
 - **Spectrum 与 Apple Silicon MPS：** 除默认 **Chebyshev** 外提供 **TaylorSeer** 与 **MagCache**；内置有界 MPS 反量化权重缓存（`backend/operations_mixed_precision.py`）与统一内存预算感知（`backend/memory_management.py`）。运行 `python tools/perf/bench_inference.py --synthetic`（或对运行中的服务使用 `--real`）运行基准，`--help` 列出全部选项。
 

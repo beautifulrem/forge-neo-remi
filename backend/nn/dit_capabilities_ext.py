@@ -38,8 +38,11 @@ from backend.nn.fibo import (
 )
 from backend.nn.fibo1 import (
     FIBO1_BLOCK_PREFIXES,
+    FIBO1_MAX_REFERENCES,
+    FIBO1_SAMPLING,
     FIBO1_SENSITIVE_PREFIXES,
     fibo1_diffusers_primary_file,
+    fibo1_workflow_advice,
     is_fibo1_checkpoint_dir,
     is_fibo1_state_dict,
     load_fibo1_diffusers_dir,
@@ -93,6 +96,16 @@ _FIBO_ADVICE_RULES = (
     ("Dev detected", "fibo.dev_low_steps", "warning", {"sampler.steps": {"value": 30}, "cfg_scale": {"value": 5.0}}),
 )
 
+_FIBO1_ADVICE_RULES = (  # one-click patches: each variant's sampling (backend.nn.fibo1.FIBO1_SAMPLING)
+    ("Fibo-Edit 1.5 Turbo detected", "fibo1.turbo_mismatch", "warning", {"sampler.steps": {"value": FIBO1_SAMPLING["edit-turbo"]["steps"]}, "cfg_scale": {"value": 1.0}}),
+    ("FIBO 1.5 detected", "fibo1.v15_mismatch", "warning", {"sampler.steps": {"value": FIBO1_SAMPLING["1.5"]["steps"]}, "cfg_scale": {"value": 1.0}}),
+    ("Fibo-lite detected", "fibo1.lite_mismatch", "warning", {"sampler.steps": {"value": FIBO1_SAMPLING["lite"]["steps"]}, "cfg_scale": {"value": 1.0}}),
+    ("undistilled checkpoint", "fibo1.low_steps", "warning", {"sampler.steps": {"value": FIBO1_SAMPLING["base"]["steps"]}, "cfg_scale": {"value": FIBO1_SAMPLING["base"]["cfg"]}}),
+    ("Enable Reference is off", "fibo1.ref_disabled", "warning", {"__options__": {"fibo1_do_reference": True}}),
+    ("edits from noise", "fibo1.denoise", "warning", {"denoising_strength": {"value": 1.0}}),
+    ("Fibo-Edit 1.0 edits one image", "fibo1.edit10_one_image", "warning", None),
+)
+
 
 def _structured_advice_from_messages(
     messages: list,
@@ -125,6 +138,10 @@ def _ernie_structured_advice(p, *, opts=None) -> list[AdviceItem]:
 
 def _fibo_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     return _structured_advice_from_messages(fibo_workflow_advice(p, opts=opts), _FIBO_ADVICE_RULES, ("fibo.vgl_or_ref", "warning", None))
+
+
+def _fibo1_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    return _structured_advice_from_messages(fibo1_workflow_advice(p, opts=opts), _FIBO1_ADVICE_RULES, ("fibo1.info", "info", None))
 
 
 def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
@@ -258,13 +275,15 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             diffusers_primary_file=fibo1_diffusers_primary_file,
             load_diffusers_dir=load_fibo1_diffusers_dir,
             matches_engine=lambda model: bool(getattr(model, "is_fibo1_engine", False)),
-            capabilities=frozenset({"structured_layout"}),
-            max_references=0,
+            workflow_advice=fibo1_workflow_advice,
+            capabilities=frozenset({"structured_layout", "multi_reference", "distilled_cfg1"}),  # Fibo-Edit; FIBO 1.5 / Fibo-lite / Edit 1.5 Turbo
+            max_references=FIBO1_MAX_REFERENCES,
             reference_slot_format=None,
             supports_rgba=False,
             supports_control_blocks=False,
             attention_backends=("sdpa", "flash", "sage"),
             quant_formats=("bf16", "fp8", "scaled_fp8", "gguf"),
+            structured_advice=_fibo1_structured_advice,
         )
     )
 

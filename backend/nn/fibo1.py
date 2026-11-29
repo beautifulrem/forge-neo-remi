@@ -6,16 +6,29 @@ before every block, by that layer's projection (``caption_projection[i]``, 2048 
 stream starts from ``context_embedder`` over the last two hidden states. Text tokens sit at
 position 0 of every RoPE axis; image tokens at (0, row, column).
 
+One network for the whole family: FIBO 1.0, FIBO 1.5 (DMD-distilled: 6 steps, CFG 1) and Fibo-lite
+(text to image), Fibo-Edit 1.0
+and Fibo-Edit 1.5 base / turbo (``BriaFiboEditPipeline``). The edit models take the images to
+edit as more image tokens after the generated ones, each VAE-encoded at its own size and placed
+at (k, row, column) for the k-th image (1 to 4); only the generated tokens are returned. The
+layout and the configs are the same for all of them: the official releases are told apart by a
+fingerprint of their weights, anything else by the pipeline class of a Diffusers folder or the
+name (``detect_fibo1_variant``).
+
 The weights keep the diffusers names (``briaai/FIBO`` / ``ml-resources/FIBO``,
 ``BriaFiboTransformer2DModel``, released as ``Bria4Transformer2DModel``).
 
-Reference: diffusers ``models/transformers/transformer_bria_fibo.py`` and
-``pipelines/bria_fibo/pipeline_bria_fibo.py``.
+Reference: diffusers ``models/transformers/transformer_bria_fibo.py``,
+``pipelines/bria_fibo/pipeline_bria_fibo.py`` and ``pipeline_bria_fibo_edit.py`` (multi-reference,
+diffusers main after 0.37).
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
 from collections.abc import Mapping
 
 import torch
@@ -25,12 +38,17 @@ import torch.nn.functional as F
 from backend.nn.flux import EmbedND, attention, timestep_embedding
 
 DIFFUSERS_CLASSES = ("BriaFiboTransformer2DModel", "Bria4Transformer2DModel")
-DIFFUSERS_PIPELINE_CLASSES = ("BriaFiboPipeline",)
+DIFFUSERS_PIPELINE_CLASSES = ("BriaFiboPipeline", "BriaFiboEditPipeline")
+EDIT_PIPELINE_CLASS = "BriaFiboEditPipeline"
 
 FIBO1_TEXT_DIM = 2048  # SmolLM3-3B hidden size
 FIBO1_TEXT_STATES = 37  # SmolLM3's hidden states: the embeddings, 35 layer outputs, the normed last one
 FIBO1_SENSITIVE_PREFIXES: tuple[str, ...] = ("x_embedder.", "time_embed.", "norm_out.", "proj_out.", "context_embedder.")
 FIBO1_BLOCK_PREFIXES: tuple[str, ...] = ("transformer_blocks.", "single_transformer_blocks.")
+FIBO1_MAX_REFERENCES = 4  # Fibo-Edit 1.5 takes up to four images to edit
+FIBO1_EDIT10_REFERENCES = 1  # Fibo-Edit 1.0 reads only the first: on real weights a second one changes nothing
+FIBO1_REFERENCE_AREA = 1024  # a larger image to edit is scaled down to 1024 x 1024 pixels of area
+FIBO1_VARIANTS = ("base", "1.5", "lite", "edit", "edit-turbo")
 
 
 def _modulate(x: torch.Tensor, shift: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
@@ -213,11 +231,17 @@ class Fibo1Transformer(nn.Module):
         layers = states[len(states) - blocks :] if len(states) >= blocks else states + [states[-1]] * (blocks - len(states))
         return prompt, layers
 
-    def forward(self, x: torch.Tensor, timesteps: torch.Tensor, context: torch.Tensor, transformer_options={}, **kwargs) -> torch.Tensor:
-        """``timesteps`` is the flow sigma (1 = noise); the output is the velocity ``noise - x0``."""
+    def forward(self, x: torch.Tensor, timesteps: torch.Tensor, context: torch.Tensor, ref_latents: list[torch.Tensor] | None = None, transformer_options={}, **kwargs) -> torch.Tensor:
+        """``timesteps`` is the flow sigma (1 = noise); the output is the velocity ``noise - x0``.
+        ``ref_latents``: the images to edit (Fibo-Edit), as normalized latents; by default the ones
+        the engine set (``dynamic_args.ref_latents``), which it leaves empty for the other variants."""
 
         if transformer_options is None:
             transformer_options = {}
+        if ref_latents is None:
+            from backend.args import dynamic_args
+
+            ref_latents = list(dynamic_args.ref_latents or [])
         B, C, H, W = x.shape
         dtype, device = x.dtype, x.device
 
@@ -231,14 +255,19 @@ class Fibo1Transformer(nn.Module):
             timesteps = timesteps[:1].expand(B)
         temb = self.time_embed.timestep_embedder(timestep_embedding(timesteps.float(), 256, max_period=self.time_theta, time_factor=1000.0).to(dtype))
 
-        img = self.x_embedder(x.flatten(2).transpose(1, 2))
+        tokens, ids = [x.flatten(2).transpose(1, 2)], [torch.zeros(context.shape[1], 3, device=device, dtype=torch.float32), _grid_ids(0, H, W, device)]
+        for index, ref in enumerate(ref_latents[:FIBO1_MAX_REFERENCES], start=1):
+            ref = ref.to(device=device, dtype=dtype)
+            if ref.ndim == 5:
+                ref = ref[:, :, 0]
+            if ref.shape[0] != B:
+                ref = ref[:1].expand(B, -1, -1, -1) if ref.shape[0] == 1 else ref.repeat(-(-B // ref.shape[0]), 1, 1, 1)[:B]
+            tokens.append(ref.flatten(2).transpose(1, 2))
+            ids.append(_grid_ids(index, *ref.shape[-2:], device))
+        img = self.x_embedder(torch.cat(tokens, dim=1))
         txt = self.context_embedder(prompt)
         L = txt.shape[1]
-
-        ids = torch.zeros(L + H * W, 3, device=device, dtype=torch.float32)
-        ids[L:, 1] = torch.arange(H, device=device, dtype=torch.float32).repeat_interleave(W)
-        ids[L:, 2] = torch.arange(W, device=device, dtype=torch.float32).repeat(H)
-        pe = self.pos_embed(ids[None])
+        pe = self.pos_embed(torch.cat(ids)[None])
 
         half = self.dim // 2
         index = 0
@@ -254,8 +283,151 @@ class Fibo1Transformer(nn.Module):
             hidden = block(hidden, temb, pe, transformer_options)
 
         scale, shift = self.norm_out(temb)
-        out = self.proj_out(_modulate(hidden[:, L:], shift, scale))
+        out = self.proj_out(_modulate(hidden[:, L : L + H * W], shift, scale))  # the generated tokens; not the images to edit
         return out.transpose(1, 2).reshape(B, C, H, W)
+
+
+def _grid_ids(index: int, height: int, width: int, device) -> torch.Tensor:
+    """RoPE positions of an image's tokens: (index, row, column); 0 for the generated image, k for the k-th to edit."""
+
+    ids = torch.zeros(height * width, 3, device=device, dtype=torch.float32)
+    ids[:, 0] = index
+    ids[:, 1] = torch.arange(height, device=device, dtype=torch.float32).repeat_interleave(width)
+    ids[:, 2] = torch.arange(width, device=device, dtype=torch.float32).repeat(height)
+    return ids
+
+
+# region Fibo-Edit: the images to edit
+
+
+def fibo1_reference_size(width: int, height: int, area: int = FIBO1_REFERENCE_AREA, multiple: int = 16) -> tuple[int, int]:
+    """The size an image to edit is VAE-encoded at, as the edit pipeline's ``_vae_safe_dims``: its own
+    aspect ratio, scaled down (never up) to ``area`` squared pixels, each side a multiple of 16."""
+
+    scale = min(1.0, ((area * area) / float(width * height)) ** 0.5) if area > 0 else 1.0
+    return tuple(max(multiple, int(round(side * scale / multiple)) * multiple) for side in (width, height))
+
+
+def fibo1_mask_reference(image: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """The edit pipeline's native mask: the masked area of the image to edit painted mid gray (128),
+    blended by the mask (``Image.composite``). ``image`` is (B, 3, H, W) in [-1, 1]; ``mask`` in
+    [0, 1], any size (resized to the image), 1 = edit."""
+
+    mask = mask.to(device=image.device, dtype=image.dtype)
+    while mask.ndim < 4:
+        mask = mask[None]
+    mask = mask[:, :1]
+    if mask.shape[-2:] != image.shape[-2:]:
+        mask = F.interpolate(mask, size=image.shape[-2:], mode="bilinear", align_corners=False)
+    mask = (mask * 255.0).round().clamp(0, 255) / 255.0  # an 8-bit "L" mask
+    gray = 128.0 / 255.0 * 2.0 - 1.0
+    return image * (1.0 - mask) + gray * mask
+
+
+# The official releases by a fingerprint of their weights (``fibo1_fingerprint``): FIBO 1.0 and
+# 1.5 share every config (even ``_name_or_path``), so a renamed 1.5 would otherwise get 1.0's
+# 30 steps / CFG 5 and burn. Fibo-lite keeps FIBO 1.0's biases: the weight row tells it apart.
+FIBO1_RELEASES: dict[str, tuple[str, str]] = {
+    # fingerprint (bf16 / fp32 copy, then an fp16 copy where it differs): (release, variant)
+    "dc50c56086f19c07": ("FIBO", "base"),
+    "9f63c1ecd1b446bf": ("Fibo-1.5", "1.5"),
+    "d3428aee353ff675": ("Fibo-1.5", "1.5"),
+    "5061e2b551dcffad": ("Fibo-lite", "lite"),
+    "e7f6018309cdb3ec": ("Fibo-Edit", "edit"),
+    "adc203d71811849e": ("Fibo-Edit", "edit"),
+    "26ff65207125de5e": ("Fibo-Edit-1.5-base", "edit"),
+    "c5a747fe809ff9a5": ("Fibo-Edit-1.5-turbo", "edit-turbo"),
+    "ea77bcf3bb85c916": ("Fibo-Edit-1.5-turbo", "edit-turbo"),
+}
+_FINGERPRINT_ROW = 256  # proj_out.weight[0, :256], with all of proj_out.bias
+
+
+def fibo1_fingerprint(state_dict: Mapping[str, object]) -> str | None:
+    """A short hash of ``proj_out`` (its bias, the start of its first weight row) as bfloat16 bits,
+    or None when the weights are not in a float format that holds the released bfloat16 values
+    exactly (fp8, GGUF, a merge that changed them: those fall back to the name)."""
+
+    found = {}
+    for key, value in state_dict.items():
+        name = _strip_prefix(key)
+        if name in ("proj_out.bias", "proj_out.weight"):
+            found[name] = value
+    if len(found) != 2:
+        return None
+    try:
+        bias, weight = (found["proj_out.bias"], found["proj_out.weight"])
+        if not all(isinstance(t, torch.Tensor) and t.dtype in (torch.bfloat16, torch.float16, torch.float32) for t in (bias, weight)) or weight.ndim != 2:
+            return None
+        values = torch.cat([bias.detach().reshape(-1).float().cpu(), weight.detach()[0, :_FINGERPRINT_ROW].float().cpu()])
+        bits = values.to(torch.bfloat16)
+        if not torch.equal(bits.float(), values):
+            return None  # not bfloat16 values: not an official release
+        return hashlib.sha256(bits.view(torch.int16).numpy().tobytes()).hexdigest()[:16]
+    except (RuntimeError, TypeError, ValueError):
+        return None
+
+
+def fibo1_max_references(path: os.PathLike | str | None = None, metadata: Mapping[str, str] | None = None, state_dict: Mapping[str, object] | None = None) -> int:
+    """How many images an edit model takes: Fibo-Edit 1.0 one (its card is single-image, and on
+    real weights a second image leaves the result unchanged), Fibo-Edit 1.5 base / turbo four.
+    By the fingerprint of an official release, else by the name: an edit model named without
+    1.5 (``Fibo-Edit``, ``briaai/fibo-edit-dev-...``) is 1.0."""
+
+    if state_dict is not None and (release := FIBO1_RELEASES.get(fibo1_fingerprint(state_dict) or "")):
+        return FIBO1_EDIT10_REFERENCES if release[0] == "Fibo-Edit" else FIBO1_MAX_REFERENCES
+    meta = dict(metadata or {})
+    names = [_path_name(path), str(meta.get("fibo1_name_or_path", ""))]
+    if any(_V15_RE.search(n) or _TURBO_RE.search(n) for n in names):
+        return FIBO1_MAX_REFERENCES
+    return FIBO1_EDIT10_REFERENCES
+
+
+_EDIT_RE = re.compile(r"(?:^|[-_ .])edit(?:$|[-_ .])", re.IGNORECASE)
+_TURBO_RE = re.compile(r"(?:^|[-_ .])(?:turbo|4[-_]?steps?)(?:$|[-_ .])", re.IGNORECASE)
+_LITE_RE = re.compile(r"(?:^|[-_ .])lite(?:$|[-_ .])", re.IGNORECASE)
+_V15_RE = re.compile(r"(?:^|[-_ .])(?:v)?1[._]5(?:$|[-_ .])", re.IGNORECASE)
+
+
+def _path_name(path: os.PathLike | str | None) -> str:
+    """The file or folder name; its parent's for a ``transformer`` subfolder, the repo's for a Hugging Face snapshot."""
+
+    if not path:
+        return ""
+    parts = os.path.normpath(os.fspath(path)).split(os.sep)
+    if parts and parts[-1] == "transformer":
+        parts = parts[:-1]
+    if len(parts) >= 3 and parts[-2] == "snapshots":
+        parts = parts[:-2]
+    name = parts[-1] if parts else ""
+    return name[len("models--") :].replace("--", "/") if name.startswith("models--") else name
+
+
+def detect_fibo1_variant(path: os.PathLike | str | None = None, metadata: Mapping[str, str] | None = None, state_dict: Mapping[str, object] | None = None) -> str:
+    """``base`` (FIBO 1.0), ``1.5`` (FIBO 1.5: DMD-distilled, 6 steps), ``lite`` (Fibo-lite:
+    CFG-distilled, 8 steps), ``edit`` (Fibo-Edit 1.0, Fibo-Edit 1.5 base) or ``edit-turbo``
+    (Fibo-Edit 1.5 turbo).
+
+    The ``fibo1_variant`` a single file or folder declares; else an official release by the
+    fingerprint of its weights, whatever it is called; else the pipeline class of a Diffusers folder
+    (``BriaFiboEditPipeline``) and its ``_name_or_path``, else the name."""
+
+    meta = dict(metadata or {})
+    if meta.get("fibo1_variant") in FIBO1_VARIANTS:
+        return meta["fibo1_variant"]
+    if state_dict is not None and (release := FIBO1_RELEASES.get(fibo1_fingerprint(state_dict) or "")):
+        return release[1]
+    names = [_path_name(path), str(meta.get("fibo1_name_or_path", ""))]
+    pipeline = str(meta.get("fibo1_pipeline", ""))
+    edit = pipeline == EDIT_PIPELINE_CLASS or any(_EDIT_RE.search(n) for n in names)
+    turbo = any(_TURBO_RE.search(n) for n in names)
+    if edit:
+        return "edit-turbo" if turbo else "edit"
+    if any(_LITE_RE.search(n) for n in names) or turbo:
+        return "lite"
+    return "1.5" if any(_V15_RE.search(n) for n in names) else "base"
+
+
+# endregion
 
 
 # region Layout detection & loading
@@ -300,7 +472,7 @@ def fibo1_unet_config(state_dict: Mapping[str, torch.Tensor], key_prefix: str = 
 
 
 def is_fibo1_diffusers_dir(path: os.PathLike | str) -> bool:
-    """A ``briaai/FIBO`` Diffusers folder (``BriaFiboPipeline``)."""
+    """A ``briaai/FIBO`` family Diffusers folder (``BriaFiboPipeline`` or ``BriaFiboEditPipeline``)."""
 
     from backend.nn.anima_diffusers import is_pipeline_diffusers_dir
 
@@ -323,6 +495,15 @@ def fibo1_diffusers_primary_file(path: os.PathLike | str) -> str | None:
     from backend.nn.anima_diffusers import diffusers_primary_file
 
     return diffusers_primary_file(path)
+
+
+def _read_model_index(root: str) -> dict:
+    try:
+        with open(os.path.join(root, "model_index.json"), encoding="utf-8") as file:
+            index = json.load(file)
+    except (OSError, ValueError):
+        return {}
+    return index if isinstance(index, dict) else {}
 
 
 def load_fibo1_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
@@ -349,6 +530,11 @@ def load_fibo1_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
     metadata.setdefault("license", FIBO_LICENSE)
     metadata.setdefault("license_notice", FIBO_LICENSE_NOTICE)
     metadata.setdefault("commercial_use", str(FIBO_COMMERCIAL_USE).lower())
+    index = _read_model_index(root) if is_pipeline else {}
+    if index.get("_class_name"):
+        metadata.setdefault("fibo1_pipeline", str(index["_class_name"]))
+    if index.get("_name_or_path"):
+        metadata.setdefault("fibo1_name_or_path", str(index["_name_or_path"]))
     if not is_pipeline:
         return sd, metadata
 
@@ -369,6 +555,57 @@ def load_fibo1_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
         del vae_sd
 
     return sd, metadata
+
+
+# endregion
+
+
+# region Workflow advice
+
+FIBO1_LABELS = {"base": "Bria FIBO", "1.5": "Bria FIBO 1.5", "lite": "Bria Fibo-lite", "edit": "Bria Fibo-Edit", "edit-turbo": "Bria Fibo-Edit 1.5 Turbo"}
+FIBO1_DISTILLED = ("1.5", "lite", "edit-turbo")  # CFG 1, few steps
+FIBO1_SAMPLING = {"base": {"steps": 30, "cfg": 5.0}, "1.5": {"steps": 6, "cfg": 1.0}, "lite": {"steps": 8, "cfg": 1.0}, "edit": {"steps": 30, "cfg": 5.0}, "edit-turbo": {"steps": 4, "cfg": 1.0}}
+
+
+def fibo1_workflow_advice(p, *, opts=None) -> list[str]:
+    """Non-blocking advice for the FIBO v1 family: the distilled (FIBO 1.5: 6 steps, Fibo-lite: 8,
+    Fibo-Edit 1.5 Turbo: 4, CFG 1) against the undistilled (30-50 steps, CFG 5), and the images to edit."""
+
+    sd_model = getattr(p, "sd_model", None)
+    if sd_model is None or not getattr(sd_model, "is_fibo1_engine", False):
+        return []
+
+    from backend.nn.fibo import parse_vgl_prompt
+    from remi.ui.sentence import Sentence
+
+    variant = getattr(sd_model, "fibo1_variant", None) or "base"
+    label, rec = FIBO1_LABELS.get(variant, FIBO1_LABELS["base"]), FIBO1_SAMPLING.get(variant, FIBO1_SAMPLING["base"])
+    steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
+    advice: list[str] = []
+    if variant in FIBO1_DISTILLED:
+        if (isinstance(steps, (int, float)) and steps > 2 * rec["steps"]) or (isinstance(cfg, (int, float)) and cfg > 1.5):
+            advice.append(Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the distilled checkpoint works best at {{rec_steps}} steps with CFG 1.0.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]))
+    elif isinstance(steps, (int, float)) and steps <= 12 and isinstance(cfg, (int, float)) and cfg <= 1.2:
+        advice.append(Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled checkpoint needs ~30-50 steps and CFG 5.0.", label=label, steps=steps, cfg=cfg))
+
+    refs = len(getattr(sd_model, "ref_latents", None) or ()) + (1 if getattr(sd_model, "ini_latent", None) is not None or getattr(p, "init_images", None) else 0)
+    if variant in ("edit", "edit-turbo"):
+        do_ref = bool(getattr(opts, "fibo1_do_reference", True)) if opts is not None else True
+        if refs and not do_ref:
+            advice.append("Bria Fibo-Edit: an image to edit is attached while [FIBO Edit] Enable Reference is off: it runs plain img2img.")
+        elif do_ref and getattr(p, "init_images", None) and isinstance(strength := getattr(p, "denoising_strength", None), (int, float)) and strength < 1.0:
+            advice.append(Sentence("Bria Fibo-Edit edits from noise: Denoising strength {{strength}} keeps part of the input image's latent; set it to 1.0.", strength=strength))
+        limit = getattr(sd_model, "fibo1_max_references", FIBO1_MAX_REFERENCES)
+        if refs > limit == FIBO1_EDIT10_REFERENCES:
+            advice.append(Sentence("Bria Fibo-Edit 1.0 edits one image: the other {{count}} attached are not used (Fibo-Edit 1.5 takes up to {{max}}).", count=refs - limit, max=FIBO1_MAX_REFERENCES))
+        elif refs > limit:
+            advice.append(Sentence("Bria Fibo-Edit supports at most {{max}} images to edit; {{count}} are attached.", max=limit, count=refs))
+        prompt = getattr(p, "prompt", None)
+        if isinstance(prompt, str) and prompt.strip():
+            parsed = parse_vgl_prompt(prompt)
+            if parsed is None or "edit_instruction" not in parsed:
+                advice.append("Bria Fibo-Edit was trained on VGL JSON prompts with an \"edit_instruction\" field (the edited image's caption, then the instruction).")
+    return advice
 
 
 # endregion

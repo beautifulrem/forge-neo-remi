@@ -79,6 +79,7 @@ The usage guide covers [other install methods](docs/remi-webui/usage.md#quick-st
 | **MOSS-Image, Kromoss** | Structured layouts in JSON Builder; 8-step DMD2 LoRA advice |
 | **Krea 2, Identity Edit** | Reference editing with an Edit LoRA (**[Krea2] Enable Reference**) |
 | **Bria Fibo 2.0** | 8.1B Dev and 4-step Edit Turbo; VGL 2.0 JSON prompts *(weights are CC BY-NC 4.0, non-commercial only)* |
+| **Bria FIBO, Fibo-Edit** | FIBO 1.0, 6-step FIBO 1.5 and 8-step Fibo-lite; Fibo-Edit 1.0 and 1.5 (base, 4-step Turbo) edit the img2img image, with an inpaint mask (**[FIBO Edit] Enable Reference**); 1.5 also takes ImageStitch references; Diffusers folders and single files; VGL JSON prompts *(weights are CC BY-NC 4.0, non-commercial only)* |
 | **Classic and video** | SD 1.x, SDXL and its variants, PiD 1.5, Mugen, Lumina Image 2, Chroma, Wan 2.2 14B (T2V / I2V; the 5B TI2V model is not supported) |
 
 **Formats and speed-ups**: Diffusers folders and single files, GGUF, FP8, INT8-ConvRot, NVFP4, and SVDQuant; per-block `torch.compile` for Anima, MOSS-Image, Krea 2, FLUX.3, Qwen-Image 2.1, Z-Image, and ERNIE-Image; Spectrum step forecasting (Chebyshev, TaylorSeer, MagCache). See [DiT families and acceleration](docs/remi-webui/usage.md#dit-families-controlnet-union--acceleration); download links are in the upstream [model guide](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models).

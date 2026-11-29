@@ -159,6 +159,8 @@ class dynamic_args(metaclass=_DynamicArgsMeta):
     """FLUX.3 Image Klein (Remi)"""
     fibo: bool = False
     """Bria Fibo 2.0 (Remi)"""
+    fibo1_edit: bool = False
+    """Bria Fibo-Edit 1.0 / 1.5 (Remi): the FIBO v1 edit models take reference images"""
     zimage_omni: bool = False
     """Z-Image-Omni / Z-Image-Edit weights: the only Z-Image variants that take reference images (Remi)"""
     zimage: bool = False
@@ -208,4 +210,4 @@ class dynamic_args(metaclass=_DynamicArgsMeta):
 
     @classmethod
     def can_reference(cls) -> bool:
-        return any(getattr(cls, key) for key in ("kontext", "edit", "qwen21", "klein", "wan", "anima", "krea2", "moss", "flux3", "fibo", "zimage_omni"))
+        return any(getattr(cls, key) for key in ("kontext", "edit", "qwen21", "klein", "wan", "anima", "krea2", "moss", "flux3", "fibo", "fibo1_edit", "zimage_omni"))

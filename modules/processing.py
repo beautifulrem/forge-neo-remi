@@ -1931,6 +1931,13 @@ class StableDiffusionProcessingImg2Img(StableDiffusionProcessing):
         if opts.sd_vae_encode_method != "Full":
             self.extra_generation_params["VAE Encoder"] = opts.sd_vae_encode_method
 
+        if callable(set_edit_mask := getattr(self.sd_model, "set_edit_mask", None)):
+            # Fibo-Edit's native mask: the masked area of the image to edit, painted gray before the VAE
+            edit_mask = None if image_mask is None else latent_mask.convert("L")
+            if edit_mask is not None and crop_region is not None:
+                edit_mask = images.resize_image(2, edit_mask.resize(_image_size).crop(crop_region), self.width, self.height)
+            set_edit_mask(None if edit_mask is None else torch.from_numpy(np.array(edit_mask, dtype=np.float32) / 255.0))
+
         self.init_latent = images_tensor_to_samples(image, approximation_indexes.get(opts.sd_vae_encode_method), self.sd_model)
         devices.torch_gc()
 

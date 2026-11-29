@@ -288,6 +288,7 @@ options_templates.update(
             "moss_do_reference": OptionInfo("Disable", "[Moss-Image] Reference Method", ui.Choice, {"choices": ("Disable", "ai-toolkit", "Moss-Image-Edit")}).info("enable Edit ; disable img2img").info("pin to <b>Quicksettings</b> is recommended if changed often").info("requires specfic Edit LoRA"),
             "flux3_do_reference": OptionInfo(True, "[FLUX.3] Enable Reference").info("enable Edit / multi-reference ; disable img2img").info("pin to <b>Quicksettings</b> is recommended if changed often"),
             "fibo_do_reference": OptionInfo(True, "[Fibo 2.0] Enable Reference").info("enable Edit (up to 5 images) ; disable img2img").info("pin to <b>Quicksettings</b> is recommended if changed often"),
+            "fibo1_do_reference": OptionInfo(True, "[FIBO Edit] Enable Reference").info("Fibo-Edit 1.0 / 1.5: enable Edit (1.0: one image, 1.5: up to 4) ; disable img2img").info("FIBO and Fibo-lite never take references").info("pin to <b>Quicksettings</b> is recommended if changed often"),
             "zimage_do_reference": OptionInfo(True, "[Z-Image] Enable Reference").info("Z-Image-Omni / Edit: enable Edit (up to 4 images) ; disable img2img").info("Turbo and Base never take references").info("pin to <b>Quicksettings</b> is recommended if changed often"),
             "reference_explanation": OptionMarkdown("**Note:** Remember to change the setting before txt2img to clear the references"),
         },

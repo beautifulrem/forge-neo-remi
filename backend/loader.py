@@ -1006,6 +1006,15 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
             if (norm_k := normalize_mistral3_small_key(k)) is not None:
                 sd[f"{text_encoder_key_prefix}mistral3_24b.transformer.{norm_k}"] = v
 
+    elif guess.huggingface_repo == "briaai/FIBO" and any(k.endswith("layers.0.post_attention_layernorm.weight") for k in asd):
+        # Remi: Bria FIBO's SmolLM3-3B (a transformers / Diffusers text_encoder, "model." prefixed or bare)
+        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}smollm3_3b.")]
+        for k in keys_to_delete:
+            del sd[k]
+        for k, v in asd.items():
+            target = k if k.startswith(("model.", "lm_head.")) else f"model.{k}"
+            sd[f"{text_encoder_key_prefix}smollm3_3b.transformer.{target}"] = v
+
     elif "model.layers.0.post_attention_layernorm.weight" in asd:
         weight: torch.Tensor = asd["model.layers.0.post_attention_layernorm.weight"]
         assert weight.shape[0] == 3072
@@ -1238,6 +1247,11 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
         guess.zimage_variant = detect_zimage_variant(state_dict["transformer"], path=path, metadata=metadata)
         meta = metadata or {}
         guess.zimage_siglip_dirs = (meta["zimage_siglip_dir"], meta["zimage_siglip_processor_dir"]) if meta.get("zimage_siglip_dir") else None
+    if guess.huggingface_repo == "briaai/FIBO":  # Remi: FIBO / Fibo-lite / Fibo-Edit share one layout
+        from backend.nn.fibo1 import detect_fibo1_variant, fibo1_max_references
+
+        guess.fibo1_variant = detect_fibo1_variant(path, metadata, state_dict["transformer"])
+        guess.fibo1_max_references = fibo1_max_references(path, metadata, state_dict["transformer"])
     if "PiD" in guess.huggingface_repo:
         process_pid(state_dict["transformer"])
         state_dict["vae"]["_dim"] = guess.unet_config["lq_latent_channels"]
@@ -1269,6 +1283,7 @@ def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = No
     backend.args.dynamic_args.flux3 = "FLUX.3" in repo_name
     backend.args.dynamic_args.fibo = "Fibo-2.0" in repo_name
     backend.args.dynamic_args.zimage_omni = getattr(estimated_config, "zimage_variant", None) in ("omni", "edit")
+    backend.args.dynamic_args.fibo1_edit = getattr(estimated_config, "fibo1_variant", None) in ("edit", "edit-turbo")
     if "Fibo-2.0" in repo_name:  # Dev and Edit Turbo share one layout: the file or folder name tells them apart
         from backend.nn.fibo2 import is_fibo2_turbo_path
 

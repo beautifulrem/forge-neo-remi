@@ -70,7 +70,7 @@ class ImageStitch(scripts.Script):
         # the references are encoded again when the inputs, the model or a setting the encoding reads changes
         cache: tuple | None = None
         if reference_images:
-            cache = (opts.reference_max_side, opts.klein_do_reference, opts.qwen21_do_reference, opts.anima_do_reference, opts.krea2_do_reference, opts.moss_do_reference, getattr(opts, "fibo_do_reference", True), getattr(opts, "zimage_do_reference", True), str(sd_models.model_data.forge_loading_parameters), opts.img2img_background_color, tuple(self.hash_image(ref) for ref in reference_images), (p.width, p.height, p.batch_size) if is_WanT2I else None)
+            cache = (opts.reference_max_side, opts.klein_do_reference, opts.qwen21_do_reference, opts.anima_do_reference, opts.krea2_do_reference, opts.moss_do_reference, getattr(opts, "fibo_do_reference", True), getattr(opts, "fibo1_do_reference", True), getattr(opts, "zimage_do_reference", True), str(sd_models.model_data.forge_loading_parameters), opts.img2img_background_color, tuple(self.hash_image(ref) for ref in reference_images), (p.width, p.height, p.batch_size) if is_WanT2I else None)
 
         same_model = ImageStitch.cached_model is not None and ImageStitch.cached_model() is p.sd_model
         if ImageStitch.cached_parameters == cache and (cache is None or same_model):
