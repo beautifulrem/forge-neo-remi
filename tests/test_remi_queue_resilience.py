@@ -7,7 +7,6 @@ import sqlite3
 import threading
 import time
 
-import pytest
 from PIL import Image
 
 from remi.files import FileStore
@@ -15,13 +14,6 @@ from remi.jobs import JobQueue, JobResult, JobStore, run_inline
 from remi.jobs.queue import Submission
 from remi.realtime import EventBus
 from remi.server.testing import FakeState
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
 
 
 def wait_for(predicate, timeout: float = 10.0) -> bool:

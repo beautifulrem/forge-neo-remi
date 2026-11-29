@@ -19,13 +19,6 @@ from PIL import Image
 
 from remi.server.auth import API_AUTH_THROTTLE, MAX_FAILURES_PER_MINUTE, Auth, SecurityMiddleware
 from remi.server.testing import server_app
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
 
 
 @pytest.fixture

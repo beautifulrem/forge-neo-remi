@@ -5,12 +5,7 @@ import pytest
 from backend.args import dynamic_args
 from modules import anima_online_lora as leases
 
-
-@pytest.fixture(autouse=True)
-def _fresh_leases(monkeypatch):
-    monkeypatch.setattr(leases, "_leases", set())
-    monkeypatch.setattr(leases, "_user_setting", None)
-    monkeypatch.setattr(dynamic_args, "online_lora", False)
+pytestmark = pytest.mark.usefixtures("fresh_online_lora_leases")
 
 
 def test_the_users_setting_comes_back_only_when_the_last_owner_releases():

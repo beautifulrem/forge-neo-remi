@@ -14,36 +14,55 @@ import.
 from __future__ import annotations
 
 import ast
+import functools
 import importlib.util
+import json
+import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
 
 import torch
 
 REPO = Path(__file__).resolve().parents[1]
+_LEGACY_SCRIPT_HOOKS = {"ui", "on_before_component", "on_after_component", "before_component", "after_component"}
+sys.modules.setdefault("extension_script_harness", sys.modules[__name__])
 
 
-def prepare_webui_imports():
+def prepare_imports(extension_root: Path | str | None = None) -> None:
     """Make the WebUI modules importable outside the WebUI (idempotent): the
     WebUI modules parse ``sys.argv`` on first import, so pytest's own
     arguments are dropped."""
 
     sys.argv = sys.argv[:1]
+    for path in (REPO / "modules_forge" / "packages", REPO, extension_root):
+        if path is not None and str(path) not in sys.path:
+            sys.path.insert(0, str(path))
 
 
-def load_script(path, name):
+prepare_webui_imports = prepare_imports
+
+
+def load_script(path: Path | str, name: str):
     """Import one extension script the way Forge does, without the full WebUI."""
 
-    prepare_webui_imports()
-    # Forge puts every extension's folder on sys.path (modules/scripts.py), for its lib_* packages
-    basedir = str(Path(path).resolve().parents[1])
-    if basedir not in sys.path:
-        sys.path.insert(0, basedir)
-    spec = importlib.util.spec_from_file_location(name, Path(path))
+    path = Path(path).resolve()
+    prepare_imports(path.parents[1])
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def assert_no_gradio_script_hooks(path: Path | str) -> None:
+    """No class in ``path`` keeps an A1111 UI hook (``ui()``, component
+    callbacks): its arguments come from ``params()``."""
+
+    path = Path(path)
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    left = [f"{cls.name}.{item.name}" for cls in ast.walk(tree) if isinstance(cls, ast.ClassDef) for item in cls.body if isinstance(item, ast.FunctionDef) and item.name in _LEGACY_SCRIPT_HOOKS]
+    assert left == [], f"{path}: {left}"
 
 
 class Patcher:
@@ -88,3 +107,17 @@ def forge_source(path, names, namespace=None) -> dict:
     exec(compile(ast.Module(nodes, []), str(path), "exec"), namespace)  # noqa: S102 - our own source file
     assert set(names) <= set(namespace), set(names) - set(namespace)
     return namespace
+
+
+@functools.cache
+def _infotext_code() -> dict:
+    return forge_source("modules/infotext_utils.py", {"re_param_code", "quote", "unquote"}, {"json": json, "re": re})
+
+
+def through_infotext(params: Mapping) -> dict:
+    """``params`` written into a parameters line as processing writes it and
+    read back as ``parse_generation_parameters`` reads the pairs."""
+
+    code = _infotext_code()
+    line = "Steps: 20, Sampler: Euler, " + ", ".join(f"{key}: {code['quote'](value)}" for key, value in params.items() if value is not None)
+    return {key: code["unquote"](value) for key, value in re.findall(code["re_param_code"], line)}

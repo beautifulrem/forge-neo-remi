@@ -11,21 +11,8 @@ from pathlib import Path
 import pytest
 
 from remi.server.testing import server_app
-from remi.testing import webui_state
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
-
-@pytest.fixture
-def server(webui, tmp_path):
-    with server_app(tmp_path) as server:
-        yield server
 
 
 # region Bootstrap and schemas

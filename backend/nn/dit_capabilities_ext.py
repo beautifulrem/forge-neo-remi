@@ -50,8 +50,6 @@ from backend.nn.zimage_diffusers import (
     zimage_workflow_advice,
 )
 
-EXTENDED_DIT_NAMES: tuple[str, ...] = ("zimage", "ernie", "fibo")
-
 
 def _build_capability(**kwargs: Any) -> DiTCapability:
     """Instantiate ``DiTCapability``, filtering optional extended fields to

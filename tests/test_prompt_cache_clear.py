@@ -1,16 +1,6 @@
 """Clearing the prompt cache (ImageStitch's new references, a model reload) clears the Hires.
 fix conds too: their cache key does not see the references edit models encode into the conds."""
 
-import pytest
-
-
-@pytest.fixture(scope="module")
-def webui():
-    from remi.testing import webui_state
-
-    with webui_state() as state:
-        yield state
-
 
 def test_clearing_the_prompt_cache_clears_the_hires_conds(webui, monkeypatch):
     from modules.processing import StableDiffusionProcessing, StableDiffusionProcessingTxt2Img as Txt2Img

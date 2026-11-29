@@ -18,12 +18,6 @@ SNAPSHOT = json.loads((Path(__file__).parent / "fixtures" / "legacy_ui" / "proce
 KINDS = {"Toggle": ui.Toggle, "Slider": ui.Slider, "Number": (ui.Seed, ui.Number), "Choice": ui.Choice, "Text": ui.Text}
 
 
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
-
 def _script(cls, tab):
     script = cls()
     script.tabname = tab

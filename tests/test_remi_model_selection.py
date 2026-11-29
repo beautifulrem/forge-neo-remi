@@ -13,13 +13,6 @@ import pytest
 
 from remi import model_selection
 from remi.server.testing import FakeState, StubExecutor, server_app
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
 
 
 @pytest.fixture

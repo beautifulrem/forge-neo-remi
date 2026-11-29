@@ -12,7 +12,6 @@ import pytest
 from remi.server.auth import Auth
 from remi.server.source import DEFAULT_SOURCE_URL, SOURCE_URL_ENV, SourceOffer, configured_source_url, resolve_source
 from remi.server.testing import server_app
-from remi.testing import webui_state
 
 BRANCH_LINK = "https://github.com/beautifulrem/forge-neo-remi/tree/remi"
 
@@ -112,13 +111,6 @@ def test_the_flag_wins_over_the_environment_variable():
 # endregion
 
 # region The server's answers
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
 
 OFFER = SourceOffer(public="https://example.org/remi", running="https://example.org/remi/tree/0123abc")
 

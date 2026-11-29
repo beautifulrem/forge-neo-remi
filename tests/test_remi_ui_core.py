@@ -41,12 +41,6 @@ TXT2IMG_LEGACY_DEFAULTS = {
 }
 
 
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
-
 @pytest.fixture
 def anima_checkpoint(monkeypatch):
     from modules import sd_models

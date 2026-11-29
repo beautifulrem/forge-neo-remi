@@ -19,14 +19,6 @@ import torch
 STEPS = 8
 
 
-@pytest.fixture(scope="module")
-def webui():
-    from remi.testing import webui_state
-
-    with webui_state() as state:
-        yield state
-
-
 class _ToyModel:
     """A denoiser made from a checkpoint file: ``x * weight / (1 + sigma)``."""
 

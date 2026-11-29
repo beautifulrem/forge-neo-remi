@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
+
 import modules
 from modules.anima_feature_conflicts import (
     FLOW_SAMPLERS,
@@ -32,37 +34,20 @@ class ConflictMetadataTests(unittest.TestCase):
         )
 
 
-class ExclusiveFeatureConflictTests(unittest.TestCase):
-    def test_last_selected_feature_wins_and_locks_its_peers(self):
-        state = resolve_exclusive_features(
-            ("freefuse", "regional", "artist"),
-            (True, True, False),
-            selected="regional",
-        )
-
-        self.assertEqual(state.enabled, (False, True, False))
-        self.assertEqual(state.interactive, (False, True, False))
-        self.assertEqual(state.winner, "regional")
-
-    def test_turning_off_winner_unlocks_every_feature(self):
-        state = resolve_exclusive_features(
-            ("freefuse", "regional", "artist"),
-            (False, False, False),
-            selected="freefuse",
-        )
-
-        self.assertEqual(state.enabled, (False, False, False))
-        self.assertEqual(state.interactive, (True, True, True))
-        self.assertIsNone(state.winner)
-
-    def test_headless_processing_uses_declared_priority(self):
-        state = resolve_exclusive_features(
-            ("freefuse", "regional", "artist"),
-            (True, True, True),
-        )
-
-        self.assertEqual(state.enabled, (True, False, False))
-        self.assertEqual(state.winner, "freefuse")
+@pytest.mark.parametrize(
+    ("flags", "kwargs", "enabled", "interactive", "winner"),
+    [
+        ((True, True, False), {"selected": "regional"}, (False, True, False), (False, True, False), "regional"),
+        ((False, False, False), {"selected": "freefuse"}, (False, False, False), (True, True, True), None),
+        ((True, True, True), {}, (True, False, False), None, "freefuse"),
+    ],
+)
+def test_exclusive_feature_conflict_resolution(flags, kwargs, enabled, interactive, winner):
+    state = resolve_exclusive_features(("freefuse", "regional", "artist"), flags, **kwargs)
+    assert state.enabled == enabled
+    if interactive is not None:
+        assert state.interactive == interactive
+    assert state.winner == winner
 
 
 class GuidanceConflictTests(unittest.TestCase):

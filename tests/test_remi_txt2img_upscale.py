@@ -19,18 +19,6 @@ from remi.server.testing import server_app
 from remi.testing import webui_state
 
 
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
-
-@pytest.fixture
-def server(webui, tmp_path):
-    with server_app(tmp_path) as server:
-        yield server
-
-
 def _post(server, **body):
     return server.client.post("/api/v2/jobs", json={"tab": "txt2img", "core": {"prompt": "a cat"}, "scripts": {}, **body})
 

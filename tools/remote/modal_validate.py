@@ -961,12 +961,7 @@ if modal is not None:
             return
 
         if tier == "billing":
-            billing_payload = json.dumps(fetch_billing_report(), indent=2)
-            if report_out:
-                out_path = Path(report_out)
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-                out_path.write_text(billing_payload + "\n", encoding="utf-8")
-            print(billing_payload)
+            _emit_json_report(fetch_billing_report(), report_out)
             return
 
         spent_usd = 0.0
@@ -1005,14 +1000,18 @@ if modal is not None:
             "billing": fetch_billing_report(),
             "results": results,
         }
-        payload = json.dumps(summary, indent=2)
-        if report_out:
-            out_path = Path(report_out)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(payload + "\n", encoding="utf-8")
-        print(payload)
+        _emit_json_report(summary, report_out)
         if any(not entry.get("ok", False) for entry in results):
             raise SystemExit(1)
+
+
+def _emit_json_report(data: dict[str, Any], report_out: str = "") -> None:
+    payload = json.dumps(data, indent=2)
+    if report_out:
+        out_path = Path(report_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(payload + "\n", encoding="utf-8")
+    print(payload)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1032,12 +1031,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.tier == "billing":
-        billing_payload = json.dumps(fetch_billing_report(), indent=2)
-        if args.report_out:
-            out_path = Path(args.report_out)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(billing_payload + "\n", encoding="utf-8")
-        print(billing_payload)
+        _emit_json_report(fetch_billing_report(), args.report_out)
         return 0
 
     plan = build_validation_plan(
@@ -1051,12 +1045,7 @@ def main(argv: list[str] | None = None) -> int:
         include_adetailer=args.include_adetailer,
     )
     if args.dry_run:
-        payload = json.dumps(plan, indent=2)
-        if args.report_out:
-            out_path = Path(args.report_out)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(payload + "\n", encoding="utf-8")
-        print(payload)
+        _emit_json_report(plan, args.report_out)
         return 0
 
     print(

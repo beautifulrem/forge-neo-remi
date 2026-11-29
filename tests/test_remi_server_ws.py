@@ -12,14 +12,6 @@ from PIL import Image
 from remi.realtime import FORMAT_JPEG, FORMAT_WEBP, HEADER_SIZE, EventBus, JobRef, PreviewEncoder, PreviewFrame, ProgressMonitor, encode_preview, pack_frame, progress_snapshot
 from remi.server.testing import WS_URL, FakeState, StubExecutor, server_app, unpack_frame
 from remi.server.ws import MAX_EVENTS, Client
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
 
 # region Frames
 

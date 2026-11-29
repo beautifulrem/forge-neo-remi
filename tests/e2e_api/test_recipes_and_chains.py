@@ -14,13 +14,6 @@ from typing import Any
 import pytest
 
 
-def _deep_nested_dict(depth: int) -> dict[str, Any]:
-    node: dict[str, Any] = {"leaf": 1}
-    for _ in range(depth):
-        node = {"nested": node}
-    return node
-
-
 def _stage_generate(
     *,
     prompt: str = "1girl, test",
@@ -332,7 +325,7 @@ def test_apply_merges_core_and_scripts_over_form_values(live_server: Any) -> Non
 # =============================================================================
 
 
-def test_create_recipe_rejects_blank_duplicate_nonfinite_and_deep_nesting(live_server: Any) -> None:
+def test_create_recipe_rejects_blank_duplicate_nonfinite_and_deep_nesting(live_server: Any, helpers: Any) -> None:
     blank_resp = live_server.http.post("/api/v2/recipes", json={"name": "   "})
     assert blank_resp.status_code == 422
 
@@ -352,7 +345,7 @@ def test_create_recipe_rejects_blank_duplicate_nonfinite_and_deep_nesting(live_s
 
     deep_resp = live_server.http.post(
         "/api/v2/recipes",
-        json={"name": "Deeply Nested", "core_patch": _deep_nested_dict(65)},
+        json={"name": "Deeply Nested", "core_patch": helpers.deep_dict(65)},
     )
     assert deep_resp.status_code == 422
 

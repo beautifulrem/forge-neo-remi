@@ -6,14 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
 
 def _infotext(prompt, params):
     from modules.infotext_utils import quote

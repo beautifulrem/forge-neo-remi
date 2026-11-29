@@ -11,7 +11,6 @@ import pytest
 
 from remi import ui
 from remi.core import hints
-from remi.testing import webui_state
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,12 +38,6 @@ def _walk(node):
     elif isinstance(node, list):
         for item in node:
             yield from _walk(item)
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
 
 
 def test_the_core_params_carry_the_legacy_hint_map(webui):

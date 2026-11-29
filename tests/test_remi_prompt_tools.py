@@ -791,14 +791,6 @@ def test_writing_a_prompt_from_a_description():
 # region Routes
 
 
-@pytest.fixture(scope="module")
-def webui():
-    from remi.testing import webui_state
-
-    with webui_state() as state:
-        yield state
-
-
 @pytest.fixture
 def data(tmp_path, monkeypatch):
     tags = tmp_path / "tags"

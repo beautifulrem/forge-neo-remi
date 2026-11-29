@@ -14,17 +14,10 @@ from fastapi.testclient import TestClient
 from remi.server.api_docs import MANIFEST, viewer_assets
 from remi.server.spa import DIST
 from remi.server.testing import BASE_URL, server_app
-from remi.testing import webui_state
 
 SWAGGER = "assets/swagger-ui-dist-5.0.0"
 REDOC = "assets/redoc-3.0.0"
 OUTSIDE_HOSTS = ("cdn.jsdelivr.net", "fonts.googleapis.com", "fastapi.tiangolo.com", "unpkg.com", "validator.swagger.io", "cdn.redoc.ly", "redocly.com")
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
 
 
 def make_dist(root, manifest=None):

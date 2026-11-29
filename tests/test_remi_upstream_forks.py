@@ -350,11 +350,8 @@ def test_budget_detects_overlap_unclassified_invalid_and_stale_classifications(t
     assert any("classification entry not in DIVERGED: backend/stale.py" in e for e in report.errors)
 
 
-def test_budget_rejects_negative_cli_limits():
-    with pytest.raises(SystemExit) as exc1:
-        forks.main(["budget", "--max-forked", "-1"])
-    assert exc1.value.code == 2
-
-    with pytest.raises(SystemExit) as exc2:
-        forks.main(["budget", "--target-diverged", "-1"])
-    assert exc2.value.code == 2
+@pytest.mark.parametrize("flag", ["--max-forked", "--target-diverged"])
+def test_budget_rejects_negative_cli_limits(flag):
+    with pytest.raises(SystemExit) as exc:
+        forks.main(["budget", flag, "-1"])
+    assert exc.value.code == 2

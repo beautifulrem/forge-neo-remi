@@ -16,7 +16,6 @@ from safetensors.torch import save_file
 
 from backend import memory_management, operations
 from backend.diffusion_engine.ernie import ErnieImage
-from backend.nn import dit_capabilities_ext
 from backend.nn.anima_quant import (
     keep_sensitive_weights_precise,
     quantize_int8_convrot_state_dict,
@@ -31,7 +30,6 @@ from backend.nn.dit_registry import (
     get_dit_capability,
     match_spectrum_capability,
     resolve_spectrum_capture_module,
-    unregister_dit_capability,
 )
 from backend.nn.ernie import ErnieImageModel
 from backend.nn.ernie_diffusers import (
@@ -44,20 +42,15 @@ from backend.nn.ernie_diffusers import (
     is_sharded_ernie_transformer_dir,
     load_ernie_diffusers_dir,
 )
+from remi.testing import extended_dit_capabilities
 
 REPO = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
 def _register_ext_caps():
-    preexisting = {name for name in dit_capabilities_ext.EXTENDED_DIT_NAMES if get_dit_capability(name) is not None}
-    dit_capabilities_ext.register_extended_dit_capabilities()
-    try:
+    with extended_dit_capabilities():
         yield
-    finally:
-        for name in dit_capabilities_ext.EXTENDED_DIT_NAMES:
-            if name not in preexisting:
-                unregister_dit_capability(name)
 
 
 def _tiny_ernie(*, hidden_size: int = 32, num_heads: int = 2, num_layers: int = 2) -> ErnieImageModel:
@@ -155,7 +148,6 @@ def test_ernie_diffusers_dir_and_sharded_loading(tmp_path):
 
 
 def test_ernie_spectrum_pre_head_compile_lora_and_engine_cache(monkeypatch):
-    dit_capabilities_ext.register_extended_dit_capabilities()
     model = _tiny_ernie(hidden_size=32, num_heads=2, num_layers=2)
 
     assert match_spectrum_capability(model) is get_dit_capability("ernie")

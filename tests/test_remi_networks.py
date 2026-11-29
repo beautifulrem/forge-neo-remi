@@ -17,13 +17,6 @@ from remi import network_metadata as nm
 from remi import networks as module
 from remi.networks import ExtraPageProvider, KindInfo, LoraProvider, NetworkEntry, NetworkIndex, folder_tree, js_text
 from remi.server.testing import server_app
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
 
 
 @pytest.fixture

@@ -17,14 +17,6 @@ from remi.server import gallery
 from remi.server.gallery import LOG_FIELDS, GalleryError, SavedParams
 
 
-@pytest.fixture(scope="module")
-def webui():
-    from remi.testing import webui_state
-
-    with webui_state() as state:
-        yield state
-
-
 def record_for(path, *, mime="image/png", infotext=None, width=None, height=None) -> FileRecord:
     return FileRecord("f" * 12, "output", str(path), path.name, mime, path.stat().st_size, width, height, time.time(), infotext=infotext)
 

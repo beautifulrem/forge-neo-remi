@@ -34,12 +34,6 @@ def load_xyz():
     return module
 
 
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
-
 @pytest.fixture
 def xyz(webui):
     return load_xyz()

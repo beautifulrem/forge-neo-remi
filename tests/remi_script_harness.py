@@ -17,11 +17,9 @@ tests/extension_script_harness.py for why).
 
 from __future__ import annotations
 
-import ast
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -32,27 +30,13 @@ REPO = Path(__file__).resolve().parents[1]
 # Keys of a legacy snapshot entry compared with the ported input
 CONTRACT_KEYS = ("type", "label", "info", "default", "minimum", "maximum", "step", "integer", "choices", "style", "infotext", "preset")
 
+if (_shared := sys.modules.get("extension_script_harness")) is None:
+    _spec = importlib.util.spec_from_file_location("extension_script_harness", Path(__file__).resolve().with_name("extension_script_harness.py"))
+    sys.modules["extension_script_harness"] = _shared = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_shared)
 
-def prepare_imports(extension_root: Path | str | None = None) -> None:
-    """The WebUI modules importable outside the WebUI: pytest's arguments
-    kept from its argv parser, the extension folder on sys.path (as Forge
-    puts it there for its ``lib_*`` packages). Idempotent."""
-
-    sys.argv = sys.argv[:1]
-    for path in (str(REPO), str(extension_root) if extension_root is not None else None):
-        if path is not None and path not in sys.path:
-            sys.path.insert(0, path)
-
-
-def load_script(path: Path | str, name: str):
-    """Import one extension script the way Forge does."""
-
-    path = Path(path).resolve()
-    prepare_imports(path.parents[1])
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+prepare_imports = _shared.prepare_imports
+load_script = _shared.load_script
 
 
 def script_layout(script, tab: str = "txt2img"):
@@ -130,26 +114,7 @@ def assert_matches_legacy(layout, extension_root, tab, *, changed: Mapping[tuple
     assert not unused, unused
 
 
-def infotext_round_trip(params: Mapping) -> dict:
-    """``params`` written into a parameters line as processing writes it
-    (``infotext_utils.quote``) and read back as
-    ``parse_generation_parameters`` reads the pairs (``re_param_code``,
-    ``unquote``), from Forge's own source."""
-
-    namespace = _forge_source("modules/infotext_utils.py", {"re_param_code", "quote", "unquote"}, {"json": json, "re": re})
-    line = "Steps: 20, Sampler: Euler, " + ", ".join(f"{key}: {namespace['quote'](value)}" for key, value in params.items() if value is not None)
-    return {key: namespace["unquote"](value) for key, value in re.findall(namespace["re_param_code"], line)}
-
-
-def _forge_source(path: str, names: set[str], namespace: dict) -> dict:
-    tree = ast.parse((REPO / path).read_text(encoding="utf8"))
-    nodes = [
-        node
-        for node in tree.body
-        if (isinstance(node, ast.FunctionDef) and node.name in names) or (isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) in names)
-    ]
-    exec(compile(ast.Module(nodes, []), path, "exec"), namespace)
-    return namespace
+infotext_round_trip = _shared.through_infotext
 
 
 def replayed_args(layout, params: Mapping, start: Mapping | None = None) -> list:
@@ -236,13 +201,9 @@ def assert_standalone(extension_root: Path | str, scripts: tuple[str, ...]) -> N
     build their layouts in a fresh interpreter."""
 
     extension_root = Path(extension_root).resolve()
-    hooks = {"ui", "on_before_component", "on_after_component", "before_component", "after_component"}
     for path in sorted(extension_root.rglob("*.py")):
-        if "tests" in path.relative_to(extension_root).parts:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        left = [f"{cls.name}.{item.name}" for cls in ast.walk(tree) if isinstance(cls, ast.ClassDef) for item in cls.body if isinstance(item, ast.FunctionDef) and item.name in hooks]
-        assert left == [], f"{path.name}: {left}"
+        if "tests" not in path.relative_to(extension_root).parts:
+            _shared.assert_no_gradio_script_hooks(path)
     code = f"""
 import sys
 sys.path.insert(0, {str(REPO / "tests")!r})

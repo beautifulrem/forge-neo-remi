@@ -333,6 +333,25 @@ def verify_extension_contract(
     )
 
 
+@contextmanager
+def extended_dit_capabilities():
+    """Register extended DiT capabilities (``zimage``, ``ernie``, ``fibo``) for
+    the duration of the block, restoring prior registration state on exit."""
+
+    from backend.nn import dit_capabilities_ext
+    from backend.nn.dit_registry import get_dit_capability, unregister_dit_capability
+
+    names = ("zimage", "ernie", "fibo")
+    preexisting = {name for name in names if get_dit_capability(name) is not None}
+    dit_capabilities_ext.register_extended_dit_capabilities()
+    try:
+        yield
+    finally:
+        for name in names:
+            if name not in preexisting:
+                unregister_dit_capability(name)
+
+
 def note_text(entry: Mapping[str, Any] | str) -> str:
     """A note as plain English text (tests)."""
 
@@ -360,6 +379,7 @@ __all__ = [
     "ExtensionContractReport",
     "assert_extension_contract",
     "collect_ui_strings",
+    "extended_dit_capabilities",
     "note_text",
     "processing_script_classes",
     "verify_extension_contract",

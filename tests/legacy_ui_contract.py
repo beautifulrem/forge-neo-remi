@@ -12,6 +12,7 @@ the change (``expected``) or adds params after the legacy ones (``extra``).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -20,14 +21,12 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 FIELDS = ("kind", "label", "info", "default", "minimum", "maximum", "step", "precision", "integer", "lines", "style", "allow_custom", "choices", "returns", "infotext", "paste", "preset")
 
+if (_shared := sys.modules.get("extension_script_harness")) is None:
+    _spec = importlib.util.spec_from_file_location("extension_script_harness", Path(__file__).resolve().with_name("extension_script_harness.py"))
+    sys.modules["extension_script_harness"] = _shared = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_shared)
 
-def prepare_imports() -> None:
-    """The WebUI modules importable outside the WebUI (idempotent)."""
-
-    sys.argv = sys.argv[:1]
-    for path in (REPO / "modules_forge" / "packages", REPO):
-        if str(path) not in sys.path:
-            sys.path.insert(0, str(path))
+prepare_imports = _shared.prepare_imports
 
 
 def describe(layout, ctx=None) -> list[dict[str, Any]]:
@@ -117,13 +116,4 @@ def missing_translations(strings, catalog_path, *, ignore=lambda text: False) ->
     return sorted(text for text in strings if not catalog.get(text) and not ignore(text))
 
 
-def assert_ported(path) -> None:
-    """No class in ``path`` keeps an A1111 UI hook (``ui()``, component
-    callbacks): its arguments come from ``params()``."""
-
-    import ast
-
-    hooks = {"ui", "on_before_component", "on_after_component", "before_component", "after_component"}
-    tree = ast.parse(Path(path).read_text(encoding="utf-8"))
-    left = [f"{cls.name}.{item.name}" for cls in ast.walk(tree) if isinstance(cls, ast.ClassDef) for item in cls.body if isinstance(item, ast.FunctionDef) and item.name in hooks]
-    assert left == [], f"{path}: {left}"
+assert_ported = _shared.assert_no_gradio_script_hooks

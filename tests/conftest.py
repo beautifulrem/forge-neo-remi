@@ -33,6 +33,41 @@ def _fresh_api_auth_throttle():
     yield
 
 
+@pytest.fixture(scope="module")
+def webui():
+    from remi.testing import webui_state
+
+    with webui_state() as state:
+        yield state
+
+
+@pytest.fixture
+def server(webui, tmp_path):
+    from remi.server.testing import server_app
+
+    with server_app(tmp_path) as server:
+        yield server
+
+
+@pytest.fixture
+def fresh_online_lora_leases(monkeypatch):
+    from backend.args import dynamic_args
+    from modules import anima_online_lora as leases
+
+    monkeypatch.setattr(leases, "_leases", set())
+    monkeypatch.setattr(leases, "_user_setting", None)
+    monkeypatch.setattr(dynamic_args, "online_lora", False)
+
+
+@pytest.fixture
+def clean_pages_registry():
+    from remi import pages
+
+    pages.clear()
+    yield
+    pages.clear()
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield

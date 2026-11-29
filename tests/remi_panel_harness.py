@@ -18,68 +18,22 @@ infotext paste (UI and ``/sdapi``) and the Anima presets all read.
 
 from __future__ import annotations
 
-import functools
 import importlib.util
 import json
-import re
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
+if (_shared := sys.modules.get("extension_script_harness")) is None:
+    _spec = importlib.util.spec_from_file_location("extension_script_harness", Path(__file__).resolve().with_name("extension_script_harness.py"))
+    sys.modules["extension_script_harness"] = _shared = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_shared)
 
-def prepare_imports() -> None:
-    """The WebUI modules importable outside the WebUI (idempotent): the repo
-    and Forge's bundled packages on ``sys.path`` (as pyproject's pytest
-    ``pythonpath``), and pytest's own arguments kept from the WebUI's argv
-    parser."""
-
-    sys.argv = sys.argv[:1]
-    for path in (REPO / "modules_forge" / "packages", REPO):
-        if str(path) not in sys.path:
-            sys.path.insert(0, str(path))
-
-
-@functools.cache
-def _legacy():
-    """The shared fakes (``make_process``, ``Patcher``) and ``forge_source``."""
-
-    spec = importlib.util.spec_from_file_location("extension_script_harness", REPO / "tests" / "extension_script_harness.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def make_process(blocks=28):
-    """A processing object on an Anima model, and its UNet patcher."""
-
-    return _legacy().make_process(blocks)
-
-
-def load_script(path, name):
-    """Import one extension script the way Forge does (its folder on
-    ``sys.path`` for its ``lib_*`` packages), without the full WebUI."""
-
-    prepare_imports()
-    basedir = str(Path(path).resolve().parents[1])
-    if basedir not in sys.path:
-        sys.path.insert(0, basedir)
-    spec = importlib.util.spec_from_file_location(name, Path(path))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def assert_ported(script_path) -> None:
-    """No class of the extension script keeps an A1111 UI hook (``ui()``,
-    component callbacks): its arguments come from ``params()``."""
-
-    import ast
-
-    hooks = {"ui", "on_before_component", "on_after_component", "before_component", "after_component"}
-    tree = ast.parse(Path(script_path).read_text(encoding="utf8"))
-    left = [f"{cls.name}.{item.name}" for cls in ast.walk(tree) if isinstance(cls, ast.ClassDef) for item in cls.body if isinstance(item, ast.FunctionDef) and item.name in hooks]
-    assert left == [], (script_path, left)
+prepare_imports = _shared.prepare_imports
+make_process = _shared.make_process
+load_script = _shared.load_script
+assert_ported = _shared.assert_no_gradio_script_hooks
 
 
 # region Layouts
@@ -153,22 +107,7 @@ def _differs(a, b) -> bool:
 
 # region Infotext
 
-
-@functools.cache
-def _infotext_code():
-    """Forge's ``re_param_code``, ``quote`` and ``unquote`` read from
-    modules/infotext_utils.py (the module needs the full WebUI to import)."""
-
-    return _legacy().forge_source("modules/infotext_utils.py", {"re_param_code", "quote", "unquote"}, {"json": json})
-
-
-def through_infotext(params: dict) -> dict:
-    """``params`` written to a parameters line as processing.create_infotext
-    writes it, then read back as parse_generation_parameters reads it."""
-
-    code = _infotext_code()
-    line = "Steps: 20, Sampler: Euler, " + ", ".join(f"{key}: {code['quote'](value)}" for key, value in params.items() if value is not None)
-    return {key: code["unquote"](value) for key, value in re.findall(code["re_param_code"], line)}
+through_infotext = _shared.through_infotext
 
 
 def pasted_values(layout, params: dict) -> dict:

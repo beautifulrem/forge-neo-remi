@@ -21,12 +21,7 @@ from modules import anima_online_lora as leases
 _SOURCE = Path(__file__).parents[1] / "modules_forge" / "main_entry.py"
 _NAMES = {"forge_unet_storage_dtype_options", "anima_quant_options", "forge_loading_parameters", "refresh_model_loading_parameters"}
 
-
-@pytest.fixture(autouse=True)
-def _fresh_leases(monkeypatch):
-    monkeypatch.setattr(leases, "_leases", set())
-    monkeypatch.setattr(leases, "_user_setting", None)
-    monkeypatch.setattr(dynamic_args, "online_lora", False)
+pytestmark = pytest.mark.usefixtures("fresh_online_lora_leases")
 
 
 def _refresh(monkeypatch, storage_option):

@@ -35,31 +35,13 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 TABS = ("txt2img", "img2img")
 
+if (_shared := sys.modules.get("extension_script_harness")) is None:
+    _spec = importlib.util.spec_from_file_location("extension_script_harness", Path(__file__).resolve().with_name("extension_script_harness.py"))
+    sys.modules["extension_script_harness"] = _shared = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_shared)
 
-def prepare_imports() -> None:
-    """The WebUI modules importable outside the WebUI: pytest's arguments
-    kept from the WebUI's argv parser, the repo and its bundled packages on
-    ``sys.path``. Idempotent."""
-
-    sys.argv = sys.argv[:1]
-    for path in (str(REPO / "modules_forge" / "packages"), str(REPO)):
-        if path not in sys.path:
-            sys.path.insert(0, path)
-
-
-def load_script(path: str | Path, name: str):
-    """Import one extension script the way Forge does (its extension folder
-    on ``sys.path``, for its ``lib_*`` packages)."""
-
-    prepare_imports()
-    path = Path(path).resolve()
-    root = str(path.parents[1])
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+prepare_imports = _shared.prepare_imports
+load_script = _shared.load_script
 
 
 def script_layout(script, tab: str = "txt2img"):
@@ -73,34 +55,10 @@ def script_layout(script, tab: str = "txt2img"):
     return ScriptLayout(script.params(script.is_img2img), owner="script", order=script.param_order)
 
 
-_TEXT_KEYS = ("label", "info", "title", "placeholder")
-
-
 def ui_strings(schema: Any) -> set[str]:
-    """The English strings the SPA translates in an exported layout: labels,
-    info texts, titles, placeholders, Markdown texts, HTML texts (keyed by
-    their exact markup) and choice labels (numbers excepted)."""
+    from remi.testing import collect_ui_strings
 
-    found: set[str] = set()
-    if isinstance(schema, list):
-        for item in schema:
-            found |= ui_strings(item)
-        return found
-    if not isinstance(schema, dict):
-        return found
-    for key in _TEXT_KEYS:
-        if isinstance(schema.get(key), str) and schema[key].strip():
-            found.add(schema[key])
-    if schema.get("type") in ("markdown", "html") and isinstance(schema.get("text"), str) and schema["text"].strip():
-        found.add(schema["text"])
-    for choice in schema.get("choices") or ():
-        label = choice.get("label")
-        if isinstance(label, str) and label.strip() and not label.replace(".", "", 1).lstrip("-").isdigit():
-            found.add(label)
-    for key in ("enable", "children"):
-        if key in schema:
-            found |= ui_strings(schema[key])
-    return found
+    return collect_ui_strings(schema)
 
 
 # Catalogs merged with every extension's into one flat catalog (core first,

@@ -12,14 +12,6 @@ import pytest
 from PIL import Image
 
 
-def _deep_dict(depth: int) -> dict[str, Any]:
-    node: Any = "leaf"
-    for _ in range(depth):
-        node = {"nested": node}
-    assert isinstance(node, dict)
-    return node
-
-
 def _decode_b64_png(b64_text: str) -> tuple[str | None, tuple[int, int]]:
     raw = base64.b64decode(b64_text)
     with Image.open(io.BytesIO(raw)) as img:
@@ -601,14 +593,14 @@ def test_auth_required_401_and_throttle_429(auth_server: Any, helpers: Any) -> N
     assert throttled.status_code == 429
 
 
-def test_options_invalid_inputs_return_422(live_server: Any, make_live_server: Callable[..., Any]) -> None:
+def test_options_invalid_inputs_return_422(live_server: Any, make_live_server: Callable[..., Any], helpers: Any) -> None:
     unknown = live_server.http.post("/sdapi/v1/options", json={"__no_such_sdapi_option__": 1})
     assert unknown.status_code == 422
 
     wrong_type = live_server.http.post("/sdapi/v1/options", json={"quicksettings_list": 12345})
     assert wrong_type.status_code == 422
 
-    too_deep = live_server.http.post("/sdapi/v1/options", json={"samples_format": _deep_dict(65)})
+    too_deep = live_server.http.post("/sdapi/v1/options", json={"samples_format": helpers.deep_dict(65)})
     assert too_deep.status_code == 422
 
     surrogate = live_server.http.post(
@@ -623,7 +615,7 @@ def test_options_invalid_inputs_return_422(live_server: Any, make_live_server: C
     assert frozen.status_code == 422
 
 
-def test_txt2img_invalid_script_alwayson_and_deep_overrides(tiny_anima_server: Any) -> None:
+def test_txt2img_invalid_script_alwayson_and_deep_overrides(tiny_anima_server: Any, helpers: Any) -> None:
     bad_script = tiny_anima_server.http.post(
         "/sdapi/v1/txt2img",
         json={"prompt": "test", "script_name": "NoSuchScript", "steps": 1, "width": 64, "height": 64},
@@ -644,7 +636,7 @@ def test_txt2img_invalid_script_alwayson_and_deep_overrides(tiny_anima_server: A
 
     deep_override = tiny_anima_server.http.post(
         "/sdapi/v1/txt2img",
-        json={"prompt": "test", "override_settings": {"deep_key": _deep_dict(65)}},
+        json={"prompt": "test", "override_settings": {"deep_key": helpers.deep_dict(65)}},
     )
     assert deep_override.status_code == 422
 

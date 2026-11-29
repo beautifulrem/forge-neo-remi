@@ -103,6 +103,40 @@ class OpaqueHelpers:
         assert response.status_code == 201, f"create_job failed ({response.status_code}): {response.text}"
         return response.json()
 
+    @staticmethod
+    def deep_dict(depth: int = 80, key: str = "nested") -> dict[str, Any]:
+        node: Any = "leaf"
+        for _ in range(depth):
+            node = {key: node}
+        return node
+
+    @classmethod
+    def _submit_job(
+        cls,
+        server: Any,
+        *,
+        tab: str,
+        core_payload: dict[str, Any],
+        steps: int | None = None,
+        seed: int | None = None,
+        scripts: dict[str, Any] | None = None,
+        wait: bool = True,
+        timeout: float = 10.0,
+        client: httpx.Client | None = None,
+        **job_kwargs: Any,
+    ) -> dict[str, Any]:
+        scripts_payload: dict[str, Any] = {k: (dict(v) if isinstance(v, dict) else v) for k, v in (scripts or {}).items()}
+        if steps is not None:
+            sampler = dict(scripts_payload.get("sampler") or {})
+            sampler.setdefault("steps", steps)
+            scripts_payload["sampler"] = sampler
+        if seed is not None:
+            seed_cfg = dict(scripts_payload.get("seed") or {})
+            seed_cfg.setdefault("seed", seed)
+            scripts_payload["seed"] = seed_cfg
+        created = cls.create_job(server, tab=tab, core=core_payload, scripts=scripts_payload, client=client, **job_kwargs)
+        return server.wait_job(created["job_id"], timeout=timeout, client=client) if wait else created
+
     @classmethod
     def submit_txt2img(
         cls,
@@ -124,31 +158,22 @@ class OpaqueHelpers:
         timeout: float = 10.0,
         client: httpx.Client | None = None,
     ) -> dict[str, Any]:
-        core_payload: dict[str, Any] = {"prompt": prompt, "width": width, "height": height, **(core or {})}
-        scripts_payload: dict[str, Any] = {k: (dict(v) if isinstance(v, dict) else v) for k, v in (scripts or {}).items()}
-        if steps is not None:
-            sampler = dict(scripts_payload.get("sampler") or {})
-            sampler.setdefault("steps", steps)
-            scripts_payload["sampler"] = sampler
-        if seed is not None:
-            seed_cfg = dict(scripts_payload.get("seed") or {})
-            seed_cfg.setdefault("seed", seed)
-            scripts_payload["seed"] = seed_cfg
-        created = cls.create_job(
+        return cls._submit_job(
             server,
             tab="txt2img",
-            core=core_payload,
-            scripts=scripts_payload,
+            core_payload={"prompt": prompt, "width": width, "height": height, **(core or {})},
+            steps=steps,
+            seed=seed,
+            scripts=scripts,
             priority=priority,
             repeat=repeat,
             forever=forever,
             upscale_from=upscale_from,
             idempotency_key=idempotency_key,
+            wait=wait,
+            timeout=timeout,
             client=client,
         )
-        if not wait:
-            return created
-        return server.wait_job(created["job_id"], timeout=timeout, client=client)
 
     @classmethod
     def submit_img2img(
@@ -172,37 +197,21 @@ class OpaqueHelpers:
         timeout: float = 10.0,
         client: httpx.Client | None = None,
     ) -> dict[str, Any]:
-        core_payload: dict[str, Any] = {
-            "prompt": prompt,
-            "init_img": init_img_id,
-            "denoising_strength": denoising_strength,
-            "width": width,
-            "height": height,
-            **(core or {}),
-        }
-        scripts_payload: dict[str, Any] = {k: (dict(v) if isinstance(v, dict) else v) for k, v in (scripts or {}).items()}
-        if steps is not None:
-            sampler = dict(scripts_payload.get("sampler") or {})
-            sampler.setdefault("steps", steps)
-            scripts_payload["sampler"] = sampler
-        if seed is not None:
-            seed_cfg = dict(scripts_payload.get("seed") or {})
-            seed_cfg.setdefault("seed", seed)
-            scripts_payload["seed"] = seed_cfg
-        created = cls.create_job(
+        return cls._submit_job(
             server,
             tab="img2img",
-            core=core_payload,
-            scripts=scripts_payload,
+            core_payload={"prompt": prompt, "init_img": init_img_id, "denoising_strength": denoising_strength, "width": width, "height": height, **(core or {})},
+            steps=steps,
+            seed=seed,
+            scripts=scripts,
             priority=priority,
             repeat=repeat,
             forever=forever,
             idempotency_key=idempotency_key,
+            wait=wait,
+            timeout=timeout,
             client=client,
         )
-        if not wait:
-            return created
-        return server.wait_job(created["job_id"], timeout=timeout, client=client)
 
     @staticmethod
     def recv_ws_message(ws: Any, *, timeout: float = 5.0) -> dict[str, Any] | bytes:

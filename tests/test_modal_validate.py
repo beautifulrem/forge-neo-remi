@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fnmatch
 import importlib.util
 import io
 import json
@@ -30,17 +29,6 @@ mv = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(mv)
 
 
-def _matches_ignore(rel_path: str, patterns: tuple[str, ...]) -> bool:
-    for pat in patterns:
-        if fnmatch.fnmatch(rel_path, pat):
-            return True
-        if pat.endswith("/**") and (rel_path == pat[:-3] or rel_path.startswith(pat[:-3] + "/")):
-            return True
-        if pat.startswith("**/") and fnmatch.fnmatch(rel_path.rsplit("/", 1)[-1], pat[3:]):
-            return True
-    return False
-
-
 @pytest.mark.parametrize(
     "sample",
     [
@@ -66,7 +54,7 @@ def _matches_ignore(rel_path: str, patterns: tuple[str, ...]) -> bool:
     ],
 )
 def test_ignore_patterns_exclude_sensitive_and_heavy_artifacts(sample: str):
-    assert _matches_ignore(sample, mv.IGNORE_PATTERNS) is True
+    assert mv._is_ignored_path(sample, mv.IGNORE_PATTERNS) is True
 
 
 @pytest.mark.parametrize(
@@ -79,7 +67,7 @@ def test_ignore_patterns_exclude_sensitive_and_heavy_artifacts(sample: str):
     ],
 )
 def test_ignore_patterns_keep_runtime_and_hf_configs(keep: str):
-    assert _matches_ignore(keep, mv.IGNORE_PATTERNS) is False
+    assert mv._is_ignored_path(keep, mv.IGNORE_PATTERNS) is False
 
 
 @pytest.mark.parametrize(

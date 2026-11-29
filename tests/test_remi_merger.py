@@ -18,23 +18,11 @@ from safetensors.torch import load_file, save_file
 
 from remi import pages, ui
 from remi.server.testing import server_app
-from remi.testing import webui_state
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "page:modelmerger"
 
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
-
-@pytest.fixture(autouse=True)
-def registry():
-    pages.clear()
-    yield
-    pages.clear()
+pytestmark = pytest.mark.usefixtures("clean_pages_registry")
 
 
 @pytest.fixture

@@ -9,14 +9,6 @@ import pytest
 import torch
 
 
-@pytest.fixture(scope="module")
-def webui():
-    from remi.testing import webui_state
-
-    with webui_state() as state:
-        yield state
-
-
 class _Model:
     def __init__(self):
         self.calls = []

@@ -12,19 +12,6 @@ from PIL import Image, PngImagePlugin
 from remi.files import FileError, FileStore, clean_name, connect, snap_width, sniff, transaction
 from remi.networks import NetworkEntry, NetworkIndex
 from remi.server.testing import server_app
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
-
-@pytest.fixture
-def server(webui, tmp_path):
-    with server_app(tmp_path) as server:
-        yield server
 
 
 def png(size=(64, 48), color=(10, 20, 30), text=None):

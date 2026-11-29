@@ -14,7 +14,6 @@ from PIL import Image, PngImagePlugin
 
 from remi.library import GalleryIndex, GalleryQuery, category_of, model_of
 from remi.server.routes import library as routes
-from remi.server.testing import server_app
 from remi.testing import webui_state
 
 
@@ -33,12 +32,6 @@ def webui(tmp_path_factory):
     with webui_state(options) as state:
         state.root = root
         yield state
-
-
-@pytest.fixture
-def server(webui, tmp_path):
-    with server_app(tmp_path) as server:
-        yield server
 
 
 def write_png(path, size=(64, 32), text=None, extra=None):

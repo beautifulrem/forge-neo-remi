@@ -10,26 +10,8 @@ from PIL import Image
 
 from remi import pages, ui
 from remi.server.testing import server_app
-from remi.testing import webui_state
 
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
-
-@pytest.fixture(autouse=True)
-def registry():
-    pages.clear()
-    yield
-    pages.clear()
-
-
-@pytest.fixture
-def server(webui, tmp_path):
-    with server_app(tmp_path) as server:
-        yield server
+pytestmark = pytest.mark.usefixtures("clean_pages_registry")
 
 
 class Echo(pages.Page):

@@ -53,6 +53,14 @@ class FakeState:
         self.current_image: Any = None
         self.current_image_sampling_step = 0
         self.live_preview_listeners: list[Callable[[], None]] = []
+        self.job = ""
+
+    def begin(self, job: str = "") -> None:
+        self.job = job
+        self.interrupted = self.skipped = self.stopping_generation = False
+
+    def end(self) -> None:
+        pass
 
     def assign_current_image(self, image: Any) -> None:
         """As ``shared.state.assign_current_image``: the newest preview, listeners woken."""

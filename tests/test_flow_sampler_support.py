@@ -7,14 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 
-@pytest.fixture(scope="module")
-def webui():
-    from remi.testing import webui_state
-
-    with webui_state() as state:
-        yield state
-
-
 def _model(prediction_type):
     predictor = SimpleNamespace(prediction_type=prediction_type)
     return SimpleNamespace(is_sdxl=False, forge_objects=SimpleNamespace(unet=SimpleNamespace(model=SimpleNamespace(predictor=predictor))))

@@ -15,7 +15,6 @@ from safetensors.torch import save_file
 
 from backend import operations
 from backend.args import dynamic_args
-from backend.nn import dit_capabilities_ext
 from backend.nn.anima_quant import (
     keep_sensitive_weights_precise,
     quantize_int8_convrot_state_dict,
@@ -30,7 +29,6 @@ from backend.nn.dit_registry import (
     get_dit_capability,
     match_spectrum_capability,
     resolve_spectrum_capture_module,
-    unregister_dit_capability,
 )
 from backend.nn.lumina import NextDiT
 from backend.nn.moss_diffusers import (
@@ -49,20 +47,15 @@ from backend.nn.zimage_diffusers import (
     zimage_workflow_advice,
 )
 from backend.state_dict import convert_quantization, detect_quantization
+from remi.testing import extended_dit_capabilities
 
 REPO = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
 def _register_ext_caps():
-    preexisting = {name for name in dit_capabilities_ext.EXTENDED_DIT_NAMES if get_dit_capability(name) is not None}
-    dit_capabilities_ext.register_extended_dit_capabilities()
-    try:
+    with extended_dit_capabilities():
         yield
-    finally:
-        for name in dit_capabilities_ext.EXTENDED_DIT_NAMES:
-            if name not in preexisting:
-                unregister_dit_capability(name)
 
 
 def _tiny_zimage(*, dim: int = 32, n_heads: int = 2, n_layers: int = 2) -> NextDiT:
@@ -128,7 +121,6 @@ def test_zimage_capability_registration_quantization_and_sensitive_prefixes():
 
 
 def test_zimage_diffusers_unsloth_fp8_int8_and_single_file_conversion(tmp_path):
-    dit_capabilities_ext.register_extended_dit_capabilities()
     model = _tiny_zimage(dim=32, n_heads=2, n_layers=1)
     native_sd = model.state_dict()
 
@@ -213,7 +205,6 @@ def test_zimage_diffusers_unsloth_fp8_int8_and_single_file_conversion(tmp_path):
 
 
 def test_zimage_cross_step_cache_omni_reference_conditioning_and_spectrum():
-    dit_capabilities_ext.register_extended_dit_capabilities()
     model = _tiny_zimage(dim=32, n_heads=2, n_layers=2)
 
     cap_calls = 0
@@ -273,7 +264,6 @@ def test_zimage_cross_step_cache_omni_reference_conditioning_and_spectrum():
 def test_zimage_bidirectional_lora_compile_and_workflow_advice():
     from modules_forge.packages.comfy.lora import SplitTargets, load_lora
 
-    dit_capabilities_ext.register_extended_dit_capabilities()
     model = _tiny_zimage(dim=32, n_heads=2, n_layers=1)
     fused_sd = {f"diffusion_model.{k}": v for k, v in model.state_dict().items()}
     km = zimage_lora_key_map(fused_sd)

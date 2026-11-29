@@ -30,12 +30,6 @@ from remi.ui import Context, ParamError, nodes
 from remi.worker import JobEnvelope, MlxEnvironment, MlxSidecarWorker, SubprocessWorker, WorkerMessage, WorkerProgress, encode_message
 
 
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
-
 def _png_bytes(color: tuple[int, int, int] = (10, 20, 30), size_px: tuple[int, int] = (32, 32)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", size_px, color).save(buf, format="PNG")

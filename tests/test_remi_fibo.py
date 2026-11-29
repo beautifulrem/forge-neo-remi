@@ -18,7 +18,6 @@ from safetensors.torch import save_file
 from backend import memory_management, operations
 from backend.args import dynamic_args
 from backend.diffusion_engine.fibo import Fibo2
-from backend.nn import dit_capabilities_ext
 from backend.nn.anima_quant import (
     keep_sensitive_weights_precise,
     quantize_int8_convrot_state_dict,
@@ -31,7 +30,6 @@ from backend.nn.dit_registry import (
     get_dit_capability,
     match_spectrum_capability,
     resolve_spectrum_capture_module,
-    unregister_dit_capability,
 )
 from backend.nn.fibo import (
     FIBO_COMMERCIAL_USE,
@@ -49,20 +47,15 @@ from backend.nn.fibo import (
     parse_vgl_prompt,
     validate_vgl_prompt,
 )
+from remi.testing import extended_dit_capabilities
 
 REPO = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
 def _register_ext_caps():
-    preexisting = {name for name in dit_capabilities_ext.EXTENDED_DIT_NAMES if get_dit_capability(name) is not None}
-    dit_capabilities_ext.register_extended_dit_capabilities()
-    try:
+    with extended_dit_capabilities():
         yield
-    finally:
-        for name in dit_capabilities_ext.EXTENDED_DIT_NAMES:
-            if name not in preexisting:
-                unregister_dit_capability(name)
 
 
 def _tiny_fibo(*, hidden_size: int = 32, num_heads: int = 2, num_layers: int = 2, is_edit_turbo: bool = False) -> FiboTransformer2DModel:

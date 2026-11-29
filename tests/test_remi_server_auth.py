@@ -11,13 +11,6 @@ from starlette.websockets import WebSocketDisconnect
 
 from remi.server.auth import COOKIE_NAME, Auth, credentials_from_cmd_opts, load_secret, parse_credentials
 from remi.server.testing import WS_URL, server_app
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
 
 
 def sans_source(status):

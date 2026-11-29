@@ -1114,31 +1114,6 @@ def run_synthetic_optimizations_suite(
 # region Suite 5: 100-Job Queue Soak Test
 
 
-class _FakeState:
-    """Minimal ``shared.state`` stand-in for deterministic queue soak verification."""
-
-    def __init__(self) -> None:
-        self.interrupted = False
-        self.skipped = False
-        self.job_count = 1
-        self.job_no = 0
-        self.sampling_step = 0
-        self.sampling_steps = 1
-
-    def begin(self, job: str = "") -> None:
-        self.interrupted = False
-        self.skipped = False
-
-    def end(self) -> None:
-        pass
-
-    def interrupt(self) -> None:
-        self.interrupted = True
-
-    def skip(self) -> None:
-        self.skipped = True
-
-
 def _open_fd_count() -> int:
     try:
         return psutil.Process(os.getpid()).num_fds()
@@ -1165,10 +1140,13 @@ def run_synthetic_soak_suite(
     from remi.jobs.runner import JobResult
     from remi.jobs.store import JobStore
     from remi.realtime import EventBus
+    from remi.server.testing import FakeState
 
     num_jobs = max(4, int(num_jobs))
     empty_device_cache(device)
-    state = _FakeState()
+    state = FakeState()
+    state.job_count = 1
+    state.sampling_steps = 1
     lock = threading.Lock()
     rss_series: list[float] = []
     dev_series: list[float] = []

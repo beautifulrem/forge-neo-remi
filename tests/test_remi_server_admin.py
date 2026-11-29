@@ -13,15 +13,8 @@ import pytest
 
 from remi import extensions_admin as admin
 from remi.server.testing import server_app
-from remi.testing import webui_state
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
 
 
 @pytest.fixture

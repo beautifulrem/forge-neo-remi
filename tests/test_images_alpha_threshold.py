@@ -6,14 +6,6 @@ the fully transparent pixels; 0 keeps the alpha as it is."""
 import pytest
 from PIL import Image
 
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module")
-def webui():
-    with webui_state() as state:
-        yield state
-
 
 def _rgba(alphas):
     image = Image.new("RGBA", (len(alphas), 1))
