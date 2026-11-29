@@ -75,7 +75,7 @@ The usage guide covers [other install methods](docs/remi-webui/usage.md#quick-st
 | **Anima, Anima Edit** | 2B, 2.9B, and 3.8B (the 3.8B needs its extra text encoder); LoRA and ControlNet-LLLite remapped across sizes; Control-LoRA; [Anima RGBA](https://huggingface.co/localai0301/Anima-RGBA) ([details](docs/remi-webui/usage.md#anima-29b-and-38b-checkpoints)) |
 | **Qwen-Image, Qwen-Image 2.1, Qwen-Image Edit** | Base and 8-step Turbo; RGBA editing; `Qwen-Image-2.1-Fun-Controlnet-Union` |
 | **FLUX.3, FLUX.2, FLUX.1 Kontext** | Multi-reference editing; layout boxes in JSON Builder |
-| **Z-Image, ERNIE-Image** | Base, Turbo, Omni, and Edit; ERNIE-Image 8B; `Z-Image-Turbo-Fun-Controlnet-Union` |
+| **Z-Image, ERNIE-Image** | Z-Image Base and Turbo; ERNIE-Image 8B; `Z-Image-Turbo-Fun-Controlnet-Union` |
 | **MOSS-Image, Kromoss** | Structured layouts in JSON Builder; 8-step DMD2 LoRA advice |
 | **Krea 2, Identity Edit** | Reference editing with an Edit LoRA (**[Krea2] Enable Reference**) |
 | **Bria Fibo 2.0** | 8.1B Dev and 4-step Edit Turbo; VGL 2.0 JSON prompts *(weights are CC BY-NC 4.0, non-commercial only)* |
