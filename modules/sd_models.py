@@ -102,6 +102,9 @@ class CheckpointInfo:
     def register(self):
         checkpoints_list[self.title] = self
         for id in self.ids:
+            other = checkpoint_aliases.get(id)
+            if other is not None and other is not self and id in (other.title, other.name):
+                continue  # a Diffusers folder `X` beside `X.safetensors`: `X` stays the folder's own name
             checkpoint_aliases[id] = self
 
     def calculate_shorthash(self):

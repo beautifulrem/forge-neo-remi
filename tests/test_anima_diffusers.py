@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import safetensors.torch
+import pytest
 import torch
 
 from backend.loader import _additional_key_filter, replace_state_dict, split_state_dict
@@ -332,6 +333,47 @@ def test_sd_models_lists_diffusers_dir_once_and_hashes_cleanly(tmp_path, monkeyp
         assert nm.detect_arch(info.metadata) == "anima"
         assert info.hash != "NOFILE"
         assert info.calculate_shorthash() is not None
+
+
+@pytest.mark.parametrize("folder_name", ["Anima-Base", "zz"])
+def test_a_diffusers_folder_keeps_its_name_beside_a_same_named_single_file(tmp_path, monkeypatch, folder_name):
+    """``X/`` (Diffusers) next to ``X.safetensors``: the file's short ids
+    (``X`` without the extension) must not take over the folder's own name,
+    or picking the folder loads the file. Seen with Fibo-1.5 on real weights."""
+    import hashlib
+
+    from remi.testing import webui_state
+
+    with webui_state():
+        from modules import sd_models
+        from modules.shared import cmd_opts
+
+        ckpt_root = tmp_path / "Stable-diffusion"
+        ckpt_root.mkdir()
+        _build_fake_anima_diffusers_dir(ckpt_root / folder_name)
+        single = ckpt_root / f"{folder_name}.safetensors"
+        safetensors.torch.save_file({"weight": torch.zeros(2)}, str(single))
+
+        monkeypatch.setattr(sd_models, "model_path", str(ckpt_root))
+        monkeypatch.setattr(cmd_opts, "ckpt_dirs", [], raising=False)
+        monkeypatch.setattr(sd_models, "checkpoints_list", sd_models.OrderedDict())
+        monkeypatch.setattr(sd_models, "checkpoint_aliases", sd_models.OrderedDict())
+        monkeypatch.setattr(sd_models.cache, "cached_data_for_file", lambda _sub, _title, _file, fn: fn())
+        monkeypatch.setattr(sd_models.hashes, "sha256_from_cache", lambda *_a, **_kw: None)
+        monkeypatch.setattr(sd_models.hashes, "sha256", lambda filename, *_a, **_kw: hashlib.sha256(Path(filename).read_bytes()).hexdigest())
+
+        sd_models.list_models()
+        listed = {info.name: info for info in sd_models.checkpoints_list.values()}
+        folder, file = listed[folder_name], listed[f"{folder_name}.safetensors"]
+        assert folder.is_diffusers_dir and not file.is_diffusers_dir
+        assert sd_models.get_closet_checkpoint_match(folder_name) is folder
+        assert sd_models.get_closet_checkpoint_match(folder.title) is folder
+        assert sd_models.get_closet_checkpoint_match(f"{folder_name}.safetensors") is file
+        for info in (folder, file):  # a later hash re-registers both: still apart
+            info.calculate_shorthash()
+        assert sd_models.get_closet_checkpoint_match(folder_name) is folder
+        assert sd_models.get_closet_checkpoint_match(folder.title) is folder
+        assert sd_models.get_closet_checkpoint_match(file.title) is file
 
 
 def test_sharded_safetensors_loading_skips_filtered_out_shards(tmp_path):
