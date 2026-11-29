@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
+import psutil
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -1600,9 +1601,7 @@ def test_launch_utils_run_extension_installer_timeout_failure_and_shell_metachar
         deadline = time.monotonic() + 2.0
         alive = True
         while time.monotonic() < deadline:
-            try:
-                os.kill(grandchild_pid, 0)
-            except ProcessLookupError:
+            if not psutil.pid_exists(grandchild_pid):  # not os.kill(pid, 0): on Windows that terminates
                 alive = False
                 break
             time.sleep(0.05)

@@ -2,6 +2,7 @@
 parsing, conflict locks and presets."""
 
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -437,7 +438,8 @@ def test_the_extras_video_clip_must_be_a_file_on_the_server(webui, monkeypatch, 
     for value in (str(tmp_path / "missing.mp4"), str(tmp_path), "/dev/zero", *special, "C:\\videos\\clip.mp4", "x\0y"):
         assert errors(value) == [("video_input", f"{value} is not a file on the server", "{{path}} is not a file on the server")], value
     assert errors("") == [("video_input", "a video file is required", None)]
-    assert errors(str(tmp_path / "a:b.mp4")) != [("video_input", not_a_path, None)]  # an absolute path is never a protocol
+    if sys.platform != "win32":  # on Windows "a:b.mp4" names a stream of the file "a", not a file
+        assert errors(str(tmp_path / "a:b.mp4")) != [("video_input", not_a_path, None)]  # an absolute path is never a protocol
     with pytest.raises(ui.ValidationError) as caught:
         processing_args("extras", {"mode": "Single Video", "video_input": "http://127.0.0.1:8080/"}, {})
     assert [(error["param"], error["message"]) for error in caught.value.to_json()["errors"]] == [("video_input", not_a_path)]

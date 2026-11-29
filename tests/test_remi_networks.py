@@ -1032,3 +1032,28 @@ def test_a_sharded_diffusers_vae_folder_is_a_module_the_settings_accept(tmp_path
 
 
 # endregion
+
+
+def test_a_replace_windows_refuses_for_a_moment_is_retried(tmp_path, monkeypatch):
+    # Windows: "Access is denied" while another writer renames onto the file or a reader has it open
+    calls = []
+    real = os.replace
+
+    def busy(source, target):
+        calls.append(target)
+        if len(calls) < 3:
+            raise PermissionError(13, "Access is denied")
+        real(source, target)
+
+    monkeypatch.setattr(module.os, "replace", busy)
+    monkeypatch.setattr(module.sys, "platform", "win32")
+    monkeypatch.setattr(module.time, "sleep", lambda _s: None)
+    with module.replacing(tmp_path / "a.json") as file:
+        file.write(b"{}")
+    assert (tmp_path / "a.json").read_bytes() == b"{}" and len(calls) == 3
+
+    calls.clear()
+    monkeypatch.setattr(module.sys, "platform", "linux")  # elsewhere a refusal is final
+    with pytest.raises(PermissionError), module.replacing(tmp_path / "b.json") as file:
+        file.write(b"{}")
+    assert len(calls) == 1 and [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []

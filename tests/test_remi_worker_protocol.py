@@ -140,7 +140,8 @@ def test_subprocess_worker_real_ipc_and_crash_recovery(tmp_path):
         # Subsequent job succeeds cleanly on the newly respawned worker process
         res2 = worker.execute(JobEnvelope(job_id="ok-2", seq=3, tab="txt2img", core={"prompt": "after recovery"}))
         assert res2.status == "completed"
-        assert f"pid={hb2.pid}" in (res2.infotext or "")
+        if not (sys.platform == "win32" and sys.prefix != sys.base_prefix):  # the venv launcher, as above
+            assert f"pid={hb2.pid}" in (res2.infotext or "")
         assert worker.status().jobs_completed == 2 and worker.status().jobs_failed == 1
     finally:
         worker.stop()

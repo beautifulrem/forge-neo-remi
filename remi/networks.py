@@ -296,6 +296,21 @@ def read_user_metadata(entry: NetworkEntry) -> dict[str, Any]:
         return {}
 
 
+
+def _replace(temp: str, target: str, *, attempts: int = 20) -> None:
+    """``os.replace``, retried on Windows for a moment: there it fails with "Access is denied" while
+    another writer renames onto the same file, or a reader has it open, and succeeds once they are
+    done. Elsewhere a rename never waits for others."""
+
+    for attempt in range(attempts):
+        try:
+            os.replace(temp, target)
+            return
+        except PermissionError:
+            if sys.platform != "win32" or attempt == attempts - 1:
+                raise
+            time.sleep(0.025 * (attempt + 1))
+
 @contextlib.contextmanager
 def replacing(target: str | os.PathLike) -> Iterator[IO[bytes]]:
     """A file to write that replaces ``target`` whole once it is written: a
@@ -314,7 +329,7 @@ def replacing(target: str | os.PathLike) -> Iterator[IO[bytes]]:
     try:
         with os.fdopen(descriptor, "wb") as file:
             yield file
-        os.replace(temp, target)
+        _replace(temp, os.fspath(target))
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(temp)

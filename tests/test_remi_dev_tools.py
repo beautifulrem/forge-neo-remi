@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import types
@@ -113,7 +114,7 @@ def test_recorder_options():
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
-        (["/abs/ext/scripts/x.py", "--script-rev", "upstream/neo"], "--script-rev takes a repository-relative script path"),
+        ([os.path.abspath("/abs/ext/scripts/x.py"), "--script-rev", "upstream/neo"], "--script-rev takes a repository-relative script path"),  # Windows: with a drive
         (["scripts/xyz_grid.py"], "--out is required"),
         (["extensions-builtin/a/scripts/x.py", "--rev", "HEAD", "--legacy-tree", "/tmp/t"], "not allowed with argument"),
         (["extensions-builtin/a/scripts/x.py", "--tabs", "extras"], "invalid choice"),
