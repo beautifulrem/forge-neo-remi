@@ -19,7 +19,7 @@ import * as React from "react"
 import { cn } from "cn"
 import { lazyModule, loadForUse, prefetch } from "@/lib/lazy-module"
 import type * as Impl from "./dropdown-menu-impl"
-import { finalFocus } from "./final-focus"
+import { finalFocus, pressedOn, useMergedRef } from "./final-focus"
 
 type Module = typeof Impl
 
@@ -54,14 +54,6 @@ function useMenu(part: string): MenuState {
   return menu
 }
 
-/** Whether a pointer event happened over the element (a modal menu's backdrop covers the trigger). */
-function pressedOn(element: HTMLElement | null, event: Event | undefined): boolean {
-  if (!element || !event || !("clientX" in event)) return false
-  const { clientX: x, clientY: y } = event as MouseEvent
-  const rect = element.getBoundingClientRect()
-  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
-}
-
 function DropdownMenu({ open: openProp, defaultOpen = false, onOpenChange, children, ...root }: RootProps) {
   const [ownOpen, setOwnOpen] = React.useState(defaultOpen)
   const open = openProp ?? ownOpen
@@ -89,24 +81,6 @@ function DropdownMenu({ open: openProp, defaultOpen = false, onOpenChange, child
 }
 
 type TriggerProps = React.ComponentProps<Module["DropdownMenuTrigger"]>
-
-/** One callback ref that sets every given ref (the menu's anchor, the consumer's, the render element's). */
-function useMergedRef<T>(first: React.Ref<T> | undefined, second: React.Ref<T> | undefined, third: React.Ref<T> | undefined): React.RefCallback<T> {
-  return React.useCallback(
-    (node: T | null) => {
-      setRef(first, node)
-      setRef(second, node)
-      setRef(third, node)
-    },
-    [first, second, third],
-  )
-}
-
-/** Hands `node` to a callback ref or a ref object. */
-function setRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
-  if (typeof ref === "function") ref(node)
-  else if (ref) ref.current = node
-}
 
 function DropdownMenuTrigger({
   render,

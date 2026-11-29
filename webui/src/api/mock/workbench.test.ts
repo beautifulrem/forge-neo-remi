@@ -3,21 +3,10 @@
  * `fixtures.ts`, `server.ts`) exercising every Workbench endpoint via `handleMockRequest`.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { callMockApi as call } from "@/test/api-fixtures"
 import { mockAdviceFor, mockCapabilitiesForPreset } from "./capabilities"
 import { bootstrap, tabSchema } from "./fixtures"
-import { handleMockRequest } from "./server"
 import { coerceCompareScalar, resetMockWorkbench } from "./workbench"
-
-async function call(method: string, path: string, body?: unknown, headers?: Record<string, string>) {
-  const init: RequestInit = { method, headers: { Accept: "application/json", ...headers } }
-  if (body !== undefined) {
-    init.headers = { Accept: "application/json", "Content-Type": "application/json", ...headers }
-    init.body = JSON.stringify(body)
-  }
-  const response = await handleMockRequest(new Request(`http://localhost/api/v2${path}`, init))
-  const data = response.status === 204 ? undefined : await response.json()
-  return { status: response.status, data }
-}
 
 describe("mock workbench routes", () => {
   const initialPreset = bootstrap.options.forge_preset

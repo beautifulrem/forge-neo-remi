@@ -1,10 +1,11 @@
 /**
- * Where a closing menu or popover sends the focus (Base UI's `finalFocus`):
- * back to its trigger, unless something else has taken it since. Base UI moves
- * it once the popup has faded out, by which time a dialog one of its items
- * opened has already moved the focus inside: sent back to the trigger, typing
- * went nowhere and Ctrl+A selected the page behind the dialog.
+ * Shared trigger/focus helpers for on-demand popups (`dropdown-menu.tsx`,
+ * `popover.tsx`, `select.tsx`): returning focus to the trigger unless a dialog
+ * opened from inside has taken it, detecting outside presses on the trigger,
+ * and forwarding multiple refs onto a trigger element.
  */
+import * as React from "react"
+
 export function finalFocus(trigger: HTMLElement | null, popupId: string): () => HTMLElement | boolean {
   return () => {
     const active = document.activeElement
@@ -12,4 +13,30 @@ export function finalFocus(trigger: HTMLElement | null, popupId: string): () => 
     const ours = active === null || active === document.body || active === trigger || Boolean(document.getElementById(popupId)?.contains(active) || active.closest("[role=menu]"))
     return ours ? (trigger ?? true) : false
   }
+}
+
+/** Whether a pointer event happened over `element` (an outside press that landed on the popup's own trigger). */
+export function pressedOn(element: HTMLElement | null, event: Event | undefined): boolean {
+  if (!element || !event || !("clientX" in event)) return false
+  const { clientX: x, clientY: y } = event as MouseEvent
+  const rect = element.getBoundingClientRect()
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+}
+
+/** Hands `node` to a callback ref or a ref object. */
+export function setRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
+  if (typeof ref === "function") ref(node)
+  else if (ref) ref.current = node
+}
+
+/** One callback ref that sets every given ref (the popup's anchor, the consumer's, the render element's). */
+export function useMergedRef<T>(first: React.Ref<T> | undefined, second: React.Ref<T> | undefined, third?: React.Ref<T>): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      setRef(first, node)
+      setRef(second, node)
+      setRef(third, node)
+    },
+    [first, second, third],
+  )
 }

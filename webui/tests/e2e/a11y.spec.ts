@@ -2,9 +2,8 @@
  * axe-core scans of every page in light and dark: no serious or critical
  * violations (WCAG 2.x A/AA rules plus axe best practices).
  */
-import AxeBuilder from "@axe-core/playwright"
 import { expect, type Locator, type Page, test } from "@playwright/test"
-import { injectFaults, mod, openGenerate, openRoute, presetStorage, setPrompt, type Theme } from "./helpers"
+import { injectFaults, mod, openGenerate, openRoute, presetStorage, scanA11y as scan, setPrompt, type Theme } from "./helpers"
 
 /** A 96×64 solid PNG. */
 const SOURCE_PNG = Buffer.from(
@@ -26,29 +25,6 @@ const PAGES = [
   "ext/json-builder",
   "no-such-page",
 ] as const
-
-async function scan(page: Page) {
-  // Scan the settled page: colours read mid-transition (a toast fading in or
-  // stacking behind a newer one, a popover opening) are not what anyone reads
-  // and made the contrast rule fail at random. Endless animations (spinners)
-  // are left running.
-  await page.waitForFunction(
-    () => document.getAnimations().every((animation) => animation.playState !== "running" || animation.effect?.getTiming().iterations === Infinity),
-    null,
-    { timeout: 5_000 },
-  )
-  const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
-    .analyze()
-  return results.violations
-    .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
-    .map((violation) => ({
-      id: violation.id,
-      impact: violation.impact,
-      help: violation.help,
-      nodes: violation.nodes.slice(0, 5).map((node) => `${node.target.join(" ")} :: ${node.failureSummary?.split("\n").slice(1, 3).join(" ")}`),
-    }))
-}
 
 for (const theme of ["light", "dark"] satisfies Theme[]) {
   test.describe(`axe (${theme})`, () => {
@@ -95,10 +71,7 @@ for (const theme of ["light", "dark"] satisfies Theme[]) {
 
     test("prompt highlighting keeps every token readable", async ({ page }) => {
       await openRoute(page, "txt2img")
-      const prompt = page.getByRole("textbox", { name: "Prompt", exact: true })
-      await prompt.click()
-      await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+A`)
-      await page.keyboard.type("((a cat:1.2)), [day:night:0.5], <lora:watercolor_pastel_v1_0:0.8>, __colors__, BREAK, \\(paren\\), [[b]]")
+      await setPrompt(page, "((a cat:1.2)), [day:night:0.5], <lora:watercolor_pastel_v1_0:0.8>, __colors__, BREAK, \\(paren\\), [[b]]")
       await page.locator("body").click({ position: { x: 5, y: 5 } }) // no selection highlight
       expect(await scan(page)).toEqual([])
     })

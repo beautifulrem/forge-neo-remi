@@ -1,4 +1,5 @@
 /** Shared helpers for the mock-mode end-to-end tests. */
+import AxeBuilder from "@axe-core/playwright"
 import { expect, type Page } from "@playwright/test"
 
 export const mod = process.platform === "darwin" ? "Meta" : "Control"
@@ -37,6 +38,59 @@ export async function setPrompt(page: Page, text: string) {
   await page.keyboard.press(`${mod}+A`)
   await page.keyboard.type(text)
   return prompt
+}
+
+/** Types a value into a numeric field of the form and commits it (case-insensitive whole-label match). */
+export async function setNumber(page: Page, label: string, value: number) {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const box = page.getByRole("textbox", { name: new RegExp(`^${escaped}$`, "i") }).first()
+  await box.fill(String(value))
+  await box.press("Tab")
+  await expect(box).toHaveValue(String(value))
+}
+
+/** Renders a visible two-colour PNG of `width × height` in the page and returns its bytes. */
+export async function makePng(page: Page, width: number, height: number): Promise<Buffer> {
+  const data = await page.evaluate(
+    ([w, h]) => {
+      const canvas = document.createElement("canvas")
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext("2d")!
+      const gradient = ctx.createLinearGradient(0, 0, w, h)
+      gradient.addColorStop(0, "#2a6df4")
+      gradient.addColorStop(1, "#f4b42a")
+      ctx.fillStyle = gradient
+      ctx.fillRect(0, 0, w, h)
+      return canvas.toDataURL("image/png").split(",")[1]!
+    },
+    [width, height] as const,
+  )
+  return Buffer.from(data, "base64")
+}
+
+/** Scans the settled page with axe-core and returns serious or critical WCAG / best-practice violations. */
+export async function scanA11y(page: Page) {
+  await page.waitForFunction(
+    () => document.getAnimations().every((animation) => animation.playState !== "running" || animation.effect?.getTiming().iterations === Infinity),
+    null,
+    { timeout: 5_000 },
+  )
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
+    .analyze()
+  return results.violations
+    .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
+    .map((violation) => ({
+      id: violation.id,
+      impact: violation.impact,
+      help: violation.help,
+      nodes: violation.nodes.slice(0, 5).map((node) => `${node.target.join(" ")} :: ${node.failureSummary?.split("\n").slice(1, 3).join(" ")}`),
+    }))
+}
+
+export async function expectNoA11yViolations(page: Page, context?: string) {
+  expect(await scanA11y(page), context).toEqual([])
 }
 
 /** Collects console errors and uncaught page errors; call `assertClean()` at the end of a test. */

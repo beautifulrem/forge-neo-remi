@@ -7,6 +7,7 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { useEffect, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
+import { useElementWidth } from "@/lib/use-element-width"
 import { cn } from "@/lib/utils"
 import { HistoryEmpty } from "./HistoryEmpty"
 import { selectedItem, useSession } from "./session-store"
@@ -21,19 +22,6 @@ const CELL_MIN_PX = 104
 const STRIP_CELL_PX = 76
 const GAP_PX = 6
 
-function useWidth(element: HTMLElement | null): number {
-  const [width, setWidth] = useState(0)
-  useEffect(() => {
-    if (!element) return
-    const update = () => setWidth(element.clientWidth)
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [element])
-  return width
-}
-
 export function HistoryGrid({ onOpen, orientation = "grid", className }: HistoryGridProps) {
   // TanStack Virtual's virtualizer is a mutable object the React Compiler must not memoise.
   "use no memo"
@@ -42,7 +30,7 @@ export function HistoryGrid({ onOpen, orientation = "grid", className }: History
   const items = useSession((s) => s.items)
   const current = useSession((s) => selectedItem(s)?.key ?? null)
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
-  const width = useWidth(scroller)
+  const width = useElementWidth(scroller)
   const strip = orientation === "strip"
   const columns = strip ? 1 : Math.max(2, Math.floor((width + GAP_PX) / (CELL_MIN_PX + GAP_PX)))
   const cell = strip ? STRIP_CELL_PX : Math.max(48, (width - GAP_PX * (columns - 1)) / columns)

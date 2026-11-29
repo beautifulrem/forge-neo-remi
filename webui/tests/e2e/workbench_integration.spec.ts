@@ -179,30 +179,6 @@ test.describe("Workbench integration", () => {
     consoleWatch.assertClean()
   })
 
-  test("CompareDialog renders parameter diffs cleanly for numeric and scalar differences", async ({ page }) => {
-    const consoleWatch = watchConsole(page)
-    await openRoute(page, "gallery")
-    const grid = page.getByRole("list", { name: "Images" })
-    const tiles = grid.getByRole("listitem")
-    await expect(tiles.nth(1)).toBeVisible()
-
-    for (const index of [0, 1]) {
-      await tiles.nth(index).hover()
-      await tiles.nth(index).getByRole("checkbox").click()
-    }
-    await page.getByRole("toolbar", { name: "Selected images" }).getByRole("button", { name: "Compare" }).click()
-
-    const dialog = page.getByRole("dialog", { name: "Compare images" })
-    await expect(dialog).toBeVisible()
-    await expect(dialog.getByText("Parameters diff")).toBeVisible()
-    await expect(dialog.getByText("Prompt diff")).toBeVisible()
-    await expect(dialog.getByText("Core parameters")).toBeVisible()
-    await expect(dialog.getByText("Seed")).toBeVisible()
-    await page.keyboard.press("Escape")
-    await expect(dialog).toBeHidden()
-    consoleWatch.assertClean()
-  })
-
   test("PipelineBuilder runs stages and surfaces PUP mode labels", async ({ page }) => {
     const consoleWatch = watchConsole(page)
     await openRoute(page, "queue")

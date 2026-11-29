@@ -3,17 +3,14 @@
  * transform. Screen coordinates are CSS pixels relative to the editor
  * viewport's top-left corner; `screen = image * scale + offset`.
  */
+import { clamp, pinchViewWithin, type Point, type Size, type View, zoomViewAt } from "@/lib/view-zoom"
 
-export type Point = { x: number; y: number }
-export type Size = { width: number; height: number }
+export { clamp, type Point, type Size, type View }
 /** Integer pixel rectangle (`x`, `y` inclusive, `width`/`height` ≥ 0). */
 export type Rect = { x: number; y: number; width: number; height: number }
-export type View = { scale: number; x: number; y: number }
 
 export const MIN_SCALE = 0.02
 export const MAX_SCALE = 32
-
-export const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
 export const EMPTY_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 }
 
@@ -63,9 +60,7 @@ export function centerView(image: Size, viewport: Size, scale: number): View {
 
 /** Zooms by `factor` keeping the image point under the screen point `at` in place. */
 export function zoomAt(view: View, factor: number, at: Point): View {
-  const scale = clamp(view.scale * factor, MIN_SCALE, MAX_SCALE)
-  const k = scale / view.scale
-  return { scale, x: at.x - (at.x - view.x) * k, y: at.y - (at.y - view.y) * k }
+  return zoomViewAt(view, factor, at, MIN_SCALE, MAX_SCALE)
 }
 
 /**
@@ -88,9 +83,6 @@ export function wheelZoomFactor(deltaY: number, deltaMode = 0): number {
   return Math.exp(-clamp(pixels, -240, 240) / 300)
 }
 
-const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
-const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
-
 /**
  * Two-finger gesture: `start` is the view when the second finger landed,
  * `from` the two points then and `to` now (screen coordinates). Zooms by the
@@ -98,12 +90,7 @@ const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y +
  * midpoint.
  */
 export function pinchView(start: View, from: readonly [Point, Point], to: readonly [Point, Point]): View {
-  const before = distance(from[0], from[1])
-  const factor = before > 0 ? distance(to[0], to[1]) / before : 1
-  const m0 = midpoint(from[0], from[1])
-  const m1 = midpoint(to[0], to[1])
-  const zoomed = zoomAt(start, factor, m0)
-  return { scale: zoomed.scale, x: zoomed.x + m1.x - m0.x, y: zoomed.y + m1.y - m0.y }
+  return pinchViewWithin(start, from, to, MIN_SCALE, MAX_SCALE)
 }
 
 /** Zoom steps of the +/− buttons and keys. */

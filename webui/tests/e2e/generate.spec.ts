@@ -1,28 +1,6 @@
 /** Generate page against the mock backend. */
 import { expect, type Locator, type Page, test } from "@playwright/test"
-
-const mod = process.platform === "darwin" ? "Meta" : "Control"
-
-async function open(page: Page, tab: "txt2img" | "img2img" = "txt2img") {
-  await page.goto(`/#/${tab}`)
-  await expect(page.getByRole("textbox", { name: "Prompt", exact: true })).toBeVisible()
-}
-
-async function setPrompt(page: Page, text: string) {
-  const prompt = page.getByRole("textbox", { name: "Prompt", exact: true })
-  await prompt.click()
-  await page.keyboard.press(`${mod}+A`)
-  await page.keyboard.type(text)
-  return prompt
-}
-
-/** Types a value into a numeric field of the form (a slider's box, the seed) and commits it. */
-async function setNumber(page: Page, label: string, value: number) {
-  const box = page.getByRole("textbox", { name: label, exact: true }).first()
-  await box.fill(String(value))
-  await box.press("Tab")
-  await expect(box).toHaveValue(String(value))
-}
+import { mod, openGenerate as open, setNumber, setPrompt } from "./helpers"
 
 /** The Generate button while none of the form's runs is in flight (it reads "Queue another" meanwhile). */
 const idleGenerate = (page: Page) => page.getByRole("button", { name: /^Generate\b(?! several)/ }).first()

@@ -6,20 +6,14 @@ import { getFormStore } from "@/ui/form-store"
 import { registerPendingWrite } from "@/ui/pending-writes"
 import { claimTabId, TAB_CHANNEL, TAB_ID_KEY, type TabClaim } from "@/lib/tab-identity"
 import { tabOwners } from "@/ui/tab"
+import { recordApiFetch } from "@/test/fetch-recorder"
 import { finishExtras, interruptExtras, resetExtrasRuns, resyncExtras, runExtras, singleSource, useExtrasRuns, wireExtrasRuns } from "./run"
 
-function mockFetch(answer: (method: string, path: string) => [number, unknown]) {
-  const calls: { method: string; path: string; body: unknown }[] = []
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const request = input as Request
-    const path = new URL(request.url).pathname.replace("/api/v2", "")
-    const text = request.method === "GET" ? "" : await request.text()
-    calls.push({ method: request.method, path, body: text ? JSON.parse(text) : undefined })
-    const [status, data] = answer(request.method, path)
-    return new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } })
+const mockFetch = (answer: (method: string, path: string) => [number, unknown]) =>
+  recordApiFetch(({ method, path }) => {
+    const [status, body] = answer(method, path)
+    return { status, body }
   })
-  return calls
-}
 
 describe("extras runs", () => {
   beforeEach(() => {

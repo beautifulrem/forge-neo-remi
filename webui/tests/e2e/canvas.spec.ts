@@ -1,27 +1,6 @@
 /** The img2img image editor against the mock backend. */
 import { expect, type Locator, type Page, test } from "@playwright/test"
-
-const mod = process.platform === "darwin" ? "Meta" : "Control"
-
-/** A PNG made in the page (a gradient, so the image is visibly there). */
-async function makePng(page: Page, width: number, height: number): Promise<Buffer> {
-  const data = await page.evaluate(
-    ([w, h]) => {
-      const canvas = document.createElement("canvas")
-      canvas.width = w
-      canvas.height = h
-      const ctx = canvas.getContext("2d")!
-      const gradient = ctx.createLinearGradient(0, 0, w, h)
-      gradient.addColorStop(0, "#2a6df4")
-      gradient.addColorStop(1, "#f4b42a")
-      ctx.fillStyle = gradient
-      ctx.fillRect(0, 0, w, h)
-      return canvas.toDataURL("image/png").split(",")[1]!
-    },
-    [width, height] as const,
-  )
-  return Buffer.from(data, "base64")
-}
+import { makePng, mod } from "./helpers"
 
 /** An opaque black PNG with a white rectangle over its left half (an uploaded mask: white = masked). */
 async function makeMask(page: Page, width: number, height: number): Promise<Buffer> {

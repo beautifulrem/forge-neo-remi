@@ -5,6 +5,7 @@ import { tabSchema } from "@/api/mock/fixtures"
 import { keys, queryClient } from "@/api/queries"
 import type { Job } from "@/api/types"
 import { jobOf } from "@/test/api-fixtures"
+import { recordApiFetch } from "@/test/fetch-recorder"
 import { getFormStore } from "@/ui/form-store"
 import { registerPendingWrite } from "@/ui/pending-writes"
 import { tabOwners } from "@/ui/tab"
@@ -13,26 +14,16 @@ import { HistoryList } from "./HistoryList"
 import { ImportDialog } from "./ImportDialog"
 import { PendingList } from "./PendingList"
 
-type Call = { method: string; path: string; body: unknown }
-
 // Rendering is slow in jsdom when the whole suite runs in parallel.
 configure({ asyncUtilTimeout: 5_000 })
 
 /** Answers `fetch` from `routes` ("METHOD /path" → [status, body]); records every call. */
-function mockFetch(routes: Record<string, [number, unknown] | ((body: unknown) => [number, unknown])>) {
-  const calls: Call[] = []
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const request = input as Request
-    const path = new URL(request.url).pathname.replace("/api/v2", "")
-    const text = request.method === "GET" ? "" : await request.text()
-    const body = text ? (JSON.parse(text) as unknown) : undefined
-    calls.push({ method: request.method, path, body })
-    const route = routes[`${request.method} ${path}`]
+const mockFetch = (routes: Record<string, [number, unknown] | ((body: unknown) => [number, unknown])>) =>
+  recordApiFetch(({ method, path, body }) => {
+    const route = routes[`${method} ${path}`]
     const [status, data] = typeof route === "function" ? route(body) : (route ?? [200, {}])
-    return new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } })
+    return { status, body: data }
   })
-  return calls
-}
 
 const queued = (id: string, seq: number, priority = 0): Job => ({ ...jobOf(id, "queued"), seq, priority, summary: `job ${id}` })
 

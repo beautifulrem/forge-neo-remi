@@ -4,22 +4,13 @@
  * `react/only-export-components` and allow fast unit tests.
  */
 
+import { reducedRatio } from "@/lib/aspect-ratio"
+
 export type ViewfinderMetrics = {
   width: number
   height: number
   ratio: string
   megapixels: string
-}
-
-function gcd(a: number, b: number): number {
-  let x = Math.abs(Math.round(a))
-  let y = Math.abs(Math.round(b))
-  while (y !== 0) {
-    const t = x % y
-    x = y
-    y = t
-  }
-  return x || 1
 }
 
 function positiveInt(value: unknown, fallback: number): number {
@@ -31,9 +22,7 @@ function positiveInt(value: unknown, fallback: number): number {
 export function viewfinderMetrics(rawWidth: unknown, rawHeight: unknown): ViewfinderMetrics {
   const width = positiveInt(rawWidth, 1024)
   const height = positiveInt(rawHeight, 1024)
-  const d = gcd(width, height)
-  const rw = width / d
-  const rh = height / d
+  const [rw, rh] = reducedRatio(width, height)
   const ratio =
     rw <= 32 && rh <= 32
       ? `${rw}:${rh}`

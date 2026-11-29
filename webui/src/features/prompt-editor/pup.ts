@@ -5,6 +5,7 @@
  */
 import { api } from "@/api/endpoints"
 import type { PromptUpsampled, PromptUpsampleRequest } from "@/api/types"
+import { reducedRatio } from "@/lib/aspect-ratio"
 import type { FormState } from "@/ui/form-store"
 
 export const PUP_FAMILIES = ["auto", "flux3", "qwen21", "moss", "fibo", "zimage", "ernie", "anima"] as const
@@ -55,25 +56,12 @@ export function detectPupFamily(preset?: string | null, checkpoint?: string | nu
   return "auto"
 }
 
-function gcd(a: number, b: number): number {
-  let x = Math.abs(Math.round(a))
-  let y = Math.abs(Math.round(b))
-  while (y !== 0) {
-    const t = x % y
-    x = y
-    y = t
-  }
-  return x || 1
-}
-
 /** Turns form dimensions into a concise aspect ratio (`16:9`, `1:1`, or `WxH` for unusual sizes). */
 export function formatAspectRatio(width: unknown, height: unknown): string | null {
   const w = Number(width)
   const h = Number(height)
   if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null
-  const d = gcd(w, h)
-  const rw = Math.round(w / d)
-  const rh = Math.round(h / d)
+  const [rw, rh] = reducedRatio(w, h)
   if (rw <= 21 && rh <= 21) return `${rw}:${rh}`
   return `${Math.round(w)}x${Math.round(h)}`
 }

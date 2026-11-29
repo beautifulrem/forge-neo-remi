@@ -7,22 +7,16 @@ import { keys, queryClient } from "@/api/queries"
 import { useSession } from "@/features/gallery/session-store"
 import { dispatchRun, resetRunControllers, useRuns } from "@/features/progress/run-controller"
 import { getFormStore } from "@/ui/form-store"
+import { type RecordedRequest, recordApiFetch } from "@/test/fetch-recorder"
 import GeneratePage from "./index"
 
-type Call = { path: string; method: string; body: unknown }
+type Call = RecordedRequest
 
-function mockServer(jobs: (body: unknown) => [number, unknown]) {
-  const calls: Call[] = []
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const request = input as Request
-    const path = new URL(request.url).pathname.replace("/api/v2", "")
-    const body = request.method === "POST" && path === "/jobs" ? await request.json() : undefined
-    calls.push({ path, method: request.method, body })
-    const [status, data] = path === "/jobs" && request.method === "POST" ? jobs(body) : [200, path === "/jobs" ? { items: [] } : {}]
-    return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } })
+const mockServer = (jobs: (body: unknown) => [number, unknown]) =>
+  recordApiFetch(({ method, path, body }) => {
+    const [status, data] = path === "/jobs" && method === "POST" ? jobs(body) : [200, path === "/jobs" ? { items: [] } : {}]
+    return { status, body: data }
   })
-  return calls
-}
 
 async function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

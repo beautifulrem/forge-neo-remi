@@ -431,7 +431,29 @@ describe("JSON Builder page", () => {
     for (const { tab, core } of before) expect(getFormStore(tab).getState().values.core).toEqual(core)
   })
 
-  it("drops the styles answer when the field changed while the dialog stays open", async () => {
+  it.each([
+    ["the field changed while the dialog stays open", () => act(() => useBuilder.getState().set({ caption: "typed meanwhile" })), "styled caption", "typed meanwhile", true],
+    [
+      "the dialog closed with the value unchanged",
+      async (dialog: HTMLElement) => {
+        fireEvent.keyDown(dialog, { key: "Escape" })
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+      },
+      "late answer",
+      "a room",
+      false,
+    ],
+    [
+      "a load replaced the draft, even with the same caption",
+      () => {
+        const draft = decompilePrompt(COMPILED, 1024, 768)
+        act(() => useBuilder.getState().load({ ...draft, summary: { ...draft.summary, caption: "a room" } }))
+      },
+      "styled caption",
+      "a room",
+      false,
+    ],
+  ] as const)("drops the styles answer when %s", async (_reason, intervene, answer, expectedCaption, dialogOpen) => {
     let resolve: (v: { prompt: string; negative_prompt: string }) => void = () => {}
     const pending = new Promise<{ prompt: string; negative_prompt: string }>((r) => (resolve = r))
     vi.spyOn(api.styles, "apply").mockReturnValue(pending)
@@ -442,55 +464,14 @@ describe("JSON Builder page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Prompt styles" }))
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply styles" }))
     await waitFor(() => expect(api.styles.apply).toHaveBeenCalled())
-    act(() => useBuilder.getState().set({ caption: "typed meanwhile" }))
+    await intervene(dialog)
     await act(async () => {
-      resolve({ prompt: "styled caption", negative_prompt: "" })
+      resolve({ prompt: answer, negative_prompt: "" })
       await pending
     })
-    expect(useBuilder.getState().caption).toBe("typed meanwhile")
-    expect(screen.getByRole("dialog")).toBeTruthy()
-  })
-
-  it("drops the styles answer when the dialog closed with the value unchanged", async () => {
-    let resolve: (v: { prompt: string; negative_prompt: string }) => void = () => {}
-    const pending = new Promise<{ prompt: string; negative_prompt: string }>((r) => (resolve = r))
-    vi.spyOn(api.styles, "apply").mockReturnValue(pending)
-    useBuilder.getState().set({ caption: "a room" })
-    renderPage()
-    fireEvent.click(screen.getByRole("button", { name: "Edit the summary caption in the field editor" }))
-    const dialog = await screen.findByRole("dialog")
-    fireEvent.click(within(dialog).getByRole("button", { name: "Prompt styles" }))
-    fireEvent.click(within(dialog).getByRole("button", { name: "Apply styles" }))
-    await waitFor(() => expect(api.styles.apply).toHaveBeenCalled())
-    fireEvent.keyDown(dialog, { key: "Escape" })
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-    await act(async () => {
-      resolve({ prompt: "late answer", negative_prompt: "" })
-      await pending
-    })
-    expect(useBuilder.getState().caption).toBe("a room")
-  })
-
-  it("drops the styles answer when a load replaced the draft, even with the same caption", async () => {
-    let resolve: (v: { prompt: string; negative_prompt: string }) => void = () => {}
-    const pending = new Promise<{ prompt: string; negative_prompt: string }>((r) => (resolve = r))
-    vi.spyOn(api.styles, "apply").mockReturnValue(pending)
-    useBuilder.getState().set({ caption: "a room" })
-    renderPage()
-    fireEvent.click(screen.getByRole("button", { name: "Edit the summary caption in the field editor" }))
-    const dialog = await screen.findByRole("dialog")
-    fireEvent.click(within(dialog).getByRole("button", { name: "Prompt styles" }))
-    fireEvent.click(within(dialog).getByRole("button", { name: "Apply styles" }))
-    await waitFor(() => expect(api.styles.apply).toHaveBeenCalled())
-    // a load carrying the same caption still invalidates the pending answer
-    const draft = decompilePrompt(COMPILED, 1024, 768)
-    act(() => useBuilder.getState().load({ ...draft, summary: { ...draft.summary, caption: "a room" } }))
-    await act(async () => {
-      resolve({ prompt: "styled caption", negative_prompt: "" })
-      await pending
-    })
-    expect(useBuilder.getState().caption).toBe("a room")
-    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(useBuilder.getState().caption).toBe(expectedCaption)
+    if (dialogOpen) expect(screen.getByRole("dialog")).toBeTruthy()
+    else expect(screen.queryByRole("dialog")).toBeNull()
   })
 
   it("keeps the value and the style selection when applying styles fails", async () => {

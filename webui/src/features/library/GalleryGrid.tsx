@@ -29,6 +29,7 @@ import { useTranslation } from "react-i18next"
 import { LoadMoreStatus } from "@/components/LoadMoreStatus"
 import { api } from "@/api/endpoints"
 import type { GalleryItem } from "@/api/types"
+import { useElementWidth } from "@/lib/use-element-width"
 import { cn } from "@/lib/utils"
 import { splitInfotext } from "@/features/infotext/display"
 import type { GalleryLayout } from "./filters"
@@ -59,19 +60,6 @@ type GalleryGridProps = {
   onLoadMore: () => void
   /** Total count for screen readers (`aria-setsize`). */
   total?: number
-}
-
-function useWidth(element: HTMLElement | null): number {
-  const [width, setWidth] = useState(0)
-  useEffect(() => {
-    if (!element) return
-    const update = () => setWidth(Math.max(0, element.clientWidth - PADDING * 2))
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [element])
-  return width
 }
 
 /**
@@ -227,7 +215,7 @@ export function GalleryGrid(props: GalleryGridProps) {
   const { t } = useTranslation()
   const { items, layout, size, selected, hasMore, loadingMore, loadFailed = false, onLoadMore } = props
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
-  const width = useWidth(scroller)
+  const width = useElementWidth(scroller, PADDING * 2)
   const barRoom = usePinnedRoom(scroller)
   const target = TILE_SIZES[size]
   // Recomputed when the items, width or layout change, not on every scroll frame.

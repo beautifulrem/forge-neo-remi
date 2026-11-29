@@ -12,7 +12,7 @@
  * (`tools/smoke_real.py --browser`, docs/remi-webui/testing.md).
  */
 import { expect, type Page, test } from "@playwright/test"
-import { mod, openGenerate, overrideBootstrap, REAL_SERVER } from "./helpers"
+import { mod, openGenerate, overrideBootstrap, REAL_SERVER, setNumber } from "./helpers"
 
 type Probe = {
   wake: { requests: number; held: number }
@@ -100,15 +100,6 @@ async function installProbes(page: Page) {
 }
 
 const probe = (page: Page) => page.evaluate(() => (window as unknown as ProbeWindow).__probe)
-
-/** Types a value into a numeric field of the form and commits it. The label is matched whole but
- * case-insensitively: the real server's schema says "Sampling Steps", the mock's "Sampling steps". */
-async function setNumber(page: Page, label: string, value: number) {
-  const box = page.getByRole("textbox", { name: new RegExp(`^${label}$`, "i") }).first()
-  await box.fill(String(value))
-  await box.press("Tab")
-  await expect(box).toHaveValue(String(value))
-}
 
 /** Small, short runs (a real model generates in seconds). */
 async function quickRuns(page: Page, steps = REAL_SERVER ? 6 : 3) {

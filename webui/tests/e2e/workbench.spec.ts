@@ -8,32 +8,8 @@
  * - JSON Builder Bria Fibo 2.0 VGL schema mode & CC BY-NC 4.0 license badge
  * Every flow asserts zero console/page errors and zero serious/critical axe-core violations.
  */
-import AxeBuilder from "@axe-core/playwright"
-import { expect, type Page, test } from "@playwright/test"
-import { openGenerate, openRoute, presetStorage, watchConsole } from "./helpers"
-
-async function expectNoA11yViolations(page: Page, context: string) {
-  await page.waitForFunction(
-    () =>
-      document
-        .getAnimations()
-        .every((animation) => animation.playState !== "running" || animation.effect?.getTiming().iterations === Infinity),
-    null,
-    { timeout: 5_000 },
-  )
-  const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
-    .analyze()
-  const serious = results.violations
-    .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
-    .map((violation) => ({
-      id: violation.id,
-      impact: violation.impact,
-      help: violation.help,
-      nodes: violation.nodes.slice(0, 5).map((node) => `${node.target.join(" ")} :: ${node.failureSummary?.split("\n").slice(1, 3).join(" ")}`),
-    }))
-  expect(serious, context).toEqual([])
-}
+import { expect, test } from "@playwright/test"
+import { expectNoA11yViolations, openGenerate, openRoute, presetStorage, watchConsole } from "./helpers"
 
 test.describe("studio workbench", () => {
   test("generate: worker health pill, workflow advice one-click fix, and model capability badges", async ({ page }) => {
@@ -114,6 +90,8 @@ test.describe("studio workbench", () => {
     await expect(compareDialog).toBeVisible()
     await expect(compareDialog.getByText("Parameters diff")).toBeVisible()
     await expect(compareDialog.getByText("Prompt diff")).toBeVisible()
+    await expect(compareDialog.getByText("Core parameters")).toBeVisible()
+    await expect(compareDialog.getByText("Seed")).toBeVisible()
     await expect(compareDialog.getByRole("button", { name: "Apply A to form" })).toBeVisible()
     await expect(compareDialog.getByRole("button", { name: "Apply B to form" })).toBeVisible()
 

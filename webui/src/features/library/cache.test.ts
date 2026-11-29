@@ -5,10 +5,9 @@ import type { GalleryItem, GalleryQuery } from "@/api/types"
 import { boardKeys } from "./boards-api"
 import { batches, galleryKeys, MAX_BATCH, onNewOutputs, onOutputsChanged } from "./cache"
 import { downloadZip, galleryListQuery, removeOutputs, starOutputs } from "./queries"
+import { type RecordedRequest, recordApiFetch } from "@/test/fetch-recorder"
 
 vi.mock("@/features/gallery/files", () => ({ downloadFile: vi.fn(), copyText: vi.fn() }))
-
-type Call = { method: string; path: string; query: URLSearchParams; body: unknown }
 
 const item = (id: string, extra: Partial<GalleryItem> = {}): GalleryItem => ({
   id,
@@ -25,20 +24,11 @@ const item = (id: string, extra: Partial<GalleryItem> = {}): GalleryItem => ({
   ...extra,
 })
 
-function mockFetch(answer: (call: Call) => unknown = () => ({ count: 1 })) {
-  const calls: Call[] = []
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const request = input as Request
-    const url = new URL(request.url)
-    const text = request.method === "GET" ? "" : await request.text()
-    const call = { method: request.method, path: url.pathname.replace("/api/v2", ""), query: url.searchParams, body: text ? JSON.parse(text) : undefined }
-    calls.push(call)
+const mockFetch = (answer: (call: RecordedRequest) => unknown = () => ({ count: 1 })) =>
+  recordApiFetch((call) => {
     const data = answer(call)
-    if (data instanceof Response) return data
-    return new Response(JSON.stringify(data ?? {}), { status: 200, headers: { "Content-Type": "application/json" } })
+    return data instanceof Response ? data : { body: data ?? {} }
   })
-  return calls
-}
 
 function seed(query: GalleryQuery, pages: GalleryItem[][], total: number) {
   queryClient.setQueryData(galleryKeys.list(query), {

@@ -6,20 +6,13 @@ import { useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
 import { resetExtrasRuns, useExtrasRuns } from "@/features/extras/run"
 import { getFormStore } from "@/ui/form-store"
+import { recordApiFetch } from "@/test/fetch-recorder"
 import ExtrasPage from "./index"
 
-function mockFetch() {
-  const calls: { method: string; path: string; body: unknown }[] = []
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const request = input as Request
-    const path = new URL(request.url).pathname.replace("/api/v2", "")
-    const text = request.method === "GET" ? "" : await request.text()
-    calls.push({ method: request.method, path, body: text ? JSON.parse(text) : undefined })
-    const data = path === "/jobs" ? { job_id: "e1", job_ids: ["e1"], seq: 1 } : path === "/schema/extras" ? extrasSchema : {}
-    return new Response(JSON.stringify(data), { status: path === "/jobs" ? 201 : 200, headers: { "Content-Type": "application/json" } })
-  })
-  return calls
-}
+const mockFetch = () =>
+  recordApiFetch(({ path }) =>
+    path === "/jobs" ? { status: 201, body: { job_id: "e1", job_ids: ["e1"], seq: 1 } } : { body: path === "/schema/extras" ? extrasSchema : {} },
+  )
 
 describe("extras page", () => {
   beforeEach(() => {

@@ -4,7 +4,7 @@
  * generated image sent to Extras; Hires. fix and Refiner values in a txt2img job and its infotext.
  */
 import { expect, type Page, test } from "@playwright/test"
-import { injectFaults, mod, openGenerate, openRoute, presetStorage, setPrompt, watchConsole } from "./helpers"
+import { injectFaults, makePng, mod, openGenerate, openRoute, presetStorage, setPrompt, watchConsole } from "./helpers"
 
 type MockModule = { handleMockRequest: (request: Request) => Promise<Response> }
 
@@ -20,25 +20,6 @@ async function lastJob(page: Page, tab: string): Promise<{ core: Record<string, 
     const list = (await get(`/jobs?tab=${jobTab}&limit=1`)) as { items: { id: string }[] }
     return get(`/jobs/${list.items[0]!.id}`)
   }, tab)
-}
-
-/** A PNG of the given size, drawn in the page. */
-async function makePng(page: Page, width: number, height: number): Promise<Buffer> {
-  const data = await page.evaluate(
-    ([w, h]) => {
-      const canvas = document.createElement("canvas")
-      canvas.width = w
-      canvas.height = h
-      const ctx = canvas.getContext("2d")!
-      ctx.fillStyle = "#16a34a"
-      ctx.fillRect(0, 0, w, h)
-      ctx.fillStyle = "#f59e0b"
-      ctx.fillRect(w / 4, h / 4, w / 2, h / 2)
-      return canvas.toDataURL("image/png").split(",")[1]!
-    },
-    [width, height] as const,
-  )
-  return Buffer.from(data, "base64")
 }
 
 // The mock server's module URL is read from the resource timings: the dev server loads a few hundred

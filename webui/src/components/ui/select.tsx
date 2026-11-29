@@ -18,6 +18,7 @@ import * as React from "react"
 import { cn } from "cn"
 import { lazyModule, loadForUse, prefetch, standInFocus } from "@/lib/lazy-module"
 import type * as Impl from "./select-impl"
+import { useMergedRef } from "./final-focus"
 import { SELECT_TRIGGER_CLASS, SELECT_VALUE_CLASS } from "./select-styles"
 
 const implementation = lazyModule<typeof Impl>(() => import("./select-impl"))
@@ -166,12 +167,8 @@ function LoadedTrigger({ root, ref, ...props }: TriggerProps & { root: RootState
     element.current?.focus()
     element.current?.click()
   }, [root])
-  const setRef = (node: HTMLButtonElement | null) => {
-    element.current = node
-    if (typeof ref === "function") ref(node)
-    else if (ref) (ref as React.RefObject<HTMLButtonElement | null>).current = node
-  }
-  return <Trigger {...props} ref={setRef} />
+  const triggerRef = useMergedRef<HTMLButtonElement>(element, ref as React.Ref<HTMLButtonElement> | undefined)
+  return <Trigger {...props} ref={triggerRef} />
 }
 
 function SelectTrigger(props: TriggerProps) {

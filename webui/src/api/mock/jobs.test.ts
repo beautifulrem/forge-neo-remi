@@ -1,16 +1,6 @@
 /** The mock's `POST /jobs` keeps the server's contract: one job per `Idempotency-Key`. */
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { handleMockRequest } from "./server"
-
-async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
-  const init: RequestInit = { method, headers: { Accept: "application/json", ...headers } }
-  if (body !== undefined) {
-    init.headers = { ...init.headers, "Content-Type": "application/json" }
-    init.body = JSON.stringify(body)
-  }
-  const response = await handleMockRequest(new Request(`http://localhost/api/v2${path}`, init))
-  return { status: response.status, data: (await response.json()) as Record<string, unknown> }
-}
+import { callMockApi as call } from "@/test/api-fixtures"
 
 const job = { tab: "txt2img", core: { prompt: "a cat" }, scripts: {} }
 

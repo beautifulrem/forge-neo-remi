@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { View } from "../core/geometry"
+import { isPainting } from "../state/activity"
 import type { Tool } from "../state/tools"
 import { EditorDocument } from "./document"
 import { type CursorState, Interaction, type InteractionContext } from "./interaction"
@@ -475,5 +476,29 @@ describe("destroy", () => {
     const begin = vi.spyOn(doc, "beginStroke")
     host.dispatchEvent(pointer("pointerdown", 4, 4))
     expect(begin).not.toHaveBeenCalled()
+  })
+
+  it("commits a stroke in progress when the editor goes away (never throws the paint away)", () => {
+    const { doc, host, interaction } = setup({ layer: { key: "mask", kind: "mask" }, color: null, brush: { size: 6, opacity: 1, softness: 0 } })
+    host.dispatchEvent(pointer("pointerdown", 4, 16))
+    host.dispatchEvent(pointer("pointermove", 20, 16))
+    expect(doc.stroking).toBe(true)
+    expect(isPainting()).toBe(true)
+    interaction.destroy()
+    expect(doc.stroking).toBe(false)
+    expect(isPainting()).toBe(false)
+    expect(doc.isEmpty("mask")).toBe(false)
+    expect(doc.canUndo("mask")).toBe(true)
+  })
+
+  it("leaves a one-finger touch to the page when there is nothing to paint", () => {
+    const { doc, host, interaction } = setup({ layer: null })
+    const down = pointer("pointerdown", 4, 16, { pointerType: "touch" })
+    host.dispatchEvent(down)
+    // Not taken (no preventDefault): the browser scrolls the page.
+    expect(down.defaultPrevented).toBe(false)
+    expect(interaction.busy).toBe(false)
+    expect(doc.stroking).toBe(false)
+    interaction.destroy()
   })
 })

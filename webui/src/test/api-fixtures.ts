@@ -1,5 +1,18 @@
 /** Complete API models for tests (the generated types require every field the server always sends). */
+import { handleMockRequest } from "@/api/mock/server"
 import type { Bootstrap, Job, JobCreated, JobDetail, JobOutput } from "@/api/types"
+
+/** Dispatches an `/api/v2${path}` request directly to the in-process mock server (`handleMockRequest`). */
+export async function callMockApi(method: string, path: string, body?: unknown, headers?: Record<string, string>) {
+  const init: RequestInit = { method, headers: { Accept: "application/json", ...headers } }
+  if (body !== undefined) {
+    init.headers = { Accept: "application/json", "Content-Type": "application/json", ...headers }
+    init.body = JSON.stringify(body)
+  }
+  const response = await handleMockRequest(new Request(`http://localhost/api/v2${path}`, init))
+  const data = response.status === 204 ? undefined : await response.json()
+  return { status: response.status, data }
+}
 
 /** `POST /jobs` answer for one job. */
 export const created = (id: string, seq = 1): JobCreated => ({ job_id: id, job_ids: [id], seq })

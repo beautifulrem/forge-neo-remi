@@ -9,6 +9,7 @@ import { toast } from "sonner"
 import { groupEntries } from "@/features/pnginfo/group"
 import { i18n } from "@/i18n"
 import zhCN from "@/locales/zh-CN.json"
+import { recordApiFetch } from "@/test/fetch-recorder"
 import PngInfoPage from "./index"
 
 const metadata: ImageMetadata = {
@@ -33,18 +34,12 @@ const metadata: ImageMetadata = {
   ],
 }
 
-function mockServer(answer: Partial<ImageMetadata> = {}) {
-  const calls: { method: string; path: string; body: unknown }[] = []
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const request = input as Request
-    const path = new URL(request.url).pathname.replace("/api/v2", "")
-    const text = request.method === "GET" ? "" : await request.text()
-    calls.push({ method: request.method, path, body: text && !text.startsWith("--") ? JSON.parse(text) : text })
-    const data = path === "/pnginfo" ? { ...metadata, ...answer } : path === "/uploads" ? { id: "up1", name: "x.png", width: 1, height: 1, mime: "image/png", size: 1 } : {}
-    return new Response(JSON.stringify(data), { status: path === "/uploads" ? 201 : 200, headers: { "Content-Type": "application/json" } })
-  })
-  return calls
-}
+const mockServer = (answer: Partial<ImageMetadata> = {}) =>
+  recordApiFetch(({ path }) =>
+    path === "/uploads"
+      ? { status: 201, body: { id: "up1", name: "x.png", width: 1, height: 1, mime: "image/png", size: 1 } }
+      : { body: path === "/pnginfo" ? { ...metadata, ...answer } : {} },
+  )
 
 const renderPage = (query?: string) =>
   render(

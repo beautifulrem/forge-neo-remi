@@ -59,62 +59,50 @@ describe("error boundary", () => {
     client.clear()
   })
 
-  // The page fallback showed the server's English detail ("Internal server error (id …); the details
-  // are in the server log") in the Chinese UI: a failed request is explained by its status.
-  it("explains a failed request in the UI language", async () => {
+  // Page and inline boundaries translate server status codes and network failures instead of exposing
+  // raw English details ("Internal server error (id …)") or browser strings ("Failed to fetch").
+  it.each([
+    [
+      "explains a failed request in the UI language",
+      false,
+      async () => vi.fn<() => Promise<string>>().mockRejectedValue(new ApiError(500, "Internal server error (id 0a1b2c); the details are in the server log")),
+      "The server ran into an error (500).",
+      /Internal server error/,
+    ],
+    [
+      "says a request that got no answer in the UI language",
+      false,
+      async () => {
+        vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"))
+        const { api } = await import("@/api/endpoints")
+        return () => api.jobs.list({ limit: 1 }).then(() => "listed")
+      },
+      "The server cannot be reached.",
+      /Failed to fetch/,
+    ],
+    [
+      "explains a failed request inside a form control in the UI language",
+      true,
+      async () => vi.fn<() => Promise<string>>().mockRejectedValue(new ApiError(500, "Internal server error (id 9f9f); the details are in the server log")),
+      "This control failed to render: The server ran into an error (500).",
+      /Internal server error/,
+    ],
+  ] as const)("%s", async (_title, inline, makeLoad, expectedText, hiddenRaw) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    const load = vi.fn<() => Promise<string>>().mockRejectedValue(new ApiError(500, "Internal server error (id 0a1b2c); the details are in the server log"))
+    const load = await makeLoad()
     const client = new QueryClient()
     render(
       <QueryClientProvider client={client}>
-        <ErrorBoundary resetKey="txt2img">
+        <ErrorBoundary {...(inline ? { inline: true } : { resetKey: "txt2img" })}>
           <Suspense fallback={<p>Loading</p>}>
             <Schema load={load} />
           </Suspense>
         </ErrorBoundary>
       </QueryClientProvider>,
     )
-    expect(await screen.findByText("The server ran into an error (500).")).toBeInTheDocument()
-    expect(screen.queryByText(/Internal server error/)).toBeNull()
-    client.clear()
-  })
-
-  // A request that got no answer reached the page view as the browser's "Failed to fetch", and the
-  // inline boundary printed any failed request's English detail after its own sentence.
-  it("says a request that got no answer in the UI language", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"))
-    const { api } = await import("@/api/endpoints")
-    const client = new QueryClient()
-    render(
-      <QueryClientProvider client={client}>
-        <ErrorBoundary resetKey="txt2img">
-          <Suspense fallback={<p>Loading</p>}>
-            <Schema load={() => api.jobs.list({ limit: 1 }).then(() => "listed")} />
-          </Suspense>
-        </ErrorBoundary>
-      </QueryClientProvider>,
-    )
-    expect(await screen.findByText("The server cannot be reached.")).toBeInTheDocument()
-    expect(screen.queryByText(/Failed to fetch/)).toBeNull()
-    client.clear()
-  })
-
-  it("explains a failed request inside a form control in the UI language", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    const load = vi.fn<() => Promise<string>>().mockRejectedValue(new ApiError(500, "Internal server error (id 9f9f); the details are in the server log"))
-    const client = new QueryClient()
-    render(
-      <QueryClientProvider client={client}>
-        <ErrorBoundary inline>
-          <Suspense fallback={<p>Loading</p>}>
-            <Schema load={load} />
-          </Suspense>
-        </ErrorBoundary>
-      </QueryClientProvider>,
-    )
-    expect(await screen.findByRole("alert")).toHaveTextContent("This control failed to render: The server ran into an error (500).")
-    expect(screen.queryByText(/Internal server error/)).toBeNull()
+    if (inline) expect(await screen.findByRole("alert")).toHaveTextContent(expectedText)
+    else expect(await screen.findByText(expectedText)).toBeInTheDocument()
+    expect(screen.queryByText(hiddenRaw)).toBeNull()
     client.clear()
   })
 
