@@ -1,40 +1,21 @@
 # Spectrum vNext for Anima
 
-Forge Neo's built-in Spectrum panel forecasts the hidden feature immediately
-before Anima's final DiT layer. A cached step still executes Anima's timestep
-embedding, AdaLN final layer, unpatchify operation, and native flow-prediction
-conversion. This avoids reusing a denoised output that belongs to an earlier
-timestep. Other model architectures fall back to forecasting the whole model
-output, like upstream Forge Neo's Spectrum.
+Built-in Forge Neo Remi feature-forecasting accelerator. On Anima, forecasts hidden features immediately before the final DiT layer while still running timestep embedding, AdaLN final layer, unpatchify, and flow-prediction conversion on cached steps (avoiding stale denoised reuse). Non-Anima architectures fall back to whole-output forecasting like upstream Spectrum.
 
-Two refresh schedules are available:
+## Refresh Schedules
 
-- **Window** uses Spectrum's growing skip window.
-- **SEA (auto-calibrated)** filters the current latent with SeaCache's
-  spectral-evolution-aware metric. The first run of a matching
-  sampler/CFG/resolution configuration measures a threshold; later runs load
-  that threshold from `<data dir>/cache/spectrum-sea` (the WebUI folder unless
-  `--data-dir` is set).
+- **Window**: grows the step-skip window progressively.
+- **SEA (auto-calibrated)**: gates skips with SeaCache's spectral-evolution-aware metric; first run per sampler/CFG/resolution calibrates and caches the threshold under `<data dir>/cache/spectrum-sea`.
 
-Base, img2img and Hires passes use their actual, independent step count (img2img
-counts only the steps its denoising strength runs), sampler and CFG values when building the forecast and SEA calibration state.
+Base, img2img (counting only executed denoise steps), and Hires. fix passes maintain independent step counts, forecasts, and SEA state.
 
-`Conservative` is the default compatibility policy. It forecasts only simple
-one-branch or standard two-branch Forge CFG batches (also when low VRAM makes
-Forge run uncond and cond as separate calls: both branches are forecast on the
-same steps), invalidates history when
-the latent shape or text conditioning changes, and refuses unknown model
-wrappers. Each branch keeps its own history: when the negative prompt drops
-out of some steps ("Ignore Negative Prompt during Early Steps", "Skip Negative
-Prompt during Later Steps", CFG 1) its history is dropped and rebuilt from
-actual steps while the positive branch keeps caching, and a branch whose DiT
-blocks are replaced for part of the pass (Moss-Image's Skip Layer Guidance)
-rebuilds its history at the switch. `Strict` currently keeps every step actual because Forge does not
-expose stable per-conditioning UUIDs, so Spectrum is not installed at all
-(the option stays for API and infotext compatibility). `Legacy / fastest` is an explicit
-quality-risk opt-in for complex wrapper chains.
+## Compatibility Policies & Memory
 
-The minimum history is `Polynomial Degree + 2`. History tensors remain large,
-but prediction computes regression weights in the small history space and then
-accumulates features one at a time, avoiding a second stacked history tensor
-and a full coefficient matrix at peak VRAM.
+- **Conservative** *(default)*: forecasts standard 1-branch or 2-branch CFG calls (including VRAM-split sequential uncond/cond calls), invalidates on latent-shape or conditioning changes, and rejects unknown wrappers. Tracks per-branch history so negative-prompt drop-out (early/late skip, CFG 1) or mid-pass block swaps (e.g. Moss-Image SLG) rebuild only the affected branch.
+- **Strict**: keeps every step actual (retains option for API/infotext compatibility until Forge exposes per-conditioning UUIDs).
+- **Legacy / fastest**: explicit quality-risk opt-in for complex wrapper chains.
+- **Peak VRAM**: requires at least `Polynomial Degree + 2` history frames; computes regression weights in history space and accumulates features sequentially to avoid a second stacked tensor.
+
+## License & Credits
+
+Adapted from Spectrum (`hanjq17/Spectrum`), `sorryhyun/ComfyUI-Spectrum-KSampler`, and `ruwwww/comfyui-spectrum-sdxl` (MIT); see `NOTICE`.

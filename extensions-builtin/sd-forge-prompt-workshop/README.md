@@ -1,173 +1,50 @@
-# sd-forge-prompt-workshop
+# Prompt Workshop
 
-A **Prompt Workshop** page for [Haoming02/sd-webui-forge-classic](https://github.com/Haoming02/sd-webui-forge-classic) (the `neo` branch), designed for use with the [Anima](https://huggingface.co/circlestone-labs/Anima) image model.
+Built-in Remi WebUI page (`#/ext/prompt-workshop`) for authoring [Anima](https://huggingface.co/circlestone-labs/Anima) prompts and pulling/normalizing tags from **Danbooru**, **Aibooru**, **Gelbooru**, and **Rule34**. In Forge Neo Remi this extension is preinstalled under `extensions-builtin/` (`scripts/prompt_workshop.py`, `localizations/zh_CN.json`). Visibility and ordering follow **Settings → User interface → UI Tab Order / Hide UI Tabs**.
 
-> **Remi WebUI:** the Workshop is a page (`#/ext/prompt-workshop`, in the
-> navigation's pages group). The category boxes are prompt editors with tag
-> completion; the send buttons write the txt2img prompt directly. Booru
-> requests are made only when you click a grab or download button. API keys
-> are write-only: a saved key is never shown again (leave the field empty to
-> keep it, "Clear" removes it).
+## Prompt Builder
 
-Anima expects prompts written in a specific order:
+Anima expects tags ordered as `[quality/meta/year/safety] [subject] [character] [series] [artist] [general]`, lowercase, space-separated, `@`-prefixed artists, and `score_N` underscores preserved.
 
-```
-[quality / meta / year / safety]  [1girl / 1boy / 1other / ...]  [character]  [series]  [artist]  [general]
-```
+- **Six category editors**: full prompt editors (`ui.Text(..., prompt=True)`) with bundled TagComplete Neo autocompletion, weight shortcuts, and bracket checking.
+- **Build Prompt**: merges all six sections in Anima order and deduplicates tags.
+- **Send buttons**: **Send to txt2img Prompt** (append and open txt2img), **Replace txt2img Prompt**, and per-category append buttons (stay on page). **Clear All Fields** resets inputs and grabber state while keeping saved booru credentials.
 
-…with a few format rules: tags are lowercase, words are separated by spaces (not underscores), every artist tag must begin with `@`, and the `score_N` quality tags keep their underscore. The extension provides one box per section, builds prompts in the correct order on demand, and can also pull a random post's tags from **Danbooru, Aibooru, Gelbooru, or Rule34** and rewrite them into Anima's format for you.
+## Booru Tag Grabber
 
-## What the page contains
+Booru requests run server-side only when you click a grab or download button. Grabbed tags can be copied, distributed into the six category boxes, opened on the source site, or sent to JoyCaption.
 
-A page called **Prompt Workshop** (`#/ext/prompt-workshop`), listed in the
-navigation's pages group. Its place follows *Settings → User interface → UI
-Tab Order* (page titles), and *Hide UI Tabs* hides it.
+| Control | Behavior |
+|---|---|
+| Source & Rating | Danbooru, Aibooru, Gelbooru, or Rule34; maps site ratings onto `safe` / `sensitive` / `nsfw` / `explicit` (Rule34 maps *Sensitive* to *Questionable*). |
+| Search tag(s) | Comma-separated tags (Anima or booru style). Anonymous Danbooru/Aibooru searches allow at most **2 tags total** (including rating); Gelbooru/Rule34 have no cap. |
+| Blacklist tags / categories | Drop specific tags or entire categories from grabbed output. |
+| Post-count filter | Optional filter (`≥`, `≤`, `=`, `between`, `not between`) against reported `post_count`, globally or restricted to selected categories (ratings exempt; unknown tags count as 0). |
+| Hunt mode | Requires count filter + ≥ 1 target category. Actively searches for a matching post (server-side `/tags.json` on Danbooru/Aibooru; client-side batch scan on Gelbooru/Rule34). |
+| Grab by post ID | Fetches one exact post from the selected source (applies blacklists and count filter; ignores rating, search tags, and hunt mode). |
 
-### Prompt builder
+### Gelbooru & Rule34 API credentials
 
-- **Six category boxes**, one per section of the Anima tag order: Quality/Meta/Year/Safety, Subject (1girl etc.), Character, Series, Artist, General. Fill in whichever ones you need, in any order.
-- **Build Prompt** consolidates all six into a single comma-separated prompt in the correct order. Duplicate tags across boxes are automatically dropped (Anima uses tag dropout during training, so repeating a tag does not strengthen it).
-- **Send to txt2img Prompt** appends the consolidated prompt to the txt2img positive prompt and opens txt2img; existing text in the prompt is kept. **Replace txt2img Prompt** replaces it instead.
-- **Per-category Send buttons** (one for each of the six category boxes) append just that one box's contents to txt2img. These stay on the Workshop, so you can send several categories in a row.
-- **Clear All Fields** wipes every input on the page, including grabber state, but leaves your saved Gelbooru and Rule34 credentials alone.
+Gelbooru and Rule34 require a free `api_key` and `user_id` on every call (`401 Unauthorized` otherwise). Copy them from [Gelbooru Account → Options](https://gelbooru.com/index.php?page=account&s=options) or [api.rule34.xxx](https://api.rule34.xxx/), paste into the respective credentials panel, and click **Save**. Credentials are stored separately under `<data>/extension-data/sd-forge-prompt-workshop/config.json` (owner-only on POSIX). Saved keys are write-only (never displayed again; leave blank to keep, **Clear** to delete) and only sent to their own booru.
 
-### Booru random tag grabber
+## Tag Normalization Rules
 
-Pulls a random post from **Danbooru**, **Aibooru**, **Gelbooru**, or **Rule34**, reads its tags, and rewrites them into Anima format. Parentheses in tags (like the `(blue archive)` in `mutsuki (blue archive)`) are backslash-escaped automatically so Forge / A1111 doesn't read them as prompt-weighting syntax — you'll see `mutsuki \(blue archive\)` and `@asura \(asurauser\)` in the output.
+| Input | Output | Rule |
+|---|---|---|
+| `Oomuro_Sakurako`, `long_hair` | `oomuro sakurako`, `long hair` | Lowercase, underscores → spaces |
+| `score_7` | `score_7` | Underscore preserved for `score_N` |
+| `nnn yryr` (Artist box), `@@artist` | `@nnn yryr`, `@artist` | Single leading `@` on artists |
+| `mutsuki (blue archive)` | `mutsuki \(blue archive\)` | Parentheses escaped in grabbed tags |
 
-- **Source** — Danbooru, Aibooru, Gelbooru, or Rule34. *Aibooru* is a Danbooru fork dedicated to AI-generated images; *Rule34* is a Gelbooru fork.
-- **Rating filter** — `All ratings`, `Safe / General`, `Sensitive`, `Questionable`, or `Explicit`. On Rule34 there's no separate *Sensitive* rating (it uses the older three-rating system), so picking *Sensitive* there gracefully falls back to *Questionable*.
-- **Search tag(s)** — restrict the random pick to posts that contain specific tags. You can type tags Anima-style (`long hair`) or booru-style (`long_hair`); both work. Multiple tags go in comma-separated. **Important:** anonymous searches on Danbooru and Aibooru are limited to 2 tags total (including the rating tag). The extension checks this before making any request and tells you if you've exceeded it. Gelbooru and Rule34 have no such limit.
-- **Blacklist tags** — a comma-separated list of tags. These are filtered out of the grabbed output (the post still gets pulled, but those tags don't appear in your prompt).
-- **Blacklist categories** — checkboxes for the six tag categories. Ticking one means that whole section is dropped from the grab. For example, ticking *Artist* lets you study a post's general tagging without copying its artist into your prompt.
-- **Filter tags by post count** — when ticked, each tag on the grabbed post is checked against the booru's reported `post_count` using the comparator and threshold(s) you set, and tags that fail the check are dropped. Five comparators are available:
-    - `≥`, `≤`, `=` — single-threshold (use the first threshold box only). Example: `≥ 50` drops obscure artists, one-off characters, and other long-tail tags so they don't bleed into your prompt.
-    - `between` — keep tags whose count is **inside** `[low, high]` (inclusive). Uses both threshold boxes.
-    - `not between` — drop tags whose count is **inside** `[low, high]`. Useful for *omit if greater than 50 but less than 100*-style filters where you want to skip the awkward middle band.
+Subject-count tags (`1girl`, `2boys`, `solo`, etc.) are automatically split from General into Subject, and leading/trailing whitespace is stripped from every tag. On Gelbooru/Rule34, one batched lookup (up to 40 tags/call) resolves tag categories.
 
-    By default the filter applies to **all** tag categories. Use **Apply count filter only to these categories** to scope it to a subset (e.g. only Artist), leaving every other category untouched. Rating text is exempt from the filter; tags the booru doesn't recognise are treated as count 0 (so a `≥` filter drops them). Off by default — no extra API calls are made when off.
-- **Hunt mode** — by default, the count filter runs *after* a random post has been picked, which means you can get a post whose target tags all fail the filter (e.g. you wanted an obscure artist but the random post had a famous one). Hunt mode flips this: it **actively searches** for a post where at least one tag in the target category satisfies the count comparator.
-    - Requires the count filter to be on and at least one target category selected.
-    - On Danbooru and Aibooru this uses the site's `/tags.json` endpoint, which supports server-side filtering by category + post count — fast and precise.
-    - On Gelbooru and Rule34 there's no such endpoint, so the extension scans a batch of candidate posts client-side and picks the first one that satisfies the criteria. This is slower and may give up if no post in the batch matches; in that case just click *Grab Random Tags* again or widen your criteria.
-    - When hunt mode finds a hit, the grab info line is decorated with `🎯 Hunt hit on tag '…'` so you can see what tag landed it.
-- **Grab Random Tags** — runs the grab with the above settings.
-- **🔗 Open Post in New Tab** — opens the source post on the booru's website so you can see the image.
-- **Grab from specific post ID** (collapsible section) — if you already know the post ID of a specific Danbooru, Aibooru, Gelbooru, or Rule34 post you want to learn from, paste it here. Uses the same Source radio as the random grab. The blacklists and count filter apply; rating filter, search tag, and hunt mode don't (you've already picked the exact post).
+## Notes & Troubleshooting
 
-The grabbed tags are shown in a copyable box. A separate button distributes them back into the six category fields so you can edit them before building.
-
-### Gelbooru and Rule34 API credentials
-
-Both Gelbooru and Rule34 **require an `api_key` and `user_id` on every API call**:
-
-- **Gelbooru** added this requirement in mid-2022.
-- **Rule34** added the same requirement in August 2025.
-
-Without credentials, every request to either site returns `401 Unauthorized`. The credentials are free in both cases, and they're stored separately so authenticating to one does not authenticate you to the other.
-
-**Gelbooru:**
-
-1. Log in to Gelbooru.
-2. Go to **Account → Options** ([direct link](https://gelbooru.com/index.php?page=account&s=options)) and scroll to *API Access Credentials* near the bottom of the page. Copy the `api_key` and `user_id` values.
-3. On the Prompt Workshop page, expand the **Gelbooru API credentials** section, paste both values, and click *Save*. The section is open by default until credentials are saved. The saved `api_key` is never shown again (leave the field empty to keep it); *Clear* removes the credentials.
-
-**Rule34:**
-
-1. Log in to Rule34 (`rule34.xxx`).
-2. Visit [api.rule34.xxx](https://api.rule34.xxx/) for the API credentials page and copy the `api_key` and `user_id`.
-3. On the Prompt Workshop page, expand the **Rule34 API credentials** section, paste both values, and click *Save*. Like the Gelbooru section, it's open by default until credentials are saved.
-
-Credentials are written to `extension-data/sd-forge-prompt-workshop/config.json` in Forge's data directory, under prefixed keys so the two sites' credentials don't collide. The file is owner-only on POSIX systems. Each set of credentials is only ever sent to the corresponding booru. **Danbooru and Aibooru** do not require credentials, but their anonymous searches are limited to 2 tags total (including the rating tag).
-
-## Tag autocomplete compatibility
-
-The category boxes and the extra boxes are prompt editors (`ui.Text(...,
-prompt=True)`), the same editor as the txt2img prompt: tag completion from the
-bundled TagComplete Neo, weight editing and the bracket check work there
-without any extension-specific code.
-
-## Tag format rules applied automatically
-
-Whether you type tags or grab them from a booru, the extension applies the rules from the Anima model card:
-
-| Input                 | Output                |
-|-----------------------|-----------------------|
-| `Oomuro_Sakurako`     | `oomuro sakurako`     |
-| `long_hair`           | `long hair`           |
-| `score_7`             | `score_7`  *(underscore preserved — Anima's only exception)* |
-| `nnn yryr` *(in the artist box)* | `@nnn yryr`           |
-| `@@artist`            | `@artist`             |
-
-Booru rating values are mapped onto Anima's vocabulary. Danbooru and Aibooru use `g/s/q/e` (general / sensitive / questionable / explicit); Gelbooru uses spelled-out `general/sensitive/questionable/explicit`; Rule34 uses an older three-rating system (`safe/questionable/explicit`, with `sensitive` mapped to `questionable`). All four become `safe`, `sensitive`, `nsfw`, or `explicit` in the prompt.
-
-Subject-count tags (`1girl`, `2boys`, `multiple girls`, `no humans`, `solo`, etc.) are automatically split out of the general bucket into the Subject field, since the Anima tag order treats them as a separate section.
-
-For Danbooru and Aibooru, the extension uses the API's per-category tag fields directly. For Gelbooru and Rule34, the API only returns a flat tag list per post, so the extension makes one additional call to look up each tag's category (general, artist, copyright/series, character, or meta).
-
-## A few notes about Anima from its author
-
-These are points raised in tdrussell's discussions on the Anima Hugging Face page that are worth knowing while building prompts:
-
-- **Single artist tags work more reliably than multiple.** Multiple `@artist` tags in one prompt tend to degrade style consistency (discussion [#112](https://huggingface.co/circlestone-labs/Anima/discussions/112)).
-- **Prompt weighting with `(tag:1.2)` syntax is not fully implemented yet** (discussion [#135](https://huggingface.co/circlestone-labs/Anima/discussions/135)). It will not behave the same way it does in other models.
-- **Leading whitespace affects output.** `"best quality"` and `" best quality"` (with a leading space) produce slightly different stylistic tendencies (discussion [#57](https://huggingface.co/circlestone-labs/Anima/discussions/57)). The extension strips whitespace from every tag, so you will always be on the no-leading-space side.
-
-## Installation layout
-
-In Forge Neo Remi this extension is preinstalled under `extensions-builtin/`:
-
-```
-extensions-builtin/
-└── sd-forge-prompt-workshop/
-    ├── README.md
-    ├── localizations/zh_CN.json   # zh-CN strings of the page
-    ├── scripts/
-    │   └── prompt_workshop.py     # the page: remi.pages.register(PromptWorkshopPage(...))
-    └── tests/
-```
-
-The page is registered when the WebUI imports `scripts/prompt_workshop.py`
-at startup; there is no JavaScript. Runtime credentials are created under the
-WebUI's data directory, not in this built-in source tree. After editing the
-script, *Reload UI* (Settings → Actions) re-imports it; the page re-renders
-from its schema.
-
-## Troubleshooting
-
-**Prompt Workshop is missing from the navigation** → the extension is disabled
-(*Extensions* page), the page is listed in *Settings → User interface → Hide
-UI Tabs*, or the script failed to import. A failed import is printed with its
-traceback in the server console and listed in `not_ported` of
-`GET /api/v2/app`.
-
-**A button reports an error** → the message is shown under the button (or as
-a toast); the server console has the traceback, with lines prefixed
-`[prompt-workshop]`.
-
-**Booru grab returns `[Gelbooru API credentials not set ...]` or `[Rule34 API credentials not set ...]`** → that booru requires credentials. See the *Gelbooru and Rule34 API credentials* section above.
-
-**Booru grab returns `[error fetching from Gelbooru (count): 401 Unauthorized ...]` or the equivalent for Rule34** → the credentials are entered but the booru is rejecting them. Double-check that the `api_key` and `user_id` were copied exactly from the account / API credentials page (no extra spaces, no missing characters), then click *Save* again on the relevant section. Note that Gelbooru and Rule34 credentials are separate — entering Gelbooru credentials will not authenticate you to Rule34, and vice versa.
-
-**Booru grab returns `[Danbooru's anonymous search is limited to 2 tags ...]` or the equivalent for Aibooru** → this is working as intended. Anonymous Danbooru and Aibooru cap queries at 2 tags total. Use fewer search tags, set Rating filter to *All ratings*, or switch the source to Gelbooru or Rule34.
-
-**Booru grab returns `[no posts matched that search ...]`** → your search tags combined with the rating filter returned zero hits. Loosen the search or change the rating.
-
-**Hunt mode returns `[Hunt mode requires the post-count filter to be enabled ...]` or `[Hunt mode needs at least one target category ...]`** → hunt mode needs both the count filter on and at least one target category ticked under *Apply count filter only to these categories*. It uses those settings to decide which posts qualify, so it can't run without them.
-
-**Hunt mode on Gelbooru / Rule34 keeps coming back empty** → those sites don't support server-side filtering of tags by count, so the extension scans a batch of candidate posts and may not find one that matches. Click *Grab Random Tags* again or widen the count threshold / range. Danbooru and Aibooru don't have this issue because they support precise server-side tag-by-count searches.
-
-**Booru grab returns `[error fetching from ...]` for any other reason** → the WebUI machine couldn't reach the booru. This could be a firewall, DNS, or captive portal issue. The post is fetched server-side from the Forge process, not the browser. The error text in the box is the exception message and usually identifies the problem (`ConnectionError`, `Timeout`, `429 Too Many Requests`, and so on).
-
-**Grab returns nothing or empty tags from Gelbooru or Rule34** → the random page-id occasionally lands on a post with no indexed tags. Click *Grab Random Tags* again.
-
-## Notes on rate limits
-
-- **Danbooru** and **Aibooru** advertise a public rate limit of 10 requests per second; the extension makes at most one or two requests per button click (the post fetch plus, when the count filter is on, a tags-info lookup).
-- **Gelbooru** and **Rule34** don't document explicit limits but rate-limit aggressive scrapers. Each random grab does one post fetch plus a small number of batched tag-category lookups (up to 40 tag names per call). Hunt mode on these sites adds one batch post-scan call. Do not loop the Grab button.
-- All four APIs are called with a descriptive `User-Agent` header so the boorus can identify and contact the extension's source if there's ever a problem.
+- **Anima prompt tips**: a single `@artist` tag is more reliable than stacking multiple; `(tag:1.2)` weighting behaves differently from SDXL; stripping leading spaces keeps style consistent.
+- **Rate limits**: Danbooru/Aibooru allow 10 req/s (1–2 calls per click); Gelbooru/Rule34 rate-limit aggressive polling — avoid spamming Grab.
+- **Page missing**: check **Extensions** (enabled), **Hide UI Tabs**, or server console / `GET /api/v2/app` (`not_ported`) for import errors.
+- **Grab errors**: `401 Unauthorized` → re-save exact `api_key`/`user_id` for that specific booru; 2-tag limit → reduce search tags or set Rating to *All ratings*; empty Hunt on Gelbooru/Rule34 → retry or widen thresholds; network errors (`ConnectionError`/`Timeout`/`429`) → server-side connectivity/rate limit (details logged with `[prompt-workshop]`).
 
 ## Credits
 
-- **Anima** by [tdrussell](https://huggingface.co/tdrussell) / [circlestone-labs](https://huggingface.co/circlestone-labs) — the model this extension is built around.
-- **Forge classic / neo** by [Haoming02](https://github.com/Haoming02/sd-webui-forge-classic) — the host environment.
+Built for [Anima](https://huggingface.co/circlestone-labs/Anima) (tdrussell / circlestone-labs) on [Forge Classic / Neo](https://github.com/Haoming02/sd-webui-forge-classic) (Haoming02).

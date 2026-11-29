@@ -1,35 +1,14 @@
 # Anima Hires Guard
 
-Forge Neo built-in, Anima-only generation guard for the base pass and Hires
-fix target. It runs after the bundled Anima resolution randomizer and provides
-GUI controls for:
+Built-in, default-off Anima-only resolution guard for base passes and Hires. fix targets (runs after the bundled Anima resolution randomizer; inert on non-Anima models).
 
-- report-only or safe-clamp policy;
-- Low VRAM, Balanced, Detail, and fully custom limits;
-- base-pass and Hires megapixel ceilings;
-- maximum per-axis upscale ratio;
-- optional 16-pixel alignment.
+## Controls
 
-The extension is disabled by default. It never changes non-Anima generations.
-Forge rounds every Hires target to its Resolution Step (Settings, default
-64 px) after the guard runs, so the Hires target is aligned to the least common
-multiple of that step and the 16-pixel grid (just the step when alignment is
-off). A target on that grid comes out of Forge's rounding unchanged, so the
-checked size is the rendered size. When clamping is enabled and Hires is on,
-the guarded target is always written as an explicit Hires width and height.
-Every selected limit and applied adjustment is recorded in image metadata,
-together with the request the guarded target replaced (`Hires upscale` for a
-scale, `Anima Hires requested resize` for an explicit size). Pasting the
-infotext restores that request and the original base size (from the
-`base WxH -> ...` adjustment), so the pasted run is guarded the same way and
-writes the same metadata.
-Alignment is ceiling-aware: if nearest-grid rounding would cross an MP or
-per-axis limit, the guard rounds downward. A target that would become smaller
-than the base on either axis falls back to the already-safe base rectangle,
-snapped onto the Hires grid when the base is off it.
-txt2img's Upscale button starts from a finished image, so there the image
-size is kept and only the Hires target relative to it is guarded.
+- **Policy**: report-only or safe-clamp.
+- **Presets & limits**: Low VRAM, Balanced, Detail, or custom limits for base/Hires megapixel ceilings, maximum per-axis upscale ratio, and optional 16-pixel alignment.
 
-The 16-pixel alignment follows Anima's 8x spatial VAE reduction followed by
-the transformer's 2x spatial patch embedding. Existing 64-pixel Anima presets
-remain valid because 64 is also divisible by 16.
+## Behavior
+
+- **Grid alignment**: aligns Hires targets to `lcm(Resolution Step, 16)` when 16 px alignment is enabled (or `Resolution Step`, default 64 px, when off), matching Anima's 8× VAE + 2× patch embedding so Forge's post-guard rounding leaves the checked size unchanged.
+- **Ceiling-aware clamping**: rounds downward if nearest-grid snapping would exceed an MP or per-axis limit, and falls back to the safe base size (snapped to the Hires grid) rather than shrinking below the base on either axis. Active clamping writes explicit Hires width/height.
+- **Upscale button & infotext**: txt2img's Upscale button preserves the finished base size and guards only the Hires target. Selected limits, applied adjustments, and replaced requests (`Hires upscale` / `Anima Hires requested resize`) save to PNG metadata and round-trip identically on paste.

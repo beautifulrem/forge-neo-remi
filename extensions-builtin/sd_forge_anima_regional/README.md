@@ -1,39 +1,20 @@
 # Anima Regional Conditioning
 
-Built-in Forge Neo spatial prompt routing for Anima. Up to three regional
-prompts are independently encoded, evaluated through selected cross-attention
-blocks, and blended into normalized rectangular token masks. Coordinates use
-the normalized `0..1` image frame and are recomputed for each base/Hires latent
-resolution. Feather, base preservation, strength, block range, and sampling
-window are exposed in the txt2img/img2img GUI. The block range is written in the
-2B (28-block) layout, like FreeFuse and Artist Mixer: on 2.9B/3.8B each block
-also selects its inserted copies, so a band covers the same depth of any model.
-The sampling window (Start/End) is a fraction of model time (sigma through the
-model's shift), not of the sampling steps. Region prompts support Forge prompt
-editing (`[a:b:N]`, `[a|b]`), resolved per step like the main prompt.
+Built-in Forge Neo Remi spatial prompt router for Anima (txt2img and img2img). Encodes up to three regional prompts independently, evaluates them in selected cross-attention blocks, and blends them via normalized `0..1` rectangular token masks recomputed for each base and Hires. fix latent size.
 
-Only conditional CFG rows are modified. Unconditional rows retain the normal
-negative-prompt context. Overlapping regions are weight-normalized rather than
-applied in order, so swapping region rows does not change the blend. A region's
-strength is its blend opacity, capped at full replacement (less Base preserve):
-above 1 it does not push harder inside the rectangle, it only brings the
-feathered edge to full opacity sooner and gives the region more weight where it
-overlaps weaker ones. Feather only softens edges inside the image: the ramp is
-centred on the edge, so two regions that share an edge (the default left and
-right halves) sum to full weight across the seam, and edges on the canvas
-border are not faded. Spectrum
-is explicitly forced to actual forwards while regional routing is active.
+## Controls & Layout Editor
 
-In the WebUI the regions are drawn over a preview shaped like the image (the
-`region-boxes` widget, `webui/src/widgets/region-boxes`): drag a region to move
-it, drag an edge or corner to resize it (edges snap to the image centre and to
-the other regions; hold Shift to place freely), or focus it and use the arrow
-keys (Shift resizes, Alt moves ten steps). Layout buttons tile the image into
-two or three columns or rows. The X / Y / Width / Height / Active sliders stay
-the stored parameters: the editor reads and writes them, so infotext, presets
-and the API are unchanged. Its own script argument (`region_editor`, last) is
-not read; argument lists without it are accepted.
+- **Per-region controls**: prompt (supports `[a:b:N]` and `[a|b]` prompt editing per step), active toggle, normalized `X / Y / Width / Height`, strength, plus global feather, base preservation, block range, and model-time sampling window (`Start`/`End` via `percent_to_sigma`, not step count).
+- **Block mapping**: 2B (28-block) indices; on 2.9B/3.8B each index also selects its inserted copies so ranges cover the same depth.
+- **Interactive box editor** (`webui/src/widgets/region-boxes`): drag regions to move/resize with center/neighbor snapping (`Shift` disables snap), nudge with arrow keys (`Shift` resizes, `Alt` moves 10 steps), or tile into 2–3 columns/rows. Reads and writes the underlying sliders directly (`region_editor` trailing arg is unused and optional in API calls).
 
-The approach follows the independently encoded regional context and spatial
-attention-routing design of [Comfyui-Anima-Regional-Conditioning](https://github.com/Sen-sou/Comfyui-Anima-Regional-Conditioning) (MIT, see NOTICE), adapted to
-Forge's Anima attention implementation without persistent module monkeypatches.
+## Behavior
+
+- Modifies conditional CFG rows only; unconditional rows keep the normal negative prompt.
+- Overlapping regions are weight-normalized (order-independent); strength caps at full replacement minus Base preserve (values `> 1` sharpen feathered edges and increase overlap priority).
+- Feathering softens interior edges symmetrically across shared seams while leaving canvas-border edges un-faded.
+- Forces Spectrum to actual model evaluations while active; installs temporary hooks with no persistent monkeypatching.
+
+## License & Credits
+
+Adapted from [Sen-sou/Comfyui-Anima-Regional-Conditioning](https://github.com/Sen-sou/Comfyui-Anima-Regional-Conditioning) (MIT); see `NOTICE`.

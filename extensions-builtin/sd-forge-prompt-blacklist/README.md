@@ -1,45 +1,27 @@
-# Prompt Blacklist (Forge Neo / A1111-style WebUI)
+# Prompt Blacklist
 
-Strips unwanted tags from your **positive prompt** with a single button press. Perfect for pasting in booru tag dumps and nuking the junk (`watermark`, `artist name`, usernames, etc.) without hand-editing.
+Built-in Forge Neo Remi extension (collapsible **Prompt Blacklist** panel below the prompt boxes in txt2img and img2img) that strips unwanted tags from the **positive prompt** on demand.
 
-- Works on **txt2img** and **img2img**, with a collapsible panel right below
-  each form's prompts
-- **Manual only** — nothing scans or edits your prompt automatically
-- **Never touches the negative prompt**
-- Blacklist persists under `extension-data/sd-forge-prompt-blacklist/` in
-  Forge's data directory
-
-## Install
-
-1. Copy the `sd-forge-prompt-blacklist` folder into your WebUI's `extensions/` directory
-   (or use *Extensions → Install from URL* if you host it on git).
-2. Restart the WebUI (a full restart, not just *Reload UI*, on first install).
-3. Find the **Prompt Blacklist** panel below the prompts on txt2img / img2img.
+- Manual only — never runs automatically and never modifies the negative prompt.
+- Blacklist persists to `<data>/extension-data/sd-forge-prompt-blacklist/`. Each tab keeps its own edits; click **Reload** on the other tab to sync after saving.
 
 ## Usage
 
-1. Type your blacklist entries, separated by commas or new lines.
-2. Press **Save Blacklist** to persist them (a fresh form starts with the saved list).
-3. Paste a prompt into the positive prompt box, press **Clean Prompt**.
-4. The status line shows exactly which tags were removed.
+1. Enter tags to strip (comma- or newline-separated) and click **Save Blacklist**.
+2. Optionally tick **Also remove duplicate tags** (keeps the first occurrence).
+3. Click **Clean Prompt** to strip matching tags from the positive prompt; the status line reports what was removed.
 
-### Matching rules
+## Matching Rules
 
-| Feature | Example |
+| Rule | Example |
 |---|---|
 | Case-insensitive | `Watermark` matches `watermark` |
 | Underscore = space | `blue_hair` matches `blue hair` |
-| Ignores emphasis/weights | `(watermark:1.4)`, `((watermark))` match `watermark` |
+| Ignores weights/emphasis | `(watermark:1.4)` and `((watermark))` match `watermark` |
 | Ignores escaped parens | `ganyu \(genshin impact\)` matches `ganyu (genshin impact)` |
-| Wildcards | `*_username` removes `xyz_username`; `bad *` removes `bad anatomy`, `bad hands` |
-| `BREAK` / `AND` are never removed | structural keywords are safe |
-
-Optional checkbox: **Also remove duplicate tags** — deduplicates the prompt while cleaning (first occurrence wins).
-
-### Notes
-
-- Each form keeps its own edits of the list. If you save on one, press **Reload** on the other to sync it.
-- Only exact (or wildcard) tag matches are removed — `hair` will *not* remove `blue hair`. Use `*hair*` if you want substring behavior.
+| Wildcards (`*`) | `*_username` removes `xyz_username`; `bad *` removes `bad anatomy` |
+| Exact tag match by default | `hair` does not match `blue hair` (use `*hair*` for substrings) |
+| Structural keywords protected | `BREAK` and `AND` are never removed |
 
 ## License
 
