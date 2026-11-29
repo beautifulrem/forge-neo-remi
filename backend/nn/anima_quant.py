@@ -43,10 +43,11 @@ def keep_sensitive_weights_precise(model: nn.Module, dtype: torch.dtype) -> int:
             or isinstance(module, (nn.LayerNorm, nn.RMSNorm, nn.GroupNorm))
             or type(module).__name__ in sensitive_types
         )
-        if not sensitive:
-            continue
         converted = False
         for param_name, param in list(module.named_parameters(recurse=False)):
+            # a bare parameter can be sensitive by its own name (Fibo 2.0's ``perceiver.latent_queries``)
+            if not (sensitive or (bool(prefixes) and (name + param_name).startswith(prefixes))):
+                continue
             if param.dtype in _FP8_DTYPES:
                 if param.device.type == "mps":
                     precise = param.detach().cpu().to(dtype).to(param.device)

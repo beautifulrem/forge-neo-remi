@@ -99,32 +99,124 @@ LEGACY_MAP = {
     29: None,  # the batch log is an output now (it never was an input)
 }
 
+# The official JoyCaption Beta One Space's caption types and extra options, verbatim
+OFFICIAL = json.loads((EXT / "tests" / "fixtures" / "official_space_prompts.json").read_text(encoding="utf-8"))
+# Official caption types kept under the names this extension always used
+LOCAL_NAMES = {"Descriptive": "Descriptive (Formal)", "Booru-like tag list": "Booru-Like Tag List"}
+
+
+def _local_name(name):
+    return LOCAL_NAMES.get(name, name)
+
+
+def _with_official_styles(legacy):
+    """The old tab's caption types with the official ones it lacked: Stable Diffusion Prompt and
+    MidJourney after Straightforward, Art Critic, Product Listing and Social Media Post after the
+    Booru-like tag list (the Space's order)."""
+    types = list(legacy)
+    types[types.index("Straightforward") + 1 : types.index("Straightforward") + 1] = ["Stable Diffusion Prompt", "MidJourney"]
+    types[types.index("Booru-Like Tag List") + 1 : types.index("Booru-Like Tag List") + 1] = ["Art Critic", "Product Listing", "Social Media Post"]
+    return types
+
+
+def _with_official_quotes(legacy):
+    """The old tab's extra options, with the two whose quotes differed from the Space's as the Space writes them."""
+    official = set(OFFICIAL["extra_options"])
+    fixed = {option.replace("“", '"').replace("”", '"').replace("’", "'"): option for option in official}
+    return [option if option in official else fixed.get(option, option) for option in legacy]
+
+
+def test_every_official_caption_type_and_extra_option_verbatim(jc):
+    for name, prompts in OFFICIAL["caption_types"].items():
+        assert jc.jcp.CAPTION_TYPE_MAP[_local_name(name)] == prompts, name
+    assert len(OFFICIAL["caption_types"]) == 12 and len(OFFICIAL["extra_options"]) == 27
+    assert set(OFFICIAL["extra_options"]) <= set(jc.jcp.EXTRA_OPTIONS)
+
+
+@pytest.mark.parametrize("name", list(OFFICIAL["caption_types"]))
+@pytest.mark.parametrize("length, row", [("any", 0), ("40", 1), ("very short", 2), ("long", 2)])
+def test_each_official_style_formats_every_length_mode(jc, name, length, row):
+    """Each style has its three templates (no length / word count / named length) and fills them
+    as the Space's build_prompt does, with and without extra options."""
+    template = OFFICIAL["caption_types"][name][row]
+    expected = template.format(name="{NAME}", length=length, word_count=length)
+    assert jc.jcp.build_prompt(_local_name(name), length, [], "") == expected
+    assert "{" not in expected and (row == 0 or length in expected)
+    extras = [OFFICIAL["extra_options"][0], OFFICIAL["extra_options"][2]]
+    assert jc.jcp.build_prompt(_local_name(name), length, extras, "Alice") == (template + " " + " ".join(extras)).format(name="Alice", length=length, word_count=length)
+
+
+def test_every_builtin_style_formats_every_length_mode(jc):
+    for name, templates in jc.jcp.CAPTION_TYPE_MAP.items():
+        assert len(templates) == 3, name
+        for length in ("any", "40", "very long"):
+            prompt = jc.jcp.build_prompt(name, length, [], "")
+            assert "{" not in prompt and "}" not in prompt, (name, length)
+            if name != jc.jcp.NONE_CAPTION_TYPE and length != "any":
+                assert length in prompt, (name, length)
+
+
+def _choice_value(choice):
+    if isinstance(choice, dict):
+        return choice["value"]
+    return choice if isinstance(choice, str) else choice[-1]
+
+
+def test_the_page_lists_the_official_styles_and_options(page, jc):
+    nodes = {node["name"]: node for node in _walk(page.schema()["layout"]) if "name" in node}
+    choices = [_choice_value(choice) for choice in nodes["caption_type"]["choices"]]
+    for name in OFFICIAL["caption_types"]:
+        assert _local_name(name) in choices
+    options = [_choice_value(choice) for choice in nodes["extra_options"]["choices"]]
+    assert set(OFFICIAL["extra_options"]) <= set(options)
+
 
 # The precisions the old tab offered with bitsandbytes (the snapshot was
 # recorded without it: bf16 only)
 LEGACY_QUANTS_WITH_BNB = ["bf16 (best quality, ~17 GB VRAM)", "int8 (~10 GB VRAM)", "nf4 (~6 GB VRAM)"]
 
 
-@pytest.mark.parametrize("bitsandbytes", [False, True])
-def test_layout_matches_the_legacy_tab(page, jc, monkeypatch, bitsandbytes):
+@pytest.mark.parametrize(("cuda", "bitsandbytes"), [(False, False), (True, False), (False, True), (True, True)])
+def test_layout_matches_the_legacy_tab(page, jc, monkeypatch, cuda, bitsandbytes):
     snapshot = harness.load_snapshot(SCRIPT)
     assert snapshot["title"] == page.title == "JoyCaption"
     assert snapshot["inputs"][0]["choices"] == LEGACY_QUANTS_WITH_BNB[:1]
     monkeypatch.setattr(jc, "_has_bitsandbytes", lambda: bitsandbytes)
-    legacy_types = snapshot["inputs"][14]["choices"]
+    monkeypatch.setattr(jc, "_has_cuda", lambda: cuda)  # int8 / nf4 load on CUDA only (README)
+    # The official Space's styles the old tab lacked, in the Space's order
+    types = _with_official_styles(snapshot["inputs"][2]["choices"])
     harness.assert_page_matches(
         page.layout(),
         snapshot,
         LEGACY_MAP,
         {
-            **({0: {"choices": LEGACY_QUANTS_WITH_BNB}} if bitsandbytes else {}),
-            14: {"default": "", "choices": ["", *legacy_types]},  # "Select a caption type" instead of no selection
+            **({0: {"choices": LEGACY_QUANTS_WITH_BNB}} if cuda and bitsandbytes else {}),
+            2: {"choices": types},
+            13: {"choices": _with_official_quotes(snapshot["inputs"][13]["choices"])},
+            14: {"default": "", "choices": ["", *(name for name in types if name != jc.jcp.NONE_CAPTION_TYPE)]},  # "Select a caption type" instead of no selection
         },
     )
     # the recorded inputs keep their order
     names = page.layout().names
     order = [names.index(name) for name in LEGACY_MAP.values() if name]
     assert order == sorted(order)
+
+
+def test_int8_and_nf4_are_offered_only_on_cuda(page, jc, monkeypatch):
+    """README: int8 / nf4 need bitsandbytes, which loads them on an NVIDIA GPU
+    only; elsewhere the page offers bf16 and says why."""
+    has_cuda = jc._has_cuda
+    monkeypatch.setattr(jc, "_has_bitsandbytes", lambda: True)
+    for cuda, quants in ((False, LEGACY_QUANTS_WITH_BNB[:1]), (True, LEGACY_QUANTS_WITH_BNB)):
+        monkeypatch.setattr(jc, "_has_cuda", lambda cuda=cuda: cuda)
+        nodes = {node["name"]: node for node in _walk(page.schema()["layout"]) if "name" in node}
+        assert [_choice_value(choice) for choice in nodes["quant"]["choices"]] == quants
+        notes = json.dumps(page.schema()["layout"])
+        assert ("needs an NVIDIA GPU" in notes) is not cuda
+    # the device is the engine's own choice (joycaption_lib.model refuses int8 / nf4 elsewhere)
+    monkeypatch.setattr(jc, "_has_cuda", has_cuda)
+    monkeypatch.setattr(jc.jcm.JoyCaptionEngine, "_pick_device", staticmethod(lambda: "mps"))
+    assert jc._has_cuda() is False and jc._available_quantizations() == LEGACY_QUANTS_WITH_BNB[:1]
 
 
 def test_schema_export(page):

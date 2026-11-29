@@ -15,11 +15,12 @@ import torch
 from backend.args import args as cmd_args
 from backend.logging import setup_logger
 from backend.nn.dit_registry import capability_for_compile_preset, per_block_compile_presets
+from backend.nn.model_capabilities import ensure_ext_capabilities_loaded
 from backend.utils import get_attr, set_attr_raw
 from modules import scripts
 from modules.anima_support import process_ref
 from remi import ui
-from anima_block_compile import AnimaBlockCompileManager, block_compile_config, needs_eager, without_inactive_modifiers
+from anima_block_compile import AnimaBlockCompileManager, block_compile_config, fresh_compile_config, needs_eager, without_inactive_modifiers
 
 try:
     import triton  # noqa: F401 -- importing is the backend availability probe
@@ -36,14 +37,12 @@ logger = logging.getLogger("compile")
 setup_logger(logger)
 
 
-PRESETS = (
-    "Automatic",
-    "Disable",
-    "Anima per-block",
-    "MOSS-Image per-block",
-    "Krea-2 per-block",
-    "FLUX.3 per-block",
-    "Qwen-2.1 per-block",
+# Z-Image, ERNIE-Image and Bria Fibo 2.0 register their per-block presets
+# from backend.nn.dit_capabilities_ext, loaded on demand: load it before the
+# registry is read, so every registered per-block preset is offered.
+ensure_ext_capabilities_loaded()
+_PER_BLOCK_PRESETS = per_block_compile_presets()
+_WHOLE_MODEL_PRESETS = (
     "guard_filter_fn",
     "dynamic",
     "max-autotune",
@@ -51,7 +50,12 @@ PRESETS = (
     "reduce-overhead",
 )
 
-_PER_BLOCK_PRESETS = per_block_compile_presets()
+PRESETS = (
+    "Automatic",
+    "Disable",
+    *_PER_BLOCK_PRESETS,
+    *_WHOLE_MODEL_PRESETS,
+)
 
 _DYNAMIC = "Support any Resolution / Batch Size"
 _INDYNAMIC = "Require recompilation if Resolution / Batch Size is changed"
@@ -69,6 +73,9 @@ PRESET_HELP = rf"""
 - **Krea-2 per-block:** Compile each Krea 2 single-stream transformer block separately; keeps cached text fusion and RoPE outside the compiled blocks and stays compiled with Skip Layer Guidance (SLG) and Edit reference latents ; lower graph-break risk than whole-model compile
 - **FLUX.3 per-block:** Compile each FLUX.3 joint single block separately; the text and reference per-mode blocks run once per prompt outside the compiled blocks ; lower graph-break risk than whole-model compile
 - **Qwen-2.1 per-block:** Compile each Qwen-Image-2.1 transformer block separately; one-shot block-causal prefix KV prefill runs eager outside the compiled blocks while target denoising steps stay compiled ; lower graph-break risk than whole-model compile
+- **Z-Image per-block:** Compile each Z-Image main transformer layer separately; the noise and context refiners (with the cached text refinement) and reference latent embedding run eager outside the compiled blocks ; lower graph-break risk than whole-model compile
+- **ERNIE-Image per-block:** Compile each ERNIE-Image transformer layer separately; patch and text embedding, RoPE and the shared timestep modulation run eager outside the compiled blocks ; lower graph-break risk than whole-model compile
+- **Fibo-2.0 per-block:** Compile each Bria Fibo 2.0 transformer block separately ; lower graph-break risk than whole-model compile
 """.strip()
 
 
@@ -183,7 +190,10 @@ class TorchCompileForForge(scripts.Script):
                 case "max-autotune-no-cudagraphs":
                     config = dict(backend="inductor", dynamic=True, fullgraph=False, options={"guard_filter_fn": skip_torch_compile_dict, "coordinate_descent_tuning": True, "max_autotune": True})
                 case "reduce-overhead":
-                    config = dict(backend="inductor", mode="reduce-overhead", dynamic=False, fullgraph=False, options={"guard_filter_fn": skip_torch_compile_dict})
+                    config = dict(backend="inductor", dynamic=False, fullgraph=False, options={"guard_filter_fn": skip_torch_compile_dict, "triton.cudagraphs": True})  # mode="reduce-overhead" as options: torch.compile refuses mode and options together
+                case _:
+                    logger.error(f"Unknown compile preset {preset!r}\nModel is not compiled...")
+                    return
 
         if preset_cap is not None:
             AnimaBlockCompileManager.install(kmodel, config, on_fallback=compile_fallback)
@@ -208,7 +218,7 @@ class TorchCompileForForge(scripts.Script):
                 return original_apply_model(*args, **kwargs)
 
             if not hasattr(kmodel, "_forge_compiled_model"):
-                setattr(kmodel, "_forge_compiled_model", torch.compile(orig_model, **compile_config))
+                setattr(kmodel, "_forge_compiled_model", torch.compile(orig_model, **fresh_compile_config(compile_config)))
 
             compiled = getattr(kmodel, "_forge_compiled_model")
             set_attr_raw(kmodel, "diffusion_model", compiled)

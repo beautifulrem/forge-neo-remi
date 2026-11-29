@@ -140,8 +140,13 @@ def reserve_memory():
 
 def clear_references():
     from backend.args import dynamic_args
+    from modules.processing import StableDiffusionProcessing, StableDiffusionProcessingTxt2Img
 
     dynamic_args.ref_latents.clear()
+    # a cached conditioning holds the images an edit model encoded (Fibo 2.0, Krea 2: in the prompt
+    # tokens): with the option changed, the same prompt and image must be encoded again
+    for cache in (StableDiffusionProcessing.cached_c, StableDiffusionProcessing.cached_uc, StableDiffusionProcessingTxt2Img.cached_hr_c, StableDiffusionProcessingTxt2Img.cached_hr_uc):
+        cache[:] = [None] * len(cache)
 
 
 def configure_opts_onchange():
@@ -153,6 +158,8 @@ def configure_opts_onchange():
     shared.opts.onchange("krea2_do_reference", clear_references)
     shared.opts.onchange("moss_do_reference", clear_references)
     shared.opts.onchange("flux3_do_reference", clear_references)
+    shared.opts.onchange("fibo_do_reference", clear_references)
+    shared.opts.onchange("zimage_do_reference", clear_references)
     startup_timer.record("opts onchange")
 
 

@@ -1,5 +1,6 @@
 import os
 
+from backend.nn import krea2_edit
 from backend.text_processing import emphasis as sd_emphasis
 from modules import localization, shared, shared_items, util
 from modules.options import OptionDiv, OptionInfo, OptionMarkdown, OptionRow, categories, options_section
@@ -167,7 +168,7 @@ options_templates.update(
         {
             "setting_allocated_vram": OptionInfo(1.0, "GPU Weights", ui.Slider, {"minimum": 0.0, "maximum": 1.0, "step": 0.05}).info("amount of VRAM that Forge can access").info("in % of total vram"),
             "res_step": OptionInfo(64, "Resolution Step", ui.Choice, {"style": "radio", "choices": (8, 16, 32, 64, 128, 256)}).info('"64" is recommended to prevent compatibility issues').needs_restart(),
-            "auto_launch_browser": OptionInfo("Local", "Launch the webui in browser on startup", ui.Choice, {"style": "radio", "choices": ("Disable", "Local", "Remote")}).info("Remote = always automatically start; Local = only when not sharing the server, such as <b>--share</b>"),
+            "auto_launch_browser": OptionInfo("Disable", "Launch the webui in browser on startup", ui.Choice, {"style": "radio", "choices": ("Disable", "Local", "Remote")}).info("Disable = only with <b>--autolaunch</b>; Local = only when the server is not reachable from other machines (no <b>--listen</b>, <b>--server-name</b> or <b>--ngrok</b>); Remote = always automatically start"),
             "enable_console_prompts": OptionInfo(False, "Print the generation prompts to console"),
             "samples_log_stdout": OptionInfo(False, "Print the generation infotxt to console"),
             "show_warnings": OptionInfo(False, "Show warnings in console").needs_reload_ui(),
@@ -278,8 +279,16 @@ options_templates.update(
             "qwen21_do_reference": OptionInfo(True, "[Qwen 2.1] Enable Reference").info("enable Edit ; disable img2img").info("pin to <b>Quicksettings</b> is recommended if changed often"),
             "anima_do_reference": OptionInfo(False, "[Anima] Enable Reference").info("enable Edit ; disable img2img").info("pin to <b>Quicksettings</b> is recommended if changed often").info("requires specfic Edit LoRA"),
             "krea2_do_reference": OptionInfo(False, "[Krea2] Enable Reference").info("enable Edit ; disable img2img").info("pin to <b>Quicksettings</b> is recommended if changed often").info("requires specfic Edit LoRA"),
+            "krea2_ref_boost": OptionInfo(1.0, "[Krea2] Reference Boost", ui.Slider, {"minimum": 0.0, "maximum": 8.0, "step": 0.05}, infotext="Krea2 ref boost").info("the last reference image (the subject); multiplies the image's attention to it; 1 = off").info("Identity Edit V2: 2 ; General Edit V2: 4"),
+            "krea2_ref_boost_first": OptionInfo(1.0, "[Krea2] Reference Boost (first image)", ui.Slider, {"minimum": 0.0, "maximum": 8.0, "step": 0.05}, infotext="Krea2 ref boost first").info("the earlier reference images (the scene) when there are two or more; 1 = off"),
+            "krea2_ref_position": OptionInfo("aligned", "[Krea2] Reference Placement", ui.Choice, {"choices": krea2_edit.REF_POSITIONS}, infotext="Krea2 ref position").info("the last reference image; aligned = pinned onto the output layout (trained) ; beside = next to the canvas, restaged more freely ; bag of features = experimental"),
+            "krea2_ref_position_first": OptionInfo("aligned", "[Krea2] Reference Placement (first image)", ui.Choice, {"choices": krea2_edit.REF_POSITIONS}, infotext="Krea2 ref position first").info("the earlier reference images; to add a person to a scene: scene aligned, person beside"),
+            "krea2_ref_fit": OptionInfo("fit", "[Krea2] Reference Fit", ui.Choice, {"choices": krea2_edit.FIT_MODES}, infotext="Krea2 ref fit").info("a reference of another aspect ratio: fit = resampled to the output's grid, no crop (Edit V2) ; crop = cropped to the output's aspect ratio (Edit v1 / v1.1)"),
+            "krea2_grounding_px": OptionInfo(768, "[Krea2] Grounding Size", ui.Slider, {"minimum": 0, "maximum": 2048, "step": 64}, infotext="Krea2 grounding px").info("longest side of the reference images the text encoder sees; 0 = as is"),
             "moss_do_reference": OptionInfo("Disable", "[Moss-Image] Reference Method", ui.Choice, {"choices": ("Disable", "ai-toolkit", "Moss-Image-Edit")}).info("enable Edit ; disable img2img").info("pin to <b>Quicksettings</b> is recommended if changed often").info("requires specfic Edit LoRA"),
             "flux3_do_reference": OptionInfo(True, "[FLUX.3] Enable Reference").info("enable Edit / multi-reference ; disable img2img").info("pin to <b>Quicksettings</b> is recommended if changed often"),
+            "fibo_do_reference": OptionInfo(True, "[Fibo 2.0] Enable Reference").info("enable Edit (up to 5 images) ; disable img2img").info("pin to <b>Quicksettings</b> is recommended if changed often"),
+            "zimage_do_reference": OptionInfo(True, "[Z-Image] Enable Reference").info("Z-Image-Omni / Edit: enable Edit (up to 4 images) ; disable img2img").info("Turbo and Base never take references").info("pin to <b>Quicksettings</b> is recommended if changed often"),
             "reference_explanation": OptionMarkdown("**Note:** Remember to change the setting before txt2img to clear the references"),
         },
     )

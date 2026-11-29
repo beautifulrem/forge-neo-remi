@@ -356,7 +356,10 @@ def qwen_tokenizer(tmp_path_factory):
     return Qwen2Tokenizer.from_pretrained(tokenizer_dir)
 
 
-def test_text_window_padding_positions_and_layers(qwen_tokenizer):
+def test_text_window_padding_positions_and_layers(qwen_tokenizer, monkeypatch):
+    from backend import memory_management
+
+    monkeypatch.setattr(memory_management, "text_encoder_device", lambda: torch.device("cpu"))  # the stub stays on the CPU, GPU host or not
     from backend.text_processing.flux3_engine import HIDDEN_LAYERS, PAD_TOKEN, Flux3TextEngine, padded_length, padding_position_ids
 
     assert [padded_length(n) for n in (1, 80, 81, 8191, 9000)] == [80, 80, 160, 8192, 8192]

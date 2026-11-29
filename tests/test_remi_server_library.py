@@ -118,7 +118,54 @@ def test_facets(library, server):
     assert facets["models"][0] == {"name": "anima-v1", "count": 3}
     categories = {entry["name"]: entry["count"] for entry in facets["categories"]}
     assert categories == {"txt2img": 2, "img2img": 1, "extras": 1, "grids": 1, "saved": 0, "other": 0}
+    assert sum(entry["count"] for entry in facets["folders"]) == 5
     assert facets["oldest"] < facets["newest"]
+
+
+def test_folders_are_named_below_the_output_folders_and_filter(library, server, webui):
+    # every output folder of the fixture is below webui.root: named relative to it, "/"-separated
+    facets = server.client.get("/api/v2/gallery/facets").json()
+    folders = {entry["name"]: entry["count"] for entry in facets["folders"]}
+    assert folders == {"txt2img": 2, "grids": 1, "img2img": 1, "extras": 1}
+    assert [entry["name"] for entry in facets["folders"]] == sorted(folders)
+    assert not any(str(webui.root) in name for name in folders)  # never an absolute path
+
+    get = lambda **params: ids(server.client.get("/api/v2/gallery", params=params))  # noqa: E731
+    assert get(folder="txt2img") == [library["whale.png"], library["fox.png"]]
+    assert get(folder="grids", model="anima-v1") == [library["grid.png"]]
+    assert get(folder="nowhere") == []
+    # a name, never a path: an absolute folder or one climbing out matches nothing
+    assert get(folder=str(webui.root / "txt2img")) == [] and get(folder="../txt2img") == []
+    items = {item["id"]: item for item in server.client.get("/api/v2/gallery").json()["items"]}
+    assert items[library["fox.png"]]["folder"] == "txt2img"
+    assert server.client.get(f"/api/v2/gallery/{library['grid.png']}").json()["folder"] == "grids"
+
+
+def test_a_folder_filter_keeps_out_its_subfolders(library, server, webui, tmp_path):
+    files = server.services.files
+    nested = write_png(webui.root / "txt2img" / "2026-11-29" / f"{tmp_path.name}-dated.png")
+    record = files.register_output(nested, tab="txt2img", infotext=infotext("a dated fox", "anima-v1"))
+    get = lambda **params: ids(server.client.get("/api/v2/gallery", params=params))  # noqa: E731
+    assert get(folder="txt2img/2026-11-29") == [record.id]
+    assert record.id not in get(folder="txt2img")
+    folders = {entry["name"]: entry["count"] for entry in server.client.get("/api/v2/gallery/facets").json()["folders"]}
+    assert folders["txt2img/2026-11-29"] == 1 and folders["txt2img"] == 2
+
+
+def test_folder_names(tmp_path):
+    from remi.library import folder_name, folder_roots
+
+    output = tmp_path / "output"
+    roots = folder_roots([str(output / "txt2img-images"), str(output / "txt2img-images" / "hires"), str(output / "images"), str(tmp_path / "d" / "images")])
+    # the outermost output folders, named by their last part, or more where two share it
+    assert dict(roots) == {str(output / "images"): "output/images", str(output / "txt2img-images"): "txt2img-images", str(tmp_path / "d" / "images"): "d/images"}
+    assert folder_name(str(output / "txt2img-images" / "2026-11-29"), roots) == "txt2img-images/2026-11-29"
+    assert folder_name(str(output / "txt2img-images" / "hires"), roots) == "txt2img-images/hires"
+    assert folder_name(str(output / "txt2img-images"), roots) == "txt2img-images"
+    assert folder_name(str(tmp_path / "d" / "images"), roots) == "d/images"
+    # outside the output folders: the last two parts, never the absolute path
+    assert folder_name(str(tmp_path / "elsewhere" / "deep" / "renders"), roots) == "…/deep/renders"
+    assert folder_name(str(tmp_path / "elsewhere"), ()).startswith("…/")
 
 
 def test_stars(library, server):

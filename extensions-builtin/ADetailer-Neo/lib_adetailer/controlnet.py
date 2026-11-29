@@ -26,8 +26,8 @@ SUPPORTED_TYPES: Final[tuple[str]] = (
 )
 
 
-def find_script(p: "StableDiffusionProcessingImg2Img", script: str) -> scripts.Script:
-    script = next((s for s in p.scripts.scripts if s.title() == script), None)
+def find_script(runner: scripts.ScriptRunner, script: str) -> scripts.Script:
+    script = next((s for s in runner.scripts if s.title() == script), None)
     assert script is not None
     return script
 
@@ -83,17 +83,34 @@ class ControlNetExt:
         script_title: str,
         script_args: list,
     ):
-        p.scripts = copy.copy(scripts.scripts_img2img)
-        p.scripts.alwayson_scripts = []
-        p.script_args_value = []
+        """Adds ``script_title`` (with ``script_args``) to the runner ``script_filter`` built for the
+        inner run: the user's selected scripts stay, an outer ``script_title`` (with the outer
+        args) is replaced in place. The outer runner and its script list are left untouched."""
 
         if self._cnet_script is None:
-            self._cnet_script = copy.copy(find_script(p, script_title))
+            self._cnet_script = copy.copy(find_script(scripts.scripts_img2img, script_title))
 
-        self._cnet_script.args_from = len(p.script_args_value)
-        self._cnet_script.args_to = len(p.script_args_value) + len(script_args)
-        p.scripts.alwayson_scripts.append(self._cnet_script)
-        p.script_args_value.extend(script_args)
+        if p.scripts is None:
+            runner = copy.copy(scripts.scripts_img2img)
+            alwayson = []
+        else:
+            runner = copy.copy(p.scripts)
+            alwayson = list(runner.alwayson_scripts)
+
+        args = list(p.script_args_value or [])
+        self._cnet_script.args_from = len(args)
+        self._cnet_script.args_to = len(args) + len(script_args)
+        args.extend(script_args)
+
+        index = next((i for i, script in enumerate(alwayson) if script.title() == script_title), None)
+        if index is None:
+            alwayson.append(self._cnet_script)
+        else:
+            alwayson[index] = self._cnet_script
+        runner.alwayson_scripts = alwayson
+
+        p.scripts = runner
+        p.script_args_value = args
 
 
 if CNET_AVAILABLE:

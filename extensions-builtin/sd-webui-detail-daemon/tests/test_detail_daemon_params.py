@@ -157,3 +157,93 @@ def test_zh_cn_covers_every_string(dd):
         shared.opts.data_labels.update(saved)
     roman = re.compile(r"^[IVX]+$")  # the daemon tabs
     assert contract.missing_translations(strings, SCRIPT.parents[1] / "localizations" / "zh_CN.json", ignore=roman.match) == []
+
+
+# region Sampling
+
+
+def _job(cfg_scale=7.0, hr_cfg=3.0):
+    return type("P", (), {"sampler_name": "Euler", "cfg_scale": cfg_scale, "hr_cfg": hr_cfg, "batch_size": 1, "extra_generation_params": {}})()
+
+
+def _sigma_after(script, p, step=5, steps=10):
+    """The sigma the callback leaves on a model call of ``p`` (1.0 in)."""
+    import torch
+
+    params = type("Params", (), {})()
+    params.sigma = torch.ones(1)
+    params.sampling_step, params.total_sampling_steps = step, steps
+    params.denoiser = type("Denoiser", (), {"p": p, "step": step, "total_steps": steps, "steps": steps})()
+    script.denoiser_callback(params)
+    return float(params.sigma[0])
+
+
+def _daemon_args(script, hires):
+    return script.layout.values_to_args({"enabled": True, "d1_active": True, "d1_hires": hires, "d1_mode": "both", "d1_amount": 0.5})
+
+
+def test_the_hires_pass_scales_by_the_hires_cfg(dd):
+    """The host samples the Hires. fix pass with ``p.hr_cfg`` (sd_samplers_cfg_denoiser), so the
+    daemon's ``both`` adjustment (amount x CFG) uses it there too."""
+    script = make(dd)
+    p = _job(cfg_scale=7.0, hr_cfg=3.0)
+    script.process(p, *_daemon_args(script, hires=True))
+    try:
+        script.before_hr(p)
+        multiplier = script.make_schedule(10, **script.daemon_data[0]["schedule_params"])[5] * 0.1
+        assert _sigma_after(script, p) == pytest.approx(1 - multiplier * 3.0)
+    finally:
+        script.cleanup(p)
+
+
+def test_the_first_pass_keeps_the_base_cfg(dd):
+    script = make(dd)
+    p = _job(cfg_scale=7.0, hr_cfg=3.0)
+    script.process(p, *_daemon_args(script, hires=False))
+    try:
+        multiplier = script.make_schedule(10, **script.daemon_data[0]["schedule_params"])[5] * 0.1
+        assert _sigma_after(script, p) == pytest.approx(1 - multiplier * 7.0)
+    finally:
+        script.cleanup(p)
+
+
+def _host_sigma(p, step=5, steps=10):
+    """The sigma after the host's registered cfg_denoiser callbacks ran on a model call of ``p``."""
+    import torch
+
+    from modules import script_callbacks
+
+    params = type("Params", (), {})()
+    params.sigma = torch.ones(1)
+    params.sampling_step, params.total_sampling_steps = step, steps
+    params.denoiser = type("Denoiser", (), {"p": p, "step": step, "total_steps": steps, "steps": steps})()
+    script_callbacks.cfg_denoiser_callback(params)
+    return float(params.sigma[0])
+
+
+@pytest.mark.parametrize("in_adetailer_scripts", [False, True])
+def test_adetailer_inner_runs_and_later_batches(dd, in_adetailer_scripts):
+    """ADetailer's protocol around its inner inpaint (postprocess_image): the outer scripts are
+    postprocessed first (the callback goes, so the inner run does not inherit the outer daemons),
+    the inner run processes / cleans up its own (when Detail Daemon is in ADetailer's script list),
+    then the outer scripts are processed again on a copy of ``p`` (the next batch keeps them)."""
+    from copy import copy
+
+    script = make(dd)
+    args = _daemon_args(script, hires=False)
+    outer, inner = _job(), _job()
+    script.process(outer, *args)
+    try:
+        assert _host_sigma(outer) < 1
+        script.postprocess(copy(outer), None, *args)
+        if in_adetailer_scripts:
+            script.process(inner, *args)
+            assert _host_sigma(inner) < 1
+            script.postprocess(inner, None, *args)
+            script.cleanup(inner, *args)
+        else:
+            assert _host_sigma(inner) == 1
+        script.process(copy(outer), *args)
+        assert _host_sigma(outer) < 1
+    finally:
+        script.cleanup(outer)

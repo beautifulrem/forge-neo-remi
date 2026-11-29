@@ -113,7 +113,8 @@ def _bind_host(cmd_opts) -> str:
 
 
 def _is_loopback_only(cmd_opts) -> bool:
-    if getattr(cmd_opts, "share", None) or getattr(cmd_opts, "ngrok", None):
+    # (--share opens no tunnel: it only logs a warning, so it leaves the bind loopback-only)
+    if getattr(cmd_opts, "ngrok", None):
         return False  # also reached through the tunnel's host name
     host = _bind_host(cmd_opts)
     return bool(host) and _is_loopback_name(host.strip("[]").lower())
@@ -124,7 +125,7 @@ def is_rebound_host(request) -> bool:
 
     DNS rebinding re-points a site's name at 127.0.0.1, so its requests look
     same-origin to the browser. A server that only listens on loopback (by
-    default, or with a loopback --server-name; no --share / --ngrok) is only
+    default, or with a loopback --server-name; no --ngrok) is only
     reached as localhost, or under a name allowed with
     --cors-allow-origins(-regex) (listed: a wildcard names no host)."""
 

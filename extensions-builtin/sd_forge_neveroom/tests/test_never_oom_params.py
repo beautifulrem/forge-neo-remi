@@ -39,7 +39,6 @@ def test_setup_switches_the_offload_flags(never_oom, monkeypatch):
     script = never_oom.NeverOOMForForge()
     script.setup(None, *harness.script_layout(script).values_to_args({"unet_enabled": True, "vae_enabled": True}))
     assert memory.UNET_ALWAYS_OFFLOAD is True and memory.VAE_ALWAYS_TILED is True
-    assert script.previous_unet_enabled is True
 
 
 def test_schema_export(never_oom):

@@ -348,6 +348,17 @@ def test_auto_launch(webui, monkeypatch, autolaunch, option, non_local, expected
     assert launch._auto_launch(SimpleNamespace(autolaunch=autolaunch, webui_is_non_local=non_local)) is expected
 
 
+def test_a_fresh_install_opens_the_browser_only_with_autolaunch(webui, monkeypatch):
+    """usage.md: a local server prints its URL; --autolaunch opens it (the
+    "Local" default opened a browser on every local start)."""
+    from modules import shared
+
+    assert shared.opts.data_labels["auto_launch_browser"].default == "Disable"
+    monkeypatch.setattr(shared.opts, "data", {key: value for key, value in shared.opts.data.items() if key != "auto_launch_browser"})
+    assert launch._auto_launch(SimpleNamespace(autolaunch=False, webui_is_non_local=False)) is False
+    assert launch._auto_launch(SimpleNamespace(autolaunch=True, webui_is_non_local=False)) is True
+
+
 def test_wait_for_command_skips_unknown_commands(webui, monkeypatch, capsys):
     from modules import shared
 

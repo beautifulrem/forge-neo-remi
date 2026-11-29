@@ -64,13 +64,47 @@ def test_the_zh_ui_preset_scopes_of_the_legacy_panel_are_accepted():
     assert module._preset_target_mode(coerced["lokr_preset_scope"]) == "targets"
 
 
-def test_the_module_grid_has_a_row_for_every_module_a_run_weights():
+def _anima_lora_modules(keys):
+    """The module buckets of the DiT-block keys among ``keys`` (text-encoder
+    and LLM-adapter keys take the Qwen layer weights instead)."""
+    from modules.anima_lora_support import block_index_from_key, module_from_key, qwen_layer_index
+
+    return {module_from_key(key) for key in keys if qwen_layer_index(key) is None and block_index_from_key(key) is not None}
+
+
+def test_the_module_grid_has_a_row_for_every_module_a_lora_key_can_belong_to():
+    """Every key the Anima LoRA loader maps (both the file's names and the model's)
+    falls in a grid module, and none in "norm": the blocks' LayerNorms have no
+    weights (README), so the grid has no norm row."""
+    from types import SimpleNamespace
+
+    import torch
+
+    from backend.nn.anima import Anima
+    from modules_forge.packages.comfy import lora
+
+    with torch.device("meta"):
+        net = Anima(16, 16, 2, 1, model_channels=256, crossattn_emb_channels=64, adaln_lora_dim=32, num_blocks=2, num_heads=2)
+    net.config = {}
+    model = torch.nn.Module()
+    model.diffusion_model = net
+    model.config = SimpleNamespace(huggingface_repo="circlestone-labs/Anima")
+    key_map = lora.model_lora_keys_unet(model)
+    assert any(key.startswith("lora_unet_blocks_") for key in key_map) and any(key.startswith("lycoris_blocks_") for key in key_map)
+    modules = _anima_lora_modules([*key_map, *key_map.values()])
+
     schema = harness.schema_json(harness.script_layout(module.Script()))
     grid = next(node for node in _walk(schema) if node.get("name") == "lora_module_weights")
-    from modules.anima_lora_support import module_name_from_block_tail
+    assert set(grid["props"]["modules"]) == modules == {"self_attn", "cross_attn", "mlp", "adaln"}
+    # Anima 3.8B's connector (its LLM adapter and resampler norms) has no "norm" either
+    release = json.loads((ROOT.parents[1] / "tests" / "fixtures" / "anima_3_8b_connector_manifest.json").read_text(encoding="utf-8"))
+    assert "norm" not in _anima_lora_modules(f"diffusion_model.{key}" for key in release["tensors"])
 
-    names = {module_name_from_block_tail(tail) for tail in ("self_attn.q", "cross_attn.k", "mlp.layer1", "adaln_modulation.1", "norm1")}
-    assert set(grid["props"]["modules"]) == names
+
+def test_an_older_norm_module_weight_still_parses():
+    """Infotext from when the grid had a norm row: kept, without an error."""
+    weights = module._parse_module_weights("norm=0.5, mlp=0.7")
+    assert weights["mlp"] == 0.7 and weights["norm"] == 0.5 and weights["self_attn"] == 1.0
 
 
 def _walk(node):

@@ -267,6 +267,9 @@ def test_sd_negative_weights_are_moved_out_of_the_prompt_and_encoded(sd, prompt,
     assert encoded == [(text, weight)] and script.conds_all[0][0][2] == 2
 
 
+# The labels Forge's calc_cond_uncond_batch gives a batched CFG call: [uncond, cond], a row each
+_UNCOND_COND = {"cond_or_uncond": [1, 0], "sigmas": torch.ones(1)}
+
 # Tokens each negative target encodes to (text tokens + end token, as _cond_dealer counts them)
 _TARGET_TOKENS = {"red fur": 2, "blue eyes": 3, "green": 1, "a dark night sky": 4, "ugly": 1, "bad hands": 2}
 
@@ -275,7 +278,7 @@ def test_an_sd_step_applies_every_negative_target_of_its_schedule_entry(monkeypa
     monkeypatch.setattr(negpip, "on_cfg_denoiser", lambda callback: None)
     script = negpip.NegPiP()
     script.active, script.is_anima, script.is_hr = True, False, False
-    script.is_xl, script.batch_size, script.rev, script.c_len, script.uc_len = False, 1, True, 1, 1
+    script.is_xl, script.batch_size = False, 1
     script.has_hr_p = script.has_hr_n = False
     # The text encoder is not loaded: each target encodes to its own random tokens
     monkeypatch.setattr(script, "_cond_dealer", lambda p, target: (torch.randn(1, _TARGET_TOKENS[target[0]], 6), _TARGET_TOKENS[target[0]]))
@@ -302,9 +305,9 @@ def test_an_sd_step_applies_every_negative_target_of_its_schedule_entry(monkeypa
             script.denoiser_callback(SimpleNamespace(sampling_step=max(0, step - 1), denoiser=SimpleNamespace(step=step)))
             seen.clear()
             with torch.inference_mode():
-                attention(torch.randn(2, 5, 8), torch.randn(2, 77, 6))  # rev: uncond, cond
+                attention(torch.randn(2, 5, 8), torch.randn(2, 77, 6), transformer_options=_UNCOND_COND)
             cond_tokens = 2 + 3 if step <= 10 else 1 + 4
-            assert seen == [(77 + cond_tokens, cond_tokens), (77 + 1 + 2, 1 + 2)], step
+            assert seen == [(77 + 1 + 2, 1 + 2), (77 + cond_tokens, cond_tokens)], step  # in row order: uncond, cond
     finally:
         negpip_sd._hook_forward(script, attention, True)
 
@@ -313,7 +316,7 @@ def test_an_sd_step_with_one_negative_target_negates_exactly_its_tokens(monkeypa
     monkeypatch.setattr(negpip, "on_cfg_denoiser", lambda callback: None)
     script = negpip.NegPiP()
     script.active, script.is_anima, script.is_hr = True, False, False
-    script.is_xl, script.batch_size, script.rev, script.c_len, script.uc_len = False, 1, True, 1, 1
+    script.is_xl, script.batch_size = False, 1
     script.has_hr_p = script.has_hr_n = False
     target = torch.randn(1, 3, 6)
     monkeypatch.setattr(script, "_cond_dealer", lambda p, t: (target, 3))
@@ -336,7 +339,7 @@ def test_an_sd_step_with_one_negative_target_negates_exactly_its_tokens(monkeypa
     negpip_sd._hook_forward(script, attention, False)
     try:
         with torch.inference_mode():
-            out = attention(x, context)
+            out = attention(x, context, transformer_options=_UNCOND_COND)
     finally:
         negpip_sd._hook_forward(script, attention, True)
     assert torch.allclose(out, torch.cat([expected_n, expected_p]), atol=1e-6)

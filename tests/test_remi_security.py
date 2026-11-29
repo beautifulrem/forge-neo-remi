@@ -86,6 +86,48 @@ def test_api_auth_guards_every_sdapi_route_and_is_throttled(options):
     API_AUTH_THROTTLE._failures.clear()
 
 
+def test_api_server_stop_mounts_the_server_routes_on_its_own(options, tmp_path, monkeypatch):
+    """usage.md: --api-server-stop enables /sdapi/v1/server-kill|restart|stop,
+    also without --api / --nowebui (only those three: the rest of /sdapi stays
+    off), behind the /sdapi logins (the WebUI login, or --api-auth)."""
+    import threading
+
+    from modules import restart
+    from remi.jobs import run_inline
+    from remi.server import Services, create_app
+    from remi.server.testing import BASE_URL, FakeState, StubExecutor
+
+    killed = []
+    monkeypatch.setattr(restart, "stop_program", lambda: killed.append(True))
+
+    def client_for(auth, **flags):
+        state = FakeState()
+        services = Services.create(tmp_path / f"data{len(opened)}", realtime=False, housekeeping=False, executor=StubExecutor(state), dispatch=run_inline, lock=threading.Lock(), state=lambda: state)
+        opened.append(services)
+        return TestClient(create_app(services=services, auth=auth, sdapi=False, spa_dir=tmp_path / "no-dist", **flags), base_url=BASE_URL)
+
+    opened = []
+    try:
+        options(api_server_stop=False)
+        assert client_for(Auth()).post("/sdapi/v1/server-kill").status_code == 404
+        options(api_server_stop=True)
+        client = client_for(Auth())
+        assert client.post("/sdapi/v1/server-kill").status_code == 200 and killed == [True]
+        assert client.post("/sdapi/v1/txt2img", json={}).status_code == 404  # --api still mounts the rest
+        assert client.get("/sdapi/v1/server-kill").status_code in (404, 405)
+        locked = client_for(Auth({"ann": "1"}, b"k" * 32))
+        assert locked.post("/sdapi/v1/server-kill").status_code == 401
+        assert locked.post("/sdapi/v1/server-kill", headers=basic("ann", "1")).status_code == 200 and killed == [True, True]
+        options(api_auth="api:key")
+        keyed = client_for(Auth())
+        assert keyed.post("/sdapi/v1/server-kill").status_code == 401
+        assert keyed.post("/sdapi/v1/server-kill", headers=basic("api", "key")).status_code == 200 and len(killed) == 3
+        API_AUTH_THROTTLE._failures.clear()
+    finally:
+        for services in opened:
+            services.close()
+
+
 def test_sdapi_needs_the_webui_login_without_api_auth(options):
     locked = Auth({"ann": "1"}, b"k" * 32)
     # on any bind: a loopback-only server is still reached through a reverse

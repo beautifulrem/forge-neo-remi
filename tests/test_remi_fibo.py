@@ -36,7 +36,6 @@ from backend.nn.fibo import (
     FIBO_LICENSE,
     FIBO_LICENSE_NOTICE,
     VGL_REQUIRED_FIELDS,
-    FiboTransformer2DModel,
     fast_forward_fibo,
     fibo_lora_key_map,
     fibo_workflow_advice,
@@ -47,6 +46,7 @@ from backend.nn.fibo import (
     parse_vgl_prompt,
     validate_vgl_prompt,
 )
+from backend.nn.fibo2 import Fibo2Transformer
 from remi.testing import extended_dit_capabilities
 
 REPO = Path(__file__).resolve().parents[1]
@@ -58,24 +58,11 @@ def _register_ext_caps():
         yield
 
 
-def _tiny_fibo(*, hidden_size: int = 32, num_heads: int = 2, num_layers: int = 2, is_edit_turbo: bool = False) -> FiboTransformer2DModel:
+def _tiny_fibo(*, dim: int = 256, n_layers: int = 2, is_edit_turbo: bool = False, dtype=torch.float32) -> Fibo2Transformer:
+    """A released-layout Fibo 2.0 DiT (head dim 128 as the 8.1B), small enough for the CPU."""
     torch.manual_seed(0)
-    head_dim = hidden_size // num_heads
-    a0 = head_dim // 4
-    a1 = (head_dim - a0) // 2
-    a2 = head_dim - a0 - a1
-    with operations.using_forge_operations(device=torch.device("cpu"), dtype=torch.float32, manual_cast_enabled=True):
-        m = FiboTransformer2DModel(
-            in_channels=8,
-            out_channels=8,
-            hidden_size=hidden_size,
-            num_attention_heads=num_heads,
-            num_layers=num_layers,
-            text_in_dim=16,
-            mlp_ratio=2.0,
-            axes_dims_rope=(a0, a1, a2),
-            is_edit_turbo=is_edit_turbo,
-        ).eval()
+    with operations.using_forge_operations(device=torch.device("cpu"), dtype=dtype, manual_cast_enabled=True):
+        m = Fibo2Transformer(dim=dim, n_heads=dim // 128, n_layers=n_layers, n_refiner_layers=1, injection_layers=(1,), cap_feat_dim=32, perceiver_layers=1, max_gist_tokens=8, ffn_dim=512, is_edit_turbo=is_edit_turbo).eval()
     with torch.no_grad():
         for p in m.parameters():
             p.normal_(0.0, 0.03)
@@ -86,7 +73,6 @@ def test_fibo_vgl_json_protocol_and_license_metadata():
     assert FIBO_LICENSE == "CC-BY-NC-4.0"
     assert FIBO_COMMERCIAL_USE is False
     assert "CC BY-NC 4.0" in FIBO_LICENSE_NOTICE
-    assert FiboTransformer2DModel.license == "CC-BY-NC-4.0"
     assert Fibo2.license == "CC-BY-NC-4.0"
     assert Fibo2.commercial_use is False
 
@@ -134,24 +120,20 @@ def test_fibo_vgl_issues_are_sentences_the_ui_translates():
 
 
 def test_fibo_dit_forward_caches_multiref_and_spectrum():
-    dev_model = _tiny_fibo(hidden_size=32, num_heads=2, num_layers=2, is_edit_turbo=False)
-    turbo_model = _tiny_fibo(hidden_size=32, num_heads=2, num_layers=2, is_edit_turbo=True)
-    assert dev_model.guidance_in is not None
-    assert turbo_model.guidance_in is None
+    turbo_model = _tiny_fibo(is_edit_turbo=True)
+    assert turbo_model.is_edit_turbo and not _tiny_fibo().is_edit_turbo
 
-    x = torch.randn(1, 8, 4, 4)
+    x = torch.randn(1, 128, 4, 4)
     t = torch.tensor([0.5])
-    ctx = torch.randn(1, 5, 16)
-    refs = [torch.randn(1, 8, 2, 2), torch.randn(1, 8, 3, 2)]
+    ctx = torch.randn(1, 5, 64)  # the Perceiver's bundle and one injection bundle
+    refs = [torch.randn(1, 128, 2, 2), torch.randn(1, 128, 3, 2)]
 
     with torch.inference_mode():
-        y_dev = dev_model(x, t, ctx, guidance=torch.tensor([3.5]))
         y_turbo = turbo_model(x, t, ctx, ref_latents=refs)
         y_turbo_noref = turbo_model(x, t, ctx, ref_latents=[])
-    assert y_dev.shape == x.shape
     assert y_turbo.shape == x.shape
     assert (y_turbo - y_turbo_noref).abs().max().item() > 1e-5
-    assert len(turbo_model._text_cache) == 1 and len(turbo_model._rope_cache) == 2
+    assert len(turbo_model._gist_cache) == 1 and len(turbo_model._rope_cache) == 2
 
     # Spectrum pre-head seam matches full forward bit-for-bit
     assert match_spectrum_capability(turbo_model) is get_dit_capability("fibo")
@@ -175,16 +157,18 @@ def test_fibo_dit_forward_caches_multiref_and_spectrum():
 def test_fibo_quantization_diffusers_dir_lora_compile_and_engine(tmp_path, monkeypatch):
     cap = get_dit_capability("fibo")
     assert cap is not None
-    assert capability_for_dit_cls("FiboTransformer2DModel") is cap
+    assert capability_for_dit_cls("BriaFibo2Transformer2DModel") is cap
     assert capability_for_compile_preset("Fibo-2.0 per-block") is cap
 
-    wide = _tiny_fibo(hidden_size=256, num_heads=4, num_layers=1, is_edit_turbo=True)
-    fp8_model = _tiny_fibo(hidden_size=256, num_heads=4, num_layers=1, is_edit_turbo=True).to(torch.float8_e4m3fn)
+    wide = _tiny_fibo(n_layers=2, is_edit_turbo=True)
+    fp8_model = _tiny_fibo(n_layers=2, is_edit_turbo=True).to(torch.float8_e4m3fn)
     kept = keep_sensitive_weights_precise(fp8_model, torch.bfloat16)
     assert kept > 0
-    assert fp8_model.img_in.weight.dtype == torch.bfloat16
+    assert fp8_model.x_embedder.weight.dtype == torch.bfloat16
+    assert fp8_model.t_embedder.mlp[0].weight.dtype == torch.bfloat16
     assert fp8_model.final_layer.linear.weight.dtype == torch.bfloat16
-    assert fp8_model.transformer_blocks[0].attn.to_q.weight.dtype == torch.float8_e4m3fn
+    assert fp8_model.perceiver.latent_queries.dtype == torch.bfloat16
+    assert fp8_model.layers[0].attention.qkv.weight.dtype == torch.float8_e4m3fn
 
     bf16_sd = {k: v.detach().clone().to(torch.bfloat16) for k, v in wide.state_dict().items()}
     assert is_fibo_state_dict(bf16_sd) is True
@@ -193,15 +177,20 @@ def test_fibo_quantization_diffusers_dir_lora_compile_and_engine(tmp_path, monke
     fp8_sd = dict(bf16_sd)
     assert scale_fp8_state_dict(fp8_sd, fp8_matmul=False) >= 7
     int8_sd = dict(bf16_sd)
-    assert quantize_int8_convrot_state_dict(int8_sd) == 7
+    # the Linears Comfy-Org quantizes whose in_features fill the ConvRot group (256): qkv, out, w13, w2 of the
+    # 2 main and 1 refiner blocks, the injection block's to_q / to_out (to_kv reads the 32-wide text), and the
+    # Perceiver's cross to_q / to_out, self to_q / to_kv / to_out, w13, w2
+    assert quantize_int8_convrot_state_dict(int8_sd) == 3 * 4 + 2 + 7
+    assert int8_sd["layers.0.feed_forward.w13.weight"].dtype == torch.int8
+    assert "layers.1.cross_attention.to_kv.comfy_quant" not in int8_sd  # in_features 32
 
     # Diffusers dir load includes Qwen3-VL-4B, FLUX.2 VAE, and CC BY-NC 4.0 license metadata
-    pipe_dir = tmp_path / "Bria-Fibo-2.0-Edit-Turbo"
+    pipe_dir = tmp_path / "Fibo-2.0-edit-turbo"
     (pipe_dir / "transformer").mkdir(parents=True)
     (pipe_dir / "text_encoder").mkdir(parents=True)
     (pipe_dir / "vae").mkdir(parents=True)
     (pipe_dir / "model_index.json").write_text(
-        json.dumps({"_class_name": "FiboEditPipeline", "is_edit_turbo": True, "transformer": ["diffusers", "FiboTransformer2DModel"]}),
+        json.dumps({"_class_name": "BriaFibo2Pipeline", "transformer": ["diffusers", "BriaFibo2Transformer2DModel"]}),
         encoding="utf-8",
     )
     save_file(bf16_sd, str(pipe_dir / "transformer" / "diffusion_pytorch_model.safetensors"))
@@ -216,40 +205,32 @@ def test_fibo_quantization_diffusers_dir_lora_compile_and_engine(tmp_path, monke
 
     # LoRA key map & per-block compile
     km = fibo_lora_key_map({f"diffusion_model.{k}": v for k, v in wide.state_dict().items()})
-    assert km["transformer.transformer_blocks.0.attn.to_q"] == "diffusion_model.transformer_blocks.0.attn.to_q.weight"
+    assert km["transformer.layers.0.attention.qkv"] == "diffusion_model.layers.0.attention.qkv.weight"
     compile_root = str(REPO / "extensions-builtin" / "sd_forge_compile")
     if compile_root not in sys.path:
         sys.path.insert(0, compile_root)
     from anima_block_compile import _block_list
 
-    assert _block_list(wide) is wide.transformer_blocks
+    assert _block_list(wide) is wide.layers
 
-    # Engine conditioning canonicalizes VGL JSON and routes multi-references
+    # Engine conditioning: the images to edit become reference latents (up to 5), Qwen3-VL sees them too
+    import backend.diffusion_engine.fibo as fibo_engine_mod
+
     monkeypatch.setattr(memory_management, "load_model_gpu", lambda *_a, **_kw: None)
     monkeypatch.setattr(dynamic_args, "ref_latents", [])
+    monkeypatch.setattr(fibo_engine_mod, "opts", SimpleNamespace(fibo_do_reference=True))
     eng = Fibo2.__new__(Fibo2)
-    eng.forge_objects = SimpleNamespace(clip=SimpleNamespace(patcher=object()))
+    eng.is_wan = False
+    eng._reference_cache = None
+    eng.forge_objects = SimpleNamespace(clip=SimpleNamespace(patcher=object()), vae=SimpleNamespace(encode=lambda img: torch.zeros(1, 128, img.shape[1] // 16, img.shape[2] // 16), first_stage_model=SimpleNamespace(process_in=lambda t: t)))
     seen = []
-    eng.text_processing_engine_qwen = lambda prompts: seen.append(list(prompts)) or ["ok"]
-    eng.ref_latents = [torch.zeros(1, 8, 2, 2)]
-    eng.ini_latent = torch.ones(1, 8, 2, 2)
-    eng.fibo_do_reference = True
+    eng.text_processing_engine_qwen = lambda prompts, images=(), negative=False: seen.append((list(prompts), len(images))) or ["ok"]
+    eng.ref_latents = [torch.rand(1, 64, 64, 3) for _ in range(5)]
+    eng.ini_latent = torch.rand(1, 64, 64, 3)
 
-    vgl_str = json.dumps(
-        {
-            "short_description": "a lantern",
-            "objects": [],
-            "background_setting": "dark alley",
-            "lighting": {"conditions": "warm glow", "direction": "center", "shadows": "soft"},
-            "aesthetics": {"composition": "centered", "color_scheme": "amber", "mood_atmosphere": "quiet"},
-            "photographic_characteristics": {"depth_of_field": "shallow", "focus": "sharp", "camera_angle": "eye-level", "lens_focal_length": "50mm"},
-            "style_medium": "photograph",
-        },
-        indent=2,
-    )
-    eng.get_learned_conditioning([vgl_str])
-    assert len(seen) == 1 and "\n" not in seen[0][0]
-    assert len(dynamic_args.ref_latents) == 2 and eng.ini_latent is None
+    eng.get_learned_conditioning(["swap the lantern"])
+    assert seen == [(["swap the lantern"], 5)]
+    assert len(dynamic_args.ref_latents) == 5 and eng.ini_latent is None
 
     # Advice for Edit Turbo + malformed JSON prompt
     p_bad = SimpleNamespace(

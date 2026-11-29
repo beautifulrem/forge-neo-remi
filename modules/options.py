@@ -5,7 +5,6 @@ import getpass
 import json
 import os
 import re
-import shlex
 import shutil
 import sys
 import tempfile
@@ -68,7 +67,7 @@ def _pytest_temporary_folder() -> str:
 def _owners_settings() -> list[str]:
     files = [_REPOSITORY_SETTINGS]
     try:
-        named, _ = _COMMANDLINE.parse_known_args(shlex.split(paths_internal.commandline_args))
+        named, _ = _COMMANDLINE.parse_known_args(paths_internal.split_commandline_args(paths_internal.commandline_args))
     except (ValueError, argparse.ArgumentError, SystemExit):  # unbalanced quotes, a missing value
         return files
     named_files = [os.path.join(named.data_dir, "config.json") if named.data_dir is not None else None, named.ui_settings_file]

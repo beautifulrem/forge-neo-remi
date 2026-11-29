@@ -217,7 +217,6 @@
     "Reload UI": "重新加载 UI",
     "Reload custom script bodies (No ui updates, No restart)": "重新加载自定义脚本主体(不更新 UI、不重启)",
     "Reloading state_dict...": "正在重新加载 state_dict...",
-    "Remote = always automatically start; Local = only when not sharing the server, such as <b>--share</b>": "Remote = 始终自动启动;Local = 仅在不共享服务器时(如 <b>--share</b>)",
     "Renaming Caffe2 weights ......": "正在重命名 Caffe2 权重......",
     "Replace Selected Image": "替换所选图像",
     "Replace preview": "替换预览",

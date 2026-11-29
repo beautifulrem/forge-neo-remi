@@ -14,7 +14,7 @@
  "Module weights": "模块权重",
  "Qwen text-encoder layer weights": "Qwen 文本编码器层权重",
  "Example: 0-5=0.6, 6-20=1.0, 21-27=0.8": "示例: 0-5=0.6, 6-20=1.0, 21-27=0.8",
- "self_attn/cross_attn/mlp/adaln/norm": "self_attn/cross_attn/mlp/adaln/norm",
+ "self_attn/cross_attn/mlp/adaln": "self_attn/cross_attn/mlp/adaln",
  "Empty = keep text encoder unchanged; example: 0-31=1.0": "留空=文本编码器保持原权重；示例: 0-31=1.0",
  "Prompt presets": "提示词预设",
  "Enable preset": "启用预设",

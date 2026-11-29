@@ -28,13 +28,15 @@ def _edge_ramp(coord: torch.Tensor, low: float, high: float, feather: float) -> 
     if high <= low:
         return torch.zeros_like(coord)
     feather = clamp(to_float(feather), 0.0)
-    half = feather / 2.0
     edge = max(feather, 1e-6)
+    # 0.5 exactly on the edge, feather 0 included: a token centred on an edge two
+    # rectangles share is half in each, not dropped by both (the + 0.5 sits outside
+    # the division so float32 rounding cannot move it)
     ramp = torch.ones_like(coord)
     if low > 0.0:
-        ramp = torch.minimum(ramp, (coord - low + half) / edge)
+        ramp = torch.minimum(ramp, (coord - low) / edge + 0.5)
     if high < 1.0:
-        ramp = torch.minimum(ramp, (high + half - coord) / edge)
+        ramp = torch.minimum(ramp, (high - coord) / edge + 0.5)
     return ramp.clamp_min(0.0)
 
 

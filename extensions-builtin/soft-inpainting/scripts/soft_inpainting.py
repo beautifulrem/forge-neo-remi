@@ -537,8 +537,6 @@ This value represents the contrast between the opacity of the original and inpai
 class Script(scripts.ScriptBuiltinUI):
     def __init__(self):
         self.section = "inpaint"
-        self.masks_for_overlay = None
-        self.overlay_images = None
 
     def title(self):
         return "Soft Inpainting"
@@ -616,6 +614,10 @@ class Script(scripts.ScriptBuiltinUI):
         if not processing_uses_inpainting(p):
             return
 
+        # Per job (on p): the script object is shared with ADetailer's inner runs, and a job that
+        # has nothing to blend (an empty "Only masked" mask) must keep the host's overlay.
+        p._soft_inpainting_overlay = None
+
         nmask = getattr(p, "nmask", None)
         if nmask is None:
             return
@@ -627,7 +629,7 @@ class Script(scripts.ScriptBuiltinUI):
 
         # since the original code puts holes in the existing overlay images,
         # we have to rebuild them.
-        self.overlay_images = []
+        overlay_images = []
         for img in p.init_images:
 
             image = images.flatten(img, opts.img2img_background_color)
@@ -635,15 +637,17 @@ class Script(scripts.ScriptBuiltinUI):
             if p.paste_to is None and p.resize_mode != 3:
                 image = images.resize_image(p.resize_mode, image, p.width, p.height)
 
-            self.overlay_images.append(image.convert("RGBA"))
+            overlay_images.append(image.convert("RGBA"))
 
         if len(p.init_images) == 1:
-            self.overlay_images = self.overlay_images * p.batch_size
+            overlay_images = overlay_images * p.batch_size
 
         if getattr(ps.samples, "already_decoded", False):
-            self.masks_for_overlay = apply_masks(settings=settings, nmask=nmask, overlay_images=self.overlay_images, width=p.width, height=p.height, paste_to=p.paste_to)
+            masks_for_overlay = apply_masks(settings=settings, nmask=nmask, overlay_images=overlay_images, width=p.width, height=p.height, paste_to=p.paste_to)
         else:
-            self.masks_for_overlay = apply_adaptive_masks(settings=settings, nmask=nmask, latent_orig=p.init_latent, latent_processed=ps.samples, overlay_images=self.overlay_images, width=p.width, height=p.height, paste_to=p.paste_to)
+            masks_for_overlay = apply_adaptive_masks(settings=settings, nmask=nmask, latent_orig=p.init_latent, latent_processed=ps.samples, overlay_images=overlay_images, width=p.width, height=p.height, paste_to=p.paste_to)
+
+        p._soft_inpainting_overlay = (masks_for_overlay, overlay_images)
 
     def postprocess_maskoverlay(self, p, ppmo: scripts.PostProcessMaskOverlayArgs, enabled, power, scale, detail_preservation, mask_inf, dif_thresh, dif_contr):
         if not enabled:
@@ -652,11 +656,10 @@ class Script(scripts.ScriptBuiltinUI):
         if not processing_uses_inpainting(p):
             return
 
-        if self.masks_for_overlay is None:
+        overlay = getattr(p, "_soft_inpainting_overlay", None)
+        if overlay is None:
             return
 
-        if self.overlay_images is None:
-            return
-
-        ppmo.mask_for_overlay = self.masks_for_overlay[ppmo.index]
-        ppmo.overlay_image = self.overlay_images[ppmo.index]
+        masks_for_overlay, overlay_images = overlay
+        ppmo.mask_for_overlay = masks_for_overlay[ppmo.index]
+        ppmo.overlay_image = overlay_images[ppmo.index]

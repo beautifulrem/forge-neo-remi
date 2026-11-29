@@ -512,7 +512,7 @@
     "Reload UI": "UI を再読み込み",
     "Reload custom script bodies (No ui updates, No restart)": "カスタムスクリプト本体を再読み込み(UI 更新なし、再起動なし)",
     "Reloading state_dict...": "state_dict を再読み込み中...",
-    "Remote = always automatically start; Local = only when not sharing the server, such as <b>--share</b>": "Remote = 常に自動起動;Local = サーバーを共有しない場合のみ、例えば <b>--share</b>",
+    "Disable = only with --autolaunch; Local = only when the server is not reachable from other machines (no --listen, --server-name or --ngrok); Remote = always automatically start": "Disable = --autolaunch 指定時のみ;Local = サーバーが他のマシンからアクセスできない場合のみ(--listen、--server-name、--ngrok なし);Remote = 常に自動起動",
     "Remove Comments from Prompts": "prompt からコメントを削除",
     "Renaming Caffe2 weights ......": "Caffe2 の重みを名前変更中......",
     "Replace Selected Image": "選択した画像を置換",

@@ -57,11 +57,34 @@ _QUANT_TO_KEY = {
 _BF16 = "bf16 (best quality, ~17 GB VRAM)"
 
 
+def _has_cuda() -> bool:
+    """Whether the engine runs on an NVIDIA GPU (its own device choice): bitsandbytes'
+    int8 / nf4 load only there (joycaption_lib.model refuses them on MPS / CPU)."""
+    try:
+        return jcm.JoyCaptionEngine._pick_device() == "cuda"
+    except Exception:
+        return False
+
+
+def _quantization_available() -> bool:
+    # CUDA first: importing bitsandbytes without it only prints warnings
+    return _has_cuda() and _has_bitsandbytes()
+
+
 def _available_quantizations() -> list[str]:
-    """bf16 always available; 4/8-bit only if bitsandbytes is installed."""
-    if _has_bitsandbytes():
+    """bf16 always available; 4/8-bit only on CUDA with bitsandbytes installed."""
+    if _quantization_available():
         return list(_QUANT_TO_KEY)
     return [_BF16]
+
+
+def _quantization_note() -> str | None:
+    """Why only bf16 is offered (None when 4/8-bit are)."""
+    if not _has_cuda():
+        return "*Note: 4-bit / 8-bit loading (`bitsandbytes`) needs an NVIDIA GPU — only bf16 available on this device.*"
+    if not _has_bitsandbytes():
+        return "*Note: `bitsandbytes` not installed — only bf16 available. Install it into the WebUI's environment (`pip install bitsandbytes`) and restart to enable 4-bit / 8-bit.*"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -242,12 +265,7 @@ class JoyCaptionPage(pages.Page):
                 ui.Custom("load", "task-runner", None, props={"action": "load", "label": "Load model"}, label="", persist=False, submit=False),
                 ui.Button("Unload (free VRAM)", "unload"),
             ),
-            None
-            if _has_bitsandbytes()
-            else ui.Markdown(
-                "*Note: `bitsandbytes` not installed — only bf16 available. "
-                "Install it into the WebUI's environment (`pip install bitsandbytes`) and restart to enable 4-bit / 8-bit.*"
-            ),
+            ui.Markdown(note) if (note := _quantization_note()) else None,
             ui.Section(
                 "Caption settings",
                 open=True,

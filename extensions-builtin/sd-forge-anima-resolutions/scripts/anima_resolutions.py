@@ -705,6 +705,9 @@ class AnimaRandomizeResolutionScript(scripts.Script):
         hr_on = bool(randomize_highres_enabled)
         if not (std_on or hr_on):
             return
+        # The Upscale button (Hires. fix of an existing first pass) keeps that image's size
+        if getattr(p, "txt2img_upscale", False) or getattr(p, "firstpass_image", None) is not None:
+            return
         if std_on and hr_on:
             pool, pool_name = RESOLUTIONS + HIGH_RES_RESOLUTIONS, "combined"
         elif hr_on:

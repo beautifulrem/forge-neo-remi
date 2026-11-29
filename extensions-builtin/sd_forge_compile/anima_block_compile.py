@@ -111,6 +111,16 @@ def _is_compile_failure(error: Exception) -> bool:
     }
 
 
+def fresh_compile_config(config: dict) -> dict:
+    """A copy of ``config`` for one ``torch.compile`` call. torch.compile pops
+    ``guard_filter_fn`` (and ``use_aoti``) from the ``options`` dict it is given,
+    so a shared dict loses the filter after the first call: every later block
+    (or a recompiled model) would keep guards on ``transformer_options`` and
+    recompile on per-generation attention options until the recompile limit."""
+    options = config.get("options")
+    return {**config, "options": dict(options)} if isinstance(options, dict) else dict(config)
+
+
 def block_compile_config(guard_filter_fn) -> dict:
     """torch.compile options for the per-block preset. Every block shares
     Block.forward's code object, so with ``dynamic=False`` each new
@@ -186,7 +196,7 @@ class AnimaBlockCompileManager:
                 # a torch._dynamo error just for an unknown backend name
                 # (lookup_backend's InvalidBackend); the preset uses inductor.
                 try:
-                    compiled = tuple(torch.compile(block, **compile_config) for block in blocks)
+                    compiled = tuple(torch.compile(block, **fresh_compile_config(compile_config)) for block in blocks)
                     setattr(kmodel, _COMPILED_BLOCKS_KEY, compiled)
                 except Exception as error:
                     if not _is_compile_failure(error):

@@ -401,7 +401,6 @@ def test_zimage_clear_references_resets_dynamic_args_flag():
     engine = object.__new__(ZImage)
     engine.ref_latents = [torch.zeros(1, 16, 4, 4)]
     engine.ini_latent = torch.zeros(1, 16, 4, 4)
-    engine.zimage_do_reference = True
     engine.forge_objects = SimpleNamespace(
         clip=SimpleNamespace(patcher=None),
         unet=SimpleNamespace(model=SimpleNamespace(diffusion_model=SimpleNamespace(clear_caches=lambda: None))),
@@ -434,7 +433,7 @@ def test_krea2_vision_cache_rejects_gc_id_reuse_and_in_place_mutation():
     encode_calls = 0
 
     class _FakeKrea(Krea2):
-        def encode_vision(self, image: torch.Tensor):
+        def encode_vision(self, image: torch.Tensor, target=None, **_kwargs):
             nonlocal encode_calls
             encode_calls += 1
             return image.clone(), torch.full((1, 16, 1, 2, 2), float(encode_calls))
@@ -526,7 +525,7 @@ def test_qwen21_vision_cache_rejects_gc_id_reuse_and_in_place_mutation(monkeypat
     encode_calls = 0
 
     class _FakeQwen21(QwenImage21):
-        def encode_vision(self, image: torch.Tensor):
+        def encode_vision(self, image: torch.Tensor, target=None, **_kwargs):
             nonlocal encode_calls
             encode_calls += 1
             return image.clone(), torch.full((1, 64, 1, 2, 2), float(encode_calls))

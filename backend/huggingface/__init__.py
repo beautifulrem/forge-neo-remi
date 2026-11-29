@@ -36,6 +36,12 @@ class Token:
     ernie_compress = os.path.join(folder, "ernie.tokenizer.json.xz")
     ernie = os.path.join(folder, "baidu", "ERNIE-Image", "tokenizer", "tokenizer.json")
 
+    flux2_dev_compress = os.path.join(folder, "flux2dev.tokenizer.json.xz")
+    flux2_dev = os.path.join(folder, "black-forest-labs", "FLUX.2-dev", "tokenizer", "tokenizer.json")
+
+    fibo_compress = os.path.join(folder, "fibo.tokenizer.json.xz")
+    fibo = os.path.join(folder, "briaai", "FIBO", "tokenizer", "tokenizer.json")
+
     moss_compress = os.path.join(folder, "moss.tokenizer.json.xz")
     moss = os.path.join(folder, "OpenMOSS-Team", "MOSS-Image-SFT", "tokenizer", "tokenizer.json")
 
@@ -59,6 +65,12 @@ class sha256:
 
     ernie = "577575622324b2e099e2648be26bdeb5e5815ffe66d7004e9e3ddbf421db6bf1"
     # https://huggingface.co/baidu/ERNIE-Image/blob/main/tokenizer/tokenizer.json
+
+    flux2_dev = "b76085f9923309d873994d444989f7eb6ec074b06f25b58f1e8d7b7741070949"
+    # https://huggingface.co/black-forest-labs/FLUX.2-dev/blob/main/tokenizer/tokenizer.json (Mistral Small 3.2 Tekken)
+
+    fibo = "7b6a500b662a34eb3f0374db856ba4ad7de4c81040571d78dc0d357238930005"
+    # https://huggingface.co/briaai/FIBO/blob/main/tokenizer/tokenizer.json (SmolLM3-3B, the Llama 3 vocabulary)
 
     moss = "0a04a9fd30a9fd98e9ce0328986f698c66329c3e4367bed61586f2be0a9b2bec"
     # https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT/blob/main/tokenizer/tokenizer.json
@@ -110,6 +122,7 @@ _QWEN_IMAGE_DIRS = (
     "Qwen/Qwen-Image-2.1/tokenizer",
     "Qwen/Qwen-Image/tokenizer",
     "black-forest-labs/FLUX.3-Image-Klein/tokenizer",
+    "briaai/Fibo-2.0-dev/tokenizer",
     "krea/Krea-2-Raw/tokenizer",
 )
 
@@ -130,6 +143,8 @@ ASSETS: tuple[Asset, ...] = (
     Asset("black-forest-labs/FLUX.2-klein-9B/tokenizer", "tokenizer.json", Token.z_compress, sha256.f2),
     Asset("circlestone-labs/Anima/tokenizer", "tokenizer.json", Token.z_compress, sha256.f2),
     Asset("baidu/ERNIE-Image/tokenizer", "tokenizer.json", Token.ernie_compress, sha256.ernie),
+    Asset("black-forest-labs/FLUX.2-dev/tokenizer", "tokenizer.json", Token.flux2_dev_compress, sha256.flux2_dev),
+    Asset("briaai/FIBO/tokenizer", "tokenizer.json", Token.fibo_compress, sha256.fibo),
     Asset("OpenMOSS-Team/MOSS-Image-SFT/tokenizer", "tokenizer.json", Token.moss_compress, sha256.moss),
     Asset("Qwen/Qwen3.5-4B/tokenizer", "tokenizer.json", Token.qwen35_compress, sha256.qwen35),
     *(Asset(d, "vocab.json", _CLIP_VOCAB_ARCHIVE, sha256.clip_vocab) for d in _CLIP_DIRS),

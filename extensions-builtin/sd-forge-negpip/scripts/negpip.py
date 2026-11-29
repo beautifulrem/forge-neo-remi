@@ -49,19 +49,16 @@ class NegPiP(scripts.Script):
 
         self.has_hr_p: bool
         self.has_hr_n: bool
-        self.rev: bool
         self.batch_size: int
 
         # The current step's negative targets joined into one block (None
         # when it has none) and its token count; see _calc_conds
         self.conds: torch.Tensor | None
-        self.c_len: int
         self.c_tokens: int
         self.conds_all: list[list[tuple[int, torch.Tensor | None, int]]]
         self.hr_conds_all: list[list[tuple[int, torch.Tensor | None, int]]]
 
         self.unconds: torch.Tensor | None
-        self.uc_len: int
         self.uc_tokens: int
         self.unconds_all: list[list[tuple[int, torch.Tensor | None, int]]]
         self.hr_unconds_all: list[list[tuple[int, torch.Tensor | None, int]]]
@@ -121,7 +118,6 @@ class NegPiP(scripts.Script):
         self.is_xl = p.sd_model.is_sdxl
         self.batch_size = p.batch_size
         self.has_hr_p, self.has_hr_n = hr_dealer(p)
-        self.rev = p.sampler_name not in ("DDIM", "PLMS", "UniPC")
 
         if IS_NEO:
             self.tokenizer = (
@@ -168,12 +164,6 @@ class NegPiP(scripts.Script):
             self.hr_conds_all = self._calc_conds(p, hr_nip, encoded)
         if hr_pin is not None:
             self.hr_unconds_all = self._calc_conds(p, hr_pin, encoded)
-
-        def calcChunks(a: int, b: int) -> int:
-            return a // b if a % b == 0 else a // b + 1
-
-        self.c_len = calcChunks(self.tokenizer(p.prompts[0])[1], 75)
-        self.uc_len = calcChunks(self.tokenizer(p.negative_prompts[0])[1], 75)
 
         patch_sd_negpip(self, NegPiP)
         reset_prompt_cache(p)

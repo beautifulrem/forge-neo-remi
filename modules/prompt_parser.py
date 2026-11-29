@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from collections import namedtuple
 
@@ -26,6 +27,21 @@ WHITESPACE: /\s+/
 plain: /([^\\\[\]():|]|\\.)+/
 %import common.SIGNED_NUMBER -> NUMBER
 """)
+
+
+def is_json_object_prompt(prompt: str) -> bool:
+    """Remi: a prompt that opens with a JSON object (a Bria Fibo 2.0 VGL caption from the JSON Builder or PUP, a
+    structured layout) is text for the encoder as written: its brackets, colons and words like "AND" are JSON
+    content, not prompt-editing or composable-diffusion syntax."""
+
+    text = prompt.lstrip()
+    if not text.startswith("{"):
+        return False
+    try:
+        value, _ = json.JSONDecoder().raw_decode(text)
+    except ValueError:
+        return False
+    return isinstance(value, dict)
 
 
 def get_learned_conditioning_prompt_schedules(prompts: SdConditioning | list[str], base_steps: int, hires_steps: int = None):
@@ -124,6 +140,8 @@ def get_learned_conditioning_prompt_schedules(prompts: SdConditioning | list[str
         return AtStep().transform(tree)
 
     def get_schedule(prompt):
+        if is_json_object_prompt(prompt):
+            return [[steps, prompt]]
         try:
             tree = schedule_parser.parse(prompt)
         except lark.exceptions.LarkError:
@@ -214,7 +232,7 @@ def get_multicond_prompt_list(prompts: SdConditioning | list[str]):
     prompt_flat_list.clear()
 
     for prompt in prompts:
-        subprompts = re_AND.split(prompt)
+        subprompts = [prompt] if is_json_object_prompt(prompt) else re_AND.split(prompt)
 
         indexes = []
         for subprompt in subprompts:

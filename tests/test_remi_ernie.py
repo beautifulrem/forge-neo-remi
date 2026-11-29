@@ -210,3 +210,42 @@ def test_ernie_spectrum_pre_head_compile_lora_and_engine_cache(monkeypatch):
         cfg_scale=4.0,
     )
     assert any("Turbo" in msg for msg in ernie_workflow_advice(p_turbo))
+
+
+def test_ernie_rope_cached_across_steps_and_bounded(monkeypatch):
+    """usage.md: ERNIE-Image caches its RoPE table across denoising steps (as Z-Image does)."""
+
+    import backend.nn.ernie as ernie_nn
+
+    model = _tiny_ernie(hidden_size=32, num_heads=2, num_layers=2)
+    x = torch.randn(2, 8, 4, 6)
+    ctx = torch.randn(2, 5, 16)
+
+    calls = []
+    real = model.pos_embed.forward
+    monkeypatch.setattr(model.pos_embed, "forward", lambda ids: calls.append(tuple(ids.shape)) or real(ids))
+
+    with torch.inference_mode():
+        first = model(x, torch.tensor([900.0, 900.0]), ctx)
+        second = model(x, torch.tensor([500.0, 500.0]), ctx)  # the next denoising step: same shapes
+    assert len(calls) == 1, "the second step must reuse the cached RoPE table"
+
+    # the cached table is exactly the one an uncached model builds
+    model.clear_caches()
+    with torch.inference_mode():
+        uncached_first = model(x, torch.tensor([900.0, 900.0]), ctx)
+        model.clear_caches()
+        uncached_second = model(x, torch.tensor([500.0, 500.0]), ctx)
+    assert torch.equal(first, uncached_first) and torch.equal(second, uncached_second)
+
+    # another text length or latent grid gets its own entry; the cache stays bounded
+    model.clear_caches()
+    with torch.inference_mode():
+        for t in range(1, ernie_nn._ROPE_CACHE_MAX + 3):
+            model(x[:1], torch.tensor([500.0]), torch.randn(1, t, 16))
+    assert len(model._rope_cache) == ernie_nn._ROPE_CACHE_MAX
+
+    # autograd callers never receive (or leave behind) a cached inference tensor
+    model.clear_caches()
+    model(x[:1], torch.tensor([500.0]), ctx[:1])
+    assert len(model._rope_cache) == 0

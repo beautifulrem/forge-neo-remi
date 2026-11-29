@@ -1,5 +1,8 @@
 @echo off
 
+:: run from this folder, whatever the caller's working directory (a shortcut, "Run as administrator")
+cd /d "%~dp0"
+
 :: set PYTHON=
 :: set GIT=
 :: set VENV_DIR=

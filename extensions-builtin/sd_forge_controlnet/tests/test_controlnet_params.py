@@ -1524,3 +1524,25 @@ def test_control_net_disabled_skips_sampling_and_postprocess_hooks(cn):
     script.process_before_every_sampling(enabled_p, unit)
     script.postprocess_batch_list(enabled_p, SimpleNamespace(images=[]), unit)
 
+
+
+@pytest.mark.parametrize(("resize_x", "resize_y"), [(1000, 0), (0, 1500), (1000, 1500)])
+def test_hires_with_one_resize_side_takes_the_other_from_the_aspect_ratio(cn, resize_x, resize_y):
+    """Only "Resize width to" (or height) set, the other 0: the hires control image gets the
+    size the hires pass upscales to (``calculate_target_resolution``), not a side of 0 that
+    Crop and Resize divides by and Just Resize / Resize and Fill hand to cv2.resize."""
+    from lib_controlnet.utils import align_dim_latent
+
+    from modules.processing import StableDiffusionProcessingTxt2Img, sRound
+
+    p = StableDiffusionProcessingTxt2Img.__new__(StableDiffusionProcessingTxt2Img)
+    p.width, p.height, p.enable_hr, p.hr_scale = 832, 1216, True, 2.0
+    p.hr_resize_x, p.hr_resize_y = resize_x, resize_y
+    upscale_x = resize_x or resize_y * (p.width / p.height)
+    upscale_y = resize_y or resize_x * (p.height / p.width)
+
+    h, w, hr_y, hr_x = cn.ControlNetForForgeOfficial.get_target_dimensions(p)
+
+    assert (h, w) == (align_dim_latent(1216), align_dim_latent(832))
+    assert (hr_y, hr_x) == (align_dim_latent(sRound(upscale_y)), align_dim_latent(sRound(upscale_x)))
+    assert hr_y > 0 and hr_x > 0

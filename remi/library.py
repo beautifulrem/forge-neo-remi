@@ -183,6 +183,49 @@ def category_of(record_path: str, tab: str | None, folders: Iterable[tuple[str, 
     return tab if tab in ("txt2img", "img2img", "extras") else "other"
 
 
+def _parts(path: str) -> list[str]:
+    return [part for part in path.replace(os.sep, "/").split("/") if part and not part.endswith(":")]
+
+
+FolderRoots = tuple[tuple[str, str], ...]
+"""``(folder, name)`` of the outermost output folders (:func:`folder_roots`)"""
+
+
+def folder_roots(folders: Iterable[str]) -> FolderRoots:
+    """The outermost of the output folders, each with the name the gallery gives it: its last
+    part, or as many last parts as set it apart from another output folder of that name."""
+
+    outer: list[str] = []
+    for folder in sorted(set(folders), key=lambda path: (len(path), path)):
+        if not any(path_inside(folder, root) is not None for root in outer):
+            outer.append(folder)
+    depth = dict.fromkeys(outer, 1)
+    name = lambda folder: "/".join(_parts(folder)[-depth[folder] :]) or "…"  # noqa: E731
+    while True:
+        seen: dict[str, list[str]] = {}
+        for folder in outer:
+            seen.setdefault(name(folder), []).append(folder)
+        clashes = [folder for group in seen.values() if len(group) > 1 for folder in group if depth[folder] < len(_parts(folder))]
+        if not clashes:
+            return tuple((folder, name(folder)) for folder in outer)
+        for folder in clashes:
+            depth[folder] += 1
+
+
+def folder_name(directory: str, roots: FolderRoots) -> str:
+    """The gallery's name of an output directory: the name of the output folder it is in
+    (:func:`folder_roots`) and its path below it, "/"-separated; for one outside every output
+    folder, "…/" and its last two parts. Never an absolute path (folders may be hidden from
+    clients, ``--hide-ui-dir-config``)."""
+
+    for root, name in roots:
+        below = path_inside(directory, root)
+        if below is not None:
+            return f"{name}/{below.replace(os.sep, '/')}" if below else name
+    parts = _parts(directory)
+    return "…/" + "/".join(parts[-2:]) if parts else "…"
+
+
 def _like(query: str | None) -> list[str]:
     terms = [term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for term in (query or "").split() if term]
     return [f"%{term}%" for term in terms[:MAX_QUERY_TERMS]]
@@ -194,6 +237,8 @@ class GalleryItem:
     model: str | None
     category: str
     starred: bool
+    folder: str | None = None
+    """the name of its folder (:func:`folder_name`)"""
 
 
 @dataclass(frozen=True)
@@ -206,6 +251,8 @@ class GalleryQuery:
     starred: bool | None = None
     sort: Sort = "newest"
     board_id: str | None = None
+    folder: str | None = None
+    """only outputs directly in the folder of this name (:func:`folder_name`)"""
 
 
 class GalleryIndex:
@@ -223,6 +270,10 @@ class GalleryIndex:
         """``(checked at, data_version, roots)`` of :meth:`_missing_roots`"""
         self._facets: tuple[tuple[Any, ...], dict[str, Any]] | None = None
         """``(key, answer)`` of the last :meth:`facets`"""
+        self._folder_names: tuple[tuple[Any, ...], dict[str, list[str]]] | None = None
+        """``(key, answer)`` of the last :meth:`_folder_dirs`"""
+        self._roots: tuple[float, FolderRoots] | None = None
+        """``(checked at, roots)`` of :meth:`_folder_roots`"""
         self._has_missing: bool = True
 
     @property
@@ -287,6 +338,7 @@ class GalleryIndex:
                     self._restore_returned()
                 return 0
         folders = self.folders()
+        self._folder_roots(folders)
         categories: dict[tuple[str, str | None], str] = {}
 
         def category(path: str, tab: str | None) -> str:
@@ -440,6 +492,33 @@ class GalleryIndex:
 
     # region Queries
 
+    def _folder_roots(self, folders: list[tuple[str, str]] | None = None) -> FolderRoots:
+        """:func:`folder_roots` of the output folders, trusted for :data:`MISSING_DIRS_TTL` seconds
+        (a changed output folder setting renames the folders within that time)."""
+
+        now = time.monotonic()
+        cached = self._roots
+        if folders is None and cached is not None and now - cached[0] < MISSING_DIRS_TTL:
+            return cached[1]
+        roots = folder_roots(folder for _, folder in (self.folders() if folders is None else folders))
+        self._roots = (now, roots)
+        return roots
+
+    def _folder_dirs(self, roots: FolderRoots) -> dict[str, list[str]]:
+        """Folder name → the output directories of that name, kept until the outputs change."""
+
+        with self._lock:
+            key = (self._db.execute("PRAGMA data_version").fetchone()[0], self._db.total_changes, roots)
+            if self._folder_names is not None and self._folder_names[0] == key:
+                return self._folder_names[1]
+            directories = {os.path.dirname(path) for (path,) in self._db.execute("SELECT path FROM files WHERE kind = 'output'")}
+        names: dict[str, list[str]] = {}
+        for directory in sorted(directories):
+            names.setdefault(folder_name(directory, roots), []).append(directory)
+        with self._lock:
+            self._folder_names = (key, names)
+        return names
+
     def _filters(self, q: GalleryQuery) -> tuple[list[str], list[Any]]:
         available, available_args = self._available()
         where, args = ["f.kind = 'output'", "g.missing_since IS NULL", *available], list(available_args)
@@ -462,6 +541,15 @@ class GalleryIndex:
         if q.board_id:
             where.append("f.id IN (SELECT file_id FROM board_items WHERE board_id = ?)")
             args.append(q.board_id)
+        if q.folder is not None:
+            # a name, looked up (never a path joined onto the disk): directly in that folder, not below it
+            directories = self._folder_dirs(self._folder_roots()).get(q.folder, [])
+            clauses = []
+            for directory in directories:
+                prefix = directory.rstrip(os.sep) + os.sep
+                clauses.append("(substr(f.path, 1, ?) = ? AND instr(substr(f.path, ?), ?) = 0)")  # exact (LIKE ignores case)
+                args += [len(prefix), prefix, len(prefix) + 1, os.sep]
+            where.append(f"({' OR '.join(clauses)})" if clauses else "0")
         for pattern in _like(q.query):
             where.append("(f.infotext LIKE ? ESCAPE '\\' OR f.name LIKE ? ESCAPE '\\' OR g.model LIKE ? ESCAPE '\\')")
             args += [pattern] * 3
@@ -473,6 +561,7 @@ class GalleryIndex:
         left out (see the module docstring)."""
 
         self.sync()
+        roots = self._folder_roots()
         sort = q.sort if q.sort in SORTS else "newest"
         # created and name are NOT NULL: bare, so files_kind_created_id and files_kind_name serve the order; the
         # size's expression is files_kind_area's (another spelling would sort every output)
@@ -520,7 +609,7 @@ class GalleryIndex:
                     unavailable = True  # transient I/O or permission error: do not purge metadata
                 else:
                     if stat.S_ISREG(st.st_mode):
-                        items.append(GalleryItem(record, row[12], row[13], bool(row[14])))
+                        items.append(GalleryItem(record, row[12], row[13], bool(row[14]), folder_name(os.path.dirname(record.path), roots)))
                     else:
                         unavailable = True
             if len(items) == limit or not more:
@@ -556,10 +645,10 @@ class GalleryIndex:
         record = self.files._valid_record(FileRecord(*row[:12]))
         if record is None:
             return None
-        return GalleryItem(record, row[12], row[13], bool(row[14]))
+        return GalleryItem(record, row[12], row[13], bool(row[14]), folder_name(os.path.dirname(record.path), self._folder_roots()))
 
     def facets(self) -> dict[str, Any]:
-        """Filter values with counts: models, categories, date bounds, stars. Three passes
+        """Filter values with counts: models, categories, folders, date bounds, stars. Four passes
         over every output, so the answer is kept until the outputs change (another
         connection's commit: ``data_version``; this one's writes: ``total_changes``) or
         the missing folders do."""
@@ -567,8 +656,10 @@ class GalleryIndex:
         self.sync()
         available, args = self._available()
         where = " AND ".join(["f.kind = 'output'", "g.missing_since IS NULL", *available])
+        roots = self._folder_roots()
         with self._lock:
-            key = (self._db.execute("PRAGMA data_version").fetchone()[0], self._db.total_changes, tuple(args))
+            # the folders' names follow the output folder settings too
+            key = (self._db.execute("PRAGMA data_version").fetchone()[0], self._db.total_changes, tuple(args), roots)
             if self._facets is not None and self._facets[0] == key:
                 return copy.deepcopy(self._facets[1])
             models = self._db.execute(
@@ -576,10 +667,15 @@ class GalleryIndex:
                 args,
             ).fetchall()
             categories = dict(self._db.execute(f"SELECT g.category, COUNT(*) FROM files f JOIN gallery_meta g ON g.file_id = f.id WHERE {where} GROUP BY g.category", args).fetchall())
+            folders: dict[str, int] = {}
+            for (path,) in self._db.execute(f"SELECT f.path FROM files f JOIN gallery_meta g ON g.file_id = f.id WHERE {where}", args):
+                name = folder_name(os.path.dirname(path), roots)
+                folders[name] = folders.get(name, 0) + 1
             oldest, newest, total, starred = self._db.execute(f"SELECT MIN(f.created), MAX(f.created), COUNT(*), COALESCE(SUM(g.starred), 0) FROM files f JOIN gallery_meta g ON g.file_id = f.id WHERE {where}", args).fetchone()
             result = {
                 "models": [{"name": name, "count": count} for name, count in models],
                 "categories": [{"name": name, "count": categories.get(name, 0)} for name in CATEGORIES],
+                "folders": [{"name": name, "count": count} for name, count in sorted(folders.items())],
                 "oldest": oldest,
                 "newest": newest,
                 "total": total,
@@ -1115,6 +1211,7 @@ def item_json(item: GalleryItem, iso: Callable[[float | None], str | None]) -> d
         "category": item.category,
         "model": item.model,
         "starred": item.starred,
+        "folder": item.folder,
         "infotext": record.infotext,
     }
 

@@ -188,9 +188,12 @@ def test_zimage_diffusers_unsloth_fp8_int8_and_single_file_conversion(tmp_path):
     (pipe_dir / "text_encoder").mkdir(parents=True)
     (pipe_dir / "vae").mkdir(parents=True)
     (pipe_dir / "model_index.json").write_text(
-        json.dumps({"_class_name": "ZImageTurboPipeline", "transformer": ["diffusers", "ZImageTransformer2DModel"]}),
+        json.dumps({"_class_name": "ZImagePipeline", "transformer": ["diffusers", "ZImageTransformer2DModel"]}),
         encoding="utf-8",
     )
+    # Tongyi-MAI/Z-Image-Turbo declares ZImagePipeline like Base: its scheduler's shift (3.0) names it
+    (pipe_dir / "scheduler").mkdir()
+    (pipe_dir / "scheduler" / "scheduler_config.json").write_text(json.dumps({"shift": 3.0}), encoding="utf-8")
     save_file(diff_sd, str(pipe_dir / "transformer" / "diffusion_pytorch_model.safetensors"))
     save_file({"embed_tokens.weight": torch.zeros(8, 2560)}, str(pipe_dir / "text_encoder" / "model.safetensors"))
     save_file({"decoder.conv_in.weight": torch.zeros(16, 16, 3, 3)}, str(pipe_dir / "vae" / "diffusion_pytorch_model.safetensors"))
@@ -233,13 +236,7 @@ def test_zimage_cross_step_cache_omni_reference_conditioning_and_spectrum():
     assert cap_calls == 2
     assert not torch.allclose(y1, y3)
 
-    # Z-Image-Omni / Edit reference conditioning path
-    ref = torch.randn(1, 4, 8, 8)
-    with torch.inference_mode():
-        y_ref = model(x, torch.tensor([0.5]), ctx, ref_latents=[ref])
-        y_noref = model(x, torch.tensor([0.5]), ctx, ref_latents=[])
-    assert y_ref.shape == x.shape
-    assert (y_ref - y_noref).abs().max().item() > 1e-5
+    # Z-Image-Omni / Edit reference conditioning: tests/test_remi_zimage_omni.py (parity with diffusers)
 
     # Spectrum pre-head capture seam & bit-exact fast_forward_zimage
     assert match_spectrum_capability(model) is get_dit_capability("zimage")

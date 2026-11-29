@@ -341,7 +341,7 @@ def _start_server(app: Any, host: str, port: int, cmd_opts: Any, attempts: int =
 
 def _auto_launch(cmd_opts: Any) -> bool:
 
-    browser = setting("auto_launch_browser", "Local")
+    browser = setting("auto_launch_browser", "Disable")  # opens only with --autolaunch unless set
     if cmd_opts.autolaunch or browser == "Remote":
         return True
     return browser == "Local" and not cmd_opts.webui_is_non_local

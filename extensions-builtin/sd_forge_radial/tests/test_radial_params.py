@@ -148,3 +148,76 @@ def test_patch_chains_previous_wrapper_and_restores_wan_attention(radial, monkey
             },
         )
     assert radial.wan.attention is radial.ORIG_ATTENTION
+
+
+@pytest.fixture
+def backend(monkeypatch):
+    """lib_radial's attention as the sparse kernel runs it (absent without spas_sage_attn): ONE
+    sequence, of which it reads the first ``video_token_num`` tokens; here it returns their values."""
+    from dataclasses import dataclass
+
+    from lib_radial import attn_mask
+
+    @dataclass
+    class MaskMap:
+        video_token_num: int
+        num_frame: int
+
+    calls = []
+
+    def radial_attention(query, key, value, mask_map=None, block_size=128, decay_factor=1, model_type=None):
+        assert query.ndim == 3 and query.shape == key.shape == value.shape  # (tokens, heads, head_dim)
+        calls.append(query.shape[0])
+        return value[: mask_map.video_token_num]
+
+    monkeypatch.setattr(attn_mask, "MaskMap", MaskMap, raising=False)
+    monkeypatch.setattr(attn_mask, "RadialAttention", radial_attention, raising=False)
+    return calls
+
+
+@pytest.mark.parametrize("skip_reshape", [False, True])
+def test_radial_attention_runs_each_sample_of_the_batch(radial, backend, skip_reshape):
+    """cond and uncond in one call (2 rows): each row is one video, which the backend reads as one
+    sequence of ``video_token_num`` tokens; the flattened batch gave it the first video only."""
+    import torch
+
+    heads, head_dim, tokens, padded = 2, 4, 72, 128
+    attention = radial.get_radial_attn_func(padded, 1, 64, 0.5, True)
+    v = torch.arange(2 * tokens * heads * head_dim, dtype=torch.float32).reshape(2, tokens, heads * head_dim)
+    if skip_reshape:
+        v = v.reshape(2, tokens, heads, head_dim).permute(0, 2, 1, 3)  # (b, heads, tokens, head_dim)
+    out = attention(v.clone(), v.clone(), v, heads, skip_reshape=skip_reshape, skip_output_reshape=skip_reshape)
+    assert backend == [padded, padded]
+    assert torch.equal(out, v)
+
+
+def test_the_frame_token_count_rounds_up_as_wan_pads(radial, monkeypatch):
+    """Wan pads the latent up to the patch size: 17x15 latents are 9x8 patches, 72 tokens a frame,
+    not the 8x7 (56) of a floor division."""
+    import torch
+
+    class WanModel:
+        patch_size = (1, 2, 2)
+
+    class FakeModel:
+        def __init__(self):
+            self.model_options = {"transformer_options": {}}
+            self.wrapper = None
+
+        def clone(self):
+            return self
+
+        def get_model_object(self, name):
+            return WanModel()
+
+        def set_model_unet_function_wrapper(self, wrapper):
+            self.wrapper = wrapper
+
+    seen = []
+    monkeypatch.setattr(radial, "get_radial_attn_func", lambda *args: seen.append(args[:2]) or (lambda *a, **kw: None))
+    patched = radial.PatchRadialAttn.patch_radial_attn(FakeModel(), dense_block=0, dense_timestep=0, last_dense_timestep=0, block_size=64, decay_factor=0.5, allow_compile=True)
+    options = patched.model_options["transformer_options"]["radial_attn"]
+    sigmas = torch.tensor([1.0, 0.5, 0.0])
+    patched.wrapper(lambda x, t, **c: x, {"input": torch.zeros(1, 16, 3, 17, 15), "timestep": torch.tensor([0.5]), "c": {"transformer_options": {"sampling_sigmas": sigmas, "radial_attn": options}}})
+    # 3 frames of 9 x 8 patches: 216 tokens, padded to 256
+    assert seen == [(256, 3)]

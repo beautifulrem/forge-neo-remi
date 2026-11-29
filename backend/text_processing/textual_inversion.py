@@ -58,7 +58,7 @@ def crop_black(img, tol=0):
 
 def extract_image_data_embed(image):
     d = 3
-    outarr = crop_black(np.array(image.convert("RGB").getdata()).reshape(image.size[1], image.size[0], d).astype(np.uint8)) & 0x0F
+    outarr = crop_black(np.array(image.convert("RGB"), dtype=np.uint8).reshape(image.size[1], image.size[0], d)) & 0x0F  # not getdata(): deprecated in Pillow 13, removed in 14
     black_cols = np.where(np.sum(outarr, axis=(0, 2)) == 0)
     if black_cols[0].shape[0] < 2:
         print(f'{os.path.basename(getattr(image, "filename", "unknown image file"))}: no embedded information found.')
@@ -168,7 +168,10 @@ class EmbeddingDatabase:
                 else:
                     return
         elif ext in [".BIN", ".PT"]:
-            data = torch.load(path, map_location="cpu")
+            # torch >= 2.6 loads weights_only by default; A1111-format embeddings keep
+            # their vectors in a ``string_to_param`` ParameterDict (see create_embedding_from_data)
+            with torch.serialization.safe_globals([torch.nn.ParameterDict, torch.nn.Parameter]):
+                data = torch.load(path, map_location="cpu")
         elif ext in [".SAFETENSORS"]:
             data = safetensors.torch.load_file(path, device="cpu")
         else:

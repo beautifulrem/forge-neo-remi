@@ -29,6 +29,7 @@ from modules.processing import (
     StableDiffusionProcessing,
     StableDiffusionProcessingImg2Img,
     StableDiffusionProcessingTxt2Img,
+    sRound,
 )
 from modules_forge.shared import try_load_supported_control_model
 from modules_forge.supported_controlnet import ControlModelPatcher
@@ -301,7 +302,17 @@ class ControlNetForForgeOfficial(scripts.Script):
                 hr_y = int(p.height * p.hr_scale)
                 hr_x = int(p.width * p.hr_scale)
             else:
-                hr_y, hr_x = p.hr_resize_y, p.hr_resize_x
+                # the size the hires pass upscales to (calculate_target_resolution): a side left at 0
+                # follows the first pass's aspect ratio, both are snapped to the resolution step
+                if p.hr_resize_y == 0:
+                    hr_x = p.hr_resize_x
+                    hr_y = p.hr_resize_x * (p.height / p.width)
+                elif p.hr_resize_x == 0:
+                    hr_x = p.hr_resize_y * (p.width / p.height)
+                    hr_y = p.hr_resize_y
+                else:
+                    hr_y, hr_x = p.hr_resize_y, p.hr_resize_x
+                hr_y, hr_x = sRound(hr_y), sRound(hr_x)
             hr_y = align_dim_latent(hr_y)
             hr_x = align_dim_latent(hr_x)
         else:

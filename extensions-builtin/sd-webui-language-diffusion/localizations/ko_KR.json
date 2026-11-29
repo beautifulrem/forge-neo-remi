@@ -512,7 +512,7 @@
     "Reload UI": "UI 다시 로드",
     "Reload custom script bodies (No ui updates, No restart)": "사용자 정의 스크립트 본문 다시 로드 (UI 업데이트 없음, 재시작 없음)",
     "Reloading state_dict...": "state_dict 다시 로드 중...",
-    "Remote = always automatically start; Local = only when not sharing the server, such as <b>--share</b>": "Remote = 항상 자동 시작; Local = <b>--share</b>와 같이 서버를 공유하지 않을 때만",
+    "Disable = only with --autolaunch; Local = only when the server is not reachable from other machines (no --listen, --server-name or --ngrok); Remote = always automatically start": "Disable = --autolaunch 사용 시에만; Local = 다른 컴퓨터에서 서버에 접속할 수 없을 때만(--listen, --server-name, --ngrok 미사용); Remote = 항상 자동 시작",
     "Remove Comments from Prompts": "프롬프트에서 주석 제거",
     "Renaming Caffe2 weights ......": "Caffe2 가중치 이름 변경 중 ......",
     "Replace Selected Image": "선택한 이미지 교체",

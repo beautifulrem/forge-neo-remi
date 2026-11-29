@@ -367,6 +367,35 @@ class Flux2K9B(Flux):
         return {"qwen3_8b.transformer": "text_encoder"}
 
 
+class Flux2Dev(Flux):
+    """FLUX.2 [dev] (Remi): 32B guidance-distilled transformer (8 double / 48 single blocks, 6144 wide),
+    Mistral Small 3.x text encoder, FLUX.2 VAE. The guidance embedder tells it apart from [klein]."""
+
+    huggingface_repo = "black-forest-labs/FLUX.2-dev"
+
+    unet_config = {
+        "image_model": "flux2",
+        "guidance_embed": True,
+    }
+
+    sampling_settings = {
+        "shift": 2.02,
+    }
+
+    unet_extra_config = {}
+    latent_format = latent.Flux2
+
+    memory_usage_factor = 29.3  # 3.1 * (2 * 2) * (6144 / 2604)
+
+    supported_inference_dtypes = [torch.bfloat16, torch.float16, torch.float32]
+
+    vae_key_prefix = ["vae."]
+    text_encoder_key_prefix = ["text_encoders."]
+
+    def clip_target(self, state_dict={}):
+        return {"mistral3_24b.transformer": "text_encoder"}
+
+
 class Chroma(FluxSchnell):
     huggingface_repo = "Chroma"
 
@@ -658,6 +687,71 @@ class Flux3Klein(BASE):
         return ModelType.FLUX
 
 
+class Fibo2(BASE):
+    """Bria Fibo 2.0 (Remi): 8.1B Dev & 4-step Edit Turbo, Qwen3-VL-4B text, FLUX.2 VAE (CC BY-NC 4.0)."""
+
+    huggingface_repo = "briaai/Fibo-2.0-dev"
+
+    unet_config = {
+        "image_model": "fibo2",
+    }
+
+    sampling_settings = {
+        "shift": 1.15,  # mu of the reference exponential time shift at 1024x1024 (as ComfyUI samples it)
+    }
+
+    unet_extra_config = {}
+    latent_format = latent.Flux2
+
+    memory_usage_factor = 17.0
+
+    supported_inference_dtypes = [torch.bfloat16, torch.float32]
+
+    vae_key_prefix = ["vae."]
+    text_encoder_key_prefix = ["text_encoders."]
+
+    unet_target = "transformer"
+
+    def clip_target(self, state_dict={}):
+        return {"qwen3vl_4b.transformer": "text_encoder"}
+
+    def model_type(self, state_dict):
+        return ModelType.FLUX
+
+
+class Fibo1(BASE):
+    """Bria FIBO (v1, Remi): 8B, SmolLM3-3B text, Wan 2.2 VAE (z48); JSON captions (CC BY-NC 4.0)."""
+
+    huggingface_repo = "briaai/FIBO"
+
+    unet_config = {
+        "image_model": "fibo1",
+    }
+
+    sampling_settings = {
+        "multiplier": 1.0,
+        "shift": 1.15,  # the pipeline's exponential time shift at 1024x1024; other sizes set their own (set_shift)
+    }
+
+    unet_extra_config = {}
+    latent_format = latent.Fibo1
+
+    memory_usage_factor = 4.2  # FLUX.1's 3.1 per token, at 48 channels per 16x16 pixels instead of 64 per 16x16
+
+    supported_inference_dtypes = [torch.bfloat16, torch.float32]
+
+    vae_key_prefix = ["vae."]
+    text_encoder_key_prefix = ["text_encoders."]
+
+    unet_target = "transformer"
+
+    def clip_target(self, state_dict={}):
+        return {"smollm3_3b.transformer": "text_encoder"}
+
+    def model_type(self, state_dict):
+        return ModelType.FLUX
+
+
 class Krea2(BASE):
     huggingface_repo = "krea/Krea-2-Raw"
 
@@ -757,6 +851,7 @@ models = [
     SDXLRefiner,
     Flux,
     FluxSchnell,
+    Flux2Dev,
     Flux2K4B,
     Flux2K9B,
     Chroma,
@@ -770,6 +865,8 @@ models = [
     MOSSImage,
     Krea2,
     Flux3Klein,
+    Fibo2,
+    Fibo1,
     ErnieImage,
     PiD,
 ]

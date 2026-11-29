@@ -7,9 +7,6 @@ from remi import ui
 class NeverOOMForForge(scripts.Script):
     sorting_priority = 18
 
-    def __init__(self):
-        self.previous_unet_enabled: bool = False
-
     def title(self):
         return "Never OOM Integrated"
 
@@ -30,10 +27,13 @@ class NeverOOMForForge(scripts.Script):
         if vae_enabled:
             memory_management.logger.info("[NeverOOM] Enabled for VAE (always tiled)")
 
+        # The switch the loaded UNet was loaded under: a global, while each tab
+        # (txt2img, img2img; the API shares them) has its own script instance
+        unet_changed = memory_management.UNET_ALWAYS_OFFLOAD != unet_enabled
         memory_management.UNET_ALWAYS_OFFLOAD = unet_enabled
         memory_management.VAE_ALWAYS_TILED = vae_enabled
 
-        if self.previous_unet_enabled != unet_enabled:
+        if unet_changed:
             idx = None
 
             for i, loaded_models in enumerate(memory_management.current_loaded_models):
@@ -45,5 +45,3 @@ class NeverOOMForForge(scripts.Script):
                 mdl: memory_management.LoadedModel = memory_management.current_loaded_models.pop(idx)
                 mdl.model_unload()
                 del mdl
-
-            self.previous_unet_enabled = unet_enabled

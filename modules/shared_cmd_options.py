@@ -14,5 +14,6 @@ if os.environ.get("IGNORE_CMD_ARGS_ERRORS", None) is None:
 else:
     cmd_opts, _ = parser.parse_known_args()
 
-cmd_opts.webui_is_non_local = any([cmd_opts.share, cmd_opts.listen, cmd_opts.ngrok, cmd_opts.server_name])
+# Remi: --share opens no tunnel (it only logs a warning), so it does not make the server non-local
+cmd_opts.webui_is_non_local = any([cmd_opts.listen, cmd_opts.ngrok, cmd_opts.server_name])
 cmd_opts.disable_extension_access = cmd_opts.webui_is_non_local and not cmd_opts.enable_insecure_extension_access

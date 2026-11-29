@@ -357,31 +357,77 @@ def requirements_met(requirements_file):
     return True
 
 
-def default_torch_command(*, platform: str = None) -> str:
-    """Select native macOS wheels or the upstream CUDA build on other platforms."""
+# CUDA 13.0 wheels need an NVIDIA driver >= 580; torch 2.14.0 / torchvision 0.29.0 / xformers 0.0.35
+# also exist as CUDA 12.6 wheels (driver >= 525) for Windows and Linux.
+CUDA_FLAVOR_MIN_DRIVER = (("cu130", 580), ("cu126", 525))
+
+
+def nvidia_driver_major() -> int | None:
+    """The NVIDIA driver's major version (nvidia-smi), or None without one."""
+    try:
+        result = subprocess.run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.match(r"\s*(\d+)\.", result.stdout or "")
+    return int(m.group(1)) if result.returncode == 0 and m else None
+
+
+def default_cuda_flavor(driver_major: int | None) -> str:
+    """cu130 unless the installed driver is known to be too old for it."""
+    if driver_major is None:
+        return "cu130"
+    for flavor, min_driver in CUDA_FLAVOR_MIN_DRIVER:
+        if driver_major >= min_driver:
+            return flavor
+    return "cu126"  # older still: the install works, the GPU check below names the driver
+
+
+def default_torch_index_url(*, platform: str = None, driver_major: int | None = None) -> str:
+    if "TORCH_INDEX_URL" in os.environ:
+        return os.environ["TORCH_INDEX_URL"]
+    platform = sys.platform if platform is None else platform
+    if driver_major is None and platform != "darwin":
+        driver_major = nvidia_driver_major()
+    return f"https://download.pytorch.org/whl/{default_cuda_flavor(driver_major)}"
+
+
+def default_torch_command(*, platform: str = None, driver_major: int | None = None) -> str:
+    """Select native macOS wheels, or the CUDA build the NVIDIA driver supports on other platforms."""
     platform = sys.platform if platform is None else platform
     if platform == "darwin":
         return "pip install torch torchvision"
 
-    torch_index_url = os.environ.get("TORCH_INDEX_URL", "https://download.pytorch.org/whl/cu130")
-    return f"pip install torch==2.14.0+cu130 torchvision==0.29.0+cu130 --extra-index-url {torch_index_url}"
+    if "TORCH_INDEX_URL" in os.environ:  # the owner's index: keep the reference CUDA pair
+        return f"pip install torch==2.14.0+cu130 torchvision==0.29.0+cu130 --extra-index-url {os.environ['TORCH_INDEX_URL']}"
+    flavor = default_cuda_flavor(nvidia_driver_major() if driver_major is None else driver_major)
+    torch_index_url = f"https://download.pytorch.org/whl/{flavor}"
+    return f"pip install torch==2.14.0+{flavor} torchvision==0.29.0+{flavor} --extra-index-url {torch_index_url}"
 
 
-def prepare_environment():
-    torch_index_url = os.environ.get("TORCH_INDEX_URL", "https://download.pytorch.org/whl/cu130")
-    torch_command = os.environ.get("TORCH_COMMAND", default_torch_command())
-    xformers_package = os.environ.get("XFORMERS_PACKAGE", f"xformers==0.0.35 --extra-index-url {torch_index_url}")
-    pynvml_package = os.environ.get("PYNVML_PACKAGE", "nvidia-ml-py==13.615.71")
+def clear_restart_marker() -> None:
+    """Consume tmp/restart (webui.sh / webui.bat relaunch while it exists).
 
-    packaging_package = os.environ.get("PACKAGING_PACKAGE", "packaging==26.3")
-    requirements_file = os.environ.get("REQS_FILE", "requirements.txt")
-
+    Called by prepare_environment() and, with --skip-prepare-environment, by launch.py:
+    otherwise one restart from the UI leaves the marker behind and every later exit relaunches."""
     try:
         # the existence of this file is a signal that webui needs to be restarted when it stops execution
         os.remove(os.path.join(script_path, "tmp", "restart"))
         os.environ.setdefault("SD_WEBUI_RESTARTING", "1")
     except OSError:
         pass
+
+
+def prepare_environment():
+    driver_major = None if sys.platform == "darwin" else nvidia_driver_major()
+    torch_index_url = default_torch_index_url(driver_major=driver_major)
+    torch_command = os.environ.get("TORCH_COMMAND", default_torch_command(driver_major=driver_major))
+    xformers_package = os.environ.get("XFORMERS_PACKAGE", f"xformers==0.0.35 --extra-index-url {torch_index_url}")
+    pynvml_package = os.environ.get("PYNVML_PACKAGE", "nvidia-ml-py==13.615.71")
+
+    packaging_package = os.environ.get("PACKAGING_PACKAGE", "packaging==26.3")
+    requirements_file = os.environ.get("REQS_FILE", "requirements.txt")
+
+    clear_restart_marker()
 
     if not args.skip_python_version_check:
         check_python_version()
@@ -429,13 +475,13 @@ torch.ones([1], device=device).mul_(2.0).cpu()
     if os.name == "nt":
         sage_package = os.environ.get("SAGE_PACKAGE", f"https://github.com/woct0rdho/SageAttention/releases/download/v{ver_SAGE}-windows.post6/sageattention-{ver_SAGE}+{ver_CUDA}torch2.10.0andhigher.post6-cp310-abi3-win_amd64.whl")
         flash_package = os.environ.get("FLASH_PACKAGE", f"https://github.com/mjun0812/flash-attention-prebuild-wheels/releases/download/v0.10.2/flash_attn-{ver_FLASH}+{ver_CUDA}torch{v_TORCH}-{ver_PY}-{ver_PY}-win_amd64.whl")
-        triton_package = os.environ.get("TRITION_PACKAGE", f"triton-windows<{ver_TRITON}")
+        triton_package = os.environ.get("TRITION_PACKAGE", f'"triton-windows<{ver_TRITON}"')  # quoted: run() uses shell=True and cmd.exe reads a bare < as a redirect
         nunchaku_package = os.environ.get("NUNCHAKU_PACKAGE", f"https://huggingface.co/tonera/vitoom-nunchaku/resolve/main/nunchaku-{ver_NUNCHAKU}%2B{v_CUDA}torch{v_TORCH}-{ver_PY}-{ver_PY}-win_amd64.whl")
 
     else:
         sage_package = os.environ.get("SAGE_PACKAGE", f"sageattention=={ver_SAGE}")
         flash_package = os.environ.get("FLASH_PACKAGE", f"https://github.com/mjun0812/flash-attention-prebuild-wheels/releases/download/v0.10.0/flash_attn-{ver_FLASH}+{ver_CUDA}torch{v_TORCH}-{ver_PY}-{ver_PY}-linux_x86_64.whl")
-        triton_package = os.environ.get("TRITION_PACKAGE", f"triton<{ver_TRITON}")
+        triton_package = os.environ.get("TRITION_PACKAGE", f'"triton<{ver_TRITON}"')
         nunchaku_package = os.environ.get("NUNCHAKU_PACKAGE", f"https://huggingface.co/tonera/vitoom-nunchaku/resolve/main/nunchaku-{ver_NUNCHAKU}%2B{v_CUDA}torch{v_TORCH}-{ver_PY}-{ver_PY}-linux_x86_64.whl")
 
     if args.xformers and (not is_installed("xformers") or args.reinstall_xformers):
@@ -510,10 +556,11 @@ torch.ones([1], device=device).mul_(2.0).cpu()
 
 
 WEBUI_DIR = Path(script_path) / "webui"
-WEBUI_SOURCES = ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "index.html", "vite.config.ts", "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json", "src", "public", "tools/pnpmfile.cjs", "tools/notices.mjs", "tools/shadcn-ui.LICENSE.txt", "tools/react-remove-scroll-bar.LICENSE.txt")
+WEBUI_SOURCES = ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "index.html", "vite.config.ts", "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json", "src", "public", "tools/pnpmfile.cjs", "tools/notices.mjs", "tools/build-stamp.mjs", "tools/shadcn-ui.LICENSE.txt", "tools/react-remove-scroll-bar.LICENSE.txt")
 """What the SPA build depends on (hashed into the build stamp); vite.config.ts
 imports tools/notices.mjs, which reads the licence texts beside it, and pnpm resolves the
-lockfile with tools/pnpmfile.cjs (pnpm-workspace.yaml)."""
+lockfile with tools/pnpmfile.cjs (pnpm-workspace.yaml). tools/build-stamp.mjs keeps the
+same list: ``pnpm build`` writes the stamp too, so a build copied from elsewhere is current."""
 WEBUI_STAMP = ".remi-build-stamp"
 PNPM_FALLBACK = "pnpm@12"
 """pnpm run through npx when neither pnpm nor corepack is installed"""
@@ -567,17 +614,19 @@ def webui_build_commands(*, which=None) -> list[list[str]] | None:
 
 def webui_source_stamp(webui_dir: Path = WEBUI_DIR) -> str:
     """A hash of the SPA sources and lockfile: a build is current when its
-    stamp matches."""
+    stamp matches. The same on every system (webui/tools/build-stamp.mjs
+    computes it at build time): files in the order of their POSIX paths, with
+    CRLF read as LF (a Windows checkout of the same sources)."""
 
     import hashlib
 
     digest = hashlib.sha256()
     for name in WEBUI_SOURCES:
         root = webui_dir / name
-        files = sorted(path for path in root.rglob("*") if path.is_file()) if root.is_dir() else [root] if root.is_file() else []
-        for path in files:
-            digest.update(path.relative_to(webui_dir).as_posix().encode() + b"\0")
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
+        files = [path for path in root.rglob("*") if path.is_file()] if root.is_dir() else [root] if root.is_file() else []
+        for relative in sorted(path.relative_to(webui_dir).as_posix() for path in files):
+            digest.update(relative.encode() + b"\0")
+            digest.update(hashlib.sha256((webui_dir / relative).read_bytes().replace(b"\r\n", b"\n")).digest())
     return digest.hexdigest()
 
 

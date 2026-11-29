@@ -165,11 +165,19 @@ def _format_when(step_k: int, as_fraction: bool, target_steps: int) -> str:
     """
     k = max(1, int(round(step_k)))
     if as_fraction:
-        # A decimal `when` is parsed as (value * target_steps); choose the
-        # decimal that lands on schedule-step k, clamped to stay a fraction.
-        v = k / max(int(target_steps), 1)
-        v = max(0.001, min(0.999, v))
-        return ("%.4f" % v).rstrip("0").rstrip(".")
+        # The parser reads a decimal `when` as int(value * steps), truncating:
+        # round k / steps *up* to 4 decimals (k / steps itself can read back as
+        # k - 1, e.g. 0.3333 * 30), checked against that very expression.
+        steps = max(int(target_steps), 1)
+        k = min(k, steps)
+        if k == steps:
+            return "1.0"  # the last step; a bare "1" would be the absolute step 1
+        n = -(-k * 10000 // steps)
+        while True:
+            text = ("%.4f" % (n / 10000)).rstrip("0").rstrip(".")
+            if int(float(text) * steps) >= k:
+                return text
+            n += 1
     return str(min(int(target_steps), k))
 
 

@@ -48,6 +48,24 @@ def test_help_lists_core_and_extension_flags(flag):
     assert "Agent Scheduler database to import into the Queue" in " ".join(result.stdout.split())
 
 
+def test_help_lists_the_preset_and_controlnet_folder_flags():
+    """modules_forge/shared.py registered these when imported, long after --help
+    printed, so --help missed them; modules/cmd_args.py registers them now,
+    once (importing modules_forge.shared must not add them a second time)."""
+    result = run_launch("--help")
+
+    assert result.returncode == 0, result.stderr
+    for option in ("--disable-preset", "--sort-preset", "--controlnet-dir", "--controlnet-dirs", "--controlnet-preprocessor-models-dir"):
+        assert f"  {option}" in result.stdout, option
+    check = "import modules_forge.shared as s; print(s.cmd_opts.disable_preset, s.cmd_opts.sort_preset, s.controlnet_dir == s.cmd_opts.controlnet_dir)"
+    with tempfile.TemporaryDirectory() as data_dir:
+        env = {key: value for key, value in os.environ.items() if key != "COMMANDLINE_ARGS"}
+        argv = ["--data-dir", data_dir, "--controlnet-dir", str(Path(data_dir) / "cn"), "--controlnet-preprocessor-models-dir", str(Path(data_dir) / "pp"), "--disable-preset", "wan", "--sort-preset"]
+        imported = subprocess.run([sys.executable, "-c", f"import sys; sys.argv[1:] = {argv!r}; {check}"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+    assert imported.returncode == 0, imported.stderr
+    assert imported.stdout.strip().splitlines()[-1] == "['wan'] True True"
+
+
 def test_help_with_other_flags_still_exits_cleanly():
     result = run_launch("--port", "7001", "--help")
 

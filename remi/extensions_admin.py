@@ -617,6 +617,14 @@ def update(names: Iterable[str]) -> None:
 _installing_urls: set[str] = set()
 
 
+def _discard_tree(path: str) -> None:
+    """Best-effort ``_rmtree`` for a scratch folder: read-only git pack files
+    left by an interrupted clone would otherwise survive ``rmtree(ignore_errors)``
+    on Windows and block every later install of the same extension."""
+    with contextlib.suppress(OSError):
+        _rmtree(path)
+
+
 def _rmtree(path: str) -> None:
     if not os.path.lexists(path):
         return
@@ -700,7 +708,7 @@ def install(url: str, branch: str | None = None, dirname: str | None = None) -> 
         _installing_urls.add(norm_url)
         temp = os.path.join(paths.data_path, "tmp", dirname)
         try:
-            shutil.rmtree(temp, True)
+            _discard_tree(temp)
             os.makedirs(os.path.dirname(temp), exist_ok=True)
             args = ["clone", "--filter=blob:none", "--recurse-submodules"]
             if branch:
@@ -716,7 +724,7 @@ def install(url: str, branch: str | None = None, dirname: str | None = None) -> 
             _installing_urls.discard(norm_url)
             raise
         finally:
-            shutil.rmtree(temp, True)
+            _discard_tree(temp)
 
     try:
         with repo_lock(target):

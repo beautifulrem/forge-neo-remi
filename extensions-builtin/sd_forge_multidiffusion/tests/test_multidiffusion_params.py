@@ -197,3 +197,63 @@ def test_apply_chains_previous_wrapper_and_uses_vae_downscale_ratio(multidiffusi
     fallback_patched = tiled_diffusion.TiledDiffusion.apply(FakeModel(), "Mixture of Diffusers", 768, 768, 48, 1)
     assert tiled_diffusion.opt_f == 12
     assert fallback_patched.model_options["model_function_wrapper"].tile_width == 64
+
+
+def test_every_controlnet_unit_gets_a_hint_per_tile_batch(multidiffusion, monkeypatch):
+    """Two or more ControlNet units: the per-unit hint cache grows for each unit, not only for
+    the first one seen under the batch's key (the second unit's second tile batch raised IndexError)."""
+    import torch
+    from lib_multidiffusion import tiled_diffusion
+
+    monkeypatch.setattr(tiled_diffusion, "opt_f", 8)
+    diffusion = tiled_diffusion.MultiDiffusion()
+    diffusion.tile_width = diffusion.tile_height = 16
+    diffusion.tile_overlap, diffusion.tile_batch_size = 0, 1  # 4 tiles, 4 tile batches
+    device = tiled_diffusion._dev
+
+    class Control:
+        def __init__(self, previous=None):
+            self.cond_hint_original = torch.rand(1, 3, 32 * 8, 32 * 8, device=device)
+            self.cond_hint, self.manual_cast_dtype, self.device, self.previous_controlnet = None, torch.float32, device, previous
+            self.hints = []
+
+        def get_control(self, x, t, c, batched_number):
+            control = self
+            while control is not None:
+                control.hints.append(tuple(control.cond_hint.shape))
+                control = control.previous_controlnet
+            return None
+
+    units = Control(Control(Control()))
+    x = torch.randn(1, 4, 32, 32, device=device)
+    c = {"c_crossattn": torch.randn(1, 8, 4, device=device), "control": True, "control_model": units}
+    for _ in range(2):  # the second step reads the cached hints
+        out = diffusion(lambda x_tile, t_tile, **c_tile: x_tile, {"input": x, "timestep": torch.ones(1, device=device), "c": c, "cond_or_uncond": [0]})
+        assert out.shape == x.shape
+
+    control = units
+    while control is not None:
+        assert control.hints == [(1, 3, 16 * 8, 16 * 8)] * 8
+        control = control.previous_controlnet
+
+
+def test_the_last_tiles_reach_the_image_edges(multidiffusion):
+    """2176 px with 256 px tiles overlapping 80 px (272 latents, 32, 10): the tile steps are
+    fractional and int() left the last latent column and row out of every tile."""
+    from lib_multidiffusion import tiled_diffusion
+
+    bboxes, weight = tiled_diffusion.split_bboxes(272, 272, 32, 32, 10)
+    assert weight.min() > 0
+    assert max(bbox[2] for bbox in bboxes) == 272 and max(bbox[3] for bbox in bboxes) == 272
+
+
+@pytest.mark.parametrize("method", ["MultiDiffusion", "MixtureOfDiffusers"])
+def test_an_image_smaller_than_the_tile_clamps_the_overlap_to_it(multidiffusion, method):
+    """The image smaller than the tile and the overlap as large as the image: the overlap is
+    clamped against the clamped tile, or the tile step is 0 (ZeroDivisionError)."""
+    from lib_multidiffusion import tiled_diffusion
+
+    diffusion = getattr(tiled_diffusion, method)()
+    diffusion.h = diffusion.w = 8
+    diffusion.init_grid_bbox(32, 32, 8, 1)
+    assert diffusion.num_tiles == 1 and float(diffusion.weights.min()) > 0

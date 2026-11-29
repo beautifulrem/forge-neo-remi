@@ -45,3 +45,48 @@ class Qwen34BEngine:
             zs.extend(cond)
 
         return zs
+
+    def _encode_text(self, text: str) -> torch.Tensor:
+        """One string, encoded on its own: ``(tokens, dim)``."""
+
+        chunk = self.tokenizer.tokenize_with_weights(text, disable_weights=True)
+        return self.text_encoder.encode_token_weights(chunk)[0][0]
+
+    def encode_omni(self, texts: list[str], num_refs: int) -> list[torch.Tensor]:
+        """Z-Image-Omni prompts: each prompt's ``num_refs + 2`` segments (:func:`omni_prompt_segments`) encoded
+        separately, as ``ZImageOmniPipeline`` does, then concatenated; the lengths of the prompt-independent
+        segments go to ``dynamic_args.zimage_segments`` so the model can split them again."""
+
+        if any(emphasis.uses_emphasis(text) for text in texts):
+            dynamic_args.last_extra_generation_params["Emphasis"] = "None"
+
+        cache: dict[str, torch.Tensor] = {}
+
+        def encode(text: str) -> torch.Tensor:
+            if text not in cache:
+                cache[text] = self._encode_text(text)
+            return cache[text]
+
+        zs: list[torch.Tensor] = []
+        for line in texts:
+            parts = [encode(segment) for segment in omni_prompt_segments(line, num_refs)]
+            zs.append(torch.cat(parts, dim=0))
+        head, *_, tail = omni_prompt_segments("", num_refs)
+        dynamic_args.zimage_segments = (encode(head).shape[0], encode(OMNI_BETWEEN_IMAGES).shape[0], encode(tail).shape[0])
+        return zs
+
+
+OMNI_BETWEEN_IMAGES = "<|vision_end|><|vision_start|>"
+
+
+def omni_prompt_segments(prompt: str, num_refs: int) -> list[str]:
+    """Caption segments around ``num_refs`` reference images (``ZImageOmniPipeline._encode_prompt``)."""
+
+    if num_refs < 1:
+        return ["<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n"]
+    return [
+        "<|im_start|>user\n<|vision_start|>",
+        *[OMNI_BETWEEN_IMAGES] * (num_refs - 1),
+        "<|vision_end|>" + prompt + "<|im_end|>\n<|im_start|>assistant\n<|vision_start|>",
+        "<|vision_end|><|im_end|>",
+    ]

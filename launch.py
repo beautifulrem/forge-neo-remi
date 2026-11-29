@@ -42,6 +42,8 @@ def main():
     with launch_utils.startup_timer.subcategory("prepare environment"):
         if not args.skip_prepare_environment:
             prepare_environment()
+        else:
+            launch_utils.clear_restart_marker()
 
     if args.forge_ref_a1111_home:
         launch_utils.configure_a1111_reference(args.forge_ref_a1111_home)

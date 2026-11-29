@@ -7,11 +7,44 @@ from modules.script_callbacks import on_cfg_denoiser, remove_callbacks_for_funct
 from modules import shared
 from remi import ui
 
-try:
-    import modules_forge.forge_version  # noqa: F401 - only probes for Forge
-    is_forge = True
-except:
-    is_forge = False
+COND, UNCOND = 0, 1
+"""The branch labels of ``transformer_options["cond_or_uncond"]`` (backend/sampling/sampling_function.py)."""
+
+
+def branch_timesteps(timestep, cond_or_uncond, scales):
+    """``timestep`` (one sigma per row of a model call) with each branch's rows scaled by its factor
+    in ``scales``. The call's rows are ``cond_or_uncond``'s chunks in order, each as many rows as
+    the others: Forge batches cond and uncond in one call, or runs them as separate calls (MPS,
+    CPU, or when they do not fit), and with CFG 1 there is no uncond chunk at all."""
+
+    chunks = len(cond_or_uncond)
+    if chunks == 0 or timestep.shape[0] % chunks:
+        return timestep
+    factors = [float(scales.get(branch, 1.0)) for branch in cond_or_uncond]
+    if all(factor == 1.0 for factor in factors):
+        return timestep
+    import torch
+
+    factors = torch.tensor(factors, dtype=timestep.dtype, device=timestep.device)
+    return timestep * factors.repeat_interleave(timestep.shape[0] // chunks)
+
+
+def branch_sigma_wrapper(previous, scales):
+    """A ``model_function_wrapper`` that runs each model call with its cond / uncond rows' sigmas
+    scaled by ``scales()`` (``{COND: factor, UNCOND: factor}``, read per call), then delegates to
+    the wrapper it replaces (``previous``), or to the model."""
+
+    from modules.anima_support import call_model_wrapper, inherit_wrapper_flags
+
+    def wrapper(model_function, args):
+        current = scales()
+        if any(factor != 1.0 for factor in current.values()):
+            args = {**args, "timestep": branch_timesteps(args["timestep"], args.get("cond_or_uncond") or (), current)}
+        return call_model_wrapper(previous, model_function, args)
+
+    # Spectrum may not forecast around it: a forecast step would skip the adjustment
+    return inherit_wrapper_flags(wrapper, previous, spectrum_cache_safe=False)
+
 
 def add_settings():
     section = ('detail_daemon', "Detail Daemon")
@@ -173,6 +206,8 @@ class Script(scripts.Script):
         )
 
     def process(self, p, enabled, *all_daemon_args):
+        self.daemon_data = []
+        self.branch_scale = {COND: 1.0, UNCOND: 1.0}
         if not enabled:
             self._remove_callback()
             return
@@ -182,7 +217,6 @@ class Script(scripts.Script):
             self._remove_callback()
             return
 
-        self.daemon_data = []
         extra_gen_texts = []
         num_daemons = len(all_daemon_args) // self.tab_param_count
 
@@ -241,6 +275,8 @@ class Script(scripts.Script):
             on_cfg_denoiser(self.denoiser_callback)
             self.callback_added = True
         self.cfg_scale = p.cfg_scale
+        # The host samples the Hires. fix pass with its own CFG (sd_samplers_cfg_denoiser)
+        self.hr_cfg = getattr(p, "hr_cfg", p.cfg_scale)
         self.batch_size = p.batch_size
         self.is_hires_pass = False
 
@@ -250,7 +286,16 @@ class Script(scripts.Script):
     def before_hr(self, p, *args):
         self.is_hires_pass = True
 
+    def process_before_every_sampling(self, p, *args, **kwargs):
+        # `cond` / `uncond` scale the sigma of their branch's rows in each model call
+        if not hasattr(self, 'callback_added') or all(daemon['mode'] == "both" for daemon in self.daemon_data):
+            return
+        unet = p.sd_model.forge_objects.unet.clone()
+        unet.set_model_unet_function_wrapper(branch_sigma_wrapper(unet.model_options.get("model_function_wrapper"), lambda: self.branch_scale))
+        p.sd_model.forge_objects.unet = unet
+
     def _remove_callback(self):
+        self.branch_scale = {COND: 1.0, UNCOND: 1.0}
         if hasattr(self, 'callback_added'):
             remove_callbacks_for_function(self.denoiser_callback)
             delattr(self, 'callback_added')
@@ -263,6 +308,8 @@ class Script(scripts.Script):
         self._remove_callback()
 
     def denoiser_callback(self, params):
+        # This step's model calls (branch_sigma_wrapper) scale their cond / uncond rows by these
+        self.branch_scale = branch_scale = {COND: 1.0, UNCOND: 1.0}
         for daemon in self.daemon_data:
             if daemon['hires'] != self.is_hires_pass:
                 continue
@@ -280,22 +327,18 @@ class Script(scripts.Script):
             schedule = daemon['schedule']
             multiplier = schedule[idx] * daemon['multiplier']
 
-            if is_forge:
-                if idx == 0 and mode != "both":
-                    tqdm.write('\033[33mDetail Daemon:\033[0m Forge does not support `cond` and `uncond` modes, using `both` instead')
-                mode = "both"
-
+            # Forge runs cond and uncond from one sigma per image (params.sigma), so the branch
+            # modes scale their rows in the model calls instead (branch_sigma_wrapper)
             if mode == "cond":
-                for i in range(self.batch_size):
-                    params.sigma[i] *= 1 - multiplier
+                branch_scale[COND] *= 1 - multiplier
             elif mode == "uncond":
-                for i in range(self.batch_size):
-                    params.sigma[self.batch_size + i] *= 1 + multiplier
+                branch_scale[UNCOND] *= 1 + multiplier
             else:
-                params.sigma *= 1 - multiplier * self.cfg_scale
+                cfg_scale = self.hr_cfg if self.is_hires_pass else self.cfg_scale
+                params.sigma *= 1 - multiplier * cfg_scale
 
             if shared.opts.data.get("detail_daemon_verbose", False):
-                tqdm.write(f'\033[32mDetail Daemon:\033[0m {name} | sigma: {params.sigma} | step: {idx}/{actual_steps - 1} | multiplier: {multiplier:.4f}')
+                tqdm.write(f'\033[32mDetail Daemon:\033[0m {name} | mode: {mode} | sigma: {params.sigma} | cond x{branch_scale[COND]:.4f} | uncond x{branch_scale[UNCOND]:.4f} | step: {idx}/{actual_steps - 1} | multiplier: {multiplier:.4f}')
 
     def make_schedule(self, steps, start, end, bias, amount, exponent, start_offset, end_offset, fade, smooth):
         start = min(start, end)

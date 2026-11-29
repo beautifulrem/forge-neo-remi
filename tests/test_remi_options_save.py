@@ -87,6 +87,7 @@ def test_a_deep_value_json_can_write_is_saved_whole_and_reads_back(tmp_path, mon
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes and hard links")
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0, reason="root writes through chmod 444 (containers, CI images)")
 def test_a_read_only_file_still_refuses_the_save_and_a_hard_link_is_kept(tmp_path, monkeypatch, opts):
     """Swapping a new file in replaced a ``chmod 444`` settings file (the directory allowed it),
     where upstream's ``open(..., "w")`` refused: the file stays locked. A hard link would be cut

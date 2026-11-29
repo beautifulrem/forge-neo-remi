@@ -7,16 +7,20 @@ from lib_spectrum.pass_context import resolve_pass_context
 from lib_spectrum.presets import CONTROLS, DEFAULT, ENABLE_KEY, INFOTEXT_KEYS, PresetManager
 
 from modules import paths, scripts
-from modules.anima_support import script_arguments, table_params
+from modules.anima_support import PasteKey, script_arguments, table_params
 from remi import ui
 
 PresetManager.load_presets()
 
 _DEFAULT_FORECAST_MODE = FORECAST_MODES[0]
+# Infotext key of the forecasting mode: written only when it is not the default
+FORECAST_MODE_KEY = "spec_forecast_mode"
 _SELECTED_FORECAST_MODE = _DEFAULT_FORECAST_MODE
 
 
 def active_forecast_mode() -> str:
+    """The mode the Forecasting Mode control last picked (``set_forecast_mode``).
+    A UI echo only: a run uses its own ``forecast_mode`` script argument."""
     return _SELECTED_FORECAST_MODE
 
 
@@ -26,15 +30,30 @@ def set_active_forecast_mode(mode: str | None) -> str:
     _SELECTED_FORECAST_MODE = candidate if candidate in FORECAST_MODES else _DEFAULT_FORECAST_MODE
     return _SELECTED_FORECAST_MODE
 
+
+def _pasted_forecast_mode(params) -> str | None:
+    """The recorded mode; Chebyshev for a Spectrum run that recorded none (the
+    default is left out of the infotext); None (left alone) without Spectrum."""
+    mode = params.get(FORECAST_MODE_KEY)
+    if mode is not None:
+        return mode
+    return _DEFAULT_FORECAST_MODE if any(key in params for key in (ENABLE_KEY, *INFOTEXT_KEYS)) else None
+
 # The params() names of the settings, in CONTROLS order: their preset fields' last parts.
 PARAM_NAMES = tuple(name.rsplit(".", 1)[-1] for _, name, _, _ in CONTROLS)
-# The script arguments: the switch, the settings in CONTROLS order, then the
-# name in the Presets box (UI only; ignored by processing).
-SCRIPT_ARG_NAMES = ("enable", *INFOTEXT_KEYS, "preset_name")
-_ARG_DEFAULTS = {**DEFAULT, "preset_name": ""}
+# The script arguments: the switch, the settings in CONTROLS order, the name
+# in the Presets box (UI only; ignored by processing), then the forecasting
+# mode (added last: a list stored without it runs the default, Chebyshev).
+SCRIPT_ARG_NAMES = ("enable", *INFOTEXT_KEYS, "preset_name", "forecast_mode")
+_ARG_DEFAULTS = {**DEFAULT, "preset_name": "", "forecast_mode": _DEFAULT_FORECAST_MODE}
 # (param name, infotext key, preset field): infotext without ENABLE_KEY (older
-# images, Spectrum off) leaves the switch alone.
-ROWS = (("enable", ENABLE_KEY, "spectrum.enabled"), *((param, key, name) for param, (key, name, _, _) in zip(PARAM_NAMES, CONTROLS)), ("preset_name", None, None))
+# images, Spectrum off) leaves the switch alone. The mode is no preset field.
+ROWS = (
+    ("enable", ENABLE_KEY, "spectrum.enabled"),
+    *((param, key, name) for param, (key, name, _, _) in zip(PARAM_NAMES, CONTROLS)),
+    ("preset_name", None, None),
+    ("forecast_mode", PasteKey(FORECAST_MODE_KEY, _pasted_forecast_mode), None),
+)
 # Positions in the script arguments after ``enable`` (CONTROLS order).
 _DEGREE = INFOTEXT_KEYS.index("spec_m")
 _HISTORY = INFOTEXT_KEYS.index("spec_history_size")
@@ -82,10 +101,9 @@ class SpectrumForForge(scripts.Script):
                     ui.Choice(
                         "forecast_mode",
                         list(FORECAST_MODES),
-                        active_forecast_mode,
+                        _DEFAULT_FORECAST_MODE,
                         label="Forecasting Mode",
                         info="Chebyshev uses ridge regression with Taylor blending; TaylorSeer uses higher-order finite-difference extrapolation; MagCache adapts skips by feature magnitude drift.",
-                        arg=False,
                         on_change="set_forecast_mode",
                     ),
                     ui.Choice(
@@ -110,7 +128,7 @@ class SpectrumForForge(scripts.Script):
                 ),
             ],
         )
-        table_params((*ROWS, ("forecast_mode", None, None)), root)  # infotext keys and preset fields
+        table_params(ROWS, root)  # infotext keys and preset fields
         return root
 
     def _settings(self, values: dict) -> dict:
@@ -200,8 +218,9 @@ class SpectrumForForge(scripts.Script):
             "latent_batch": int(x.shape[0]) if x is not None else None,
             "latent_hw": latent_shape,
         }
-        raw_mode = kwargs.get("forecast_mode") or getattr(p, "spectrum_forecast_mode", None) or active_forecast_mode()
-        forecast_mode = str(raw_mode) if str(raw_mode) in FORECAST_MODES else _DEFAULT_FORECAST_MODE
+        # The run's own argument, never the UI's last selection (an API call
+        # or a queued job would get another user's mode)
+        forecast_mode = str(named.forecast_mode) if str(named.forecast_mode) in FORECAST_MODES else _DEFAULT_FORECAST_MODE
 
         unet = p.sd_model.forge_objects.unet
         unet = SpectrumNode.patch(
@@ -219,4 +238,4 @@ class SpectrumForForge(scripts.Script):
         for k, v in zip(INFOTEXT_KEYS, args):
             p.extra_generation_params[k] = v
         if forecast_mode != _DEFAULT_FORECAST_MODE:
-            p.extra_generation_params["spec_forecast_mode"] = forecast_mode
+            p.extra_generation_params[FORECAST_MODE_KEY] = forecast_mode

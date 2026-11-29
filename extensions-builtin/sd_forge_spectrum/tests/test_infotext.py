@@ -146,12 +146,12 @@ def test_spectrum_off_records_nothing():
 def test_a_recorded_run_pastes_back_enabled_with_the_same_settings(layout):
     params = _record(True, *_settings_args())
 
-    enable, *args, preset_name = _replay(layout, params)
+    enable, *args, preset_name, forecast_mode = _replay(layout, params)
 
-    assert enable is True and preset_name == ""
+    assert enable is True and preset_name == "" and forecast_mode == "Chebyshev"
     assert dict(zip(INFOTEXT_KEYS, args, strict=True)) == SETTINGS
     # Running the pasted args records the same infotext again.
-    assert _record(enable, *args, preset_name) == params
+    assert _record(enable, *args, preset_name, forecast_mode) == params
 
 
 @pytest.mark.parametrize("switch", [False, True])
@@ -159,20 +159,20 @@ def test_infotext_without_the_enable_key_leaves_the_switch_alone(layout, switch)
     # Images from before the key: the settings paste, the switch keeps its state.
     params = {key: SETTINGS[key] for key in INFOTEXT_KEYS}
 
-    enable, *args, _ = _replay(layout, params, start={"enable": switch})
+    enable, *args, _, _ = _replay(layout, params, start={"enable": switch})
 
     assert enable is switch
     assert dict(zip(INFOTEXT_KEYS, args, strict=True)) == SETTINGS
 
 
 def test_every_infotext_key_reads_back_into_its_setting(layout):
-    assert list(layout.infotext) == [ENABLE_KEY, *INFOTEXT_KEYS]
+    assert list(layout.infotext) == [ENABLE_KEY, *INFOTEXT_KEYS, "spec_forecast_mode"]
     assert [layout.infotext[key] for key in INFOTEXT_KEYS] == list(spectrum.PARAM_NAMES)
 
 
 def test_presets_store_the_settings_not_the_switch(layout, monkeypatch):
     assert ENABLE_KEY not in INFOTEXT_KEYS
-    assert len(layout.inputs) == 1 + len(CONTROLS) + 1  # the switch, the settings, the preset name
+    assert len(layout.inputs) == 1 + len(CONTROLS) + 2  # the switch, the settings, the preset name, the mode
 
     saved = {}
     monkeypatch.setattr(PresetManager, "presets", saved)

@@ -135,6 +135,9 @@ def initialize_rest():
     sd_unet.list_unets()
     startup_timer.record("scripts list_unets")
 
+    sd_unet.list_optimizers()  # Remi: on_list_optimizers callbacks (A1111 ran them here)
+    startup_timer.record("scripts list_optimizers")
+
     from modules import extra_networks
 
     extra_networks.initialize()

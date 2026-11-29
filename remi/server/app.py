@@ -34,7 +34,7 @@ from remi.server.auth import BASE_HEADERS, PUBLIC_PATHS, Auth, BaseHeadersMiddle
 from remi.server.limits import PUBLIC_BODY_LIMIT, BodyLimitMiddleware, body_limit
 from remi.server.services import Services, default_services
 from remi.server.source import current_source
-from remi.server.spa import DIST, Spa
+from remi.server.spa import DIST, RetiredApis, Spa
 from remi.server.ws import Hub
 from remi.setting_values import encodable
 from remi.ui import ParamError, ValidationError
@@ -336,6 +336,12 @@ def _no_credentials_for_every_origin(app: FastAPI) -> None:
         app.middleware_stack = app.build_middleware_stack()
 
 
+def _cmd_flag(name: str) -> bool:
+    from modules.shared_cmd_options import cmd_opts
+
+    return bool(getattr(cmd_opts, name, False))
+
+
 def create_app(
     *,
     services: Services | None = None,
@@ -344,11 +350,14 @@ def create_app(
     sdapi: bool | None = None,
     spa_dir: Path | None = None,
     start_services: bool = True,
+    server_stop: bool | None = None,
 ) -> FastAPI:
     """The app: ``/api/v2`` (REST + WebSocket), ``/internal``, ``/sdapi/v1``
-    (``sdapi``; default: ``--api`` or ``--nowebui``) and, with ``webui``,
-    the SPA from ``webui/dist``. ``services`` default to the process-wide
-    ones (worker, file index, ...), started with the app."""
+    (``sdapi``; default: ``--api`` or ``--nowebui``; without it, only
+    ``/sdapi/v1/server-kill|restart|stop`` with ``server_stop``, default
+    ``--api-server-stop``) and, with ``webui``, the SPA from ``webui/dist``.
+    ``services`` default to the process-wide ones (worker, file index, ...),
+    started with the app."""
 
     services = services or default_services()
     auth = auth or auth_from_cmd_opts(services.root)
@@ -410,6 +419,11 @@ def create_app(
         from modules.call_queue import queue_lock
 
         Api(app, queue_lock)
+    elif server_stop if server_stop is not None else _cmd_flag("api_server_stop"):
+        # --api-server-stop on its own: just /sdapi/v1/server-kill|restart|stop
+        from modules.api.api import Api
+
+        Api.server_stop_routes(app)
 
     # (inside the security checks: a refused request is never read)
     def request_body_limit(scope: Scope) -> int:
@@ -428,6 +442,6 @@ def create_app(
     _no_credentials_for_every_origin(app)
     app.user_middleware.insert(0, Middleware(BaseHeadersMiddleware))  # outside upstream's CORS (the stack is built on the first request)
 
-    if spa is not None:
-        app.router.default = spa  # type: ignore[assignment]
+    # the fallback of every request no route matched (routes extensions add later still win)
+    app.router.default = spa if spa is not None else RetiredApis(app.router.default)  # type: ignore[assignment]
     return app

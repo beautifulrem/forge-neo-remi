@@ -121,7 +121,7 @@ def tiled_scale(samples, function, tile_x=64, tile_y=64, overlap=8, upscale_amou
 
 
 class VAE:
-    def __init__(self, model=None, device=None, dtype=None, no_init=False, *, is_wan=False, is_qwen21=False, is_flux2=False, is_mugen=False):
+    def __init__(self, model=None, device=None, dtype=None, no_init=False, *, is_wan=False, is_qwen21=False, is_flux2=False, is_mugen=False, is_fibo1=False):
         if no_init:
             return
 
@@ -138,6 +138,16 @@ class VAE:
             self.pad_channel_value = 1.0
             self.memory_used_encode = lambda shape, dtype: (350 * shape[2] * shape[3]) * memory_management.dtype_size(dtype)
             self.memory_used_decode = lambda shape, dtype: (700 * shape[2] * shape[3] * (16 * 16)) * memory_management.dtype_size(dtype)
+
+            dtype = dtype or memory_management.vae_dtype(allowed_dtypes=[torch.bfloat16, torch.float16, torch.float32])
+
+        elif is_fibo1:  # Remi: Bria FIBO, the Wan 2.2 VAE (z48, 16x) on single RGB images
+            self.upscale_ratio = 16
+            self.downscale_ratio = 16
+            self.latent_dim = 2
+            self.latent_channels = int(model.z_dim)
+            self.memory_used_encode = lambda shape, dtype: (1000 * shape[2] * shape[3]) * memory_management.dtype_size(dtype)
+            self.memory_used_decode = lambda shape, dtype: (2000 * shape[2] * shape[3] * (16 * 16)) * memory_management.dtype_size(dtype)
 
             dtype = dtype or memory_management.vae_dtype(allowed_dtypes=[torch.bfloat16, torch.float16, torch.float32])
 

@@ -363,7 +363,7 @@ def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
     return out_cond, out_uncond
 
 
-def sampling_function_inner(model, x, timestep, uncond, cond, cond_scale, model_options={}, seed=None, return_full=False):
+def sampling_function_inner(model, x, timestep, uncond, cond, cond_scale, model_options={}, seed=None, return_full=False, *, denoised_callback=None):
     if any("batch_indices" in item for item in cond):
         edit_strength = x.new_zeros(x.shape[0])
         for item in cond:
@@ -384,6 +384,9 @@ def sampling_function_inner(model, x, timestep, uncond, cond, cond_scale, model_
         cond_pred, uncond_pred = dynamic_args.context_handler.execute(calc_cond_uncond_batch, model, [cond, uncond_], x, timestep, model_options)
     else:
         cond_pred, uncond_pred = calc_cond_uncond_batch(model, cond, uncond_, x, timestep, model_options)
+
+    if denoised_callback is not None:  # Remi: on_cfg_denoised (see _cfg_denoised_hook)
+        cond_pred, uncond_pred = denoised_callback(cond_pred, uncond_pred, uncond_ is not None)
 
     if "sampler_cfg_function" in model_options:
         args = {"cond": x - cond_pred, "uncond": x - uncond_pred, "cond_scale": cond_scale, "timestep": timestep, "input": x, "sigma": timestep, "cond_denoised": cond_pred, "uncond_denoised": uncond_pred, "model": model, "model_options": model_options, "edit_strength": edit_strength}
@@ -478,8 +481,33 @@ def sampling_function(self: "CFGDenoiser", denoiser_params: "CFGDenoiserParams",
     for modifier in model_options.get("conditioning_modifiers", []):
         model, x, timestep, uncond, cond, cond_scale, model_options, seed = modifier(model, x, timestep, uncond, cond, cond_scale, model_options, seed)
 
-    denoised, cond_pred, uncond_pred = sampling_function_inner(model, x, timestep, uncond, cond, cond_scale, model_options, seed, return_full=True)
+    denoised, cond_pred, uncond_pred = sampling_function_inner(model, x, timestep, uncond, cond, cond_scale, model_options, seed, return_full=True, denoised_callback=_cfg_denoised_hook(self))
     return denoised, cond_pred, uncond_pred
+
+
+def _cfg_denoised_hook(denoiser: "CFGDenoiser"):
+    """Remi: ``script_callbacks.on_cfg_denoised`` where A1111 runs it: the model
+    has denoised the cond and uncond rows, CFG has not combined them yet.
+    ``params.x`` is the cond prediction followed by the uncond one (batch
+    dimension; only the cond one when the uncond pass is skipped, at CFG scale
+    1), as A1111's ``x_out``; a callback may change it in place or replace it.
+    None (nothing to do) without registered callbacks."""
+
+    from modules import script_callbacks
+
+    if not script_callbacks.callback_map["callbacks_cfg_denoised"]:
+        return None
+
+    def hook(cond_pred, uncond_pred, has_uncond):
+        x = torch.cat([cond_pred, uncond_pred]) if has_uncond else cond_pred
+        params = script_callbacks.CFGDenoisedParams(x, shared.state.sampling_step, shared.state.sampling_steps, denoiser.inner_model)
+        script_callbacks.cfg_denoised_callback(params)
+        if not has_uncond:
+            return params.x, uncond_pred
+        rows = cond_pred.shape[0]
+        return params.x[:rows], params.x[rows:]
+
+    return hook
 
 
 def sampling_prepare(unet: "UnetPatcher", x: torch.Tensor):

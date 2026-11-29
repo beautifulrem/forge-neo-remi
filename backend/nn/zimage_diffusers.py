@@ -17,15 +17,12 @@ Covers the full Z-Image family (6B Apache-2.0):
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping
 
 import torch
 
 from backend.nn.anima_diffusers import (
-    _DIFFUSERS_INDEX_FILES,
     _load_component_sd,
-    _read_json,
     diffusers_primary_file,
     is_pipeline_diffusers_dir,
     is_sharded_transformer_dir,
@@ -43,6 +40,8 @@ ZIMAGE_SENSITIVE_PREFIXES: tuple[str, ...] = (
     "time_text_embed.",
     "x_pad_token",
     "cap_pad_token",
+    "siglip_embedder.",  # Z-Image-Omni
+    "siglip_pad_token",
 )
 
 ZIMAGE_INT8_LINEAR_SUFFIXES: tuple[str, ...] = (
@@ -53,8 +52,6 @@ ZIMAGE_INT8_LINEAR_SUFFIXES: tuple[str, ...] = (
     ".feed_forward.w3.weight",
 )
 
-_ZIMAGE_TURBO_RE = re.compile(r"(?:^|[-_ /])(?:turbo|distill(?:ed)?|8[-_]?steps?|4[-_]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
-_ZIMAGE_EDIT_RE = re.compile(r"(?:^|[-_ /])(?:omni|edit)(?:$|[-_ /.])", re.IGNORECASE)
 
 
 def _strip_prefix(key: str) -> str:
@@ -87,6 +84,8 @@ def is_diffusers_zimage_transformer(state_dict: Mapping[str, torch.Tensor]) -> b
     """True for Diffusers ``ZImageTransformer2DModel`` single-file state dicts."""
 
     keys = {_strip_prefix(k) for k in state_dict}
+    if "perceiver.latent_queries" in keys:  # Bria Fibo 2.0 reuses Z-Image's block names
+        return False
     has_split_attn = any(k.startswith("layers.0.attention.to_q.") for k in keys) or any(k.startswith("noise_refiner.0.attention.to_q.") for k in keys)
     has_diffusers_embed = "all_x_embedder.2-1.weight" in keys or "all_final_layer.2-1.linear.weight" in keys
     return has_split_attn or has_diffusers_embed
@@ -191,16 +190,14 @@ def load_zimage_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, t
     if not is_pipeline:
         return sd, metadata
 
+    from backend.nn.zimage_variant import siglip_dirs, variant_from_diffusers_dir
+
+    # Base and Turbo both declare ``ZImagePipeline``: the scheduler's shift (or an Omni SigLIP branch) tells them apart
     metadata = dict(metadata or {})
-    for index_name in _DIFFUSERS_INDEX_FILES:
-        index = _read_json(os.path.join(root, index_name))
-        if index:
-            cls_name = str(index.get("_class_name", ""))
-            if "Turbo" in cls_name:
-                metadata["zimage_variant"] = "turbo"
-            elif "Omni" in cls_name or "Edit" in cls_name:
-                metadata["zimage_variant"] = "omni"
-            break
+    if variant := variant_from_diffusers_dir(root):
+        metadata["zimage_variant"] = variant
+    if dirs := siglip_dirs(root):
+        metadata["zimage_siglip_dir"], metadata["zimage_siglip_processor_dir"] = dirs
 
     te_dir = os.path.join(root, "text_encoder")
     if os.path.isdir(te_dir):
@@ -306,39 +303,51 @@ def fast_forward_zimage(dit, predictor, sigma, input_x, feature):
 
 
 def zimage_workflow_advice(p, *, opts=None) -> list[str]:
-    """Non-blocking workflow advice for Z-Image (Base vs Turbo vs Omni/Edit)."""
+    """Non-blocking workflow advice for the detected Z-Image variant (Turbo, Base, Omni / Edit)."""
 
     sd_model = getattr(p, "sd_model", None)
     if sd_model is None or not (getattr(sd_model, "is_zimage_engine", False) or type(sd_model).__name__ == "ZImage"):
         return []
 
     from backend.nn.dit_registry import _prompt_and_checkpoint_names
+    from backend.nn.zimage_variant import DEFAULT_VARIANT, LABELS, REFERENCE_VARIANTS, SAMPLING, TURBO, TURBO_NAME_RE, variant_from_name
     from remi.ui.sentence import Sentence
 
     ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
-    combined = " ".join([ckpt_name, *lora_names]).strip()
-    is_turbo = bool(getattr(sd_model, "is_zimage_turbo", False)) or bool(combined and _ZIMAGE_TURBO_RE.search(combined))
-    is_omni = bool(getattr(sd_model, "is_zimage_omni", False)) or bool(combined and _ZIMAGE_EDIT_RE.search(combined))
+    variant = getattr(sd_model, "zimage_variant", None) or variant_from_name(ckpt_name) or DEFAULT_VARIANT
+    if variant not in REFERENCE_VARIANTS and any(TURBO_NAME_RE.search(name) for name in lora_names):
+        variant = TURBO  # a Turbo / distill LoRA (Comfy-Org's distill patch) on Base samples like Turbo
+    label, rec = LABELS[variant], SAMPLING[variant]
 
     advice: list[str] = []
     steps = getattr(p, "steps", None)
     cfg = getattr(p, "cfg_scale", None)
-    if is_turbo:
+    if variant == TURBO:
         if (isinstance(steps, (int, float)) and steps >= 16) or (isinstance(cfg, (int, float)) and cfg > 1.5):
+            advice.append(Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the 8-step distilled Turbo variant works best at ~8 steps with CFG 1.0.", label=label, steps=steps, cfg=cfg))
+    elif isinstance(steps, (int, float)) and steps <= 10 and isinstance(cfg, (int, float)) and cfg <= 1.2:
+        if variant in REFERENCE_VARIANTS:
+            advice.append(Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled Omni / Edit models run ~{{rec_steps}} steps with CFG.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]))
+        else:
             advice.append(
-                Sentence("Z-Image-Turbo detected with steps={{steps}}, cfg={{cfg}}: the 8-step distilled Turbo variant works best at ~8 steps with CFG 1.0.", steps=steps, cfg=cfg)
-            )
-    else:
-        if isinstance(steps, (int, float)) and steps <= 10 and isinstance(cfg, (int, float)) and cfg <= 1.2:
-            advice.append(
-                Sentence("Z-Image Base detected with steps={{steps}}, cfg={{cfg}}: undistilled Z-Image Base typically needs ~25-40 steps and CFG 3.5-5.0 (or use Z-Image-Turbo for 8-step CFG 1.0).", steps=steps, cfg=cfg)
+                Sentence(
+                    "{{label}} detected with steps={{steps}}, cfg={{cfg}}: undistilled Z-Image Base typically needs ~28-50 steps, CFG 3.0-5.0 and Shift {{shift}} (or use Z-Image-Turbo for 8-step CFG 1.0).",
+                    label=label,
+                    steps=steps,
+                    cfg=cfg,
+                    shift=rec["shift"],
+                )
             )
 
     refs = [*(getattr(sd_model, "ref_latents", None) or ())]
     if getattr(sd_model, "ini_latent", None) is not None:
         refs.append(sd_model.ini_latent)
-    if refs and not is_omni and not bool(getattr(sd_model, "zimage_do_reference", True)):
-        advice.append("Z-Image: reference images are attached while Z-Image Omni/Edit reference mode is disabled.")
+    if variant in REFERENCE_VARIANTS:
+        do_ref = bool(getattr(opts, "zimage_do_reference", True)) if opts is not None else True
+        if refs and not do_ref:
+            advice.append("Z-Image: reference images are attached while [Z-Image] Enable Reference is off.")
+        elif do_ref and getattr(sd_model, "zimage_siglip_available", None) is False:
+            advice.append("Z-Image: no SigLIP2 image encoder was found next to this Omni / Edit checkpoint; reference images condition through their VAE latents only.")
     return advice
 
 

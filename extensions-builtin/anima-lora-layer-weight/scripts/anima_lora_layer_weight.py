@@ -621,8 +621,10 @@ def _apply_prompt_rewrite(p, target_loras: str, adapter_kind: str) -> dict[str, 
 QWEN_LAYERS = 28
 # Depth bands of the 28-block (2B) layout the presets are written in
 BLOCK_BANDS = (("Composition", 0, 9), ("Character", 10, 18), ("Style", 19, 27))
-# The module grid's rows: every module module_name_from_block_tail names
-MODULES = ("self_attn", "cross_attn", "mlp", "adaln", "norm")
+# The module grid's rows: the modules an Anima block's LoRA keys belong to. Its LayerNorms
+# (layer_norm_*) have no weights, so no LoRA key is a "norm" (tests/test_remi_params.py); a
+# norm= entry of older infotext still parses and is kept as written, without a row.
+MODULES = ("self_attn", "cross_attn", "mlp", "adaln")
 
 
 # The "Apply preset to prompt" toasts (translated by the SPA through localizations/zh_CN.json)
@@ -693,7 +695,7 @@ def _tab_params(adapter_kind: str) -> ui.Tab:
             name("module_weights"),
             "block-weight-grid",
             DEFAULT_MODULE_WEIGHTS,
-            {"mode": "modules", "modules": list(MODULES), "placeholder": "self_attn/cross_attn/mlp/adaln/norm"},
+            {"mode": "modules", "modules": list(MODULES), "placeholder": "self_attn/cross_attn/mlp/adaln"},
             label="Module weights",
             validate=_text_value,
             visible_if=ui.param(name("module_enabled")),

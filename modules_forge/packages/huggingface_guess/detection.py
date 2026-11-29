@@ -40,6 +40,16 @@ def calculate_transformer_depth(prefix, state_dict_keys, state_dict):
 def detect_unet_config(state_dict: dict, key_prefix: str) -> dict:
     state_dict_keys = list(state_dict.keys())
 
+    if "{}perceiver.latent_queries".format(key_prefix) in state_dict and "{}layers.0.attention.qkv.weight".format(key_prefix) in state_dict and "{}perceiver.layers.0.cross_attention.to_kv.weight".format(key_prefix) in state_dict:  # Bria Fibo 2.0 (Remi)
+        from backend.nn.fibo2 import fibo2_unet_config
+
+        return fibo2_unet_config(state_dict, key_prefix)
+
+    if "{}caption_projection.0.linear.weight".format(key_prefix) in state_dict and "{}transformer_blocks.0.attn.add_q_proj.weight".format(key_prefix) in state_dict and "{}single_transformer_blocks.0.proj_mlp.weight".format(key_prefix) in state_dict:  # Bria FIBO v1 (Remi)
+        from backend.nn.fibo1 import fibo1_unet_config
+
+        return fibo1_unet_config(state_dict, key_prefix)
+
     if "{}cap_embedder.1.weight".format(key_prefix) in state_dict_keys and ("{}noise_refiner.0.attention.k_norm.weight".format(key_prefix) in state_dict_keys or "{}layers.0.attention.to_out.0.qweight".format(key_prefix) in state_dict_keys):  # Lumina 2
         dit_config = {}
         dit_config["image_model"] = "lumina2"
@@ -74,6 +84,8 @@ def detect_unet_config(state_dict: dict, key_prefix: str) -> dict:
                 pass
             if "{}cap_pad_token".format(key_prefix) in state_dict_keys:
                 dit_config["pad_tokens_multiple"] = 32
+            if "{}siglip_embedder.1.weight".format(key_prefix) in state_dict_keys:  # Remi: Z-Image-Omni SigLIP2 branch
+                dit_config["siglip_feat_dim"] = int(state_dict["{}siglip_embedder.1.weight".format(key_prefix)].shape[1])
 
         return dit_config
 

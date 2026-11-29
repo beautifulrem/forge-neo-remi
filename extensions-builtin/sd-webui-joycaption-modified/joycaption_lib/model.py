@@ -2,8 +2,9 @@
 JoyCaption model loading + inference.
 
 Loads the JoyCaption Beta One Llava model lazily on first use and caches
-it in memory. Supports bf16 (~17 GB VRAM), 8-bit (~10 GB), and 4-bit
-(~6 GB) loading via bitsandbytes. Auto-downloads weights to
+it in memory. Supports full precision (~17 GB; bf16, fp16 on MPS before
+macOS 14) on CUDA, MPS or CPU, and 8-bit (~10 GB) or 4-bit
+(~6 GB) loading via bitsandbytes on CUDA. Auto-downloads weights to
 <webui>/models/joycaption/ on first run.
 """
 
@@ -168,12 +169,28 @@ class JoyCaptionEngine:
         self.processor = None
         self.model = None
         self.loaded_quant: Optional[str] = None  # "bf16" | "int8" | "nf4"
-        self.device = "cuda" if self._has_cuda() else "cpu"
+        self.device = self._pick_device()
+        self.input_dtype = None  # dtype the vision tower takes pixel values in
 
     @staticmethod
-    def _has_cuda() -> bool:
+    def _pick_device() -> str:
         torch, _ = _lazy_imports()
-        return torch.cuda.is_available()
+        if torch.cuda.is_available():
+            return "cuda"
+        mps = getattr(torch.backends, "mps", None)
+        if mps is not None and mps.is_available():
+            return "mps"
+        return "cpu"
+
+    @staticmethod
+    def _full_precision_dtype(device: str):
+        """bf16 (the weights' dtype; CUDA runs it on every card, emulated before
+        Ampere), except on MPS before macOS 14, which has no bf16: fp16 there."""
+        torch, _ = _lazy_imports()
+        if device == "mps":
+            newer = getattr(torch.backends.mps, "is_macos_or_newer", None)
+            return torch.bfloat16 if newer is None or newer(14, 0) else torch.float16
+        return torch.bfloat16
 
     @classmethod
     def get(cls) -> "JoyCaptionEngine":
@@ -207,8 +224,11 @@ class JoyCaptionEngine:
 
         kwargs = {}
         if quantization == "bf16":
-            kwargs["torch_dtype"] = torch.bfloat16
-            kwargs["device_map"] = 0 if self.device == "cuda" else "cpu"
+            dtype = self._full_precision_dtype(self.device)
+            kwargs["dtype"] = dtype
+            kwargs["device_map"] = {"": 0 if self.device == "cuda" else self.device}
+        elif quantization in ("int8", "nf4") and self.device != "cuda":
+            raise RuntimeError(f"JoyCaption {quantization} loading needs an NVIDIA GPU (bitsandbytes); use bf16 on {self.device}.")
         elif quantization == "int8":
             from transformers import BitsAndBytesConfig
             kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
@@ -229,6 +249,8 @@ class JoyCaptionEngine:
         self.model = transformers.LlavaForConditionalGeneration.from_pretrained(model_path, **kwargs)
         self.model.eval()
         self.loaded_quant = quantization
+        # 4/8-bit keep the vision tower in the bnb compute dtype (bf16)
+        self.input_dtype = kwargs.get("dtype", torch.bfloat16)
         progress_print(f"[JoyCaption] Model loaded ({quantization}).")
 
     def unload(self):
@@ -244,10 +266,13 @@ class JoyCaptionEngine:
             del self.processor
             self.processor = None
         self.loaded_quant = None
+        self.input_dtype = None
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
             torch.cuda.ipc_collect()
+        elif self.device == "mps":
+            torch.mps.empty_cache()
 
     # ------------------------------------------------------------------
 
@@ -285,13 +310,8 @@ class JoyCaptionEngine:
                 return_tensors="pt",
             ).to(getattr(self.model, "device", self.device))
 
-            # bf16 pixel values
             if "pixel_values" in inputs:
-                if self.loaded_quant == "bf16":
-                    inputs["pixel_values"] = inputs["pixel_values"].to(torch.bfloat16)
-                else:
-                    # For 4/8-bit, the vision tower stays in compute dtype
-                    inputs["pixel_values"] = inputs["pixel_values"].to(torch.bfloat16)
+                inputs["pixel_values"] = inputs["pixel_values"].to(self.input_dtype or torch.bfloat16)
 
             gen_kwargs = dict(
                 max_new_tokens=max_new_tokens,

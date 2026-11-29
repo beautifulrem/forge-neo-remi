@@ -68,3 +68,26 @@ def test_only_schedules_are_found():
 )
 def test_everything_else_is_left_untouched(prompt, expected):
     assert rescale_prompt_schedule(prompt, 35, 35, 0.5) == expected
+
+
+def _parsed_switch(when_text, steps):
+    """The step ``[a:b:<when_text>]`` switches at, as the WebUI's prompt parser reads it."""
+    from modules.prompt_parser import get_learned_conditioning_prompt_schedules
+
+    [schedule] = get_learned_conditioning_prompt_schedules([f"[a:b:{when_text}]"], steps)
+    return schedule[0][0]
+
+
+def test_fractions_land_on_the_remapped_step_for_every_step_count():
+    """The parser reads a decimal ``when`` as ``int(when * steps)`` (truncating): ``10/30`` written
+    as ``0.3333`` read back as step 9. Every step 1..T of every count up to 150 round-trips."""
+    from lib_anima_rescale.rescale import _format_when
+
+    wrong = [(k, steps, text) for steps in range(1, 151) for k in range(1, steps + 1) if _parsed_switch(text := _format_when(k, True, steps), steps) != k]
+    assert wrong == []
+
+
+def test_fraction_output_with_fixed_steps():
+    # img2img_fix_steps: all 30 steps run, the switch stays at step 10
+    rewritten = rescale_prompt_schedule("[a:b:10]", 30, 30, 0.5, as_fraction=True, executed_steps_override=30)
+    assert _parsed_switch(rewritten[len("[a:b:") : -1], 30) == 10

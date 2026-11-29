@@ -32,10 +32,14 @@ UPSTREAM_READS = {"ui_reorder_list", "postprocessing_disable_in_extras", "sd_mod
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
+    from remi import extensions_admin
     from remi.prompt_tools import options as prompt_tool_options
     from remi.server.settings import register_options
 
-    with webui_state() as state, server_app(tmp_path_factory.mktemp("bad-settings")) as server:
+    # the extension index is fetched from the internet; this test is about settings, not the network
+    with pytest.MonkeyPatch.context() as patch, webui_state() as state, server_app(tmp_path_factory.mktemp("bad-settings")) as server:
+        patch.setattr(extensions_admin, "fetch_index", lambda url, **_kwargs: {"extensions": [{"name": "x", "url": "https://github.com/a/b"}]})
+        patch.setattr(extensions_admin, "_index_cache", None)
         labels = state.opts.data_labels
         before = set(labels)
         # registered as at the start (runtime.prepare): their sliders bound what Remi reads

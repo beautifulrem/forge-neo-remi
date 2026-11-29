@@ -20,8 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load_launch_helpers():
     source = ast.parse((ROOT / "modules/launch_utils.py").read_text())
-    nodes = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {"default_torch_command", "_torch_version", "prepare_environment"}]
-    namespace = {"os": os, "sys": sys, "re": __import__("re")}
+    names = {"default_torch_command", "default_torch_index_url", "default_cuda_flavor", "nvidia_driver_major", "_torch_version", "clear_restart_marker", "prepare_environment"}
+    nodes = [node for node in source.body if (isinstance(node, ast.FunctionDef) and node.name in names) or (isinstance(node, ast.Assign) and any(getattr(target, "id", None) == "CUDA_FLAVOR_MIN_DRIVER" for target in node.targets))]
+    namespace = {"os": os, "sys": sys, "re": __import__("re"), "subprocess": subprocess}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "launch_utils.py", "exec"), namespace)
     return namespace
 
@@ -42,6 +43,26 @@ class TorchInstallTests(unittest.TestCase):
                 self.assertIn("torch==2.14.0+cu130", command)
                 self.assertIn("torchvision==0.29.0+cu130", command)
                 self.assertIn("--extra-index-url https://example.invalid/cu130", command)
+
+    def test_the_cuda_build_follows_the_nvidia_driver(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TORCH_INDEX_URL", None)
+            for driver, flavor in ((595, "cu130"), (580, "cu130"), (579, "cu126"), (535, "cu126"), (470, "cu126"), (None, "cu130")):
+                for platform in ("linux", "win32"):
+                    with self.subTest(driver=driver, platform=platform):
+                        self.helpers["nvidia_driver_major"] = lambda: driver
+                        command = self.helpers["default_torch_command"](platform=platform)
+                        self.assertIn(f"torch==2.14.0+{flavor} torchvision==0.29.0+{flavor}", command)
+                        self.assertIn(f"--extra-index-url https://download.pytorch.org/whl/{flavor}", command)
+                        self.assertEqual(self.helpers["default_torch_index_url"](platform=platform), f"https://download.pytorch.org/whl/{flavor}")
+
+    def test_driver_version_is_read_from_nvidia_smi(self):
+        detect = self.helpers["nvidia_driver_major"]
+        for stdout, returncode, expected in (("580.82.07\n", 0, 580), ("535.104.05\n560.1\n", 0, 535), ("", 9, None), ("NVIDIA-SMI has failed", 0, None)):
+            with self.subTest(stdout=stdout), patch.object(subprocess, "run", return_value=SimpleNamespace(stdout=stdout, returncode=returncode)):
+                self.assertEqual(detect(), expected)
+        with patch.object(subprocess, "run", side_effect=FileNotFoundError("nvidia-smi")):
+            self.assertIsNone(detect())
 
     def test_nunchaku_uses_the_same_cuda_pair(self):
         # upstream a02a0516 dropped the older PyTorch pair for --nunchaku (Nunchaku 1.4.0 wheels follow torch)

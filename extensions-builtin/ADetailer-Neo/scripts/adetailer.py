@@ -2,6 +2,7 @@ import os
 import re
 from collections.abc import Sequence
 from copy import copy
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -23,6 +24,7 @@ from lib_adetailer.args import (
     BBOX_SORTBY,
     BUILTIN_SCRIPT,
     INPAINT_BBOX_MATCH_MODES,
+    MASK_MERGE_INVERT,
     SCRIPT_DEFAULT,
     ADetailerArgs,
     InpaintBBoxMatchMode,
@@ -30,10 +32,12 @@ from lib_adetailer.args import (
 )
 from lib_adetailer.controlnet import ControlNetExt, get_cn_models, get_cn_modules
 from lib_adetailer.mask import (
+    MergeInvert,
     filter_by_ratio,
     filter_k_by,
     has_intersection,
     is_all_black,
+    mask_merge_invert,
     mask_preprocess,
     sort_bboxes,
 )
@@ -589,27 +593,49 @@ class AfterDetailerScript(scripts.Script):
         sortby_idx = BBOX_SORTBY.index(sortby)
         return sort_bboxes(pred, sortby_idx)
 
-    def pred_preprocessing(self, p: "P", pred: PredictOutput, args: ADetailerArgs):
+    def pred_preprocessing(
+        self, p: "P", pred: PredictOutput, args: ADetailerArgs
+    ) -> tuple[list[Image.Image], list[Sequence[Any]]]:
+        """The masks to inpaint and, for each, the box its run reads (dynamic denoise, the
+        inpaint size match): the detector's box, the union of the boxes for a merged mask,
+        the mask's own bounds for an inverted one. A mask dropped takes its box with it."""
+
         pred = filter_by_ratio(pred, args.ad_mask_min_ratio, args.ad_mask_max_ratio)
         pred = filter_k_by(pred, k=args.ad_mask_k, by=args.ad_mask_filter_method)
         pred = self.sort_bboxes(pred)
-        masks = mask_preprocess(
-            pred.masks,
-            kernel=args.ad_dilate_erode,
-            x_offset=args.ad_x_offset,
-            y_offset=args.ad_y_offset,
-            merge_invert=args.ad_mask_merge_invert,
-        )
 
-        _masked: bool = len(masks) > 0
+        masks, bboxes = [], []
+        for mask, bbox in zip(pred.masks, pred.bboxes):
+            # One mask at a time (dilate / erode and offset are per mask) to keep its box
+            processed = mask_preprocess(
+                [mask],
+                kernel=args.ad_dilate_erode,
+                x_offset=args.ad_x_offset,
+                y_offset=args.ad_y_offset,
+            )
+            if processed:
+                masks.append(processed[0])
+                bboxes.append(bbox)
 
-        if _masked and is_img2img_inpaint(p) and is_inpaint_only_masked(p):
+        merge_invert = args.ad_mask_merge_invert
+        if isinstance(merge_invert, str):
+            merge_invert = MASK_MERGE_INVERT.index(merge_invert)
+        if masks and merge_invert != MergeInvert.NONE:
+            masks = mask_merge_invert(masks, mode=merge_invert)
+            if merge_invert == MergeInvert.MERGE:
+                bbox = [min(b[0] for b in bboxes), min(b[1] for b in bboxes), max(b[2] for b in bboxes), max(b[3] for b in bboxes)]
+            else:
+                bbox = masks[0].getbbox() or (0, 0, *masks[0].size)
+            bboxes = [bbox]
+
+        if masks and is_img2img_inpaint(p) and is_inpaint_only_masked(p):
             image_mask = self.get_image_mask(p)
-            masks = self.inpaint_mask_filter(image_mask, masks)
+            kept = [(mask, bbox) for mask, bbox in zip(masks, bboxes) if self.inpaint_mask_filter(image_mask, [mask])]
+            masks, bboxes = [mask for mask, _ in kept], [bbox for _, bbox in kept]
             if len(masks) == 0:
                 print('No detected mask within "Only masked" Inpaint area...')
 
-        return masks
+        return masks, bboxes
 
     @staticmethod
     def i2i_prompts_replace(
@@ -652,11 +678,23 @@ class AfterDetailerScript(scripts.Script):
 
     @staticmethod
     def get_image_mask(p: "P") -> Image.Image:
+        """The outer inpaint mask in the coordinates of the outer image ADetailer works on."""
+
         mask = p.image_mask
         mask = ensure_pil_image(mask, "L")
         if getattr(p, "inpainting_mask_invert", False):
             mask = ImageChops.invert(mask)
         mask = create_binary_mask(mask)
+
+        paste_to = getattr(p, "paste_to", None)
+        if paste_to is not None and is_inpaint_only_masked(p):
+            # "Inpaint only masked" (after processing's init): the image is the paste_to crop
+            # (source image coordinates) resized to p.width x p.height, before it is uncropped
+            if getattr(p, "init_images", None) and mask.size != p.init_images[0].size:
+                mask = mask.resize(p.init_images[0].size, Image.NEAREST)
+            x, y, w, h = paste_to
+            mask = mask.crop((x, y, x + w, y + h))
+            return images.resize_image(2, mask, p.width, p.height)
 
         width, height = p.width, p.height
         if is_skip_img2img(p) and hasattr(p, "init_images") and p.init_images:
@@ -794,9 +832,11 @@ class AfterDetailerScript(scripts.Script):
             print(f"Nothing detected on image {i + 1} with {ordinal(n + 1)} settings")
             return False
 
-        masks = self.pred_preprocessing(p, pred, args)
+        masks, bboxes = self.pred_preprocessing(p, pred, args)
         if not masks:
             return False
+        # The boxes fix_p2 reads, one per mask (Merge, dropped masks)
+        pred = replace(pred, bboxes=bboxes)
 
         shared.state.assign_current_image(pred.preview)
 

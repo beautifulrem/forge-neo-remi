@@ -10,6 +10,28 @@ def list_unets():
     unet_options.extend(script_callbacks.list_unets_callback())
 
 
+optimizers: list = []
+"""Remi: the cross-attention optimizations ``on_list_optimizers`` callbacks add
+(A1111's ``sd_hijack.optimizers``), available ones first by priority. Forge picks
+its attention backend itself (``backend/attention.py``), so nothing applies them."""
+
+
+def list_optimizers():
+    """Remi: runs the ``on_list_optimizers`` callbacks at startup, beside
+    :func:`list_unets`, as A1111's ``sd_hijack.list_optimizers`` did."""
+
+    def available(optimizer):
+        try:
+            return bool(optimizer.is_available()) if callable(getattr(optimizer, "is_available", None)) else True
+        except Exception:
+            return False
+
+    found = [optimizer for optimizer in script_callbacks.list_optimizers_callback() if available(optimizer)]
+    optimizers.clear()
+    optimizers.extend(sorted(found, key=lambda optimizer: getattr(optimizer, "priority", 0) or 0, reverse=True))
+    return optimizers
+
+
 def get_unet_option(option=None) -> "SdUnetOption":
     option = option or shared.opts.sd_unet
 

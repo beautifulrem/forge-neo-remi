@@ -1,4 +1,4 @@
-"""Extended DiT Capability registrations (Z-Image, ERNIE-Image, Bria Fibo 2.0).
+"""Extended DiT Capability registrations (Z-Image, ERNIE-Image, Bria Fibo 2.0, Bria FIBO).
 
 Self-registers into ``backend.nn.dit_registry`` via ``register_dit_capability()``
 without modifying ``backend/nn/dit_registry.py``. Dynamically populates any
@@ -30,12 +30,25 @@ from backend.nn.fibo import (
     FIBO_INT8_LINEAR_SUFFIXES,
     FIBO_MAX_REFERENCES,
     FIBO_SENSITIVE_PREFIXES,
-    fast_forward_fibo,
     fibo_diffusers_primary_file,
     fibo_workflow_advice,
     is_fibo_checkpoint_dir,
     is_fibo_state_dict,
     load_fibo_diffusers_dir,
+)
+from backend.nn.fibo1 import (
+    FIBO1_BLOCK_PREFIXES,
+    FIBO1_SENSITIVE_PREFIXES,
+    fibo1_diffusers_primary_file,
+    is_fibo1_checkpoint_dir,
+    is_fibo1_state_dict,
+    load_fibo1_diffusers_dir,
+)
+from backend.nn.fibo2 import (
+    FIBO2_BLOCK_PREFIXES,
+    convert_diffusers_fibo2_transformer,
+    fast_forward_fibo2,
+    is_diffusers_fibo2_transformer,
 )
 from backend.nn.zimage_diffusers import (
     ZIMAGE_INT8_LINEAR_SUFFIXES,
@@ -49,6 +62,7 @@ from backend.nn.zimage_diffusers import (
     zimage_diffusers_primary_file,
     zimage_workflow_advice,
 )
+from backend.nn.zimage_variant import SAMPLING as ZIMAGE_SAMPLING
 
 
 def _build_capability(**kwargs: Any) -> DiTCapability:
@@ -60,16 +74,23 @@ def _build_capability(**kwargs: Any) -> DiTCapability:
     return DiTCapability(**filtered)
 
 
-_ZIMAGE_ADVICE_RULES = (
-    ("Z-Image-Turbo", "zimage.turbo_mismatch", "warning", {"sampler.steps": {"value": 8}, "cfg_scale": {"value": 1.0}}),
-    ("Z-Image Base", "zimage.base_low_steps", "warning", {"sampler.steps": {"value": 28}, "cfg_scale": {"value": 4.0}}),
+_ZIMAGE_ADVICE_RULES = (  # one-click patches: each detected variant's sampling defaults (backend.nn.zimage_variant.SAMPLING)
+    ("Z-Image-Turbo detected", "zimage.turbo_mismatch", "warning", {"sampler.steps": {"value": ZIMAGE_SAMPLING["turbo"]["steps"]}, "cfg_scale": {"value": ZIMAGE_SAMPLING["turbo"]["cfg"]}}),
+    (
+        "Z-Image Base detected",
+        "zimage.base_low_steps",
+        "warning",
+        {"sampler.steps": {"value": ZIMAGE_SAMPLING["base"]["steps"]}, "cfg_scale": {"value": ZIMAGE_SAMPLING["base"]["cfg"]}, "distilled_cfg_scale": {"value": ZIMAGE_SAMPLING["base"]["shift"]}},
+    ),
+    ("Omni / Edit models run", "zimage.omni_low_steps", "warning", {"sampler.steps": {"value": ZIMAGE_SAMPLING["omni"]["steps"]}, "cfg_scale": {"value": ZIMAGE_SAMPLING["omni"]["cfg"]}}),
+    ("[Z-Image] Enable Reference is off", "zimage.ref_disabled", "warning", {"__options__": {"zimage_do_reference": True}}),
 )
 _ERNIE_ADVICE_RULES = (
     ("Turbo", "ernie.turbo_mismatch", "warning", {"sampler.steps": {"value": 8}, "cfg_scale": {"value": 1.0}}),
 )
 _FIBO_ADVICE_RULES = (
     ("Edit Turbo", "fibo.turbo_mismatch", "warning", {"sampler.steps": {"value": 4}, "cfg_scale": {"value": 1.0}}),
-    ("Dev detected", "fibo.dev_low_steps", "warning", {"sampler.steps": {"value": 32}, "cfg_scale": {"value": 4.0}}),
+    ("Dev detected", "fibo.dev_low_steps", "warning", {"sampler.steps": {"value": 30}, "cfg_scale": {"value": 5.0}}),
 )
 
 
@@ -186,31 +207,33 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
     fibo_cap = register_dit_capability(
         _build_capability(
             name="fibo",
-            dit_cls_name="FiboTransformer2DModel",
-            model_type_name="FiboTransformer2DModel",
+            dit_cls_name="BriaFibo2Transformer2DModel",
+            model_type_name="Fibo2Transformer",
             engine_label="Bria Fibo 2.0",
             sensitive_prefixes=FIBO_SENSITIVE_PREFIXES,
             sensitive_module_types=("RMSNorm",),
             matches_state_dict=is_fibo_state_dict,
-            block_linear_filter=lambda k: k.startswith("transformer_blocks.") and k.endswith(".weight"),
+            block_linear_filter=lambda k: k.startswith(FIBO2_BLOCK_PREFIXES) and k.endswith(".weight"),
             fp8_rowwise=True,
-            int8_convrot_filter=lambda k: k.startswith("transformer_blocks.") and k.endswith(FIBO_INT8_LINEAR_SUFFIXES),
+            int8_convrot_filter=lambda k: k.startswith(FIBO2_BLOCK_PREFIXES) and k.endswith(FIBO_INT8_LINEAR_SUFFIXES),
             diffusers_arch="fibo-2.0/diffusers",
             is_diffusers_dir=is_fibo_checkpoint_dir,
             diffusers_primary_file=fibo_diffusers_primary_file,
             load_diffusers_dir=load_fibo_diffusers_dir,
-            block_attr="transformer_blocks",
+            is_diffusers_single_file=is_diffusers_fibo2_transformer,
+            convert_diffusers_single_file=convert_diffusers_fibo2_transformer,
+            block_attr="layers",
             compile_preset="Fibo-2.0 per-block",
             matches_engine=lambda model: bool(getattr(model, "is_fibo_engine", False) or type(model).__name__ == "Fibo2"),
             non_matching_engine_reason="Fibo-2.0 per-block ignored: non-Bria Fibo 2.0 model",
-            spectrum_required_attrs=("fibo_final_input", "final_layer", "time_in", "compute_fibo_final"),
+            spectrum_required_attrs=("fibo_final_input", "final_layer", "t_embedder", "compute_fibo_final"),
             spectrum_capture_attr="fibo_final_input",
-            spectrum_fast_forward=fast_forward_fibo,
+            spectrum_fast_forward=fast_forward_fibo2,
             workflow_advice=fibo_workflow_advice,
             capabilities=frozenset({"multi_reference", "structured_layout", "distilled_cfg1", "per_block_compile", "spectrum"}),
             preset_arch="fibo",
             max_references=FIBO_MAX_REFERENCES,
-            reference_slot_format="ref_{i}",
+            reference_slot_format="image_{i}",
             supports_rgba=False,
             supports_control_blocks=False,
             attention_backends=("sdpa", "flash", "sage"),
@@ -219,4 +242,30 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
         )
     )
 
-    return (zimage_cap, ernie_cap, fibo_cap)
+    fibo1_cap = register_dit_capability(
+        _build_capability(
+            name="fibo1",
+            dit_cls_name="BriaFiboTransformer2DModel",
+            model_type_name="Fibo1Transformer",
+            engine_label="Bria FIBO",
+            sensitive_prefixes=FIBO1_SENSITIVE_PREFIXES,
+            sensitive_module_types=("RMSNorm",),
+            matches_state_dict=is_fibo1_state_dict,
+            block_linear_filter=lambda k: k.startswith(FIBO1_BLOCK_PREFIXES) and k.endswith(".weight") and ".norm" not in k,
+            fp8_rowwise=True,
+            diffusers_arch="fibo/diffusers",
+            is_diffusers_dir=is_fibo1_checkpoint_dir,
+            diffusers_primary_file=fibo1_diffusers_primary_file,
+            load_diffusers_dir=load_fibo1_diffusers_dir,
+            matches_engine=lambda model: bool(getattr(model, "is_fibo1_engine", False)),
+            capabilities=frozenset({"structured_layout"}),
+            max_references=0,
+            reference_slot_format=None,
+            supports_rgba=False,
+            supports_control_blocks=False,
+            attention_backends=("sdpa", "flash", "sage"),
+            quant_formats=("bf16", "fp8", "scaled_fp8", "gguf"),
+        )
+    )
+
+    return (zimage_cap, ernie_cap, fibo_cap, fibo1_cap)

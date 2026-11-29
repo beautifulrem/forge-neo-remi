@@ -9,8 +9,37 @@ from pathlib import Path
 
 normalized_filepath = lambda filepath: str(Path(filepath).absolute())
 
+
+def split_commandline_args(value: str, *, windows: bool = os.name == "nt") -> list[str]:
+    """Split COMMANDLINE_ARGS the way the platform's shell would.
+
+    POSIX ``shlex`` treats a backslash as an escape, which turns the Windows
+    path ``D:\\models`` (set in webui-user.bat) into ``D:models`` and makes a
+    trailing ``"D:\\data\\"`` an unclosed quote. On Windows, quotes only group
+    words (they are dropped) and backslashes stay literal, as in cmd.exe."""
+    if not windows:
+        return shlex.split(value)
+    tokens: list[str] = []
+    current: list[str] = []
+    in_word = in_quotes = False
+    for char in value:
+        if char == '"':
+            in_quotes = not in_quotes
+            in_word = True
+        elif char.isspace() and not in_quotes:
+            if in_word:
+                tokens.append("".join(current))
+                current, in_word = [], False
+        else:
+            current.append(char)
+            in_word = True
+    if in_word:
+        tokens.append("".join(current))
+    return tokens
+
+
 commandline_args = os.environ.get("COMMANDLINE_ARGS", "")
-sys.argv += shlex.split(commandline_args)
+sys.argv += split_commandline_args(commandline_args)
 
 cwd = os.getcwd()
 modules_path = os.path.dirname(os.path.realpath(__file__))

@@ -170,7 +170,7 @@ def test_the_preset_name_argument_changes_nothing():
 def test_extra_arguments_are_refused_before_the_patch():
     p = _process()
     unet = p.sd_model.forge_objects.unet
-    count = len(INFOTEXT_KEYS) + 2  # the switch, the settings, the preset name
+    count = len(INFOTEXT_KEYS) + 3  # the switch, the settings, the preset name, the forecasting mode
     with pytest.raises(TypeError, match=f"Spectrum takes {count} script arguments, got {count + 1}"):
-        spectrum.SpectrumForForge().process_before_every_sampling(p, True, *_args(), "", "extra", x=torch.zeros(2, 16, 8, 8))
+        spectrum.SpectrumForForge().process_before_every_sampling(p, True, *_args(), "", "Chebyshev", "extra", x=torch.zeros(2, 16, 8, 8))
     assert p.sd_model.forge_objects.unet is unet and p.extra_generation_params == {} and not hasattr(p, "_spectrum_states")

@@ -30,6 +30,9 @@ class ImageStitch(scripts.Script):
     # the engine holding the encoded references: an unload or reload builds a new one without them
     # (same loading parameters), so the cache key alone would skip encoding them again
     cached_model: weakref.ref | None = None
+    # the key while the references are cleared but not (all) encoded: a failed encode (out of
+    # memory) leaves it, so the next run, the same request or one without references, starts over
+    UNENCODED = object()
 
     def title(self):
         return "ImageStitch Integrated"
@@ -67,14 +70,14 @@ class ImageStitch(scripts.Script):
         # the references are encoded again when the inputs, the model or a setting the encoding reads changes
         cache: tuple | None = None
         if reference_images:
-            cache = (opts.reference_max_side, opts.klein_do_reference, opts.qwen21_do_reference, opts.anima_do_reference, opts.krea2_do_reference, opts.moss_do_reference, str(sd_models.model_data.forge_loading_parameters), opts.img2img_background_color, tuple(self.hash_image(ref) for ref in reference_images), (p.width, p.height, p.batch_size) if is_WanT2I else None)
+            cache = (opts.reference_max_side, opts.klein_do_reference, opts.qwen21_do_reference, opts.anima_do_reference, opts.krea2_do_reference, opts.moss_do_reference, getattr(opts, "fibo_do_reference", True), getattr(opts, "zimage_do_reference", True), str(sd_models.model_data.forge_loading_parameters), opts.img2img_background_color, tuple(self.hash_image(ref) for ref in reference_images), (p.width, p.height, p.batch_size) if is_WanT2I else None)
 
         same_model = ImageStitch.cached_model is not None and ImageStitch.cached_model() is p.sd_model
         if ImageStitch.cached_parameters == cache and (cache is None or same_model):
             return
 
         self.reset_references(p)
-        ImageStitch.cached_parameters = cache
+        ImageStitch.cached_parameters = ImageStitch.UNENCODED if reference_images else None
         ImageStitch.cached_model = weakref.ref(p.sd_model)
 
         if not reference_images:
@@ -83,6 +86,7 @@ class ImageStitch(scripts.Script):
         if dynamic_args.wan:
             if is_WanT2I and p.batch_size == 1:
                 logger.error("Wan 2.2 I2V requires more than one frame...")
+                ImageStitch.cached_parameters = cache  # nothing to encode for this request
                 return
             if len(reference_images) > 1:
                 logger.warning("Wan 2.2 I2V only uses the first reference image...")
@@ -108,6 +112,8 @@ class ImageStitch(scripts.Script):
                     images_tensor_to_samples(image.to(device=device), 0, p.sd_model)
         finally:
             dynamic_args.is_referencing = False
+
+        ImageStitch.cached_parameters = cache
 
     @staticmethod
     def extract_images(gallery: list[str | Image.Image | tuple[Image.Image, str]]) -> list[Image.Image]:

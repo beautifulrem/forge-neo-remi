@@ -175,6 +175,33 @@ class Ministral3_3BConfig:
     final_norm: bool = True
 
 
+
+@dataclass
+class SmolLM3_3BConfig:
+    """Bria FIBO's text encoder (``SmolLM3ForCausalLM``): Llama with grouped-query attention whose
+    every fourth layer has no rotary embedding (``no_rope_layers``: 1 rotates, 0 does not)."""
+
+    vocab_size: int = 128256
+    hidden_size: int = 2048
+    intermediate_size: int = 11008
+    num_hidden_layers: int = 36
+    num_attention_heads: int = 16
+    num_key_value_heads: int = 4
+    max_position_embeddings: int = 65536
+    rms_norm_eps: float = 1e-6
+    rope_theta: float = 5000000.0
+    transformer_type: str = "llama"
+    head_dim: int = 128
+    no_rope_layers: list = field(default_factory=lambda: [0 if (i + 1) % 4 == 0 else 1 for i in range(36)])
+    rms_norm_add = False
+    mlp_activation = "silu"
+    qkv_bias = False
+    rope_dims = None
+    q_norm = None
+    k_norm = None
+    rope_scale = None
+    final_norm: bool = True
+
 def precompute_freqs_cis(head_dim, position_ids, theta, rope_scale=None, rope_dims=None, device=None, interleaved_mrope=False):
     if not isinstance(theta, list):
         theta = [theta]
@@ -298,7 +325,8 @@ class Attention(nn.Module):
         if self.k_norm is not None:
             xk = self.k_norm(xk)
 
-        xq, xk = apply_rope(xq, xk, freqs_cis=freqs_cis)
+        if freqs_cis is not None:  # None: a layer without rotary embedding (SmolLM3)
+            xq, xk = apply_rope(xq, xk, freqs_cis=freqs_cis)
 
         present_key_value = None
         if past_key_value is not None:
@@ -454,6 +482,7 @@ class Llama2_(nn.Module):
             self.normalize_in = False
 
         self.layers = nn.ModuleList([transformer(config, index=i) for i in range(config.num_hidden_layers)])
+        self.rope_layers = getattr(config, "no_rope_layers", None)
 
         if config.final_norm:
             self.norm = nn.RMSNorm(config.hidden_size, eps=config.rms_norm_eps, add=config.rms_norm_add)
@@ -513,7 +542,7 @@ class Llama2_(nn.Module):
             x, _ = layer(
                 x=x,
                 attention_mask=mask,
-                freqs_cis=freqs_cis,
+                freqs_cis=freqs_cis if self.rope_layers is None or self.rope_layers[i] else None,
                 optimized_attention=attention_function,
                 past_key_value=None,
             )
@@ -682,6 +711,25 @@ class Ministral3_3B(BaseLlama, nn.Module):
 
         self.model = Llama2_(config)
 
+
+
+class SmolLM3_3B(BaseLlama, nn.Module):
+    """SmolLM3-3B (Bria FIBO's text encoder); a config dict's sizes override the defaults."""
+
+    def __init__(self, config_dict):
+        super().__init__()
+        defaults = asdict(SmolLM3_3BConfig())
+        config = SmolLM3_3BConfig(**{key: config_dict[key] for key in defaults if key in config_dict and key != "no_rope_layers"})
+        if "no_rope_layers" in config_dict:
+            config.no_rope_layers = list(config_dict["no_rope_layers"])
+        elif config.num_hidden_layers != 36:
+            config.no_rope_layers = [0 if (i + 1) % int(config_dict.get("no_rope_layer_interval", 4)) == 0 else 1 for i in range(config.num_hidden_layers)]
+        if "head_dim" not in config_dict:
+            config.head_dim = config.hidden_size // config.num_attention_heads
+
+        self.num_layers = config.num_hidden_layers
+
+        self.model = Llama2_(config)
 
 from backend.nn.llm.qwen35 import (
     QWEN3VL_VISION,

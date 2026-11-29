@@ -117,3 +117,39 @@ def test_preprocessors_metadata_and_call_shapes(ipadapter_mod, monkeypatch):
     cond_id = p_instant(img, 256)
     assert cond_id["insightface"] == "if_antelopev2"
     assert cond_id["instant_id"] is True
+
+
+def test_the_adapter_is_not_kept_on_the_class_after_a_job(ipadapter_mod, monkeypatch):
+    """The adapter built for a job (moved to the GPU, outside memory management) lives only as long
+    as the patched UNet clone that samples with it, not on ``IPAdapterApply`` until the next job."""
+    import gc
+    import weakref
+
+    plus = sys.modules["lib_ipadapter.IPAdapterPlus"]
+    built = []
+
+    class FakeAdapter(torch.nn.Module):
+        def __init__(self, *args, **kwargs):
+            super().__init__()
+            self.proj = torch.nn.Linear(2, 2)
+            built.append(weakref.ref(self))
+
+        def get_image_embeds(self, clip_embed, clip_embed_zeroed):
+            return clip_embed, clip_embed_zeroed
+
+    patched = []
+    monkeypatch.setattr(plus, "IPAdapter", FakeAdapter)
+    monkeypatch.setattr(plus, "set_model_patch_replace", lambda model, kwargs, key: patched.append(kwargs["ipadapter"]))
+    monkeypatch.setattr(plus.memory_management, "should_use_fp16", lambda: False)
+    monkeypatch.setattr(plus.memory_management, "get_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.delattr(plus.IPAdapterApply, "ipadapter", raising=False)
+
+    work_model = SimpleNamespace(model_options={})
+    model = SimpleNamespace(clone=lambda: work_model, model=SimpleNamespace(predictor=SimpleNamespace(percent_to_sigma=lambda percent: percent)))
+    state_dict = {"image_proj": {"proj.weight": torch.zeros(4, 2)}, "ip_adapter": {"1.to_k_ip.weight": torch.zeros(4, 768)}}
+    result = plus.IPAdapterApply.apply_ipadapter(state_dict, model, 1.0, embeds=torch.zeros(2, 1, 2))
+
+    assert result is work_model and patched and all(adapter is built[0]() for adapter in patched)
+    patched.clear()
+    gc.collect()
+    assert built[0]() is None

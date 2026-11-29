@@ -512,7 +512,7 @@
     "Reload UI": "UI neu laden",
     "Reload custom script bodies (No ui updates, No restart)": "Eigene Skript-Bodies neu laden (kein UI-Update, kein Neustart)",
     "Reloading state_dict...": "Lade state_dict neu...",
-    "Remote = always automatically start; Local = only when not sharing the server, such as <b>--share</b>": "Remote = immer automatisch starten; Local = nur wenn der Server nicht geteilt wird, z.B. mit <b>--share</b>",
+    "Disable = only with --autolaunch; Local = only when the server is not reachable from other machines (no --listen, --server-name or --ngrok); Remote = always automatically start": "Disable = nur mit --autolaunch; Local = nur wenn der Server von anderen Rechnern nicht erreichbar ist (kein --listen, --server-name oder --ngrok); Remote = immer automatisch starten",
     "Remove Comments from Prompts": "Kommentare aus Prompts entfernen",
     "Renaming Caffe2 weights ......": "Benenne Caffe2-Gewichte um ......",
     "Replace Selected Image": "Ausgewähltes Bild ersetzen",

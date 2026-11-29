@@ -208,7 +208,8 @@ class RegionalTests(unittest.TestCase):
         self.assertEqual(blend[:12].abs().sum().item(), 0.0)
 
     def test_zero_feather_is_a_hard_rectangle(self):
-        # latent 100x70 -> 50x35 tokens: no token centre lies on these edges
+        # latent 100x70 -> 50x35 tokens; a token centred exactly on an interior edge
+        # (column 17 is x = 0.5) is half in, so two rectangles sharing that edge sum to 1
         rectangles = [(0.0, 0.0, 0.5, 1.0), (0.5, 0.0, 0.5, 1.0), (0.25, 0.25, 0.5, 0.5), (0.3, 0.1, 0.33, 0.47), (-0.2, 0.9, 0.5, 0.4)]
         yy = ((torch.arange(50) + 0.5) / 50).view(50, 1)
         xx = ((torch.arange(35) + 0.5) / 35).view(1, 35)
@@ -218,8 +219,12 @@ class RegionalTests(unittest.TestCase):
             )
             left, top = max(x, 0.0), max(y, 0.0)
             right, bottom = min(left + width, 1.0), min(top + height, 1.0)
-            inside = ((xx > left) & (xx < right) & (yy > top) & (yy < bottom)).float()
-            self.assertTrue(torch.equal(mask.view(50, 35), inside), (x, y, width, height))
+            def axis(coord, low, high):
+                weight = ((coord > low) & (coord < high)).float()
+                return weight + 0.5 * (((coord == low) & (low > 0.0)) | ((coord == high) & (high < 1.0))).float()
+
+            inside = torch.minimum(axis(xx.float(), left, right), axis(yy.float(), top, bottom))
+            self.assertTrue(torch.allclose(mask.view(50, 35), inside, atol=1e-6), (x, y, width, height))
         # A zero-size rectangle covers nothing, feathered or not
         for feather in (0.0, 0.1):
             for x, width in ((0.0, 0.0), (0.5, 0.0), (1.0, 0.3)):
@@ -227,6 +232,17 @@ class RegionalTests(unittest.TestCase):
                     latent_t=1, latent_h=64, latent_w=64, patch_t=1, patch_h=2, x=x, y=0.0, width=width, height=1.0, feather=feather, device="cpu", dtype=torch.float32
                 )
                 self.assertEqual(mask.sum().item(), 0.0, (feather, x, width))
+
+    def test_zero_feather_shared_edge_on_a_token_centre_keeps_full_weight(self):
+        # 70 latent columns -> 35 tokens: the centre of token 17 is exactly x = 0.5
+        halves = [(0.0, 0.5), (0.5, 0.5)]
+        masks = [
+            rectangle_token_mask(latent_t=1, latent_h=8, latent_w=70, patch_t=1, patch_h=2, x=x, y=0.0, width=width, height=1.0, feather=0.0, device="cpu", dtype=torch.float32).view(4, 35)
+            for x, width in halves
+        ]
+        total = masks[0] + masks[1]
+        self.assertTrue(torch.allclose(total, torch.ones_like(total), atol=1e-6), total[0])
+        self.assertAlmostEqual(masks[0][0, 17].item(), 0.5, places=5)
 
     def test_placement_and_feather_that_are_not_finite_numbers_read_as_zero(self):
         nan = float("nan")

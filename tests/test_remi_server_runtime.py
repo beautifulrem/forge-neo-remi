@@ -503,6 +503,57 @@ def test_the_build_stamp_covers_every_file_the_build_reads():
         assert path in launch_utils.WEBUI_SOURCES, path
 
 
+def test_pnpm_build_writes_the_stamp_launch_py_compares(tmp_path, monkeypatch):
+    """usage.md: a webui/dist built on another machine and copied over is used
+    as is. The build writes the stamp (vite.config.ts, tools/build-stamp.mjs),
+    the same on every system: names sort as POSIX paths ("a-b.ts" before
+    "a/"), CRLF reads as LF."""
+    import re
+    import shutil
+    import subprocess
+
+    from modules import launch_utils
+
+    script = launch_utils.WEBUI_DIR / "tools" / "build-stamp.mjs"
+    listed = re.search(r"export const WEBUI_SOURCES = \[(.*?)\]", script.read_text(encoding="utf-8"), re.S)
+    assert tuple(re.findall(r'"([^"]+)"', listed.group(1))) == launch_utils.WEBUI_SOURCES
+    config = (launch_utils.WEBUI_DIR / "vite.config.ts").read_text(encoding="utf-8")
+    assert "buildStamp()]" in config and "STAMP_FILE" in config
+    assert '"tools/build-stamp.mjs"' not in config  # imported, so listed in WEBUI_SOURCES (above)
+
+    def tree(root, newline):
+        (root / "src" / "a").mkdir(parents=True)
+        (root / "src" / "a" / "b.ts").write_bytes(f"export const b = 1{newline}".encode())
+        (root / "src" / "a-b.ts").write_bytes(f"export const ab = 2{newline}// é{newline}".encode())
+        (root / "src" / "Z.tsx").write_bytes(b"\x00\xff binary")
+        (root / "public").mkdir()
+        (root / "public" / "logo.svg").write_bytes(f"<svg/>{newline}".encode())
+        for name in ("package.json", "vite.config.ts"):
+            (root / name).write_bytes(f"{{}}{newline}".encode())
+        (root / "tools").mkdir()
+        shutil.copy(script, root / "tools" / "build-stamp.mjs")
+        return root
+
+    unix, windows = tree(tmp_path / "unix", "\n"), tree(tmp_path / "windows", "\r\n")
+    stamp = launch_utils.webui_source_stamp(unix)
+    assert launch_utils.webui_source_stamp(windows) == stamp
+    (windows / "src" / "a" / "b.ts").write_text("changed")
+    assert launch_utils.webui_source_stamp(windows) != stamp
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed")
+    for root in (unix, windows):
+        printed = subprocess.run([node, str(script), str(root)], capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+        assert printed == launch_utils.webui_source_stamp(root), root
+    # a copied build with the stamp the build wrote is current: nothing to rebuild
+    (unix / "dist").mkdir()
+    (unix / "dist" / "index.html").write_text("<html>")
+    (unix / "dist" / launch_utils.WEBUI_STAMP).write_text(subprocess.run([node, str(script), str(unix)], capture_output=True, text=True, timeout=60, check=True).stdout.strip())
+    monkeypatch.setattr(launch_utils, "webui_build_commands", lambda: pytest.fail("a current build was rebuilt"))
+    assert launch_utils.build_webui(unix) is True
+
+
 @pytest.mark.parametrize(("value", "skips"), [("1", True), ("true", True), ("yes", True), ("0", False), ("false", False), ("no", False), ("off", False), ("", False)])
 def test_remi_skip_webui_build_reads_as_a_flag(tmp_path, monkeypatch, value, skips):
     """``REMI_SKIP_WEBUI_BUILD=0`` skipped the build like ``1`` (any non-empty value did)."""

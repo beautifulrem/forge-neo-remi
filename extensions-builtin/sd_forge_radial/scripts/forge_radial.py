@@ -28,19 +28,21 @@ def get_radial_attn_func(video_token_num, num_frame, block_size, decay_factor, a
 
         if skip_reshape:
             b, _, orig_seq_len, head_dim = q.shape
-            q, k, v = map(lambda t: t.permute(0, 2, 1, 3).reshape(-1, heads, head_dim), (q, k, v))
+            q, k, v = map(lambda t: t.permute(0, 2, 1, 3).reshape(b, orig_seq_len, heads, head_dim), (q, k, v))
         else:
             b, orig_seq_len, head_dim = q.shape
             head_dim //= heads
-            q, k, v = map(lambda t: t.view(-1, heads, head_dim), (q, k, v))
+            q, k, v = map(lambda t: t.view(b, orig_seq_len, heads, head_dim), (q, k, v))
 
-        padded_len = b * video_token_num
-        if q.shape[0] != padded_len:
-            q, k, v = map(lambda t: F.pad(t, (0, 0, 0, 0, 0, padded_len - t.shape[0])), (q, k, v))
-
-        out = RadialAttention(q, k, v, mask_map=mask_map, block_size=block_size, decay_factor=decay_factor, model_type="wan")
-
-        out = out[: b * orig_seq_len, :, :]
+        # The backend reads ONE video of video_token_num tokens: each row (cond, uncond, batch) runs
+        # apart, padded to it, else the flattened batch gives it the first video and drops the rest
+        outs = []
+        for i in range(b):
+            qi, ki, vi = (t[i] for t in (q, k, v))
+            if orig_seq_len != video_token_num:
+                qi, ki, vi = (F.pad(t, (0, 0, 0, 0, 0, video_token_num - orig_seq_len)) for t in (qi, ki, vi))
+            outs.append(RadialAttention(qi, ki, vi, mask_map=mask_map, block_size=block_size, decay_factor=decay_factor, model_type="wan")[:orig_seq_len])
+        out = torch.cat(outs, dim=0)
 
         if skip_output_reshape:
             out = out.reshape(b, orig_seq_len, heads, head_dim).permute(0, 2, 1, 3)
@@ -100,7 +102,8 @@ class PatchRadialAttn:
             else:
                 patch_size = ra_options["patch_size"]
                 num_frame = (input.shape[2] - 1) // patch_size[0] + 1
-                frame_size = (input.shape[3] // patch_size[1]) * (input.shape[4] // patch_size[2])
+                # Wan pads the latent up to the patch size (pad_to_patch_size), so the patches round up
+                frame_size = -(-input.shape[3] // patch_size[1]) * -(-input.shape[4] // patch_size[2])
                 video_token_num = frame_size * num_frame
 
                 padded_video_token_num = video_token_num

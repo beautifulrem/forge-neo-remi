@@ -207,15 +207,25 @@ def default_sensitive_module_types() -> tuple[str, ...]:
 # region Diffusers / sharded checkpoint helpers
 
 
+def _ensure_ext_capabilities() -> None:
+    # Z-Image, ERNIE-Image and the Fibo families register from backend.nn.dit_capabilities_ext; a folder
+    # scan (sd_models.list_models) must not depend on some extension having imported it first
+    from backend.nn.model_capabilities import ensure_ext_capabilities_loaded
+
+    ensure_ext_capabilities_loaded()
+
+
 def is_diffusers_checkpoint_dir(path: os.PathLike | str) -> bool:
     """True for any registered Diffusers or standalone sharded transformer directory."""
 
+    _ensure_ext_capabilities()
     return any(cap.is_diffusers_dir is not None and cap.is_diffusers_dir(path) for cap in _REGISTRY.values())
 
 
 def diffusers_checkpoint_info(path: os.PathLike | str) -> tuple[str | None, str | None]:
     """Return ``(modelspec_architecture, primary_safetensors_file)`` for a checkpoint dir."""
 
+    _ensure_ext_capabilities()
     for cap in _REGISTRY.values():
         if cap.is_diffusers_dir is not None and cap.is_diffusers_dir(path):
             primary = cap.diffusers_primary_file(path) if cap.diffusers_primary_file is not None else None
@@ -359,7 +369,12 @@ _MOSS_KROMOSS_RE = re.compile(r"(?:^|[-_ /])kromoss(?:$|[-_ /.])", re.IGNORECASE
 _MOSS_EDIT_RE = re.compile(r"(?:^|[-_ /])(?:moss[-_ ]?edit|moss[-_ ]?image[-_ ]?edit)(?:$|[-_ /.])", re.IGNORECASE)
 _KREA2_TURBO_RE = re.compile(r"(?:^|[-_ /])turbo(?:$|[-_ /.])", re.IGNORECASE)
 _KREA2_RAW_RE = re.compile(r"(?:^|[-_ /])raw(?:$|[-_ /.])", re.IGNORECASE)
-_KREA2_EDIT_RE = re.compile(r"(?:^|[-_ /])(?:krea[-_ ]?2[-_ ]?edit|krea2edit)(?:$|[-_ /.])", re.IGNORECASE)
+_KREA2_EDIT_RE = re.compile(r"(?:^|[-_ /])(?:krea[-_ ]?2[-_ ]?(?:(?:identity|general)[-_ ]?)?edit|krea2edit)(?:$|[-_ /.])", re.IGNORECASE)
+# conradlocke/krea2-identity-edit: krea2_identity_edit_v2*.safetensors / krea2_general_edit_v2*.safetensors
+_KREA2_EDIT_V2_BOOST = (
+    (re.compile(r"(?:^|[-_ /])krea[-_ ]?2[-_ ]?identity[-_ ]?edit[-_ ]?v2(?:$|[-_ /.])", re.IGNORECASE), "Identity Edit V2", 2.0),
+    (re.compile(r"(?:^|[-_ /])krea[-_ ]?2[-_ ]?general[-_ ]?edit[-_ ]?v2(?:$|[-_ /.])", re.IGNORECASE), "General Edit V2", 4.0),
+)
 _ANIMA_DISTILLED_LORA_RE = re.compile(r"(?:^|[^a-z0-9])(?:turbo|lightning|lcm|hyper|dmd2?)(?:[^a-z0-9]|$)", re.IGNORECASE)
 _ANIMA_EDIT_RE = re.compile(r"(?:^|[^a-z0-9])edit(?:[^a-z0-9]|$)", re.IGNORECASE)
 _LORA_WITH_WEIGHT_RE = re.compile(r"<(?:lora|lyco):([^:>]+)(?::([^:>]*))?", re.IGNORECASE)
@@ -740,6 +755,20 @@ def _evaluate_krea2_advice(
                 action_label="Enable Krea 2 Reference",
             )
         )
+    boost = getattr(opts, "krea2_ref_boost", 1.0) if opts is not None else 1.0
+    if do_ref and has_refs and isinstance(boost, (int, float)) and boost == 1.0:
+        for pattern, name, recommended in _KREA2_EDIT_V2_BOOST:
+            if pattern.search(combined):
+                items.append(
+                    AdviceItem(
+                        code="krea2.edit_v2_ref_boost",
+                        severity="info",
+                        message=Sentence("Krea 2 {{name}} LoRA with [Krea2] Reference Boost at 1 (off): the LoRA's recommended setting is {{boost}}.", name=name, boost=f"{recommended:g}"),
+                        patch={"__options__": {"krea2_ref_boost": recommended}},
+                        action_label="Set the recommended Reference Boost",
+                    )
+                )
+                break
     return items
 
 
@@ -1620,6 +1649,57 @@ register_dit_capability(
         attention_backends=("sdpa", "flash", "sage"),
         quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
         structured_advice=qwen21_structured_advice,
+    )
+)
+
+
+def _is_flux2_dir(path: os.PathLike | str) -> bool:
+    from backend.nn.flux2_diffusers import is_flux2_checkpoint_dir
+
+    return is_flux2_checkpoint_dir(path)
+
+
+def _flux2_primary_file(path: os.PathLike | str) -> str | None:
+    from backend.nn.flux2_diffusers import flux2_diffusers_primary_file
+
+    return flux2_diffusers_primary_file(path)
+
+
+def _load_flux2_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
+    from backend.nn.flux2_diffusers import load_flux2_diffusers_dir
+
+    return load_flux2_diffusers_dir(path)
+
+
+def _is_flux2_single_file(sd: dict[str, torch.Tensor]) -> bool:
+    from backend.nn.flux2_diffusers import is_diffusers_flux2_transformer
+
+    return is_diffusers_flux2_transformer(sd)
+
+
+def _convert_flux2_single_file(sd: dict[str, torch.Tensor], output_prefix: str) -> dict[str, torch.Tensor]:
+    from backend.nn.flux2_diffusers import convert_diffusers_flux2_transformer
+
+    return convert_diffusers_flux2_transformer(sd, output_prefix=output_prefix)
+
+
+register_dit_capability(
+    DiTCapability(
+        name="flux2",
+        # Diffusers folders and single files only: FLUX.2 runs on the shared FLUX DiT, so no
+        # loader class carries this name and on-the-fly quantization keeps its FLUX behaviour
+        dit_cls_name="Flux2Transformer2DModel (Diffusers layout)",
+        model_type_name="Flux2Transformer2DModel (Diffusers layout)",
+        engine_label="FLUX.2",
+        diffusers_arch="flux-2/diffusers",
+        is_diffusers_dir=_is_flux2_dir,
+        diffusers_primary_file=_flux2_primary_file,
+        load_diffusers_dir=_load_flux2_dir,
+        is_diffusers_single_file=_is_flux2_single_file,
+        convert_diffusers_single_file=_convert_flux2_single_file,
+        capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
+        preset_arch="klein",
+        max_references=4,
     )
 )
 

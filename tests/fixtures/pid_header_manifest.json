@@ -1,0 +1,3349 @@
+{
+ "_about": "safetensors headers (key, shape, dtype) of released PiD files; '{}' stands for each listed index. Read with a ranged HTTP request on 2026-11-29.",
+ "v1_flux1": {
+  "repo": "Comfy-Org/PixelDiT",
+  "path": "diffusion_models/pid_flux1_1024_to_4096_4step_bf16.safetensors",
+  "tensors": {
+   "net.final_layer.linear.bias [3] BF16": null,
+   "net.final_layer.linear.weight [3,16] BF16": null,
+   "net.final_layer.norm.weight [16] BF16": null,
+   "net.lq_proj.gate_modules.{}.content_proj.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.gate_modules.{}.content_proj.weight [1536,3072] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.gate_modules.{}.log_alpha [] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.bias [512] BF16": [
+    0,
+    2
+   ],
+   "net.lq_proj.latent_proj.{}.block.0.bias [512] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.0.weight [512] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.2.bias [512] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.2.weight [512,512,3,3] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.3.bias [512] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.3.weight [512] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.5.bias [512] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.5.weight [512,512,3,3] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.weight [512,16,3,3] BF16": [
+    0
+   ],
+   "net.lq_proj.latent_proj.{}.weight [512,512,3,3] BF16": [
+    2
+   ],
+   "net.lq_proj.output_heads.{}.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.output_heads.{}.weight [1536,512] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_img.0.bias [9216] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_img.0.weight [9216,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.bias [9216] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.weight [9216,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.k_norm_x.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.k_norm_y.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.weight [1536,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.weight [1536,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.q_norm_x.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.q_norm_y.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_x.weight [4608,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_y.weight [4608,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w1.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w2.weight [1536,4096] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w3.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w1.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w2.weight [1536,4096] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w3.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_x1.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_x2.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_y1.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_y2.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.pixel_blocks.{}.adaLN_modulation.0.bias [24576] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.adaLN_modulation.0.weight [24576,1536] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.k_norm.weight [72] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.bias [1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.weight [1152,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.q_norm.weight [72] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.qkv.weight [3456,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.bias [1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.weight [1152,4096] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.bias [4096] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.weight [4096,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc1.bias [64] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc1.weight [64,16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc2.bias [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc2.weight [16,64] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.norm1.weight [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.norm2.weight [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_embedder.proj.bias [16] BF16": null,
+   "net.pixel_embedder.proj.weight [16,3] BF16": null,
+   "net.s_embedder.proj.bias [1536] BF16": null,
+   "net.s_embedder.proj.weight [1536,768] BF16": null,
+   "net.t_embedder.mlp.{}.bias [1536] BF16": [
+    0,
+    2
+   ],
+   "net.t_embedder.mlp.{}.weight [1536,1536] BF16": [
+    2
+   ],
+   "net.t_embedder.mlp.{}.weight [1536,256] BF16": [
+    0
+   ],
+   "net.y_embedder.norm.weight [1536] BF16": null,
+   "net.y_embedder.proj.bias [1536] BF16": null,
+   "net.y_embedder.proj.weight [1536,2304] BF16": null,
+   "net.y_pos_embedding [1,300,1536] BF16": null
+  }
+ },
+ "v1.5_flux1": {
+  "repo": "Comfy-Org/PixelDiT",
+  "path": "diffusion_models/pid_1.5_flux1_1024_to_4096_4step_bf16.safetensors",
+  "tensors": {
+   "net.final_layer.linear.bias [3] BF16": null,
+   "net.final_layer.linear.weight [3,16] BF16": null,
+   "net.final_layer.norm.weight [16] BF16": null,
+   "net.lq_proj.gate_modules.{}.content_proj.bias [1] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.gate_modules.{}.content_proj.weight [1,3072] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.gate_modules.{}.log_alpha [] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.bias [1024] BF16": [
+    0,
+    2
+   ],
+   "net.lq_proj.latent_proj.{}.block.0.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.0.weight [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.2.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.2.weight [1024,1024,3,3] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.3.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.3.weight [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.5.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.5.weight [1024,1024,3,3] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.weight [1024,1024,3,3] BF16": [
+    2
+   ],
+   "net.lq_proj.latent_proj.{}.weight [1024,16,3,3] BF16": [
+    0
+   ],
+   "net.lq_proj.output_heads.{}.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.output_heads.{}.weight [1536,1024] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.pit_head.bias [1536] BF16": null,
+   "net.lq_proj.pit_head.weight [1536,1024] BF16": null,
+   "net.patch_blocks.{}.adaLN_modulation_img.0.bias [9216] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_img.0.weight [9216,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.bias [9216] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.weight [9216,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.k_norm_x.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.k_norm_y.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.weight [1536,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.weight [1536,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.q_norm_x.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.q_norm_y.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_x.weight [4608,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_y.weight [4608,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w1.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w2.weight [1536,4096] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w3.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w1.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w2.weight [1536,4096] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w3.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_x1.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_x2.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_y1.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_y2.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.pit_lq_gate.content_proj.bias [1] BF16": null,
+   "net.pit_lq_gate.content_proj.weight [1,3072] BF16": null,
+   "net.pit_lq_gate.log_alpha [] BF16": null,
+   "net.pixel_blocks.{}.adaLN_modulation.0.bias [24576] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.adaLN_modulation.0.weight [24576,1536] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.k_norm.weight [72] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.bias [1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.weight [1152,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.q_norm.weight [72] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.qkv.weight [3456,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.bias [1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.weight [1152,4096] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.bias [4096] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.weight [4096,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc1.bias [64] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc1.weight [64,16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc2.bias [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc2.weight [16,64] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.norm1.weight [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.norm2.weight [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_embedder.proj.bias [16] BF16": null,
+   "net.pixel_embedder.proj.weight [16,3] BF16": null,
+   "net.s_embedder.proj.bias [1536] BF16": null,
+   "net.s_embedder.proj.weight [1536,768] BF16": null,
+   "net.t_embedder.mlp.{}.bias [1536] BF16": [
+    0,
+    2
+   ],
+   "net.t_embedder.mlp.{}.weight [1536,1536] BF16": [
+    2
+   ],
+   "net.t_embedder.mlp.{}.weight [1536,256] BF16": [
+    0
+   ],
+   "net.y_embedder.norm.weight [1536] BF16": null,
+   "net.y_embedder.proj.bias [1536] BF16": null,
+   "net.y_embedder.proj.weight [1536,2304] BF16": null,
+   "net.y_pos_embedding [1,300,1536] BF16": null
+  }
+ },
+ "v1.5_flux2": {
+  "repo": "Comfy-Org/PixelDiT",
+  "path": "diffusion_models/pid_1.5_flux2_1024_to_4096_bf16.safetensors",
+  "tensors": {
+   "net.final_layer.linear.bias [3] BF16": null,
+   "net.final_layer.linear.weight [3,16] BF16": null,
+   "net.final_layer.norm.weight [16] BF16": null,
+   "net.lq_proj.gate_modules.{}.content_proj.bias [1] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.gate_modules.{}.content_proj.weight [1,3072] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.gate_modules.{}.log_alpha [] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.bias [1024] BF16": [
+    0,
+    2
+   ],
+   "net.lq_proj.latent_proj.{}.block.0.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.0.weight [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.2.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.2.weight [1024,1024,3,3] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.3.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.3.weight [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.5.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.5.weight [1024,1024,3,3] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.weight [1024,1024,3,3] BF16": [
+    2
+   ],
+   "net.lq_proj.latent_proj.{}.weight [1024,32,3,3] BF16": [
+    0
+   ],
+   "net.lq_proj.output_heads.{}.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.output_heads.{}.weight [1536,1024] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.pit_head.bias [1536] BF16": null,
+   "net.lq_proj.pit_head.weight [1536,1024] BF16": null,
+   "net.patch_blocks.{}.adaLN_modulation_img.0.bias [9216] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_img.0.weight [9216,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.bias [9216] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.weight [9216,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.k_norm_x.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.k_norm_y.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.weight [1536,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.weight [1536,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.q_norm_x.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.q_norm_y.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_x.weight [4608,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_y.weight [4608,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w1.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w2.weight [1536,4096] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w3.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w1.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w2.weight [1536,4096] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w3.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_x1.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_x2.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_y1.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_y2.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.pit_lq_gate.content_proj.bias [1] BF16": null,
+   "net.pit_lq_gate.content_proj.weight [1,3072] BF16": null,
+   "net.pit_lq_gate.log_alpha [] BF16": null,
+   "net.pixel_blocks.{}.adaLN_modulation.0.bias [24576] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.adaLN_modulation.0.weight [24576,1536] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.k_norm.weight [72] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.bias [1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.weight [1152,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.q_norm.weight [72] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.qkv.weight [3456,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.bias [1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.weight [1152,4096] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.bias [4096] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.weight [4096,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc1.bias [64] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc1.weight [64,16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc2.bias [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc2.weight [16,64] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.norm1.weight [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.norm2.weight [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_embedder.proj.bias [16] BF16": null,
+   "net.pixel_embedder.proj.weight [16,3] BF16": null,
+   "net.s_embedder.proj.bias [1536] BF16": null,
+   "net.s_embedder.proj.weight [1536,768] BF16": null,
+   "net.t_embedder.mlp.{}.bias [1536] BF16": [
+    0,
+    2
+   ],
+   "net.t_embedder.mlp.{}.weight [1536,1536] BF16": [
+    2
+   ],
+   "net.t_embedder.mlp.{}.weight [1536,256] BF16": [
+    0
+   ],
+   "net.y_embedder.norm.weight [1536] BF16": null,
+   "net.y_embedder.proj.bias [1536] BF16": null,
+   "net.y_embedder.proj.weight [1536,2304] BF16": null,
+   "net.y_pos_embedding [1,300,1536] BF16": null
+  }
+ },
+ "v1.5_qwenimage": {
+  "repo": "Comfy-Org/PixelDiT",
+  "path": "diffusion_models/pid_1.5_qwenimage_1024_to_4096_4step_bf16.safetensors",
+  "tensors": {
+   "net.final_layer.linear.bias [3] BF16": null,
+   "net.final_layer.linear.weight [3,16] BF16": null,
+   "net.final_layer.norm.weight [16] BF16": null,
+   "net.lq_proj.gate_modules.{}.content_proj.bias [1] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.gate_modules.{}.content_proj.weight [1,3072] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.gate_modules.{}.log_alpha [] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.bias [1024] BF16": [
+    0,
+    2
+   ],
+   "net.lq_proj.latent_proj.{}.block.0.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.0.weight [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.2.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.2.weight [1024,1024,3,3] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.3.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.3.weight [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.5.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.5.weight [1024,1024,3,3] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.weight [1024,1024,3,3] BF16": [
+    2
+   ],
+   "net.lq_proj.latent_proj.{}.weight [1024,16,3,3] BF16": [
+    0
+   ],
+   "net.lq_proj.output_heads.{}.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.output_heads.{}.weight [1536,1024] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.pit_head.bias [1536] BF16": null,
+   "net.lq_proj.pit_head.weight [1536,1024] BF16": null,
+   "net.patch_blocks.{}.adaLN_modulation_img.0.bias [9216] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_img.0.weight [9216,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.bias [9216] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.weight [9216,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.k_norm_x.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.k_norm_y.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.weight [1536,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.weight [1536,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.q_norm_x.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.q_norm_y.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_x.weight [4608,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_y.weight [4608,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w1.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w2.weight [1536,4096] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w3.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w1.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w2.weight [1536,4096] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w3.weight [4096,1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_x1.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_x2.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_y1.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_y2.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.pit_lq_gate.content_proj.bias [1] BF16": null,
+   "net.pit_lq_gate.content_proj.weight [1,3072] BF16": null,
+   "net.pit_lq_gate.log_alpha [] BF16": null,
+   "net.pixel_blocks.{}.adaLN_modulation.0.bias [24576] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.adaLN_modulation.0.weight [24576,1536] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.k_norm.weight [72] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.bias [1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.weight [1152,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.q_norm.weight [72] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.qkv.weight [3456,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.bias [1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.weight [1152,4096] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.bias [4096] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.weight [4096,1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc1.bias [64] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc1.weight [64,16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc2.bias [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc2.weight [16,64] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.norm1.weight [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.norm2.weight [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_embedder.proj.bias [16] BF16": null,
+   "net.pixel_embedder.proj.weight [16,3] BF16": null,
+   "net.s_embedder.proj.bias [1536] BF16": null,
+   "net.s_embedder.proj.weight [1536,768] BF16": null,
+   "net.t_embedder.mlp.{}.bias [1536] BF16": [
+    0,
+    2
+   ],
+   "net.t_embedder.mlp.{}.weight [1536,1536] BF16": [
+    2
+   ],
+   "net.t_embedder.mlp.{}.weight [1536,256] BF16": [
+    0
+   ],
+   "net.y_embedder.norm.weight [1536] BF16": null,
+   "net.y_embedder.proj.bias [1536] BF16": null,
+   "net.y_embedder.proj.weight [1536,2304] BF16": null,
+   "net.y_pos_embedding [1,300,1536] BF16": null
+  }
+ },
+ "v1.5_flux1_int8_convrot": {
+  "repo": "Comfy-Org/PixelDiT",
+  "path": "diffusion_models/pid_1.5_flux1_1024_to_4096_int8_convrot.safetensors",
+  "tensors": {
+   "net.final_layer.linear.bias [3] BF16": null,
+   "net.final_layer.linear.weight [3,16] BF16": null,
+   "net.final_layer.norm.weight [16] BF16": null,
+   "net.lq_proj.gate_modules.{}.content_proj.bias [1] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.gate_modules.{}.content_proj.weight [1,3072] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.gate_modules.{}.log_alpha [] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.bias [1024] BF16": [
+    0,
+    2
+   ],
+   "net.lq_proj.latent_proj.{}.block.0.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.0.weight [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.2.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.2.weight [1024,1024,3,3] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.3.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.3.weight [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.5.bias [1024] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.block.5.weight [1024,1024,3,3] BF16": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.latent_proj.{}.weight [1024,1024,3,3] BF16": [
+    2
+   ],
+   "net.lq_proj.latent_proj.{}.weight [1024,16,3,3] BF16": [
+    0
+   ],
+   "net.lq_proj.output_heads.{}.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.output_heads.{}.weight [1536,1024] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "net.lq_proj.pit_head.bias [1536] BF16": null,
+   "net.lq_proj.pit_head.weight [1536,1024] BF16": null,
+   "net.patch_blocks.{}.adaLN_modulation_img.0.bias [9216] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_img.0.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_img.0.weight [9216,1536] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_img.0.weight_scale [9216,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.bias [9216] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.weight [9216,1536] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.adaLN_modulation_txt.0.weight_scale [9216,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.k_norm_x.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.k_norm_y.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.weight [1536,1536] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_x.weight_scale [1536,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.bias [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.weight [1536,1536] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.proj_y.weight_scale [1536,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.q_norm_x.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.q_norm_y.weight [64] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_x.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_x.weight [4608,1536] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_x.weight_scale [4608,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_y.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_y.weight [4608,1536] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.attn.qkv_y.weight_scale [4608,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w1.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w1.weight [4096,1536] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w1.weight_scale [4096,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w2.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w2.weight [1536,4096] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w2.weight_scale [1536,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w3.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w3.weight [4096,1536] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_x.w3.weight_scale [4096,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w1.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w1.weight [4096,1536] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w1.weight_scale [4096,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w2.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w2.weight [1536,4096] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w2.weight_scale [1536,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w3.comfy_quant [72] U8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w3.weight [4096,1536] I8": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.mlp_y.w3.weight_scale [4096,1] F32": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_x1.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_x2.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_y1.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.patch_blocks.{}.norm_y2.weight [1536] BF16": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ],
+   "net.pit_lq_gate.content_proj.bias [1] BF16": null,
+   "net.pit_lq_gate.content_proj.weight [1,3072] BF16": null,
+   "net.pit_lq_gate.log_alpha [] BF16": null,
+   "net.pixel_blocks.{}.adaLN_modulation.0.bias [24576] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.adaLN_modulation.0.weight [24576,1536] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.k_norm.weight [72] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.bias [1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.comfy_quant [71] U8": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.weight [1152,1152] I8": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.proj.weight_scale [1152,1] F32": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.q_norm.weight [72] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.qkv.comfy_quant [71] U8": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.qkv.weight [3456,1152] I8": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.attn.qkv.weight_scale [3456,1] F32": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.bias [1152] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.comfy_quant [72] U8": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.weight [1152,4096] I8": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.compress_to_attn.weight_scale [1152,1] F32": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.bias [4096] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.comfy_quant [71] U8": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.weight [4096,1152] I8": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.expand_from_attn.weight_scale [4096,1] F32": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc1.bias [64] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc1.weight [64,16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc2.bias [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.mlp.fc2.weight [16,64] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.norm1.weight [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_blocks.{}.norm2.weight [16] BF16": [
+    0,
+    1
+   ],
+   "net.pixel_embedder.proj.bias [16] BF16": null,
+   "net.pixel_embedder.proj.weight [16,3] BF16": null,
+   "net.s_embedder.proj.bias [1536] BF16": null,
+   "net.s_embedder.proj.weight [1536,768] BF16": null,
+   "net.t_embedder.mlp.{}.bias [1536] BF16": [
+    0,
+    2
+   ],
+   "net.t_embedder.mlp.{}.weight [1536,1536] BF16": [
+    2
+   ],
+   "net.t_embedder.mlp.{}.weight [1536,256] BF16": [
+    0
+   ],
+   "net.y_embedder.norm.weight [1536] BF16": null,
+   "net.y_embedder.proj.bias [1536] BF16": null,
+   "net.y_embedder.proj.weight [1536,2304] BF16": null,
+   "net.y_pos_embedding [1,300,1536] BF16": null
+  }
+ }
+}

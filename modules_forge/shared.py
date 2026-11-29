@@ -6,43 +6,8 @@ if TYPE_CHECKING:
     from modules_forge.supported_preprocessor import Preprocessor
 
 from backend import utils
-from modules.paths_internal import models_path, normalized_filepath, parser
-from modules_forge.presets import PresetArch
-
-parser.add_argument(
-    "--disable-preset",
-    nargs="+",
-    default=[],
-    type=str,
-    choices=PresetArch.choices(),
-    help="Presets to be disabled",
-)
-
-parser.add_argument(
-    "--sort-preset",
-    action="store_true",
-    help="Sort the Preset dropdown alphabetically",
-)
-
-parser.add_argument(
-    "--controlnet-dir",
-    type=normalized_filepath,
-    help="Path to directory with ControlNet models",
-    default=os.path.join(models_path, "ControlNet"),
-)
-parser.add_argument(
-    "--controlnet-dirs",
-    type=normalized_filepath,
-    action="append",
-    help="Directories for ControlNet model(s)",
-    default=[],
-)
-parser.add_argument(
-    "--controlnet-preprocessor-models-dir",
-    type=normalized_filepath,
-    help="Path to directory with Annotator models",
-    default=os.path.join(models_path, "ControlNetPreprocessor"),
-)
+from modules.cmd_args import parser  # registers --disable-preset, --sort-preset and the ControlNet folders (listed by --help)
+from modules.paths_internal import models_path
 
 cmd_opts, _ = parser.parse_known_args()
 

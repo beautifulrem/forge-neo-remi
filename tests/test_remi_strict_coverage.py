@@ -84,7 +84,7 @@ def test_flux3_and_fibo_diffusion_engines_lifecycle(monkeypatch):
             self.text_encoder = text_encoder
             self.tokenizer = tokenizer
 
-        def __call__(self, prompt):
+        def __call__(self, prompt, images=(), negative=False):
             return list(prompt)
 
         def tokenize(self, text):
@@ -94,8 +94,9 @@ def test_flux3_and_fibo_diffusion_engines_lifecycle(monkeypatch):
         monkeypatch.setattr(mod, "CLIP", lambda **kw: fake_clip)
         monkeypatch.setattr(mod, "VAE", lambda **kw: fake_vae)
         monkeypatch.setattr(mod.UnetPatcher, "from_model", lambda **kw: fake_unet)
-        monkeypatch.setattr(mod, "Flux3TextEngine", FakeTextEngine)
         monkeypatch.setattr(mod.memory_management, "load_model_gpu", lambda _m: None)
+    monkeypatch.setattr(flux3_engine_mod, "Flux3TextEngine", FakeTextEngine)
+    monkeypatch.setattr(fibo_engine_mod, "Fibo2TextEngine", FakeTextEngine)
     monkeypatch.setattr(ForgeDiffusionEngine, "encode_first_stage", lambda self, x, multiple=0: (encode_calls.append(multiple), x)[1])
 
     cfg = SimpleNamespace(latent_format=SimpleNamespace(), inpaint_model=lambda: False, model_type=SimpleNamespace(name="FLOW"), sampling_settings={})
@@ -112,20 +113,24 @@ def test_flux3_and_fibo_diffusion_engines_lifecycle(monkeypatch):
         assert f3.encode_first_stage(torch.zeros(1, 3, 4, 4)).shape == (1, 3, 4, 4)
 
         register_extended_dit_capabilities()
+        fibo_opts = SimpleNamespace(fibo_do_reference=True)
+        monkeypatch.setattr(fibo_engine_mod, "opts", fibo_opts)
         fibo = fibo_engine_mod.Fibo2(cfg, comps)
-        fibo.ini_latent = torch.zeros(1, 4, 2, 2)
-        fibo.ref_latents = [torch.ones(1, 4, 2, 2)]
+        assert fibo.is_fibo_turbo is True
+        fibo.ini_latent = torch.zeros(1, 32, 32, 3)
+        fibo.ref_latents = [torch.ones(1, 32, 32, 3)]
         assert len(fibo.references()) == 2
+        monkeypatch.setattr(fibo, "_encode_first_stage", lambda x: torch.zeros(1, 128, x.shape[2] // 16, x.shape[3] // 16))
         cond = fibo.get_learned_conditioning(["a prompt"])
-        assert len(cond) == 1
-        fibo.fibo_do_reference = False
+        assert len(cond) == 1 and len(dynamic_args.ref_latents) == 2
+        fibo_opts.fibo_do_reference = False
         fibo.get_learned_conditioning(["another"])
         assert dynamic_args.ref_latents == []
         fibo.clear_references()
         assert cleared == [True]
         assert fibo.get_prompt_lengths_on_ui("a b c")[1] == 999
         assert fibo.encode_first_stage(torch.zeros(1, 3, 4, 4)).shape == (1, 3, 4, 4)
-        assert encode_calls == [16, 0]
+        assert encode_calls == [16, 0] and fibo.ini_latent is None  # reference off: plain img2img, nothing stored
     finally:
         dynamic_args.ref_latents = orig_refs
 
@@ -133,7 +138,10 @@ def test_flux3_and_fibo_diffusion_engines_lifecycle(monkeypatch):
 def test_dit_capabilities_ext_structured_advice_and_dir_loaders(tmp_path, monkeypatch):
     from backend.nn import dit_capabilities_ext as ext
 
-    monkeypatch.setattr(ext, "zimage_workflow_advice", lambda p, opts=None: ["Z-Image-Turbo mismatch", "Z-Image Base low", "Z-Image info"])
+    # register before patching: a capability keeps the workflow_advice function it was
+    # registered with, so a registration made under the patch would outlive this test
+    caps = {cap.name: cap for cap in ext.register_extended_dit_capabilities()}
+    monkeypatch.setattr(ext, "zimage_workflow_advice", lambda p, opts=None: ["Z-Image-Turbo detected mismatch", "Z-Image Base detected low", "Z-Image info"])
     monkeypatch.setattr(ext, "ernie_workflow_advice", lambda p, opts=None: ["ERNIE-Image Turbo mismatch", "ERNIE-Image Base low"])
     monkeypatch.setattr(ext, "fibo_workflow_advice", lambda p, opts=None: ["Bria Fibo 2.0 Edit Turbo", "Bria Fibo 2.0 Dev detected", "Bria Fibo 2.0 VGL note"])
 
@@ -141,16 +149,17 @@ def test_dit_capabilities_ext_structured_advice_and_dir_loaders(tmp_path, monkey
     assert [i.code for i in ext._ernie_structured_advice(None)] == ["ernie.turbo_mismatch", "ernie.base_low_steps"]
     assert [i.code for i in ext._fibo_structured_advice(None)] == ["fibo.turbo_mismatch", "fibo.dev_low_steps", "fibo.vgl_or_ref"]
 
-    caps = {cap.name: cap for cap in ext.register_extended_dit_capabilities()}
     for key, cls_name in (
         ("zimage", "ZImageTransformer2DModel"),
         ("ernie", "ErnieImageTransformer2DModel"),
-        ("fibo", "FiboTransformer2DModel"),
+        ("fibo", "BriaFibo2Transformer2DModel"),
     ):
         d = tmp_path / f"dir_{key}"
         (d / "transformer").mkdir(parents=True)
         (d / "transformer" / "config.json").write_text(json.dumps({"_class_name": cls_name}))
         save_file({"img_in.weight": torch.zeros(2, 2)}, str(d / "transformer" / "diffusion_pytorch_model.safetensors"))
+        if key == "fibo":  # a pipeline folder, named by its model_index.json
+            (d / "model_index.json").write_text(json.dumps({"_class_name": "BriaFibo2Pipeline", "transformer": ["diffusers", cls_name]}))
         assert caps[key].is_diffusers_dir(d) is True
         sd, _ = caps[key].load_diffusers_dir(d)
         assert "model.diffusion_model.img_in.weight" in sd
@@ -303,17 +312,18 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
     (z_shard / "config.json").write_text(json.dumps({"_class_name": zd.DIFFUSERS_CLASS}))
     assert zd.is_sharded_zimage_transformer_dir(z_shard) is True
     z_advice = zd.zimage_workflow_advice(
-        SimpleNamespace(sd_model=SimpleNamespace(is_zimage_engine=True, zimage_do_reference=False, ini_latent=torch.zeros(1), ref_latents=[]), steps=4, cfg_scale=1.0, prompt="x")
+        SimpleNamespace(sd_model=SimpleNamespace(is_zimage_engine=True, zimage_variant="omni", ini_latent=torch.zeros(1), ref_latents=[]), steps=4, cfg_scale=1.0, prompt="x"),
+        opts=SimpleNamespace(zimage_do_reference=False),
     )
-    assert len(z_advice) == 2
+    assert len(z_advice) == 2  # Omni at 4 steps / CFG 1, and a reference while [Z-Image] Enable Reference is off
 
     # FIBO
     with pytest.raises(FileNotFoundError):
         fibo_nn.load_fibo_diffusers_dir(empty_dir)
-    fibo_dir = tmp_path / "fibo_pipe"
+    fibo_dir = tmp_path / "Fibo-2.0-edit-turbo"
     for sub in ("transformer", "vae"):
         (fibo_dir / sub).mkdir(parents=True)
-    (fibo_dir / "model_index.json").write_text(json.dumps({"transformer": ["f", fibo_nn.DIFFUSERS_CLASS], "is_edit_turbo": True}))
+    (fibo_dir / "model_index.json").write_text(json.dumps({"_class_name": "BriaFibo2Pipeline", "transformer": ["diffusers", fibo_nn.DIFFUSERS_CLASS]}))
     save_file({"img_in.weight": torch.zeros(2)}, str(fibo_dir / "transformer" / "diffusion_pytorch_model.safetensors"))
     save_file(
         {"decoder.post_quant_conv.weight": torch.zeros(2, 2), "encoder.quant_conv.weight": torch.zeros(2, 2)},
@@ -326,37 +336,29 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
     assert fmeta["fibo_variant"] == "edit_turbo" and "vae.post_quant_conv.weight" in fsd
     fibo_shard = tmp_path / "fibo_shard"
     fibo_shard.mkdir()
-    save_file({"transformer_blocks.0.adaln.1.weight": torch.zeros(2), "final_layer.adaln.1.weight": torch.zeros(2)}, str(fibo_shard / "model.safetensors"))
-    (fibo_shard / "model.safetensors.index.json").write_text(
-        json.dumps({"weight_map": {"transformer_blocks.0.adaln.1.weight": "model.safetensors", "final_layer.adaln.1.weight": "model.safetensors"}})
-    )
+    save_file({"perceiver.latent_queries": torch.zeros(2), "final_layer.linear.weight": torch.zeros(2)}, str(fibo_shard / "model.safetensors"))
+    (fibo_shard / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"perceiver.latent_queries": "model.safetensors", "final_layer.linear.weight": "model.safetensors"}}))
+    (fibo_shard / "config.json").write_text(json.dumps({"_class_name": fibo_nn.DIFFUSERS_CLASS}))
     assert fibo_nn.is_sharded_fibo_transformer_dir(fibo_shard) is True
-    assert "model.diffusion_model.final_layer.adaln.1.weight" in fibo_nn.load_fibo_diffusers_dir(fibo_shard)[0]
+    assert "model.diffusion_model.final_layer.linear.weight" in fibo_nn.load_fibo_diffusers_dir(fibo_shard)[0]
+
+    from backend.nn import fibo2
 
     with operations.using_forge_operations(device=torch.device("cpu"), dtype=torch.float32, manual_cast_enabled=True):
-        tiny_fibo = fibo_nn.FiboTransformer2DModel(
-            in_channels=4,
-            out_channels=4,
-            hidden_size=16,
-            num_attention_heads=2,
-            num_layers=1,
-            text_in_dim=8,
-            axes_dims_rope=(2, 2, 4),
-            guidance_embeds=False,
-        )
-    for idx in range(fibo_nn._ROPE_CACHE_MAX + 2):
-        tiny_fibo._cached_rope(2, 2 + idx, 2, (), torch.device("cpu"))
-    assert len(tiny_fibo._rope_cache) == fibo_nn._ROPE_CACHE_MAX
-    kept_ctx = [torch.full((1, 2, 8), float(idx)) for idx in range(fibo_nn._TEXT_CACHE_MAX + 2)]
+        tiny_fibo = fibo2.Fibo2Transformer(in_channels=16, dim=128, n_heads=1, n_layers=1, n_refiner_layers=1, injection_layers=(0,), cap_feat_dim=8, perceiver_layers=1, max_gist_tokens=4, ffn_dim=64)
+    for idx in range(fibo2._ROPE_CACHE_MAX + 2):
+        tiny_fibo._rope(4, 2 + idx, 2, (), torch.device("cpu"))
+    assert len(tiny_fibo._rope_cache) == fibo2._ROPE_CACHE_MAX
+    kept_ctx = [torch.full((1, 2, 16), float(idx)) for idx in range(fibo2._GIST_CACHE_MAX + 2)]
     with torch.no_grad():
         for ctx_item in kept_ctx:
-            tiny_fibo._embed_text(ctx_item)
-        assert len(tiny_fibo._text_cache) == fibo_nn._TEXT_CACHE_MAX
-        tiny_fibo._embed_text(kept_ctx[-1])  # cache hit move_to_end
-    x = torch.zeros(2, 4, 2, 2)
+            tiny_fibo._gist(ctx_item, 4, {})
+        assert len(tiny_fibo._gist_cache) == fibo2._GIST_CACHE_MAX
+        assert tiny_fibo._gist(kept_ctx[-1], 4, {}) is tiny_fibo._gist(kept_ctx[-1], 4, {})  # cache hit move_to_end
+    x = torch.zeros(2, 16, 2, 2)
     t = torch.tensor([0.5])
-    ctx = torch.zeros(1, 2, 8)
-    refs = [torch.zeros(1, 4, 2, 2)]
+    ctx = torch.zeros(1, 2, 16)
+    refs = [torch.zeros(1, 16, 2, 2)]
     replace_called: list[bool] = []
     out = tiny_fibo(
         x,
@@ -365,10 +367,10 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
         ref_latents=refs,
         transformer_options={"patches_replace": {"dit": {("single_block", 0): lambda args, extra: (replace_called.append(True), extra["original_block"](args))[1]}}},
     )
-    assert out.shape == (2, 4, 2, 2) and replace_called == [True]
-    assert tiny_fibo.compute_fibo_final(torch.zeros(2, 4, 16), t, (2, 4, 2, 2)).shape == (2, 4, 2, 2)
+    assert out.shape == (2, 16, 2, 2) and replace_called == [True]
+    assert tiny_fibo.compute_fibo_final(torch.zeros(2, 4, 128), t, (2, 16, 2, 2)).shape == (2, 16, 2, 2)
     with torch.enable_grad():
-        assert tiny_fibo._embed_text(torch.zeros(1, 2, 8)).shape == (1, 2, 16)
+        assert tiny_fibo._gist(torch.zeros(1, 2, 16), 4, {}).shape == (1, 4, 128)
 
     f_advice = fibo_nn.fibo_workflow_advice(
         SimpleNamespace(

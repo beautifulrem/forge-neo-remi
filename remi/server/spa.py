@@ -40,11 +40,13 @@ RETIRED_APIS = {
     "/physton_prompt/": "/api/v2/prompt-tools",
     "/agent-scheduler/": "/api/v2/jobs and /api/v2/queue",
     "/prompt-queue/": "/api/v2/jobs and /api/v2/queue",
+    "/file=": "/api/v2/files/{id}",
 }
-"""HTTP APIs of built-in extensions that Remi replaced (architecture.md,
-"Retired legacy APIs"): ``410 Gone`` naming the
-replacement instead of the SPA shell. A route an extension registers under
-one of these prefixes still wins (this is the fallback)."""
+"""HTTP APIs of the old WebUI and its built-in extensions that Remi replaced
+(architecture.md, "Retired legacy APIs"; usage.md: Gradio's ``/file=``):
+``410 Gone`` naming the replacement instead of the SPA shell, with or
+without ``--nowebui`` (:class:`RetiredApis`). A route an extension registers
+under one of these prefixes still wins (this is the fallback)."""
 THEMES = ("light", "dark", "system")
 """``--theme`` values the SPA knows (anything else: its own default, dark)"""
 IMMUTABLE = "public, max-age=31536000, immutable"
@@ -60,6 +62,33 @@ NOT_BUILT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta 
 pnpm install --frozen-lockfile
 pnpm build</code></pre>
 <p>then reload this page. The API is available meanwhile (its description: <code>/openapi.json</code>; the <code>/docs</code> viewer comes with the build).</p></body></html>"""
+
+
+def retired_response(path: str) -> Response | None:
+    """``410 Gone`` naming the replacement when ``path`` is a retired API
+    (:data:`RETIRED_APIS`), else None."""
+
+    retired = next((replacement for prefix, replacement in RETIRED_APIS.items() if path.startswith(prefix) or path == prefix.rstrip("/")), None)
+    if retired is None:
+        return None
+    detail = f"this API of the old WebUI was removed; use {retired} (see docs/remi-webui/architecture.md)"
+    return JSONResponse({"detail": detail}, status_code=410)
+
+
+class RetiredApis:
+    """The router's fallback without the SPA (``--nowebui``): retired APIs
+    answer ``410 Gone`` as they do with it; everything else gets the
+    router's own answer (404)."""
+
+    def __init__(self, fallback) -> None:
+        self.fallback = fallback
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        gone = retired_response(route_path(scope)) if scope["type"] == "http" else None
+        if gone is not None:
+            await gone(scope, receive, send)
+            return
+        await self.fallback(scope, receive, send)
 
 
 def accepted_codings(header: str) -> set[str]:
@@ -148,10 +177,9 @@ class Spa:
         if scope["type"] != "http":
             return
         path = route_path(scope)
-        retired = next((replacement for prefix, replacement in RETIRED_APIS.items() if path.startswith(prefix) or path == prefix.rstrip("/")), None)
-        if retired is not None:
-            detail = f"this API of the old WebUI was removed; use {retired} (see docs/remi-webui/architecture.md)"
-            await JSONResponse({"detail": detail}, status_code=410)(scope, receive, send)
+        gone = retired_response(path)
+        if gone is not None:
+            await gone(scope, receive, send)
             return
         if scope.get("method") not in ("GET", "HEAD") or path.startswith(API_PREFIXES):
             await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)

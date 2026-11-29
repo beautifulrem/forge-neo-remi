@@ -1,6 +1,7 @@
 # https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/ldm/ernie/model.py
 
 import math
+from collections import OrderedDict
 
 import torch
 import torch.nn as nn
@@ -10,6 +11,12 @@ from backend.attention import attention_function
 from backend.memory_management import supports_fp64
 from backend.operations import main_stream_worker, weights_manual_cast
 from backend.quant_ops import ck
+
+
+_ROPE_CACHE_MAX = 4
+"""RoPE tables kept per ``ErnieImageModel``: positions depend only on the batch size, text length and latent grid,
+so every denoising step (and the CFG pass sharing a shape) reuses one table. Bounded: hires fix, a batch-size change
+or a new prompt length add an entry and evict the oldest."""
 
 
 def rope(pos: torch.Tensor, dim: int, theta: int) -> torch.Tensor:
@@ -234,6 +241,43 @@ class ErnieImageModel(nn.Module):
         self.final_norm = ErnieImageAdaLNContinuous(hidden_size, eps)
         self.final_linear = nn.Linear(hidden_size, patch_size * patch_size * out_channels)
 
+        self._rope_cache: OrderedDict[tuple, torch.Tensor] = OrderedDict()
+
+    def clear_caches(self) -> None:
+        self._rope_cache.clear()
+
+    def _rotary_pos_emb(self, B: int, Tmax: int, Hp: int, Wp: int, device: torch.device) -> torch.Tensor:
+        """RoPE for ``[image, text]`` tokens, cached across denoising steps (keyed on shape, device and table dtype)."""
+
+        key = (B, Tmax, Hp, Wp, device, self.pos_embed.theta, tuple(self.pos_embed.axes_dim))
+        cached = self._rope_cache.get(key)
+        if cached is not None:
+            self._rope_cache.move_to_end(key)
+            return cached
+
+        N_img = Hp * Wp
+        text_ids = torch.zeros((B, Tmax, 3), device=device, dtype=torch.float32)
+        text_ids[:, :, 0] = torch.linspace(0, Tmax - 1, steps=Tmax, device=device, dtype=torch.float32)
+        index = float(Tmax)
+
+        h_len, w_len = float(Hp), float(Wp)
+        h_offset, w_offset = 0.0, 0.0
+
+        image_ids = torch.zeros((Hp, Wp, 3), device=device, dtype=torch.float32)
+        image_ids[:, :, 0] = image_ids[:, :, 1] + index
+        image_ids[:, :, 1] = image_ids[:, :, 1] + torch.linspace(h_offset, h_len - 1 + h_offset, steps=Hp, device=device, dtype=torch.float32).unsqueeze(1)
+        image_ids[:, :, 2] = image_ids[:, :, 2] + torch.linspace(w_offset, w_len - 1 + w_offset, steps=Wp, device=device, dtype=torch.float32).unsqueeze(0)
+
+        image_ids = image_ids.view(1, N_img, 3).expand(B, -1, -1)
+
+        rotary_pos_emb = self.pos_embed(torch.cat([image_ids, text_ids], dim=1))
+        if torch.is_grad_enabled():
+            return rotary_pos_emb  # sampling runs under inference mode; an autograd caller (training) gets a fresh table
+        self._rope_cache[key] = rotary_pos_emb
+        while len(self._rope_cache) > _ROPE_CACHE_MAX:
+            self._rope_cache.popitem(last=False)
+        return rotary_pos_emb
+
     def forward(self, x, timesteps, context, **kwargs):
         device, dtype = x.device, x.dtype
         B, C, H, W = x.shape
@@ -249,22 +293,7 @@ class ErnieImageModel(nn.Module):
 
         hidden_states = torch.cat([img_bsh, text_bth], dim=1)
 
-        text_ids = torch.zeros((B, Tmax, 3), device=device, dtype=torch.float32)
-        text_ids[:, :, 0] = torch.linspace(0, Tmax - 1, steps=Tmax, device=x.device, dtype=torch.float32)
-        index = float(Tmax)
-
-        h_len, w_len = float(Hp), float(Wp)
-        h_offset, w_offset = 0.0, 0.0
-
-        image_ids = torch.zeros((Hp, Wp, 3), device=device, dtype=torch.float32)
-        image_ids[:, :, 0] = image_ids[:, :, 1] + index
-        image_ids[:, :, 1] = image_ids[:, :, 1] + torch.linspace(h_offset, h_len - 1 + h_offset, steps=Hp, device=device, dtype=torch.float32).unsqueeze(1)
-        image_ids[:, :, 2] = image_ids[:, :, 2] + torch.linspace(w_offset, w_len - 1 + w_offset, steps=Wp, device=device, dtype=torch.float32).unsqueeze(0)
-
-        image_ids = image_ids.view(1, N_img, 3).expand(B, -1, -1)
-
-        rotary_pos_emb = self.pos_embed(torch.cat([image_ids, text_ids], dim=1))
-        del image_ids, text_ids
+        rotary_pos_emb = self._rotary_pos_emb(B, Tmax, Hp, Wp, device)
 
         sample = self.time_proj(timesteps).to(dtype)
         c = self.time_embedding(sample)

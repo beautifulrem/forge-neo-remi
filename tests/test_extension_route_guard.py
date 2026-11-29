@@ -209,6 +209,39 @@ def test_loopback_server_name_keeps_dns_rebinding_protection(monkeypatch):
         assert not is_rebound_host(_get("my-box.lan:7860")), server_name
 
 
+def test_share_keeps_dns_rebinding_protection(monkeypatch):
+    """--share opens no tunnel (usage.md: it logs a warning only): the server
+    still listens on loopback only, so foreign Host names stay refused."""
+    from modules.extension_route_guard import _is_loopback_only, is_rebound_host
+
+    options = _guard_options(monkeypatch, share=True)
+    assert _is_loopback_only(options)
+    assert is_rebound_host(_get("evil.example:7860"))
+    assert not is_rebound_host(_get("127.0.0.1:7860"))
+
+
+def test_share_does_not_make_the_server_non_local():
+    """--share leaves extension installs and the "Local" browser auto-open as
+    they are without it; --listen still counts as non-local."""
+    import os
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    code = "import sys; sys.argv = ['launch.py', *sys.argv[1:]]; from modules import shared_cmd_options as s; print(s.cmd_opts.webui_is_non_local, s.cmd_opts.disable_extension_access)"
+    root = Path(__file__).resolve().parents[1]
+
+    def flags(*args):
+        env = {key: value for key, value in os.environ.items() if key != "COMMANDLINE_ARGS"}
+        with tempfile.TemporaryDirectory() as data_dir:
+            result = subprocess.run([sys.executable, "-c", code, "--data-dir", data_dir, *args], cwd=root, env=env, capture_output=True, text=True, timeout=120, check=True)
+        return result.stdout.strip().splitlines()[-1]
+
+    assert flags("--share") == "False False"
+    assert flags("--listen") == "True True"
+
+
 def test_bind_address_follows_the_server(monkeypatch):
     from modules.extension_route_guard import is_rebound_host
 
@@ -284,7 +317,7 @@ def _basic(user, password):
 
 
 def test_exposed_servers_require_the_webui_login_for_extension_routes(monkeypatch):
-    for tunnel in (dict(share=True), dict(ngrok="token")):
+    for tunnel in (dict(ngrok="token"),):
         client = _exposed_app(monkeypatch, **tunnel)
         assert client.post("/ext/api").status_code == 401
         client.cookies.set("session", "good")
@@ -321,7 +354,7 @@ def test_api_no_auth_on_localhost_opens_extension_api_routes_to_local_clients(mo
 
 
 def test_exposed_servers_accept_api_auth_credentials(monkeypatch):
-    client = _exposed_app(monkeypatch, share=True, api_auth="bot:secret,other:pw2")
+    client = _exposed_app(monkeypatch, ngrok="token", api_auth="bot:secret,other:pw2")
     assert client.post("/ext/api", headers=_basic("bot", "secret")).json() == "ext"
     assert client.post("/ext/api", headers=_basic("other", "pw2")).json() == "ext"
     assert client.post("/ext/api", headers=_basic("bot", "wrong")).status_code == 401
@@ -331,7 +364,7 @@ def test_exposed_servers_accept_api_auth_credentials(monkeypatch):
 
 def test_refusals_answer_json_and_offer_basic_on_401(monkeypatch):
     # like the WebUI's own refusals (remi.server.auth.refuse): API clients may log in with Basic
-    client = _exposed_app(monkeypatch, share=True, api_auth="bot:secret")
+    client = _exposed_app(monkeypatch, ngrok="token", api_auth="bot:secret")
     missing = client.post("/ext/api")
     assert missing.status_code == 401 and missing.json() == {"detail": "Not authenticated"}
     assert missing.headers["content-type"] == "application/json"
@@ -342,15 +375,15 @@ def test_refusals_answer_json_and_offer_basic_on_401(monkeypatch):
 
 
 def test_api_auth_credentials_do_not_count_without_api_auth(monkeypatch):
-    client = _exposed_app(monkeypatch, share=True)
+    client = _exposed_app(monkeypatch, ngrok="token")
     assert client.post("/ext/api", headers=_basic("user", "pw")).status_code == 401
 
 
 def test_login_free_servers_keep_extension_apis_open(monkeypatch):
     # without --auth there is nothing to log in with
-    for options in (dict(share=False, ngrok=None, auth=None), dict(share=True, auth=None), dict(listen=True, auth=None)):
+    for options in (dict(share=False, ngrok=None, auth=None), dict(ngrok="token", auth=None), dict(listen=True, auth=None)):
         assert _exposed_app(monkeypatch, **options).post("/ext/api").json() == "ext"
-    assert _exposed_app(monkeypatch, share=True, auth=None, auth_file="auth.txt").post("/ext/api").status_code == 401
+    assert _exposed_app(monkeypatch, ngrok="token", auth=None, auth_file="auth.txt").post("/ext/api").status_code == 401
 
 
 def _api_only_app(monkeypatch, **overrides):
@@ -496,7 +529,7 @@ def test_only_the_first_forwarded_host_hop_names_the_site(monkeypatch):
 def test_malformed_basic_credentials_are_refused(monkeypatch):
     import base64
 
-    client = _exposed_app(monkeypatch, share=True, api_auth="bot:secret")
+    client = _exposed_app(monkeypatch, ngrok="token", api_auth="bot:secret")
 
     def encoded(raw: bytes):
         return {"authorization": "Basic " + base64.b64encode(raw).decode()}

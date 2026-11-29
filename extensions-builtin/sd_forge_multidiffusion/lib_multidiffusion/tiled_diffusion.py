@@ -54,9 +54,10 @@ def split_bboxes(w: int, h: int, tile_w: int, tile_h: int, overlap: int = 16, in
     bbox_list: list[BBox] = []
     weight = torch.zeros((1, 1, h, w), device=_dev, dtype=torch.float32)
     for row in range(rows):
-        y = min(int(row * dy), h - tile_h)
+        # the last row and column end on the edge: int() of a fractional step can stop one short
+        y = h - tile_h if row == rows - 1 else min(int(row * dy), h - tile_h)
         for col in range(cols):
-            x = min(int(col * dx), w - tile_w)
+            x = w - tile_w if col == cols - 1 else min(int(col * dx), w - tile_w)
 
             bbox = BBox(x, y, tile_w, tile_h)
             bbox_list.append(bbox)
@@ -166,7 +167,8 @@ class AbstractDiffusion:
 
         self.tile_w = min(tile_w, self.w)
         self.tile_h = min(tile_h, self.h)
-        overlap = max(0, min(overlap, min(tile_w, tile_h) - 4))
+        # against the tiles as clamped to the image, or an overlap as large as a smaller image is a step of 0
+        overlap = max(0, min(overlap, min(self.tile_w, self.tile_h) - 4))
         bboxes, weights = split_bboxes(self.w, self.h, self.tile_w, self.tile_h, overlap, self.get_tile_weights())
         self.weights += weights
         self.num_tiles = len(bboxes)
@@ -251,13 +253,12 @@ class AbstractDiffusion:
             param_id += 1
             PH, PW = self.h * scale, self.w * scale
 
-            if self.control_params.get(tuple_key, None) is None:
-                self.control_params[tuple_key] = [[None]]
-                val = self.control_params[tuple_key]
-                if param_id + 1 >= len(val):
-                    val.extend([[None] for _ in range(param_id + 1)])
-                if len(self.batched_bboxes) >= len(val[param_id]):
-                    val[param_id].extend([[None] for _ in range(len(self.batched_bboxes))])
+            # a slot per unit and tile batch, grown for each unit (not only the first seen under this key)
+            val = self.control_params.setdefault(tuple_key, [])
+            while len(val) <= param_id:
+                val.append([])
+            if len(val[param_id]) < len(self.batched_bboxes):
+                val[param_id].extend([None] * (len(self.batched_bboxes) - len(val[param_id])))
             if self.refresh or control.cond_hint is None or not isinstance(self.control_params[tuple_key][param_id][batch_id], Tensor):
                 dtype = getattr(control, "manual_cast_dtype", None)
                 if dtype is None:

@@ -10,9 +10,10 @@ import torch.nn.functional as F
 from einops import rearrange
 
 from backend.args import dynamic_args
-from backend.attention import attention_function
+from backend.attention import attention_function, attention_pytorch
 from backend.memory_management import cast_to
 from backend.misc.image_resize import adaptive_resize
+from backend.nn import krea2_edit
 from backend.nn.flux import EmbedND, timestep_embedding
 from backend.operations import repeat_kv_for_gqa
 from backend.quant_ops import ck
@@ -115,7 +116,9 @@ class Attention(nn.Module):
             if freqs is not None:
                 q, k = ck.apply_rope(q, k, freqs)
         k, v = repeat_kv_for_gqa(k, v.transpose(1, 2), self.heads, 1)
-        out = attention_function(q, k, v, self.heads, mask=mask, skip_reshape=True, transformer_options=transformer_options)
+        # an additive bias (Krea 2 Edit reference boost) needs SDPA: SageAttention / flash ignore or reject it
+        attention = attention_pytorch if mask is not None else attention_function
+        out = attention(q, k, v, self.heads, mask=mask, skip_reshape=True, transformer_options=transformer_options)
         return self.wo(out * F.sigmoid(gate))
 
 
@@ -315,7 +318,10 @@ class SingleStreamDiT(nn.Module):
         W: int,
         target_dtype: torch.dtype,
         target_device: torch.device,
+        native: bool = False,
     ) -> tuple[list[torch.Tensor], list[tuple[int, int]]]:
+        """``native``: the references were fitted to this target in pixel space (Krea 2 Edit fit /
+        crop) and keep their size; otherwise each is centre-cropped and resized to the target in latent space."""
         patch = self.patch
         first_w = self.first.weight
         cache_key = (
@@ -327,6 +333,7 @@ class SingleStreamDiT(nn.Module):
             target_device,
             first_w.data_ptr(),
             _tensor_version(first_w),
+            native,
         )
         if not torch.is_grad_enabled():
             entry = self._ref_cache.get(cache_key)
@@ -337,7 +344,7 @@ class SingleStreamDiT(nn.Module):
         ref_grids: list[tuple[int, int]] = []
         for ref in ref_latents:
             ref_b = _broadcast_ref_batch(ref, bs)
-            if ref_b.shape[-2:] != (H, W):
+            if not native and ref_b.shape[-2:] != (H, W):
                 ref_b = adaptive_resize(ref_b, W, H, "area", "center")
             ref_padded = pad_to_patch_size(ref_b.to(device=target_device, dtype=target_dtype), (patch, patch), padding_mode="replicate")
             ref_grids.append((ref_padded.shape[-2] // patch, ref_padded.shape[-1] // patch))
@@ -358,8 +365,10 @@ class SingleStreamDiT(nn.Module):
         w_: int,
         ref_grids: list[tuple[int, int]],
         device: torch.device,
+        ref_positions: tuple[str, ...] = (),
+        centred: bool = False,
     ) -> torch.Tensor:
-        cache_key = (bs, txtlen, h_, w_, tuple(ref_grids), device)
+        cache_key = (bs, txtlen, h_, w_, tuple(ref_grids), device, tuple(ref_positions), centred)
         if not torch.is_grad_enabled():
             cached = self._rope_cache.get(cache_key)
             if cached is not None:
@@ -367,7 +376,8 @@ class SingleStreamDiT(nn.Module):
 
         txtpos = torch.zeros(bs, txtlen, 3, device=device, dtype=torch.float32)
         if ref_grids:
-            refids = [_imgids(bs, i + 1, gh, gw, device) for i, (gh, gw) in enumerate(ref_grids)]
+            positions = list(ref_positions) or [krea2_edit.DEFAULT_POSITION] * len(ref_grids)
+            refids = krea2_edit.ref_position_ids(bs, list(ref_grids), (h_, w_), positions, centred=centred, device=device)
             imgids = _imgids(bs, 0, h_, w_, device)
             pos = torch.cat((txtpos, *refids, imgids), dim=1)
         else:
@@ -408,8 +418,13 @@ class SingleStreamDiT(nn.Module):
         img = rearrange(x, "b c (h ph) (w pw) -> b (h w) (c ph pw)", ph=patch, pw=patch)
         img = self.first(img)
 
+        edit = krea2_edit.current() if _edit else None
+        centred = False
         if _edit:
-            refs, ref_grids = self._encode_refs_cached(ref_latents, bs, H, W, x.dtype, x.device)
+            # the set the engine fitted to this size in pixel space, else the references resized in latent space
+            fitted = krea2_edit.fitted_for(ref_latents, (H_orig, W_orig))
+            centred = fitted is not None and edit.fit == "fit"
+            refs, ref_grids = self._encode_refs_cached(fitted or ref_latents, bs, H, W, x.dtype, x.device, native=fitted is not None)
         else:
             refs, ref_grids = [], []
 
@@ -426,7 +441,23 @@ class SingleStreamDiT(nn.Module):
             reflen = 0
             combined = torch.cat((context, img), dim=1)
 
-        freqs = self._compute_freqs_cached(bs, txtlen, h_, w_, ref_grids, combined.device)
+        attn_bias = None
+        if _edit:
+            freqs = self._compute_freqs_cached(bs, txtlen, h_, w_, ref_grids, combined.device, tuple(edit.positions(len(refs))), centred)
+            boosts, ref_lens = tuple(edit.boosts(len(refs))), tuple(ref.shape[1] for ref in refs)
+            bias_key = ("ref_attn_bias", boosts, txtlen, ref_lens, imglen, combined.device, combined.dtype)
+            attn_bias = self._rope_cache.get(bias_key) if not torch.is_grad_enabled() else None
+            if attn_bias is None:
+                attn_bias = krea2_edit.ref_attn_bias(list(boosts), txtlen, list(ref_lens), imglen, combined.device, combined.dtype)
+                if attn_bias is not None and not torch.is_grad_enabled():
+                    # one (1, 1, L, L) bias at a time: each is L^2 elements (~0.2-0.3 GB at 1 MP + a reference)
+                    for key in [k for k in self._rope_cache if k[0] == "ref_attn_bias"]:
+                        del self._rope_cache[key]
+                    if len(self._rope_cache) >= 4:
+                        self._rope_cache.pop(next(iter(self._rope_cache)))
+                    self._rope_cache[bias_key] = attn_bias
+        else:
+            freqs = self._compute_freqs_cached(bs, txtlen, h_, w_, ref_grids, combined.device)
         blocks_replace = transformer_options.get("patches_replace", {}).get("dit", {})
 
         for i, block in enumerate(self.blocks):
@@ -437,12 +468,12 @@ class SingleStreamDiT(nn.Module):
                     return out
 
                 out = blocks_replace[("single_block", i)](
-                    {"img": combined, "vec": tvec, "pe": freqs, "mask": None, "transformer_options": transformer_options},
+                    {"img": combined, "vec": tvec, "pe": freqs, "mask": attn_bias, "transformer_options": transformer_options},
                     {"original_block": block_wrap},
                 )
                 combined = out["img"]
             else:
-                combined = block(combined, tvec, freqs, None, transformer_options=transformer_options)
+                combined = block(combined, tvec, freqs, attn_bias, transformer_options=transformer_options)
 
         img_tokens = self.last_input(combined[:, txtlen + reflen : txtlen + reflen + imglen])
         out = self.last(img_tokens, t)

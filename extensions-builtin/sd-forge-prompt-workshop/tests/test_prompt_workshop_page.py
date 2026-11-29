@@ -78,7 +78,8 @@ def test_layout_matches_the_legacy_tab(page):
     secret = {"kind": "custom", "label": "API key"}
     user = {"label": "User ID"}
     # "Source" alone is the SPA's own word for a source image ("源图")
-    harness.assert_page_matches(page.layout(), snapshot, LEGACY_MAP, {15: secret, 16: user, 17: secret, 18: user, 19: {"label": "Booru source"}})
+    # Hunt mode works on every source now (Gelbooru/Rule34 scan pages client-side)
+    harness.assert_page_matches(page.layout(), snapshot, LEGACY_MAP, {15: secret, 16: user, 17: secret, 18: user, 19: {"label": "Booru source"}, 28: {"label": "Hunt mode"}})
     names = page.layout().names
     order = [names.index(name) for name in LEGACY_MAP.values()]
     assert order == sorted(order)
@@ -347,3 +348,253 @@ def test_zh_cn_covers_the_page(page):
     strings = harness.page_strings(page, SCRIPT)
     strings |= {"Quality/Meta/Safety", "Subject", "Character", "Series", "Artist", "General"}  # checkbox choices
     port.assert_localized(EXT, [], extra=strings)
+
+
+# region Gelbooru / Rule34 hunt mode (faked dapi answers in each site's shapes)
+
+
+class _Resp:
+    def __init__(self, text, status_code=200):
+        self.content, self.status_code = text.encode("utf-8"), status_code
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+class _Dapi:
+    """Fake ``requests.get`` for a dapi site: answers by ``s`` / ``limit`` / ``pid``
+    and records every request."""
+
+    def __init__(self, *, probe, pages, tags=None, tag_error=None):
+        self.probe, self.pages, self.tags, self.tag_error = probe, pages, tags or {}, tag_error
+        self.calls = []
+
+    def __call__(self, url, params=None, headers=None, timeout=None):
+        params = dict(params or {})
+        self.calls.append((url, params, headers, timeout))
+        if params.get("s") == "tag":
+            if self.tag_error:
+                return _Resp("", self.tag_error)
+            names = params["names"].split()
+            found = [{"id": i, "name": n, "count": self.tags[n][1], "type": self.tags[n][0], "ambiguous": 0} for i, n in enumerate(names) if n in self.tags]
+            return _Resp(json.dumps({"@attributes": {"limit": 100, "offset": 0, "count": len(found)}, "tag": found}))
+        if params.get("limit") == "1":
+            return _Resp(self.probe)
+        return _Resp(self.pages.get(int(params["pid"]), ""))
+
+    def posts(self):
+        return [params for _, params, _, _ in self.calls if params.get("s") == "post"]
+
+
+def _gel_page(*posts, count=1234):
+    return json.dumps({"@attributes": {"limit": 50, "offset": 0, "count": count}, "post": [{"id": pid, "tags": tags, "rating": rating, "score": 3, "file_url": f"https://img3.gelbooru.com/images/{pid}.png"} for pid, tags, rating in posts]})
+
+
+def _r34_post(pid, *tags, rating="explicit", counts=True):
+    info = [{"tag": name, "type": kind, **({"count": count} if counts else {})} for name, kind, count in tags]
+    return {"id": pid, "tags": " " + " ".join(t[0] for t in tags) + " ", "rating": rating, "score": 7, "file_url": f"https://api-cdn.rule34.xxx/images/{pid}.jpeg", "tag_info": info}
+
+
+@pytest.fixture
+def no_randomness(monkeypatch):
+    """Random pages are the highest ones; post order and hit choice are fixed."""
+    import random
+
+    monkeypatch.setattr(random, "sample", lambda population, k: sorted(population, reverse=True)[:k])
+    monkeypatch.setattr(random, "shuffle", lambda seq: None)
+    monkeypatch.setattr(random, "choice", lambda seq: seq[0])
+
+
+def _hunt(pw, source, targets=("Artist",), op="≤", low=100, high=0, **kwargs):
+    return pw.grab_random(source, kwargs.get("rating", "All ratings"), kwargs.get("search", ""), kwargs.get("blacklist", ""), kwargs.get("blacklist_cats", []), kwargs.get("filter_on", True), op, low, high, list(targets), True)
+
+
+GEL_TAGS = {"1girl": (0, 9_000_000), "solo": (0, 7_000_000), "long_hair": (0, 4_000_000), "big_artist": (1, 5000), "small_artist": (1, 30), "some_series": (3, 800)}
+
+
+def test_gelbooru_hunt_scans_random_pages_and_returns_the_first_hit(pw, monkeypatch, no_randomness):
+    pw.save_credentials("gelbooru", "KEY", "42")
+    site = _Dapi(probe=_gel_page((1, "1girl", "general")), pages={24: _gel_page((1, "1girl solo big_artist", "general"), (2, "long_hair small_artist some_series", "sensitive"))}, tags=GEL_TAGS)
+    monkeypatch.setattr(pw.requests, "get", site)
+    out = _hunt(pw, "Gelbooru", search="long hair", rating="Sensitive")
+    consolidated, quality, _, _, series, artist, general, info, post_url = out
+    assert info.startswith("🎯 Hunt hit on tag 'small_artist' → Gelbooru post #2 → https://gelbooru.com/index.php?page=post&s=view&id=2")
+    assert "Image: https://img3.gelbooru.com/images/2.png" in info and post_url.endswith("id=2")
+    assert (quality, artist, series, general) == ("sensitive", "@small artist", "some series", "long hair")
+    assert consolidated == "sensitive, some series, @small artist, long hair"
+    posts = site.posts()
+    # one probe, then pid is a PAGE index: 1234 posts / 50 = pages 0..24; the first page hit, so no second page
+    assert [(p["limit"], p.get("pid")) for p in posts] == [("1", None), ("50", "24")]
+    for _, params, headers, timeout in site.calls:
+        assert params["api_key"] == "KEY" and params["user_id"] == "42" and params["json"] == "1" and "fields" not in params
+        assert headers == {"User-Agent": pw.USER_AGENT} and timeout == 20
+    assert posts[1]["tags"] == "long_hair rating:sensitive"
+
+
+def test_gelbooru_hunt_moves_on_skips_empty_pages_and_reports_a_miss(pw, monkeypatch, no_randomness):
+    pw.save_credentials("gelbooru", "KEY", "42")
+    empty = json.dumps({"@attributes": {"limit": 50, "offset": 1200, "count": 120}})
+    site = _Dapi(probe=_gel_page((1, "1girl", "general"), count=120), pages={2: empty, 1: _gel_page((5, "1girl big_artist", "general")), 0: _gel_page((6, "solo big_artist", "general"))}, tags=GEL_TAGS)
+    monkeypatch.setattr(pw.requests, "get", site)
+    out = _hunt(pw, "Gelbooru")
+    assert out[0] == "[hunt: scanned 2 Gelbooru posts (page(s) 1, 0), none had a tag in ['Artist'] matching ≤ 100. Try widening the comparator range, removing the search tag, or retrying for different pages.]"
+    assert out[1:] == ("",) * 8
+    assert [p.get("pid") for p in site.posts()] == [None, "2", "1", "0"]  # 120 posts = pages 0..2, at most 3 pages
+    looked_up = [params["names"] for _, params, _, _ in site.calls if params.get("s") == "tag"]
+    assert looked_up == ["1girl big_artist", "solo"]  # each tag looked up once
+
+
+def test_gelbooru_hunt_stops_at_the_request_budget(pw, monkeypatch, no_randomness):
+    pw.save_credentials("gelbooru", "KEY", "42")
+    many = " ".join(f"tag_{i}" for i in range(400))  # 10 lookups of 40 per post
+    site = _Dapi(probe=_gel_page((1, "a", "general")), pages={24: _gel_page((1, many, "general"), (2, many.replace("tag_", "other_"), "general"), (3, many.replace("tag_", "third_"), "general"))})
+    monkeypatch.setattr(pw.requests, "get", site)
+    out = _hunt(pw, "Gelbooru")
+    assert "scanned 2 Gelbooru posts" in out[0] and "Stopped early: request budget used up." in out[0]
+    assert len(site.calls) <= pw._HUNT_MAX_REQUESTS
+
+
+def test_gelbooru_hunt_fills_each_tag_lookup_on_a_realistic_page(pw, monkeypatch, no_randomness):
+    """50 posts of 30 partly shared tags: lookups carry 40 names each (across
+    posts), so the budget covers whole pages instead of ~20 posts."""
+    pw.save_credentials("gelbooru", "KEY", "42")
+    vocab = [f"tag_{i}" for i in range(300)]
+    tags = {name: (0, 1000 + i) for i, name in enumerate(vocab)}
+    page = _gel_page(*[(k, " ".join(vocab[(k * 7 + j) % 300] for j in range(30)), "general") for k in range(50)])
+    site = _Dapi(probe=_gel_page((1, "a", "general"), count=5000), pages=dict.fromkeys(range(100), page), tags=tags)
+    monkeypatch.setattr(pw.requests, "get", site)
+    out = _hunt(pw, "Gelbooru")  # no artist tags at all: a miss after the budget
+    lookups = [len(params["names"].split()) for _, params, _, _ in site.calls if params.get("s") == "tag"]
+    assert len(site.calls) <= pw._HUNT_MAX_REQUESTS and all(n <= 40 for n in lookups)
+    assert sum(lookups) == 300 and lookups.count(40) == 7  # each of the 300 tags looked up once, in full chunks
+    assert out[0].startswith("[hunt: scanned 150 Gelbooru posts (page(s) 99, 98, 97)")
+
+
+def test_rule34_by_id_uses_inline_tag_info(pw, monkeypatch):
+    pw.save_credentials("rule34", "R34KEY", "7")
+    post = _r34_post(77, ("1girl", "tag", 4_000_000), ("small_artist", "artist", 25), ("big_artist", "artist", 5000), ("some_char", "character", 40), ("highres", "metadata", 3_000_000), rating="questionable")
+    calls = []
+
+    def get(url, params=None, headers=None, timeout=None):
+        calls.append((url, dict(params or {})))
+        return _Resp(json.dumps([post]))
+
+    monkeypatch.setattr(pw.requests, "get", get)
+    out = pw.grab_by_id("Rule34", "77", "", [], True, "≤", 100, 0, ["Artist"])
+    assert out[1:7] == ("nsfw, highres", "1girl", "some char", "", "@small artist", "")  # big_artist fails ≤ 100
+    assert [(url, params["fields"], params["id"]) for url, params in calls] == [("https://api.rule34.xxx/index.php", "tag_info", "77")]  # no HTML scrape
+
+
+def test_gelbooru_hunt_never_hits_on_tags_it_could_not_look_up(pw, monkeypatch, no_randomness):
+    pw.save_credentials("gelbooru", "KEY", "42")
+    site = _Dapi(probe=_gel_page((1, "a", "general")), pages={24: _gel_page((1, "1girl big_artist", "general"))}, tag_error=503)
+    monkeypatch.setattr(pw.requests, "get", site)
+    out = _hunt(pw, "Gelbooru", op="≤", low=10)  # unknown tags would read as count 0 and pass "≤ 10"
+    assert out[0].startswith("[hunt: Gelbooru tag lookups failed (HTTP 503)")
+
+
+def test_gelbooru_hunt_skips_blacklisted_tags_and_uses_the_subject_bucket(pw, monkeypatch, no_randomness):
+    pw.save_credentials("gelbooru", "KEY", "42")
+    site = _Dapi(probe=_gel_page((1, "a", "general")), pages={24: _gel_page((1, "small_artist long_hair", "general"), (2, "1girl long_hair", "general"))}, tags=GEL_TAGS)
+    monkeypatch.setattr(pw.requests, "get", site)
+    out = _hunt(pw, "Gelbooru", targets=("Artist", "Subject"), op="≥", low=20, blacklist="small artist")
+    assert out[7].startswith("🎯 Hunt hit on tag '1girl' → Gelbooru post #2") and out[2] == "1girl"
+    out = _hunt(pw, "Gelbooru", targets=("General",), op="≥", low=8_000_000)  # 1girl is Subject, not General
+    assert out[0].startswith("[hunt: scanned 2 Gelbooru posts")
+
+
+def test_gelbooru_hunt_with_no_matching_posts(pw, monkeypatch, no_randomness):
+    pw.save_credentials("gelbooru", "KEY", "42")
+    site = _Dapi(probe=json.dumps({"@attributes": {"limit": 1, "offset": 0, "count": 0}}), pages={})
+    monkeypatch.setattr(pw.requests, "get", site)
+    assert _hunt(pw, "Gelbooru")[0] == "[hunt: no Gelbooru posts matched the rating/search filter]"
+    assert len(site.calls) == 1
+
+
+R34_XML_TOTAL = '<?xml version="1.0" encoding="UTF-8"?><posts count="120" offset="0"><post height="900" score="7" file_url="https://api-cdn.rule34.xxx/images/1.jpeg" id="1" tags=" 1girl solo " rating="e"/></posts>'
+
+
+def test_rule34_hunt_reads_the_total_from_xml_and_tag_info_inline(pw, monkeypatch, no_randomness):
+    pw.save_credentials("rule34", "R34KEY", "7")
+    hit = _r34_post(11, ("1girl", "tag", 4_000_000), ("small_artist", "artist", 25), ("some_series", "copyright", 900), ("highres", "metadata", 3_000_000))
+    miss = _r34_post(10, ("solo", "tag", 3_000_000), ("big_artist", "artist", 5000))
+    site = _Dapi(probe=R34_XML_TOTAL, pages={2: json.dumps([miss, hit])})
+    monkeypatch.setattr(pw.requests, "get", site)
+    out = _hunt(pw, "Rule34", targets=("Artist", "Quality/Meta/Safety"), op="between", low=100, high=10, rating="Explicit")
+    _, quality, subject, _, series, artist, _, info, _ = out
+    assert info.startswith("🎯 Hunt hit on tag 'small_artist' → Rule34 post #11 → https://rule34.xxx/index.php?page=post&s=view&id=11")
+    assert (quality, subject, series, artist) == ("explicit", "1girl", "some series", "@small artist")  # highres fails 10..100
+    probe, page = site.posts()
+    assert "json" not in probe and "fields" not in probe and probe["limit"] == "1"  # XML: the only shape with a total
+    assert page["json"] == "1" and page["fields"] == "tag_info" and page["pid"] == "2" and page["limit"] == "50"  # 120 posts -> pages 0..2
+    assert all(params["api_key"] == "R34KEY" and params["user_id"] == "7" and params["tags"] == "rating:explicit" for params in site.posts())
+    assert all(url == "https://api.rule34.xxx/index.php" for url, *_ in site.calls)  # no s=tag lookups, no HTML scrape
+
+
+def test_rule34_hunt_without_a_total_scans_the_front_pages(pw, monkeypatch, no_randomness):
+    pw.save_credentials("rule34", "R34KEY", "7")
+    hit = _r34_post(3, ("small_artist", "artist", 25))
+    site = _Dapi(probe=json.dumps([_r34_post(1, ("a", "tag", 1))]), pages={3: "", 2: "[]", 0: json.dumps([hit])})  # bare list: no total
+    monkeypatch.setattr(pw.requests, "get", site)
+    out = _hunt(pw, "Rule34")
+    assert out[7].startswith("🎯 Hunt hit on tag 'small_artist' → Rule34 post #3")
+    assert [p.get("pid") for p in site.posts()] == [None, "0"]  # page 0 is always tried first when the total is unknown
+    site = _Dapi(probe=json.dumps([_r34_post(1, ("a", "tag", 1))]), pages={0: json.dumps([_r34_post(4, ("big_artist", "artist", 900))]), 3: "", 2: "[]"})
+    monkeypatch.setattr(pw.requests, "get", site)
+    assert _hunt(pw, "Rule34")[0].startswith("[hunt: scanned 1 Rule34 posts (page(s) 0),")
+    assert [p.get("pid") for p in site.posts()] == [None, "0", "3", "2"]
+
+
+def test_rule34_hunt_says_so_when_tag_info_has_no_counts(pw, monkeypatch, no_randomness):
+    pw.save_credentials("rule34", "R34KEY", "7")
+    site = _Dapi(probe=R34_XML_TOTAL, pages={2: json.dumps([_r34_post(3, ("small_artist", "artist", 0), counts=False)])})
+    monkeypatch.setattr(pw.requests, "get", site)
+    assert "without tag post counts" in _hunt(pw, "Rule34")[0]
+
+
+@pytest.mark.parametrize("body", ['"Missing authentication. Go to api.rule34.xxx for more information"', '<?xml version="1.0" encoding="UTF-8"?><error>Missing authentication. Go to api.rule34.xxx for more information</error>'])
+def test_rule34_auth_errors_sent_with_http_200_are_explained(pw, monkeypatch, body):
+    pw.save_credentials("rule34", "wrong", "7")
+    monkeypatch.setattr(pw.requests, "get", lambda *a, **k: _Resp(body))
+    out = _hunt(pw, "Rule34")
+    assert out[0].startswith("[hunt: Rule34 count query failed: Rule34 refused the request (Missing authentication.")
+    assert "'Rule34 API credentials' section" in out[0] and "https://api.rule34.xxx/" in out[0]
+    plain = pw.grab_random("Rule34", "All ratings", "", "", [], False, "≥", 0, 0, [], False)
+    assert "Rule34 refused the request" in plain[0]
+
+
+def test_dapi_answer_shapes(pw, monkeypatch):
+    def answer(text, status=200, s="post"):
+        monkeypatch.setattr(pw.requests, "get", lambda *a, **k: _Resp(text, status))
+        return pw._gelbooru_request("https://api.rule34.xxx/index.php", {"s": s}, source="Rule34")
+
+    assert answer("") == {"post": [], "@attributes": {"count": 0, "synthetic": True}}  # Rule34: empty body = no results
+    assert answer('[{"id": 1}]') == {"post": [{"id": 1}], "@attributes": {"count": 1, "synthetic": True}}
+    assert answer('<posts count="0" offset="0"></posts>') == {"@attributes": {"count": "0", "offset": "0"}, "post": []}
+    # Gelbooru's XML puts fields in child elements, Rule34's in attributes
+    gel = answer('<posts limit="1" offset="0" count="9"><post><id>5</id><tags>a b</tags><rating>general</rating></post></posts>')
+    assert gel["post"] == [{"id": "5", "tags": "a b", "rating": "general"}] and gel["@attributes"]["count"] == "9"
+    tags = answer('<tags type="array"><tag type="1" count="25" name="small_artist" ambiguous="false" id="3"/></tags>', s="tag")
+    assert tags["tag"] == [{"type": "1", "count": "25", "name": "small_artist", "ambiguous": "false", "id": "3"}]
+    with pytest.raises(RuntimeError, match="search down"):
+        answer('{"success": false, "message": "search down"}')
+    with pytest.raises(RuntimeError, match="search down"):
+        answer('<response success="false" reason="search down"/>')
+    with pytest.raises(RuntimeError, match="401 Unauthorized"):
+        answer("", 401)
+    with pytest.raises(RuntimeError, match="DOCTYPE"):
+        answer('<!DOCTYPE x [<!ENTITY a "b">]><posts/>')
+
+
+def test_hunt_preconditions_match_the_danbooru_path(pw, monkeypatch):
+    pw.save_credentials("gelbooru", "KEY", "42")
+    pw.save_credentials("rule34", "KEY", "42")
+    for source in ("Danbooru", "Gelbooru", "Rule34"):
+        assert _hunt(pw, source, filter_on=False)[0].startswith("[Hunt mode requires the post-count filter to be enabled")
+        assert _hunt(pw, source, targets=())[0].startswith("[Hunt mode needs at least one target category")
+    pw.save_credentials("gelbooru", "", "")
+    assert _hunt(pw, "Gelbooru")[0].startswith("[Gelbooru API credentials not set")  # no request made (no_network)
+
+
+# endregion

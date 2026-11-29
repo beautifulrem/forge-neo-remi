@@ -180,6 +180,9 @@ class SubprocessWorker:
 
     def _build_env(self) -> dict[str, str]:
         env = dict(os.environ)
+        # stdout/stderr are pipes: without UTF-8 mode a Windows child prints with the
+        # ANSI code page and a non-ASCII model or file name raises UnicodeEncodeError
+        env.setdefault("PYTHONUTF8", "1")
         if self.gpu_id is not None:
             env["CUDA_VISIBLE_DEVICES"] = str(self.gpu_id)
         env.update(self._extra_env)

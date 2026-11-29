@@ -239,9 +239,14 @@ def close_db(db: sqlite3.Connection) -> None:
 def readonly_uri(path: str | os.PathLike) -> str:
     """The ``file:`` URI that opens the SQLite database at ``path`` read-only
     (``sqlite3.connect(uri, uri=True)``): ``%``, ``?`` and ``#`` in the path
-    are escaped, and a Windows drive path becomes ``file:///C:/…``."""
+    are escaped, a Windows drive path becomes ``file:///C:/…`` and a UNC path
+    ``\\\\server\\share\\x.db`` becomes ``file:////server/share/x.db``: SQLite only
+    accepts an empty or ``localhost`` authority, not ``file://server/…``."""
 
-    return Path(path).resolve().as_uri() + "?mode=ro"
+    uri = Path(path).resolve().as_uri()
+    if uri.startswith("file://") and not uri.startswith("file:///"):
+        uri = "file:////" + uri[len("file://") :]
+    return uri + "?mode=ro"
 
 
 @contextlib.contextmanager

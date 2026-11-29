@@ -218,6 +218,16 @@ def test_randomize_off_and_img2img_leave_the_size():
     assert (p.width, p.height) == (512, 512) and res.history_entries() == ["a cat"]
 
 
+@pytest.mark.parametrize("upscale", [{"txt2img_upscale": True}, {"firstpass_image": object()}], ids=["upscale button", "first pass given"])
+def test_randomize_leaves_the_upscale_button_size(upscale):
+    """The txt2img Upscale button (modules.txt2img.run_txt2img_upscale) Hires.-fixes an existing
+    image at that image's size: a random size would rescale it to another aspect ratio."""
+    p = SimpleNamespace(width=832, height=1216, prompt="a cat", **upscale)
+    _script().before_process(p, True, True, None, "")
+    assert (p.width, p.height) == (832, 1216)
+    assert res.history_entries() == ["a cat"]
+
+
 def test_prompt_history_is_a_capped_most_recent_first_ring():
     script = _script()
     for index in range(res.PROMPT_HISTORY_MAX + 5):

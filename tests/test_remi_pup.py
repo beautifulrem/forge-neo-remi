@@ -395,7 +395,10 @@ def test_a_plain_local_model_folder_is_loaded(tmp_path, monkeypatch):
 
 def test_local_qwen35_runner_gguf_transformers_and_release_vram(tmp_path, monkeypatch):
     # Real release_vram execution across CUDA and MPS branches
+    from backend import memory_management
+
     cuda_cleared = []
+    monkeypatch.setattr(memory_management, "soft_empty_cache", lambda *a, **k: None)  # it empties the CUDA cache too on a GPU host
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: cuda_cleared.append(1))
     pup.LocalQwen35PUPRunner.release_vram()

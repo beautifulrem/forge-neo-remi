@@ -38,6 +38,7 @@ class GalleryItem(m.Model):
     category: Category
     model: str | None = None
     starred: bool = False
+    folder: str | None = Field(None, description="its folder: the output folder it is in and the path below it, never an absolute path (a `folders` name of /gallery/facets)")
     infotext: str | None = None
 
 
@@ -49,6 +50,7 @@ class FacetCount(m.Model):
 class GalleryFacets(m.Model):
     models: list[FacetCount]
     categories: list[FacetCount]
+    folders: list[FacetCount] = Field([], description="the folders holding outputs, each named by the output folder it is in and its path below it (never an absolute path)")
     oldest: str | None = None
     newest: str | None = None
     total: int
@@ -132,13 +134,14 @@ def gallery(
     starred: bool | None = None,
     sort: Sort = "newest",
     board_id: str | None = Query(None, max_length=64, description="only outputs assigned to this board"),
+    folder: str | None = Query(None, max_length=1000, description="only outputs directly in this folder (a `folders` name of /gallery/facets)"),
 ) -> dict[str, Any]:
-    query = GalleryQuery(q, category, model, _instant(since, "since"), _instant(until, "until"), starred, sort, board_id=board_id)
+    query = GalleryQuery(q, category, model, _instant(since, "since"), _instant(until, "until"), starred, sort, board_id=board_id, folder=folder)
     items, next_cursor, total = gallery_for(services.files).list(query, cursor=cursor, limit=limit)
     return {"items": [item_json(item, iso) for item in items], "next_cursor": next_cursor, "total": total}
 
 
-@router.get("/gallery/facets", response_model=GalleryFacets, summary="Filter values: models, categories, date bounds")
+@router.get("/gallery/facets", response_model=GalleryFacets, summary="Filter values: models, categories, folders, date bounds")
 def gallery_facets(services: ServicesDep) -> dict[str, Any]:
     facets = gallery_for(services.files).facets()
     facets["oldest"], facets["newest"] = iso(facets["oldest"]), iso(facets["newest"])

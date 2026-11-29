@@ -773,12 +773,55 @@ def test_removed_extension_apis_answer_gone_instead_of_the_spa(webui, tmp_path):
             ("post", "/physton_prompt/translate", "/api/v2/prompt-tools"),
             ("get", "/agent-scheduler/v1/queue", "/api/v2/jobs"),
             ("get", "/prompt-queue/state", "/api/v2/jobs"),
+            ("get", "/file=/tmp/outputs/image.png", "/api/v2/files/{id}"),
+            ("get", "/file=", "/api/v2/files/{id}"),
         ):
             response = getattr(server.client, method)(path)
             assert response.status_code == 410, path
             assert replacement in response.json()["detail"] and "<html" not in response.text
         # look-alike client routes still get the shell
         assert server.client.get("/tacapix").status_code == 200
+        assert server.client.get("/files").status_code == 200
+
+
+def test_removed_apis_answer_gone_without_the_webui_too(webui, tmp_path):
+    """--nowebui: the retired APIs (and Gradio's /file=) still answer 410
+    naming the replacement (usage.md), other unknown paths 404; routes
+    registered later (an extension's) still win."""
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from remi.jobs import run_inline
+    from remi.server import Services, create_app
+    from remi.server.auth import Auth
+    from remi.server.testing import BASE_URL, FakeState, StubExecutor
+
+    state = FakeState()
+    services = Services.create(tmp_path / "data", realtime=False, housekeeping=False, executor=StubExecutor(state), dispatch=run_inline, lock=threading.Lock(), state=lambda: state)
+    try:
+        app = create_app(services=services, auth=Auth(), sdapi=False, webui=False, spa_dir=tmp_path / "no-dist")
+
+        @app.get("/tacapi/v1/still-here")
+        def extension_route():
+            return "extension"
+
+        with TestClient(app, base_url=BASE_URL) as client:
+            for method, path, replacement in (
+                ("get", "/file=C:/outputs/image.png", "/api/v2/files/{id}"),
+                ("post", "/tacapi/v1/increase-use-count", "/api/v2/prompt-tools"),
+                ("get", "/physton_prompt/get_version", "/api/v2/prompt-tools"),
+                ("get", "/agent-scheduler/v1/queue", "/api/v2/jobs"),
+                ("delete", "/prompt-queue/state", "/api/v2/jobs"),
+            ):
+                response = getattr(client, method)(path)
+                assert response.status_code == 410, path
+                assert replacement in response.json()["detail"]
+            assert client.get("/tacapi/v1/still-here").json() == "extension"
+            assert client.get("/nothing-here").status_code == 404
+            assert client.get("/tacapix").status_code == 404
+    finally:
+        services.close()
 
 
 def test_assets_are_served_precompressed_when_the_client_accepts_it(webui, tmp_path):

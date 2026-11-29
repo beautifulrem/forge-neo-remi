@@ -157,6 +157,16 @@ class dynamic_args(metaclass=_DynamicArgsMeta):
     """Moss-Image"""
     flux3: bool = False
     """FLUX.3 Image Klein (Remi)"""
+    fibo: bool = False
+    """Bria Fibo 2.0 (Remi)"""
+    zimage_omni: bool = False
+    """Z-Image-Omni / Z-Image-Edit weights: the only Z-Image variants that take reference images (Remi)"""
+    zimage: bool = False
+    """Z-Image reference conditioning is active for this generation (Remi)"""
+    zimage_segments: "tuple[int, int, int] | None" = None
+    """Z-Image-Omni prompt segment lengths (head, between images, tail) around the references (Remi)"""
+    zimage_siglip: "list[torch.Tensor | None] | None" = None
+    """Z-Image-Omni SigLIP2 features, one per reference (Remi)"""
     ref_latents: list["torch.Tensor"] = []
     """Reference Latent(s) for Edit Models"""
     moss_reference_method: str = None
@@ -192,7 +202,10 @@ class dynamic_args(metaclass=_DynamicArgsMeta):
         cls.lq_latent = [None, None]
         cls.context_handler = None
         cls.image_slots = None
+        cls.zimage = False
+        cls.zimage_segments = None
+        cls.zimage_siglip = None
 
     @classmethod
     def can_reference(cls) -> bool:
-        return any(getattr(cls, key) for key in ("kontext", "edit", "qwen21", "klein", "wan", "anima", "krea2", "moss", "flux3"))
+        return any(getattr(cls, key) for key in ("kontext", "edit", "qwen21", "klein", "wan", "anima", "krea2", "moss", "flux3", "fibo", "zimage_omni"))

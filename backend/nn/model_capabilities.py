@@ -12,6 +12,7 @@ Kept lightweight and free of server/UI imports so both backend runtime and
 from __future__ import annotations
 
 import importlib
+import logging
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -57,6 +58,9 @@ def ensure_ext_capabilities_loaded(*, force: bool = False) -> bool:
             return False
         raise
     except ImportError:
+        # a missing name inside the module (not the module itself): say so, or the
+        # Z-Image / ERNIE / Fibo registrations and their compile presets vanish silently
+        logging.getLogger(__name__).exception("DiT capability extensions failed to import")
         return False
     register_fn = getattr(mod, "register_extended_dit_capabilities", None)
     if callable(register_fn):

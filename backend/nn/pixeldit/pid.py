@@ -225,6 +225,9 @@ class PidNet(PixDiT_T2I):
         if degrade_sigma.numel() == 1 and B > 1:
             degrade_sigma = degrade_sigma.expand(B).contiguous()
 
+        # the engine encodes the LQ image of x[:1] once; the sampler's batch may hold more rows
+        if lq_latent.shape[0] != B:
+            lq_latent = lq_latent[:1].expand(B, *lq_latent.shape[1:])
         lq_features = self.lq_proj(lq_latent=lq_latent.to(x), target_pH=Hs, target_pW=Ws)
         pit_lq_feature = lq_features.pop() if self.pit_lq_inject else None
 

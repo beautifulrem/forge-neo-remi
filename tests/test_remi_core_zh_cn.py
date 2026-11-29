@@ -85,7 +85,7 @@ def test_the_model_advice_is_collected(strings, catalog):
         "Set Turbo (10 steps · CFG 1.0)",
         "Set 4 steps · CFG 1.0",
         "Set 16 steps · CFG 1.0",
-        "Z-Image: reference images are attached while Z-Image Omni/Edit reference mode is disabled.",
+        "Z-Image: reference images are attached while [Z-Image] Enable Reference is off.",
     } <= advice
     missing = sorted(text for text in advice if not (catalog.get(text) or "").strip())
     assert missing == []

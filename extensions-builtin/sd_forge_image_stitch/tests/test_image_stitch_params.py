@@ -115,3 +115,94 @@ def test_references_are_encoded_again_into_a_reloaded_model(env, monkeypatch):
         script.process(SimpleNamespace(sd_model=model, width=64, height=64, batch_size=1), True, [reference])
 
     assert encoded == [first, reloaded]
+
+
+def test_toggling_fibo_reference_encodes_the_references_again(env, monkeypatch):
+    """Fibo 2.0 reads "[Fibo 2.0] Enable Reference" while it encodes the references (off: plain
+    text-to-image): turning it off and on again must not keep what the other setting encoded."""
+    module = env.module
+    encoded = []
+    options = SimpleNamespace(reference_max_side=1024, klein_do_reference=True, qwen21_do_reference=True, anima_do_reference=True, krea2_do_reference=True, moss_do_reference=True, fibo_do_reference=True, img2img_background_color="#ffffff")
+    monkeypatch.setattr(module, "opts", options)
+    monkeypatch.setattr(module.dynamic_args, "can_reference", lambda: True, raising=False)
+    monkeypatch.setattr(module.dynamic_args, "wan", False, raising=False)
+    monkeypatch.setattr(module, "images_tensor_to_samples", lambda image, approximation, model: encoded.append(options.fibo_do_reference))
+    monkeypatch.setattr(module.ImageStitch, "reset_references", staticmethod(lambda p: None))
+    monkeypatch.setattr(module.ImageStitch, "cached_parameters", None)
+    monkeypatch.setattr(module.ImageStitch, "cached_model", None)
+
+    class Engine:
+        pass
+
+    reference, script = Image.new("RGB", (32, 32), "red"), module.ImageStitch()
+    p = SimpleNamespace(sd_model=Engine(), width=64, height=64, batch_size=1)
+    for value in (True, True, False, True):
+        options.fibo_do_reference = value
+        script.process(p, True, [reference])
+    assert encoded == [True, False, True]
+
+def test_a_failed_encode_encodes_again_on_the_same_request(env, monkeypatch):
+    """An encode that raises (out of memory) has cleared the references and maybe encoded some of
+    them: the same request must encode them again, and a run without references clear them."""
+    module = env.module
+    encoded, resets, failing = [], [], [True]
+
+    def encode(image, approximation, model):
+        if failing[0]:
+            raise RuntimeError("out of memory")
+        encoded.append(model)
+
+    monkeypatch.setattr(module.dynamic_args, "can_reference", lambda: True, raising=False)
+    monkeypatch.setattr(module.dynamic_args, "wan", False, raising=False)
+    monkeypatch.setattr(module, "images_tensor_to_samples", encode)
+    monkeypatch.setattr(module.ImageStitch, "reset_references", staticmethod(resets.append))
+    monkeypatch.setattr(module.ImageStitch, "cached_parameters", None)
+    monkeypatch.setattr(module.ImageStitch, "cached_model", None)
+
+    class Engine:
+        pass
+
+    reference = Image.new("RGB", (32, 32), "red")
+    model, script = Engine(), module.ImageStitch()
+    p = SimpleNamespace(sd_model=model, width=64, height=64, batch_size=1)
+    with pytest.raises(RuntimeError, match="out of memory"):
+        script.process(p, True, [reference])
+    failing[0] = False
+    script.process(p, True, [reference])
+    script.process(p, True, [reference])  # now encoded: nothing to do
+    assert encoded == [model] and len(resets) == 2
+
+    # without references: cleared once, not the prompt cache cleared on every run
+    script.process(p, False, [])
+    script.process(p, False, [])
+    assert len(resets) == 3
+
+    failing[0] = True
+    with pytest.raises(RuntimeError, match="out of memory"):
+        script.process(p, True, [reference])
+    script.process(p, False, [])  # whatever the failed run left encoded is cleared
+    assert len(resets) == 5
+
+
+def test_toggling_zimage_reference_encodes_the_references_again(env, monkeypatch):
+    """Z-Image-Omni / Edit read "[Z-Image] Enable Reference" while they encode the references."""
+    module = env.module
+    encoded = []
+    options = SimpleNamespace(reference_max_side=1024, klein_do_reference=True, qwen21_do_reference=True, anima_do_reference=True, krea2_do_reference=True, moss_do_reference=True, fibo_do_reference=True, zimage_do_reference=True, img2img_background_color="#ffffff")
+    monkeypatch.setattr(module, "opts", options)
+    monkeypatch.setattr(module.dynamic_args, "can_reference", lambda: True, raising=False)
+    monkeypatch.setattr(module.dynamic_args, "wan", False, raising=False)
+    monkeypatch.setattr(module, "images_tensor_to_samples", lambda image, approximation, model: encoded.append(options.zimage_do_reference))
+    monkeypatch.setattr(module.ImageStitch, "reset_references", staticmethod(lambda p: None))
+    monkeypatch.setattr(module.ImageStitch, "cached_parameters", None)
+    monkeypatch.setattr(module.ImageStitch, "cached_model", None)
+
+    class Engine:
+        pass
+
+    reference, script = Image.new("RGB", (32, 32), "red"), module.ImageStitch()
+    p = SimpleNamespace(sd_model=Engine(), width=64, height=64, batch_size=1)
+    for value in (True, True, False, True):
+        options.zimage_do_reference = value
+        script.process(p, True, [reference])
+    assert encoded == [True, False, True]

@@ -32,10 +32,10 @@ def _sha256_file(path: Path) -> str:
 
 
 def test_assets_archives_exist_and_match_sha256():
-    assert len(ASSETS) == 51
-    assert sum(asset.filename == "tokenizer.json" for asset in ASSETS) == 11
-    assert sum(asset.filename == "vocab.json" for asset in ASSETS) == 20
-    assert sum(asset.filename == "merges.txt" for asset in ASSETS) == 20
+    assert len(ASSETS) == 55
+    assert sum(asset.filename == "tokenizer.json" for asset in ASSETS) == 13
+    assert sum(asset.filename == "vocab.json" for asset in ASSETS) == 21
+    assert sum(asset.filename == "merges.txt" for asset in ASSETS) == 21
 
     checked_archives: dict[str, str] = {}
     for asset in ASSETS:
@@ -48,8 +48,8 @@ def test_assets_archives_exist_and_match_sha256():
 
     compress_attrs = [name for name in vars(Token) if name.endswith("_compress")]
     target_attrs = [name for name in vars(Token) if not name.startswith("_") and not name.endswith("_compress")]
-    assert len(compress_attrs) == 6
-    assert len(target_attrs) == 11
+    assert len(compress_attrs) == 8
+    assert len(target_attrs) == 13
 
 
 @pytest.mark.parametrize(

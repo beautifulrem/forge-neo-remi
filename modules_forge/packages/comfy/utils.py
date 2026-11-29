@@ -396,11 +396,11 @@ from modules_forge.packages.huggingface_guess.detection import count_blocks
 def convert_diffusers_mmdit(state_dict, output_prefix=""):
     out_sd = {}
 
-    if "noise_refiner.0.attention.norm_k.weight" in state_dict:  # Z-Image
+    if "noise_refiner.0.attention.norm_k.weight" in state_dict and "perceiver.latent_queries" not in state_dict:  # Z-Image (Bria Fibo 2.0 shares the block names)
         n_layers = count_blocks(state_dict, "layers.{}.")
         dim = state_dict["noise_refiner.0.attention.to_k.weight"].shape[0]
         sd_map = z_image_to_diffusers({"n_layers": n_layers, "dim": dim}, output_prefix=output_prefix)
-    elif "x_embedder.weight" in state_dict:  # Flux
+    elif "x_embedder.weight" in state_dict and "perceiver.latent_queries" not in state_dict and "caption_projection.0.linear.weight" not in state_dict and "double_stream_modulation_img.linear.weight" not in state_dict:  # Flux (Bria Fibo 2.0 / FIBO and FLUX.2 load through their own detection)
         depth = count_blocks(state_dict, "transformer_blocks.{}.")
         depth_single_blocks = count_blocks(state_dict, "single_transformer_blocks.{}.")
         hidden_size = state_dict["x_embedder.bias"].shape[0]

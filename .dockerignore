@@ -77,6 +77,8 @@
 /backend/huggingface/black-forest-labs/FLUX.2-klein-9B/tokenizer/tokenizer.json
 /backend/huggingface/circlestone-labs/Anima/tokenizer/tokenizer.json
 /backend/huggingface/baidu/ERNIE-Image/tokenizer/tokenizer.json
+/backend/huggingface/black-forest-labs/FLUX.2-dev/tokenizer/tokenizer.json
+/backend/huggingface/briaai/FIBO/tokenizer/tokenizer.json
 /backend/huggingface/OpenMOSS-Team/MOSS-Image-SFT/tokenizer/tokenizer.json
 /backend/huggingface/Qwen/Qwen3.5-4B/tokenizer/tokenizer.json
 /backend/huggingface/CabalResearch/Mugen/tokenizer/vocab.json
@@ -107,6 +109,8 @@
 /backend/huggingface/diffusers/stable-diffusion-xl-1.0-inpainting-0.1/tokenizer/merges.txt
 /backend/huggingface/diffusers/stable-diffusion-xl-1.0-inpainting-0.1/tokenizer_2/vocab.json
 /backend/huggingface/diffusers/stable-diffusion-xl-1.0-inpainting-0.1/tokenizer_2/merges.txt
+/backend/huggingface/briaai/Fibo-2.0-dev/tokenizer/vocab.json
+/backend/huggingface/briaai/Fibo-2.0-dev/tokenizer/merges.txt
 /backend/huggingface/krea/Krea-2-Raw/tokenizer/vocab.json
 /backend/huggingface/krea/Krea-2-Raw/tokenizer/merges.txt
 /backend/huggingface/runwayml/stable-diffusion-inpainting/tokenizer/vocab.json

@@ -11,6 +11,7 @@ from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
 from backend.misc.image_resize import resize_reference
+from backend.nn import krea2_edit
 from backend.patcher.clip import CLIP
 from backend.patcher.unet import UnetPatcher
 from backend.patcher.vae import VAE
@@ -43,10 +44,11 @@ class Krea2(ForgeDiffusionEngine):
 
         self.is_wan = True
         self.is_krea2_engine = True
-        self._vision_cache: tuple[tuple[int, ...], list[torch.Tensor], list[torch.Tensor]] | None = None
+        self._vision_cache: tuple[tuple, list[torch.Tensor], list[torch.Tensor]] | None = None
 
     def clear_references(self):
         self._vision_cache = None
+        krea2_edit.clear_fitted()
         dynamic_args.ref_latents.clear()
         super().clear_references()
 
@@ -66,7 +68,7 @@ class Krea2(ForgeDiffusionEngine):
             # and QwenImage21); clear ini_latent only once the positive prompt consumes it.
             if not prompt.is_negative_prompt:
                 self.ini_latent = None
-            return self.get_learned_conditioning_with_image(prompt, _references)
+            return self.get_learned_conditioning_with_image(prompt, _references, target=self._target_px(prompt))
 
         if not prompt.is_negative_prompt:
             self.ini_latent = None
@@ -85,31 +87,51 @@ class Krea2(ForgeDiffusionEngine):
             key.append((tuple(img.shape), img.dtype, digest))
         return tuple(key)
 
+    @staticmethod
+    def _target_px(prompt) -> tuple[int, int] | None:
+        """The (height, width) in pixels the conditioning is for (base or Hires. fix pass), on the latent grid."""
+        width, height = getattr(prompt, "width", None), getattr(prompt, "height", None)
+        if not width or not height:
+            return None
+        return (max(16, int(height) // 8 * 8), max(16, int(width) // 8 * 8))
+
     @torch.inference_mode()
-    def get_learned_conditioning_with_image(self, prompt: list[str], images: list[torch.Tensor]):
-        cache_key = self._vision_cache_key(images)
+    def get_learned_conditioning_with_image(self, prompt: list[str], images: list[torch.Tensor], target: tuple[int, int] | None = None):
+        edit = krea2_edit.current()
+        content_key = self._vision_cache_key(images)
+        cache_key = (content_key, edit.fit, edit.grounding_px, target, getattr(opts, "reference_max_side", 0) if target is None else None)
         if self._vision_cache is not None and self._vision_cache[0] == cache_key:
             images_vl, ref_latents = self._vision_cache[1], self._vision_cache[2]
         else:
             images_vl, ref_latents = [], []
             for image in images:
-                v, r = self.encode_vision(image)
+                v, r = self.encode_vision(image, target=target, fit=edit.fit, grounding_px=edit.grounding_px)
                 images_vl.append(v)
                 ref_latents.append(r.squeeze(2))
             self._vision_cache = (cache_key, images_vl, ref_latents)
 
         dynamic_args.ref_latents = ref_latents.copy()
+        if target is not None:
+            # latent grid of the target: the VAE downscales 8x
+            krea2_edit.remember_fitted((content_key, edit.fit), (target[0] // 8, target[1] // 8), dynamic_args.ref_latents)
+        else:
+            krea2_edit.clear_fitted()
+        dynamic_args.last_extra_generation_params.update(edit.infotext(len(images)))
         return self.text_processing_engine_qwen(prompt, images=images_vl)
 
     @torch.inference_mode()
-    def encode_vision(self, image: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def encode_vision(self, image: torch.Tensor, target: tuple[int, int] | None = None, fit: str = krea2_edit.DEFAULT_FIT, grounding_px: int = krea2_edit.DEFAULT_GROUNDING_PX) -> tuple[torch.Tensor, torch.Tensor]:
+        """The image Qwen3-VL sees (longest side capped at ``grounding_px``) and the reference latent:
+        fitted to ``target`` (height, width px) in pixel space (Krea 2 Edit ``fit`` / ``crop``), or, with
+        no target, scaled to the "Maximum Side Length for Reference Images"."""
         samples = image.movedim(-1, 1)  # b, c, h, w
         if samples.shape[1] == 1:
             samples = samples.expand(-1, 3, -1, -1)
+        samples = samples[:, :3]
 
-        _vision = resize_reference(samples, 1, 768).movedim(1, -1)[:, :, :, :3]
+        _vision = krea2_edit.grounding_resize(samples, grounding_px).movedim(1, -1)
 
-        s = resize_reference(samples)
+        s = krea2_edit.fit_pixels(samples, target[0], target[1], fit) if target is not None else resize_reference(samples)
         sample = self.forge_objects.vae.encode(s.movedim(1, -1)[:, :, :, :3])
         _latent = self.forge_objects.vae.first_stage_model.process_in(sample)
 

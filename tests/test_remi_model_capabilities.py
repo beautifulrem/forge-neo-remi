@@ -562,19 +562,20 @@ def test_remi_core_capabilities_full_branch_coverage(monkeypatch):
     assert cap_mod.active_preset() == "sd"
 
 
-def test_fibo_reference_slot_start_is_zero_indexed():
+def test_fibo_reference_slots_are_the_pipelines_image_keys():
     from backend.nn.model_capabilities import _slot_start_for_format
 
     assert _slot_start_for_format("ref_{i}") == 0
     assert _slot_start_for_format("ref_image_{i}") == 0
     assert _slot_start_for_format("Picture {i}") == 0
     assert _slot_start_for_format("<image_{i}>") == 1
+    assert _slot_start_for_format("image_{i}") == 1
 
-    # Verify live Bria Fibo 2.0 capability summary from dit_capabilities_ext aligns ref_{i} -> start=0 (ref_0)
+    # Bria Fibo 2.0's edit prompt names its images image_1, image_2, ... (one image: "image")
     summary = capability_summary_for_preset("fibo")
     assert summary["dit_name"] == "fibo"
-    assert summary["reference_slot_format"] == "ref_{i}"
-    assert summary["reference_slot_start"] == 0
+    assert summary["reference_slot_format"] == "image_{i}"
+    assert summary["reference_slot_start"] == 1
 
 
 def test_ui_types_include_capability_and_advice_fields():
@@ -623,15 +624,15 @@ def test_spectrum_script_exposes_taylorseer_and_magcache_without_breaking_slots(
 
     script = mod.SpectrumForForge()
     layout = ui.ScriptLayout(script.params(False), owner="spectrum_integrated", order=script.param_order)
-    # Positional argument slots stay untouched (16 args); forecast_mode is a tool control (arg=False)
-    assert layout.names == ["enable", *mod.PARAM_NAMES, "preset_name"]
-    assert "forecast_mode" in layout.by_name and not layout.by_name["forecast_mode"].arg
+    # The 16 earlier slots stay where they were; forecast_mode is a real 17th argument after them
+    assert layout.names == ["enable", *mod.PARAM_NAMES, "preset_name", "forecast_mode"]
+    assert layout.by_name["forecast_mode"].arg
     assert layout.by_name["forecast_mode"].values(ui.Context()) == ["Chebyshev", "TaylorSeer", "MagCache"]
 
     try:
+        # The control's action is a UI echo only: a run reads its own argument
         patch = ui.call_action(script, "set_forecast_mode", ui.ActionContext(tab="txt2img", owner="spectrum_integrated"), {"forecast_mode": "TaylorSeer"})
         assert patch == {"forecast_mode": {"value": "TaylorSeer"}}
-        assert mod.active_forecast_mode() == "TaylorSeer"
 
         class _FakePatcher:
             def __init__(self):
@@ -658,22 +659,26 @@ def test_spectrum_script_exposes_taylorseer_and_magcache_without_breaking_slots(
 
         defaults = [mod.DEFAULT[k] for k in mod.INFOTEXT_KEYS]
         p_ts = _make_p()
-        script.process_before_every_sampling(p_ts, True, *defaults, x=torch.zeros(2, 16, 8, 8))
+        script.process_before_every_sampling(p_ts, True, *defaults, "", "TaylorSeer", x=torch.zeros(2, 16, 8, 8))
         assert p_ts._spectrum_states[0].forecast_mode == "TaylorSeer"
         assert p_ts.extra_generation_params["spec_forecast_mode"] == "TaylorSeer"
 
-        # MagCache override via p.spectrum_forecast_mode or action
-        ui.call_action(script, "set_forecast_mode", ui.ActionContext(tab="txt2img", owner="spectrum_integrated"), {"forecast_mode": "MagCache"})
+        # MagCache through its argument, whatever the UI last selected
         p_mc = _make_p()
-        script.process_before_every_sampling(p_mc, True, *defaults, x=torch.zeros(2, 16, 8, 8))
+        script.process_before_every_sampling(p_mc, True, *defaults, "", "MagCache", x=torch.zeros(2, 16, 8, 8))
         assert p_mc._spectrum_states[0].forecast_mode == "MagCache"
         assert p_mc.extra_generation_params["spec_forecast_mode"] == "MagCache"
 
         # Default Chebyshev leaves spec_forecast_mode absent for exact infotext compatibility
-        ui.call_action(script, "set_forecast_mode", ui.ActionContext(tab="txt2img", owner="spectrum_integrated"), {"forecast_mode": "Chebyshev"})
         p_ch = _make_p()
-        script.process_before_every_sampling(p_ch, True, *defaults, x=torch.zeros(2, 16, 8, 8))
+        script.process_before_every_sampling(p_ch, True, *defaults, "", "Chebyshev", x=torch.zeros(2, 16, 8, 8))
         assert p_ch._spectrum_states[0].forecast_mode == "Chebyshev"
         assert "spec_forecast_mode" not in p_ch.extra_generation_params
+
+        # An older 16-value list (API payload, queued job) runs Chebyshev, not the UI's TaylorSeer
+        p_old = _make_p()
+        script.process_before_every_sampling(p_old, True, *defaults, "", x=torch.zeros(2, 16, 8, 8))
+        assert p_old._spectrum_states[0].forecast_mode == "Chebyshev"
+        assert "spec_forecast_mode" not in p_old.extra_generation_params
     finally:
         mod.set_active_forecast_mode("Chebyshev")

@@ -16,8 +16,11 @@ from backend import memory_management, utils
 from backend.diffusion_engine.anima import Anima
 from backend.diffusion_engine.chroma import Chroma
 from backend.diffusion_engine.ernie import ErnieImage
+from backend.diffusion_engine.fibo import Fibo2
+from backend.diffusion_engine.fibo1 import Fibo1
 from backend.diffusion_engine.flux import Flux
 from backend.diffusion_engine.flux2 import Flux2
+from backend.diffusion_engine.flux2_dev import Flux2Dev
 from backend.diffusion_engine.flux3 import Flux3
 from backend.diffusion_engine.krea import Krea2
 from backend.diffusion_engine.lumina import Lumina2
@@ -46,7 +49,7 @@ from backend.utils import (
 )
 from modules_forge.packages.comfy.utils import convert_diffusers_mmdit
 
-possible_models: tuple["ForgeDiffusionEngine"] = (StableDiffusion, StableDiffusionXLRefiner, StableDiffusionXL, Mugen, Chroma, Flux, Flux2, Flux3, Wan, QwenImage, QwenImage21, Krea2, Lumina2, ZImage, Anima, ErnieImage, PiD, MOSSImage)
+possible_models: tuple["ForgeDiffusionEngine"] = (StableDiffusion, StableDiffusionXLRefiner, StableDiffusionXL, Mugen, Chroma, Flux, Flux2, Flux2Dev, Flux3, Wan, QwenImage, QwenImage21, Krea2, Lumina2, ZImage, Anima, ErnieImage, PiD, MOSSImage, Fibo2, Fibo1)
 
 logger = logging.getLogger("loader")
 setup_logger(logger)
@@ -155,6 +158,24 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
             load_state_dict(model, state_dict, ignore_start="loss.")
             return model
+        if cls_name == "AutoencoderKLWan" and read_arbitrary_config(config_path).get("z_dim") == 48:  # Remi: Bria FIBO, the Wan 2.2 VAE
+            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have VAE state dict!"
+            from backend.nn.qwen21_diffusers import convert_diffusers_qwen21_vae, is_diffusers_qwen21_vae
+            from backend.nn.qwen21_vae import Wan22VAE
+
+            if is_diffusers_qwen21_vae(state_dict):
+                state_dict = convert_diffusers_qwen21_vae(state_dict)
+            config = read_arbitrary_config(config_path)
+            patch = int(config.get("patch_size", 2))
+            config = {"dim": int(config["base_dim"]), "dec_dim": int(config["decoder_base_dim"]), "z_dim": 48, "dim_mult": list(config["dim_mult"]), "num_res_blocks": int(config["num_res_blocks"]), "attn_scales": list(config["attn_scales"]), "temporal_downsample": list(config["temperal_downsample"]), "dropout": 0.0, "image_channels": int(config["in_channels"]) // (patch * patch), "patch_size": patch, "temporal_kernel": 3}
+            dtype = memory_management.vae_dtype(allowed_dtypes=[torch.bfloat16, torch.float16, torch.float32])
+
+            with no_init_weights():
+                with using_forge_operations(device=memory_management.cpu, dtype=dtype, extra_dtype="vae"):
+                    model = Wan22VAE.from_config(config)
+
+            load_state_dict(model, state_dict, ignore_start="loss.")
+            return model
         if cls_name in ["AutoencoderKLWan", "AutoencoderKLQwenImage"]:
             assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have VAE state dict!"
 
@@ -238,6 +259,27 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
             load_state_dict(model, state_dict, log_name=cls_name, ignore_start="lm_head.")
             return model
+        if cls_name == "SmolLM3ForCausalLM":  # Remi: Bria FIBO's text encoder
+            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have SmolLM3 state dict!"
+
+            from backend.nn.llm.llama import SmolLM3_3B
+
+            config = read_arbitrary_config(config_path)
+
+            quant_config = detect_quantization(state_dict)
+            storage_dtype = _detect_dtype("SmolLM3", memory_management.text_encoder_dtype(), quant_config)
+
+            if storage_dtype == "gguf":
+                with no_init_weights():
+                    with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=False, extra_dtype=storage_dtype):
+                        model = SmolLM3_3B(config)
+            else:
+                with no_init_weights():
+                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
+                        model = SmolLM3_3B(config)
+
+            load_state_dict(model, state_dict, log_name=cls_name, ignore_start="lm_head.")
+            return model
         if cls_name == "Mistral3Model":
             assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have Mistral3 state dict!"
 
@@ -256,6 +298,27 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                 with no_init_weights():
                     with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
                         model = Ministral3_3B(config)
+
+            load_state_dict(model, state_dict, log_name=cls_name)
+            return model
+        if cls_name == "Mistral3ForConditionalGeneration":  # Remi: FLUX.2 [dev]'s Mistral Small 3.x, layers 0..29
+            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have Mistral Small 3 state dict!"
+
+            from backend.nn.llm.mistral3_small import Mistral3Small24B
+
+            config = read_arbitrary_config(config_path)
+
+            quant_config = detect_quantization(state_dict)
+            storage_dtype = _detect_dtype("Mistral3", memory_management.text_encoder_dtype(), quant_config)
+
+            if storage_dtype == "gguf":
+                with no_init_weights():
+                    with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=False, extra_dtype=storage_dtype):
+                        model = Mistral3Small24B(config)
+            else:
+                with no_init_weights():
+                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
+                        model = Mistral3Small24B(config)
 
             load_state_dict(model, state_dict, log_name=cls_name)
             return model
@@ -449,7 +512,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
         # region UNet / DiT
 
-        if cls_name in ["UNet2DConditionModel", "FluxTransformer2DModel", "Flux2Transformer2DModel", "Flux3Transformer2DModel", "ChromaTransformer2DModel", "WanTransformer3DModel", "QwenImageTransformer2DModel", "QwenImage21Transformer2DModel", "Lumina2Transformer2DModel", "ZImageTransformer2DModel", "CosmosTransformer3DModel", "ErnieImageTransformer2DModel", "PiDTransformer2DModel", "Krea2Transformer2DModel", "MOSSImageTransformer"]:
+        if cls_name in ["UNet2DConditionModel", "FluxTransformer2DModel", "Flux2Transformer2DModel", "Flux3Transformer2DModel", "ChromaTransformer2DModel", "WanTransformer3DModel", "QwenImageTransformer2DModel", "QwenImage21Transformer2DModel", "Lumina2Transformer2DModel", "ZImageTransformer2DModel", "CosmosTransformer3DModel", "ErnieImageTransformer2DModel", "PiDTransformer2DModel", "Krea2Transformer2DModel", "MOSSImageTransformer", "BriaFibo2Transformer2DModel", "BriaFiboTransformer2DModel"]:
             assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have model state dict!"
             pre_func: Callable[[torch.nn.Module], torch.nn.Module] = lambda mdl: mdl
             model_loader = None
@@ -518,6 +581,14 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                 from backend.nn.krea import SingleStreamDiT
 
                 model_loader = lambda c: SingleStreamDiT(**c)
+            elif cls_name == "BriaFibo2Transformer2DModel":
+                from backend.nn.fibo2 import Fibo2Transformer
+
+                model_loader = lambda c: Fibo2Transformer(**c)
+            elif cls_name == "BriaFiboTransformer2DModel":  # Remi: Bria FIBO (v1)
+                from backend.nn.fibo1 import Fibo1Transformer
+
+                model_loader = lambda c: Fibo1Transformer(**c)
             elif cls_name == "Flux3Transformer2DModel":
                 from backend.nn.flux3 import Flux3 as Flux3DiT
 
@@ -636,6 +707,7 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
 
     from backend.nn.anima_diffusers import convert_diffusers_wan_vae, is_diffusers_anima_text_conditioner, is_diffusers_wan_vae
     from backend.nn.anima_qwen35 import is_qwen35_4b_state_dict, qwen35_4b_needed_key
+    from backend.nn.llm.mistral3_small import is_mistral3_small_state_dict, normalize_mistral3_small_key
     from backend.nn.qwen21_diffusers import convert_diffusers_qwen21_vae, is_diffusers_qwen21_vae
 
     #   flux 2
@@ -925,6 +997,15 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
             target = k if k.startswith(("model.", "lm_head.")) else f"model.{k}"
             sd[f"{text_encoder_key_prefix}qwen3_{size}.transformer.{target}"] = v
 
+    elif is_mistral3_small_state_dict(asd):
+        # Remi: FLUX.2 [dev]'s Mistral Small 3.x (Comfy-Org repacks, Diffusers / HF layouts); only layers 0..29 are read
+        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}mistral3_24b.")]
+        for k in keys_to_delete:
+            del sd[k]
+        for k, v in asd.items():
+            if (norm_k := normalize_mistral3_small_key(k)) is not None:
+                sd[f"{text_encoder_key_prefix}mistral3_24b.transformer.{norm_k}"] = v
+
     elif "model.layers.0.post_attention_layernorm.weight" in asd:
         weight: torch.Tensor = asd["model.layers.0.post_attention_layernorm.weight"]
         assert weight.shape[0] == 3072
@@ -993,10 +1074,37 @@ def process_pid(state_dict: dict[str, torch.Tensor]):
     state_dict.update(out)
 
 
+class UnsupportedModelError(ValueError):
+    """A checkpoint this WebUI recognises but cannot run: said plainly, instead of a
+    KeyError from whichever converter the keys happen to resemble."""
+
+
+_UNSUPPORTED_LAYOUTS: tuple[tuple[str, str], ...] = ()  # (key suffix, family name) of recognised layouts no loader runs
+
+
+def refuse_unsupported_layouts(sd, path) -> None:
+    for suffix, name in _UNSUPPORTED_LAYOUTS:
+        if any(key == suffix or key.endswith("." + suffix) for key in sd):
+            raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet")
+
+
+def refuse_unsupported_diffusers_dir(path) -> None:
+    """A Diffusers folder no loader claimed: name its pipeline instead of failing to open a directory."""
+    index = os.path.join(os.fspath(path), "model_index.json")
+    if not os.path.isfile(index):
+        return
+    import json
+
+    with open(index, "r", encoding="utf-8") as stream:
+        pipeline = (json.load(stream) or {}).get("_class_name") or "unknown"
+    raise UnsupportedModelError(f"{os.path.basename(os.path.normpath(os.fspath(path)))}: Diffusers pipeline {pipeline} is not supported")
+
+
 def _load_unet(path: os.PathLike):
     import huggingface_guess
 
     sd, metadata = load_torch_file(path, return_metadata=True)
+    refuse_unsupported_layouts(sd, path)
     sd, metadata = convert_quantization(sd, metadata)
     sd = preprocess_state_dict(sd)
     guess = huggingface_guess.guess(sd)
@@ -1008,6 +1116,7 @@ def _load_diffuser(path: os.PathLike):
     import huggingface_guess
 
     sd, metadata = load_torch_file(path, return_metadata=True)
+    refuse_unsupported_layouts(sd, path)
     sd, metadata = convert_quantization(sd, metadata)
     if (sd := convert_diffusers_mmdit(sd, "")) is None:
         raise ModuleNotFoundError("Failed to recognize model...")
@@ -1068,6 +1177,9 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
     try:
         if is_diffusers_checkpoint_dir(path):
             sd, metadata, guess = _load_diffusers_dir(path)
+        elif os.path.isdir(path):
+            refuse_unsupported_diffusers_dir(path)
+            raise UnsupportedModelError(f"{os.path.basename(os.path.normpath(os.fspath(path)))}: not a model folder this WebUI can load")
         else:
             try:
                 sd, metadata, guess = _load_unet(path)
@@ -1120,6 +1232,12 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
         if connector := connector_config(state_dict["transformer"], metadata=metadata):
             guess.unet_config["semantic_connector"] = connector
         process_anima(state_dict["transformer"], state_dict["text_encoder"], keep_in_dit=connector is not None)
+    if "Z-Image" in guess.huggingface_repo:  # Remi: Turbo / Base / Omni / Edit share one repo config
+        from backend.nn.zimage_variant import detect_zimage_variant
+
+        guess.zimage_variant = detect_zimage_variant(state_dict["transformer"], path=path, metadata=metadata)
+        meta = metadata or {}
+        guess.zimage_siglip_dirs = (meta["zimage_siglip_dir"], meta["zimage_siglip_processor_dir"]) if meta.get("zimage_siglip_dir") else None
     if "PiD" in guess.huggingface_repo:
         process_pid(state_dict["transformer"])
         state_dict["vae"]["_dim"] = guess.unet_config["lq_latent_channels"]
@@ -1142,13 +1260,19 @@ def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = No
     backend.args.dynamic_args.edit = "qwen" in str(sd).lower() and "edit" in str(sd).lower()
     backend.args.dynamic_args.qwen21 = "Qwen-Image-2.1" in repo_name
     backend.args.dynamic_args.nunchaku = getattr(estimated_config, "nunchaku", False)
-    backend.args.dynamic_args.klein = "klein" in repo_name
+    backend.args.dynamic_args.klein = "klein" in repo_name or "FLUX.2-dev" in repo_name  # Remi: the FLUX.2 schedule for [dev] too
     backend.args.dynamic_args.wan = "Wan" in repo_name
     backend.args.dynamic_args.pid = "PiD" in repo_name
     backend.args.dynamic_args.anima = "Anima" in repo_name
     backend.args.dynamic_args.krea2 = "Krea-2" in repo_name
     backend.args.dynamic_args.moss = "MOSS-Image" in repo_name
     backend.args.dynamic_args.flux3 = "FLUX.3" in repo_name
+    backend.args.dynamic_args.fibo = "Fibo-2.0" in repo_name
+    backend.args.dynamic_args.zimage_omni = getattr(estimated_config, "zimage_variant", None) in ("omni", "edit")
+    if "Fibo-2.0" in repo_name:  # Dev and Edit Turbo share one layout: the file or folder name tells them apart
+        from backend.nn.fibo2 import is_fibo2_turbo_path
+
+        estimated_config.unet_config["is_edit_turbo"] = is_fibo2_turbo_path(sd)
 
     if "xl" in repo_name and "rectified" in str(sd).lower():
         estimated_config.sampling_settings["RF"] = True
@@ -1182,7 +1306,7 @@ def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = No
     yaml_pred_type = None
 
     if os.path.isfile(config_filename):
-        with open(config_filename, "r") as stream:
+        with open(config_filename, "r", encoding="utf-8") as stream:
             yaml_config: dict[str, dict] = yaml.safe_load(stream)
 
         _params: dict[str, dict] = yaml_config.get("model", {}).get("params", {})

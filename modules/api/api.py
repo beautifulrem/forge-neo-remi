@@ -427,15 +427,7 @@ def refuse_deep_settings(values, what: str):
 
 class Api:
     def __init__(self, app: FastAPI, queue_lock: Lock):
-        if shared.cmd_opts.api_auth:
-            self.credentials = {}
-            for auth in shared.cmd_opts.api_auth.split(","):
-                auth = auth.strip()
-                if not auth:
-                    continue
-                user, sep, password = auth.partition(":")
-                if sep and user:
-                    self.credentials[user] = password
+        self._read_api_auth()
 
         self.router = APIRouter()
         self.app = app
@@ -472,9 +464,7 @@ class Api:
         self.add_api_route("/sdapi/v1/extensions", self.get_extensions_list, methods=["GET"], response_model=list[models.ExtensionItem])
 
         if shared.cmd_opts.api_server_stop:
-            self.add_api_route("/sdapi/v1/server-kill", self.kill_webui, methods=["POST"])
-            self.add_api_route("/sdapi/v1/server-restart", self.restart_webui, methods=["POST"])
-            self.add_api_route("/sdapi/v1/server-stop", self.stop_webui, methods=["POST"])
+            self._add_server_stop_routes()
 
         self.default_script_arg_txt2img = []
         self.default_script_arg_img2img = []
@@ -495,6 +485,34 @@ class Api:
         from remi.networks import embedding_database
 
         self.embedding_db = embedding_database()  # shared with /api/v2/networks/embeddings
+
+    def _read_api_auth(self):
+        if shared.cmd_opts.api_auth:
+            self.credentials = {}
+            for auth in shared.cmd_opts.api_auth.split(","):
+                auth = auth.strip()
+                if not auth:
+                    continue
+                user, sep, password = auth.partition(":")
+                if sep and user:
+                    self.credentials[user] = password
+
+    def _add_server_stop_routes(self):
+        self.add_api_route("/sdapi/v1/server-kill", self.kill_webui, methods=["POST"])
+        self.add_api_route("/sdapi/v1/server-restart", self.restart_webui, methods=["POST"])
+        self.add_api_route("/sdapi/v1/server-stop", self.stop_webui, methods=["POST"])
+
+    @classmethod
+    def server_stop_routes(cls, app: FastAPI) -> "Api":
+        """Remi: ``--api-server-stop`` without ``--api`` / ``--nowebui`` mounts only
+        ``/sdapi/v1/server-kill|restart|stop``, behind the same logins as the rest of
+        ``/sdapi`` (``--api-auth``, else the WebUI login: remi.server.auth.sdapi_refusal)."""
+
+        api = cls.__new__(cls)
+        api.app = app
+        api._read_api_auth()
+        api._add_server_stop_routes()
+        return api
 
     def add_api_route(self, path: str, endpoint, **kwargs):
         if shared.cmd_opts.api_auth:

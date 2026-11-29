@@ -1,6 +1,8 @@
 """The ported panel: params() declares what the Gradio ui() did, plus the
 Presets box's name (a trailing argument processing ignores; Gradio kept it
-out of the script arguments). Apply / Save / Delete are actions."""
+out of the script arguments) and the forecasting mode (added after the
+Gradio era, last so older argument lists still line up). Apply / Save /
+Delete are actions."""
 
 import json
 import pathlib
@@ -16,6 +18,7 @@ from lib_spectrum.presets import DEFAULTS, INFOTEXT_KEYS, PresetManager  # noqa:
 
 SCRIPT = ROOT / "scripts" / "spectrum.py"
 PRESET_NAME = {15: {"kind": "choice", "label": "Preset Name", "default": "", "choices": [], "infotext": None, "paste": False, "preset": None}}
+FORECAST_MODE = {16: {"kind": "choice", "label": "Forecasting Mode", "default": "Chebyshev", "choices": ["Chebyshev", "TaylorSeer", "MagCache"], "infotext": "spec_forecast_mode", "paste": True, "preset": None}}
 SETTINGS = [0.5, 3, 0.2, 3, 0.1, 4, 0.8, 2, 12, "SEA (auto-calibrated)", 0.3, 3.0, "Legacy / fastest", True]
 
 
@@ -45,14 +48,14 @@ def _call(action, values):
 @pytest.mark.parametrize("tab", harness.TABS)
 def test_params_match_the_legacy_ui(tab):
     layout = harness.script_layout(spectrum.SpectrumForForge(), tab)
-    harness.assert_matches_snapshot(layout, harness.load_snapshot(SCRIPT, tab), PRESET_NAME)
+    harness.assert_matches_snapshot(layout, harness.load_snapshot(SCRIPT, tab), {**PRESET_NAME, **FORECAST_MODE})
 
 
 def test_arguments_are_the_script_argument_table():
     layout = harness.script_layout(spectrum.SpectrumForForge())
-    assert layout.names == ["enable", *spectrum.PARAM_NAMES, "preset_name"]
+    assert layout.names == ["enable", *spectrum.PARAM_NAMES, "preset_name", "forecast_mode"]
     assert [layout.by_name[name].infotext for name in spectrum.PARAM_NAMES] == list(INFOTEXT_KEYS)
-    assert layout.values_to_args({}) == [False, *DEFAULTS, ""]
+    assert layout.values_to_args({}) == [False, *DEFAULTS, "", "Chebyshev"]
 
 
 def test_save_stores_the_settings_and_selects_the_name(presets):
@@ -176,7 +179,7 @@ def test_the_name_choices_follow_the_saved_presets(presets):
     layout = harness.script_layout(spectrum.SpectrumForForge())
     node = layout.by_name["preset_name"]
     assert node.values(ui.Context()) == ["x"] and node.allow_custom
-    assert layout.values_to_args({"preset_name": "a new name"})[-1] == "a new name"
+    assert layout.values_to_args({"preset_name": "a new name"})[-2] == "a new name"
 
 
 def test_schema_export():

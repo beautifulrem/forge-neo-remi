@@ -52,21 +52,28 @@ def patch_sd_negpip(instance: "NegPiP", cls: "NegPiP", *, unpatch=False):
 # ================================================================================ #
 
 
-class Counter:
-    def __init__(self, xl: bool):
-        self.count: int = 0
-        self.limit: int = 70 if xl else 16
-        self.p: bool = True
+COND, UNCOND = 0, 1  # transformer_options["cond_or_uncond"] labels (calc_cond_uncond_batch)
 
-    def counter(self) -> bool:
-        outpn = self.p
 
-        self.count += 1
-        if self.count == self.limit:
-            self.p = not self.p
-            self.count = 0
+def _row_labels(options, rows: int) -> list[int] | None:
+    """Whether each of the ``rows`` of an attention call is the prompt's
+    (COND) or the negative prompt's (UNCOND), from the labels Forge's
+    ``calc_cond_uncond_batch`` gives each model call: one per chunk of
+    ``sigmas.shape[0]`` rows, in call order. A call batches [uncond, cond]
+    when they concatenate and fit, else runs them one by one (always on MPS
+    and CPU; also on CUDA when their chunk counts differ); MultiDiffusion
+    repeats the chunks once per tile. None when the call carries no labels."""
 
-        return outpn
+    labels = options.get("cond_or_uncond") if isinstance(options, dict) else None
+    if not labels:
+        return None
+    sigmas = options.get("sigmas")
+    per = int(sigmas.shape[0]) if isinstance(sigmas, torch.Tensor) and sigmas.ndim > 0 else 0
+    if per <= 0 or rows % (per * len(labels)):
+        if rows % len(labels):
+            return None
+        per = rows // len(labels)
+    return [labels[(row // per) % len(labels)] for row in range(rows)]
 
 
 def _hook_forward(cls: "NegPiP", module: "CrossAttention", remove: bool):
@@ -80,7 +87,6 @@ def _hook_forward(cls: "NegPiP", module: "CrossAttention", remove: bool):
                 detached[0] = True
         return
 
-    counter = Counter(cls.is_xl)
     orig_forward = module.forward
     # Closure flag, not a function attribute: @wraps copies __dict__ into
     # wrappers built later on top of this one.
@@ -92,51 +98,41 @@ def _hook_forward(cls: "NegPiP", module: "CrossAttention", remove: bool):
         if detached[0]:
             return orig_forward(x, context, value, mask, *args, **kwargs)
 
-        @torch.inference_mode()
-        def sub_forward(x, context, mask, conds, c_tokens, unconds, uc_tokens):
-            if x.shape[0] == cls.batch_size * 2:
-                if cls.rev:
-                    contn, contp = context.chunk(2)
-                    ixn, ixp = x.chunk(2)
-                else:
-                    contp, contn = context.chunk(2)
-                    ixp, ixn = x.chunk(2)
-
-                if conds is not None:
-                    if contp.shape[0] != conds.shape[0]:
-                        conds = conds.expand(contp.shape[0], -1, -1)
-                    contp = torch.cat((contp, conds), 1)
-                if unconds is not None:
-                    if contn.shape[0] != unconds.shape[0]:
-                        unconds = unconds.expand(contn.shape[0], -1, -1)
-                    contn = torch.cat((contn, unconds), 1)
-
-                xp = _main_forward(cls, module, ixp, contp, value, mask, c_tokens)
-                xn = _main_forward(cls, module, ixn, contn, value, mask, uc_tokens)
-
-                out = torch.cat([xn, xp]) if cls.rev else torch.cat([xp, xn])
-                return out
-
-            else:
-                tokens = []
-                concon = counter.counter()
-                if context.shape[1] == cls.c_len * 77 and concon:
-                    if conds is not None:
-                        if context.shape[0] != conds.shape[0]:
-                            conds = conds.expand(context.shape[0], -1, -1)
-                        context = torch.cat([context, conds], 1)
-                        tokens = c_tokens
-                elif context.shape[1] == cls.uc_len * 77 and concon:
-                    if unconds is not None:
-                        if context.shape[0] != unconds.shape[0]:
-                            unconds = unconds.expand(context.shape[0], -1, -1)
-                        context = torch.cat([context, unconds], 1)
-                        tokens = uc_tokens
-
-                return _main_forward(cls, module, x, context, value, mask, tokens)
+        # The rows' labels, not their count, a call counter or the sampler
+        # name: Forge always batches [uncond, cond], and runs them as separate
+        # calls (uncond or cond first) on MPS / CPU, in low memory and when
+        # their chunk counts differ. Without labels (a caller outside the
+        # sampling function) the attention is left as it is.
+        labels = _row_labels(kwargs.get("transformer_options"), x.shape[0])
+        if labels is None:
+            return _main_forward(cls, module, x, context, value, mask, 0)
 
         # Every negative target of the current step, joined into one block
-        return sub_forward(x, context, mask, cls.conds, cls.c_tokens, cls.unconds, cls.uc_tokens)
+        targets = {COND: (cls.conds, cls.c_tokens), UNCOND: (cls.unconds, cls.uc_tokens)}
+        runs = []  # (first row, end row, label) of each run of rows with one label
+        for row, label in enumerate(labels):
+            if runs and runs[-1][2] == label:
+                runs[-1][1] = row + 1
+            else:
+                runs.append([row, row + 1, label])
+        if all(targets.get(label, (None, 0))[0] is None for _start, _end, label in runs):
+            return _main_forward(cls, module, x, context, value, mask, 0)
+
+        outs = []
+        for start, end, label in runs:
+            ctx, val = context[start:end], None if value is None else value[start:end]
+            extra, tokens = targets.get(label, (None, 0))
+            if extra is None:
+                tokens = 0
+            else:
+                # The batch rows share their targets (_getScheduledNegPip): one
+                # row of them fits any row count (a subset, tiles)
+                extra = extra[:1].expand(end - start, -1, -1).to(device=ctx.device, dtype=ctx.dtype)
+                ctx = torch.cat([ctx, extra], 1)
+                if val is not None:
+                    val = torch.cat([val, extra.to(val)], 1)
+            outs.append(_main_forward(cls, module, x[start:end], ctx, val, mask, tokens))
+        return outs[0] if len(outs) == 1 else torch.cat(outs)
 
     module._negpip_restore = (forward, install_forward_override(module, forward), detached)
 

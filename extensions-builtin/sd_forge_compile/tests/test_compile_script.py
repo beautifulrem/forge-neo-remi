@@ -226,3 +226,66 @@ def test_qwen21_per_block_installs_only_on_qwen21_and_tracks_automatic_fallbacks
     script.process_batch(_Process(kmodel, anima=False, qwen21=True), "Disable")
     assert not AnimaBlockCompileManager.is_installed(kmodel)
     assert _config(kmodel) is None
+
+
+def _torch_compile_recorder(monkeypatch):
+    calls = []
+    real_compile = torch.compile
+
+    def fake_compile(model, **kwargs):
+        options = kwargs.get("options")
+        # torch.compile's own argument rules (torch/__init__.py): mode and options exclude each other
+        if kwargs.get("mode") is not None and options is not None:
+            raise RuntimeError("Either mode or options can be specified, but both can't be specified at the same time.")
+        calls.append({"model": model, **kwargs, "options": dict(options or {})})
+        if options:
+            options.pop("guard_filter_fn", None)  # what the real torch.compile does to the caller's dict
+        return model
+
+    monkeypatch.setattr(compile_script.torch, "compile", fake_compile)
+    assert real_compile is not fake_compile
+    return calls
+
+
+def test_every_whole_model_preset_passes_torch_compile_argument_rules(monkeypatch):
+    for preset in ("guard_filter_fn", "dynamic", "max-autotune", "max-autotune-no-cudagraphs", "reduce-overhead"):
+        calls = _torch_compile_recorder(monkeypatch)
+        kmodel = _KModel()
+        _script().process_batch(_Process(kmodel, anima=False), preset)
+        assert _config(kmodel) == preset
+        assert kmodel.apply_model(3) == 3
+        assert len(calls) == 1, preset
+        assert "guard_filter_fn" in calls[0]["options"], preset
+    assert calls[0]["options"]["triton.cudagraphs"] is True  # reduce-overhead's inductor options
+
+
+def test_a_recompiled_model_keeps_the_guard_filter(monkeypatch):
+    calls = _torch_compile_recorder(monkeypatch)
+    kmodel = _KModel()
+    _script().process_batch(_Process(kmodel, anima=False), "guard_filter_fn")
+    kmodel.apply_model(1)
+    delattr(kmodel, "_forge_compiled_model")  # what a model reload does
+    kmodel.apply_model(1)
+    assert len(calls) == 2
+    assert all("guard_filter_fn" in call["options"] for call in calls)
+
+
+def test_fresh_compile_config_gives_each_call_its_own_options():
+    from anima_block_compile import block_compile_config, fresh_compile_config
+
+    config = block_compile_config(lambda entries: [True for _ in entries])
+    first, second = fresh_compile_config(config), fresh_compile_config(config)
+    first["options"].pop("guard_filter_fn")
+    assert "guard_filter_fn" in second["options"] and "guard_filter_fn" in config["options"]
+    assert fresh_compile_config({"backend": "eager"}) == {"backend": "eager"}
+
+
+def test_every_whole_model_preset_is_accepted_by_the_real_torch_compile(monkeypatch):
+    real_compile = torch.compile
+    for preset in ("guard_filter_fn", "dynamic", "max-autotune", "max-autotune-no-cudagraphs", "reduce-overhead"):
+        calls = _torch_compile_recorder(monkeypatch)
+        kmodel = _KModel()
+        _script().process_batch(_Process(kmodel, anima=False), preset)
+        kmodel.apply_model(0)
+        config = {key: value for key, value in calls[0].items() if key != "model"}
+        real_compile(torch.nn.Identity(), **config)  # lazy: argument checks only, nothing is compiled

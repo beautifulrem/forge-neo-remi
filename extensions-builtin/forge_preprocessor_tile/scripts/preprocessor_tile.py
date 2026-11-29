@@ -1,5 +1,6 @@
 import torch
 
+from backend.sampling.condition import repeat_to_batch_size
 from modules_forge.supported_preprocessor import Preprocessor, PreprocessorParameter
 from modules_forge.shared import add_supported_preprocessor
 
@@ -55,6 +56,19 @@ class PreprocessorTileColorFix(PreprocessorTile):
             sigmas = transformer_options['sigmas'].to(h)
             return sigmas.repeat(h.shape[0] // sigmas.shape[0])[:, None, None, None]
 
+        def row_latents(h, transformer_options):
+            # the control image's latent per row: the call's images (batch_indices: a subset of the
+            # batch, else all of them) as the host maps the hint's rows, once per chunk (cond, uncond)
+            images = latent.to(h)
+            if images.shape[0] == 1:
+                return images
+            count = transformer_options['sigmas'].shape[0]
+            indices = transformer_options.get('batch_indices')
+            if indices is not None:
+                images = images[torch.as_tensor(indices, device=images.device) % images.shape[0]]
+            images = repeat_to_batch_size(images, count)
+            return images.repeat(h.shape[0] // count, 1, 1, 1)
+
         def block_proc(h, flag, transformer_options):
             location, block_id = transformer_options['block']
             cond_mark = transformer_options['cond_mark'][:, None, None, None]  # cond is 0
@@ -69,7 +83,7 @@ class PreprocessorTileColorFix(PreprocessorTile):
                 eps_estimation = h[:, :4]
                 denoised = self.x_input_sigma_space - eps_estimation * sigma
 
-                denoised = denoised - blur(denoised, k) + blur(latent.to(denoised), k)
+                denoised = denoised - blur(denoised, k) + blur(row_latents(denoised, transformer_options), k)
 
                 if isinstance(self.sharpness, float):
                     detail_weight = float(self.sharpness) * 0.01
