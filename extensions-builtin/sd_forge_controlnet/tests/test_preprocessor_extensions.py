@@ -25,11 +25,11 @@ SCRIPTS = [
 ]
 
 PROBE = """
-import importlib.util, json, sys
+import importlib.util, json, os, sys
 from remi.testing import webui_state
 with webui_state():
     for index, script in enumerate({scripts!r}):
-        folder = script.rsplit("/scripts/", 1)[0]
+        folder = os.path.dirname(os.path.dirname(script))
         sys.path.insert(0, folder)
         spec = importlib.util.spec_from_file_location(f"cn_ext_{{index}}", script)
         spec.loader.exec_module(importlib.util.module_from_spec(spec))

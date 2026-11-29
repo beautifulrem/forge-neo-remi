@@ -147,6 +147,7 @@ class StartupVersionCheckTests(unittest.TestCase):
         self.assertNotIn("expected_torch", ast.unparse(check))
 
 
+@unittest.skipUnless(os.name == "posix", "Unix launcher (webui.sh)")
 class UnixLauncherTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="remi launch ")

@@ -431,8 +431,10 @@ def test_the_extras_video_clip_must_be_a_file_on_the_server(webui, monkeypatch, 
     urls = ("http://169.254.169.254/latest/meta-data", "https://example.com/a.mp4", "file:" + str(clip), "concat:" + str(clip) + "|" + str(clip), "subfile,,start,0,end,1,,:" + str(clip), "rtmp://cam", "clip12:30.mp4", ":clip.mp4", "data:video/mp4;base64,AAAA")
     for value in urls:
         assert errors(value) == [("video_input", not_a_path, None)], value
-    os.mkfifo(tmp_path / "pipe")
-    for value in (str(tmp_path / "missing.mp4"), str(tmp_path), "/dev/zero", str(tmp_path / "pipe"), "C:\\videos\\clip.mp4", "x\0y"):
+    special = [str(tmp_path / "pipe")] if hasattr(os, "mkfifo") else []  # no FIFOs on Windows
+    if special:
+        os.mkfifo(special[0])
+    for value in (str(tmp_path / "missing.mp4"), str(tmp_path), "/dev/zero", *special, "C:\\videos\\clip.mp4", "x\0y"):
         assert errors(value) == [("video_input", f"{value} is not a file on the server", "{{path}} is not a file on the server")], value
     assert errors("") == [("video_input", "a video file is required", None)]
     assert errors(str(tmp_path / "a:b.mp4")) != [("video_input", not_a_path, None)]  # an absolute path is never a protocol

@@ -39,6 +39,15 @@ def schema_files(out: str) -> dict[str, str]:
         return {os.path.join(out, f"{tab}.json"): render(tab_schema(tab)) for tab in TABS}
 
 
+
+def _shown(path: str) -> str:
+    """A path for the messages: relative to the repository, or whole when it is on another drive
+    (Windows: relpath has no answer across drives)."""
+    try:
+        return os.path.relpath(path, ROOT)
+    except ValueError:
+        return os.path.abspath(path)
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="fail when a fixture is out of date instead of writing it")
@@ -59,7 +68,7 @@ def main() -> int:
             except OSError:
                 current = ""
             if current != text:
-                stale.append(os.path.relpath(path, ROOT))
+                stale.append(_shown(path))
         for path in stale:
             print(f"{path} is out of date; run webui/tools/dump_schemas.py")
         # a fixture of a tab that is gone: the SPA's contract tests would still render it
@@ -67,13 +76,13 @@ def main() -> int:
         written = {os.path.basename(path) for path in files}
         orphans = sorted(name for name in (os.listdir(out) if os.path.isdir(out) else []) if name.endswith(".json") and name not in written and name not in OTHER_FIXTURES)
         for name in orphans:
-            print(f"{os.path.relpath(os.path.join(out, name), ROOT)} is no tab's schema any more; delete it")
+            print(f"{_shown(os.path.join(out, name))} is no tab's schema any more; delete it")
         return 1 if stale or orphans else 0
     os.makedirs(options.out, exist_ok=True)
     for path, text in files.items():
         with open(path, "w", encoding="utf-8") as file:
             file.write(text)
-        print("wrote", os.path.relpath(path, ROOT))
+        print("wrote", _shown(path))
     return 0
 
 

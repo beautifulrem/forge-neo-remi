@@ -330,7 +330,7 @@ def test_cleanup_temp_dir_removes_only_pngs(webui, tmp_path, monkeypatch):
         (tmp_path / name).write_bytes(b"x")
     monkeypatch.setattr(shared.opts, "temp_dir", str(tmp_path), raising=False)
     launch.cleanup_temp_dir()
-    assert sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*") if path.is_file()) == ["a/keep.jpg", "keep.txt"]
+    assert sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*") if path.is_file()) == ["a/keep.jpg", "keep.txt"]
 
     for value in ("", str(tmp_path / "missing")):
         monkeypatch.setattr(shared.opts, "temp_dir", value, raising=False)

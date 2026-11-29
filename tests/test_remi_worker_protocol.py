@@ -123,7 +123,9 @@ def test_subprocess_worker_real_ipc_and_crash_recovery(tmp_path):
         )
         assert res1.status == "completed"
         assert res1.output_file_ids == ["out-ok-1"]
-        assert f"pid={first_pid}" in (res1.infotext or "")
+        # a Windows venv's python.exe is a launcher that starts the interpreter as its child
+        if not (sys.platform == "win32" and sys.prefix != sys.base_prefix):
+            assert f"pid={first_pid}" in (res1.infotext or "")
         assert len(progress_seen) == 2 and len(previews_seen) == 1
 
         # Trigger OOM/SIGKILL crash inside child worker -> supervisor MUST recover automatically!

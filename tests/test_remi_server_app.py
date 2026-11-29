@@ -910,3 +910,18 @@ def test_openapi_error_schemas_and_diagnostics_advice_properties(server):
 
 
 # endregion
+
+
+def test_web_types_do_not_come_from_the_windows_registry(monkeypatch):
+    """A registry that maps .js to text/plain (an editor set it) made every module script of the SPA
+    fail to load under nosniff: the server registers the web types itself."""
+    import importlib
+    import mimetypes
+
+    import remi.server
+
+    monkeypatch.setitem(mimetypes.types_map, ".js", "text/plain")
+    importlib.reload(remi.server)
+    assert mimetypes.guess_type("index-abc.js")[0] == "text/javascript"
+    assert mimetypes.guess_type("index-abc.mjs")[0] == "text/javascript"
+    assert mimetypes.guess_type("index-abc.css")[0] == "text/css"

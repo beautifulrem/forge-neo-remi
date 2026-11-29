@@ -25,6 +25,15 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def _a_windows_cxx_for_the_compile_precheck(monkeypatch):
+    """The compile script refuses per-block compile on Windows without Inductor's C++ compiler
+    ($CXX, default MSVC ``cl``); the tests stub torch.compile, so any executable stands for it.
+    A test of the precheck itself sets or clears CXX."""
+    if sys.platform == "win32":
+        monkeypatch.setenv("CXX", sys.executable)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_api_auth_throttle():
     """Failed --api-auth logins are counted process-wide; tests start clean."""
     from remi.server.auth import API_AUTH_THROTTLE

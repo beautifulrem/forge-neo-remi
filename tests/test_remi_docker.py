@@ -16,6 +16,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -106,7 +107,7 @@ def test_all_user_data_is_in_the_data_folder():
     assert "/internal/ping" in PUBLIC_PATHS and "localhost:7860/internal/ping" in DOCKERFILE
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.skipif(shutil.which("bash") is None or sys.platform == "win32", reason="needs bash (on Windows, bash is WSL's launcher)")
 def test_the_entrypoint_parses():
     assert subprocess.run(["bash", "-n", str(DOCKER / "entrypoint.sh")], capture_output=True).returncode == 0
 

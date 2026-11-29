@@ -1,3 +1,4 @@
+import sys
 import os
 import threading
 import time
@@ -44,7 +45,8 @@ def test_seeding_copies_under_the_edit_lock_and_never_leaves_a_partial_file(tmp_
     monkeypatch.setattr(anima_user_data.shutil, "copyfileobj", copy)
     monkeypatch.setattr(anima_user_data, "_UMASK", 0o022)
     assert read_json_object(data_file("some-extension", "templates.json", seed=seed)) == {"default": 1}
-    assert os.stat(target).st_mode & 0o777 == 0o644
+    if sys.platform != "win32":  # no POSIX modes
+        assert os.stat(target).st_mode & 0o777 == 0o644
 
 
 def test_unreadable_files_raise_instead_of_reading_as_empty(tmp_path):
@@ -63,10 +65,11 @@ def test_atomic_write_keeps_permissions_and_leaves_no_temp_file(tmp_path, monkey
     monkeypatch.setattr(anima_user_data, "_UMASK", 0o022)
     path = tmp_path / "state.json"
     write_json_atomic(path, {"a": 1})
-    assert os.stat(path).st_mode & 0o777 == 0o644
+    posix = sys.platform != "win32"  # no POSIX modes
+    assert not posix or os.stat(path).st_mode & 0o777 == 0o644
     os.chmod(path, 0o600)
     write_json_atomic(path, {"a": 2})
-    assert os.stat(path).st_mode & 0o777 == 0o600 and read_json_object(path) == {"a": 2}
+    assert (not posix or os.stat(path).st_mode & 0o777 == 0o600) and read_json_object(path) == {"a": 2}
 
     monkeypatch.setattr(anima_user_data.json, "dumps", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("disk full")))
     with pytest.raises(RuntimeError):
@@ -75,6 +78,7 @@ def test_atomic_write_keeps_permissions_and_leaves_no_temp_file(tmp_path, monkey
     assert [entry.name for entry in tmp_path.iterdir()] == ["state.json"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no umask on Windows")
 def test_the_process_umask_is_read_without_changing_it():
     previous = os.umask(0o077)
     try:

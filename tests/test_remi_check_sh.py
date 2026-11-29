@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[1]
 CHECK = REPO / "tools" / "check.sh"
 OTHER_STEPS = "env,ruff,pytest,contract,i18n,pnpm,api-docs,perf,e2e"
 
-pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="tools/check.sh is a bash script")
+pytestmark = pytest.mark.skipif(shutil.which("bash") is None or sys.platform == "win32", reason="tools/check.sh is a bash script (on Windows, bash is WSL's launcher)")
 
 
 @pytest.fixture

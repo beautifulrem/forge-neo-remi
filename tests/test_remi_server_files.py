@@ -4,6 +4,7 @@ import dataclasses
 import io
 import os
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
@@ -1428,7 +1429,8 @@ def test_register_output_rejects_in_base_symlink_to_in_base_dir_followed_by_dotd
 
     store = FileStore(real_root)
     try:
-        with pytest.raises(FileError, match="escapes"):
+        # Windows resolves ".." before the link (the path names a missing in-base file): never registered
+        with pytest.raises((FileError, FileNotFoundError) if sys.platform == "win32" else FileError, match=None if sys.platform == "win32" else "escapes"):
             store.register_output(real_root / "outputs" / "sub" / "to_root" / ".." / "outside" / "secret.png")
         assert store.register_output(real_root / "outputs" / "sub" / "to_root" / "outputs" / "sub" / "legit.png").kind == "output"
         assert store.register_output(outside / "external.png").kind == "output"

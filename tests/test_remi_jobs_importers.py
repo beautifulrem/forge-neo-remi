@@ -10,6 +10,7 @@ import json
 import os
 import pickle
 import sqlite3
+import sys
 import zlib
 
 import numpy as np
@@ -476,7 +477,7 @@ def test_source_paths_and_counts(webui, tmp_path, monkeypatch):
 def test_a_database_in_a_folder_with_uri_characters_is_counted(tmp_path):
     """The database opens read-only through a file: URI; %, ? and # in its path are escaped."""
 
-    folder = tmp_path / "a%25b?#c"
+    folder = tmp_path / ("a%25b#c" if sys.platform == "win32" else "a%25b?#c")  # no ? in a Windows file name
     folder.mkdir()
     db = sqlite3.connect(folder / "tasks.sqlite3")
     db.execute("CREATE TABLE task (id TEXT)")
@@ -524,7 +525,8 @@ def test_an_image_path_spelling_the_output_folder_in_another_case_is_imported(tm
     if not (tmp_path / "out").exists():
         pytest.skip("this volume tells letter case apart")
     roots = [os.path.realpath(tmp_path / "Out")]
-    assert importers._resolve_image_path(str(tmp_path / "out" / "x.png"), roots) == str(tmp_path / "out" / "x.png")
+    # Windows answers with the folder's own spelling, macOS keeps the one given: the same file
+    assert os.path.normcase(importers._resolve_image_path(str(tmp_path / "out" / "x.png"), roots)) == os.path.normcase(str(tmp_path / "out" / "x.png"))
     assert importers._resolve_image_path(str(tmp_path / "Outer.png"), roots) is None
 
 

@@ -4,6 +4,7 @@ history / favorites store, translation providers and the
 
 import json
 import sqlite3
+import sys
 import threading
 import time
 from contextlib import closing
@@ -556,7 +557,7 @@ def test_legacy_imports(store, tmp_path):
 def test_a_legacy_database_in_a_folder_with_uri_characters_is_read(store, tmp_path):
     """The database opens read-only through a file: URI; %, ? and # in its path are escaped."""
 
-    folder = tmp_path / "a%25b?#c"
+    folder = tmp_path / ("a%25b#c" if sys.platform == "win32" else "a%25b?#c")  # no ? in a Windows file name
     folder.mkdir()
     legacy = folder / "tag_frequency.db"
     with closing(sqlite3.connect(legacy)) as db, db:

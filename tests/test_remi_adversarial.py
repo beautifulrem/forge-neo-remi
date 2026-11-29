@@ -1550,7 +1550,8 @@ def test_launch_utils_run_extension_installer_timeout_failure_and_shell_metachar
     pwned_marker = tmp_path / "pwned_marker"
     ok_marker = tmp_path / "ok_marker.json"
     monkeypatch.setenv("REMI_TEST_PWNED_MARKER", str(pwned_marker))
-    tricky_name = 'ext & echo pwned > "%REMI_TEST_PWNED_MARKER%"' if os.name == "nt" else 'ext "quoted" $(touch "$REMI_TEST_PWNED_MARKER")'
+    # Windows file names take no " or >: copy makes the marker if cmd.exe ever reads the name
+    tricky_name = "ext & copy nul %REMI_TEST_PWNED_MARKER%" if os.name == "nt" else 'ext "quoted" $(touch "$REMI_TEST_PWNED_MARKER")'
     tricky_ext = tmp_path / tricky_name
     tricky_ext.mkdir()
     (tricky_ext / "install.py").write_text(

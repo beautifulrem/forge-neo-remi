@@ -37,6 +37,12 @@ def opts():
         yield state.opts
 
 
+def _quote(value: str) -> str:
+    """A value quoted for COMMANDLINE_ARGS as this system's launcher reads it: shell quoting, or on
+    Windows cmd.exe's double quotes (paths_internal.split_commandline_args)."""
+    return subprocess.list2cmdline([value]) if sys.platform == "win32" else shlex.quote(value)
+
+
 def _deep(depth: int) -> list:
     value: list = []
     for _ in range(depth):
@@ -80,6 +86,10 @@ def test_a_save_replaces_the_file_whole_keeping_its_link_and_mode(tmp_path, monk
 
 
 def test_a_deep_value_json_can_write_is_saved_whole_and_reads_back(tmp_path, monkeypatch, opts):
+    from modules import options
+
+    if not options._writable("remi_test_deep", _deep(3000)):  # Windows: json's C recursion limit is lower
+        pytest.skip("json cannot write this depth here (the unwritable case is tested on its own)")
     config = tmp_path / "config.json"
     monkeypatch.setitem(opts.data, "remi_test_deep", _deep(3000))
     opts.save(str(config))
@@ -361,7 +371,7 @@ def test_under_pytest_the_settings_file_commandline_args_named_is_refused(tmp_pa
     owners = tmp_path / "owner data" / "config.json"
     owners.parent.mkdir()
     owners.write_text('{"owner": 1}', encoding="utf-8")
-    monkeypatch.setattr(paths_internal, "commandline_args", "--cpu " + form.format(shlex.quote(str(owners.parent)), file=shlex.quote(str(owners))))
+    monkeypatch.setattr(paths_internal, "commandline_args", "--cpu " + form.format(_quote(str(owners.parent)), file=_quote(str(owners))))
     monkeypatch.delenv("COMMANDLINE_ARGS", raising=False)
     with pytest.raises(RuntimeError, match="COMMANDLINE_ARGS named"):
         opts.save(str(owners))
@@ -393,7 +403,7 @@ def test_both_files_are_refused_when_both_options_are_given(tmp_path, monkeypatc
     data = tmp_path / "data"
     data.mkdir()
     settings = tmp_path / "settings.json"
-    monkeypatch.setattr(paths_internal, "commandline_args", f"--data-dir {shlex.quote(str(data))} --ui-settings-file {shlex.quote(str(settings))}")
+    monkeypatch.setattr(paths_internal, "commandline_args", f"--data-dir {_quote(str(data))} --ui-settings-file {_quote(str(settings))}")
     for owners in (data / "config.json", settings):
         with pytest.raises(RuntimeError, match="COMMANDLINE_ARGS named"):
             opts.save(str(owners))
@@ -421,7 +431,7 @@ def test_a_folder_in_pytests_own_temporary_folder_is_the_tests_own(tmp_path, mon
     else:
         monkeypatch.delenv("PYTEST_DEBUG_TEMPROOT", raising=False)
         monkeypatch.setattr(tempfile, "tempdir", str(link))
-    monkeypatch.setattr(paths_internal, "commandline_args", f"--data-dir {shlex.quote(str(data))}")
+    monkeypatch.setattr(paths_internal, "commandline_args", f"--data-dir {_quote(str(data))}")
     opts.save(str(data / "config.json"))
     assert json.loads((data / "config.json").read_text(encoding="utf-8"))
 
@@ -453,7 +463,7 @@ def test_pytests_own_folder_is_named_after_the_user_or_unknown(tmp_path, monkeyp
         return user
 
     monkeypatch.setattr(getpass, "getuser", getuser)
-    monkeypatch.setattr(paths_internal, "commandline_args", f"--data-dir {shlex.quote(str(data))}")
+    monkeypatch.setattr(paths_internal, "commandline_args", f"--data-dir {_quote(str(data))}")
     if own:
         opts.save(str(data / "config.json"))
     else:
@@ -476,7 +486,7 @@ def test_a_pytest_folder_that_is_a_link_is_not_the_tests_own(tmp_path, monkeypat
     data.mkdir()
     monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(root))
     monkeypatch.setattr(getpass, "getuser", lambda: "someone")
-    monkeypatch.setattr(paths_internal, "commandline_args", f"--data-dir {shlex.quote(str(data))}")
+    monkeypatch.setattr(paths_internal, "commandline_args", f"--data-dir {_quote(str(data))}")
     with pytest.raises(RuntimeError, match="COMMANDLINE_ARGS named"):
         opts.save(str(data / "config.json"))
     assert not (elsewhere / "data" / "config.json").exists()
@@ -492,7 +502,7 @@ def test_a_folder_elsewhere_in_the_system_temporary_folder_is_the_owners(tmp_pat
     owners.write_text('{"owner": 1}', encoding="utf-8")
     monkeypatch.delenv("PYTEST_DEBUG_TEMPROOT", raising=False)
     monkeypatch.setattr(tempfile, "tempdir", str(temporary))
-    monkeypatch.setattr(paths_internal, "commandline_args", f"--data-dir {shlex.quote(str(owners.parent))}")
+    monkeypatch.setattr(paths_internal, "commandline_args", f"--data-dir {_quote(str(owners.parent))}")
     with pytest.raises(RuntimeError, match="COMMANDLINE_ARGS named"):
         opts.save(str(owners))
     assert owners.read_text(encoding="utf-8") == '{"owner": 1}'
