@@ -29,7 +29,7 @@ import shutil
 import socket
 import threading
 from typing import Tuple, List, Dict
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 
@@ -185,7 +185,7 @@ def _filter_tags_in_buckets(buckets: Dict[str, List[str]],
 # Rule34 added the same requirement in August 2025. The credentials are free
 # for both -- account holders can grab them from their site's account page:
 #   Gelbooru: https://gelbooru.com/index.php?page=account&s=options
-#   Rule34:   https://api.rule34.xxx/  (account options page)
+#   Rule34:   https://rule34.xxx/index.php?page=account&s=options
 # Each source's creds are stored under prefixed keys ({source}_api_key,
 # {source}_user_id) so adding more credentialled sources later doesn't
 # require a config migration.
@@ -249,16 +249,32 @@ def _get_credentials(source_key: str) -> Tuple[str, str]:
     """Return (api_key, user_id) for the given source key (e.g. 'gelbooru',
     'rule34'); ('', '') if not set."""
     cfg = _load_config()
-    return (cfg.get(f"{source_key}_api_key", "").strip(),
-            cfg.get(f"{source_key}_user_id", "").strip())
+    return _split_pasted_credentials(cfg.get(f"{source_key}_api_key", ""),
+                                     cfg.get(f"{source_key}_user_id", ""))
+
+
+def _split_pasted_credentials(api_key: str, user_id: str) -> Tuple[str, str]:
+    """(api_key, user_id) from what was typed. Both sites' account pages show
+    the credentials as one query string (``&api_key=...&user_id=...``), and
+    that line is what people copy into the key box: take the key (and the
+    user id, when the id box is empty) out of it."""
+    api_key, user_id = str(api_key or "").strip(), str(user_id or "").strip()
+    if "api_key=" in api_key:
+        fields = parse_qs(api_key.split("?", 1)[-1].lstrip("&"))
+        api_key = (fields.get("api_key") or [""])[0].strip()
+        user_id = user_id or (fields.get("user_id") or [""])[0].strip()
+    if user_id.startswith("user_id="):
+        user_id = user_id[len("user_id="):].strip()
+    return api_key, user_id
 
 
 def save_credentials(source_key: str, api_key: str, user_id: str) -> str:
     """Persist credentials for a single source. Returns a status string for
     the UI Markdown box."""
     cfg = _load_config()
-    cfg[f"{source_key}_api_key"] = api_key.strip()
-    cfg[f"{source_key}_user_id"] = user_id.strip()
+    api_key, user_id = _split_pasted_credentials(api_key, user_id)
+    cfg[f"{source_key}_api_key"] = api_key
+    cfg[f"{source_key}_user_id"] = user_id
     _save_config(cfg)
     pretty = {"gelbooru": "Gelbooru", "rule34": "Rule34"}.get(
         source_key, source_key.capitalize())
@@ -314,6 +330,9 @@ _BOORU_SOURCES = {
         "creds_key": "gelbooru",
         "anon_tag_limit": None,       # no documented limit when authed
         "inline_tag_info": False,     # ignores fields=tag_info; s=tag lookup works
+        # deepest offset (pid * limit) the API serves; past it the body is
+        # "Too deep! Pull it back some." (1000 since 2026, measured)
+        "max_offset": 1000,
     },
     "Rule34": {
         # API host (api.rule34.xxx) differs from the display host (rule34.xxx).
@@ -327,6 +346,7 @@ _BOORU_SOURCES = {
         # Posts carry each tag's type and site-wide count when asked with
         # fields=tag_info -- Rule34's s=tag lookup ignores `names`.
         "inline_tag_info": True,
+        "max_offset": 20000,
     },
 }
 _SOURCE_CHOICES = list(_BOORU_SOURCES.keys())
@@ -673,6 +693,20 @@ def _format_categorised(
         buckets["quality"] = [rating_text] + buckets["quality"]
 
     buckets = _apply_blacklists(buckets, blacklist_tags, blacklist_categories)
+
+    # A tag is one prompt item: Rule34 has tags that end in a comma
+    # ("cute_face,", "human,"), which would print as ",," and repeat a tag
+    # already there ("pillows" and "pillows,"). Trim the commas and keep
+    # each tag once, in its first bucket.
+    seen: set = set()
+    for key in ("quality", "subject", "character", "series", "artist", "general"):
+        kept = []
+        for tag in buckets[key]:
+            tag = tag.strip(" ,")
+            if tag and tag not in seen:
+                seen.add(tag)
+                kept.append(tag)
+        buckets[key] = kept
 
     # Artist tags get the @ prefix here (after blacklist filtering). This
     # also means that to blacklist an artist tag, the user types the bare
@@ -1283,7 +1317,7 @@ def _danbooru_lookup_tag_counts(tag_names: List[str],
 
 _CREDENTIALS_PAGES = {
     "Gelbooru": "https://gelbooru.com/index.php?page=account&s=options",
-    "Rule34":   "https://api.rule34.xxx/",
+    "Rule34":   "https://rule34.xxx/index.php?page=account&s=options",
 }
 
 
@@ -1556,7 +1590,7 @@ def _gelbooru_family_creds_check(source: str
     if not api_key or not user_id:
         creds_link = {
             "gelbooru": "https://gelbooru.com/index.php?page=account&s=options",
-            "rule34":   "https://api.rule34.xxx/",
+            "rule34":   "https://rule34.xxx/index.php?page=account&s=options",
         }.get(cfg["creds_key"], "the site's account/options page")
         msg = (f"[{source} API credentials not set — open the "
                f"'{source} API credentials' section above, enter your "
@@ -1659,13 +1693,12 @@ def grab_gelbooru_family(source: str,
     # Two strategies depending on whether the source exposes a true match
     # count:
     #   * Gelbooru: @attributes.count is the total -- pick a uniformly
-    #     random pid in [0, count). PID_CAP guards against the anon
-    #     pagination wall around 20k.
+    #     random pid in [0, count), within the source's paging wall
+    #     (max_offset: Gelbooru serves offsets up to 1000 only).
     #   * Rule34: no real total, so blindly pick a pid in [0, BLIND_CAP].
     #     If that page comes back empty (too far into the tail), fall back
     #     to pid=0 to guarantee we return something rather than a confusing
     #     "try again" error.
-    PID_CAP = 20000           # anon pagination wall
     RULE34_BLIND_CAP = 200    # bounded random walk for Rule34 (≈first 200 posts)
 
     if source == "Rule34":
@@ -1696,7 +1729,7 @@ def grab_gelbooru_family(source: str,
         if count <= 1:
             data = head
         else:
-            max_pid = min(count, PID_CAP) - 1
+            max_pid = min(count - 1, _BOORU_SOURCES[source].get("max_offset", _DAPI_OFFSET_CAP))
             pid = _random.randint(0, max(max_pid, 0))
             try:
                 data = _gelbooru_request(
@@ -1783,7 +1816,8 @@ def grab_gelbooru_family_by_id(source: str,
 
 
 # Hunt-scan limits for Gelbooru-family sources. `pid` is a PAGE index on both
-# APIs (offset = pid * limit), and both refuse to page past ~20000 posts.
+# APIs (offset = pid * limit); each source refuses to page past its
+# max_offset (Gelbooru 1000, Rule34 20000), _DAPI_OFFSET_CAP otherwise.
 _HUNT_PAGE_SIZE = 50
 _HUNT_MAX_PAGES = 3          # random pages scanned before giving up
 _HUNT_MAX_REQUESTS = 24      # every API call of one hunt, probe included
@@ -1837,7 +1871,7 @@ def _hunt_gelbooru_family(source: str,
 
         1. Ask for the total number of posts matching the rating/search
            filters (one request) and pick up to _HUNT_MAX_PAGES random pages
-           of _HUNT_PAGE_SIZE posts within the first _DAPI_OFFSET_CAP posts.
+           of _HUNT_PAGE_SIZE posts within the source's paging wall (max_offset).
         2. For each page, walk its posts in random order and resolve their
            tags' category + post count: Rule34 returns them inline
            (fields=tag_info); Gelbooru needs a batched s=tag lookup (40
@@ -1905,7 +1939,8 @@ def _hunt_gelbooru_family(source: str,
         n_pages = _RULE34_BLIND_PAGES
         pages = [0] + _random.sample(range(1, n_pages), min(_HUNT_MAX_PAGES, n_pages) - 1)
     else:
-        n_pages = max(1, -(-min(total, _DAPI_OFFSET_CAP) // _HUNT_PAGE_SIZE))
+        deepest = cfg.get("max_offset", _DAPI_OFFSET_CAP) // _HUNT_PAGE_SIZE  # last pid the API serves
+        n_pages = max(1, min(-(-total // _HUNT_PAGE_SIZE), deepest + 1))
         pages = _random.sample(range(n_pages), min(_HUNT_MAX_PAGES, n_pages))
 
     tag_info: Dict[str, Tuple[str, int]] = {}
@@ -2480,8 +2515,9 @@ class PromptWorkshopPage(pages.Page):
                     _credentials_section(
                         "rule34",
                         "Rule34 API credentials",
-                        "Required since **August 2025**. Free — get them at "
-                        "**[api.rule34.xxx](https://api.rule34.xxx/)**. Stored "
+                        "Required since **August 2025**. Free — get them from "
+                        "**[Account → Options](https://rule34.xxx/index.php?page=account&s=options)** "
+                        "(*API Access Credentials*). Stored "
                         "locally under separate keys from Gelbooru.",
                     )
                 ),

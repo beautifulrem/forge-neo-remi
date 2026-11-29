@@ -25,7 +25,7 @@ Booru requests run server-side only when you click a grab or download button. Gr
 
 ### Gelbooru & Rule34 API credentials
 
-Gelbooru and Rule34 require a free `api_key` and `user_id` on every call (otherwise Gelbooru answers `401 Unauthorized` and Rule34 an error body; both show a credentials message). Copy them from [Gelbooru Account → Options](https://gelbooru.com/index.php?page=account&s=options) or [api.rule34.xxx](https://api.rule34.xxx/), paste into the respective credentials panel, and click **Save**. Credentials are stored separately under `<data>/extension-data/sd-forge-prompt-workshop/config.json` (owner-only on POSIX). Saved keys are write-only (never displayed again; leave blank to keep, **Clear** to delete) and only sent to their own booru.
+Gelbooru and Rule34 require a free `api_key` and `user_id` on every call (otherwise Gelbooru answers `401 Unauthorized` and Rule34 an error body; both show a credentials message). Copy them from [Gelbooru Account → Options](https://gelbooru.com/index.php?page=account&s=options) or [Rule34 Account → Options](https://rule34.xxx/index.php?page=account&s=options) (*API Access Credentials*; tick *Generate New Key* and save if the key is empty), paste into the respective credentials panel, and click **Save**. Credentials are stored separately under `<data>/extension-data/sd-forge-prompt-workshop/config.json` (owner-only on POSIX). Saved keys are write-only (never displayed again; leave blank to keep, **Clear** to delete) and only sent to their own booru.
 
 ## Tag Normalization Rules
 
