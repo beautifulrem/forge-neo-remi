@@ -46,3 +46,14 @@ notification.mp3
 /.pytest_cache/
 /.ruff_cache/
 /extensions-builtin/*/presets.json
+/webui.settings.bat
+
+# Maintainer-only notes: kept locally, not published
+/docs/research/
+/docs/upstream-sync-*.md
+/docs/remi-webui/inventory/
+/docs/remi-webui/ports/
+/docs/remi-webui/scorecard.md
+/docs/remi-webui/score-history.md
+/docs/remi-webui/integration-checklist.md
+/docs/remi-webui/upstream-pr-candidates.md
