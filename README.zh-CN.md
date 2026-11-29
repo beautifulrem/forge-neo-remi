@@ -2,7 +2,7 @@
 
 # Forge Neo Remi
 
-**基于 Forge Neo 的零节点、冲突安全 AI 图像创作工作台 —— 以 Anima 为先、覆盖多族 DiT、彻底移除 Gradio（FastAPI + React 19 单页应用）。**
+**基于 Forge Neo 的图像生成 WebUI：React 网页界面、持久化任务队列，并支持当前主流的 DiT 模型。**
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -15,83 +15,93 @@
 
 </div>
 
-Forge Neo Remi 是 [Forge Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)（源自 [Forge](https://github.com/lllyasviel/stable-diffusion-webui-forge) 与 [AUTOMATIC1111 WebUI](https://github.com/AUTOMATIC1111/stable-diffusion-webui)）的独立下游发行分支。它以 FastAPI + SQLite 持久队列 + React 19 SPA 替代 Gradio，将能力驱动的声明式控件（`remi.ui` v1）、非节点可组合工作流与深度 Anima / 多族 DiT 支持融合一体，面向 8–24 GB 消费级 GPU 与 Apple Silicon 统一内存。
+Forge Neo Remi 是 [Forge Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) 的下游分支，而 Forge Neo 又源自 [Forge](https://github.com/lllyasviel/stable-diffusion-webui-forge) 和 [AUTOMATIC1111 WebUI](https://github.com/AUTOMATIC1111/stable-diffusion-webui)。Remi 保留了 Forge Neo 的生成引擎、模型目录、设置和 `/sdapi/v1` API，把 Gradio 界面换成了 FastAPI 服务端加 React 网页应用。任务经由保存在磁盘上的队列执行，重启后历史记录和排队中的任务都还在。
 
 > [!IMPORTANT]
-> 这是独立的下游分支，并非 Forge Neo 官方发行版。旧版第三方 Gradio 扩展需移植至 `remi.ui`（见[从 Gradio 界面迁移](docs/remi-webui/usage.zh-CN.md#从-gradio-界面迁移)）。
+> Remi 是独立项目，不是 Forge Neo 官方发行版。会构建 Gradio 界面的第三方扩展需要先移植到 Remi 的扩展 API 才能加载；只挂接生成流程的脚本可以照常使用。详见[从 Gradio 界面迁移](docs/remi-webui/usage.zh-CN.md#从-gradio-界面迁移)。
 
-## 核心特性
+## 功能
 
-- **无 Gradio 的 React 19 工作台**：浅色/深色主题、手机布局、完整键盘操控、无刷新 EN / 简体中文切换、按当前模型能力自动显示或收纳面板、量化徽章与一键**工作流建议**修正。
-- **非节点可组合工作流**：跨模型 **Recipes（配方）**（冲突校验参数子集）与**线性多阶段管线**（`提示词扩写 → 生成 → 精修 → 后处理`），自动命中上游内容哈希缓存。
-- **端到端创作闭环**：**图库看板（Boards）**、**资产血缘（Lineage）**、像素滑块 + 结构化**参数 Diff**、RGBA 四色底板（`B`）、模型感知**参考图槽位**、**画布原地 Staging**、**提示词扩写（PUP）** 与 **JSON Builder**（MOSS-Image、FLUX.3、Fibo 2.0 VGL）。
-- **Anima 深度集成与冲突安全**：完整支持 2B / 2.9B / 3.8B（28/40/52 层 + 原生 `qwen35_4b` 连接器）、跨深度 LoRA 与 ControlNet-LLLite 重映射、Control-LoRA、原生采样器/引导及 **Anima Remi 预设**，采样前自动锁定互斥功能（[Anima 集成](docs/remi-webui/usage.zh-CN.md#anima-集成)）。
-- **Apple Silicon 与预览 Worker**：有界 MPS 反量化权重缓存、统一内存感知、`tools/perf/bench_inference.py` 跨平台基准，以及预览期 `--worker-process` / `--worker-gpus` / `--worker-mlx` 监控（队列仍全量进程内执行）。
-- **扩展 API v1 与开箱即用**：显式版本化的 `remi.ui` 扩展 API（v1.0）、Manifest 清单、诊断页面、面向扩展作者的测试工具与精选[内置扩展](docs/remi-webui/usage.zh-CN.md#内置扩展)。
+- **网页界面**：浅色和深色主题、手机布局、键盘快捷键和命令面板，English / 简体中文切换无需刷新。面板只在当前模型支持时出现，**工作流建议**会针对已加载的模型推荐设置。
+- **队列与管线**：任务可以重新排序、暂停、编辑和复制，历史记录可搜索。**Recipes（配方）**保存可复用的参数组合，**线性管线**把提示词扩写、生成、精修和后处理串成一个任务。
+- **图库与编辑**：搜索和筛选输出，归入**看板（Boards）**，追溯一张图的生成来源（**血缘**），并排比较两张图及其参数差异。图生图编辑器支持图层、蒙版和选区，结果直接显示在画布上。
+- **提示词工具**：标签补全、历史和收藏、**提示词扩写（PUP）**，以及面向布局类模型（MOSS-Image、FLUX.3、Bria Fibo 2.0）的 **JSON Builder**。
+- **Anima**：支持 2B、2.9B 和 3.8B checkpoint，LoRA 与 ControlNet-LLLite 可跨模型尺寸复用，提供专用采样器和引导方法；**Anima Remi 预设**会在采样前关闭互相冲突的选项（[详情](docs/remi-webui/usage.zh-CN.md#anima-集成)）。
+- **Apple Silicon**：在 MPS 上运行，并为统一内存限制反量化权重缓存的大小。
+- **扩展与 API**：带版本号的扩展 API（`remi.ui` v1），包括 manifest、诊断页面和测试工具；有文档的 REST 和 WebSocket API（`/api/v2`）；以及 ADetailer、ControlNet、Detail Daemon、Anima 工具等[内置扩展](docs/remi-webui/usage.zh-CN.md#内置扩展)。
 
-## 界面截图
+## 截图
 
 | | |
 | --- | --- |
 | <img src="docs/images/readme/themes-zh.webp" alt="生成页，一半为浅色主题，一半为深色主题"> | <img src="docs/images/readme/anima-zh.webp" alt="生成页中的 Anima 面板"> |
-| 浅色与深色主题，三栏可调整宽度 | Anima Remi 预设与能力驱动面板 |
+| 浅色与深色主题，三栏可调整宽度 | Anima Remi 预设与按模型显示的面板 |
 | <img src="docs/images/readme/editor-zh.webp" alt="图生图的图像编辑器与重绘蒙版"> | <img src="docs/images/readme/gallery-zh.webp" alt="图库页"> |
-| 图像编辑器：蒙版、图层、选区与原地 Staging | 图库：看板、血缘、搜索、星标与参数 Diff |
+| 图像编辑器：蒙版、图层、选区 | 图库：看板、血缘、搜索、对比 |
 | <img src="docs/images/readme/queue-zh.webp" alt="队列页"> | <img src="docs/images/readme/phone-zh.webp" alt="手机布局下的三个页面"> |
-| 队列：实时预览、优先级、线性管线与配方 | 手机布局：生成、图库与队列 |
+| 队列：实时预览、优先级、管线、配方 | 手机布局：生成、图库、队列 |
 
-全部页面说明见[使用指南](docs/remi-webui/usage.zh-CN.md#remi-webui-界面)。
+[使用指南](docs/remi-webui/usage.zh-CN.md#remi-webui-界面)介绍了每个页面。
 
-## 快速开始
+## 安装
 
-**环境要求：** [Git](https://git-scm.com/downloads)、[Python 3.13](https://www.python.org/downloads/) 或 [uv](https://docs.astral.sh/uv/)、受支持的 PyTorch 设备（NVIDIA GPU 或 Apple Silicon MPS），以及用于构建前端的 [Node.js](https://nodejs.org/) 22.18+ 或 24.11+。
+**环境要求**
+
+- [Git](https://git-scm.com/downloads)
+- [Python 3.13](https://www.python.org/downloads/)，或用 [uv](https://docs.astral.sh/uv/) 提供
+- [Node.js](https://nodejs.org/) 22.18+ 或 24.11+，首次启动时用来构建网页界面
+- NVIDIA GPU 或 Apple Silicon Mac；AMD GPU 可通过 ROCm [Docker 镜像](docker/README.md)使用
+
+**Linux 和 macOS**
 
 ```bash
-git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
+git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git
 cd forge-neo-remi
-./webui.sh          # Linux / macOS（Windows 请运行 webui-user.bat）
+./webui.sh
 ```
 
-首次启动会自动安装 Python 依赖、构建 `webui/dist` 并在 `http://127.0.0.1:7860/` 提供服务。将 checkpoint、VAE 与文本编码器放入 `models/` 对应子目录后，即可在模型栏选择。首次生成 Anima 图像时，展开 **Anima Remi 预设** 应用 **Official Base/Aesthetic — Safe (Recommended)**（Turbo 模型选 **Official Turbo**）。
+**Windows**：同样克隆仓库，然后运行 `webui-user.bat`。
 
-详见使用指南中的[详细安装](docs/remi-webui/usage.zh-CN.md#快速开始)（`uv`、无 Node.js 环境、Docker）、[启动参数](docs/remi-webui/usage.zh-CN.md#启动参数)、[数据存储位置](docs/remi-webui/usage.zh-CN.md#数据存储位置)、[键盘快捷键](docs/remi-webui/usage.zh-CN.md#键盘快捷键)、[安全与远程访问](docs/remi-webui/usage.zh-CN.md#安全与远程访问)和[故障排查](docs/remi-webui/usage.zh-CN.md#故障排查)。
+首次启动会创建虚拟环境、安装 Python 依赖、构建网页界面，并在 `http://127.0.0.1:7860/` 提供服务。把 checkpoint、VAE 和文本编码器放到 `models/` 下（也可以用 `--forge-ref-a1111-home` 指向已有的安装），然后在页面顶部的模型栏中选择。
 
-## 支持的模型家族
+第一次生成 Anima 图像时，打开 **Anima Remi 预设**并应用 **Official Base/Aesthetic — Safe (Recommended)**；Turbo checkpoint 则用 **Official Turbo**。
 
-| 家族 | 能力与格式支持 |
+使用指南还介绍了[其他安装方式](docs/remi-webui/usage.zh-CN.md#快速开始)（uv、Docker、没有 Node.js 的无界面服务器）、[启动参数](docs/remi-webui/usage.zh-CN.md#启动参数)、[数据存储位置](docs/remi-webui/usage.zh-CN.md#数据存储位置)、[远程访问](docs/remi-webui/usage.zh-CN.md#安全与远程访问)和[故障排查](docs/remi-webui/usage.zh-CN.md#故障排查)。
+
+## 支持的模型
+
+| 模型 | 说明 |
 | --- | --- |
-| **Anima 与 Anima Edit** | 2B / 2.9B / 3.8B（28/40/52 层 + `qwen35_4b` 连接器）、跨深度 LoRA 与 ControlNet-LLLite 重映射、Control-LoRA、[Anima RGBA](https://huggingface.co/localai0301/Anima-RGBA)（[详见](docs/remi-webui/usage.zh-CN.md#anima-29b-与-38b-checkpoint)） |
-| **Qwen-Image / 2.1 / Edit** | Base 与 8 步 Turbo；Diffusers/FP8/INT8-ConvRot/GGUF、前缀 KV 缓存、原生 RGBA 编辑、`Qwen-Image-2.1-Fun-Controlnet-Union`、逐块编译与 Spectrum |
-| **FLUX.3 / FLUX.2 / Kontext** | 多参考图编辑（`ref_image_{i}`）、单文件/Diffusers/FP8/INT8/GGUF、多模态 PUP、JSON Builder BBox 布局 |
-| **Z-Image 与 ERNIE-Image** | Base/Turbo/Omni/Edit 与 ERNIE 8B（Apache 2.0）；Diffusers/分片加载、敏感层量化保护、文本/RoPE 缓存、`Z-Image-Turbo-Fun-Controlnet-Union` |
-| **MOSS-Image / Kromoss** | JSON Builder 结构化排版与 8 步 DMD2 LoRA 工作流建议 |
-| **Krea 2 与 Krea 2 Edit** | 配合 Edit LoRA 的参考图编辑（**[Krea2] Enable Reference**）、步不变文本/参考/RoPE 缓存、SLG 挂接与 Spectrum 接缝 |
-| **Bria Fibo 2.0** | 8.1B Dev 与 4 步 Edit Turbo；JSON Builder 与 PUP 集成 VGL 2.0 模式 *（权重采用 CC BY-NC 4.0，仅限非商业用途）* |
-| **经典与视频模型** | SD 1.x、SDXL 变体、PiD、Mugen、Lumina Image 2、Chroma、Wan 2.2 |
-| **量化与加速栈** | GGUF（Triton K-quant）、FP8（含 Anima scaled）、INT8-ConvRot、NVFP4、SVDQuant、逐块 `torch.compile`、Spectrum（Chebyshev / TaylorSeer / MagCache） |
+| **Anima、Anima Edit** | 2B、2.9B 和 3.8B（3.8B 需要额外的文本编码器）；LoRA 和 ControlNet-LLLite 跨尺寸重映射；Control-LoRA；[Anima RGBA](https://huggingface.co/localai0301/Anima-RGBA)（[详情](docs/remi-webui/usage.zh-CN.md#anima-29b-与-38b-checkpoint)） |
+| **Qwen-Image、Qwen-Image 2.1、Qwen-Image Edit** | Base 与 8 步 Turbo；RGBA 编辑；`Qwen-Image-2.1-Fun-Controlnet-Union` |
+| **FLUX.3、FLUX.2、FLUX.1 Kontext** | 多参考图编辑；JSON Builder 中的布局框 |
+| **Z-Image、ERNIE-Image** | Base、Turbo、Omni 和 Edit；ERNIE-Image 8B；`Z-Image-Turbo-Fun-Controlnet-Union` |
+| **MOSS-Image、Kromoss** | JSON Builder 中的结构化布局；8 步 DMD2 LoRA 建议 |
+| **Krea 2、Krea 2 Edit** | 配合 Edit LoRA 的参考图编辑（**[Krea2] Enable Reference**） |
+| **Bria Fibo 2.0** | 8.1B Dev 与 4 步 Edit Turbo；VGL 2.0 JSON 提示词 *（权重为 CC BY-NC 4.0，仅限非商业用途）* |
+| **经典与视频模型** | SD 1.x、SDXL 及其变体、PiD、Mugen、Lumina Image 2、Chroma、Wan 2.2 14B（T2V / I2V；暂不支持 5B TI2V 模型） |
 
-详见 [DiT 模型家族与加速](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)及上游[模型下载指南](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models)。
+**格式与加速**：Diffusers 目录和单文件、GGUF、FP8、INT8-ConvRot、NVFP4 和 SVDQuant；Anima、MOSS-Image、Krea 2、FLUX.3 和 Qwen-Image 2.1 可逐块 `torch.compile`；Spectrum 步数预测（Chebyshev、TaylorSeer、MagCache）。详见 [DiT 模型家族与推理加速](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)；下载地址见上游的[模型下载指南](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models)。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [使用指南](docs/remi-webui/usage.zh-CN.md) · [文档索引](docs/remi-webui/README.md) | 全部页面、安装、启动参数、数据目录、快捷键、迁移与故障排查 |
-| [Anima 生成与参数指南](docs/remi-anima-generation-guide.zh-CN.md) | 预设、采样器、引导、空间控制、LoRA 调度与兼容性矩阵 |
-| [API 指南](docs/remi-webui/api.md) · [安全](docs/remi-webui/security.md) · [Docker](docker/README.md) | REST `/api/v2`、WebSocket、`/sdapi/v1`、威胁模型与 NVIDIA/ROCm 容器 |
-| [扩展开发指南](docs/remi-webui/extension-guide.md) · [WebUI 架构](docs/remi-webui/architecture.md) · [Anima 接入点](docs/remi-architecture-notes.md) | `remi.ui` v1、Manifest、`remi.testing`、分层架构与运行时挂接 |
-| [贡献指南](CONTRIBUTING.md) · [测试](docs/remi-webui/testing.md) · [上游同步](docs/remi-webui/upstream-absorption.md) | PR 规则、`tools/check.sh` 检查项、Forge Neo 文件映射与固定的运行时修复 |
+| [使用指南](docs/remi-webui/usage.zh-CN.md) | 所有页面、安装、启动参数、数据、快捷键、迁移、故障排查 |
+| [Anima 生成指南](docs/remi-anima-generation-guide.zh-CN.md) | 预设、采样器、引导、区域工具、LoRA 调度、哪些选项互相冲突 |
+| [API 指南](docs/remi-webui/api.md)（英文） | REST `/api/v2`、WebSocket 事件、`/sdapi/v1`、示例 |
+| [安全](docs/remi-webui/security.md) · [Docker](docker/README.md)（英文） | 在网络上运行、登录与 TLS、NVIDIA 与 ROCm 镜像 |
+| [扩展指南](docs/remi-webui/extension-guide.md) · [架构](docs/remi-webui/architecture.md)（英文） | 编写和移植扩展、服务端结构 |
+| [全部文档](docs/remi-webui/README.md)（英文） | 完整索引，包括测试和上游同步 |
 
-上游参考：[Forge Neo Wiki](https://github.com/Haoming02/sd-webui-forge-classic/wiki) · [模型下载](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models) · [推理参考](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Inference-References)（部分开发者文档目前为英文）。
+## 参与贡献
 
-## 问题反馈与贡献
+问题请提交到 [issue 区](https://github.com/beautifulrem/forge-neo-remi/issues)。请先在最新的 `remi` 分支上、禁用第三方扩展后复现，并附上 commit 哈希、操作系统、GPU、Python 和 PyTorch 版本、模型及其格式、启动参数和控制台输出。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。请不要把 Remi 的问题或 PR 提交到上游项目。
 
-安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。其他问题提交前，请在当前 `remi` 分支关闭第三方扩展后复现，并在 [Remi Issues](https://github.com/beautifulrem/forge-neo-remi/issues) 附带 commit hash、系统/GPU/Python/PyTorch 版本、模型与量化格式、启动参数及完整报错日志。请**不要**就 Remi 的行为向上游仓库提交 Issue 或 PR。
+提交代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，并在发起 PR 前运行 `tools/check.sh`。
 
-提交 PR 时请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)：通过 `ModelCapability` / `remi.ui` 声明模型能力，在 `tools/upstream_forks.py` 登记共享来源修复（`python tools/upstream_forks.py budget`），保留已追踪的 CRLF 换行（`tools/check_line_endings.py`），并运行 `tools/check.sh`。
+## 许可证与致谢
 
-## 上游致谢与许可证
+Remi 以 [GNU AGPL-3.0](LICENSE) 授权。内置扩展和第三方模型权重各有自己的许可证（例如 Bria Fibo 2.0 为 CC BY-NC 4.0），完整列表见 **设置 → 许可证** 和 [licensing.md](docs/remi-webui/licensing.md)。如果你把修改过的版本作为网络服务运行，AGPL 要求你提供其源代码：请公开源代码，并用 `--source-url` 指向它启动 Remi，让登录页和设置页上的源码链接指向那里。
 
-Remi 建立在 [AUTOMATIC1111](https://github.com/AUTOMATIC1111/stable-diffusion-webui)、[lllyasviel](https://github.com/lllyasviel/stable-diffusion-webui-forge)、[Haoming02](https://github.com/Haoming02/sd-webui-forge-classic)、[ComfyUI](https://github.com/Comfy-Org/ComfyUI) 及内置扩展作者的工作之上；第三方声明见**设置 → 许可证**（`THIRD-PARTY-NOTICES.txt`）。
-
-主项目采用 [GNU AGPL-3.0](LICENSE)；内置扩展与第三方模型权重（如 CC BY-NC 4.0 的 Bria Fibo 2.0）遵循各自许可。依据 AGPL-3.0 第 13 条，界面在登录页与设置中提供源码链接——若对外提供修改后的网络服务，请公开源码并通过 `--source-url` 指定地址。详见 [docs/remi-webui/licensing.md](docs/remi-webui/licensing.md)。
+Remi 建立在 [AUTOMATIC1111](https://github.com/AUTOMATIC1111/stable-diffusion-webui)、[lllyasviel](https://github.com/lllyasviel/stable-diffusion-webui-forge)、[Haoming02](https://github.com/Haoming02/sd-webui-forge-classic)、[ComfyUI](https://github.com/Comfy-Org/ComfyUI) 以及各内置扩展作者的工作之上。

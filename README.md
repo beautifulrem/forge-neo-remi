@@ -2,7 +2,7 @@
 
 # Forge Neo Remi
 
-**A zero-node, conflict-safe AI image workbench built on Forge Neo — Anima-first, multi-DiT, and Gradio-free (FastAPI + React 19 SPA).**
+**A Forge Neo–based image generation web UI with a React interface, a persistent job queue, and support for current DiT models.**
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -15,83 +15,93 @@
 
 </div>
 
-Forge Neo Remi is an independent downstream distribution of [Forge Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) (built on [Forge](https://github.com/lllyasviel/stable-diffusion-webui-forge) and [AUTOMATIC1111 WebUI](https://github.com/AUTOMATIC1111/stable-diffusion-webui)). It replaces Gradio with a FastAPI + SQLite queue + React 19 SPA workbench, pairing declarative capability-driven controls (`remi.ui` v1) and composable non-node workflows with deep Anima and multi-DiT support for 8–24 GB consumer GPUs and Apple Silicon.
+Forge Neo Remi is a downstream branch of [Forge Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo), which itself descends from [Forge](https://github.com/lllyasviel/stable-diffusion-webui-forge) and the [AUTOMATIC1111 WebUI](https://github.com/AUTOMATIC1111/stable-diffusion-webui). It keeps Forge Neo's generation engine, model folders, settings, and `/sdapi/v1` API, and replaces the Gradio interface with a FastAPI server and a React web app. Jobs go through a queue stored on disk, so history and pending work survive a restart.
 
 > [!IMPORTANT]
-> Remi is an independent branch, not an official Forge Neo release. Legacy third-party Gradio extensions must be ported to `remi.ui` ([Migrating from the Gradio UI](docs/remi-webui/usage.md#migrating-from-the-gradio-ui)).
+> Remi is an independent project, not an official Forge Neo release. Third-party extensions that build a Gradio UI do not load until they are ported to Remi's extension API; scripts that only hook into processing keep working. See [Migrating from the Gradio UI](docs/remi-webui/usage.md#migrating-from-the-gradio-ui).
 
-## Highlights
+## Features
 
-- **Gradio-free React 19 workbench**: Light/dark themes, phone layout, full keyboard control, reload-free EN / 简体中文 switching, panels shown only for models that support them, quantization badges, and one-click **Workflow Advice** fixes.
-- **Composable workflows without node graphs**: Cross-model **Recipes** (conflict-checked parameter patches) and **Linear Pipelines** (`Prompt Upsample → Generate → Refine → Finish`) with content-addressed upstream stage caching.
-- **End-to-end creative loop**: **Gallery Boards**, **Asset Lineage**, side-by-side pixel + **Parameter Diff**, RGBA 4-backdrop lightbox (`B`), model-aware **Reference Images**, **Canvas In-Place Staging**, **Prompt Upsampler (PUP)**, and **JSON Builder** (MOSS-Image, FLUX.3, Fibo 2.0 VGL).
-- **Anima-first & conflict-safe**: Full 2B / 2.9B / 3.8B support (28/40/52 blocks + native `qwen35_4b` connector), cross-depth LoRA & ControlNet-LLLite remapping, Control-LoRA, native samplers/guidance, and **Anima Remi Presets** with pre-sampling conflict locking ([Anima integration](docs/remi-webui/usage.md#anima-integration)).
-- **Apple Silicon & preview workers**: Bounded MPS dequantized-weight caching, unified-memory awareness, `tools/perf/bench_inference.py` benchmarks, plus preview `--worker-process` / `--worker-gpus` / `--worker-mlx` monitors (queue execution remains in-process).
-- **Extension API v1 & batteries included**: Versioned `remi.ui` extension API (v1.0) with manifests, a Diagnostics page, a test harness for extension authors, and curated [built-in extensions](docs/remi-webui/usage.md#built-in-extensions).
+- **Web interface**: light and dark themes, a phone layout, keyboard shortcuts and a command palette, and English / 简体中文 switching without a reload. Panels appear only for the models that support them, and **Workflow Advice** suggests settings for the loaded model.
+- **Queue and pipelines**: reorder, pause, edit, and duplicate jobs; search the job history. **Recipes** save reusable parameter sets, and **Linear Pipelines** chain prompt upsampling, generation, refinement, and finishing into one job.
+- **Gallery and editing**: search and filter outputs, sort them into **Boards**, trace how an image was made (**lineage**), and compare two images side by side with a parameter diff. The img2img editor has layers, masks, and selections, and shows results in place on the canvas.
+- **Prompt tools**: tag completion, history and favorites, a **Prompt Upsampler**, and a **JSON Builder** for layout-aware models (MOSS-Image, FLUX.3, Bria Fibo 2.0).
+- **Anima**: 2B, 2.9B, and 3.8B checkpoints, LoRA and ControlNet-LLLite reuse across model sizes, dedicated samplers and guidance methods, and **Anima Remi Presets** that switch off conflicting options before sampling ([details](docs/remi-webui/usage.md#anima-integration)).
+- **Apple Silicon**: runs on MPS with bounded caching of dequantized weights for unified memory.
+- **Extensions and API**: a versioned extension API (`remi.ui` v1) with manifests, a Diagnostics page, and a test harness; a documented REST and WebSocket API (`/api/v2`); and [built-in extensions](docs/remi-webui/usage.md#built-in-extensions) such as ADetailer, ControlNet, Detail Daemon, and the Anima tools.
 
 ## Screenshots
 
 | | |
 | --- | --- |
 | <img src="docs/images/readme/themes-en.webp" alt="The Generate view, half in the light theme and half in the dark theme"> | <img src="docs/images/readme/anima-en.webp" alt="The Anima panels of the Generate view"> |
-| Light and dark themes, three resizable panes | Anima Remi Presets and capability-gated panels |
+| Light and dark themes, three resizable panes | Anima Remi Presets and model-specific panels |
 | <img src="docs/images/readme/editor-en.webp" alt="The img2img image editor with an inpaint mask"> | <img src="docs/images/readme/gallery-en.webp" alt="The Gallery page"> |
-| Image editor: masks, layers, selections, in-place staging | Gallery: boards, lineage, search, stars, parameter diff |
+| Image editor: masks, layers, selections | Gallery: boards, lineage, search, comparison |
 | <img src="docs/images/readme/queue-en.webp" alt="The Queue page"> | <img src="docs/images/readme/phone-en.webp" alt="Three pages in the phone layout"> |
-| Queue: live preview, priorities, linear pipelines & recipes | Phone layouts: Generate, Gallery, and Queue |
+| Queue: live preview, priorities, pipelines, recipes | Phone layout: Generate, Gallery, Queue |
 
-See the [usage guide](docs/remi-webui/usage.md#the-remi-webui) for every page.
+The [usage guide](docs/remi-webui/usage.md#the-remi-webui) describes every page.
 
-## Quick Start
+## Installation
 
-**Requirements:** [Git](https://git-scm.com/downloads), [Python 3.13](https://www.python.org/downloads/) or [uv](https://docs.astral.sh/uv/), a PyTorch device (NVIDIA GPU or Apple Silicon MPS), and [Node.js](https://nodejs.org/) 22.18+ or 24.11+ to build the frontend.
+**Requirements**
+
+- [Git](https://git-scm.com/downloads)
+- [Python 3.13](https://www.python.org/downloads/), or [uv](https://docs.astral.sh/uv/) to provide it
+- [Node.js](https://nodejs.org/) 22.18+ or 24.11+, to build the web interface on first launch
+- An NVIDIA GPU or an Apple Silicon Mac; AMD GPUs are supported through the ROCm [Docker image](docker/README.md)
+
+**Linux and macOS**
 
 ```bash
-git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
+git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git
 cd forge-neo-remi
-./webui.sh          # Linux / macOS (Windows: webui-user.bat)
+./webui.sh
 ```
 
-First launch installs Python dependencies, builds `webui/dist`, and serves `http://127.0.0.1:7860/`. Place checkpoints, VAEs, and text encoders under `models/` and select them in the model bar. For a first Anima run, open **Anima Remi Presets** and apply **Official Base/Aesthetic — Safe (Recommended)** (or **Official Turbo** for Turbo checkpoints).
+**Windows**: clone the repository the same way, then run `webui-user.bat`.
 
-Detailed setup ([`uv`, headless/no-Node, Docker](docs/remi-webui/usage.md#quick-start)), [launch options](docs/remi-webui/usage.md#launch-options), [data layout](docs/remi-webui/usage.md#where-data-is-stored), [shortcuts](docs/remi-webui/usage.md#keyboard-shortcuts), [remote access](docs/remi-webui/usage.md#security-and-remote-access), and [troubleshooting](docs/remi-webui/usage.md#troubleshooting) are in the usage guide.
+The first launch creates a virtual environment, installs the Python dependencies, builds the web interface, and serves it at `http://127.0.0.1:7860/`. Put checkpoints, VAEs, and text encoders under `models/` (or point Remi at an existing installation with `--forge-ref-a1111-home`), then pick them in the model bar at the top of the page.
+
+For a first Anima image, open **Anima Remi Presets** and apply **Official Base/Aesthetic — Safe (Recommended)**, or **Official Turbo** for Turbo checkpoints.
+
+The usage guide covers [other install methods](docs/remi-webui/usage.md#quick-start) (uv, Docker, headless servers without Node.js), [launch options](docs/remi-webui/usage.md#launch-options), [where data is stored](docs/remi-webui/usage.md#where-data-is-stored), [remote access](docs/remi-webui/usage.md#security-and-remote-access), and [troubleshooting](docs/remi-webui/usage.md#troubleshooting).
 
 ## Supported Models
 
-| Family | Capabilities & Formats |
+| Family | Notes |
 | --- | --- |
-| **Anima & Anima Edit** | 2B / 2.9B / 3.8B (28/40/52 blocks + `qwen35_4b` connector), cross-depth LoRA & ControlNet-LLLite remapping, Control-LoRA, [Anima RGBA](https://huggingface.co/localai0301/Anima-RGBA) ([details](docs/remi-webui/usage.md#anima-29b-and-38b-checkpoints)) |
-| **Qwen-Image / 2.1 / Edit** | Base & 8-step Turbo, Diffusers/FP8/INT8-ConvRot/GGUF, prefix KV cache, RGBA editing, `Qwen-Image-2.1-Fun-Controlnet-Union`, per-block compile & Spectrum |
-| **FLUX.3 / FLUX.2 / Kontext** | Multi-reference editing (`ref_image_{i}`), single-file/Diffusers/FP8/INT8/GGUF, multimodal PUP, JSON Builder BBox |
-| **Z-Image & ERNIE-Image** | Base/Turbo/Omni/Edit & ERNIE 8B (Apache 2.0); Diffusers/sharded loading, quantization guards, text/RoPE cache, `Z-Image-Turbo-Fun-Controlnet-Union` |
-| **MOSS-Image / Kromoss** | Structured Layout in JSON Builder and 8-step DMD2 LoRA workflow advice |
-| **Krea 2 & Krea 2 Edit** | Reference editing with an Edit LoRA (**[Krea2] Enable Reference**), step-invariant conditioning/reference/RoPE cache, SLG hook, Spectrum seam |
-| **Bria Fibo 2.0** | 8.1B Dev & 4-step Edit Turbo, VGL 2.0 JSON mode in JSON Builder & PUP *(weights are CC BY-NC 4.0, non-commercial only)* |
-| **Classic & Video** | SD 1.x, SDXL variants, PiD, Mugen, Lumina Image 2, Chroma, Wan 2.2 |
-| **Quantization & Speed** | GGUF (Triton K-quant), FP8 (incl. Anima scaled), INT8-ConvRot, NVFP4, SVDQuant, per-block `torch.compile`, Spectrum (Chebyshev / TaylorSeer / MagCache) |
+| **Anima, Anima Edit** | 2B, 2.9B, and 3.8B (the 3.8B needs its extra text encoder); LoRA and ControlNet-LLLite remapped across sizes; Control-LoRA; [Anima RGBA](https://huggingface.co/localai0301/Anima-RGBA) ([details](docs/remi-webui/usage.md#anima-29b-and-38b-checkpoints)) |
+| **Qwen-Image, Qwen-Image 2.1, Qwen-Image Edit** | Base and 8-step Turbo; RGBA editing; `Qwen-Image-2.1-Fun-Controlnet-Union` |
+| **FLUX.3, FLUX.2, FLUX.1 Kontext** | Multi-reference editing; layout boxes in JSON Builder |
+| **Z-Image, ERNIE-Image** | Base, Turbo, Omni, and Edit; ERNIE-Image 8B; `Z-Image-Turbo-Fun-Controlnet-Union` |
+| **MOSS-Image, Kromoss** | Structured layouts in JSON Builder; 8-step DMD2 LoRA advice |
+| **Krea 2, Krea 2 Edit** | Reference editing with an Edit LoRA (**[Krea2] Enable Reference**) |
+| **Bria Fibo 2.0** | 8.1B Dev and 4-step Edit Turbo; VGL 2.0 JSON prompts *(weights are CC BY-NC 4.0, non-commercial only)* |
+| **Classic and video** | SD 1.x, SDXL and its variants, PiD, Mugen, Lumina Image 2, Chroma, Wan 2.2 14B (T2V / I2V; the 5B TI2V model is not supported) |
 
-See [DiT families & acceleration](docs/remi-webui/usage.md#dit-families-controlnet-union--acceleration) and the upstream [model download guide](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models).
+**Formats and speed-ups**: Diffusers folders and single files, GGUF, FP8, INT8-ConvRot, NVFP4, and SVDQuant; per-block `torch.compile` for Anima, MOSS-Image, Krea 2, FLUX.3, and Qwen-Image 2.1; Spectrum step forecasting (Chebyshev, TaylorSeer, MagCache). See [DiT families and acceleration](docs/remi-webui/usage.md#dit-families-controlnet-union--acceleration); download links are in the upstream [model guide](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models).
 
 ## Documentation
 
-| Guide | Covers |
+| Read | For |
 | --- | --- |
-| [Usage Guide](docs/remi-webui/usage.md) · [Documentation Index](docs/remi-webui/README.md) | Every page, install, launch flags, data, shortcuts, migration, troubleshooting |
-| [Anima Generation Guide](docs/remi-anima-generation-guide.zh-CN.md) (zh-CN) | Presets, samplers, guidance, spatial tools, LoRA scheduling, conflict rules |
-| [API Guide](docs/remi-webui/api.md) · [Security](docs/remi-webui/security.md) · [Docker](docker/README.md) | REST `/api/v2`, WebSocket, `/sdapi/v1`, threat model, NVIDIA/ROCm containers |
-| [Extension Guide](docs/remi-webui/extension-guide.md) · [Architecture](docs/remi-webui/architecture.md) · [Anima Seams](docs/remi-architecture-notes.md) | `remi.ui` v1, manifests, `remi.testing`, backend layers, runtime hooks |
-| [Contributing](CONTRIBUTING.md) · [Testing](docs/remi-webui/testing.md) · [Upstream Sync](docs/remi-webui/upstream-absorption.md) | PR rules, `tools/check.sh` gates, Forge Neo file map and pinned runtime fixes |
+| [Usage guide](docs/remi-webui/usage.md) | Every page, installation, launch options, data, shortcuts, migration, troubleshooting |
+| [Anima generation guide](docs/remi-anima-generation-guide.zh-CN.md) (中文) | Presets, samplers, guidance, regional tools, LoRA scheduling, which options conflict |
+| [API guide](docs/remi-webui/api.md) | REST `/api/v2`, WebSocket events, `/sdapi/v1`, examples |
+| [Security](docs/remi-webui/security.md) · [Docker](docker/README.md) | Running on a network, login and TLS, NVIDIA and ROCm images |
+| [Extension guide](docs/remi-webui/extension-guide.md) · [Architecture](docs/remi-webui/architecture.md) | Writing and porting extensions, how the server is built |
+| [All documentation](docs/remi-webui/README.md) | Full index, including testing and upstream sync |
 
-Upstream references: [Forge Neo Wiki](https://github.com/Haoming02/sd-webui-forge-classic/wiki) · [Model downloads](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models) · [Inference references](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Inference-References)
+## Contributing
 
-## Contributing & Issues
+Bug reports go to the [issue tracker](https://github.com/beautifulrem/forge-neo-remi/issues). Reproduce the bug on the latest `remi` branch with third-party extensions disabled, and include the commit hash, OS, GPU, Python and PyTorch versions, the model and its format, your launch options, and the console output. Report security problems privately as described in [SECURITY.md](SECURITY.md). Please don't send Remi issues or pull requests to the upstream projects.
 
-Report security issues privately as described in [SECURITY.md](SECURITY.md). Reproduce other bugs on the current `remi` branch with third-party extensions disabled, and report them on the [Remi issue tracker](https://github.com/beautifulrem/forge-neo-remi/issues) with your commit hash, OS/GPU/Python/PyTorch versions, model/quantization, launch flags, and traceback or console output. Do **not** file Remi issues or PRs against upstream repositories.
+To contribute code, read [CONTRIBUTING.md](CONTRIBUTING.md) and run `tools/check.sh` before opening a pull request.
 
-For PRs, see [CONTRIBUTING.md](CONTRIBUTING.md): declare model behavior via `ModelCapability` / `remi.ui`, register shared-origin runtime fixes in `tools/upstream_forks.py` (`python tools/upstream_forks.py budget`), keep tracked CRLF endings (`tools/check_line_endings.py`), and run `tools/check.sh`.
+## License and Acknowledgements
 
-## Acknowledgements & License
+Remi is licensed under the [GNU AGPL-3.0](LICENSE). Bundled extensions and third-party model weights have their own licenses (Bria Fibo 2.0, for example, is CC BY-NC 4.0); the full list is in **Settings → Licenses** and [licensing.md](docs/remi-webui/licensing.md). If you run a modified copy as a network service, the AGPL requires you to offer its source: publish it and start Remi with `--source-url` pointing to it, so the link on the sign-in and Settings pages leads there.
 
-Remi builds on [AUTOMATIC1111](https://github.com/AUTOMATIC1111/stable-diffusion-webui), [lllyasviel](https://github.com/lllyasviel/stable-diffusion-webui-forge), [Haoming02](https://github.com/Haoming02/sd-webui-forge-classic), [ComfyUI](https://github.com/Comfy-Org/ComfyUI), and bundled extension authors. Third-party notices live in **Settings → Licenses** (`THIRD-PARTY-NOTICES.txt`).
-
-Licensed under [GNU AGPL-3.0](LICENSE); bundled extensions and third-party model weights (e.g., Bria Fibo 2.0 under CC BY-NC 4.0) carry their own licenses. Under AGPL-3.0 §13, the UI links to the running server's source from Sign In and Settings — if you serve a modified build over a network, publish your source and pass `--source-url`. See [docs/remi-webui/licensing.md](docs/remi-webui/licensing.md).
+Remi builds on the work of [AUTOMATIC1111](https://github.com/AUTOMATIC1111/stable-diffusion-webui), [lllyasviel](https://github.com/lllyasviel/stable-diffusion-webui-forge), [Haoming02](https://github.com/Haoming02/sd-webui-forge-classic), [ComfyUI](https://github.com/Comfy-Org/ComfyUI), and the authors of the bundled extensions.
