@@ -19,98 +19,35 @@ from collections.abc import Mapping
 import torch
 
 from backend.nn.anima_diffusers import (
-    _DIFFUSERS_INDEX_FILES,
-    _SHARD_INDEX_FILES,
-    _SINGLE_WEIGHT_FILES,
     _load_component_sd,
-    _read_json,
+    diffusers_primary_file,
+    is_pipeline_diffusers_dir,
+    is_sharded_transformer_dir,
+    normalize_qwen_vl_key,
 )
 from backend.nn.dit_registry import (  # noqa: F401 -- backward-compat re-export
     diffusers_checkpoint_info,
     is_diffusers_checkpoint_dir,
 )
 
-
-def _dir_primary_safetensors(directory: str) -> str | None:
-    if not os.path.isdir(directory):
-        return None
-    for name in _SINGLE_WEIGHT_FILES:
-        candidate = os.path.join(directory, name)
-        if os.path.isfile(candidate):
-            return candidate
-    for name in _SHARD_INDEX_FILES:
-        index = _read_json(os.path.join(directory, name))
-        weight_map = index.get("weight_map") if index else None
-        if isinstance(weight_map, dict) and weight_map:
-            first_shard = sorted(set(weight_map.values()))[0]
-            candidate = os.path.join(directory, first_shard)
-            if os.path.isfile(candidate):
-                return candidate
-    return None
-
-
-def moss_diffusers_primary_file(directory: os.PathLike | str) -> str | None:
-    """A concrete safetensors file inside a MOSS-Image Diffusers or sharded folder."""
-
-    root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    if os.path.isdir(transformer_dir) and (primary := _dir_primary_safetensors(transformer_dir)):
-        return primary
-    return _dir_primary_safetensors(root)
+moss_diffusers_primary_file = diffusers_primary_file
+normalize_qwen35_9b_key = normalize_qwen_vl_key
 
 
 def is_moss_diffusers_dir(path: os.PathLike | str) -> bool:
     """True when ``path`` is a local Diffusers folder for a MOSS-Image pipeline."""
 
-    root = os.fspath(path)
-    if not os.path.isdir(root):
-        return False
-    transformer_dir = os.path.join(root, "transformer")
-    if not os.path.isdir(transformer_dir) or _dir_primary_safetensors(transformer_dir) is None:
-        return False
-    for index_name in _DIFFUSERS_INDEX_FILES:
-        index = _read_json(os.path.join(root, index_name))
-        if not index:
-            continue
-        cls_name = str(index.get("_class_name", ""))
-        transformer_entry = index.get("transformer")
-        if "MOSSImage" in cls_name:
-            return True
-        if isinstance(transformer_entry, list) and len(transformer_entry) >= 2 and transformer_entry[1] == "MOSSImageTransformer":
-            return True
-    t_cfg = _read_json(os.path.join(transformer_dir, "config.json"))
-    return bool(t_cfg and t_cfg.get("_class_name") == "MOSSImageTransformer")
+    return is_pipeline_diffusers_dir(path, class_tokens=("MOSSImage",), transformer_class="MOSSImageTransformer")
 
 
 def is_sharded_moss_transformer_dir(path: os.PathLike | str) -> bool:
     """True when ``path`` is a standalone sharded MOSS-Image transformer folder
     (e.g. ``lodestones/MOSS-Image-SFT-8-steps-dmd/transformer``)."""
 
-    root = os.fspath(path)
-    if not os.path.isdir(root) or os.path.isdir(os.path.join(root, "transformer")):
-        return False
-    for name in _SHARD_INDEX_FILES:
-        index = _read_json(os.path.join(root, name))
-        weight_map = index.get("weight_map") if index else None
-        if not isinstance(weight_map, dict):
-            continue
-        has_mod = any(k.endswith("shared_block_modulation.weight") for k in weight_map)
-        has_ffn = any(k.endswith("layers.0.proj.ffn_up_gate.weight") for k in weight_map)
-        if has_mod and has_ffn and _dir_primary_safetensors(root) is not None:
-            return True
-    return False
-
-
-def normalize_qwen35_9b_key(key: str) -> str:
-    """Normalize ``OpenMOSS-Team`` / ``unsloth`` ``language_model.*`` / ``visual.*``
-    keys into the ``model.language_model.*`` / ``model.visual.*`` layout expected by
-    Forge's ``Qwen3_5Model`` loader."""
-
-    if key.startswith("language_model."):
-        return f"model.{key}"
-    if key.startswith("visual."):
-        return f"model.{key}"
-    return key
+    return is_sharded_transformer_dir(
+        path,
+        weight_map_pred=lambda wm: any(k.endswith("shared_block_modulation.weight") for k in wm) and any(k.endswith("layers.0.proj.ffn_up_gate.weight") for k in wm),
+    )
 
 
 def load_moss_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:

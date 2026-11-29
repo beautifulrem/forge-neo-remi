@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.nn.dit_registry import DiTCapability, register_dit_capability
+from backend.nn.dit_registry import AdviceItem, DiTCapability, register_dit_capability
 from backend.nn.ernie_diffusers import (
     ERNIE_INT8_LINEAR_SUFFIXES,
     ERNIE_SENSITIVE_PREFIXES,
@@ -62,95 +62,50 @@ def _build_capability(**kwargs: Any) -> DiTCapability:
     return DiTCapability(**filtered)
 
 
-def _zimage_structured_advice(p, *, opts=None) -> list:
-    from backend.nn import dit_registry
+_ZIMAGE_ADVICE_RULES = (
+    ("Z-Image-Turbo", "zimage.turbo_mismatch", "warning", {"sampler.steps": {"value": 8}, "cfg_scale": {"value": 1.0}}),
+    ("Z-Image Base", "zimage.base_low_steps", "warning", {"sampler.steps": {"value": 28}, "cfg_scale": {"value": 4.0}}),
+)
+_ERNIE_ADVICE_RULES = (
+    ("Turbo", "ernie.turbo_mismatch", "warning", {"sampler.steps": {"value": 8}, "cfg_scale": {"value": 1.0}}),
+)
+_FIBO_ADVICE_RULES = (
+    ("Edit Turbo", "fibo.turbo_mismatch", "warning", {"sampler.steps": {"value": 4}, "cfg_scale": {"value": 1.0}}),
+    ("Dev detected", "fibo.dev_low_steps", "warning", {"sampler.steps": {"value": 32}, "cfg_scale": {"value": 4.0}}),
+)
 
-    advice_cls = getattr(dit_registry, "AdviceItem", None)
-    if advice_cls is None:
-        return []
-    items = []
-    for msg in zimage_workflow_advice(p, opts=opts):
-        if "Z-Image-Turbo" in msg:
-            items.append(
-                advice_cls(
-                    code="zimage.turbo_mismatch",
-                    severity="warning",
-                    message=msg,
-                    patch={"sampler.steps": {"value": 8}, "cfg_scale": {"value": 1.0}},
-                )
-            )
-        elif "Z-Image Base" in msg:
-            items.append(
-                advice_cls(
-                    code="zimage.base_low_steps",
-                    severity="warning",
-                    message=msg,
-                    patch={"sampler.steps": {"value": 28}, "cfg_scale": {"value": 4.0}},
-                )
-            )
+
+def _structured_advice_from_messages(
+    messages: list,
+    rules: tuple[tuple[str, str, str, dict[str, Any] | None], ...],
+    default: tuple[str, str, dict[str, Any] | None],
+) -> list[AdviceItem]:
+    items: list[AdviceItem] = []
+    for msg in messages:
+        for needle, code, severity, patch in rules:
+            if needle in msg:
+                items.append(AdviceItem(code=code, severity=severity, message=msg, patch=dict(patch) if patch else None))
+                break
         else:
-            items.append(advice_cls(code="zimage.info", severity="info", message=msg, patch=None))
+            code, severity, patch = default
+            items.append(AdviceItem(code=code, severity=severity, message=msg, patch=dict(patch) if patch else None))
     return items
 
 
-def _ernie_structured_advice(p, *, opts=None) -> list:
-    from backend.nn import dit_registry
-
-    advice_cls = getattr(dit_registry, "AdviceItem", None)
-    if advice_cls is None:
-        return []
-    items = []
-    for msg in ernie_workflow_advice(p, opts=opts):
-        if "Turbo" in msg:
-            items.append(
-                advice_cls(
-                    code="ernie.turbo_mismatch",
-                    severity="warning",
-                    message=msg,
-                    patch={"sampler.steps": {"value": 8}, "cfg_scale": {"value": 1.0}},
-                )
-            )
-        else:
-            items.append(
-                advice_cls(
-                    code="ernie.base_low_steps",
-                    severity="warning",
-                    message=msg,
-                    patch={"sampler.steps": {"value": 32}, "cfg_scale": {"value": 4.0}},
-                )
-            )
-    return items
+def _zimage_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    return _structured_advice_from_messages(zimage_workflow_advice(p, opts=opts), _ZIMAGE_ADVICE_RULES, ("zimage.info", "info", None))
 
 
-def _fibo_structured_advice(p, *, opts=None) -> list:
-    from backend.nn import dit_registry
+def _ernie_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    return _structured_advice_from_messages(
+        ernie_workflow_advice(p, opts=opts),
+        _ERNIE_ADVICE_RULES,
+        ("ernie.base_low_steps", "warning", {"sampler.steps": {"value": 32}, "cfg_scale": {"value": 4.0}}),
+    )
 
-    advice_cls = getattr(dit_registry, "AdviceItem", None)
-    if advice_cls is None:
-        return []
-    items = []
-    for msg in fibo_workflow_advice(p, opts=opts):
-        if "Edit Turbo" in msg:
-            items.append(
-                advice_cls(
-                    code="fibo.turbo_mismatch",
-                    severity="warning",
-                    message=msg,
-                    patch={"sampler.steps": {"value": 4}, "cfg_scale": {"value": 1.0}},
-                )
-            )
-        elif "Dev detected" in msg:
-            items.append(
-                advice_cls(
-                    code="fibo.dev_low_steps",
-                    severity="warning",
-                    message=msg,
-                    patch={"sampler.steps": {"value": 32}, "cfg_scale": {"value": 4.0}},
-                )
-            )
-        else:
-            items.append(advice_cls(code="fibo.vgl_or_ref", severity="warning", message=msg, patch=None))
-    return items
+
+def _fibo_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    return _structured_advice_from_messages(fibo_workflow_advice(p, opts=opts), _FIBO_ADVICE_RULES, ("fibo.vgl_or_ref", "warning", None))
 
 
 def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:

@@ -16,7 +16,7 @@ from pydantic import Field
 
 from remi.jobs.chains import StageSpec, chain_json, check_stages_finite, template_json
 from remi.server import models as m
-from remi.server.deps import ServicesDep, UserDep, iso
+from remi.server.deps import ServicesDep, UserDep, deep_json_response, iso
 from remi.ui.errors import Refused
 from remi.ui.sentence import Sentence
 
@@ -186,16 +186,6 @@ def _to_specs(items: list[StageSpecModel]) -> list[StageSpec]:
     return [StageSpec.from_mapping(item.model_dump(), index=idx) for idx, item in enumerate(items)]
 
 
-def _chain_response(data: dict[str, Any], *, status_code: int = 200) -> Any:
-    from remi.setting_values import nested_deeper
-
-    if nested_deeper(data, 200):
-        from remi.server.app import TextSafeResponse
-
-        return TextSafeResponse(content=data, status_code=status_code)
-    return data
-
-
 @router.get("", response_model=m.Page[JobChainModel], summary="List multi-stage pipeline chains")
 def list_chains(
     services: ServicesDep,
@@ -204,7 +194,7 @@ def list_chains(
     limit: int = Query(50, ge=1, le=200),
 ) -> Any:
     chains, next_cursor, total = services.chains.store.list_chains(status=status, cursor=cursor, limit=limit)
-    return _chain_response({"items": [chain_json(ch, iso) for ch in chains], "next_cursor": next_cursor, "total": total})
+    return deep_json_response({"items": [chain_json(ch, iso) for ch in chains], "next_cursor": next_cursor, "total": total})
 
 
 @router.post("", response_model=JobChainModel, status_code=201, responses=ERRORS, summary="Create (and optionally run) a linear multi-stage chain")
@@ -232,7 +222,7 @@ def create_chain(
             user=user,
             model_fingerprint=body.model_fingerprint,
         )
-        return _chain_response(chain_json(chain, iso), status_code=201)
+        return deep_json_response(chain_json(chain, iso), status_code=201)
 
     digest = _request_digest(body)
     recent = _recent_for(services.chains)
@@ -243,7 +233,7 @@ def create_chain(
             if prev_digest != digest:
                 raise Refused(Sentence("Idempotency-Key was already used with different parameters"), 409)
             current = services.chains.store.get_chain(chain_id)
-            return _chain_response(chain_json(current, iso) if current is not None else snapshot, status_code=201)
+            return deep_json_response(chain_json(current, iso) if current is not None else snapshot, status_code=201)
 
         chain = services.chains.create_chain(
             specs,
@@ -255,7 +245,7 @@ def create_chain(
         )
         snapshot = chain_json(chain, iso)
         recent.put(user, idempotency_key, digest, chain.id, snapshot)
-        return _chain_response(snapshot, status_code=201)
+        return deep_json_response(snapshot, status_code=201)
 
 
 @router.post("/preview", response_model=ChainPreviewResult, responses=ERRORS, summary="Dry-run cache plan showing which stages will reuse cached outputs")
@@ -267,7 +257,7 @@ def preview_chain(body: ChainPreviewRequest, services: ServicesDep) -> dict[str,
 @router.get("/templates", response_model=ChainTemplateList, summary="List saved pipeline templates")
 def list_templates(services: ServicesDep) -> Any:
     items = services.chains.store.list_templates()
-    return _chain_response({"items": [template_json(tmpl, iso) for tmpl in items]})
+    return deep_json_response({"items": [template_json(tmpl, iso) for tmpl in items]})
 
 
 @router.post("/templates", response_model=ChainTemplateModel, status_code=201, responses=ERRORS, summary="Save a reusable pipeline template")
@@ -279,7 +269,7 @@ def create_template(body: ChainTemplateCreate, services: ServicesDep) -> Any:
         model_family=body.model_family,
         tags=body.tags,
     )
-    return _chain_response(template_json(tmpl, iso), status_code=201)
+    return deep_json_response(template_json(tmpl, iso), status_code=201)
 
 
 @router.get("/templates/{template_id}", response_model=ChainTemplateModel, responses=ERRORS, summary="Get a pipeline template")
@@ -287,7 +277,7 @@ def get_template(template_id: str, services: ServicesDep) -> Any:
     tmpl = services.chains.store.get_template(template_id)
     if tmpl is None:
         raise HTTPException(status_code=404, detail=f"no chain template {template_id!r}")
-    return _chain_response(template_json(tmpl, iso))
+    return deep_json_response(template_json(tmpl, iso))
 
 
 @router.delete("/templates/{template_id}", status_code=204, responses=ERRORS, summary="Delete a pipeline template")
@@ -302,7 +292,7 @@ def get_chain(chain_id: str, services: ServicesDep) -> Any:
     chain = services.chains.store.get_chain(chain_id)
     if chain is None:
         raise HTTPException(status_code=404, detail=f"no chain {chain_id!r}")
-    return _chain_response(chain_json(chain, iso))
+    return deep_json_response(chain_json(chain, iso))
 
 
 @router.post("/{chain_id}/rerun", response_model=JobChainModel, responses=ERRORS, summary="Re-run a chain, automatically reusing unchanged cached upstream stages")
@@ -315,22 +305,22 @@ def rerun_chain(chain_id: str, services: ServicesDep, body: ChainRerunRequest | 
         force_stages=body.force_stages if body else (),
         model_fingerprint=body.model_fingerprint if body else None,
     )
-    return _chain_response(chain_json(chain, iso))
+    return deep_json_response(chain_json(chain, iso))
 
 
 @router.post("/{chain_id}/pause", response_model=JobChainModel, responses=ERRORS, summary="Pause a chain between stages")
 def pause_chain(chain_id: str, services: ServicesDep) -> Any:
-    return _chain_response(chain_json(services.chains.pause_chain(chain_id), iso))
+    return deep_json_response(chain_json(services.chains.pause_chain(chain_id), iso))
 
 
 @router.post("/{chain_id}/resume", response_model=JobChainModel, responses=ERRORS, summary="Resume a paused chain")
 def resume_chain(chain_id: str, services: ServicesDep) -> Any:
-    return _chain_response(chain_json(services.chains.resume_chain(chain_id), iso))
+    return deep_json_response(chain_json(services.chains.resume_chain(chain_id), iso))
 
 
 @router.post("/{chain_id}/cancel", response_model=JobChainModel, responses=ERRORS, summary="Cancel a chain and any active stage job")
 def cancel_chain(chain_id: str, services: ServicesDep) -> Any:
-    return _chain_response(chain_json(services.chains.cancel_chain(chain_id), iso))
+    return deep_json_response(chain_json(services.chains.cancel_chain(chain_id), iso))
 
 
 @router.delete("/{chain_id}", status_code=204, responses=ERRORS, summary="Delete a finished or paused chain")

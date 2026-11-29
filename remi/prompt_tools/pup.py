@@ -570,22 +570,20 @@ class LocalQwen35PUPRunner:
     def release_vram() -> None:
         """Aggressively free GPU/MPS/CPU memory after local PUP execution."""
 
+        import contextlib
+
         gc.collect()
-        try:
+        with contextlib.suppress(Exception):
             from backend import memory_management
 
             memory_management.soft_empty_cache()
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             import torch
 
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
             elif hasattr(torch, "mps") and torch.backends.mps.is_available():
                 torch.mps.empty_cache()
-        except Exception:
-            pass
 
     def _run_gguf(self, system: str, user_text: str, image_uris: Sequence[str]) -> str:
         try:
@@ -883,19 +881,16 @@ def upsample_prompt(
             for problem in flux3_layout.layout_problems(upsampled):
                 warnings.append(Sentence("Layout warning: {{problem}}", problem=problem))
     elif resolved_mode == "vgl_json" or family == "fibo":
-        try:
-            from backend.nn.fibo import parse_vgl_prompt, validate_vgl_prompt
+        from backend.nn.fibo import parse_vgl_prompt, validate_vgl_prompt
 
-            parsed_vgl = parse_vgl_prompt(upsampled)
-            if parsed_vgl is not None:
-                vgl_json = parsed_vgl
-                upsampled = json.dumps(parsed_vgl, ensure_ascii=False, indent=2)
-                for issue in validate_vgl_prompt(parsed_vgl):
-                    warnings.append(Sentence("VGL warning: {{issue}}", issue=issue))
-            elif resolved_mode == "vgl_json":
-                warnings.append(Sentence("VGL JSON mode expected a JSON object; returning raw text output."))
-        except Exception:
-            pass
+        parsed_vgl = parse_vgl_prompt(upsampled)
+        if parsed_vgl is not None:
+            vgl_json = parsed_vgl
+            upsampled = json.dumps(parsed_vgl, ensure_ascii=False, indent=2)
+            for issue in validate_vgl_prompt(parsed_vgl):
+                warnings.append(Sentence("VGL warning: {{issue}}", issue=issue))
+        elif resolved_mode == "vgl_json":
+            warnings.append(Sentence("VGL JSON mode expected a JSON object; returning raw text output."))
 
     return UpsampleResult(
         prompt=upsampled,

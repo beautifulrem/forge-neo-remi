@@ -132,7 +132,6 @@ def test_flux3_and_fibo_diffusion_engines_lifecycle(monkeypatch):
 
 def test_dit_capabilities_ext_structured_advice_and_dir_loaders(tmp_path, monkeypatch):
     from backend.nn import dit_capabilities_ext as ext
-    from backend.nn import dit_registry
 
     monkeypatch.setattr(ext, "zimage_workflow_advice", lambda p, opts=None: ["Z-Image-Turbo mismatch", "Z-Image Base low", "Z-Image info"])
     monkeypatch.setattr(ext, "ernie_workflow_advice", lambda p, opts=None: ["ERNIE-Image Turbo mismatch", "ERNIE-Image Base low"])
@@ -141,11 +140,6 @@ def test_dit_capabilities_ext_structured_advice_and_dir_loaders(tmp_path, monkey
     assert [i.code for i in ext._zimage_structured_advice(None)] == ["zimage.turbo_mismatch", "zimage.base_low_steps", "zimage.info"]
     assert [i.code for i in ext._ernie_structured_advice(None)] == ["ernie.turbo_mismatch", "ernie.base_low_steps"]
     assert [i.code for i in ext._fibo_structured_advice(None)] == ["fibo.turbo_mismatch", "fibo.dev_low_steps", "fibo.vgl_or_ref"]
-
-    monkeypatch.setattr(dit_registry, "AdviceItem", None)
-    assert ext._zimage_structured_advice(None) == []
-    assert ext._ernie_structured_advice(None) == []
-    assert ext._fibo_structured_advice(None) == []
 
     caps = {cap.name: cap for cap in ext.register_extended_dit_capabilities()}
     for key, cls_name in (

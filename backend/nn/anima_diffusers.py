@@ -224,25 +224,97 @@ def _component_weight_source(component_dir: str) -> str | None:
     return None
 
 
-def anima_diffusers_primary_file(directory: os.PathLike | str) -> str | None:
-    """A concrete safetensors file inside an Anima Diffusers folder (for hashing/metadata)."""
-
-    transformer_dir = os.path.join(os.fspath(directory), "transformer")
-    if not os.path.isdir(transformer_dir):
+def _dir_primary_safetensors(directory: str) -> str | None:
+    if not os.path.isdir(directory):
         return None
     for name in _SINGLE_WEIGHT_FILES:
-        candidate = os.path.join(transformer_dir, name)
+        candidate = os.path.join(directory, name)
         if os.path.isfile(candidate):
             return candidate
     for name in _SHARD_INDEX_FILES:
-        index = _read_json(os.path.join(transformer_dir, name))
+        index = _read_json(os.path.join(directory, name))
         weight_map = index.get("weight_map") if index else None
         if isinstance(weight_map, dict) and weight_map:
             first_shard = sorted(set(weight_map.values()))[0]
-            candidate = os.path.join(transformer_dir, first_shard)
+            candidate = os.path.join(directory, first_shard)
             if os.path.isfile(candidate):
                 return candidate
     return None
+
+
+def diffusers_primary_file(directory: os.PathLike | str, *, allow_root: bool = True) -> str | None:
+    """Primary safetensors weight file inside a Diffusers pipeline or sharded transformer folder."""
+
+    root = os.fspath(directory)
+    transformer_dir = os.path.join(root, "transformer")
+    if os.path.isdir(transformer_dir) and (primary := _dir_primary_safetensors(transformer_dir)):
+        return primary
+    return _dir_primary_safetensors(root) if allow_root else None
+
+
+def is_pipeline_diffusers_dir(
+    path: os.PathLike | str,
+    *,
+    class_tokens: tuple[str, ...],
+    transformer_class: str,
+) -> bool:
+    """True when ``path`` is a local Diffusers pipeline directory matching ``transformer_class``."""
+
+    root = os.fspath(path)
+    transformer_dir = os.path.join(root, "transformer")
+    if not os.path.isdir(root) or not os.path.isdir(transformer_dir) or _dir_primary_safetensors(transformer_dir) is None:
+        return False
+    for index_name in _DIFFUSERS_INDEX_FILES:
+        index = _read_json(os.path.join(root, index_name))
+        if not index:
+            continue
+        cls_name = str(index.get("_class_name", ""))
+        entry = index.get("transformer")
+        if any(token in cls_name for token in class_tokens):
+            return True
+        if isinstance(entry, list) and transformer_class in entry:
+            return True
+    cfg = _read_json(os.path.join(transformer_dir, "config.json"))
+    return bool(cfg and cfg.get("_class_name") == transformer_class)
+
+
+def is_sharded_transformer_dir(
+    path: os.PathLike | str,
+    *,
+    transformer_class: str | None = None,
+    weight_map_pred: Callable[[dict], bool] | None = None,
+) -> bool:
+    """True when ``path`` is a standalone sharded transformer directory."""
+
+    root = os.fspath(path)
+    if not os.path.isdir(root) or os.path.isdir(os.path.join(root, "transformer")) or _dir_primary_safetensors(root) is None:
+        return False
+    if transformer_class is not None:
+        cfg = _read_json(os.path.join(root, "config.json"))
+        if cfg and cfg.get("_class_name") == transformer_class:
+            return True
+    if weight_map_pred is not None:
+        for name in _SHARD_INDEX_FILES:
+            index = _read_json(os.path.join(root, name))
+            weight_map = index.get("weight_map") if index else None
+            if isinstance(weight_map, dict) and weight_map_pred(weight_map):
+                return True
+    return False
+
+
+def normalize_qwen_vl_key(key: str) -> str:
+    """Normalize Diffusers/Unsloth Qwen3-VL / Qwen3.5 keys (``language_model.*``,
+    ``visual.*``) into ``model.language_model.*`` / ``model.visual.*``."""
+
+    if key.startswith(("language_model.", "visual.")):
+        return f"model.{key}"
+    return key
+
+
+def anima_diffusers_primary_file(directory: os.PathLike | str) -> str | None:
+    """A concrete safetensors file inside an Anima Diffusers folder (for hashing/metadata)."""
+
+    return diffusers_primary_file(directory, allow_root=False)
 
 
 def is_sharded_hf_dir(path: os.PathLike | str) -> bool:

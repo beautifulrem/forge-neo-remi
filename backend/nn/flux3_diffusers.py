@@ -20,10 +20,10 @@ import os
 import torch
 
 from backend.nn.anima_diffusers import (
-    _DIFFUSERS_INDEX_FILES,
-    _SHARD_INDEX_FILES,
     _load_component_sd,
-    _read_json,
+    diffusers_primary_file,
+    is_pipeline_diffusers_dir,
+    is_sharded_transformer_dir,
 )
 
 DIFFUSERS_CLASS = "Flux3Transformer2DModel"
@@ -115,56 +115,23 @@ def convert_diffusers_flux3_transformer(state_dict: dict[str, torch.Tensor], out
 
 # region Diffusers folders
 
-
-def _dir_primary(directory: str) -> str | None:
-    from backend.nn.moss_diffusers import _dir_primary_safetensors
-
-    return _dir_primary_safetensors(directory)
-
-
-def flux3_diffusers_primary_file(directory: os.PathLike | str) -> str | None:
-    root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    if os.path.isdir(transformer_dir) and (primary := _dir_primary(transformer_dir)):
-        return primary
-    return _dir_primary(root)
+flux3_diffusers_primary_file = diffusers_primary_file
 
 
 def is_flux3_diffusers_dir(path: os.PathLike | str) -> bool:
     """True for a local FLUX.3 Diffusers pipeline folder."""
 
-    root = os.fspath(path)
-    transformer_dir = os.path.join(root, "transformer")
-    if not os.path.isdir(root) or not os.path.isdir(transformer_dir) or _dir_primary(transformer_dir) is None:
-        return False
-    for index_name in _DIFFUSERS_INDEX_FILES:
-        index = _read_json(os.path.join(root, index_name))
-        if not index:
-            continue
-        entry = index.get("transformer")
-        if "Flux3" in str(index.get("_class_name", "")):
-            return True
-        if isinstance(entry, list) and DIFFUSERS_CLASS in entry:
-            return True
-    config = _read_json(os.path.join(transformer_dir, "config.json"))
-    return bool(config and config.get("_class_name") == DIFFUSERS_CLASS)
+    return is_pipeline_diffusers_dir(path, class_tokens=("Flux3",), transformer_class=DIFFUSERS_CLASS)
 
 
 def is_sharded_flux3_transformer_dir(path: os.PathLike | str) -> bool:
     """True for a standalone (sharded) FLUX.3 transformer folder."""
 
-    root = os.fspath(path)
-    if not os.path.isdir(root) or os.path.isdir(os.path.join(root, "transformer")) or _dir_primary(root) is None:
-        return False
-    config = _read_json(os.path.join(root, "config.json"))
-    if config and config.get("_class_name") == DIFFUSERS_CLASS:
-        return True
-    for name in _SHARD_INDEX_FILES:
-        index = _read_json(os.path.join(root, name))
-        weight_map = index.get("weight_map") if index else None
-        if isinstance(weight_map, dict) and any(k in weight_map for k in ("early_stream_modulations.image.linear.weight", "early_stream_modulations.image.lin.weight")):
-            return True
-    return False
+    return is_sharded_transformer_dir(
+        path,
+        transformer_class=DIFFUSERS_CLASS,
+        weight_map_pred=lambda wm: any(k in wm for k in ("early_stream_modulations.image.linear.weight", "early_stream_modulations.image.lin.weight")),
+    )
 
 
 def is_flux3_checkpoint_dir(path: os.PathLike | str) -> bool:

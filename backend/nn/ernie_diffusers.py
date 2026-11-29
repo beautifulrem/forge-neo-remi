@@ -21,10 +21,10 @@ from collections.abc import Mapping
 import torch
 
 from backend.nn.anima_diffusers import (
-    _DIFFUSERS_INDEX_FILES,
-    _SHARD_INDEX_FILES,
     _load_component_sd,
-    _read_json,
+    diffusers_primary_file,
+    is_pipeline_diffusers_dir,
+    is_sharded_transformer_dir,
 )
 
 DIFFUSERS_CLASS = "ErnieImageTransformer2DModel"
@@ -54,12 +54,6 @@ ERNIE_INT8_LINEAR_SUFFIXES: tuple[str, ...] = (
 _ERNIE_TURBO_RE = re.compile(r"(?:^|[-_ /])(?:turbo|distill(?:ed)?|8[-_]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
 
 
-def _dir_primary(directory: str) -> str | None:
-    from backend.nn.moss_diffusers import _dir_primary_safetensors
-
-    return _dir_primary_safetensors(directory)
-
-
 def _strip_prefix(key: str) -> str:
     for prefix in ("model.diffusion_model.", "diffusion_model.", "transformer."):
         if key.startswith(prefix):
@@ -78,51 +72,23 @@ def is_ernie_state_dict(state_dict: Mapping[str, torch.Tensor]) -> bool:
 
 # region Diffusers & sharded directories
 
-
-def ernie_diffusers_primary_file(directory: os.PathLike | str) -> str | None:
-    root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    if os.path.isdir(transformer_dir) and (primary := _dir_primary(transformer_dir)):
-        return primary
-    return _dir_primary(root)
+ernie_diffusers_primary_file = diffusers_primary_file
 
 
 def is_ernie_diffusers_dir(path: os.PathLike | str) -> bool:
     """True for a local ``baidu/ERNIE-Image*`` Diffusers pipeline folder."""
 
-    root = os.fspath(path)
-    transformer_dir = os.path.join(root, "transformer")
-    if not os.path.isdir(root) or not os.path.isdir(transformer_dir) or _dir_primary(transformer_dir) is None:
-        return False
-    for index_name in _DIFFUSERS_INDEX_FILES:
-        index = _read_json(os.path.join(root, index_name))
-        if not index:
-            continue
-        cls_name = str(index.get("_class_name", ""))
-        entry = index.get("transformer")
-        if DIFFUSERS_PIPELINE_CLASS in cls_name or "ErnieImage" in cls_name:
-            return True
-        if isinstance(entry, list) and DIFFUSERS_CLASS in entry:
-            return True
-    cfg = _read_json(os.path.join(transformer_dir, "config.json"))
-    return bool(cfg and cfg.get("_class_name") == DIFFUSERS_CLASS)
+    return is_pipeline_diffusers_dir(path, class_tokens=(DIFFUSERS_PIPELINE_CLASS, "ErnieImage"), transformer_class=DIFFUSERS_CLASS)
 
 
 def is_sharded_ernie_transformer_dir(path: os.PathLike | str) -> bool:
     """True for a standalone sharded ERNIE-Image transformer folder."""
 
-    root = os.fspath(path)
-    if not os.path.isdir(root) or os.path.isdir(os.path.join(root, "transformer")) or _dir_primary(root) is None:
-        return False
-    cfg = _read_json(os.path.join(root, "config.json"))
-    if cfg and cfg.get("_class_name") == DIFFUSERS_CLASS:
-        return True
-    for name in _SHARD_INDEX_FILES:
-        index = _read_json(os.path.join(root, name))
-        weight_map = index.get("weight_map") if index else None
-        if isinstance(weight_map, dict) and "layers.0.adaLN_sa_ln.weight" in weight_map and "layers.0.mlp.linear_fc2.weight" in weight_map:
-            return True
-    return False
+    return is_sharded_transformer_dir(
+        path,
+        transformer_class=DIFFUSERS_CLASS,
+        weight_map_pred=lambda wm: "layers.0.adaLN_sa_ln.weight" in wm and "layers.0.mlp.linear_fc2.weight" in wm,
+    )
 
 
 def is_ernie_checkpoint_dir(path: os.PathLike | str) -> bool:

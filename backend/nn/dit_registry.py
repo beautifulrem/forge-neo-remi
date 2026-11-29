@@ -387,7 +387,13 @@ def _prompt_and_checkpoint_names(p) -> tuple[str, list[str]]:
     sd_model = getattr(p, "sd_model", None)
     ckpt_name = str(getattr(getattr(sd_model, "sd_checkpoint_info", None), "name", "") or "")
     texts: list[str] = []
-    for prompt_text in (getattr(p, "prompt", None), getattr(p, "hr_prompt", None), *(getattr(p, "all_prompts", None) or ()), *(getattr(p, "prompts", None) or ())):
+    for prompt_text in (
+        getattr(p, "prompt", None),
+        getattr(p, "hr_prompt", None),
+        *(getattr(p, "all_prompts", None) or ()),
+        *(getattr(p, "prompts", None) or ()),
+        *(getattr(p, "hr_prompts", None) or ()),
+    ):
         if isinstance(prompt_text, str) and prompt_text:
             texts.append(prompt_text)
     lora_names = _active_lora_names_from_prompts(texts)
@@ -537,15 +543,10 @@ def _evaluate_anima_advice(
     return items
 
 
-def anima_structured_advice(p, *, opts=None) -> list[AdviceItem]:
-    """Structured workflow advice for Anima runtime passes."""
-
+def _anima_runtime_advice_items(p, *, opts=None) -> list[AdviceItem]:
     from backend.args import dynamic_args
 
     sd_model = getattr(p, "sd_model", None)
-    if not (dynamic_args.anima or getattr(sd_model, "is_anima_engine", False)):
-        return []
-
     active_opts = _resolve_opts(opts)
     ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
     init_images = getattr(p, "init_images", None) or ()
@@ -564,6 +565,23 @@ def anima_structured_advice(p, *, opts=None) -> list[AdviceItem]:
         opts=active_opts,
         vae_is_rgba=vae_is_rgba,
     )
+
+
+def anima_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    """Structured workflow advice for Anima runtime passes."""
+
+    from backend.args import dynamic_args
+
+    sd_model = getattr(p, "sd_model", None)
+    if not (dynamic_args.anima or getattr(sd_model, "is_anima_engine", False)):
+        return []
+    return _anima_runtime_advice_items(p, opts=opts)
+
+
+def anima_workflow_advice(p, *, opts=None) -> list[str]:
+    """Collect actionable setup hints for an Anima generation pass."""
+
+    return [item.message for item in _anima_runtime_advice_items(p, opts=opts) if item.code != "anima.rgba_jpeg_format"]
 
 
 def _evaluate_moss_advice(

@@ -35,9 +35,11 @@ from backend.args import dynamic_args
 from backend.attention import attention_function
 from backend.nn.anima_diffusers import (
     _DIFFUSERS_INDEX_FILES,
-    _SHARD_INDEX_FILES,
     _load_component_sd,
     _read_json,
+    diffusers_primary_file,
+    is_pipeline_diffusers_dir,
+    is_sharded_transformer_dir,
 )
 from backend.nn.flux import EmbedND, timestep_embedding
 from backend.operations import main_stream_worker, weights_manual_cast
@@ -449,12 +451,6 @@ class FiboTransformer2DModel(nn.Module):
 # region Detection, Diffusers dir loading, LoRA, Spectrum & workflow advice
 
 
-def _dir_primary(directory: str) -> str | None:
-    from backend.nn.moss_diffusers import _dir_primary_safetensors
-
-    return _dir_primary_safetensors(directory)
-
-
 def _strip_prefix(key: str) -> str:
     for prefix in ("model.diffusion_model.", "diffusion_model.", "transformer."):
         if key.startswith(prefix):
@@ -473,46 +469,19 @@ def is_fibo_state_dict(state_dict: Mapping[str, torch.Tensor]) -> bool:
     )
 
 
-def fibo_diffusers_primary_file(directory: os.PathLike | str) -> str | None:
-    root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    if os.path.isdir(transformer_dir) and (primary := _dir_primary(transformer_dir)):
-        return primary
-    return _dir_primary(root)
+fibo_diffusers_primary_file = diffusers_primary_file
 
 
 def is_fibo_diffusers_dir(path: os.PathLike | str) -> bool:
-    root = os.fspath(path)
-    transformer_dir = os.path.join(root, "transformer")
-    if not os.path.isdir(root) or not os.path.isdir(transformer_dir) or _dir_primary(transformer_dir) is None:
-        return False
-    for index_name in _DIFFUSERS_INDEX_FILES:
-        index = _read_json(os.path.join(root, index_name))
-        if not index:
-            continue
-        cls_name = str(index.get("_class_name", ""))
-        entry = index.get("transformer")
-        if any(p in cls_name for p in DIFFUSERS_PIPELINE_CLASSES) or "Fibo" in cls_name:
-            return True
-        if isinstance(entry, list) and DIFFUSERS_CLASS in entry:
-            return True
-    cfg = _read_json(os.path.join(transformer_dir, "config.json"))
-    return bool(cfg and cfg.get("_class_name") == DIFFUSERS_CLASS)
+    return is_pipeline_diffusers_dir(path, class_tokens=(*DIFFUSERS_PIPELINE_CLASSES, "Fibo"), transformer_class=DIFFUSERS_CLASS)
 
 
 def is_sharded_fibo_transformer_dir(path: os.PathLike | str) -> bool:
-    root = os.fspath(path)
-    if not os.path.isdir(root) or os.path.isdir(os.path.join(root, "transformer")) or _dir_primary(root) is None:
-        return False
-    cfg = _read_json(os.path.join(root, "config.json"))
-    if cfg and cfg.get("_class_name") == DIFFUSERS_CLASS:
-        return True
-    for name in _SHARD_INDEX_FILES:
-        index = _read_json(os.path.join(root, name))
-        weight_map = index.get("weight_map") if index else None
-        if isinstance(weight_map, dict) and "transformer_blocks.0.adaln.1.weight" in weight_map and "final_layer.adaln.1.weight" in weight_map:
-            return True
-    return False
+    return is_sharded_transformer_dir(
+        path,
+        transformer_class=DIFFUSERS_CLASS,
+        weight_map_pred=lambda wm: "transformer_blocks.0.adaln.1.weight" in wm and "final_layer.adaln.1.weight" in wm,
+    )
 
 
 def is_fibo_checkpoint_dir(path: os.PathLike | str) -> bool:

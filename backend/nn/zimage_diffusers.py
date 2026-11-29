@@ -24,9 +24,11 @@ import torch
 
 from backend.nn.anima_diffusers import (
     _DIFFUSERS_INDEX_FILES,
-    _SHARD_INDEX_FILES,
     _load_component_sd,
     _read_json,
+    diffusers_primary_file,
+    is_pipeline_diffusers_dir,
+    is_sharded_transformer_dir,
 )
 
 DIFFUSERS_CLASS = "ZImageTransformer2DModel"
@@ -53,12 +55,6 @@ ZIMAGE_INT8_LINEAR_SUFFIXES: tuple[str, ...] = (
 
 _ZIMAGE_TURBO_RE = re.compile(r"(?:^|[-_ /])(?:turbo|distill(?:ed)?|8[-_]?steps?|4[-_]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
 _ZIMAGE_EDIT_RE = re.compile(r"(?:^|[-_ /])(?:omni|edit)(?:$|[-_ /.])", re.IGNORECASE)
-
-
-def _dir_primary(directory: str) -> str | None:
-    from backend.nn.moss_diffusers import _dir_primary_safetensors
-
-    return _dir_primary_safetensors(directory)
 
 
 def _strip_prefix(key: str) -> str:
@@ -149,53 +145,23 @@ def convert_diffusers_zimage_transformer(state_dict: Mapping[str, torch.Tensor],
 
 # region Diffusers & sharded directory loaders
 
-
-def zimage_diffusers_primary_file(directory: os.PathLike | str) -> str | None:
-    root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    if os.path.isdir(transformer_dir) and (primary := _dir_primary(transformer_dir)):
-        return primary
-    return _dir_primary(root)
+zimage_diffusers_primary_file = diffusers_primary_file
 
 
 def is_zimage_diffusers_dir(path: os.PathLike | str) -> bool:
     """True for a local Z-Image / Z-Image-Turbo / Z-Image-Omni Diffusers folder."""
 
-    root = os.fspath(path)
-    transformer_dir = os.path.join(root, "transformer")
-    if not os.path.isdir(root) or not os.path.isdir(transformer_dir) or _dir_primary(transformer_dir) is None:
-        return False
-    for index_name in _DIFFUSERS_INDEX_FILES:
-        index = _read_json(os.path.join(root, index_name))
-        if not index:
-            continue
-        cls_name = str(index.get("_class_name", ""))
-        entry = index.get("transformer")
-        if any(p in cls_name for p in DIFFUSERS_PIPELINE_CLASSES) or "ZImage" in cls_name:
-            return True
-        if isinstance(entry, list) and DIFFUSERS_CLASS in entry:
-            return True
-    cfg = _read_json(os.path.join(transformer_dir, "config.json"))
-    return bool(cfg and cfg.get("_class_name") == DIFFUSERS_CLASS)
+    return is_pipeline_diffusers_dir(path, class_tokens=(*DIFFUSERS_PIPELINE_CLASSES, "ZImage"), transformer_class=DIFFUSERS_CLASS)
 
 
 def is_sharded_zimage_transformer_dir(path: os.PathLike | str) -> bool:
     """True for a standalone sharded Z-Image transformer directory."""
 
-    root = os.fspath(path)
-    if not os.path.isdir(root) or os.path.isdir(os.path.join(root, "transformer")) or _dir_primary(root) is None:
-        return False
-    cfg = _read_json(os.path.join(root, "config.json"))
-    if cfg and cfg.get("_class_name") == DIFFUSERS_CLASS:
-        return True
-    for name in _SHARD_INDEX_FILES:
-        index = _read_json(os.path.join(root, name))
-        weight_map = index.get("weight_map") if index else None
-        if not isinstance(weight_map, dict):
-            continue
-        if "all_x_embedder.2-1.weight" in weight_map or ("cap_embedder.1.weight" in weight_map and "layers.0.adaLN_modulation.0.weight" in weight_map):
-            return True
-    return False
+    return is_sharded_transformer_dir(
+        path,
+        transformer_class=DIFFUSERS_CLASS,
+        weight_map_pred=lambda wm: "all_x_embedder.2-1.weight" in wm or ("cap_embedder.1.weight" in wm and "layers.0.adaLN_modulation.0.weight" in wm),
+    )
 
 
 def is_zimage_checkpoint_dir(path: os.PathLike | str) -> bool:

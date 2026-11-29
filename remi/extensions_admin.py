@@ -1247,60 +1247,54 @@ def _script_to_extension_map(exts: Iterable[Any]) -> dict[str, str]:
                             mapping.setdefault(fname, ext_name)
                 except OSError:
                     pass
-    try:
-        from modules import scripts
+    from modules import scripts
 
-        for entry in (*getattr(scripts, "scripts_data", ()), *getattr(scripts, "postprocessing_scripts_data", ())):
-            path = getattr(entry, "path", None)
-            if isinstance(path, str) and path and (ext_name := extension_of(path)):
-                mapping[os.path.basename(path)] = ext_name
-        for scriptfile, _reason in getattr(scripts, "scripts_not_loaded", ()):
-            path = getattr(scriptfile, "path", None)
-            if isinstance(path, str) and path and (ext_name := extension_of(path)):
-                fname = getattr(scriptfile, "filename", None) or os.path.basename(path)
-                mapping[str(fname)] = ext_name
-    except Exception:
-        pass
+    for entry in (*getattr(scripts, "scripts_data", ()), *getattr(scripts, "postprocessing_scripts_data", ())):
+        path = getattr(entry, "path", None)
+        if isinstance(path, str) and path and (ext_name := extension_of(path)):
+            mapping[os.path.basename(path)] = ext_name
+    for scriptfile, _reason in getattr(scripts, "scripts_not_loaded", ()):
+        path = getattr(scriptfile, "path", None)
+        if isinstance(path, str) and path and (ext_name := extension_of(path)):
+            fname = getattr(scriptfile, "filename", None) or os.path.basename(path)
+            mapping[str(fname)] = ext_name
     return mapping
 
 
 def _startup_load_times_ms(extensions_list: Iterable[Any] | None = None) -> dict[str, float]:
     """Read per-extension script load times from ``modules.timer`` when recorded."""
 
+    from modules import timer
+
     times: dict[str, float] = {}
-    try:
-        from modules import timer
+    records = getattr(timer.startup_timer, "records", None) or {}
+    if not isinstance(records, dict):
+        return times
+    exts = list(extensions_list) if extensions_list is not None else all_extensions()
+    ext_names = {str(ext.name) for ext in exts}
+    file_to_ext = _script_to_extension_map(exts)
 
-        records = getattr(timer.startup_timer, "records", None) or {}
-        if not isinstance(records, dict):
-            return times
-        exts = list(extensions_list) if extensions_list is not None else all_extensions()
-        ext_names = {str(ext.name) for ext in exts}
-        file_to_ext = _script_to_extension_map(exts)
+    for key, value in records.items():
+        if not isinstance(key, str) or not isinstance(value, (int, float)) or isinstance(value, bool):
+            continue
+        if key.startswith("load scripts/"):
+            script_key = key[len("load scripts/") :]
+        elif key.startswith("scripts/"):
+            script_key = key[len("scripts/") :]
+        else:
+            continue
+        ext_name = file_to_ext.get(script_key) or file_to_ext.get(os.path.basename(script_key))
+        if ext_name is None and script_key in ext_names:
+            ext_name = script_key
+        if ext_name is not None:
+            times[ext_name] = round(times.get(ext_name, 0.0) + max(0.0, float(value)) * 1000.0, 2)
 
-        for key, value in records.items():
-            if not isinstance(key, str) or not isinstance(value, (int, float)) or isinstance(value, bool):
-                continue
-            if key.startswith("load scripts/"):
-                script_key = key[len("load scripts/") :]
-            elif key.startswith("scripts/"):
-                script_key = key[len("scripts/") :]
-            else:
-                continue
-            ext_name = file_to_ext.get(script_key) or file_to_ext.get(os.path.basename(script_key))
-            if ext_name is None and script_key in ext_names:
-                ext_name = script_key
-            if ext_name is not None:
-                times[ext_name] = round(times.get(ext_name, 0.0) + max(0.0, float(value)) * 1000.0, 2)
-
-        scripts_rec = records.get("scripts") or records.get("load scripts")
-        if isinstance(scripts_rec, dict):
-            for name, value in scripts_rec.items():
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    ext_name = file_to_ext.get(str(name), str(name))
-                    times[ext_name] = round(max(0.0, float(value)) * 1000.0, 2)
-    except Exception:
-        pass
+    scripts_rec = records.get("scripts") or records.get("load scripts")
+    if isinstance(scripts_rec, dict):
+        for name, value in scripts_rec.items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                ext_name = file_to_ext.get(str(name), str(name))
+                times[ext_name] = round(max(0.0, float(value)) * 1000.0, 2)
     return times
 
 

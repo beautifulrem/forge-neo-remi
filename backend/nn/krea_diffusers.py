@@ -19,11 +19,14 @@ import torch
 
 from backend.nn.anima_diffusers import (
     _DIFFUSERS_INDEX_FILES,
-    _SHARD_INDEX_FILES,
     _load_component_sd,
     _read_json,
     convert_diffusers_wan_vae,
+    diffusers_primary_file,
     is_diffusers_wan_vae,
+    is_pipeline_diffusers_dir,
+    is_sharded_transformer_dir,
+    normalize_qwen_vl_key,
 )
 
 _BLOCK_KEY_MAP: tuple[tuple[str, str], ...] = (
@@ -134,74 +137,25 @@ def convert_diffusers_krea2_transformer(
     return out
 
 
-def normalize_qwen3vl_key(key: str) -> str:
-    """Normalize Diffusers/Unsloth ``Qwen3VLModel`` keys (``language_model.*``,
-    ``visual.*``) into ``model.language_model.*`` / ``model.visual.*`` while
-    preserving Comfy-Org/HF ``model.*`` keys untouched."""
-
-    if key.startswith("language_model."):
-        return f"model.{key}"
-    if key.startswith("visual."):
-        return f"model.{key}"
-    return key
-
-
-def krea2_diffusers_primary_file(directory: os.PathLike | str) -> str | None:
-    """A concrete safetensors file inside a Krea 2 Diffusers or sharded folder."""
-
-    from backend.nn.moss_diffusers import _dir_primary_safetensors
-
-    root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    if os.path.isdir(transformer_dir) and (primary := _dir_primary_safetensors(transformer_dir)):
-        return primary
-    return _dir_primary_safetensors(root)
+normalize_qwen3vl_key = normalize_qwen_vl_key
+krea2_diffusers_primary_file = diffusers_primary_file
 
 
 def is_krea2_diffusers_dir(path: os.PathLike | str) -> bool:
     """True when ``path`` is a local Diffusers folder for a Krea 2 pipeline
     (``krea/Krea-2-Raw``, ``krea/Krea-2-Turbo``, ``unsloth/Krea-2-Turbo``)."""
 
-    from backend.nn.moss_diffusers import _dir_primary_safetensors
-
-    root = os.fspath(path)
-    if not os.path.isdir(root):
-        return False
-    transformer_dir = os.path.join(root, "transformer")
-    if not os.path.isdir(transformer_dir) or _dir_primary_safetensors(transformer_dir) is None:
-        return False
-    for index_name in _DIFFUSERS_INDEX_FILES:
-        index = _read_json(os.path.join(root, index_name))
-        if not index:
-            continue
-        cls_name = str(index.get("_class_name", ""))
-        transformer_entry = index.get("transformer")
-        if "Krea2" in cls_name:
-            return True
-        if isinstance(transformer_entry, list) and len(transformer_entry) >= 2 and transformer_entry[1] == "Krea2Transformer2DModel":
-            return True
-    t_cfg = _read_json(os.path.join(transformer_dir, "config.json"))
-    return bool(t_cfg and t_cfg.get("_class_name") == "Krea2Transformer2DModel")
+    return is_pipeline_diffusers_dir(path, class_tokens=("Krea2",), transformer_class="Krea2Transformer2DModel")
 
 
 def is_sharded_krea2_transformer_dir(path: os.PathLike | str) -> bool:
     """True when ``path`` is a standalone sharded Krea 2 transformer folder."""
 
-    from backend.nn.moss_diffusers import _dir_primary_safetensors
-
-    root = os.fspath(path)
-    if not os.path.isdir(root) or os.path.isdir(os.path.join(root, "transformer")):
-        return False
-    for name in _SHARD_INDEX_FILES:
-        index = _read_json(os.path.join(root, name))
-        weight_map = index.get("weight_map") if index else None
-        if not isinstance(weight_map, dict):
-            continue
-        has_diffusers = "text_fusion.projector.weight" in weight_map and "transformer_blocks.0.scale_shift_table" in weight_map
-        has_native = "txtfusion.projector.weight" in weight_map and "blocks.0.mod.lin" in weight_map
-        if (has_diffusers or has_native) and _dir_primary_safetensors(root) is not None:
-            return True
-    return False
+    return is_sharded_transformer_dir(
+        path,
+        weight_map_pred=lambda wm: ("text_fusion.projector.weight" in wm and "transformer_blocks.0.scale_shift_table" in wm)
+        or ("txtfusion.projector.weight" in wm and "blocks.0.mod.lin" in wm),
+    )
 
 
 def load_krea2_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
