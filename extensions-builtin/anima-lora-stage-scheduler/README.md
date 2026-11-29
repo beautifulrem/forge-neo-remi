@@ -16,7 +16,7 @@ Built-in Forge Neo Remi extension (expand **Anima LoRA Stage Scheduler** in txt2
 ## Timing Controls
 
 - **Start / End ratio (`0`–`1`)**: position on the full noise schedule (Hires. fix / img2img passes start around `1 - denoising strength`). Turning **Auto timing from Shift** off replaces template stages with this single window.
-- **Peak ratio & Strength curve**: `smooth`, `hold`, `triangle`, `front-heavy`, or `back-heavy` (used on manual windows or stage-less custom templates; auto templates carry per-stage curves).
+- **Peak ratio & Strength curve**: `smooth`, `hold`, `triangle`, `front`, or `back` (used on manual windows or stage-less custom templates; auto templates carry per-stage curves).
 - **Stage strength multiplier**: scales final LoRA strength inside the active window (including with auto timing).
 
 ## Infotext & API

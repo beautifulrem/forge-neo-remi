@@ -9,8 +9,7 @@ Built-in Remi WebUI page (`#/ext/joycaption`) for local image captioning with [J
 ## Features
 
 - **Single image** and **Batch (folder)** tabs (writes a `.txt` sidecar next to each image for kohya_ss, OneTrainer, etc.).
-- **13 caption types** (Descriptive Formal/Casual, Straightforward, NSFW Descriptive, Booru Tags + Natural Language, Action-Focused, Character-Focused, Anthro / Furry Descriptive, Danbooru / e621 / Rule34 / Booru-like tag lists, and Booru Tags general-only), plus a **system prompt only** mode and an editor for your own types (saved to `models/joycaption/user_caption_types.json`).
-- **81 extra options** (the official HF Space's 27, expanded and grouped by theme).
+- **18 caption styles** (Descriptive Formal/Casual, Straightforward, SD Prompt, MidJourney, Danbooru/e621/Rule34/Booru tag lists, Art Critic, Product Listing, Social Media, …) and **81 extra options**, including all 12 styles and 27 extra options of the official HF Space, word for word.
 - **Length & sampling controls**: named buckets (`very short`–`very long`) or word count, custom prompt override, system prompt, temperature, top-p, top-k, and max new tokens.
 - **Send to txt2img**: **Append to txt2img Prompt** (smart comma join) or **Replace txt2img Prompt** (pairs cleanly with **Prompt Anchor** so foundation tags stay intact).
 - **Unload (free VRAM)** button to release GPU memory before image generation.
@@ -19,9 +18,9 @@ Built-in Remi WebUI page (`#/ext/joycaption`) for local image captioning with [J
 
 | Mode | Approx. VRAM | Requirement |
 |---|---|---|
-| `bf16` (default) | ~17 GB | None |
-| `int8` | ~10 GB | `bitsandbytes` |
-| `nf4` | ~6 GB | `bitsandbytes` |
+| `bf16` (default) | ~17 GB | None; runs on CUDA, MPS or CPU (fp16 on MPS before macOS 14) |
+| `int8` | ~10 GB | `bitsandbytes`, CUDA only |
+| `nf4` | ~6 GB | `bitsandbytes`, CUDA only |
 
 `bitsandbytes` is optional and never installed automatically: install it into the WebUI's environment (for example `venv/bin/python -m pip install bitsandbytes`, or `uv pip install --python venv/bin/python bitsandbytes` when launched with `--uv`) and restart. If it is not installed, only `bf16` is shown. On first load or caption, weights (~17 GB) download automatically via `huggingface_hub.snapshot_download()` to:
 

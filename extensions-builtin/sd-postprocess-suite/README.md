@@ -27,7 +27,8 @@ Stored per-stage as JSON under `<data>/extension-data/sd-postprocess-suite/prese
 | Detail | Blur (gaussian/box), Unsharp-mask Sharpen |
 | Film & Texture | Film Grain (mono/color, size, shadow-weighted), Noise, Scanlines |
 | Stylize | Sepia, Duotone, Posterize, Pixelate, Edge Detect, Pencil Sketch, Comic/Cel |
-| Overlays & Output | Light Leak, Lens Flare, JPEG Crush |
+| Overlays | Light Leak, Lens Flare |
+| Output | JPEG Crush |
 
 **Descreen stage**: removes periodic halftone/grid artifacts (e.g. from Qwen-Image) via 2D FFT notch filtering outside a protected low-frequency core. `luma` is faster and color-safe; `rgb` is stronger. Raise *Strength* or lower *Peak threshold* for stubborn grids; raise *Protect low-freq radius* if fine detail blurs.
 

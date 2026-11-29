@@ -9,7 +9,7 @@ Built-in Forge Neo Remi extension for Anima artist tag mixing closer to SDXL-sty
 - **Per-artist rows**: independent artist prompt, weight (combined with inline multipliers like `(wlop:1.2)`, `[wlop:0.8]`, `wlop:1.2`), block range, Start/End step fraction, peak, curve, and stage preset.
 - **Prompt editing & Hires. fix**: resolves `[a:b:N]` and `[a|b]` per step in every artist branch; supports independent Hires. fix rows or disabling mixing during Hires. fix.
 - **Blending & presets**: `Output average + Interpolate` default (with `Quality-safe delta` for conservative blends), `Performance` / `Balance` (default) / `Quality` optimization presets, and text-encoding cache.
-- **State & templates**: auto-saves tab state to `<data>/extension-data/anima-artist-scheduled-mixer/artist_mixer_current_settings_{txt2img,img2img}.json` and templates to `artist_mixer_templates.json` using language-independent internal values. **Reset all to defaults** clears tab state without deleting templates.
+- **State & templates**: auto-saves tab state in the browser's page draft (no settings file is written) and saves templates to `<data>/extension-data/anima-artist-scheduled-mixer/artist_mixer_templates.json` using language-independent internal values. **Reset all to defaults** clears tab state without deleting templates.
 - **Localization**: follows the WebUI's active language (`localizations/zh_CN.json`).
 
 ## Row Controls & Defaults

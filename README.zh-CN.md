@@ -77,11 +77,11 @@ cd forge-neo-remi
 | **FLUX.3、FLUX.2、FLUX.1 Kontext** | 多参考图编辑；JSON Builder 中的布局框 |
 | **Z-Image、ERNIE-Image** | Base、Turbo、Omni 和 Edit；ERNIE-Image 8B；`Z-Image-Turbo-Fun-Controlnet-Union` |
 | **MOSS-Image、Kromoss** | JSON Builder 中的结构化布局；8 步 DMD2 LoRA 建议 |
-| **Krea 2、Krea 2 Edit** | 配合 Edit LoRA 的参考图编辑（**[Krea2] Enable Reference**） |
+| **Krea 2、Identity Edit** | 配合 Edit LoRA 的参考图编辑（**[Krea2] Enable Reference**） |
 | **Bria Fibo 2.0** | 8.1B Dev 与 4 步 Edit Turbo；VGL 2.0 JSON 提示词 *（权重为 CC BY-NC 4.0，仅限非商业用途）* |
-| **经典与视频模型** | SD 1.x、SDXL 及其变体、PiD、Mugen、Lumina Image 2、Chroma、Wan 2.2 14B（T2V / I2V；暂不支持 5B TI2V 模型） |
+| **经典与视频模型** | SD 1.x、SDXL 及其变体、PiD 1.5、Mugen、Lumina Image 2、Chroma、Wan 2.2 14B（T2V / I2V；暂不支持 5B TI2V 模型） |
 
-**格式与加速**：Diffusers 目录和单文件、GGUF、FP8、INT8-ConvRot、NVFP4 和 SVDQuant；Anima、MOSS-Image、Krea 2、FLUX.3 和 Qwen-Image 2.1 可逐块 `torch.compile`；Spectrum 步数预测（Chebyshev、TaylorSeer、MagCache）。详见 [DiT 模型家族与推理加速](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)；下载地址见上游的[模型下载指南](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models)。
+**格式与加速**：Diffusers 目录和单文件、GGUF、FP8、INT8-ConvRot、NVFP4 和 SVDQuant；Anima、MOSS-Image、Krea 2、FLUX.3、Qwen-Image 2.1、Z-Image 和 ERNIE-Image 可逐块 `torch.compile`；Spectrum 步数预测（Chebyshev、TaylorSeer、MagCache）。详见 [DiT 模型家族与推理加速](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)；下载地址见上游的[模型下载指南](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models)。
 
 ## 文档
 

@@ -89,7 +89,7 @@ Clients submit `{"core": {...}, "scripts": {"<script_id>": {"<name>": value}}}` 
 
 - **Coercion:** `toggle` accepts bool, `0`/`1`, `"true"`/`"false"`; `slider` clamps finite numbers to bounds; `number` rejects out-of-bounds; `seed` takes integers `-1..2^63-1`; `choice`/`multichoice` validate membership unless `allow_custom`; `text` stringifies numbers (`null` -> `""`); `color` checks `#rgb`/`#rrggbb`/`#rrggbbaa`; `json`/`custom`/`state` reject `NaN`/`Infinity`.
 - **`null` handling:** Maps to empty (`false`, `""`, `[]`) for `toggle`/`text`/`multichoice`/`image_list`; preserved for `image`/`file`/`json`/`custom`/`state`; rejected for numbers/seeds/colors (and non-empty `choice`).
-- **Cross-param rules (`core.required`):** `[{"param", "message", "when"}]` declares required inputs (img2img `init_img`/`mask`/`sketch`/`mask_upload`/`batch_upload`; Extras `image`/`image_batch`/`input_dir`/`video_input`). Under `--hide-ui-dir-config`, server-path inputs (`input_dir`, `video_input`, `batch_input_dir`) are refused; otherwise `video_input` must be an existing regular file (no URL/ffmpeg protocols).
+- **Cross-param rules (`core.required`):** `[{"param", "message", "when"}]` declares required inputs (img2img `init_img`/`mask`/`sketch`/`mask_upload`/`batch_upload`/`batch_input_dir`; Extras `image`/`image_batch`/`input_dir`/`video_input`). Under `--hide-ui-dir-config`, server-path inputs (`input_dir`, `video_input`, `batch_input_dir`) are refused; otherwise `video_input` must be an existing regular file (no URL/ffmpeg protocols).
 
 A rejected request answers with
 

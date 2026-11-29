@@ -46,13 +46,13 @@ Remi 自动识别 2B（28 层）、2.9B（40 层）与 3.8B（52 层）DiT 深�
 | [Anima-3.8B](https://huggingface.co/lylogummy/Anima-3.8B) v1.1 | 同上，**另加 `qwen35_4b.safetensors`** 放 `models/text_encoder`（第三模块） | Anima-3.8B（Res Multistep、Beta、32 步、CFG 5） |
 
 - **Anima-3.8B 语义连接器：** 原生利用 `qwen35_4b` FP8 隐状态（第 7/15/23/31 层）逐步重写文本条件；未选 `qwen35_4b` 会中止并报错。负面提示词默认仅走 Anima 自身编码器（可在 **设置 → Stable Diffusion → [Anima 3.8B] 负面提示词也使用语义连接器** 开启）；Regional/Artist 附加提示词仅走 Anima 编码器。不支持 v1 独立 progressive adapter、MXFP8 与 GGUF 3.8B。
-- **LoRA 跨深度重映射：** 自动跨 28/40/52 层重映射并写入 infotext（`Lora remap: name 28→40`）；可用 `<lora:name:1:src=40>` 手动指定来源深度。插入层策略在 **设置 → 附加网络 → 更深的 Anima 模型上的 LoRA：插入块** 配置（默认 `copy` 或 `skip`）。无法套用的 LoRA 会记入任务警告；LLM adapter LoRA 会同步至 3.8B 连接器。
+- **LoRA 跨深度重映射：** 自动跨 28/40/52 层重映射并写入 infotext（`Lora remap: name: 28→40`）；可用 `<lora:name:1:src=40>` 手动指定来源深度。插入层策略在 **设置 → 附加网络 → 更深的 Anima 模型上的 LoRA：插入块** 配置（默认 `copy` 或 `skip`）。无法套用的 LoRA 会记入任务警告；LLM adapter LoRA 会同步至 3.8B 连接器。
 - **Anima 控制：** ControlNet 列表仅保留 Anima 兼容的 ControlNet-LLLite（支持跨深度重映射）与 **Control-LoRA**（如 [Anima-Control-Pose](https://huggingface.co/Claquasse/Anima-Control-Pose)，`anima_pose_preview2.safetensors` 放 `models/ControlNet`，非商业权重）。需黑底细骨架（含脸/手部点），1024 px 左右权重 1.0–1.5 效果最佳（配套 LoRA 全程以 1.0 生效）。
 
 ### DiT 模型家族、ControlNet-Union 与推理加速
 
 - **`Fun-Controlnet-Union`（`DiTControlPatch`）：** 单文件零门控 `control_blocks` 支持 **Qwen-Image-2.1-Fun-Controlnet-Union**（16 层偶数层、64/129 通道）与 **Z-Image-Turbo-Fun-Controlnet-Union**（16/33 通道），按加载模型自动过滤。
-- **Z-Image 与 ERNIE-Image：** Diffusers/分片目录加载、敏感层量化保护、跨步文本/RoPE 缓存与 Spectrum 接缝。可用整模型 `torch.compile`；编译面板的 per-block 预设仅覆盖 Anima、MOSS-Image、Krea-2、FLUX.3 与 Qwen-2.1。
+- **Z-Image 与 ERNIE-Image：** Diffusers/分片目录加载、敏感层量化保护、跨步文本/RoPE 缓存、per-block `torch.compile` 与 Spectrum 接缝。
 - **Bria Fibo 2.0 与 MOSS-Image / Kromoss：** Fibo 2.0 集成 VGL 2.0（JSON Builder/PUP）与 4 步 Edit Turbo 建议 *（权重为 CC BY-NC 4.0 非商业许可）*；MOSS-Image/Kromoss 内置 Layout JSON 与 8 步 DMD2 LoRA 建议（`steps=8, cfg=1.0`）。
 - **Spectrum 与 Apple Silicon MPS：** 除默认 **Chebyshev** 外提供 **TaylorSeer** 与 **MagCache**；内置有界 MPS 反量化权重缓存（`backend/operations_mixed_precision.py`）与统一内存预算感知（`backend/memory_management.py`）。运行 `python tools/perf/bench_inference.py --synthetic`（或对运行中的服务使用 `--real`）运行基准，`--help` 列出全部选项。
 
@@ -73,7 +73,7 @@ git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git forge
 cd forge-neo-remi
 ```
 
-- **Windows：** 运行 `webui-user.bat`（在其中设置 `COMMANDLINE_ARGS`，或写入 Git 忽略的 `webui.settings.bat`，`webui.bat` 会先加载它）。如需使用 `uv`，先运行 `uv venv venv --python 3.13 --seed`，再在 `COMMANDLINE_ARGS` 添加 `--uv`。
+- **Windows：** 运行 `webui-user.bat`（在其中设置 `COMMANDLINE_ARGS`，或写入 Git 忽略的 `webui.settings.bat`；`webui.bat` 在 `webui-user.bat` 之后加载它，其中设置的 `COMMANDLINE_ARGS` 会替换 `webui-user.bat` 里的值）。如需使用 `uv`，先运行 `uv venv venv --python 3.13 --seed`，再在 `COMMANDLINE_ARGS` 添加 `--uv`。
 - **Linux / macOS：** 运行 `./webui.sh`（优先 `python3.13`，否则自动用 `uv`；macOS 从 PyPI 安装原生 `torch`/`torchvision`）。个人配置写在 Git 忽略的 `webui.settings.sh`：
 
 ```bash
@@ -124,7 +124,7 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 | `--port N` | 监听端口（默认从 7860 起第一个空闲端口；`--nowebui` 为 7861） |
 | `--listen` / `--server-name HOST` | 监听所有网卡（`0.0.0.0`）或指定地址/主机名 |
 | `--subpath /sd` | 反向代理子路径前缀（代理是否剥离前缀均可） |
-| `--forwarded-allow-ips 127.0.0.1` | 信任的代理 IP/网段（逗号分隔），用于 `X-Forwarded-For` / `X-Forwarded-Proto` |
+| `--forwarded-allow-ips 127.0.0.1` | 信任的代理 IP/网段（逗号分隔），用于 `X-Forwarded-For` / `X-Forwarded-Proto`，以及同源检查中的 `X-Forwarded-Host` / `Forwarded: host=` / `X-Forwarded-Port` |
 | `--tls-keyfile KEY --tls-certfile CERT` | 启用 HTTPS（会话 cookie 标记 `Secure`） |
 | `--auth user:pass[,…]` / `--auth-file PATH` | 为界面、`/api/v2`、文件与 WebSocket 启用登录（替代 `--gradio-auth*`） |
 | `--source-url URL` | AGPL-3.0 第 13 条源码链接，显示于登录页与设置（环境变量回退 `REMI_SOURCE_URL`；修改版对外部署请设置，见 [licensing.md](licensing.md)） |
@@ -167,7 +167,7 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 | 设置与样式 | `config.json`（`--ui-settings-file`）、`styles.csv`、`user.css`、`notification.mp3`（缺失时回退安装目录） |
 | 输出与模型 | `output/{txt2img,img2img,extras}-images`、`models/`（或 `--model-ref`） |
 | 扩展与备份 | `extensions/`、`config_states/`（旧安装目录备份仍可恢复）、`extension-data/`（内置扩展预设与模板） |
-| **Remi 数据**（`remi-data/`） | `jobs.db`（队列、历史、管线）、`files.db`（索引、星标、看板、血缘）、`recipes.db`、`prompt-tools.db`、`uploads/` 与 `outputs/`（超过 `remi_upload_retention_days` 自动清理，排队/加星/看板内项保留）、`thumbs/`、`networks/`、`secret.key`、`revoked-sessions.json` |
+| **Remi 数据**（`remi-data/`） | `jobs.db`（队列、历史、管线）、`files.db`（索引、星标、看板、血缘）、`recipes.db`、`prompt-tools.db`、`uploads/` 与 `outputs/`（超过 `remi_upload_retention_days` 自动清理，排队/加星/看板内项保留）、`thumbs/`、`networks/`、`secret.key` 与 `revoked-sessions.json`（仅在使用 `--auth` / `--auth-file` 时） |
 | 浏览器本地 | 表单草稿、主题、语言、栏宽（生成菜单“重置所有参数”可恢复默认） |
 
 迁移安装或 Docker 卷时请保留 `remi-data/`；删除它会清空队列/历史/星标/看板与提示词历史，不影响 `output/` 中的图片。
@@ -211,7 +211,7 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 
 - **认证与暴露：** `--auth` / `--auth-file` 统一保护界面、`/api/v2`、文件、WebSocket、`/internal`、`/docs` 及扩展路由（30 天会话、每分钟 10 次失败锁定、脚本支持 HTTP Basic）。使用 `--listen` 时务必同时启用 `--auth` 与 TLS（反向代理或 `--tls-keyfile`/`--tls-certfile`）。`/sdapi/v1` 使用 `--api-auth` 或 `--auth`，除非加 `--api-no-auth-on-localhost`。
 - **来源与主机防护：** 默认拒绝跨站写请求/WebSocket 与 DNS 重绑定。外部浏览器前端须通过 `--cors-allow-origins` 精确放行（`*` 绝不携带凭据或允许写操作）。网络监听时须传 `--enable-insecure-extension-access` 才能在界面管理扩展。
-- **文件与外联：** 文件通过不透明 ID 访问，上传校验类型与大小（`remi_upload_max_mb`），HTML/infotext 均经净化。仅在使用明确功能时产生外联（扩展索引、已配置翻译/LLM、CLIP Modulation / JoyCaption / ControlNet 预处理器 / ADetailer 首次模型下载）。
+- **文件与外联：** 文件通过不透明 ID 访问，上传校验类型与大小（`remi_upload_max_mb`），HTML/infotext 均经净化。仅在使用明确功能时产生外联（扩展索引、已配置翻译/LLM、CLIP Modulation / JoyCaption / ControlNet 预处理器 / ADetailer / ESRGAN 系放大器 / CodeFormer、GFPGAN 面部修复 / IP-Adapter 的 InsightFace 模型首次模型下载，以及从 GitHub 下载 Anima CNS 的 gamma 表）。
 
 ## 故障排查
 
@@ -220,10 +220,10 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 | **提示“The web interface is not built”** / 构建失败 | 安装 Node.js 22.18+ 或 24.11+ 重启，或在 `webui/` 手动运行 `pnpm install --frozen-lockfile && pnpm build`（代理环境设 `HTTPS_PROXY`）并复制 `webui/dist`（[网页界面的构建](#网页界面的构建)）。 |
 | **更新后页面仍是旧版** | 刷新页面；若无效，检查 `webui/dist` 为何未重新构建。 |
 | **403 “Unknown host refused”** | 通过非本机主机名访问了仅监听回环的服务：加 `--listen`/`--server-name`，用 `--cors-allow-origins=https://your.host` 放行，或让代理发送 `Host: localhost`。 |
-| **403 “Cross-site request refused”** | 用 `--cors-allow-origins` 放行前端来源；反向代理后须转发公开主机名到 `Host`、`X-Forwarded-Host` 或 `Forwarded: host=`（非默认端口须附带端口或 `X-Forwarded-Port`，见[反向代理](api.md#reverse-proxies)）。 |
+| **403 “Cross-site request refused”** | 用 `--cors-allow-origins` 放行前端来源；反向代理后须转发公开主机名到 `Host`、`X-Forwarded-Host` 或 `Forwarded: host=`（非默认端口须附带端口或 `X-Forwarded-Port`）；`X-Forwarded-Host`、`Forwarded: host=` 与 `X-Forwarded-Port` 仅在来自 `--forwarded-allow-ips` 所列代理时生效（见[反向代理](api.md#reverse-proxies)）。 |
 | **红点无预览 / 子路径页面空白** | 代理须转发 `/api/v2/ws` 的 WebSocket 升级头（`Upgrade` / `Connection: upgrade`），检查设置中实时预览开关，并以 `--subpath /your/prefix` 启动。 |
-| **端口占用 / 登录无法保持** | 未指定 `--port` 时自动尝试 7860–7879（看控制台 `Running on local URL:`）。HTTPS/TLS 下会话 cookie 带 `Secure` 且限 `--subpath`，请访问 HTTPS 地址。 |
-| **扩展缺失 / Extension access is disabled** | 查看控制台或 `GET /api/v2/app`（`not_ported`）确认是否因未移植 Gradio 被禁用；仅在可信网络使用 `--enable-insecure-extension-access`。 |
+| **端口占用 / 登录无法保持** | 未指定 `--port` 时自动尝试 7860–7879（`--nowebui` 为 7861–7880；看控制台 `Running on local URL:`）。HTTPS/TLS 下会话 cookie 带 `Secure` 且限 `--subpath`，请访问 HTTPS 地址。 |
+| **扩展缺失 / “extension access is disabled”** | 查看控制台或 `GET /api/v2/app`（`not_ported`）确认是否因未移植 Gradio 被禁用；仅在可信网络使用 `--enable-insecure-extension-access`。 |
 | **表单值异常 / 显存不足或变慢** | 通过生成菜单“重置所有参数”清理浏览器草稿；显存/速度问题可尝试 Never OOM、低精度扩散、减小批次与原生 PyTorch attention。 |
 
 ## 兼容性说明

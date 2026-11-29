@@ -18,7 +18,7 @@ Run inside `webui/` (Python commands from repo root):
 | `pnpm test` / `pnpm test:watch` | Vitest (jsdom); requires Node.js 22.22.2+, 24.15+ or 26+ |
 | `pnpm test:e2e` | Playwright mock-mode E2E + axe-core suite (port 5199) |
 | `$PYTHON webui/tools/dump_schemas.py` | Refresh real tab schema contract fixtures (`src/api/mock/contract/*.json`; checked by `tools/check.sh`) |
-| `python3 tools/shadcn_fetch.py <names>` | Add shadcn registry components via `curl` |
+| `python3 webui/tools/shadcn_fetch.py <names>` | Add shadcn registry components via `curl` |
 
 ## Layout of `src/`
 
@@ -106,7 +106,7 @@ Error views follow three patterns:
 - **Stores & drafts (`form-store.ts`):** One store per form (`txt2img`, `img2img`, `extras`, `page:<id>`). Drafts persist to both `sessionStorage` (tab-local) and `localStorage` (latest tab), coalesced at 300 ms, validated/coerced on load (never persisting uploads, `state`, or `persist: false`).
 - **Locks (`locks.ts`):** `setValues`/`applyPatches` skip params locked by an active `Toggle(locks=...)` and report them via `reportLocked` (unless `{ quiet: true }`, e.g. paths with their own toast using `lockNote`); `{ whole: true }` makes multi-field writes atomic.
 - **Rules & actions (`conditions.ts`, `actions.ts`):** Mirrors Python condition semantics (`True == 1`); `inactive_if` dims controls without disabling them; `runChangeEffects` debounces discrete/continuous `on_change` (300 ms) and triggers `core.__conflicts__` for `conflict_params`, dropping stale responses. `on_input` runs only on direct user edits.
-- **Errors & shortcuts:** 422 `errors` bind `aria-invalid`/`aria-describedby` and auto-open enclosing sections/tabs. Generate shortcuts: `Ctrl/Cmd+Enter` (generate / interrupt), `Ctrl/Cmd+Shift+Enter` (add to queue), `Alt+Enter` (skip), `Esc` (interrupt when no popup/editor claims it).
+- **Errors & shortcuts:** 422 `errors` bind `aria-invalid`/`aria-describedby` and auto-open enclosing sections/tabs. Generate shortcuts: `Ctrl/Cmd+Enter` (generate; while running, interrupt and generate again, or only interrupt with `ctrl_enter_interrupt`), `Ctrl/Cmd+Shift+Enter` (add to queue), `Alt+Enter` (skip), `Esc` (interrupt when no popup/editor claims it).
 
 ### Adding a widget
 

@@ -20,12 +20,12 @@ Booru requests run server-side only when you click a grab or download button. Gr
 | Search tag(s) | Comma-separated tags (Anima or booru style). Anonymous Danbooru/Aibooru searches allow at most **2 tags total** (including rating); Gelbooru/Rule34 have no cap. |
 | Blacklist tags / categories | Drop specific tags or entire categories from grabbed output. |
 | Post-count filter | Optional filter (`≥`, `≤`, `=`, `between`, `not between`) against reported `post_count`, globally or restricted to selected categories (ratings exempt; unknown tags count as 0). |
-| Hunt mode | Requires count filter + ≥ 1 target category. Danbooru/Aibooru only: actively searches for a matching post via server-side `/tags.json`. On Gelbooru/Rule34 it is ignored and a plain random grab runs. |
+| Hunt mode | Requires count filter + ≥ 1 target category. Actively searches for a matching post (server-side `/tags.json` on Danbooru/Aibooru; client-side batch scan on Gelbooru/Rule34). |
 | Grab by post ID | Fetches one exact post from the selected source (applies blacklists and count filter; ignores rating, search tags, and hunt mode). |
 
 ### Gelbooru & Rule34 API credentials
 
-Gelbooru and Rule34 require a free `api_key` and `user_id` on every call (`401 Unauthorized` otherwise). Copy them from [Gelbooru Account → Options](https://gelbooru.com/index.php?page=account&s=options) or [api.rule34.xxx](https://api.rule34.xxx/), paste into the respective credentials panel, and click **Save**. Credentials are stored separately under `<data>/extension-data/sd-forge-prompt-workshop/config.json` (owner-only on POSIX). Saved keys are write-only (never displayed again; leave blank to keep, **Clear** to delete) and only sent to their own booru.
+Gelbooru and Rule34 require a free `api_key` and `user_id` on every call (otherwise Gelbooru answers `401 Unauthorized` and Rule34 an error body; both show a credentials message). Copy them from [Gelbooru Account → Options](https://gelbooru.com/index.php?page=account&s=options) or [api.rule34.xxx](https://api.rule34.xxx/), paste into the respective credentials panel, and click **Save**. Credentials are stored separately under `<data>/extension-data/sd-forge-prompt-workshop/config.json` (owner-only on POSIX). Saved keys are write-only (never displayed again; leave blank to keep, **Clear** to delete) and only sent to their own booru.
 
 ## Tag Normalization Rules
 
@@ -36,14 +36,14 @@ Gelbooru and Rule34 require a free `api_key` and `user_id` on every call (`401 U
 | `nnn yryr` (Artist box), `@@artist` | `@nnn yryr`, `@artist` | Single leading `@` on artists |
 | `mutsuki (blue archive)` | `mutsuki \(blue archive\)` | Parentheses escaped in grabbed tags |
 
-Subject-count tags (`1girl`, `2boys`, `solo`, etc.) are automatically split from General into Subject, and leading/trailing whitespace is stripped from every tag. On Gelbooru/Rule34, one batched lookup (up to 40 tags/call) resolves tag categories.
+Subject-count tags (`1girl`, `2boys`, `solo`, etc.) are automatically split from General into Subject, and leading/trailing whitespace is stripped from every tag. On Gelbooru, batched lookups (up to 40 tags/call) resolve tag categories; Rule34 returns each tag's category with the post.
 
 ## Notes & Troubleshooting
 
 - **Anima prompt tips**: a single `@artist` tag is more reliable than stacking multiple; `(tag:1.2)` weighting behaves differently from SDXL; stripping leading spaces keeps style consistent.
 - **Rate limits**: Danbooru/Aibooru allow 10 req/s (1–2 calls per click); Gelbooru/Rule34 rate-limit aggressive polling — avoid spamming Grab.
 - **Page missing**: check **Extensions** (enabled), **Hide UI Tabs**, or server console / `GET /api/v2/app` (`not_ported`) for import errors.
-- **Grab errors**: `401 Unauthorized` → re-save exact `api_key`/`user_id` for that specific booru; 2-tag limit → reduce search tags or set Rating to *All ratings*; empty Hunt → retry or widen thresholds; network errors (`ConnectionError`/`Timeout`/`429`) → server-side connectivity/rate limit (details logged with `[prompt-workshop]`).
+- **Grab errors**: `401 Unauthorized` or a credentials message → re-save exact `api_key`/`user_id` for that specific booru; 2-tag limit → reduce search tags or set Rating to *All ratings*; empty Hunt on Gelbooru/Rule34 → retry or widen thresholds; network errors (`ConnectionError`/`Timeout`/`429`) → server-side connectivity/rate limit (details logged with `[prompt-workshop]`).
 
 ## Credits
 

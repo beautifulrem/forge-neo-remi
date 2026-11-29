@@ -46,13 +46,13 @@ Remi auto-detects 2B (28 blocks), 2.9B (40), and 3.8B (52) DiT depths. Layer Wei
 | [Anima-3.8B](https://huggingface.co/lylogummy/Anima-3.8B) v1.1 | Same modules **plus `qwen35_4b.safetensors`** in `models/text_encoder` (3rd module) | Anima-3.8B (Res Multistep, Beta, 32 steps, CFG 5) |
 
 - **Anima-3.8B Semantic Connector:** Runs natively with `qwen35_4b` FP8 hidden states (layers 7, 15, 23, 31) recomputing conditioning per step. Missing `qwen35_4b` stops generation with an explicit error. By default the negative prompt uses Anima's encoder only (toggle **Settings → Stable Diffusion → [Anima 3.8B] Semantic connector for the negative prompt** to route it through the connector). Regional/Artist extra prompts use Anima's encoder only. Separate v1 progressive adapter, MXFP8, and GGUF 3.8B files are unsupported.
-- **Cross-depth LoRA remapping:** Auto-remapped across 28/40/52 depths (`Lora remap: name 28→40` in infotext); override auto-detection with `<lora:name:1:src=40>`. Control inserted blocks via **Settings → Extra Networks → Anima LoRA on a deeper model: inserted blocks** (`copy` default or `skip`). Unplaceable LoRAs emit job warnings; LLM-adapter LoRAs also apply to 3.8B's connector adapter.
+- **Cross-depth LoRA remapping:** Auto-remapped across 28/40/52 depths (`Lora remap: name: 28→40` in infotext); override auto-detection with `<lora:name:1:src=40>`. Control inserted blocks via **Settings → Extra Networks → Anima LoRA on a deeper model: inserted blocks** (`copy` default or `skip`). Unplaceable LoRAs emit job warnings; LLM-adapter LoRAs also apply to 3.8B's connector adapter.
 - **Anima Control:** Lists only Anima-compatible ControlNet-LLLite (cross-depth remapped) and **Control-LoRA** (e.g. [Anima-Control-Pose](https://huggingface.co/Claquasse/Anima-Control-Pose), `anima_pose_preview2.safetensors` in `models/ControlNet`, non-commercial weights). Feed a thin COCO skeleton with face/hand dots on black; works best near 1024 px with weight 1.0–1.5 (its bundled LoRA applies at 1.0 across the full pass).
 
 ### DiT Families, ControlNet-Union & Acceleration
 
 - **`Fun-Controlnet-Union` (`DiTControlPatch`):** Single-file zero-gated `control_blocks` for **Qwen-Image-2.1-Fun-Controlnet-Union** (16 even layers, 64/129-ch) and **Z-Image-Turbo-Fun-Controlnet-Union** (16/33-ch), auto-filtered by loaded DiT family.
-- **Z-Image & ERNIE-Image:** Diffusers/sharded directory loading, sensitive-layer quantization guards, cross-step text/RoPE caching, and Spectrum seams. Whole-model `torch.compile` applies; the Compile panel's per-block presets cover Anima, MOSS-Image, Krea-2, FLUX.3, and Qwen-2.1 only.
+- **Z-Image & ERNIE-Image:** Diffusers/sharded directory loading, sensitive-layer quantization guards, cross-step text/RoPE caching, per-block `torch.compile`, and Spectrum seams.
 - **Bria Fibo 2.0 & MOSS-Image / Kromoss:** VGL 2.0 structured JSON in JSON Builder & PUP + 4-step Edit Turbo advice for Fibo 2.0 *(CC BY-NC 4.0 non-commercial weights)*; Layout JSON + 8-step DMD2 LoRA advice (`steps=8, cfg=1.0`) for MOSS-Image / Kromoss.
 - **Spectrum & Apple Silicon MPS:** Opt-in **TaylorSeer** and **MagCache** modes alongside default **Chebyshev**; bounded MPS dequantized-weight caching (`backend/operations_mixed_precision.py`) and unified-memory budgets (`backend/memory_management.py`). Benchmark with `python tools/perf/bench_inference.py --synthetic` (or `--real` against a running server; `--help` lists the options).
 
@@ -73,7 +73,7 @@ git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git forge
 cd forge-neo-remi
 ```
 
-- **Windows:** Run `webui-user.bat` (set `COMMANDLINE_ARGS` there, or in a git-ignored `webui.settings.bat` that `webui.bat` loads first). For `uv`, run `uv venv venv --python 3.13 --seed` first and add `--uv` to `COMMANDLINE_ARGS`.
+- **Windows:** Run `webui-user.bat` (set `COMMANDLINE_ARGS` there, or in a git-ignored `webui.settings.bat`, which `webui.bat` loads after `webui-user.bat`, so a `COMMANDLINE_ARGS` set there replaces the one in `webui-user.bat`). For `uv`, run `uv venv venv --python 3.13 --seed` first and add `--uv` to `COMMANDLINE_ARGS`.
 - **Linux / macOS:** Run `./webui.sh` (prefers `python3.13` or uses `uv`; macOS installs native PyPI `torch`/`torchvision`). Customize via git-ignored `webui.settings.sh`:
 
 ```bash
@@ -124,7 +124,7 @@ Pass flags in `COMMANDLINE_ARGS` or directly to `python launch.py`. Run `python 
 | `--port N` | Listen port (default: first free from 7860; 7861 with `--nowebui`) |
 | `--listen` / `--server-name HOST` | Bind `0.0.0.0` or a specific interface/host |
 | `--subpath /sd` | Serve under a reverse-proxy path prefix (stripped or preserved) |
-| `--forwarded-allow-ips 127.0.0.1` | Comma-separated proxy IPs/CIDRs trusted for `X-Forwarded-For` / `X-Forwarded-Proto` |
+| `--forwarded-allow-ips 127.0.0.1` | Comma-separated proxy IPs/CIDRs trusted for `X-Forwarded-For` / `X-Forwarded-Proto` and, in the same-origin check, `X-Forwarded-Host` / `Forwarded: host=` / `X-Forwarded-Port` |
 | `--tls-keyfile KEY --tls-certfile CERT` | Serve HTTPS (marks session cookies `Secure`) |
 | `--auth user:pass[,…]` / `--auth-file PATH` | Require login for UI, `/api/v2`, files, and WebSocket (replaces `--gradio-auth*`) |
 | `--source-url URL` | AGPL-3.0 §13 source URL shown on sign-in & Settings (env fallback: `REMI_SOURCE_URL`; set for modified deployments; [licensing.md](licensing.md)) |
@@ -154,7 +154,7 @@ Pass flags in `COMMANDLINE_ARGS` or directly to `python launch.py`. Run `python 
 | `--worker-gpus 0,1` | Start one isolated worker per GPU index in `WorkerPool`. Preview: the queue does not dispatch jobs to them yet |
 | `--worker-mlx` | Start optional Apple Silicon MLX / `mflux` sidecar worker. Preview: the queue does not dispatch jobs to it yet |
 
-Env equivalents when flags are omitted: `REMI_WORKER_PROCESS=1`, `REMI_WORKER_GPUS=0,1`, `REMI_WORKER_MLX=1`. On Apple Silicon, `REMI_MPS_DEQUANT_CACHE_MB` sets the MPS dequantized-weight cache size in MiB (`0` disables; default: 25% of the free unified memory above the inference reserve plus 512 MiB, capped at 2 GiB).
+Env equivalents when flags are omitted: `REMI_WORKER_PROCESS=1`, `REMI_WORKER_GPUS=0,1`, `REMI_WORKER_MLX=1`. On Apple Silicon, `REMI_MPS_DEQUANT_CACHE_MB` sets the MPS dequantized-weight cache size in MiB (`0` disables; default: 25% of the free unified memory left after subtracting the inference reserve and a 512 MiB margin, capped at 2 GiB).
 
 **Changed options.** Removed Gradio flags cause startup refusal: replace `--gradio-auth` / `--gradio-auth-path` with `--auth` / `--auth-file`, and drop `--gradio-debug`, `--gradio-allowed-path`, and `--no-gradio-queue`. `--share` logs a warning only (use `--listen`, a reverse proxy, or `--ngrok`). `--use-textbox-seed`, `--ui-config-file` (`ui-config.json` is ignored), `--api-log`, `--ngrok-region`, and `--add-stop-route` have no effect. `--theme light|dark|system` sets the initial browser theme (`?__theme=light` overrides). `--agent-scheduler-sqlite-file` points the Queue importer to an old Agent Scheduler database. See upstream [extra installations](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Extra-Installations) before adding attention packages.
 
@@ -167,7 +167,7 @@ All paths are relative to `--data-dir` (default: installation directory):
 | Settings & styles | `config.json` (`--ui-settings-file`), `styles.csv`, `user.css`, `notification.mp3` (falls back to install dir) |
 | Outputs & models | `output/{txt2img,img2img,extras}-images`, `models/` (or `--model-ref`) |
 | Extensions & backups | `extensions/`, `config_states/` (old install-dir backups remain restorable), `extension-data/` (built-in presets/templates) |
-| **Remi data** (`remi-data/`) | `jobs.db` (queue, history, pipelines), `files.db` (index, stars, boards, lineage), `recipes.db`, `prompt-tools.db`, `uploads/` & `outputs/` (pruned after `remi_upload_retention_days` unless queued/starred/on a board), `thumbs/`, `networks/`, `secret.key`, `revoked-sessions.json` |
+| **Remi data** (`remi-data/`) | `jobs.db` (queue, history, pipelines), `files.db` (index, stars, boards, lineage), `recipes.db`, `prompt-tools.db`, `uploads/` & `outputs/` (pruned after `remi_upload_retention_days` unless queued/starred/on a board), `thumbs/`, `networks/`, `secret.key` and `revoked-sessions.json` (only with `--auth` / `--auth-file`) |
 | Browser local storage | Draft form values, theme, language, pane sizes (reset via Generate → "Reset all parameters") |
 
 Preserve `remi-data/` across migrations or Docker volumes; deleting it clears queue/history/stars/boards/prompt history without touching `output/`.
@@ -211,7 +211,7 @@ By default the server binds `127.0.0.1` only. See [security.md](security.md) for
 
 - **Auth & exposure:** `--auth` / `--auth-file` protect UI, `/api/v2`, files, WebSocket, `/internal`, `/docs`, and extension routes (30-day sessions, 10-failure/min lockout, HTTP Basic for scripts). Use `--listen` only with `--auth` and TLS (reverse proxy or `--tls-keyfile`/`--tls-certfile`). `/sdapi/v1` uses `--api-auth` or `--auth` unless `--api-no-auth-on-localhost` is set.
 - **Origin & host guards:** Cross-site write/WebSocket requests and DNS rebinding are rejected. Allow external browser origins explicitly via `--cors-allow-origins` (`*` never grants credentials or write access). `--enable-insecure-extension-access` is required to manage extensions while listening on the network.
-- **Files & outbound traffic:** Files use opaque IDs; uploads enforce type/size (`remi_upload_max_mb`); HTML/infotext are sanitized. Outbound traffic occurs only for explicitly invoked features (extension index, configured translation/LLM provider, first-use model downloads for CLIP Modulation, JoyCaption, ControlNet preprocessors, ADetailer).
+- **Files & outbound traffic:** Files use opaque IDs; uploads enforce type/size (`remi_upload_max_mb`); HTML/infotext are sanitized. Outbound traffic occurs only for explicitly invoked features (extension index, configured translation/LLM provider, first-use model downloads for CLIP Modulation, JoyCaption, ControlNet preprocessors, ADetailer, ESRGAN-family upscalers, CodeFormer/GFPGAN face restorers, and IP-Adapter's InsightFace models, plus Anima CNS's gamma table from GitHub).
 
 ## Troubleshooting
 
@@ -220,10 +220,10 @@ By default the server binds `127.0.0.1` only. See [security.md](security.md) for
 | **"The web interface is not built"** / build fails | Install Node.js 22.18+ or 24.11+ and restart, or run `pnpm install --frozen-lockfile && pnpm build` in `webui/` (set `HTTPS_PROXY` behind a proxy) and copy `webui/dist` ([The web interface build](#the-web-interface-build)). |
 | **Stale page after update** | Reload the browser; if unchanged, check why `webui/dist` was not rebuilt. |
 | **403 "Unknown host refused"** | Accessing loopback via another hostname: pass `--listen`/`--server-name`, allow via `--cors-allow-origins=https://your.host`, or forward `Host: localhost`. |
-| **403 "Cross-site request refused"** | Allow browser origin via `--cors-allow-origins`; behind a reverse proxy, forward the public host in `Host`, `X-Forwarded-Host`, or `Forwarded: host=` (plus non-default port or `X-Forwarded-Port`; see [Reverse proxies](api.md#reverse-proxies)). |
+| **403 "Cross-site request refused"** | Allow browser origin via `--cors-allow-origins`; behind a reverse proxy, forward the public host in `Host`, `X-Forwarded-Host`, or `Forwarded: host=` (plus non-default port or `X-Forwarded-Port`); `X-Forwarded-Host`, `Forwarded: host=`, and `X-Forwarded-Port` are honored only from proxies listed in `--forwarded-allow-ips` (see [Reverse proxies](api.md#reverse-proxies)). |
 | **Red connection dot / blank page under subpath** | Forward WebSocket upgrades for `/api/v2/ws` (`Upgrade` / `Connection: upgrade`), enable live previews in Settings, and pass `--subpath /your/prefix`. |
-| **Port busy / Login doesn't stick** | Without `--port`, Remi tries 7860–7879 (check `Running on local URL:`). With TLS/HTTPS, session cookies are `Secure` and scoped to `--subpath` — open the HTTPS URL. |
-| **Missing extension / Extension access disabled** | Check console or `GET /api/v2/app` (`not_ported`) for unported Gradio extensions. Pass `--enable-insecure-extension-access` only on trusted networks. |
+| **Port busy / Login doesn't stick** | Without `--port`, Remi tries 7860–7879 (7861–7880 with `--nowebui`; check `Running on local URL:`). With TLS/HTTPS, session cookies are `Secure` and scoped to `--subpath` — open the HTTPS URL. |
+| **Missing extension / "extension access is disabled"** | Check console or `GET /api/v2/app` (`not_ported`) for unported Gradio extensions. Pass `--enable-insecure-extension-access` only on trusted networks. |
 | **Odd form values / OOM / Slow runs** | Use Generate → "Reset all parameters" for browser drafts. For VRAM/speed, use Never OOM, Diffusion in Low Bits, smaller batches, and native PyTorch attention. |
 
 ## Compatibility Notes

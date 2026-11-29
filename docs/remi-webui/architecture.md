@@ -71,7 +71,7 @@ Pydantic models in `remi/server/models.py` generate `webui/src/api/openapi.json`
 ## Built-in Extension Porting & Gradio Removal
 
 - **Porting rule:** Replace `ui()` with `params()` preserving exact positional argument order, move `on_ui_tabs` to `remi.pages`, drop extension `javascript/`/`style.css` in favor of declarations/widgets/core SPA features, keep processing + tests, and pin against legacy snapshots.
-- **Retired legacy APIs (`410 Gone`):** `/agent-scheduler/v1/*`, `/prompt-queue/*`, `/tacapi/v1/*`, and `/physton_prompt/*` return `410 Gone` naming `/api/v2/jobs`, `/queue/*`, and `/prompt-tools/*`. Dropped extension settings (27 of 105 recorded in `extension_settings.json`) are documented in each extension's README (`tests/test_remi_extension_settings.py`).
+- **Retired legacy APIs (`410 Gone`):** `/agent-scheduler/v1/*`, `/prompt-queue/*`, `/tacapi/v1/*`, `/physton_prompt/*`, and `/file=` return `410 Gone` naming `/api/v2/jobs`, `/queue/*`, and `/prompt-tools/*`. Dropped extension settings (27 of 105 recorded in `extension_settings.json`) are documented in each extension's README (`tests/test_remi_extension_settings.py`).
 - **Gradio removal:** Zero `gradio`/`gradio_client`/`gradio_rangeslider` imports or requirements (`tests/test_dependencies.py`, ruff `TID251`). Deleted: `modules/ui*.py`, `forge_canvas/`, `javascript/`, `script.js`, `style.css`, Gradio `html/` templates, `on_ui_tabs`/`on_{before,after}_component`, `remi/ui/legacy*`, and Gradio-only settings (`tests/test_remi_option_consumers.py` ensures every remaining setting has a reader).
 
 | Kept legacy artifact | Non-UI reason |

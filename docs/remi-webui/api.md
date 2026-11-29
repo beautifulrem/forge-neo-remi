@@ -36,7 +36,7 @@ Contents: [Conventions](#conventions) · [Authentication](#authentication) · [G
 Without `--auth` / `--auth-file` the server is open. When logins are configured:
 
 - `/api/v2`, `/api/v2/ws`, `/internal`, `/api/v2/files/*`, the SPA, and API docs require the `remi_session` cookie or HTTP Basic. Only `/api/v2/auth/*`, `/internal/ping`, `/favicon.svg`, and `/assets/*` are public.
-- `POST /api/v2/auth/login` `{"username", "password"}` -> `204` + signed 30-day `HttpOnly` cookie (`Secure` on HTTPS/TLS); `POST /api/v2/auth/logout` revokes it server-side and closes its WebSockets (1008). `GET /api/v2/auth/status` -> `{"required", "user", "source_url"}`. Ten failures/min per client (form or Basic) return `429` for 60 s.
+- `POST /api/v2/auth/login` `{"username", "password"}` -> `204` + signed 30-day `HttpOnly` cookie (`Secure` on HTTPS/TLS); `POST /api/v2/auth/logout` revokes it server-side and closes its WebSockets (1008). `GET /api/v2/auth/status` -> `{"required", "user", "source_url"}`. Ten failures per client (form or Basic) within a sliding 60 s window return `429` until fewer than ten remain in the window, so the block can be shorter than 60 s.
 - `/sdapi/v1` and extension API routes (`/controlnet/*`, `/adetailer/*`) require `--api-auth` (if set), else `--auth` on every bind. `--api-no-auth-on-localhost` exempts direct loopback peers with no proxy headers unless `--api-auth` is set.
 - **Browser protections ([security.md](security.md)):** Cross-site mutations/WS handshakes (`Origin`), cross-site subresource `GET`s (`Sec-Fetch-Dest`), and non-loopback `Host` headers on loopback-only binds return `403` unless explicitly allowed via `--cors-allow-origins(-regex)`. Wildcards (`*`, `.*`) never permit writes or cookies.
 
@@ -44,7 +44,7 @@ Without `--auth` / `--auth-file` the server is open. When logins are configured:
 
 - **Client address & scheme:** `X-Forwarded-For` and `X-Forwarded-Proto` are honored only from peers in `--forwarded-allow-ips` (rightmost untrusted entry; drives per-client login throttling).
 - **`Secure` cookie:** `X-Forwarded-Proto: https` or `Forwarded: proto=https` marks `remi_session` `Secure`.
-- **Same-origin check:** `Origin` matches `Host`, first `X-Forwarded-Host`, or `Forwarded: host=` (with scheme default port or `X-Forwarded-Port`).
+- **Same-origin check:** `Origin` matches `Host`, first `X-Forwarded-Host`, or `Forwarded: host=` (with scheme default port or `X-Forwarded-Port`). `X-Forwarded-Host`, `Forwarded: host=`, and `X-Forwarded-Port` count only from peers in `--forwarded-allow-ips`.
 - **Local clients:** Direct loopback exemptions (`--api-no-auth-on-localhost`, open-folder/reveal actions) require the absence of `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, and `Forwarded`. (`X-Forwarded-Proto` or `X-Forwarded-Port` alone does not mark a request as proxied.)
 
 ## Generating images
@@ -71,10 +71,10 @@ Paths relative to `/api/v2` (details in [architecture.md](architecture.md#http-a
 | Area | Routes |
 |---|---|
 | Bootstrap & forms | `GET /app`, `GET /schema/{tab}`, `GET /pages[/{id}]`, `POST /actions/{owner}/{action}`, `POST /rules/derive`, `GET /presets[/{name}]`, `GET /i18n/{locale}` |
-| Jobs & queue | `POST/GET /jobs`, `GET/PATCH/DELETE /jobs/{id}`, `POST /jobs/{id}/{interrupt,skip,retry,duplicate}`, `PUT /jobs/{id}/params`, `POST /jobs/{star,clear-history}`, `GET /queue[/items]`, `POST /queue/{reorder,move,pause,resume,stop-forever}`, `POST /interrupt`, `GET/POST /queue/import[/{agent-scheduler,prompt-queue}]` |
-| Files, gallery & boards | `POST /uploads`, `GET /files/{id}`, `GET /thumbs/{id}`, `GET/DELETE/POST /outputs[/{id}\|/save\|/refresh\|/open-folder]`, `GET/POST/PATCH/DELETE /boards[/{id}[/items[/remove\|/{file_id}]]]`, `GET /gallery[/facets\|/{id}[/lineage]]`, `POST /gallery/{star,delete,zip,compare}` & `/{id}/reveal`, `POST /pnginfo`, `POST /infotext/{parse,image}` |
+| Jobs & queue | `POST/GET /jobs`, `GET/PATCH/DELETE /jobs/{id}`, `POST /jobs/{id}/{interrupt,skip,retry,duplicate}`, `PUT /jobs/{id}/params`, `POST /jobs/{star,clear-history}`, `GET /queue[/items]`, `POST /queue/{reorder,move,pause,resume,stop-forever}`, `POST /interrupt`, `GET /queue/import`, `POST /queue/import/{source}` (`agent-scheduler`, `prompt-queue`) |
+| Files, gallery & boards | `POST /uploads`, `GET /files/{id}`, `GET /thumbs/{id}`, `GET /outputs`, `DELETE /outputs/{id}`, `POST /outputs/{save,refresh,open-folder}`, `GET/POST/PATCH/DELETE /boards[/{id}[/items[/remove\|/{file_id}]]]`, `GET /gallery[/facets\|/{id}[/lineage]]`, `POST /gallery/{star,delete,zip,compare}` & `/{id}/reveal`, `POST /pnginfo`, `POST /infotext/{parse,image}` |
 | Models & networks | `GET /models[/loaded\|/hashes]`, `POST /models/{refresh,unload,reload,hashes}`, `GET /networks[/{kind}[/facets]]`, `GET/PATCH /networks/{kind}/{name}/meta`, `PUT /networks/{kind}/{name}/preview`, `POST /networks[/{kind}]/refresh` & `/{kind}/{name}/open-folder` |
-| Settings, styles & prompt tools | `GET/PATCH /options`, `POST /options/validate`, `GET/PUT/DELETE /styles[/{name}]`, `POST /styles/apply`, `POST /prompt/tokens`, `/prompt-tools/{config,complete,usage,lookup,translate,generate,upsample,translation-key,groups,refresh,history,collections,favorites,favorites-export,favorites-import}` |
+| Settings, styles & prompt tools | `GET/PATCH /options`, `POST /options/validate`, `GET /styles`, `PUT/DELETE /styles/{name}`, `POST /styles/apply`, `POST /prompt/tokens`, `/prompt-tools/{config,complete,usage,lookup,translate,generate,upsample,translation-key,groups,refresh,history,collections,favorites,favorites-export,favorites-import}` |
 | Extensions, recipes, chains & workers | `GET/PATCH/POST/DELETE /extensions[/diagnostics\|/index\|/check-updates\|/{name}[/check]\|/update\|/install\|/config-states[/{id}[/restore]]]`, `/recipes[/{id}[/apply]\|/export\|/import]`, `/chains[/preview\|/{id}[/cancel\|/pause\|/resume\|/rerun]\|/templates[/{id}]]`, `GET /workers[/{id}]`, `POST /workers/{id}/restart` |
 | Server | `GET /auth/status`, `POST /auth/{login,logout}`, `GET /server/status`, `POST /server/{reload,restart}`, `GET/POST /sysinfo[/check]`, `GET /licenses`, `GET /user-assets/{name}` |
 
@@ -124,7 +124,7 @@ Enabled with `--api` or `--nowebui`. Keeps A1111/Forge endpoints (`txt2img`, `im
 - **`infotext` field:** Uses `remi.core.infotext.parse_infotext` (restores extension params; explicit request fields win).
 - **Locking & interrupt:** Shares the generation lock with the Remi queue; `/api/v2/interrupt` and `/sdapi/v1/interrupt` stop either.
 - **`POST /sdapi/v1/options`:** Refuses `restricted` settings, validates changed values like `PATCH /api/v2/options` (refuses nesting > 64 levels and invalid types with `422`), and broadcasts `options.changed`.
-- **Retired extension APIs:** `/agent-scheduler/v1/*`, `/prompt-queue/*`, `/tacapi/v1/*`, and `/physton_prompt/*` return `410 Gone` while the web UI is served (`404` with `--nowebui`); use `/api/v2/jobs`, `/queue/*`, and `/prompt-tools/*` instead.
+- **Retired extension APIs:** `/agent-scheduler/v1/*`, `/prompt-queue/*`, `/tacapi/v1/*`, `/physton_prompt/*`, and the legacy `/file=` route return `410 Gone`, with or without `--nowebui`; use `/api/v2/jobs`, `/queue/*`, and `/prompt-tools/*` instead.
 
 ## Examples
 

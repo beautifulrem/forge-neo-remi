@@ -85,8 +85,8 @@ Every input takes a unique `name` (`[A-Za-z_][A-Za-z0-9_]*`) and English `label`
 | `ui.Number(name, default, minimum=, maximum=, step=, precision=)` | `int` or `float` | Out-of-bounds rejected |
 | `ui.Text(name, default="", lines=1, max_lines=, placeholder=, prompt=False)` | `str` | `prompt=True` mounts CodeMirror prompt editor |
 | `ui.Choice` / `ui.MultiChoice` | value (or index if `type="index"`) / `list` | `style="dropdown"\|"radio"\|"checkboxes"`, `allow_custom`, `hints={}`, `same=ui.without_model_hash` |
-| `ui.Seed` / `ui.Color` | `int` (`-1` or `0..2^63-1`) / `"#rrggbb"` | `Seed` adds dice & recycle buttons |
-| `ui.Image(name, kind="image"\|"mask"\|"sketch", source=, mode=)` | `PIL.Image \| None` | `source=` layers over canvas; masks alpha-coded (`mask_channel` helper) |
+| `ui.Seed` / `ui.Color` | `int` (`-1` or `0..2^63-1`) / `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"` | `Seed` adds dice & recycle buttons |
+| `ui.Image(name, kind="image"\|"mask"\|"sketch", source=, mode=)` | `PIL.Image \| None` | `source=` layers over canvas; masks alpha-coded (`remi.ui.nodes.mask_channel` helper) |
 | `ui.ImageList(name, widget=, props=)` / `ui.File(name, accept=)` | `list[PIL.Image]` / `str \| None` | `ImageList(..., widget="image-list")` adds gallery editing |
 | `ui.Json(name, default=, validate=)` / `ui.Custom(name, widget, default=, props=)` / `ui.State` | finite JSON | `State` is hidden & always submitted; `Custom` renders `webui/src/widgets/<widget>` |
 
@@ -247,7 +247,7 @@ def test_imports_standalone():
   ../remi-gradio-env/bin/python tools/record_legacy_ui.py --fixtures --check
   ```
   Verify ports with `harness.assert_matches_snapshot(layout, snapshot, changes=...)` and register built-in fixtures in `tools/legacy_ui_recordings.py`.
-- **Runtime / E2E tests:** Use `remi.testing.webui_state()`, `remi.server.testing.server_app()`, and `tools/tiny_anima.py serve --cpu`. Built-in extensions must register in `CASES` (`tests/remi_extensions_e2e.py`) or `NOT_RUN` (`tests/test_remi_extensions_e2e.py`; [testing.md](testing.md#every-extension-end-to-end-on-a-tiny-model)) and document dropped settings in their README.
+- **Runtime / E2E tests:** Use `remi.testing.webui_state()`, `remi.server.testing.server_app()`, and `tools/tiny_anima.py serve --data-dir <dir> --cpu`. Built-in extensions must register in `CASES` (`tests/remi_extensions_e2e.py`) or `NOT_RUN` (`tests/test_remi_extensions_e2e.py`; [testing.md](testing.md#every-extension-end-to-end-on-a-tiny-model)) and document dropped settings in their README.
 
 ## 14. Porting an A1111 / Forge extension
 

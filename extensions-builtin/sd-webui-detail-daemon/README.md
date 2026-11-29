@@ -14,11 +14,11 @@ Detail Daemon scales the sampler's sigma (noise level) schedule over normalized 
 
 - **Amount / Start / End / Bias / Exponent / Fade / Smooth**: shape the adjustment curve over the normalized step range (`Amount`, `Start Offset`, and `End Offset` are unbounded number inputs).
 - **Live schedule preview**: the `sigma-curve` widget (`webui/src/widgets/sigma-curve`) mirrors `make_schedule` client-side with per-daemon thumbnails (cross-checked against `schedule.fixture.json` in Python and frontend tests).
-- **Mode (`both`, `cond`, `uncond`)**: kept for infotext and API compatibility only. Remi is a Forge backend, so every run uses `both` (both latent branches); choosing `cond` or `uncond` logs a warning and falls back to `both`.
+- **Modes (`both`, `cond`, `uncond`)**: `cond` and `uncond` edit only their respective latent branch for subtler changes; `both` affects both branches and tends to introduce stronger detail/artifacts.
 
 ## Caveats
 
-- Does not properly support `AND` composable prompts when `batch_size > 1`.
+- Does not properly support `AND` composable prompts when `batch_size > 1` or with negative prompt weights in `cond`/`uncond` modes.
 - Harder to tune on few-step distilled models (Turbo, Lightning).
 - Distinct from AlignYourSteps and FreeU; conceptually similar to [ReSharpen](https://github.com/Haoming02/sd-webui-resharpen) via a different sigma-scheduling mechanism.
 

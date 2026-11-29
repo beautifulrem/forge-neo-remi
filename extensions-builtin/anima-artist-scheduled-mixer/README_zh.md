@@ -9,7 +9,7 @@
 - **按行控制画师**：每行独立设置画师提示词、权重（与 `(wlop:1.2)`、`[wlop:0.8]`、`wlop:1.2` 等行内倍率相乘）、层数范围、开始/结束步数比例、峰值、曲线与阶段预设。
 - **提示词编辑与高分修复**：每个画师分支均逐步解析 `[a:b:N]` 与 `[a|b]`；支持高分辨率修复独立画师串，或在 Hires. fix 阶段关闭混合。
 - **混合模式与预设**：默认 `输出平均 + 插值融合`（需要更保守效果时可切 `保真增量`），内置 `性能` / `平衡`（默认）/ `质量` 优化预设及文本编码缓存。
-- **状态与模板**：自动将标签页状态保存到 `<数据目录>/extension-data/anima-artist-scheduled-mixer/artist_mixer_current_settings_{txt2img,img2img}.json`，模板保存至 `artist_mixer_templates.json`（使用与语言无关的内部值）。点击 `全部恢复默认` 只重置当前状态，不删除模板。
+- **状态与模板**：自动将标签页状态保存在浏览器的页面草稿中（不写入设置文件），模板保存至 `<数据目录>/extension-data/anima-artist-scheduled-mixer/artist_mixer_templates.json`（使用与语言无关的内部值）。点击 `全部恢复默认` 只重置当前状态，不删除模板。
 - **界面语言**：跟随 WebUI 当前语言（`localizations/zh_CN.json`）。
 
 ## 行控制与推荐默认
