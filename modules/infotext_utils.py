@@ -140,6 +140,17 @@ def _restore_locked_schedulers(res: dict):
         res["Hires schedule type"] = replaced
 
 
+_MODULE_WEIGHT_EXTENSIONS = (".safetensors", ".sft", ".gguf", ".ckpt", ".pt", ".pth", ".bin")
+
+
+def module_infotext_name(path: str) -> str:
+    """A VAE / text encoder as infotext names it: the file without its weight extension, or a sharded
+    folder's whole name (``FLUX.2-dev-text_encoder``, ``Qwen3.5-4B``: a dot there is no extension)."""
+    name = os.path.basename(os.path.normpath(path))
+    stem, ext = os.path.splitext(name)
+    return stem if ext.lower() in _MODULE_WEIGHT_EXTENSIONS else name
+
+
 def parse_generation_parameters(x: str, skip_fields: list[str] | None = None):
     """
     parses infotext (the string under the Gallery in UI)
@@ -208,7 +219,8 @@ def parse_generation_parameters(x: str, skip_fields: list[str] | None = None):
     if "sd_model_name" in res:
         res["Model"] = res.pop("sd_model_name")
 
-    if res.get("Model", None) == os.path.splitext(shared.opts.sd_model_checkpoint)[0]:
+    current_checkpoint = re.sub(r"\s*\[[0-9a-f]{8,10}\]$", "", shared.opts.sd_model_checkpoint or "")
+    if res.get("Model", None) in (os.path.splitext(shared.opts.sd_model_checkpoint)[0], module_infotext_name(current_checkpoint)):  # a Diffusers folder (FLUX.2-dev) keeps its dots
         res.pop("Model", None)
 
     for key in [*skip_fields, "Clip skip", "CLIP_stop_at_last_layers"]:
@@ -224,7 +236,9 @@ def parse_generation_parameters(x: str, skip_fields: list[str] | None = None):
 
     _keys = list(res.keys())
     hr_first = res.get("Hires Module 1")  # popped below
-    known_modules = {os.path.splitext(m)[0]: m for m in main_entry.module_list.keys()}
+    known_modules = {module_infotext_name(m): m for m in main_entry.module_list.keys()}
+    for m in main_entry.module_list.keys():  # infotexts written before folders kept their dotted names
+        known_modules.setdefault(os.path.splitext(m)[0], m)
 
     for key in _keys:
         if key.startswith("Module "):

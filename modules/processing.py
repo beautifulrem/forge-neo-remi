@@ -782,7 +782,7 @@ def create_infotext(p: "StableDiffusionProcessing", all_prompts, all_seeds, all_
     )
 
     for i, m in enumerate(_overridden_modules or shared.opts.forge_additional_modules):
-        generation_params[f"Module {i+1}"] = os.path.splitext(os.path.basename(m))[0]
+        generation_params[f"Module {i+1}"] = infotext_utils.module_infotext_name(m)
 
     if shared.opts.forge_unet_storage_dtype != "Automatic":
         generation_params["Diffusion in Low Bits"] = shared.opts.forge_unet_storage_dtype
@@ -1379,7 +1379,7 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
                     self.extra_generation_params["Hires Module 1"] = "Use same choices"
                 else:
                     for i, m in enumerate(self.hr_additional_modules):
-                        self.extra_generation_params[f"Hires Module {i+1}"] = os.path.splitext(os.path.basename(m))[0]
+                        self.extra_generation_params[f"Hires Module {i+1}"] = infotext_utils.module_infotext_name(m)
 
             if self.hr_scheduler is None:
                 self.hr_scheduler = self.scheduler

@@ -189,6 +189,38 @@ def test_hires_modules_paste_as_written(webui, monkeypatch, params, expected):
     assert not any(key.startswith("Hires Module") for key in res)
 
 
+def test_sharded_folder_modules_keep_their_dotted_names(webui, monkeypatch):
+    """A sharded text encoder folder (FLUX.2 [dev]'s official ``text_encoder``, a ``Qwen3.5-4B`` download)
+    is named whole: stripping a "extension" made ``FLUX.2-dev-text_encoder`` and ``FLUX.1-te`` both ``FLUX``."""
+    from modules.infotext_utils import module_infotext_name, parse_generation_parameters
+    from modules_forge import main_entry
+
+    assert module_infotext_name("/m/text_encoder/FLUX.2-dev-text_encoder") == "FLUX.2-dev-text_encoder"
+    assert module_infotext_name("/m/text_encoder/Qwen3.5-4B/") == "Qwen3.5-4B"
+    assert module_infotext_name("/m/VAE/ae.safetensors") == "ae"
+    assert module_infotext_name("sub/flux2-vae.SFT") == "flux2-vae"
+    assert module_infotext_name("t5xxl_fp8.e4m3fn.safetensors") == "t5xxl_fp8.e4m3fn"
+
+    monkeypatch.setattr(main_entry, "module_list", {"ae.safetensors": "/m/ae.safetensors", "FLUX.2-dev-text_encoder": "/m/FLUX.2-dev-text_encoder", "FLUX.1-te": "/m/FLUX.1-te"})
+    res = parse_generation_parameters(_infotext("dog", {"Steps": 20, "Module 1": "ae", "Module 2": "FLUX.2-dev-text_encoder"}))
+    assert sorted(res["VAE/TE"]) == ["FLUX.2-dev-text_encoder", "ae.safetensors"]
+    res = parse_generation_parameters(_infotext("dog", {"Steps": 20, "Hires upscale": 2, "Hires Module 1": "FLUX.1-te"}))
+    assert res["Hires VAE/TE"] == ["FLUX.1-te"]
+
+
+@pytest.mark.parametrize("current", ["FLUX.2-dev", "FLUX.2-dev [9d9b85f75f]", "flux2-dev.safetensors [6159a3f19f]"])
+def test_the_loaded_checkpoint_is_not_pasted_as_an_override(webui, monkeypatch, current):
+    """``Model`` naming the loaded checkpoint is dropped, a Diffusers folder (``FLUX.2-dev``) included."""
+    from modules import shared
+    from modules.infotext_utils import parse_generation_parameters
+
+    monkeypatch.setitem(shared.opts.data, "sd_model_checkpoint", current)
+    model = "flux2-dev" if current.startswith("flux2-dev.") else "FLUX.2-dev"
+    params = {"Steps": 20, "Sampler": "Euler", "Size": "512x512"}
+    assert "Model" not in parse_generation_parameters(_infotext("dog", {**params, "Model": model}))
+    assert parse_generation_parameters(_infotext("dog", {**params, "Model": "other"}))["Model"] == "other"
+
+
 def test_hires_modules_paste_into_the_form(webui, monkeypatch):
     from modules_forge import main_entry
     from remi.core.infotext import parse_infotext

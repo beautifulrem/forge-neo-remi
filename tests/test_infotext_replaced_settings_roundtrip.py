@@ -199,3 +199,13 @@ def test_a_chosen_flow_schedule_is_not_a_replacement(webui):
     assert "replaced" not in original and again == original
     assert pasted["scripts"]["sampler"]["scheduler"] == "Automatic"
 
+
+
+def test_a_sharded_text_encoder_folder_is_recorded_by_its_whole_name(monkeypatch):
+    """FLUX.2 [dev]'s official ``text_encoder`` folder, renamed ``FLUX.2-dev-text_encoder``: the infotext
+    named it ``FLUX`` (cut at the last dot, as for a file's extension)."""
+    from modules import shared
+
+    monkeypatch.setitem(shared.opts.data, "forge_additional_modules", ["/models/text_encoder/FLUX.2-dev-text_encoder", "/models/VAE/ae.safetensors"])
+    text = _run(*_request())
+    assert "Module 1: FLUX.2-dev-text_encoder, Module 2: ae," in text
