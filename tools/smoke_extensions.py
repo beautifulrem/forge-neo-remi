@@ -2,7 +2,7 @@
 
     python tools/smoke_extensions.py                      # the API checks
     python tools/smoke_extensions.py --browser            # also the SPA's @fixture Playwright tests
-    python tools/smoke_extensions.py --browser --report docs/research/smoke/extensions-<date>.json
+    python tools/smoke_extensions.py --browser --report extensions-<date>.json
 
 Extension management needs a git host and an extension index, so a review cannot try it
 on a real server without the network or without changing the install. This tool brings
@@ -325,7 +325,7 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=7883)
     parser.add_argument("--out", type=Path, default=Path(tempfile.gettempdir()) / "remi-extensions-smoke", help="data folder, fixture, server log and browser report (emptied first)")
     parser.add_argument("--browser", action="store_true", help="also run the SPA's @fixture Playwright tests (build the SPA first)")
-    parser.add_argument("--report", type=Path, help="write the run as JSON evidence (e.g. docs/research/smoke/extensions-<date>.json)")
+    parser.add_argument("--report", type=Path, help="write the run as JSON evidence (e.g. extensions-<date>.json)")
     parser.add_argument("--startup-timeout", type=float, default=600)
     options = parser.parse_args()
 

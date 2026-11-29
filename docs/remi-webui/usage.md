@@ -12,7 +12,7 @@ The React SPA (`webui/`) communicates solely over [`/api/v2`](api.md) and WebSoc
 
 | Surface / Page | What It Does |
 | --- | --- |
-| **Shell & Header** | Slim nav rail (bottom bar on phones), **model bar** (UI preset, checkpoint with auto-detected `Diffusers`/`GGUF`/`INT8-ConvRot`/`FP8`/`NVFP4`/`Turbo`/`RGBA`/`Control` badges, VAE/text encoders, Diffusion in Low Bits), **worker pill**, pinned ⚡ quick settings, **Networks** button, **command palette** (`Ctrl/⌘+K`), connection dot, and **Appearance** menu (light/dark/system, density, accent, EN/zh-CN). |
+| **Shell & Header** | Slim nav rail (bottom bar on phones), **model bar** (UI preset, checkpoint with auto-detected `Diffusers`/`GGUF`/`INT8-ConvRot`/`NVFP4`/`SVDQuant`/`FP8`/`Turbo`/`RGBA`/`Control` badges, VAE/text encoders, Diffusion in Low Bits), **worker pill**, pinned ⚡ quick settings, **Networks** button, **command palette** (`Ctrl/⌘+K`), connection dot, and **Appearance** menu (light/dark/system, density, accent, EN/zh-CN). |
 | **Generate** | Unified `txt2img` / `img2img` workspace with 3 resizable panes: **Parameters** (run controls, **Recipes** picker, one-click **Workflow Advice** chips, syntax-highlighted prompt editor with tag completion, token count, styles, **Prompt Upsampler (PUP)** with reference/BBox + diff preview, and `ModelCapability`-gated extension panels with modified-only filter & per-dot reset), **Stage** (live preview, actions, model-aware **Reference Images** slot badges `<image_1>`/`ref_image_0`/`ref_0`, and the `img2img` **image editor** with layers, masks, selections, pressure, and **in-place Staging** for 1–4 inpaint candidates), and **History** (virtualized strip + lightbox with zoom, tile preview, and **RGBA 4-backdrop** switcher `B`). Drop any image on the prompt to parse parameters. |
 | **Extras & PNG Info** | **Extras**: single/batch/folder/video upscaling and postprocessing with before/after slider. **PNG Info**: inspect PNG/EXIF/text chunks and send parameters or images to any page. |
 | **Gallery** | Indexed browser for output folders: search prompt/filename/model; filter by form, folder, model, **Boards**, date, stars; bulk star/board/send-to-reference/zip/delete; **Compare two** (pixel slider + structured **Parameter Diff** with copy-to-form); **asset lineage** drawer; RGBA backdrop switch; reveal in file manager. |
@@ -20,7 +20,7 @@ The React SPA (`webui/`) communicates solely over [`/api/v2`](api.md) and WebSoc
 | **Queue** | Live job preview, reorderable queue (priorities, edit, duplicate, pause/resume), searchable job history, **Linear Multi-Stage Pipelines** (`Prompt Upsample → Generate → Refine → Finish` with upstream stage caching), **Recipes** library, and Agent Scheduler / Prompt Queue import. |
 | **Settings** | Virtualized searchable settings (`changed`/`unsaved`/`pinned` filters, A1111 `config.json` import/export) plus server tools (Reload UI, restart, unload/reload model, memory weights, hash checkpoints, system info, licenses & `THIRD-PARTY-NOTICES.txt`). Invalid types/choices in `config.json` reset to defaults on startup with a log warning; out-of-range numbers clamp in Remi while preserving stored values. |
 | **Extensions** | Enable/disable/update/uninstall, **Diagnostics** (`remi-extension.json` status, load times, hook/action errors, worker health), searchable index (default: third-party [Forge Neo index](https://github.com/eduardoabreu81/forge-neo-extensions); verify before installing), git URL install, and config backups. |
-| **Extension Pages** | Built-in **JoyCaption** (single/folder captioning), **Prompt Workshop**, **Checkpoint Merger**, and **JSON Builder** (canvas box editor for **MOSS-Image Layout**, **FLUX.3 BBox**, and **Bria Fibo 2.0 VGL 2.0** with CC BY-NC 4.0 notice, field editor, reference guide image, and bidirectional txt2img/img2img sync). |
+| **Tool Pages** | Core **Checkpoint Merger** page, plus extension pages **JoyCaption** (single/folder captioning), **Prompt Workshop**, and **JSON Builder** (canvas box editor for **MOSS-Image Layout**, **FLUX.3 BBox**, and **Bria Fibo 2.0 VGL 2.0** with CC BY-NC 4.0 notice, field editor, reference guide image, and bidirectional txt2img/img2img sync). |
 | **Prompt Tools** | Under every prompt: reorderable tag chips, quick tag groups, history, favorites, optional translation provider, and LLM "Write a prompt" (OpenAI-compatible). Nothing is sent externally until you configure a provider. |
 
 ## Anima Integration
@@ -52,9 +52,9 @@ Remi auto-detects 2B (28 blocks), 2.9B (40), and 3.8B (52) DiT depths. Layer Wei
 ### DiT Families, ControlNet-Union & Acceleration
 
 - **`Fun-Controlnet-Union` (`DiTControlPatch`):** Single-file zero-gated `control_blocks` for **Qwen-Image-2.1-Fun-Controlnet-Union** (16 even layers, 64/129-ch) and **Z-Image-Turbo-Fun-Controlnet-Union** (16/33-ch), auto-filtered by loaded DiT family.
-- **Z-Image & ERNIE-Image:** Diffusers/sharded directory loading, sensitive-layer quantization guards, cross-step text/RoPE caching, per-block `torch.compile`, and Spectrum seams.
+- **Z-Image & ERNIE-Image:** Diffusers/sharded directory loading, sensitive-layer quantization guards, cross-step text/RoPE caching, and Spectrum seams. Whole-model `torch.compile` applies; the Compile panel's per-block presets cover Anima, MOSS-Image, Krea-2, FLUX.3, and Qwen-2.1 only.
 - **Bria Fibo 2.0 & MOSS-Image / Kromoss:** VGL 2.0 structured JSON in JSON Builder & PUP + 4-step Edit Turbo advice for Fibo 2.0 *(CC BY-NC 4.0 non-commercial weights)*; Layout JSON + 8-step DMD2 LoRA advice (`steps=8, cfg=1.0`) for MOSS-Image / Kromoss.
-- **Spectrum & Apple Silicon MPS:** Opt-in **TaylorSeer** and **MagCache** modes alongside default **Chebyshev**; bounded MPS dequantized-weight caching (`backend/operations_mixed_precision.py`) and unified-memory budgets (`backend/memory_management.py`). Benchmark with `python tools/perf/bench_inference.py --synthetic` (or `--real`, see [inference-performance.md](../research/inference-performance.md)).
+- **Spectrum & Apple Silicon MPS:** Opt-in **TaylorSeer** and **MagCache** modes alongside default **Chebyshev**; bounded MPS dequantized-weight caching (`backend/operations_mixed_precision.py`) and unified-memory budgets (`backend/memory_management.py`). Benchmark with `python tools/perf/bench_inference.py --synthetic` (or `--real` against a running server; `--help` lists the options).
 
 ## Quick Start
 
@@ -73,7 +73,7 @@ git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git forge
 cd forge-neo-remi
 ```
 
-- **Windows:** Run `webui-user.bat`. For `uv`, run `uv venv venv --python 3.13 --seed` first and add `--uv` to `COMMANDLINE_ARGS`.
+- **Windows:** Run `webui-user.bat` (set `COMMANDLINE_ARGS` there, or in a git-ignored `webui.settings.bat` that `webui.bat` loads first). For `uv`, run `uv venv venv --python 3.13 --seed` first and add `--uv` to `COMMANDLINE_ARGS`.
 - **Linux / macOS:** Run `./webui.sh` (prefers `python3.13` or uses `uv`; macOS installs native PyPI `torch`/`torchvision`). Customize via git-ignored `webui.settings.sh`:
 
 ```bash
@@ -154,7 +154,7 @@ Pass flags in `COMMANDLINE_ARGS` or directly to `python launch.py`. Run `python 
 | `--worker-gpus 0,1` | Start one isolated worker per GPU index in `WorkerPool`. Preview: the queue does not dispatch jobs to them yet |
 | `--worker-mlx` | Start optional Apple Silicon MLX / `mflux` sidecar worker. Preview: the queue does not dispatch jobs to it yet |
 
-Env equivalents when flags are omitted: `REMI_WORKER_PROCESS=1`, `REMI_WORKER_GPUS=0,1`, `REMI_WORKER_MLX=1`. On Apple Silicon, `REMI_MPS_DEQUANT_CACHE_MB` sets the MPS dequantized-weight cache size in MiB (`0` disables; default: 25% of free unified memory up to 2 GiB).
+Env equivalents when flags are omitted: `REMI_WORKER_PROCESS=1`, `REMI_WORKER_GPUS=0,1`, `REMI_WORKER_MLX=1`. On Apple Silicon, `REMI_MPS_DEQUANT_CACHE_MB` sets the MPS dequantized-weight cache size in MiB (`0` disables; default: 25% of the free unified memory above the inference reserve plus 512 MiB, capped at 2 GiB).
 
 **Changed options.** Removed Gradio flags cause startup refusal: replace `--gradio-auth` / `--gradio-auth-path` with `--auth` / `--auth-file`, and drop `--gradio-debug`, `--gradio-allowed-path`, and `--no-gradio-queue`. `--share` logs a warning only (use `--listen`, a reverse proxy, or `--ngrok`). `--use-textbox-seed`, `--ui-config-file` (`ui-config.json` is ignored), `--api-log`, `--ngrok-region`, and `--add-stop-route` have no effect. `--theme light|dark|system` sets the initial browser theme (`?__theme=light` overrides). `--agent-scheduler-sqlite-file` points the Queue importer to an old Agent Scheduler database. See upstream [extra installations](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Extra-Installations) before adding attention packages.
 
@@ -203,7 +203,7 @@ Models, `config.json`, `styles.csv`, `output/`, and infotext carry over unchange
 
 ## Built-in Extensions
 
-All bundled extensions are ported to `remi.ui` and tested with Remi: ADetailer Neo, NegPiP, Detail Daemon, Prompt Anchor, Prompt Blacklist, Post Processing Suite, Lock img2img Steps, JoyCaption, Prompt Workshop, JSON Builder, Prompt Tools, TagComplete, localization packs, Forge ControlNet (preprocessors, ControlLLLite, IP-Adapter), MultiDiffusion, Image Stitch, Soft Inpainting, Never OOM, Sparse/Radial attention, compile, PiD, and the full Anima suite (Guidance, Regional, FreeFuse, Artist Mixer, DAVE, Cross-Attention Boost, LoRA layer/stage tools, Prompt Rescale, Resolutions, Dynamic Shift, Hires Guard, Spectrum, Presets).
+All bundled extensions are ported to `remi.ui` and tested with Remi: Agent Scheduler (the **Queue** page), ADetailer Neo, NegPiP, Detail Daemon, Prompt Anchor, Prompt Blacklist, Post Processing Suite, Lock img2img Steps, JoyCaption, Prompt Workshop, JSON Builder, Prompt Tools, TagComplete, localization packs (Language Diffusion), Extra Options section, built-in LoRA networks and LoRA Control (per-step LoRA schedule), Forge ControlNet (preprocessors, ControlLLLite, IP-Adapter), MultiDiffusion, Image Stitch, Soft Inpainting, Never OOM, Sparse/Radial attention, compile, PiD, and the full Anima suite (Guidance, Regional, FreeFuse, Artist Mixer, DAVE, Cross-Attention Boost, LoRA layer/stage tools, Prompt Rescale, Resolutions, Dynamic Shift, Hires Guard, Spectrum, Presets).
 
 ## Security and Remote Access
 

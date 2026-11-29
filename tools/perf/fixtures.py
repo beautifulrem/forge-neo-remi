@@ -1,4 +1,4 @@
-"""Synthetic fixtures for the UI performance measurements (docs/research/ui-performance.md).
+"""Synthetic fixtures for the UI performance measurements (5,000 LoRAs, 10,000 gallery images).
 
     python tools/perf/fixtures.py create /tmp/remi-perf --loras 5000 --images 10000
     python tools/perf/fixtures.py remove /tmp/remi-perf

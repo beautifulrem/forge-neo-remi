@@ -62,7 +62,7 @@ _DELTA = 0.01
 # Power-law fit of the Wan 2.1 VAE latent spectrum (paper Table 4); Anima
 # encodes with the Wan VAE, so this is the measured spectrum closest to it.
 # anima_lora measured beta = 2.26 on Anima latents but published no amplitude
-# or normalization to pair it with (docs/research/anima-generation-optimizations.md).
+# or normalization to pair it with.
 _SPECTRUM_A = 219.484718
 _SPECTRUM_BETA = 2.422687
 # User override of the switch sigma (Settings > Sampler Parameters); 0 keeps

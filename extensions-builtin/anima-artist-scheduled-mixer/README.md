@@ -2,7 +2,7 @@
 
 English | [中文](README_zh.md)
 
-Built-in Forge Neo Remi extension for SDXL-style Anima artist tag mixing (available in txt2img and img2img). Each artist row is encoded independently and blended inside Anima cross-attention during sampling, following [An1X3R/Anima-Artist-Mixer](https://github.com/An1X3R/Anima-Artist-Mixer) and **汐浮尘/utowo** instead of packing multiple artists into one LLM prompt.
+Built-in Forge Neo Remi extension for Anima artist tag mixing closer to SDXL-style artist chains (available in txt2img and img2img). Each artist row is encoded independently and blended inside Anima cross-attention during sampling, following [An1X3R/Anima-Artist-Mixer](https://github.com/An1X3R/Anima-Artist-Mixer) and **汐浮尘/utowo** instead of packing multiple artists into one LLM prompt.
 
 ## Features
 
@@ -38,4 +38,5 @@ Checked by `tests/test_remi_extension_settings.py`:
 
 - `AND` composable prompts are unsupported: mixing is skipped for that pass and infotext records `Anima Artist Mixer: disabled: AND prompts are not supported`.
 - Cross-attention forwards are overridden per model call and always restored (including on errors); model weights and text-encoder layers are never modified.
+- It cannot be perfectly lossless like SDXL artist mixing, because Anima uses a non-linear LLM text encoder; the goal is controlled style blending with less interference between artist tags.
 - License: see [LICENSE](LICENSE) and [LICENSE_zh.md](LICENSE_zh.md).

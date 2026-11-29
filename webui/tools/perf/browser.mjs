@@ -1,4 +1,4 @@
-// Browser measurements against a running WebUI (docs/research/ui-performance.md).
+// Browser measurements against a running WebUI (docs/remi-webui/testing.md, performance tooling).
 //
 //   node tools/perf/browser.mjs --base http://127.0.0.1:7861 --out /tmp/remi-perf-out \
 //     [--only load,inp,networks,gallery,gallery-wheel,preview,overhead] [--trace /tmp/remi-perf-trace.jsonl] \

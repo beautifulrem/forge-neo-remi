@@ -3,7 +3,7 @@
  * cell per step, filled as steps are shot, with a wider gap every six frames
  * like the sheet's ruling. Long schedules fold several steps into a cell.
  * Static on purpose: it changes once per step and must not animate between
- * steps (docs/research/ui-performance.md).
+ * steps.
  */
 import { Progress as ProgressPrimitive } from "@base-ui/react/progress"
 import { cn } from "@/lib/utils"

@@ -20,7 +20,7 @@ Booru requests run server-side only when you click a grab or download button. Gr
 | Search tag(s) | Comma-separated tags (Anima or booru style). Anonymous Danbooru/Aibooru searches allow at most **2 tags total** (including rating); Gelbooru/Rule34 have no cap. |
 | Blacklist tags / categories | Drop specific tags or entire categories from grabbed output. |
 | Post-count filter | Optional filter (`≥`, `≤`, `=`, `between`, `not between`) against reported `post_count`, globally or restricted to selected categories (ratings exempt; unknown tags count as 0). |
-| Hunt mode | Requires count filter + ≥ 1 target category. Actively searches for a matching post (server-side `/tags.json` on Danbooru/Aibooru; client-side batch scan on Gelbooru/Rule34). |
+| Hunt mode | Requires count filter + ≥ 1 target category. Danbooru/Aibooru only: actively searches for a matching post via server-side `/tags.json`. On Gelbooru/Rule34 it is ignored and a plain random grab runs. |
 | Grab by post ID | Fetches one exact post from the selected source (applies blacklists and count filter; ignores rating, search tags, and hunt mode). |
 
 ### Gelbooru & Rule34 API credentials
@@ -43,7 +43,7 @@ Subject-count tags (`1girl`, `2boys`, `solo`, etc.) are automatically split from
 - **Anima prompt tips**: a single `@artist` tag is more reliable than stacking multiple; `(tag:1.2)` weighting behaves differently from SDXL; stripping leading spaces keeps style consistent.
 - **Rate limits**: Danbooru/Aibooru allow 10 req/s (1–2 calls per click); Gelbooru/Rule34 rate-limit aggressive polling — avoid spamming Grab.
 - **Page missing**: check **Extensions** (enabled), **Hide UI Tabs**, or server console / `GET /api/v2/app` (`not_ported`) for import errors.
-- **Grab errors**: `401 Unauthorized` → re-save exact `api_key`/`user_id` for that specific booru; 2-tag limit → reduce search tags or set Rating to *All ratings*; empty Hunt on Gelbooru/Rule34 → retry or widen thresholds; network errors (`ConnectionError`/`Timeout`/`429`) → server-side connectivity/rate limit (details logged with `[prompt-workshop]`).
+- **Grab errors**: `401 Unauthorized` → re-save exact `api_key`/`user_id` for that specific booru; 2-tag limit → reduce search tags or set Rating to *All ratings*; empty Hunt → retry or widen thresholds; network errors (`ConnectionError`/`Timeout`/`429`) → server-side connectivity/rate limit (details logged with `[prompt-workshop]`).
 
 ## Credits
 

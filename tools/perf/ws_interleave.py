@@ -3,8 +3,7 @@
     REMI_PERF_TRACE=/tmp/trace.jsonl python tools/perf/serve_traced.py --api --port 7861 ...
     REMI_PERF_TRACE=/tmp/trace.jsonl python tools/perf/ws_interleave.py --size 512 --jobs 2 --window 15 [--json out.json] [--no-client]
 
-A diagnostic of the 2026-10-20 verify stage (docs/research/ui-performance.md, "Verify runs of
-2026-10-20"): the client connects to the WebSocket hub, receives every frame and discards it, so
+A diagnostic of the 2026-10-20 verify stage: the client connects to the WebSocket hub, receives every frame and discards it, so
 the server's cost of encoding and publishing the previews is measured without a browser's
 rendering cost. ``--no-client`` connects nothing (the hub then has no client to publish to and
 the on/off windows should not differ).

@@ -1,5 +1,5 @@
 {
- "$comment": "The JS budget (scorecard dimension 5; docs/research/ui-performance.md, 'Bundle'). Sizes are KB of gzip -6 per built file. Checked by `node tools/perf/bundle.mjs <dist> --check` (tools/check.sh, step perf:bundle).",
+ "$comment": "The JS budget (docs/remi-webui/frontend.md, 'Performance'). Sizes are KB of gzip -6 per built file. Checked by `node tools/perf/bundle.mjs <dist> --check` (tools/check.sh, step perf:bundle).",
  "initialKB": 300,
  "routeKB": 150,
  "lazyKB": 150,

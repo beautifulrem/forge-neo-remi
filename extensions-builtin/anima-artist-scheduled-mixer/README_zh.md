@@ -38,4 +38,5 @@
 
 - 不支持含 `AND` 的多子提示词：该遍会跳过混合并正常出图，infotext 记录 `Anima Artist Mixer: disabled: AND prompts are not supported`。
 - 仅在每次模型调用期间临时覆盖 cross-attention forward，调用结束（含异常）立即还原，不修改文本编码器层或模型文件。
+- Anima 使用非线性的 LLM 文本编码器，因此无法做到 SDXL 画师混合那种近似无损；目标是降低画师标签之间的干扰，让风格混合更可控。
 - 许可：见 [LICENSE](LICENSE) 与 [LICENSE_zh.md](LICENSE_zh.md)。

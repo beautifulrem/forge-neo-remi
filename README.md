@@ -22,12 +22,12 @@ Forge Neo Remi is an independent downstream distribution of [Forge Neo](https://
 
 ## Highlights
 
-- **Gradio-free React 19 workbench**: Light/dark themes, phone layout, full keyboard control, reload-free EN / 简体中文 switching, `ModelCapability` panel gating, quantization badges, and one-click **Workflow Advice** fixes.
+- **Gradio-free React 19 workbench**: Light/dark themes, phone layout, full keyboard control, reload-free EN / 简体中文 switching, panels shown only for models that support them, quantization badges, and one-click **Workflow Advice** fixes.
 - **Composable workflows without node graphs**: Cross-model **Recipes** (conflict-checked parameter patches) and **Linear Pipelines** (`Prompt Upsample → Generate → Refine → Finish`) with content-addressed upstream stage caching.
 - **End-to-end creative loop**: **Gallery Boards**, **Asset Lineage**, side-by-side pixel + **Parameter Diff**, RGBA 4-backdrop lightbox (`B`), model-aware **Reference Images**, **Canvas In-Place Staging**, **Prompt Upsampler (PUP)**, and **JSON Builder** (MOSS-Image, FLUX.3, Fibo 2.0 VGL).
 - **Anima-first & conflict-safe**: Full 2B / 2.9B / 3.8B support (28/40/52 blocks + native `qwen35_4b` connector), cross-depth LoRA & ControlNet-LLLite remapping, Control-LoRA, native samplers/guidance, and **Anima Remi Presets** with pre-sampling conflict locking ([Anima integration](docs/remi-webui/usage.md#anima-integration)).
 - **Apple Silicon & preview workers**: Bounded MPS dequantized-weight caching, unified-memory awareness, `tools/perf/bench_inference.py` benchmarks, plus preview `--worker-process` / `--worker-gpus` / `--worker-mlx` monitors (queue execution remains in-process).
-- **Extension API v1 & batteries included**: Versioned `remi.ui` (`REMI_API_VERSION = "1.0"`), manifests, Diagnostics, `remi.testing`, and curated [built-in extensions](docs/remi-webui/usage.md#built-in-extensions).
+- **Extension API v1 & batteries included**: Versioned `remi.ui` extension API (v1.0) with manifests, a Diagnostics page, a test harness for extension authors, and curated [built-in extensions](docs/remi-webui/usage.md#built-in-extensions).
 
 ## Screenshots
 
@@ -65,9 +65,9 @@ Detailed setup ([`uv`, headless/no-Node, Docker](docs/remi-webui/usage.md#quick-
 | **FLUX.3 / FLUX.2 / Kontext** | Multi-reference editing (`ref_image_{i}`), single-file/Diffusers/FP8/INT8/GGUF, multimodal PUP, JSON Builder BBox |
 | **Z-Image & ERNIE-Image** | Base/Turbo/Omni/Edit & ERNIE 8B (Apache 2.0); Diffusers/sharded loading, quantization guards, text/RoPE cache, `Z-Image-Turbo-Fun-Controlnet-Union` |
 | **MOSS-Image / Kromoss** | Structured Layout in JSON Builder and 8-step DMD2 LoRA workflow advice |
-| **Krea 2 & Identity Edit** | Step-invariant conditioning/reference/RoPE cache, SLG hook, Spectrum seam |
+| **Krea 2 & Krea 2 Edit** | Reference editing with an Edit LoRA (**[Krea2] Enable Reference**), step-invariant conditioning/reference/RoPE cache, SLG hook, Spectrum seam |
 | **Bria Fibo 2.0** | 8.1B Dev & 4-step Edit Turbo, VGL 2.0 JSON mode in JSON Builder & PUP *(weights are CC BY-NC 4.0, non-commercial only)* |
-| **Classic & Video** | SD 1.x, SDXL variants, PiD 1.5, Mugen, Lumina Image 2, Chroma, Wan 2.2 |
+| **Classic & Video** | SD 1.x, SDXL variants, PiD, Mugen, Lumina Image 2, Chroma, Wan 2.2 |
 | **Quantization & Speed** | GGUF (Triton K-quant), FP8 (incl. Anima scaled), INT8-ConvRot, NVFP4, SVDQuant, per-block `torch.compile`, Spectrum (Chebyshev / TaylorSeer / MagCache) |
 
 See [DiT families & acceleration](docs/remi-webui/usage.md#dit-families-controlnet-union--acceleration) and the upstream [model download guide](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models).
@@ -80,17 +80,15 @@ See [DiT families & acceleration](docs/remi-webui/usage.md#dit-families-controln
 | [Anima Generation Guide](docs/remi-anima-generation-guide.zh-CN.md) (zh-CN) | Presets, samplers, guidance, spatial tools, LoRA scheduling, conflict rules |
 | [API Guide](docs/remi-webui/api.md) · [Security](docs/remi-webui/security.md) · [Docker](docker/README.md) | REST `/api/v2`, WebSocket, `/sdapi/v1`, threat model, NVIDIA/ROCm containers |
 | [Extension Guide](docs/remi-webui/extension-guide.md) · [Architecture](docs/remi-webui/architecture.md) · [Anima Seams](docs/remi-architecture-notes.md) | `remi.ui` v1, manifests, `remi.testing`, backend layers, runtime hooks |
-| [Runtime Lineage](docs/remi-webui/upstream-absorption.md) · [Divergence Audit](docs/remi-webui/upstream-pr-candidates.md) | Neo decoupling map, pinning-test budget, refactoring priorities |
-| [Inference Benchmarks](docs/research/inference-performance.md) · [UI Performance](docs/research/ui-performance.md) | Cross-platform CUDA/MPS/CPU benchmarks and SPA metrics |
-| [Roadmap](docs/research/roadmap-2026-q4.zh-CN.md) · [Competitive Research](docs/research/competitive-and-architecture-research-2026-11.zh-CN.md) · [Anima Research](docs/research/anima-generation-optimizations.md) | Strategy, architecture audit, and Anima optimization notes |
+| [Contributing](CONTRIBUTING.md) · [Testing](docs/remi-webui/testing.md) · [Upstream Sync](docs/remi-webui/upstream-absorption.md) | PR rules, `tools/check.sh` gates, Forge Neo file map and pinned runtime fixes |
 
 Upstream references: [Forge Neo Wiki](https://github.com/Haoming02/sd-webui-forge-classic/wiki) · [Model downloads](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models) · [Inference references](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Inference-References)
 
 ## Contributing & Issues
 
-Reproduce bugs on the current `remi` branch with third-party extensions disabled, and report them on the [Remi issue tracker](https://github.com/beautifulrem/forge-neo-remi/issues) with your commit hash, OS/GPU/Python/PyTorch versions, model/quantization, launch flags, and traceback or console output. Do **not** file Remi issues or PRs against upstream repositories.
+Report security issues privately as described in [SECURITY.md](SECURITY.md). Reproduce other bugs on the current `remi` branch with third-party extensions disabled, and report them on the [Remi issue tracker](https://github.com/beautifulrem/forge-neo-remi/issues) with your commit hash, OS/GPU/Python/PyTorch versions, model/quantization, launch flags, and traceback or console output. Do **not** file Remi issues or PRs against upstream repositories.
 
-For PRs: declare model behavior via `ModelCapability` / `remi.ui`, register shared-origin runtime fixes in `tools/upstream_forks.py` (`python tools/upstream_forks.py budget`), keep tracked CRLF endings (`tools/check_line_endings.py`), and run `tools/check.sh`.
+For PRs, see [CONTRIBUTING.md](CONTRIBUTING.md): declare model behavior via `ModelCapability` / `remi.ui`, register shared-origin runtime fixes in `tools/upstream_forks.py` (`python tools/upstream_forks.py budget`), keep tracked CRLF endings (`tools/check_line_endings.py`), and run `tools/check.sh`.
 
 ## Acknowledgements & License
 

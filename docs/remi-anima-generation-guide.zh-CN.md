@@ -102,6 +102,5 @@ GUI 采用“最后选择获胜”并自动锁定冲突项；API/headless 采样
 
 ## 进一步文档
 
-- [Anima 生成期优化技术调研](research/anima-generation-optimizations.md)
 - [Anima Guidance & Corrections](../extensions-builtin/sd_forge_anima_guidance/README.md) · [Spectrum vNext](../extensions-builtin/sd_forge_spectrum/README.md) · [Anima FreeFuse](../extensions-builtin/sd_forge_anima_freefuse/README.md) · [Anima Regional](../extensions-builtin/sd_forge_anima_regional/README.md)
 - [Anima LoRA 阶段介入](../extensions-builtin/anima-lora-stage-scheduler/README_zh.md) · [Anima LoRA/LoKR 分层权重](../extensions-builtin/anima-lora-layer-weight/README_zh.md) · [Anima 画师串调度混合](../extensions-builtin/anima-artist-scheduled-mixer/README_zh.md)

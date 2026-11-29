@@ -8,8 +8,7 @@
  * only with the items, width or layout (a new `getItemKey` makes TanStack
  * Virtual recompute every row's position), and tiles are memoised (only
  * the ones entering the range render). Tiles are size- and paint-contained
- * and their thumbnails decode off the main thread
- * (docs/research/ui-performance.md, "Scrolling").
+ * and their thumbnails decode off the main thread.
  *
  * A tile is a button: click opens the viewer, or — once something is
  * selected, or with Ctrl / Cmd — toggles its selection; Shift extends the

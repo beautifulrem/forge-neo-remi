@@ -40,6 +40,6 @@ _ensure("accelerate")
 _ensure("huggingface_hub", "huggingface-hub")
 _ensure("PIL", "Pillow")
 
-# bitsandbytes is optional. Forge Neo already owns its installation through
-# the explicit --bnb launch option; do not silently mutate the environment on
+# bitsandbytes is optional and installed by the user (pip install bitsandbytes
+# into the WebUI's environment); do not silently mutate the environment on
 # every extension install. The UI detects its absence and hides int8/nf4.

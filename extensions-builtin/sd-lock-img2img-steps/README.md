@@ -15,3 +15,5 @@ The script declares a single parameter, `ui.Toggle("lock", locks="sampler.steps"
 ## License
 
 Do whatever you want with this.
+
+As bundled in Forge Neo Remi it is distributed under the repository's AGPL-3.0; the extension ships no license file of its own (see [licensing.md](../../docs/remi-webui/licensing.md)).

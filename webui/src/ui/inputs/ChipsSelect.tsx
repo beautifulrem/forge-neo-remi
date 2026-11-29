@@ -3,7 +3,7 @@
  * renders a stand-in of it (the same chips and search field) and loads this
  * module when the pointer enters the field, it gets focus or the user types,
  * so a form's first load does not carry the combobox code
- * (docs/research/ui-performance.md, "Bundle").
+ * (docs/remi-webui/frontend.md, "Performance").
  */
 import { useLayoutEffect } from "react"
 import { useTranslation } from "react-i18next"

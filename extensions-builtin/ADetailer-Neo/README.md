@@ -3,7 +3,7 @@
 Built-in fork of [ADetailer](https://github.com/Bing-su/adetailer) rewritten for [Forge Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo). After generation, it detects regions (such as faces, hands, or people) with **YOLO** or **MediaPipe** models and automatically inpaints them for finer detail.
 
 > [!CAUTION]
-> Settings and UI defaults from older ADetailer versions are incompatible; review `ADetailer` settings (or reset `config.json` and `ui-config.json`) if upgrading from another fork.
+> Settings and UI defaults from older ADetailer versions are incompatible; review `ADetailer` settings (or reset `config.json`) if upgrading from another fork.
 
 ## Models
 

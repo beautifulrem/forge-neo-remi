@@ -25,7 +25,7 @@ const CATEGORIES = ["txt2img", "txt2img", "txt2img", "img2img", "extras", "grids
 const PROMPTS = ["a red fox in fresh snow", "lighthouse at dusk, volumetric light", "portrait of a knight, intricate armor", "city street in the rain, neon", "watercolor garden with koi pond"]
 
 const now = Date.now()
-// VITE_MOCK_GALLERY_SIZE=10000 gives the scrolling measurement its 10,000 images (docs/research/ui-performance.md)
+// VITE_MOCK_GALLERY_SIZE=10000 gives the gallery scrolling measurement its 10,000 images
 const library: GalleryItem[] = Array.from({ length: Number(import.meta.env.VITE_MOCK_GALLERY_SIZE) || 260 }, (_, index) => {
   const [width, height] = SIZES[index % SIZES.length]!
   const category = CATEGORIES[index % CATEGORIES.length]!

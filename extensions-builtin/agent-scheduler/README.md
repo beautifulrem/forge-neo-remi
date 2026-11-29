@@ -15,7 +15,7 @@ Open **Queue → ⋯ → Import from Agent Scheduler**. The importer reads `<dat
 
 ## Settings of the old extension
 
-Kept settings retain their keys in **Settings → System → Queue** (`remi/jobs/queue.py`):
+Kept settings retain their keys in **Settings → System → Queue** (defined in `modules/shared_options.py`, read by `remi/jobs/queue.py`):
 
 | Setting | In Remi |
 |---|---|

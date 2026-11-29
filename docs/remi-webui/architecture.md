@@ -32,7 +32,7 @@ backend/       Inference engines, DiT capability registry (dit_registry, model_c
 
 ## `remi.core` — Generation Forms
 
-`remi/core/forms.py` and `tabs.py` define `txt2img`, `img2img`, and `extras` core schemas, UI preset patches (`forge_preset`), cross-param `check_core` rules, and named entry points (`run_txt2img`, `run_img2img`, `run_extras_named`) under `remi.core.job.job_state`. `remi/core/infotext.py` drives paste/send-to/`/sdapi` infotext parsing; `remi/core/actions.py` serves `swap_dimensions`, `hr_resolution`, `__conflicts__`, `__preset__`, `__advice__`, and `__forge_preset__` (`gpu=True` via `modules_forge.main_entry`).
+`remi/core/forms.py` and `tabs.py` define `txt2img`, `img2img`, and `extras` core schemas, UI preset patches (`forge_preset`), and cross-param `check_core` rules (`forms.py`); jobs run them through the named entry points `run_txt2img` (`modules/txt2img.py`), `run_img2img` (`modules/img2img.py`), and `run_extras_named` (`modules/postprocessing.py`) under `remi.core.job.job_state`. `remi/core/infotext.py` drives paste/send-to/`/sdapi` infotext parsing; `remi/core/actions.py` serves `swap_dimensions`, `hr_resolution`, `__conflicts__`, `__preset__`, `__advice__`, and `__forge_preset__` (`gpu=True` via `modules_forge.main_entry`).
 
 ## HTTP API v2 (`/api/v2`)
 
@@ -47,13 +47,13 @@ Pydantic models in `remi/server/models.py` generate `webui/src/api/openapi.json`
 | GET | `/presets`, `/presets/{name}?tab=` | Anima and UI presets and form patches |
 | GET/POST/PATCH/DELETE | `/recipes[/{id}[/apply]\|/export\|/import]` | Cross-model Recipes (`remi/recipes.py`) with capability/conflict-checked application |
 | GET/POST/DELETE | `/chains[/preview\|/{id}[/rerun\|/pause\|/resume\|/cancel]\|/templates[/{id}]]` | Multi-stage linear pipelines (1–8 stages: `prompt_upsample`, `generate`, `refine`, `finish`) with content-hashed stage cache & partial re-run |
-| POST/GET/PATCH/DELETE | `/jobs[/{id}[/interrupt\|/skip\|/retry\|/duplicate\|/params]]`, `/jobs/{star,clear-history}` | Persistent queue submission (`Idempotency-Key` 10 min dedup, `repeat`, `forever`, `upscale_from`), history search, control |
+| POST/GET/PUT/PATCH/DELETE | `/jobs[/{id}[/interrupt\|/skip\|/retry\|/duplicate\|/params]]`, `/jobs/{star,clear-history}` | Persistent queue submission (`Idempotency-Key` 10 min dedup, `repeat`, `forever`, `upscale_from`), history search, control |
 | GET/POST | `/queue[/items\|/reorder\|/move\|/pause\|/resume\|/stop-forever]`, `/interrupt`, `/queue/import[/{source}]` | Queue status/O(1) reorder/pause, global interrupt, read-only Agent Scheduler & Prompt Queue import |
 | POST/GET/DELETE | `/uploads`, `/files/{id}`, `/thumbs/{id}`, `/outputs[/{id}\|/save\|/refresh\|/open-folder]` | Content-sniffed streaming uploads, opaque-ID file/WebP serving, output indexing/save/local folder open |
 | GET/POST/PATCH/DELETE | `/boards[/{id}[/items[/remove\|/{file_id}]]]`, `/gallery[/facets\|/{id}[/lineage\|/reveal]\|/star\|/delete\|/zip\|/compare]`, `/pnginfo` | Project boards, indexed gallery (`gallery_meta` in `files.db`), lineage graph, parameter diff, PNG Info |
 | GET/POST | `/models[/refresh\|/unload\|/reload\|/loaded\|/hashes]` | Checkpoints, VAE/TE modules, samplers/schedulers/upscalers, background hashing |
 | GET/PATCH/PUT/POST | `/networks[/{kind}[/facets\|/{name}/meta\|/{name}/preview\|/{name}/open-folder\|/refresh]]` | LoRA/embeddings/checkpoints/VAE/TE + extension `ExtraNetworksPage` index, header/sidecar metadata, covers |
-| GET/PATCH/POST | `/options[/validate]`, `/styles[/{name}\|/apply]`, `/infotext/{parse,image}`, `/i18n/{locale}`, `/prompt/tokens` | Settings schema & atomic validation/apply, prompt styles, infotext parse, merged locale catalogs, token counts |
+| GET/PATCH/POST/PUT/DELETE | `/options[/validate]`, `/styles[/{name}\|/apply]`, `/infotext/{parse,image}`, `/i18n/{locale}`, `/prompt/tokens` | Settings schema & atomic validation/apply, prompt styles, infotext parse, merged locale catalogs, token counts |
 | GET/POST/PUT/PATCH/DELETE | `/prompt-tools/{config,complete,usage,lookup,translate,generate,upsample,translation-key,groups,refresh,history,collections,favorites*}` | Tag completion, translation, LLM prompt generation, multimodal/local Prompt Upsampler (interruptible), history/favorites |
 | GET/PATCH/POST/DELETE | `/extensions[/diagnostics\|/check-updates\|/{name}[/check]\|/update\|/install\|/config-states[/{id}[/restore]]]` | Extension management, manifest/runtime diagnostics, bounded no-prompt git ops, config-state backups (`remi/extensions_admin.py`) |
 | GET | `/extensions/index?url=&refresh=` | Server-fetched extension index (default `WEBUI_EXTENSIONS_INDEX` or `DEFAULT_INDEX_URL` in `remi/extensions_admin.py`; cached 10 min; 403 without extension access) |

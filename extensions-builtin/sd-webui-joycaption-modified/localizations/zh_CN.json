@@ -8,7 +8,7 @@
   "Keep model loaded after captioning": "描述完成后保持模型加载",
   "Load model": "加载模型",
   "Unload (free VRAM)": "卸载（释放显存）",
-  "*Note: `bitsandbytes` not installed — only bf16 available. Launch Forge with `--bnb` (or `pip install bitsandbytes`) to enable 4-bit / 8-bit.*": "*注意：未安装 `bitsandbytes`，只能使用 bf16。用 `--bnb` 启动 Forge（或 `pip install bitsandbytes`）即可启用 4 位 / 8 位。*",
+  "*Note: `bitsandbytes` not installed — only bf16 available. Install it into the WebUI's environment (`pip install bitsandbytes`) and restart to enable 4-bit / 8-bit.*": "*注意：未安装 `bitsandbytes`，只能使用 bf16。把它安装到 WebUI 的环境中（`pip install bitsandbytes`）并重启，即可启用 4 位 / 8 位。*",
   "Caption settings": "描述设置",
   "Caption type": "描述类型",
   "Caption length": "描述长度",

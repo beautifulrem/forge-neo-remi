@@ -42,3 +42,4 @@ Checked by `tests/test_remi_extension_settings.py`:
 - Missing blocks, modules, or Qwen layers (including adapters without text-encoder weights) are skipped safely.
 - Inline prompt block/module syntax overrides the panel's block/module settings for that adapter.
 - While a tab is enabled, prompt weights of adapters it controls are normalized to `1.0` (`<lora:name:0.6:0.3>` runs as `1.0`). Control overall strength in the panel instead (e.g. `all=0.6` for DiT blocks plus non-block modules like `final_layer`/`x_embedder`/`t_embedder`, and Qwen layer weights for the text encoder). Uncontrolled adapters keep their prompt weights.
+- License: see [LICENSE](LICENSE) and [LICENSE_zh.md](LICENSE_zh.md).

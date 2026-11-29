@@ -4,7 +4,7 @@ Remi shares Forge Neo's (`neo`) **runtime** (`backend/`, processing pipeline, sa
 
 - **Runtime changes:** Merge via Git, keeping Remi's Anima/DiT hooks ([remi-architecture-notes.md](../remi-architecture-notes.md)).
 - **UI changes:** Translate intent into `params()`, `remi.core`, actions, settings, or SPA code; keep upstream Gradio/JS/CSS/HTML files deleted.
-- **Sync history:** [2026-10-02](../upstream-sync-2026-10-02.md) · [2026-10-14](../upstream-sync-2026-10-14.md) (`46af880c`) · [2026-10-27](../upstream-sync-2026-10-27.md) (`c6c2b43d`) · [2026-11-18](../upstream-sync-2026-11-18.md) (`89e2e09d`) · [2026-11-22](../upstream-sync-2026-11-22.md) (`5998fb39`). Record each sync in `docs/upstream-sync-YYYY-MM-DD.md` ([§5](#5-sync-note-template)).
+- **Sync history:** upstream `neo` absorbed on 2026-10-02 · 2026-10-14 (`46af880c`) · 2026-10-27 (`c6c2b43d`) · 2026-11-18 (`89e2e09d`) · 2026-11-22 (`5998fb39`, the last absorbed commit). Write a sync note for each merge ([§5](#5-sync-note-template)); the notes are maintainer records and are not published.
 
 ## 1. Where upstream files went
 
@@ -35,7 +35,7 @@ python tools/upstream_forks.py review   # diffstat on FORKED & DIVERGED paths
 python tools/upstream_forks.py budget   # verify §1.1/§1.2 parity, categories & pinning tests
 ```
 
-New forks must be added here and to `FORKED` in the same commit (see [upstream-pr-candidates.md](upstream-pr-candidates.md)).
+New forks must be added here and to `FORKED` in the same commit.
 
 ### 1.2 Upstream bugs Remi fixes (divergences)
 
@@ -100,8 +100,8 @@ New forks must be added here and to `FORKED` in the same commit (see [upstream-p
 
 - **2.1 Script `ui()` change:** Mirror the processing hook's positional arg order in `params()` (`param_order` if visual order differs; see [extension-guide.md §14](extension-guide.md#14-porting-an-a1111--forge-extension)), update `assert_matches_snapshot(..., changes=...)`, and add `zh_CN` strings.
 - **2.2 Settings (`shared_options.py`):** Map `gr.Checkbox` -> `ui.Toggle`, `gr.Slider` -> `ui.Slider`, `gr.Number` -> `ui.Number`, `gr.Textbox` -> `ui.Text`, `gr.Dropdown`/`gr.Radio` -> `ui.Choice`, `DropdownMulti`/`CheckboxGroup` -> `ui.MultiChoice`, `gr.ColorPicker` -> `ui.Color`, and `gr.HTML`/`OptionHTML` -> `OptionMarkdown` (`ui.Markdown`; `test_remi_ui_schema.py` forbids core `html` nodes). Add SPA-consumed keys to bootstrap `options` in `remi/server/routes/core.py`.
-- **2.3 Core generation forms (`modules/ui.py`):** Update `remi/core/forms.py`, `remi/core/tabs.py` (`check_core`), and `INFOTEXT_API_FIELDS` (`modules/api/api.py`), then regenerate `python webui/tools/dump_schemas.py`, `python tools/dump_settings.py`, and `python tools/export_openapi.py` + `pnpm gen:api` ([frontend.md](frontend.md#scripts), [API layer](frontend.md#api-layer-srcapi)).
-- **2.4 JS / CSS:** Map to the replacing SPA feature via §1 or [inventory/core-frontend-features.md](inventory/core-frontend-features.md); ignore cosmetic upstream CSS.
+- **2.3 Core generation forms (`modules/ui.py`):** Update `remi/core/forms.py` (`check_core`), `remi/core/tabs.py`, and `INFOTEXT_API_FIELDS` (`modules/api/api.py`), then regenerate `python webui/tools/dump_schemas.py`, `python tools/dump_settings.py`, and `python tools/export_openapi.py` + `pnpm gen:api` ([frontend.md](frontend.md#scripts), [API layer](frontend.md#api-layer-srcapi)).
+- **2.4 JS / CSS:** Map to the replacing SPA feature via §1; ignore cosmetic upstream CSS.
 
 ### 2.5 A new built-in extension upstream
 
@@ -113,7 +113,7 @@ tools/legacy_ui_env.sh                                           # one-time buil
   extensions-builtin/<ext>/scripts/<script>.py --script-rev upstream/neo
 ```
 
-Port to `params()` / `remi.pages` / widgets, add `zh_CN` strings and parity tests, register the fixture in `tools/legacy_ui_recordings.py`, and document in [inventory/extensions.md](inventory/extensions.md). (Tab-only / JS-only extensions or scripts without `ui()` need no snapshot.) New model families, samplers, schedulers, and `forge_preset` defaults merge directly and surface via `/api/v2/models`.
+Port to `params()` / `remi.pages` / widgets, add `zh_CN` strings and parity tests, register the fixture in `tools/legacy_ui_recordings.py`, and document it in the extension's README. (Tab-only / JS-only extensions or scripts without `ui()` need no snapshot.) New model families, samplers, schedulers, and `forge_preset` defaults merge directly and surface via `/api/v2/models`.
 
 ## 3. Procedure
 

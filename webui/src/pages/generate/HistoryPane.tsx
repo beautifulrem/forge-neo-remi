@@ -2,7 +2,7 @@
  * This session's results beside (or under) the stage. The grid (a
  * virtualized listbox, `HistoryGrid`) loads with the session's first result:
  * a session that has none shows the empty state without that code
- * (docs/research/ui-performance.md, "Bundle").
+ * (docs/remi-webui/frontend.md, "Performance").
  */
 import { Trash2 } from "@/components/icons"
 import { useEffect, useState } from "react"

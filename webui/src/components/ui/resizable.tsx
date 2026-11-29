@@ -10,7 +10,7 @@
  * F6 moves to the next separator), and `useDefaultLayout` keeps the layout in
  * `localStorage` under the library's key and format. The library itself
  * weighed 14.5 KB gzip in the Generate page's first load
- * (docs/research/ui-performance.md, "Bundle").
+ * (docs/remi-webui/frontend.md, "Performance").
  *
  * A panel's element carries its `id` and its share as `flex-grow` (a
  * percentage of the group); the separator before a panel controls it.

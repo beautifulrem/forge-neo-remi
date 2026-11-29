@@ -1,4 +1,4 @@
-// Bundle budget report and check (docs/research/ui-performance.md, "Bundle").
+// Bundle budget report and check (docs/remi-webui/frontend.md, "Performance").
 //
 //   pnpm exec vite build --manifest --outDir /tmp/remi-perf-dist --emptyOutDir
 //   node tools/perf/bundle.mjs /tmp/remi-perf-dist [--json out.json] [--check [budget.json]] [--load browser-load.json]

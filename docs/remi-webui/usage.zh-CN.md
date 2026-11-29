@@ -12,15 +12,15 @@ React 单页应用（`webui/`）仅通过 [`/api/v2`](api.md) 和 WebSocket（�
 
 | 区域 / 页面 | 功能说明 |
 | --- | --- |
-| **整体框架与顶栏** | 左侧窄导航栏（手机为底部栏）、**模型栏**（界面预设、带自动识别 `Diffusers`/`GGUF`/`INT8-ConvRot`/`FP8`/`NVFP4`/`Turbo`/`RGBA`/`Control` 徽章的 checkpoint、VAE/文本编码器、低精度扩散）、**Worker 状态胶囊**、固定 ⚡ 快捷设置、**模型网络**按钮、**命令面板**（`Ctrl/⌘+K`）、连接指示与**外观**菜单（浅色/深色/系统、密度、强调色、中英切换）。 |
-| **生成** | 统一文生图 / 图生图视图，宽屏分三栏：**参数**（运行控件、**Recipes 配方**、一键**工作流建议**芯片、带语法高亮/补全/token 计数/样式与多模态 **提示词扩写 PUP** 的编辑器、按 `ModelCapability` 自动收纳的不适用扩展抽屉及逐项重置圆点）、**舞台**（实时预览、结果操作、模型感知**参考图槽位** `<image_1>`/`ref_image_0`/`ref_0`，以及图生图**图像编辑器**——含图层、蒙版、选区、压感与 **画布原地 Staging** 1–4 候选审阅）与**历史**（虚拟化缩略图条 + 支持平铺与 **RGBA 四色底板** `B` 的全屏查看器）。图片拖入提示词即可解析参数。 |
+| **整体框架与顶栏** | 左侧窄导航栏（手机为底部栏）、**模型栏**（界面预设、带自动识别 `Diffusers`/`GGUF`/`INT8-ConvRot`/`NVFP4`/`SVDQuant`/`FP8`/`Turbo`/`RGBA`/`Control` 徽章的 checkpoint、VAE/文本编码器、低精度扩散）、**Worker 状态胶囊**、固定 ⚡ 快捷设置、**模型网络**按钮、**命令面板**（`Ctrl/⌘+K`）、连接指示与**外观**菜单（浅色/深色/系统、密度、强调色、中英切换）。 |
+| **生成** | 统一文生图 / 图生图视图，宽屏分三栏：**参数**（运行控件、**Recipes 配方**、一键**工作流建议**芯片、带语法高亮/补全/token 计数/样式与多模态 **提示词扩写 PUP** 的编辑器、按 `ModelCapability` 自动收纳的不适用扩展抽屉、仅看已修改筛选及逐项重置圆点）、**舞台**（实时预览、结果操作、模型感知**参考图槽位** `<image_1>`/`ref_image_0`/`ref_0`，以及图生图**图像编辑器**——含图层、蒙版、选区、压感与 **画布原地 Staging** 1–4 候选审阅）与**历史**（虚拟化缩略图条 + 支持缩放、平铺与 **RGBA 四色底板** `B` 的全屏查看器）。图片拖入提示词即可解析参数。 |
 | **后期处理与图片信息** | **后期处理**：单图/批量/目录/视频放大与后处理（含前后对比滑块）。**图片信息**：查看 PNG/EXIF/文本块并一键发送到各页面。 |
 | **图库** | 索引输出目录：搜索提示词/文件名/模型；按表单、目录、模型、**项目看板（Boards）**、日期、星标筛选；批量星标/加入看板/送入参考图/打包/删除；**两张对比**（像素滑块 + 结构化 **参数 Diff** 一键复制）；**资产血缘**抽屉；RGBA 底板切换；文件管理器定位。 |
 | **模型网络** | 整页或抽屉（`Alt+N`）统一管理 LoRA/LyCORIS、嵌入、checkpoint、VAE 与文本编码器：目录树、预设兼容筛选、图片/视频预览、用户元数据编辑（激活词、推荐权重、checkpoint 首选 VAE/文本编码器）与刷新重扫。 |
-| **队列** | 实时预览、可拖拽/设优先级队列、暂停/继续、可搜索历史、**非节点线性多阶段管线**（`提示词扩写 → 生成 → 精修 → 后处理`，自动复用上游缓存）、**Recipes 配方**库，以及旧 Agent Scheduler / Prompt Queue 导入。 |
+| **队列** | 实时预览、可拖拽/设优先级队列（可编辑、复制任务）、暂停/继续、可搜索历史、**非节点线性多阶段管线**（`提示词扩写 → 生成 → 精修 → 后处理`，自动复用上游缓存）、**Recipes 配方**库，以及旧 Agent Scheduler / Prompt Queue 导入。 |
 | **设置** | 虚拟化可搜索列表（`已修改`/`未保存`/`已固定`筛选、A1111 `config.json` 导入导出）与服务器工具（重载界面、重启、卸/重载模型、内存权重、计算哈希、系统信息、许可证与 `THIRD-PARTY-NOTICES.txt`）。`config.json` 中类型/选项错误的值启动时重置并告警；超滑块范围的数字在 Remi 中按边界读取并保留原值。 |
 | **扩展** | 启停/更新/卸载、**健康诊断（Diagnostics）**（`remi-extension.json` 兼容、耗时、hook/action 报错、Worker 状态）、可搜索索引（默认第三方 [Forge Neo 索引](https://github.com/eduardoabreu81/forge-neo-extensions)，安装前请自行核验）、git 网址安装与配置备份恢复。 |
-| **扩展页面** | 内置 **JoyCaption**（单图/目录反推）、**Prompt Workshop**、**模型融合（Checkpoint Merger）** 与 **JSON Builder**（画布排布 **MOSS-Image Layout**、**FLUX.3 BBox** 与 **Bria Fibo 2.0 VGL 2.0**（含 CC BY-NC 4.0 提示），支持字段编辑器、底图参考与文生图/图生图双向同步）。 |
+| **工具页面** | 核心页面 **模型融合（Checkpoint Merger）**，以及扩展页面 **JoyCaption**（单图/目录反推）、**Prompt Workshop** 与 **JSON Builder**（画布排布 **MOSS-Image Layout**、**FLUX.3 BBox** 与 **Bria Fibo 2.0 VGL 2.0**（含 CC BY-NC 4.0 提示），支持字段编辑器、底图参考与文生图/图生图双向同步）。 |
 | **提示词工具** | 位于每个提示词下方：可拖拽/调权标签块、快捷标签组、历史、收藏夹、可选翻译服务与 OpenAI 兼容“AI 撰写提示词”。未配置服务前不对外发送任何数据。 |
 
 ## Anima 集成
@@ -52,9 +52,9 @@ Remi 自动识别 2B（28 层）、2.9B（40 层）与 3.8B（52 层）DiT 深�
 ### DiT 模型家族、ControlNet-Union 与推理加速
 
 - **`Fun-Controlnet-Union`（`DiTControlPatch`）：** 单文件零门控 `control_blocks` 支持 **Qwen-Image-2.1-Fun-Controlnet-Union**（16 层偶数层、64/129 通道）与 **Z-Image-Turbo-Fun-Controlnet-Union**（16/33 通道），按加载模型自动过滤。
-- **Z-Image 与 ERNIE-Image：** Diffusers/分片目录加载、敏感层量化保护、跨步文本/RoPE 缓存、per-block `torch.compile` 与 Spectrum 接缝。
+- **Z-Image 与 ERNIE-Image：** Diffusers/分片目录加载、敏感层量化保护、跨步文本/RoPE 缓存与 Spectrum 接缝。可用整模型 `torch.compile`；编译面板的 per-block 预设仅覆盖 Anima、MOSS-Image、Krea-2、FLUX.3 与 Qwen-2.1。
 - **Bria Fibo 2.0 与 MOSS-Image / Kromoss：** Fibo 2.0 集成 VGL 2.0（JSON Builder/PUP）与 4 步 Edit Turbo 建议 *（权重为 CC BY-NC 4.0 非商业许可）*；MOSS-Image/Kromoss 内置 Layout JSON 与 8 步 DMD2 LoRA 建议（`steps=8, cfg=1.0`）。
-- **Spectrum 与 Apple Silicon MPS：** 除默认 **Chebyshev** 外提供 **TaylorSeer** 与 **MagCache**；内置有界 MPS 反量化权重缓存（`backend/operations_mixed_precision.py`）与统一内存预算感知（`backend/memory_management.py`）。运行 `python tools/perf/bench_inference.py --synthetic`（或 `--real`）复现基准（见 [inference-performance.md](../research/inference-performance.md)）。
+- **Spectrum 与 Apple Silicon MPS：** 除默认 **Chebyshev** 外提供 **TaylorSeer** 与 **MagCache**；内置有界 MPS 反量化权重缓存（`backend/operations_mixed_precision.py`）与统一内存预算感知（`backend/memory_management.py`）。运行 `python tools/perf/bench_inference.py --synthetic`（或对运行中的服务使用 `--real`）运行基准，`--help` 列出全部选项。
 
 ## 快速开始
 
@@ -73,7 +73,7 @@ git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git forge
 cd forge-neo-remi
 ```
 
-- **Windows：** 运行 `webui-user.bat`。推荐先用 `uv venv venv --python 3.13 --seed` 创建环境并在 `COMMANDLINE_ARGS` 添加 `--uv`。
+- **Windows：** 运行 `webui-user.bat`（在其中设置 `COMMANDLINE_ARGS`，或写入 Git 忽略的 `webui.settings.bat`，`webui.bat` 会先加载它）。如需使用 `uv`，先运行 `uv venv venv --python 3.13 --seed`，再在 `COMMANDLINE_ARGS` 添加 `--uv`。
 - **Linux / macOS：** 运行 `./webui.sh`（优先 `python3.13`，否则自动用 `uv`；macOS 从 PyPI 安装原生 `torch`/`torchvision`）。个人配置写在 Git 忽略的 `webui.settings.sh`：
 
 ```bash
@@ -154,7 +154,7 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 | `--worker-gpus 0,1` | 在 `WorkerPool` 中按 GPU 索引各启动一个独立 Worker。预览：队列还不会把任务派给它们 |
 | `--worker-mlx` | 启动可选 Apple Silicon MLX / `mflux` Sidecar Worker。预览：队列还不会把任务派给它 |
 
-无命令行参数时可用环境变量 `REMI_WORKER_PROCESS=1`、`REMI_WORKER_GPUS=0,1`、`REMI_WORKER_MLX=1`。在 Apple Silicon 上，`REMI_MPS_DEQUANT_CACHE_MB` 设置反量化权重缓存上限（MiB，`0` 关闭；默认占剩余统一内存的 1/4 且上限 2 GiB）。
+无命令行参数时可用环境变量 `REMI_WORKER_PROCESS=1`、`REMI_WORKER_GPUS=0,1`、`REMI_WORKER_MLX=1`。在 Apple Silicon 上，`REMI_MPS_DEQUANT_CACHE_MB` 设置反量化权重缓存上限（MiB，`0` 关闭；默认取剩余统一内存扣除推理预留与 512 MiB 后的 1/4，上限 2 GiB）。
 
 **已变更的参数。** 移除的 Gradio 参数会直接拒绝启动：请将 `--gradio-auth` / `--gradio-auth-path` 换为 `--auth` / `--auth-file`，删除 `--gradio-debug`、`--gradio-allowed-path` 与 `--no-gradio-queue`。`--share` 仅输出警告（请改用 `--listen`、反向代理或 `--ngrok`）。`--use-textbox-seed`、`--ui-config-file`（不再读取 `ui-config.json`）、`--api-log`、`--ngrok-region` 与 `--add-stop-route` 不再起作用。`--theme light|dark|system` 设置初始浏览器主题（URL `?__theme=light` 优先）。`--agent-scheduler-sqlite-file` 指定旧 Agent Scheduler 数据库路径。安装 attention 后端前请参考上游[额外安装说明](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Extra-Installations)。
 
@@ -203,7 +203,7 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 
 ## 内置扩展
 
-所有内置扩展均已移植至 `remi.ui` 并通过测试覆盖：ADetailer Neo、NegPiP、Detail Daemon、Prompt Anchor、Prompt Blacklist、Post Processing Suite、Lock img2img Steps、JoyCaption、Prompt Workshop、JSON Builder、提示词工具、TagComplete、语言包、Forge ControlNet（预处理器、ControlLLLite、IP-Adapter）、MultiDiffusion、Image Stitch、Soft Inpainting、Never OOM、Sparse/Radial attention、编译、PiD，以及完整 Anima 套件（引导、Regional、FreeFuse、Artist Mixer、DAVE、Cross-Attention Boost、LoRA 分层/分段、提示词缩放、分辨率、Dynamic Shift、Hires Guard、Spectrum 与预设）。
+所有内置扩展均已移植至 `remi.ui` 并通过测试覆盖：Agent Scheduler（即**队列**页）、ADetailer Neo、NegPiP、Detail Daemon、Prompt Anchor、Prompt Blacklist、Post Processing Suite、Lock img2img Steps、JoyCaption、Prompt Workshop、JSON Builder、提示词工具、TagComplete、语言包（Language Diffusion）、Extra Options 选项区、内置 LoRA 网络与 LoRA Control（按步 LoRA 调度）、Forge ControlNet（预处理器、ControlLLLite、IP-Adapter）、MultiDiffusion、Image Stitch、Soft Inpainting、Never OOM、Sparse/Radial attention、编译、PiD，以及完整 Anima 套件（引导、Regional、FreeFuse、Artist Mixer、DAVE、Cross-Attention Boost、LoRA 分层/分段、提示词缩放、分辨率、Dynamic Shift、Hires Guard、Spectrum 与预设）。
 
 ## 安全与远程访问
 

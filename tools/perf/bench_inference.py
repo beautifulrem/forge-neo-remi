@@ -1563,10 +1563,15 @@ def run_real_checkpoint_benchmark(cfg: RealBenchConfig) -> dict[str, Any]:
 
 # region Static Diagnosis of Historical smoke_real.py Pixel-Parity Drift
 
+RECORDED_PARITY_DRIFT: dict[str, Any] = {"mean_rgb_diff": 8.3677, "max_rgb_diff": 247, "deterministic_between_runs": True}
+"""What the 2026-11-22 upstream sync recorded for ``tools/smoke_real.py`` (Anima Turbo, txt2img against
+``tests/fixtures/parity``): mean 8.3677 / max 247 RGB difference on both ``/sdapi/v1`` and ``/api/v2/jobs``,
+and a pixel difference of 0 between the pre-sync and post-sync runs (the drift predates that sync)."""
+
 
 def diagnose_smoke_real_parity_drift(repo_root: Path = ROOT) -> dict[str, Any]:
     """Statically inspect the codebase for root causes of the historical ``tools/smoke_real.py``
-    txt2img pixel-parity drift (mean 8.3677, max 247 reported in ``docs/upstream-sync-2026-11-22.md``).
+    txt2img pixel-parity drift (``RECORDED_PARITY_DRIFT``: measured in the 2026-11-22 upstream sync run).
     """
     attention_src = (repo_root / "backend" / "attention.py").read_text(encoding="utf-8", errors="replace")
     mem_src = (repo_root / "backend" / "memory_management.py").read_text(encoding="utf-8", errors="replace")
@@ -1574,8 +1579,6 @@ def diagnose_smoke_real_parity_drift(repo_root: Path = ROOT) -> dict[str, Any]:
     wan_cache_src = wan_cache_path.read_text(encoding="utf-8", errors="replace") if wan_cache_path.is_file() else ""
     fixture_path = repo_root / "tests" / "fixtures" / "parity" / "anima_turbo_txt2img_seed12345.json"
     fixture_meta = json.loads(fixture_path.read_text(encoding="utf-8")) if fixture_path.is_file() else {}
-    sync_doc_path = repo_root / "docs" / "upstream-sync-2026-11-22.md"
-    sync_doc = sync_doc_path.read_text(encoding="utf-8", errors="replace") if sync_doc_path.is_file() else ""
 
     has_return_in_get_attn_precision = bool(
         re.search(r"def get_attn_precision\([^)]*\).*?:\s+return\s+memory_management\.force_upcast_attention_dtype\(\)", attention_src, re.DOTALL)
@@ -1583,14 +1586,13 @@ def diagnose_smoke_real_parity_drift(repo_root: Path = ROOT) -> dict[str, Any]:
     upcasts_fp16_on_macos = bool(re.search(r"macos_version\s*>=\s*\(14,\s*5\)", mem_src))
     mps_uses_basic_attention = "elif is_device_mps" not in mem_src and "ENABLE_PYTORCH_ATTENTION = True" in mem_src
     has_wan_strip_apply = "def strip_apply(" in wan_cache_src and "STRIP_ELEMS" in wan_cache_src
-    drift_match = re.search(r"mean\s+([\d.]+),\s*max\s+(\d+)", sync_doc)
 
     causes: list[dict[str, str]] = []
     if has_return_in_get_attn_precision and upcasts_fp16_on_macos:
         causes.append(
             {
                 "rank": "primary",
-                "commit": "b59500ed (merged 2026-11-18 in 27cbc152)",
+                "commit": "b59500ed (merged 2026-11-18 in 469627494)",
                 "file": "backend/attention.py:get_attn_precision",
                 "mechanism": (
                     "Before commit b59500ed, get_attn_precision() lacked a `return` statement and always returned None. "
@@ -1606,7 +1608,7 @@ def diagnose_smoke_real_parity_drift(repo_root: Path = ROOT) -> dict[str, Any]:
         causes.append(
             {
                 "rank": "secondary",
-                "commit": "865255e6 (merged 2026-11-18 in 27cbc152, ComfyUI PR #17270)",
+                "commit": "865255e6 (merged 2026-11-18 in 469627494, ComfyUI PR #17270)",
                 "file": "backend/nn/_wan_cache.py:strip_apply + backend/nn/wan_vae.py",
                 "mechanism": (
                     "WanVAE (qwen_image_vae) switched residual/head convolutions to striped spatial tiling whenever "
@@ -1627,9 +1629,9 @@ def diagnose_smoke_real_parity_drift(repo_root: Path = ROOT) -> dict[str, Any]:
             "note": fixture_meta.get("note"),
         },
         "observed_drift": {
-            "mean_rgb_diff": float(drift_match.group(1)) if drift_match else None,
-            "max_rgb_diff": int(drift_match.group(2)) if drift_match else None,
-            "deterministic_between_runs": "maximum difference 0" in sync_doc,
+            "mean_rgb_diff": RECORDED_PARITY_DRIFT["mean_rgb_diff"],
+            "max_rgb_diff": RECORDED_PARITY_DRIFT["max_rgb_diff"],
+            "deterministic_between_runs": RECORDED_PARITY_DRIFT["deterministic_between_runs"],
         },
         "static_checks": {
             "get_attn_precision_returns_upcast": has_return_in_get_attn_precision,

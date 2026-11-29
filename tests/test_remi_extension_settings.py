@@ -87,7 +87,7 @@ def test_the_fixture_is_the_record_of_the_legacy_revision():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
         assert recorder().record(revision) == legacy()
-    # tagcomplete 58, ADetailer 12, agent-scheduler 9, ControlNet 7, ... (docs/remi-webui/inventory/extensions.md)
+    # tagcomplete 58, ADetailer 12, agent-scheduler 9, ControlNet 7, ... (tests/fixtures/legacy_ui/extension_settings.json)
     assert sum(len(keys) for keys in legacy()["settings"].values()) == 105
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every quality gate of the Remi WebUI in one command (scorecard dimension 8).
+# Every quality gate of the Remi WebUI in one command (docs/remi-webui/testing.md).
 #
 #   tools/check.sh                    # everything
 #   tools/check.sh --skip e2e         # leave steps out (comma-separated names or prefixes)
@@ -368,7 +368,7 @@ api_docs() {
   fi
 }
 step api-docs api_docs
-# The JS budget (scorecard dimension 5): reuses pnpm:build's manifest when built in this run,
+# The JS budget (docs/remi-webui/frontend.md, "Performance"): reuses pnpm:build's manifest when built in this run,
 # otherwise runs a manifest build into the log directory, checked against webui/tools/perf/budget.json.
 bundle_budget() {
   local out="$LOGS/bundle-dist"

@@ -146,7 +146,7 @@ def test_recorder_self_test_checks_a_known_recording():
 
 
 def test_recorder_report_keeps_a_check_as_evidence(tmp_path):
-    """--report writes the --check / --self-test outcome as dated JSON (docs/research/legacy-ui/)."""
+    """--report writes the --check / --self-test outcome as dated JSON."""
 
     options = recorder.parse_args(["--self-test", "--report", str(tmp_path / "out" / "legacy-ui.json")])
     fixture = recorder.output_folder(options) / "legacy_ui_txt2img.json"

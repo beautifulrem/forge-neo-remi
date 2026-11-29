@@ -25,5 +25,5 @@ A high shift concentrates steps in high noise (stronger composition/anatomy); a 
 ## Limitations
 
 - Overrides **Schedule type** and built-in **Shift** on K-diffusion samplers (Euler, DPM++, etc.); enabling Dynamic Shift resets Schedule type to `Automatic`. Timestep/alternate samplers do not consume `sampler_noise_scheduler_override`. Prompt-editing fractions (`[a:b:0.5]`) still read the built-in shift.
-- `Anima Flow Euler`, `Anima Flow UniPC2`, and `Anima Flow PC3` lock the official `Anima FlowMatch` schedule: selecting one disables Dynamic Shift in the GUI and skips it in API/CLI runs (recorded in infotext).
+- `Anima Flow Euler`, `Anima Flow UniPC2`, `Anima Flow PC3`, and `Anima SPEED` lock the official `Anima FlowMatch` schedule: selecting one disables Dynamic Shift in the GUI and skips it in API/CLI runs (recorded in infotext).
 - Defers to any scheduler override already installed by an earlier script.

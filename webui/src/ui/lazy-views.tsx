@@ -3,8 +3,8 @@
  * file, color and JSON inputs, tabs and output views. txt2img has them only
  * in collapsed sections, settings not at all, so their code (with the image
  * editor's form glue and the tabs primitives) is fetched the first time one
- * renders instead of with every form (docs/research/ui-performance.md,
- * "Bundle"). A skeleton as tall as what it stands for fills in while one
+ * renders instead of with every form (docs/remi-webui/frontend.md,
+ * "Performance"). A skeleton as tall as what it stands for fills in while one
  * loads (the content below must not jump when it arrives); `preloadViews()`
  * fetches them all (tests, or a view that is about to show them).
  */

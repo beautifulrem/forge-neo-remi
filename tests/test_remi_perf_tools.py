@@ -1,4 +1,4 @@
-"""The UI performance tools (docs/research/ui-performance.md): the startup comparison."""
+"""The UI performance tools (tools/perf): the startup comparison."""
 
 import importlib.util
 import json

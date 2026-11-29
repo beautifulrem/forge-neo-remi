@@ -64,9 +64,9 @@ Example diff:
 
 ### 3. Test locally (optional but recommended)
 
-If you have Forge with the extension installed, just click
-**Reload UI** in the WebUI — the new value is picked up
-immediately. No process restart needed for JSON-only changes.
+In Forge Neo Remi (where this extension is built in), reload the
+browser page: the server re-reads a catalog whose file changed.
+No process restart is needed for JSON-only changes.
 
 ### 4. Commit and push
 
@@ -114,12 +114,12 @@ Korean dialects, etc.):
    (`it_IT.json` is the reference) and translate the values to
    the new language.
 3. Add an entry to the extension's plumbing so the new locale
-   shows up properly in the dropdown:
+   shows up properly in the language menus:
    - `scripts/language_diffusion_setup.py` →
      `LOCALE_DISPLAY_NAMES` dict (add `"xx_XX": "Autoglottonym"`)
-   - `javascript/forge_language_flags.js`:
-     - `LABEL_TO_CODE` (add autoglottonym → flag-code mapping)
-     - `FLAG_SVG` (add inline-SVG flag)
+   - In Remi, also `LOCALE_NAMES` in `remi/server/i18n.py` (the
+     header's language menu), then restart the WebUI: new catalog
+     files are found at startup.
 4. Add the row to the locale table in the README.
 5. Open a PR.
 
@@ -199,15 +199,14 @@ across different PRs (e.g. one PR for `it_IT`, another for
 
 For context (you don't need to know this to contribute):
 
-1. Each JSON in `localizations/` is auto-loaded by Forge's
-   `modules.localization.list_localizations()` at startup.
-2. When the user picks a language, the JSON contents are injected
-   into `window.localization = {…}` on every page load.
-3. `javascript/localization.js` walks the DOM and replaces any text
-   node whose value matches a key with the corresponding translated
-   value.
+1. Each JSON in `localizations/` is listed at startup
+   (`modules.localization.list_localizations()`).
+2. The SPA fetches the chosen language's catalog from
+   `GET /api/v2/i18n/<locale>`, this pack's entries merged over the
+   WebUI's core catalog.
+3. The SPA translates every string through that catalog.
 
-So translating a value in the JSON is enough — Forge handles
+So translating a value in the JSON is enough — the WebUI handles
 everything else. There's no compilation step, no build script.
 
 ---

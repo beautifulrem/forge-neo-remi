@@ -36,7 +36,7 @@ import { usePinnedBar } from "@/lib/use-pinned-bar"
 // The parameter form (the schema renderer with its controls, the prompt fields, the scripts) is its
 // own chunk. Its fetch starts when this module runs, alongside the schema request, so the page's
 // frame (panes, stage, history) does not wait for it; the column's skeleton stands in meanwhile
-// (docs/research/ui-performance.md, "Bundle").
+// (docs/remi-webui/frontend.md, "Performance").
 const loadParamsPane = () => import("./ParamsPane")
 void loadParamsPane().catch(() => {})
 const ParamsPane = retryableLazy(() => loadParamsPane().then((m) => ({ default: m.ParamsPane })))

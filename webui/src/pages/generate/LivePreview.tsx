@@ -4,8 +4,7 @@
  * stage never blinks empty between steps. At most two frames are mounted; the
  * one underneath is decorative. No fade between them: a step is one drawn
  * frame (docs/remi-webui/frontend.md, "Motion"); a 150 ms fade-in made the
- * page draw about 12 frames per step and multiplied the browser's CPU per step
- * (docs/research/ui-performance.md, "Per-step cost of the page").
+ * page draw about 12 frames per step and multiplied the browser's CPU per step.
  */
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react"
 import { cn } from "@/lib/utils"

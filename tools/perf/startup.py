@@ -1,10 +1,10 @@
-"""Server startup time of this tree against the pre-rewrite tree (docs/research/ui-performance.md).
+"""Server startup time of this tree against the pre-rewrite tree.
 
     python tools/perf/startup.py --old "$OLD_TREE" --old-python "$OLD_PY" --new-python "$NEW_PY" \
         --runs 5 --out "$PERF_OUT/startup.json"
 
-``$OLD_TREE`` is a worktree of the pre-rewrite code and ``$OLD_PY`` a Python with Gradio 4.40.0;
-docs/research/ui-performance.md ("Recreating the environments") builds both.
+``$OLD_TREE`` is a worktree of the pre-rewrite code (``git worktree add``) and ``$OLD_PY`` a Python
+with that tree's requirements (Gradio 4.40.0) installed.
 
 For each tree and mode (``ui``: the web interface, ``api``: ``--nowebui``) it starts ``launch.py``
 ``runs`` times, old and new alternating (after one unrecorded warm-up start each that fills the

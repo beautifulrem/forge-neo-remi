@@ -26,3 +26,5 @@ Built-in Forge Neo Remi extension (collapsible **Prompt Blacklist** panel below 
 ## License
 
 MIT — do whatever you want with it.
+
+As bundled in Forge Neo Remi it is distributed under the repository's AGPL-3.0; the extension ships no license file of its own (see [licensing.md](../../docs/remi-webui/licensing.md)).

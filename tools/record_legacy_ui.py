@@ -46,7 +46,7 @@ components the scripts wire to (``on_after_component``) first, then the panel.
 ``tools/check.sh`` runs ``--self-test`` as its ``legacy-ui`` step with
 ``REMI_LEGACY_PYTHON``, else ``../remi-gradio-env/bin/python`` (a ``skip`` with
 the reason when neither exists). ``--report <file>.json`` keeps a ``--check`` /
-``--self-test`` result as dated evidence (``docs/research/legacy-ui/``).
+``--self-test`` result as dated evidence.
 
 It writes ``legacy_ui_<tab>.json`` for each tab the script shows on (or the
 ``--tabs`` given) into ``--out``, by default
@@ -111,7 +111,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out", type=Path, help="folder for legacy_ui_<tab>.json (default: extensions-builtin/<ext>/tests/fixtures)")
     parser.add_argument("--check", action="store_true", help="compare the recording with the legacy_ui_<tab>.json in --out (or the default folder) instead of writing; exit 1 when they differ")
     parser.add_argument("--self-test", action="store_true", help=f"record {SELF_TEST[0]} at {SELF_TEST[1][:10]} (before its port) and --check it against its committed fixtures")
-    parser.add_argument("--report", type=Path, help="with --check / --self-test: also write the result as JSON evidence (date, revision, interpreter, compared files, differences), e.g. docs/research/legacy-ui/<date>.json")
+    parser.add_argument("--report", type=Path, help="with --check / --self-test: also write the result as JSON evidence (date, revision, interpreter, compared files, differences), e.g. legacy-ui-<date>.json")
     parser.add_argument("--requirements", action="store_true", help="print the requirements of this tool's own interpreter, derived from the git history (any Python 3; tools/legacy_ui_env.sh installs them)")
     parser.add_argument("--fixtures", nargs="*", metavar="NAME", help="record the committed fixtures again (tools/legacy_ui_recordings.py; every one when no NAME is given), each with its format and context: rewrite them, or compare with --check")
     parser.add_argument("--jobs", type=int, default=4, help="--fixtures: recordings run at once, each in its own interpreter (default: %(default)s)")

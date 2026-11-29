@@ -42,7 +42,7 @@ RETIRED_APIS = {
     "/prompt-queue/": "/api/v2/jobs and /api/v2/queue",
 }
 """HTTP APIs of built-in extensions that Remi replaced (architecture.md,
-"Decision: their HTTP APIs are not kept"): ``410 Gone`` naming the
+"Retired legacy APIs"): ``410 Gone`` naming the
 replacement instead of the SPA shell. A route an extension registers under
 one of these prefixes still wins (this is the fallback)."""
 THEMES = ("light", "dark", "system")

@@ -1,7 +1,7 @@
 /**
  * The img2img surfaces of the Generate page, loaded with the img2img tab:
  * txt2img (the default view) never renders them, so their code stays out of
- * its first load (docs/research/ui-performance.md, "Bundle").
+ * its first load (docs/remi-webui/frontend.md, "Performance").
  */
 import { type ComponentProps, Suspense, useEffect } from "react"
 import { Skeleton } from "@/components/ui/skeleton"

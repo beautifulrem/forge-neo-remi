@@ -42,3 +42,4 @@
 - 适配器中不存在的 block、模块或 Qwen 层（含未训练文本编码器的文件）会安全跳过。
 - 提示词内联 block/module 语法会覆盖该适配器对应的面板设置。
 - 标签页启用时，受其控制的适配器在提示词中的权重会被归一化为 `1.0`（`<lora:name:0.6:0.3>` 均按 `1.0` 运行）。请在面板中设置强度（如 DiT 用 `all=0.6`，同时作用于 `final_layer`/`x_embedder`/`t_embedder` 等非 block 模块；文本编码器用 Qwen 层权重）。不受控制的适配器保留原提示词权重。
+- 许可：见 [LICENSE](LICENSE) 与 [LICENSE_zh.md](LICENSE_zh.md)。

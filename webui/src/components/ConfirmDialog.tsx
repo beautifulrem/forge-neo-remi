@@ -2,7 +2,7 @@
  * A confirmation dialog ("Clear the history?") whose code (the alert dialog,
  * focus trap and scroll lock) loads the first time it opens, so the views
  * that offer one do not carry it in their first load
- * (docs/research/ui-performance.md, "Bundle"). It renders nothing until then
+ * (docs/remi-webui/frontend.md, "Performance"). It renders nothing until then
  * and stays mounted afterwards (close animation). `preloadConfirmDialog()`
  * fetches it ahead, e.g. when the pointer enters the button that opens it.
  */

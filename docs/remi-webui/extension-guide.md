@@ -8,7 +8,7 @@ Contents: [1. Layout](#1-layout-of-an-extension) · [2. Scripts](#2-scripts-and-
 
 ```
 extensions/prompt-suffix/
-├── remi-extension.json          # optional manifest (api_version, min_remi_version, capabilities, widgets)
+├── remi-extension.json          # optional manifest (api_version, min_remi_version, requires_capabilities, requires_widgets)
 ├── scripts/prompt_suffix.py     # scripts.Script subclasses, callbacks, pages
 ├── lib_prompt_suffix/           # optional helper package (extension root is on sys.path)
 ├── localizations/zh_CN.json     # English key -> translation
@@ -18,7 +18,7 @@ extensions/prompt-suffix/
 
 `javascript/` and `style.css` are **not loaded** ([§15](#15-what-is-not-supported-and-what-to-do-instead)); importing `gradio` fails.
 
-- **Manifest & API versioning (`remi/ui/version.py`):** `REMI_API_VERSION = "1.0"` stays `1.0` for additive changes (probe newer helpers like `ui.Sentence` with `getattr` if supporting older 1.0 builds). Optional `remi-extension.json` accepts `api_version` (required when file exists; SemVer range e.g. `"^1.0"`), `min_remi_version` (compared against `REMI_VERSION`), `requires_capabilities`, `requires_widgets`, `name`, `version`, `license`, `author`. Mismatches surface in **Extensions → Diagnostics** without blocking load.
+- **Manifest & API versioning (`remi/ui/version.py`):** `REMI_API_VERSION = "1.0"` stays `1.0` for additive changes (probe newer helpers like `ui.Sentence` with `getattr` if supporting older 1.0 builds). Optional `remi-extension.json` accepts `api_version` (required when file exists; SemVer range e.g. `"^1.0"`), `min_remi_version` (compared against `REMI_VERSION`), `requires_capabilities`, `requires_widgets`, `name`, `version`, `license`, `author`, `homepage` (http(s) URL), `description`. Mismatches surface in **Extensions → Diagnostics** without blocking load.
 
 ## 2. Scripts and their hooks
 
@@ -117,7 +117,7 @@ def refresh_models(self, ctx: ui.ActionContext, values: dict) -> dict:
 
 - `values` are raw JSON; validate with `self.layout.coerce(values, ui.Context(), unknown="ignore")` (or `self.values(ctx, values)` in a page). Read `ctx.core`, `ctx.scripts`, `ctx.tab`, `ctx.user`.
 - **Files (`ctx.files`):** `image(id)`, `image_size(id)`, `get(id)`, `path(id)`, `store_image(img, name)`, `store_bytes(data, name)`. Never import `remi.server` or read `ctx.request.app.state` (`tests/test_remi_layers.py`).
-- A patch entry is `{param: {"value"?, "choices"?, "visible"?, "enabled"?, "label"?, "info"?, "hint"?, "minimum"?, "maximum"?, "step"?}}`; `"owner.param"` patches another owner. Special keys: `__toast__` (`ui.toast`), `__outputs__`, `__settings__`, `__refresh__` (`{"keys": [...]}`).
+- A patch entry is `{param: {"value"?, "choices"?, "visible"?, "enabled"?, "label"?, "info"?, "hint"?, "minimum"?, "maximum"?, "step"?}}`; `"owner.param"` patches another owner. Special keys: `__toast__` (`ui.toast`), `__outputs__`, `__settings__`, `__refresh__` (`{"keys": [...]}`), `__advice__` (a list of advice items), `__capabilities__` (the active model capability summary).
 - **Errors & notes:** Raise `ui.ValidationError([ui.ParamError(ui.Sentence(...), param=..., owner=...)])` for per-field 422s; return warning toasts for expected issues; use `p.comment(ui.Sentence(...))` in hooks for job warnings. Action failures/timeouts record in `remi.ui.manifest.diagnostics`.
 
 ## 7. Infotext, paste, presets and exclusive groups
@@ -156,7 +156,7 @@ Register a top-level page at import time with `pages.register(Page(id, title, ic
 
 - The id is `[a-z0-9][a-z0-9_-]*`, at most 64 characters; owner ID is `page:<id>`. Icons come from `webui/src/app/icons.ts` (unknown -> puzzle icon).
 - Subclass `pages.Page` (defining `params()` and `@ui.action` methods) or pass `params=`/`actions=`. Use `on_load="action"`, `send_to=[pages.SendTarget(param, label)]` (PNG Info send buttons), and shared widgets (`task-runner`, `send-button`, `secret-text`).
-- Long work uses `self.start_task(ctx, "name", work, gpu=False)` (`task.check()`, `task.progress(frac, text, **params)`, `task.publish(**outputs)`), tracked via `__task__` / `__cancel__` / `Page.busy(*names)`. Dedicated React views set `widget="name"` (`webui/src/pages/custom/<name>/index.tsx`, e.g. `sd_forge_json_builder`).
+- Long work uses `self.start_task(ctx, "name", work, gpu=False)` (`task.check()`, `task.progress(frac, text, **params)`, `task.publish(**outputs)`), tracked via `__task__` / `__cancel__` / `Page.busy(*names)`. Dedicated React views set `widget="name"` (`webui/src/pages/custom/<name>/index.tsx`, e.g. `json-builder` from `sd_forge_json_builder`).
 
 ## 10. Settings
 
@@ -247,7 +247,7 @@ def test_imports_standalone():
   ../remi-gradio-env/bin/python tools/record_legacy_ui.py --fixtures --check
   ```
   Verify ports with `harness.assert_matches_snapshot(layout, snapshot, changes=...)` and register built-in fixtures in `tools/legacy_ui_recordings.py`.
-- **Runtime / E2E tests:** Use `remi.testing.webui_state()`, `remi.server.testing.server_app()`, and `tools/tiny_anima.py serve --cpu`. Built-in extensions must register in `CASES` (`tests/remi_extensions_e2e.py`) or `NOT_RUN` ([testing.md](testing.md#every-extension-end-to-end-on-a-tiny-model)) and document dropped settings in their README.
+- **Runtime / E2E tests:** Use `remi.testing.webui_state()`, `remi.server.testing.server_app()`, and `tools/tiny_anima.py serve --cpu`. Built-in extensions must register in `CASES` (`tests/remi_extensions_e2e.py`) or `NOT_RUN` (`tests/test_remi_extensions_e2e.py`; [testing.md](testing.md#every-extension-end-to-end-on-a-tiny-model)) and document dropped settings in their README.
 
 ## 14. Porting an A1111 / Forge extension
 

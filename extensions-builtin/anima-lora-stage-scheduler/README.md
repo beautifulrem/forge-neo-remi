@@ -38,3 +38,4 @@ Checked by `tests/test_remi_extension_settings.py`:
 
 - Built-in template keys stay stable for compatibility, so some internal template keys remain Chinese.
 - While enabled, Forge temporarily switches to on-the-fly (online) LoRA for the run (slower than merged LoRAs) and restores the previous setting afterward. Model files are never modified.
+- License: see [LICENSE](LICENSE) and [LICENSE_zh.md](LICENSE_zh.md).

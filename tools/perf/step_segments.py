@@ -14,7 +14,7 @@ Each step interval (one ``step`` record to the next) is split at the live previe
 
 A step counts as served ("on") when a preview frame was published inside it (an ``interleaved``
 run mutes the hub in its "off" windows). Per job and pooled, the medians and means of both parts
-are printed. The primary figure of the UI's overhead (docs/research/ui-performance.md) is
+are printed. The primary figure of the UI's overhead is
 ``serverCost``: each job's served - muted difference of the "after" medians, with its mean, 95 %
 interval and one-sided 95 % upper bound over the jobs (Student t), in ms and in % of the mean step
 - the server-side cost per step that the whole-step comparison cannot resolve on a noisy machine.

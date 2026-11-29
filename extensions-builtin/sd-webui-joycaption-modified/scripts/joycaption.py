@@ -246,7 +246,7 @@ class JoyCaptionPage(pages.Page):
             if _has_bitsandbytes()
             else ui.Markdown(
                 "*Note: `bitsandbytes` not installed — only bf16 available. "
-                "Launch Forge with `--bnb` (or `pip install bitsandbytes`) to enable 4-bit / 8-bit.*"
+                "Install it into the WebUI's environment (`pip install bitsandbytes`) and restart to enable 4-bit / 8-bit.*"
             ),
             ui.Section(
                 "Caption settings",

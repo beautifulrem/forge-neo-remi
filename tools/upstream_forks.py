@@ -174,7 +174,7 @@ DIVERGED_CLASSIFICATION: dict[str, str] = {
 """Governance classification of every ``DIVERGED`` path: ``remi-runtime-fix``
 (self-contained deterministic runtime/bug fix owned in Remi) vs
 ``remi-architecture-hook`` (carries Remi-specific runtime hooks or DiT
-architecture extensions; see ``docs/remi-webui/upstream-pr-candidates.md``)."""
+architecture extensions)."""
 
 
 class DocumentedDivergence(NamedTuple):

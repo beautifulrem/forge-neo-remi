@@ -9,7 +9,7 @@
  * entering it or focus fetches the code; a press (or an opening key) puts
  * the real select in its place and opens it (as a key press on its trigger
  * does), and keyboard focus puts it there with the focus. A stand-in is not replaced under a pointer pressing it, so a
- * click is never lost (docs/research/ui-performance.md, "Bundle").
+ * click is never lost (docs/remi-webui/frontend.md, "Performance").
  */
 import { useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"

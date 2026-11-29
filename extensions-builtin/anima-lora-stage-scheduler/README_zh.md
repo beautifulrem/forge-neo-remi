@@ -38,3 +38,4 @@
 
 - 为兼容已有模板，内置模板 key 保持稳定，英文界面下部分内部名仍为中文。
 - 启用时本次生成会临时切换为在线（on-the-fly）LoRA（采样速度较合并 LoRA 慢），结束后自动恢复原设置；不会修改模型文件。
+- 许可：见 [LICENSE](LICENSE) 与 [LICENSE_zh.md](LICENSE_zh.md)。

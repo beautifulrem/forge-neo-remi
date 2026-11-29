@@ -1,12 +1,12 @@
 # Remi Remote Validation Harness (`tools/remote/`)
 
-Ephemeral Modal (`1.6.4`) validation runner for cross-platform Linux CPU and CUDA verification.
+Ephemeral [Modal](https://modal.com/) validation runner (the `modal` client is not a project dependency: install it yourself) for cross-platform Linux CPU and CUDA verification.
 
 ## Guardrails
 
 - **Zero runtime coupling**: `remi/` and `backend/` never import `modal`; all Modal code stays in `tools/remote/`.
 - **Ephemeral only (`modal run`)**: Never `modal deploy`. Functions enforce `scaledown_window=30`, `timeout=600`, `retries=0`, `region=None`, and App tag `{"project": "remi-remote-validation"}`.
-- **Filtered zero-rebuild snapshot**: `Image.add_local_dir(..., copy=False, ignore=FilePatternMatcher(...))` excludes `.git`, `.venv`, `venv`, `webui/node_modules`, `webui/dist`, `.env*`, `models/`, `outputs/`, `remi-data/`, `logs/`, `*.safetensors`, `*.ckpt`, `*.gguf`, and `.agents/`.
+- **Filtered zero-rebuild snapshot**: `Image.add_local_dir(..., copy=False, ignore=FilePatternMatcher(...))` excludes `.git`, virtualenvs, `webui/node_modules`, `webui/dist`, secrets (`.env*`, `*.pem`, `*.key`), user data (`models/`, `output(s)/`, `remi-data/`, `extensions/`, `config.json`, databases, logs, caches) and weight files (`*.safetensors`, `*.ckpt`, `*.gguf`, `*.pt`, …); the full list is `IGNORE_PATTERNS` in `modal_validate.py`.
 - **Isolated HF cache volume**: `remi-hf-cache` (v2, mounted at `/cache/hf`, `HF_HUB_CACHE=/cache/hf`) is writable only during `--tier prefetch` (selective `hf_hub_download`, never `snapshot_download`) and `read_only=True` on CUDA runs.
 - **Spend cap (`<= $30 USD`)**: Local estimator enforces `$20` soft / `$30` hard stops alongside `modal.billing.workspace_billing_report(...)` (fallback: `modal billing report` CLI).
 
@@ -15,12 +15,14 @@ Ephemeral Modal (`1.6.4`) validation runner for cross-platform Linux CPU and CUD
 | Tier / Flags | Purpose |
 | --- | --- |
 | `--dry-run` (local, free) | Validates arguments, snapshot ignore rules, and cost estimate without calling Modal |
-| `--tier cpu` | Gradio-free check, Linux CPU pytest subset, `/sdapi/v1` contract, `upstream_forks.py budget`, `check_line_endings.py`, CPU synthetic benchmark |
+| `--tier cpu` | Gradio-free check, Linux CPU pytest subset, `upstream_forks.py budget`, a CRLF check of the snapshot, CPU synthetic benchmark. The snapshot has no `.git`, so the `/sdapi/v1` contract is reported `SKIPPED` and `check_line_endings.py` is replaced by the snapshot check |
 | `--tier prefetch` | Selectively downloads one `circlestone-labs/Anima` checkpoint + `qwen_3_06b_base.safetensors` + `qwen_image_vae.safetensors` into `remi-hf-cache` |
-| `--tier cuda --subrun <name> --gpu L4` | CUDA verification (`anima`, `extensions`, `families`, `bench`, or `all`) on `L4` (`$0.000222/s`) |
+| `--tier cuda --subrun <name> --gpu <type>` | CUDA verification (`anima`, `extensions`, `families`, `bench`, or `all`) on `T4`, `L4` (default, `$0.000222/s`), `A10G`, or `L40S` |
 | `--tier billing` | Queries current Modal workspace spend and verifies cap status |
 
 ## Commands
+
+Commands use `.venv/bin/python`; substitute `venv/bin/python` if you installed with `webui.sh` (its default `VENV_DIR`).
 
 ```bash
 # Local dry-runs (free)

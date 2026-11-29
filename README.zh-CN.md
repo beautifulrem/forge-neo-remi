@@ -22,12 +22,12 @@ Forge Neo Remi 是 [Forge Neo](https://github.com/Haoming02/sd-webui-forge-class
 
 ## 核心特性
 
-- **无 Gradio 的 React 19 工作台**：浅色/深色主题、手机布局、完整键盘操控、无刷新 EN / 简体中文切换、`ModelCapability` 自动收纳面板、量化徽章与一键**工作流建议**修正。
+- **无 Gradio 的 React 19 工作台**：浅色/深色主题、手机布局、完整键盘操控、无刷新 EN / 简体中文切换、按当前模型能力自动显示或收纳面板、量化徽章与一键**工作流建议**修正。
 - **非节点可组合工作流**：跨模型 **Recipes（配方）**（冲突校验参数子集）与**线性多阶段管线**（`提示词扩写 → 生成 → 精修 → 后处理`），自动命中上游内容哈希缓存。
 - **端到端创作闭环**：**图库看板（Boards）**、**资产血缘（Lineage）**、像素滑块 + 结构化**参数 Diff**、RGBA 四色底板（`B`）、模型感知**参考图槽位**、**画布原地 Staging**、**提示词扩写（PUP）** 与 **JSON Builder**（MOSS-Image、FLUX.3、Fibo 2.0 VGL）。
 - **Anima 深度集成与冲突安全**：完整支持 2B / 2.9B / 3.8B（28/40/52 层 + 原生 `qwen35_4b` 连接器）、跨深度 LoRA 与 ControlNet-LLLite 重映射、Control-LoRA、原生采样器/引导及 **Anima Remi 预设**，采样前自动锁定互斥功能（[Anima 集成](docs/remi-webui/usage.zh-CN.md#anima-集成)）。
 - **Apple Silicon 与预览 Worker**：有界 MPS 反量化权重缓存、统一内存感知、`tools/perf/bench_inference.py` 跨平台基准，以及预览期 `--worker-process` / `--worker-gpus` / `--worker-mlx` 监控（队列仍全量进程内执行）。
-- **扩展 API v1 与开箱即用**：显式版本化 `remi.ui`（`REMI_API_VERSION = "1.0"`）、Manifest 清单、健康诊断、`remi.testing` 契约工具包与精选[内置扩展](docs/remi-webui/usage.zh-CN.md#内置扩展)。
+- **扩展 API v1 与开箱即用**：显式版本化的 `remi.ui` 扩展 API（v1.0）、Manifest 清单、诊断页面、面向扩展作者的测试工具与精选[内置扩展](docs/remi-webui/usage.zh-CN.md#内置扩展)。
 
 ## 界面截图
 
@@ -65,9 +65,9 @@ cd forge-neo-remi
 | **FLUX.3 / FLUX.2 / Kontext** | 多参考图编辑（`ref_image_{i}`）、单文件/Diffusers/FP8/INT8/GGUF、多模态 PUP、JSON Builder BBox 布局 |
 | **Z-Image 与 ERNIE-Image** | Base/Turbo/Omni/Edit 与 ERNIE 8B（Apache 2.0）；Diffusers/分片加载、敏感层量化保护、文本/RoPE 缓存、`Z-Image-Turbo-Fun-Controlnet-Union` |
 | **MOSS-Image / Kromoss** | JSON Builder 结构化排版与 8 步 DMD2 LoRA 工作流建议 |
-| **Krea 2 与 Identity Edit** | 步不变文本/参考/RoPE 缓存、SLG 挂接与 Spectrum 接缝 |
+| **Krea 2 与 Krea 2 Edit** | 配合 Edit LoRA 的参考图编辑（**[Krea2] Enable Reference**）、步不变文本/参考/RoPE 缓存、SLG 挂接与 Spectrum 接缝 |
 | **Bria Fibo 2.0** | 8.1B Dev 与 4 步 Edit Turbo；JSON Builder 与 PUP 集成 VGL 2.0 模式 *（权重采用 CC BY-NC 4.0，仅限非商业用途）* |
-| **经典与视频模型** | SD 1.x、SDXL 变体、PiD 1.5、Mugen、Lumina Image 2、Chroma、Wan 2.2 |
+| **经典与视频模型** | SD 1.x、SDXL 变体、PiD、Mugen、Lumina Image 2、Chroma、Wan 2.2 |
 | **量化与加速栈** | GGUF（Triton K-quant）、FP8（含 Anima scaled）、INT8-ConvRot、NVFP4、SVDQuant、逐块 `torch.compile`、Spectrum（Chebyshev / TaylorSeer / MagCache） |
 
 详见 [DiT 模型家族与加速](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)及上游[模型下载指南](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models)。
@@ -80,17 +80,15 @@ cd forge-neo-remi
 | [Anima 生成与参数指南](docs/remi-anima-generation-guide.zh-CN.md) | 预设、采样器、引导、空间控制、LoRA 调度与兼容性矩阵 |
 | [API 指南](docs/remi-webui/api.md) · [安全](docs/remi-webui/security.md) · [Docker](docker/README.md) | REST `/api/v2`、WebSocket、`/sdapi/v1`、威胁模型与 NVIDIA/ROCm 容器 |
 | [扩展开发指南](docs/remi-webui/extension-guide.md) · [WebUI 架构](docs/remi-webui/architecture.md) · [Anima 接入点](docs/remi-architecture-notes.md) | `remi.ui` v1、Manifest、`remi.testing`、分层架构与运行时挂接 |
-| [运行时谱系与解耦](docs/remi-webui/upstream-absorption.md) · [变更审计](docs/remi-webui/upstream-pr-candidates.md) | Neo 解耦映射、固定测试预算与代码重构优先级 |
-| [推理性能基准](docs/research/inference-performance.md) · [UI 性能实测](docs/research/ui-performance.md) | 跨平台 CUDA/MPS/CPU 基准与前端包体/交互实测 |
-| [演进路线图](docs/research/roadmap-2026-q4.zh-CN.md) · [竞品与架构调研](docs/research/competitive-and-architecture-research-2026-11.zh-CN.md) · [Anima 优化调研](docs/research/anima-generation-optimizations.md) | 路线图、架构审计与 Anima 优化技术笔记 |
+| [贡献指南](CONTRIBUTING.md) · [测试](docs/remi-webui/testing.md) · [上游同步](docs/remi-webui/upstream-absorption.md) | PR 规则、`tools/check.sh` 检查项、Forge Neo 文件映射与固定的运行时修复 |
 
 上游参考：[Forge Neo Wiki](https://github.com/Haoming02/sd-webui-forge-classic/wiki) · [模型下载](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models) · [推理参考](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Inference-References)（部分开发者文档目前为英文）。
 
 ## 问题反馈与贡献
 
-提交问题前，请在当前 `remi` 分支关闭第三方扩展后复现，并在 [Remi Issues](https://github.com/beautifulrem/forge-neo-remi/issues) 附带 commit hash、系统/GPU/Python/PyTorch 版本、模型与量化格式、启动参数及完整报错日志。请**不要**就 Remi 的行为向上游仓库提交 Issue 或 PR。
+安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。其他问题提交前，请在当前 `remi` 分支关闭第三方扩展后复现，并在 [Remi Issues](https://github.com/beautifulrem/forge-neo-remi/issues) 附带 commit hash、系统/GPU/Python/PyTorch 版本、模型与量化格式、启动参数及完整报错日志。请**不要**就 Remi 的行为向上游仓库提交 Issue 或 PR。
 
-提交 PR 时：通过 `ModelCapability` / `remi.ui` 声明模型能力，在 `tools/upstream_forks.py` 登记共享来源修复（`python tools/upstream_forks.py budget`），保留已追踪的 CRLF 换行（`tools/check_line_endings.py`），并运行 `tools/check.sh`。
+提交 PR 时请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)：通过 `ModelCapability` / `remi.ui` 声明模型能力，在 `tools/upstream_forks.py` 登记共享来源修复（`python tools/upstream_forks.py budget`），保留已追踪的 CRLF 换行（`tools/check_line_endings.py`），并运行 `tools/check.sh`。
 
 ## 上游致谢与许可证
 

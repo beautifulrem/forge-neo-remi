@@ -154,7 +154,9 @@ AdviceItem = {
   "__toast__": {"level": "info" | "success" | "warning" | "error", "message": str | {"text": str, "params"?: {...}}, "parts"?: [...]},
   "__outputs__": {"<output name>": value},
   "__settings__": {"<setting>": value},    // server-saved settings (client updates cache only)
-  "__refresh__": {"keys": ["<list>", ...]} // server broadcasts options.changed; client ignores key
+  "__refresh__": {"keys": ["<list>", ...]}, // server broadcasts options.changed; client ignores key
+  "__advice__": [AdviceItem, ...],         // pre-submit workflow advice (merged by "code")
+  "__capabilities__": ModelCapabilitySummary // active model capability summary (core.__advice__ / __conflicts__)
 }
 ```
 
@@ -177,7 +179,7 @@ Request `{"text": str, "tab"?: "txt2img" | "img2img" | "extras" | null}` -> `{"t
 ```jsonc
 {
   "version": 1, "id": "toolbox", "title": "Toolbox", "icon": "wrench" | null,
-  "owner": "page:toolbox", "widget": "agent-scheduler" | null, "layout": Node | null,
+  "owner": "page:toolbox", "widget": "json-builder" | null, "layout": Node | null,
   "defaults": {name: value}, "on_load": "status",
   "send_to": [{"kind": "image", "param": "image", "label": "JoyCaption"}]
 }

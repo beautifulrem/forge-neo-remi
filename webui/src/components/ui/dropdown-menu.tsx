@@ -7,7 +7,7 @@
  * pointer enters it, it gets focus or the menu opens. Pages show menu buttons
  * in their first view (result actions, "More actions") but open them only
  * later, so their first load does not carry the menu
- * (docs/research/ui-performance.md, "Bundle").
+ * (docs/remi-webui/frontend.md, "Performance").
  *
  * The popup is anchored to the trigger and returns focus to it on close
  * (unless a dialog one of its items opened has taken it, `final-focus.ts`);

@@ -3,7 +3,7 @@
  * controls (select, search select, chips select, popover) render a light
  * stand-in of their closed state and load the real implementation when the
  * pointer enters them, they get focus or are pressed
- * (docs/research/ui-performance.md, "Bundle"). Once loaded, every
+ * (docs/remi-webui/frontend.md, "Performance"). Once loaded, every
  * subscriber re-renders with the module.
  */
 import { useSyncExternalStore } from "react"

@@ -7,7 +7,7 @@
  * the pointer enters it, it gets focus or the popover opens. Pages show
  * popover buttons in their first view (aspect ratio, "Generate several
  * times", model settings) but open them only later, so their first load does
- * not carry the popover (docs/research/ui-performance.md, "Bundle"); the
+ * not carry the popover (docs/remi-webui/frontend.md, "Performance"); the
  * dropdown menu does the same (`dropdown-menu.tsx`).
  *
  * The popup is anchored to the trigger and returns focus to it on close.

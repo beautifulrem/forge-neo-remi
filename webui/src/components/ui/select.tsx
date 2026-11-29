@@ -10,7 +10,7 @@
  * trigger does), and keyboard focus puts it there with the focus. A stand-in is not replaced under a pointer that is
  * pressing it, so a click is never lost. Forms show many selects in their
  * first view but open them later, so a page's first load does not carry the
- * select (docs/research/ui-performance.md, "Bundle").
+ * select (docs/remi-webui/frontend.md, "Performance").
  */
 import type { Select as SelectPrimitive } from "@base-ui/react/select"
 import { ChevronDownIcon } from "@/components/icons"

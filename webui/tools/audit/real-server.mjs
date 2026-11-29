@@ -1,4 +1,4 @@
-// Browser audit of every page against a running WebUI (docs/remi-webui/integration-checklist.md).
+// Browser audit of every page against a running WebUI (docs/remi-webui/testing.md).
 //
 //   node tools/audit/real-server.mjs --base http://127.0.0.1:7860 --out /tmp/remi-int/audit \
 //     [--routes txt2img,gallery] [--sizes 1280x720,1920x1080,420x860] [--themes light,dark]

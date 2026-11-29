@@ -18,7 +18,7 @@ Remi is single-tenant: every authenticated user is an administrator (can generat
 ## Controls
 
 ### Authentication (`remi/server/auth.py`)
-- `--auth user:pass[,…]` / `--auth-file` guards `/api/v2`, `/api/v2/ws`, `/internal`, `/files/*`, `/thumbs/*`, the SPA shell, and `/docs`/`/redoc`/`/openapi.json` via session cookie or HTTP Basic. Public paths: `/api/v2/auth/*`, `/internal/ping`, `/favicon.svg`, and existing build files under `/assets/*` (missing paths return 404, never the shell).
+- `--auth user:pass[,…]` / `--auth-file` guards `/api/v2` (including `/api/v2/files/*` and `/api/v2/thumbs/*`), `/api/v2/ws`, `/internal`, the SPA shell, and `/docs`/`/redoc`/`/openapi.json` via session cookie or HTTP Basic. Public paths: `/api/v2/auth/*`, `/internal/ping`, `/favicon.svg`, and existing build files under `/assets/*` (missing paths return 404, never the shell).
 - Unauthenticated browser loads receive the SPA shell with `401` and `Cache-Control: no-store`; the SPA renders the sign-in form and links AGPL §13 `source_url` (never leaking an auto-detected commit hash before login).
 - Cookie `remi_session` (`user.expiry.nonce.HMAC`, `secret.key` mode `0600`): 30-day TTL, `HttpOnly`, `SameSite=Lax`, `Secure` on TLS/HTTPS, scoped to `--subpath`, server-side logout denylist (closes WS with 1008); password change invalidates all sessions.
 - **Brute-force protection:** 10 failures/min per client (shared across login form and Basic) -> `429` for 60 s; constant-time password checks; credentials > 1,024 chars rejected unchecked (`422`).
@@ -26,7 +26,7 @@ Remi is single-tenant: every authenticated user is an administrator (can generat
 
 ### Browser protections (`extension_route_guard.py`, `remi/server/auth.py`)
 - **CSRF / WS / subresource reads:** Cross-site mutations (`POST`/`PUT`/`PATCH`/`DELETE`), WS handshakes, and cross-site/same-site subresource `GET`s (`Sec-Fetch-Dest`) are refused (`403` / WS `1008`) unless allowed by exact `--cors-allow-origins` or a narrow `--cors-allow-origins-regex`. Wildcards (`*`, `.*`) never grant write access or `Access-Control-Allow-Credentials`.
-- **DNS rebinding:** Loopback-only servers reject non-loopback `Host` headers (`403 Unknown host refused`) unless listed in `--cors-allow-origins`.
+- **DNS rebinding:** Loopback-only servers reject non-loopback `Host` headers (`403 Unknown host refused`) unless listed in `--cors-allow-origins` or matched by `--cors-allow-origins-regex`.
 - **Response headers:** Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and `X-Robots-Tag: noindex, nofollow`. HTML responses add a strict hash-based CSP (no `'unsafe-inline'`/`'unsafe-eval'` scripts, `object-src 'none'`, `base-uri`/`form-action 'self'`, `frame-ancestors 'self'` + literal CORS origins, `connect-src 'self' https://raw.githubusercontent.com`, `img-src 'self' data: blob:` + validated `remi_image_hosts`).
 
 ### Files, uploads, paths & local actions
@@ -65,10 +65,11 @@ Remi is single-tenant: every authenticated user is an administrator (can generat
 
 ## Dependency advisories
 
-`.github/dependabot.yml` tracks Remi-owned dependencies (`webui/`, pinned GitHub Actions SHAs, and Remi's `requirements.txt` pins: `fastapi` `<0.137`, `starlette`, `uvicorn`, `python-multipart`, `websockets`, `requests`, `pytz`; verified by `tests/test_dependabot_config.py`). Run `pnpm audit` in `webui/` on dependency changes (GitHub's graph does not parse pnpm 12 multi-doc lockfiles).
+`.github/dependabot.yml` tracks Remi-owned dependencies (`webui/`, pinned GitHub Actions SHAs, and Remi's `requirements.txt` pins: `fastapi`, `starlette`, `uvicorn`, `python-multipart`, `websockets`, `requests`, `pytz`, with an ignore rule keeping `fastapi` below `0.137`; verified by `tests/test_dependabot_config.py`). Run `pnpm audit` in `webui/` on dependency changes (GitHub's graph does not parse pnpm 12 multi-doc lockfiles).
 
 - **SPA / ReDoc (2026-11-27):** Upgraded `/redoc` to `redoc` `3.2.0` (staying `<4`; `fast-xml-parser` `^5.12.0` resolves GHSA-474x-hrwr-fgx4); `pnpm audit` reports 0 advisories.
-- **Starlette `1.3.1` & FastAPI `0.136.3` (2026-11-26, pinned in `requirements.txt`, `tests/test_dependencies.py`):** Fixes Starlette `GHSA-82w8-qh3p-5jfq`, `GHSA-wqp7-x3pw-xc5r`, `GHSA-86qp-5c8j-p5mr`, `GHSA-x746-7m8f-x49c`, and `GHSA-jp82-jpqv-5vv3` while staying below FastAPI 0.137 (preserving `app.routes` visibility for extensions) with `strict_content_type=False` for A1111 clients.
+- **Server group bump (2026-11-26, Dependabot `e5248305d`):** `starlette` `1.10.0`, `websockets` `17.4`, `python-multipart` `0.0.34`, `pytz` `2026.6` (current `requirements.txt` pins).
+- **Starlette `1.3.1` floor & FastAPI `0.136.3` (2026-11-26, `tests/test_dependencies.py` enforces the floor):** Starlette 1.3.1 fixes `GHSA-82w8-qh3p-5jfq`, `GHSA-wqp7-x3pw-xc5r`, `GHSA-86qp-5c8j-p5mr`, `GHSA-x746-7m8f-x49c`, and `GHSA-jp82-jpqv-5vv3` while staying below FastAPI 0.137 (preserving `app.routes` visibility for extensions) with `strict_content_type=False` for A1111 clients.
 - **`transformers==4.57.6` & `diffusers==0.37.1` (shared Forge Neo runtime pins):** Kept on 4.x / 0.37.x; advisories checked against Remi code paths:
 
 | Advisory | Upstream fix | Remi mitigation / status |
