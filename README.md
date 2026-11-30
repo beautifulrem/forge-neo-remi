@@ -87,7 +87,7 @@ The usage guide covers [other install methods](docs/remi-webui/usage.md#quick-st
 
 Models that are not supported yet, image and video, are listed in the [roadmap](ROADMAP.md).
 
-**Formats and speed-ups**: Diffusers folders and single files, GGUF, FP8, INT8-ConvRot, NVFP4, and SVDQuant; per-block `torch.compile` for Anima, MOSS-Image, Krea 2, FLUX.3, Qwen-Image 2.1, Z-Image, and ERNIE-Image; Spectrum step forecasting (Chebyshev, TaylorSeer, MagCache). See [DiT families and acceleration](docs/remi-webui/usage.md#dit-families-controlnet-union--acceleration); download links are in the upstream [model guide](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models).
+**Formats and speed-ups**: Diffusers folders and single files, GGUF, FP8, INT8-ConvRot, NVFP4, and SVDQuant (launch with `--nunchaku`, which needs the CUDA 13.0 PyTorch: NVIDIA driver 580+); per-block `torch.compile` for Anima, MOSS-Image, Krea 2, FLUX.3, Qwen-Image 2.1, Z-Image, and ERNIE-Image; Spectrum step forecasting (Chebyshev, TaylorSeer, MagCache). See [DiT families and acceleration](docs/remi-webui/usage.md#dit-families-controlnet-union--acceleration); download links are in the upstream [model guide](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models).
 
 ## Documentation
 

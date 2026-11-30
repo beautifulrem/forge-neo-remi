@@ -88,6 +88,51 @@ class TorchInstallTests(unittest.TestCase):
                 for word in words:
                     self.assertIn(word, message)
 
+    def test_nunchaku_remedy_follows_the_driver(self):
+        # a cu126 PyTorch under a driver that already runs cu130 (installed before a driver update,
+        # or by a custom TORCH_COMMAND) only needs --reinstall-torch; telling it to update the driver is wrong
+        problem = self.helpers["nunchaku_wheel_problem"]
+        for driver, wanted, unwanted in (
+            (595, ("--reinstall-torch --nunchaku", "595", "TORCH_COMMAND"), ("update the NVIDIA driver",)),
+            (580, ("--reinstall-torch --nunchaku", "580"), ("update the NVIDIA driver",)),
+            (550, ("update the NVIDIA driver to 580", "this one is 550", "--reinstall-torch --nunchaku"), ()),
+            (None, ("update the NVIDIA driver to 580", "--reinstall-torch --nunchaku"), ("this one is",)),
+        ):
+            with self.subTest(driver=driver):
+                message = problem("cu126", "2.14", "cp313", driver)
+                for word in wanted:
+                    self.assertIn(word, message)
+                for word in unwanted:
+                    self.assertNotIn(word, message)
+
+    def test_nunchaku_skip_message_names_this_driver(self):
+        printed = []
+        self.helpers.update(
+            script_path=tempfile.gettempdir(),
+            startup_timer=SimpleNamespace(record=lambda label: None),
+            git_tag=lambda: "test",
+            python=sys.executable,
+            run=lambda *a, **k: "",
+            run_pip=lambda command, desc=None, **k: None,
+            is_installed=lambda name: name != "nunchaku",
+            check_python_version=lambda: None,
+            requirements_met=lambda path: True,
+            run_extensions_installers=lambda **k: None,
+            nvidia_driver_major=lambda: 590,
+            print=printed.append,
+        )
+        self.helpers["args"] = SimpleNamespace(nunchaku=True, skip_python_version_check=True, reinstall_torch=False, skip_torch_cuda_test=True, xformers=False, sage=False, flash=False, pynvml=False, ngrok=False, skip_install=True, ui_settings_file="", reinstall_xformers=False)
+        with patch("importlib.metadata.version", return_value="2.14.0+cu126"), patch.object(sys, "platform", "linux"), patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NUNCHAKU_PACKAGE", None)
+            try:
+                self.helpers["prepare_environment"]()
+            except Exception:  # noqa: BLE001 - only the nunchaku step matters here
+                pass
+        skipped = [line for line in printed if isinstance(line, str) and line.startswith("Skipped installing nunchaku")]
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("(590)", skipped[0])
+        self.assertNotIn("update the NVIDIA driver", skipped[0])
+
     def test_nunchaku_skips_pip_without_a_published_wheel(self):
         pips = []
         printed = []

@@ -31,9 +31,33 @@ def nunchaku(monkeypatch):
 
 
 def test_without_the_package_the_checkpoint_is_refused_with_the_flag(monkeypatch):
+    import modules.launch_utils as launch_utils
+
+    monkeypatch.setattr(launch_utils, "_torch_version", lambda: ("2.14.0", "cu130"))
     monkeypatch.setitem(sys.modules, "nunchaku", None)
     monkeypatch.setitem(sys.modules, "nunchaku.utils", None)
     with pytest.raises(UnsupportedModelError, match=r"svdq-int4_r32-flux\.1-dev\.safetensors.*--nunchaku"):
+        refuse_unusable_svdq("/models/svdq-int4_r32-flux.1-dev.safetensors", INT4)
+
+
+def test_without_a_wheel_for_this_torch_the_refusal_names_the_real_fix(monkeypatch):
+    """On the cu126 PyTorch (driver < 580) --nunchaku skips pip: no Nunchaku wheel exists for it, and the
+    cu13.0 wheel fails with ``libcudart.so.13: cannot open shared object file``. "relaunch with --nunchaku"
+    would send the user round in a circle."""
+    import modules.launch_utils as launch_utils
+
+    monkeypatch.setitem(sys.modules, "nunchaku", None)
+    monkeypatch.setitem(sys.modules, "nunchaku.utils", None)
+    monkeypatch.setattr(launch_utils, "_torch_version", lambda: ("2.14.0", "cu126"))
+    monkeypatch.setattr(launch_utils, "nvidia_driver_major", lambda: 550)
+    with pytest.raises(UnsupportedModelError) as refused:
+        refuse_unusable_svdq("/models/svdq-int4_r32-flux.1-dev.safetensors", INT4)
+    message = str(refused.value)
+    assert "CUDA 12.6" in message and "update the NVIDIA driver to 580" in message and "--reinstall-torch --nunchaku" in message
+    assert not message.endswith("relaunch with --nunchaku")
+
+    monkeypatch.setattr(launch_utils, "_torch_version", lambda: ("2.14.0", "cu130"))
+    with pytest.raises(UnsupportedModelError, match=r"; relaunch with --nunchaku$"):
         refuse_unusable_svdq("/models/svdq-int4_r32-flux.1-dev.safetensors", INT4)
 
 

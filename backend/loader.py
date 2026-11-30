@@ -1184,6 +1184,22 @@ def refuse_broken_anima_gguf(sd, path) -> None:
         )
 
 
+def nunchaku_install_hint() -> str:
+    """What gets nunchaku installed for this PyTorch: "relaunch with --nunchaku" unless the launcher
+    has no wheel for it (a cu126 PyTorch, where --nunchaku skips pip and a forced cu13.0 wheel
+    cannot import), when it is the launcher's own explanation of what to change."""
+    import sys
+
+    try:
+        from modules.launch_utils import _torch_version, nunchaku_wheel_problem, nvidia_driver_major
+
+        version, cuda = _torch_version()
+        problem = nunchaku_wheel_problem(cuda, version.rsplit(".", 1)[0], f"cp{sys.version_info.major}{sys.version_info.minor}", nvidia_driver_major())
+    except Exception:  # noqa: BLE001 - the hint must never hide the refusal itself
+        problem = None
+    return problem or "relaunch with --nunchaku"
+
+
 def refuse_unusable_svdq(path, metadata: dict | None) -> None:
     """An SVDQuant (Nunchaku) checkpoint this install or GPU cannot run, said before any kernel does:
     without the package the loader failed on ``None.from_pretrained`` / ``No module named 'nunchaku'``,
@@ -1193,7 +1209,7 @@ def refuse_unusable_svdq(path, metadata: dict | None) -> None:
     try:
         from nunchaku.utils import get_precision
     except Exception as e:  # noqa: BLE001 - ImportError, or the extension failing to load
-        raise UnsupportedModelError(f"{name}: SVDQuant (Nunchaku) checkpoints need the nunchaku package ({type(e).__name__}: {e}); relaunch with --nunchaku") from None
+        raise UnsupportedModelError(f"{name}: SVDQuant (Nunchaku) checkpoints need the nunchaku package ({type(e).__name__}: {e}); {nunchaku_install_hint()}") from None
     if not torch.cuda.is_available():
         raise UnsupportedModelError(f"{name}: SVDQuant (Nunchaku) checkpoints need an NVIDIA GPU")
     import json

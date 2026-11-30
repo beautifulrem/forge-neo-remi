@@ -52,6 +52,12 @@ from backend.memory_management import logger, soft_empty_cache
 from backend.utils import process_img
 from modules import shared
 
+if SVDQ_AVAILABLE:
+    # same seed, same image: the kernels' low-rank sums otherwise land in a different order every run
+    from backend.nn import svdq_deterministic
+
+    svdq_deterministic.install(lambda: bool(getattr(shared.opts, "svdq_repeatable", True)))
+
 
 class NunchakuModelMixin(nn.Module):
     offload: bool = False

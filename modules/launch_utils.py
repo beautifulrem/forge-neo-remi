@@ -431,18 +431,26 @@ NUNCHAKU_WHEEL_BUILDS = (("cu130", "2.14"),)
 NUNCHAKU_WHEEL_PYTHONS = ("cp311", "cp312", "cp313")
 
 
-def nunchaku_wheel_problem(cuda_tag: str, torch_minor: str, python_tag: str) -> str | None:
+def nunchaku_wheel_problem(cuda_tag: str, torch_minor: str, python_tag: str, driver_major: int | None = None) -> str | None:
     """Why no published Nunchaku wheel fits this PyTorch / Python, or None when one does.
 
     ``cuda_tag`` is torch's local version ("cu130", "cu126", "cpu", "rocm7.0"), ``torch_minor``
-    "2.14", ``python_tag`` "cp313"."""
+    "2.14", ``python_tag`` "cp313", ``driver_major`` the NVIDIA driver (None: unknown).
+    No CUDA 12 build of Nunchaku exists for PyTorch 2.14 (nunchaku-ai's releases stop at 2.12,
+    tonera's are cu13.0 only), and a cu13.0 wheel under cu126 PyTorch fails to import
+    (``libcudart.so.13: cannot open shared object file``): the fix is the CUDA 13.0 PyTorch."""
     if not re.fullmatch(r"cu\d{3}", cuda_tag):
         return f"Nunchaku (SVDQuant) needs a CUDA build of PyTorch; this one is {torch_minor}+{cuda_tag}"
     if (cuda_tag, torch_minor) in NUNCHAKU_WHEEL_BUILDS and python_tag in NUNCHAKU_WHEEL_PYTHONS:
         return None
     published = " or ".join(f"CUDA {c[2:-1]}.{c[-1]} + PyTorch {t}" for c, t in NUNCHAKU_WHEEL_BUILDS)
     if not any(cuda_tag == c for c, _ in NUNCHAKU_WHEEL_BUILDS):
-        remedy = "update the NVIDIA driver to 580 or newer, then relaunch with --reinstall-torch --nunchaku (the launcher then installs the CUDA 13.0 PyTorch)"
+        cu130_driver = dict(CUDA_FLAVOR_MIN_DRIVER)["cu130"]
+        if driver_major is not None and driver_major >= cu130_driver:
+            remedy = f"this NVIDIA driver ({driver_major}) runs the CUDA 13.0 PyTorch: relaunch with --reinstall-torch --nunchaku (and without a TORCH_COMMAND that pins {cuda_tag})"
+        else:
+            current = "" if driver_major is None else f" (this one is {driver_major})"
+            remedy = f"update the NVIDIA driver to {cu130_driver} or newer{current}, then relaunch with --reinstall-torch --nunchaku (the launcher then installs the CUDA 13.0 PyTorch)"
     elif not any(torch_minor == t for _, t in NUNCHAKU_WHEEL_BUILDS):
         remedy = "relaunch with --reinstall-torch --nunchaku to install the launcher's PyTorch"
     else:
@@ -605,7 +613,7 @@ torch.ones([1], device=device).mul_(2.0).cpu()
 
     if args.nunchaku and not is_installed("nunchaku"):
         # the default URL names a wheel for this torch / Python: when none is published, say so instead of a pip 404
-        problem = None if "NUNCHAKU_PACKAGE" in os.environ else nunchaku_wheel_problem(ver_CUDA, v_TORCH, ver_PY)
+        problem = None if "NUNCHAKU_PACKAGE" in os.environ else nunchaku_wheel_problem(ver_CUDA, v_TORCH, ver_PY, driver_major)
         if problem:
             print(f"Skipped installing nunchaku: {problem}")
         else:
