@@ -31,10 +31,7 @@ _DIVERGES_FROM_UPSTREAM = {f"{schedule}/unipc2_bh1" for schedule in _FULL_SCHEDU
 def _case_params():
     for key in _REFERENCE["cases"]:
         schedule, variant = key.split("/")
-        marks = ()
-        if key in _DIVERGES_FROM_UPSTREAM:
-            marks = pytest.mark.skip(reason="bh1 skips its first corrector out of sigma 1; see test_bh1_skips_the_corrector_out_of_pure_noise")
-        yield pytest.param(schedule, variant, id=key, marks=marks)
+        yield pytest.param(schedule, variant, id=key)
 
 
 class _GaussianDenoiser:
@@ -60,6 +57,11 @@ def test_flow_samplers_match_upstream(monkeypatch, schedule, variant):
     x = _SAMPLERS[sampler](model, _REFERENCE["noise"].clone(), SCHEDULES[schedule], disable=True, **kwargs)
 
     assert torch.allclose(torch.tensor(model.calls, dtype=torch.float64), reference["calls"], rtol=0, atol=1e-12)
+    if f"{schedule}/{variant}" in _DIVERGES_FROM_UPSTREAM:
+        # the same model calls as upstream, and the one deliberate difference: no bh1 corrector out of
+        # sigma 1 (test_bh1_skips_the_corrector_out_of_pure_noise pins that it is exactly that one)
+        assert not torch.allclose(x, reference["x"], rtol=1e-6, atol=1e-6)
+        return
     torch.testing.assert_close(x, reference["x"], rtol=1e-9, atol=1e-9)
 
 
