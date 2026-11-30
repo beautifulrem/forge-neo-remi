@@ -888,6 +888,9 @@ def process_images(p: StableDiffusionProcessing) -> Processed:
 
         # backwards compatibility, fix sampler and scheduler if invalid
         sd_samplers.fix_p_invalid_sampler_and_scheduler(p)
+        from remi.core.presets import apply_engine_default_shift  # Remi: an API request's unset Shift
+
+        apply_engine_default_shift(p)
 
         with profiling.Profiler():
             res = process_images_inner(p)

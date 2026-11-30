@@ -468,6 +468,51 @@ def test_presets_and_advice_follow_the_model_cards():
     assert sd3_workflow_advice(SimpleNamespace(sd_model=SimpleNamespace(), steps=4, cfg_scale=1.0)) == []
 
 
+def test_an_api_request_without_a_shift_runs_at_the_documented_shift(tmp_path):
+    """``/sdapi/v1`` requests carry ``distilled_cfg_scale`` = 3.5 (Flux's distilled CFG) when the
+    caller leaves it out, and a shift-sampled engine read it as its Shift: SD 3 / 3.5 ran at 3.5,
+    not the model cards' 3. The fields the request leaves out (after its infotext is pasted) take
+    the loaded engine's ``default_shift``; a given or pasted one is kept, other engines unchanged."""
+    from types import SimpleNamespace
+
+    from remi.core.presets import apply_engine_default_shift, unset_shift_fields
+    from remi.server.testing import server_app
+    from remi.testing import webui_state
+
+    with webui_state(), server_app(tmp_path):
+        from modules import scripts
+        from modules.api import api, models
+
+        request = models.StableDiffusionTxt2ImgProcessingAPI(prompt="a fox")
+        assert request.distilled_cfg_scale == 3.5 and unset_shift_fields(request) == ("distilled_cfg_scale", "hr_distilled_cfg")
+        assert unset_shift_fields(models.StableDiffusionTxt2ImgProcessingAPI(distilled_cfg_scale=5.0)) == ("hr_distilled_cfg",)
+        assert unset_shift_fields(models.StableDiffusionImg2ImgProcessingAPI()) == ("distilled_cfg_scale",)
+        pasted = models.StableDiffusionTxt2ImgProcessingAPI(infotext="a fox\nSteps: 9, Sampler: Euler, Seed: 1, Shift: 4.5")
+        api.Api.apply_infotext(None, pasted, "txt2img", script_runner=scripts.scripts_txt2img, mentioned_script_args={})
+        assert pasted.distilled_cfg_scale == 4.5 and "distilled_cfg_scale" not in unset_shift_fields(pasted)
+
+    def run(model, fields, value=3.5):
+        p = SimpleNamespace(sd_model=model, distilled_cfg_scale=value, hr_distilled_cfg=value, default_shift_fields=fields)
+        apply_engine_default_shift(p)
+        return p.distilled_cfg_scale, p.hr_distilled_cfg
+
+    sd3 = SimpleNamespace(use_shift=True, default_shift=3.0)
+    assert run(sd3, unset_shift_fields(request)) == (3.0, 3.0)
+    assert run(sd3, ("hr_distilled_cfg",), 5.0) == (5.0, 3.0)  # the given Shift is kept
+    assert run(sd3, ()) == (3.5, 3.5)  # the UI's form always gives it
+    assert run(SimpleNamespace(use_shift=False), unset_shift_fields(request)) == (3.5, 3.5)  # Flux: a distilled CFG
+    assert run(SimpleNamespace(use_shift=True), unset_shift_fields(request)) == (3.5, 3.5)  # no documented default
+
+    # the hooks: the API names the unset fields, processing applies them once the model is loaded
+    api_src = (REPO / "modules/api/api.py").read_text(encoding="utf-8")
+    assert api_src.count("p.default_shift_fields = unset_shift_fields(txt2imgreq)") == 1
+    assert api_src.count("p.default_shift_fields = unset_shift_fields(img2imgreq)") == 1
+    processing_src = (REPO / "modules/processing.py").read_text(encoding="utf-8")
+    after_load = processing_src.index("manage_model_and_prompt_cache(p)\n", processing_src.index("def process_images("))
+    assert processing_src.index("apply_engine_default_shift(p)", after_load) < processing_src.index("res = process_images_inner(p)")
+    assert "self.default_shift = SD3_SHIFT" in (REPO / "backend/diffusion_engine/sd35.py").read_text(encoding="utf-8")
+
+
 def test_network_metadata_tells_sd3_from_sdxl_and_sd15():
     from remi import network_metadata as nm
 

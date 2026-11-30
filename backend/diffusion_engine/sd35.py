@@ -22,7 +22,7 @@ from huggingface_guess import model_list
 from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
-from backend.nn.sd3 import SD3_LABELS, SD3_SAMPLING
+from backend.nn.sd3 import SD3_LABELS, SD3_SAMPLING, SD3_SHIFT
 from backend.patcher.clip import CLIP
 from backend.patcher.unet import UnetPatcher
 from backend.patcher.vae import VAE
@@ -62,6 +62,7 @@ class StableDiffusion3(ForgeDiffusionEngine):
         vae = VAE(model=huggingface_components["vae"])
         unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=self._get_predictor(), config=estimated_config)
         self.use_shift = True
+        self.default_shift = SD3_SHIFT  # an API request without a Shift (distilled_cfg_scale) runs at the model cards' 3
 
         self.text_processing_engine_l = ClipEngine(
             text_encoder=clip.cond_stage_model.clip_l,

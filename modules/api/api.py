@@ -161,6 +161,12 @@ def _split_scheduler_suffix(name: str) -> tuple[str, str | None]:
     return name, None
 
 
+def unset_shift_fields(request):
+    from remi.core.presets import unset_shift_fields as fields
+
+    return fields(request)
+
+
 def _resolve_sampler_and_scheduler(sampler_name: str | None, sampler_index: str | None, scheduler_name: str | None) -> tuple[str, str]:
     requested = sampler_name or sampler_index
     if requested:
@@ -717,6 +723,7 @@ class Api:
         with self.queue_lock:
             with closing(StableDiffusionProcessingTxt2Img(sd_model=shared.sd_model, **args)) as p:
                 p.is_api = True
+                p.default_shift_fields = unset_shift_fields(txt2imgreq)  # Remi: the engine's Shift when left out
                 p.scripts = script_runner
                 p.outpath_grids = opts.outdir_txt2img_grids
                 p.outpath_samples = opts.outdir_txt2img_samples
@@ -794,6 +801,7 @@ class Api:
             with closing(StableDiffusionProcessingImg2Img(sd_model=shared.sd_model, **args)) as p:
                 p.init_images = [decode_base64_to_image(x) for x in init_images]
                 p.is_api = True
+                p.default_shift_fields = unset_shift_fields(img2imgreq)  # Remi: the engine's Shift when left out
                 p.scripts = script_runner
                 p.outpath_grids = opts.outdir_img2img_grids
                 p.outpath_samples = opts.outdir_img2img_samples

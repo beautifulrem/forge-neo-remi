@@ -38,6 +38,31 @@ def _opts(opts: Any) -> Any:
     return shared.opts
 
 
+SHIFT_FIELDS = ("distilled_cfg_scale", "hr_distilled_cfg")
+
+
+def unset_shift_fields(request: Any) -> tuple[str, ...]:
+    """The Shift fields an ``/sdapi/v1`` request leaves at their default (after its infotext was pasted)."""
+
+    fields = getattr(type(request), "model_fields", {})
+    given = getattr(request, "model_fields_set", set())
+    return tuple(field for field in SHIFT_FIELDS if field in fields and field not in given)
+
+
+def apply_engine_default_shift(p: Any) -> None:
+    """An API request that leaves the Shift out (``p.default_shift_fields``) runs at the loaded
+    engine's documented one (``default_shift``: SD 3 / 3.5's 3.0), not the fields' 3.5 (Flux's
+    distilled CFG). Called once the request's model is loaded, so a checkpoint override counts."""
+
+    fields = getattr(p, "default_shift_fields", ())
+    model = getattr(p, "sd_model", None)
+    shift = getattr(model, "default_shift", None)
+    if not fields or shift is None or not getattr(model, "use_shift", False):
+        return
+    for field in fields:
+        setattr(p, field, float(shift))
+
+
 def current_preset(opts: Any = None) -> str:
     from remi.setting_values import setting
 
