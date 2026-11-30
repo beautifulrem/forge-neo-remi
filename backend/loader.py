@@ -1427,8 +1427,14 @@ def _set_qwen_edit_ref_method(path: os.PathLike, guess) -> None:
     (lightx2v FP8 and Lightning merges), "2511" in an edit checkpoint's file name (Remi). The first
     Qwen-Image-Edit is prompted without "Picture N:" labels for one image (``dynamic_args.qwen_edit_single``)."""
     from backend.nn.qwen import TIMESTEP_ZERO
+    from backend.nn.qwen_image_diffusers import is_qwen_image_edit_dir, pipeline_class
 
-    backend.args.dynamic_args.qwen_edit_single = backend.args.dynamic_args.edit and guess.unet_config.get("default_ref_method") != TIMESTEP_ZERO and is_first_qwen_image_edit(path)
+    if os.path.isdir(path) and pipeline_class(path) is not None:  # a Diffusers folder: its pipeline says, not its name
+        backend.args.dynamic_args.edit = is_qwen_image_edit_dir(path)
+        if guess.unet_config.get("default_ref_method") != TIMESTEP_ZERO:
+            backend.args.dynamic_args.qwen_edit_single = backend.args.dynamic_args.edit and is_first_qwen_image_edit(path)
+            return
+    backend.args.dynamic_args.qwen_edit_single =backend.args.dynamic_args.edit and guess.unet_config.get("default_ref_method") != TIMESTEP_ZERO and is_first_qwen_image_edit(path)
     if guess.unet_config.get("default_ref_method") == TIMESTEP_ZERO:
         backend.args.dynamic_args.edit = True  # only the edit model carries the marker (Rapid-AIO merges have no "edit" in the name)
     elif backend.args.dynamic_args.edit and "2511" in os.path.basename(os.path.normpath(os.fspath(path))):

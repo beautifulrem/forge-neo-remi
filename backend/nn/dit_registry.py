@@ -1653,6 +1653,40 @@ register_dit_capability(
 )
 
 
+def _is_qwen_image_dir(path: os.PathLike | str) -> bool:
+    from backend.nn.qwen_image_diffusers import is_qwen_image_checkpoint_dir
+
+    return is_qwen_image_checkpoint_dir(path)
+
+
+def _qwen_image_primary_file(path: os.PathLike | str) -> str | None:
+    from backend.nn.qwen_image_diffusers import qwen_image_diffusers_primary_file
+
+    return qwen_image_diffusers_primary_file(path)
+
+
+def _load_qwen_image_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
+    from backend.nn.qwen_image_diffusers import load_qwen_image_diffusers_dir
+
+    return load_qwen_image_diffusers_dir(path)
+
+
+register_dit_capability(
+    DiTCapability(
+        name="qwen_image_diffusers",
+        # Remi: Qwen-Image / Qwen-Image-Edit (2509, 2511) Diffusers folders only, loaded into the ComfyUI single
+        # file's layout: no loader class carries this name, so the Qwen-Image DiT keeps its own behaviour
+        dit_cls_name="QwenImageTransformer2DModel (Diffusers layout)",
+        model_type_name="QwenImageTransformer2DModel (Diffusers layout)",
+        engine_label="Qwen-Image",
+        diffusers_arch="qwen-image/diffusers",
+        is_diffusers_dir=_is_qwen_image_dir,
+        diffusers_primary_file=_qwen_image_primary_file,
+        load_diffusers_dir=_load_qwen_image_dir,
+    )
+)
+
+
 def _is_flux2_dir(path: os.PathLike | str) -> bool:
     from backend.nn.flux2_diffusers import is_flux2_checkpoint_dir
 
