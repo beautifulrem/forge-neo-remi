@@ -454,6 +454,10 @@ class ModelPatcher:
             self.backup[key] = collections.namedtuple("Dimension", ["weight", "inplace_update"])(weight.to(device=self.offload_device, copy=inplace_update), inplace_update)
 
         temp_dtype = memory_management.lora_compute_dtype(device_to) if key in self.patches else None
+        if temp_dtype == torch.float16 and weight.dtype == torch.bfloat16:
+            # fp16 cannot hold bf16 weights: below 6.1e-5 they lose bits or flush to
+            # zero, so even a strength-0 LoRA changed 0.06-0.27% of Anima's weights.
+            temp_dtype = torch.float32
         if device_to is not None:
             temp_weight = memory_management.cast_to_device(weight, device_to, temp_dtype, copy=True)
         else:

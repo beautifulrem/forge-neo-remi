@@ -21,10 +21,20 @@ _REFERENCE = torch.load(_FIXTURES / "anima_flow_upstream_reference.pt")
 _SAMPLERS = {"unipc2": anima_samplers.sample_anima_flow_unipc2, "pc3": anima_samplers.sample_anima_flow_pc3}
 
 
+# Deliberate divergence: upstream runs a bh1 corrector across the interval out
+# of sigma 1, where B(h) = h overshoots; Remi skips that one corrector. It
+# only runs on full schedules from sigma 1 that are long enough to correct.
+_FULL_SCHEDULES = ("shift3_6", "shift3_16", "shift3_30", "uneven_10")
+_DIVERGES_FROM_UPSTREAM = {f"{schedule}/unipc2_bh1" for schedule in _FULL_SCHEDULES}
+
+
 def _case_params():
     for key in _REFERENCE["cases"]:
         schedule, variant = key.split("/")
-        yield pytest.param(schedule, variant, id=key)
+        marks = ()
+        if key in _DIVERGES_FROM_UPSTREAM:
+            marks = pytest.mark.skip(reason="bh1 skips its first corrector out of sigma 1; see test_bh1_skips_the_corrector_out_of_pure_noise")
+        yield pytest.param(schedule, variant, id=key, marks=marks)
 
 
 class _GaussianDenoiser:
@@ -69,3 +79,19 @@ def test_reference_covers_truncated_and_shortest_schedules():
         # 1 and 2 steps: one model call per step, the predictor/corrector never has more history
         assert len(cases[f"shift3_1/{variant}"]["calls"]) == 1
         assert len(cases[f"shift3_2/{variant}"]["calls"]) == 2
+
+
+@pytest.mark.parametrize("schedule", _FULL_SCHEDULES)
+def test_bh1_skips_the_corrector_out_of_pure_noise(monkeypatch, schedule):
+    """bh1 is upstream's bh1 with the first corrector off: its B(h) = h is scaled
+    by the ~9-nat log-SNR gap out of sigma 1 (the _EPS clamp), which turned real
+    Anima images black. Later correctors, and bh2, are untouched."""
+    monkeypatch.setattr(anima_samplers, "require_anima_flow_denoiser", lambda _model, _feature: None)
+    monkeypatch.setattr(anima_samplers, "anima_auxiliary_denoiser", lambda _model: nullcontext())
+    sigmas = SCHEDULES[schedule]
+    assert float(sigmas[0]) == 1.0
+    run = lambda **kwargs: anima_samplers.sample_anima_flow_unipc2(  # noqa: E731
+        _GaussianDenoiser(), _REFERENCE["noise"].clone(), sigmas, disable=True, flow_unipc_solver_type="bh1", **kwargs
+    )
+    torch.testing.assert_close(run(), run(flow_unipc_disable_corrector_first=1), rtol=0, atol=0)
+    assert not torch.equal(run(), run(flow_unipc_disable_corrector_first=2))

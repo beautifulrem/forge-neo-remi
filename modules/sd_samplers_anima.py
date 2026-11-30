@@ -322,6 +322,11 @@ def sample_anima_flow_unipc2(
             and i - 1 >= disable_corrector_first
             and state.last_sample is not None
             and state.model_outputs[-1] is not None
+            # bh1's B(h) = h grows with the step's log-SNR gap. The interval out
+            # of pure noise (sigma 1, whose lambda is only the _EPS clamp) spans
+            # ~9.4 nats, so bh1's corrector weight there is ~9x bh2's and the image
+            # collapses to black. bh2's B(h) = expm1(h) saturates and is kept.
+            and not (solver_type == "bh1" and schedule.sigmas[i - 1] >= 1.0 - _EPS)
         )
         if use_corrector:
             # Upstream truncates the history to the solver order on tail
