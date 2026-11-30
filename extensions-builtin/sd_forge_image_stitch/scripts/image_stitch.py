@@ -130,7 +130,8 @@ class ImageStitch(scripts.Script):
 
     @staticmethod
     def hash_image(img: Image.Image) -> int:
+        # the colours, not the luminance: a reference recoloured (or desaturated) at the same
+        # brightness was the same key, and the run kept the earlier image's encoding
         if "A" in img.getbands() or (img.mode == "P" and "transparency" in img.info):
-            rgba = img.convert("RGBA")
-            return hash((img.mode, img.size, rgba.convert("L").tobytes(), rgba.getchannel("A").tobytes()))
-        return hash((img.mode, img.size, img.convert("L").tobytes()))
+            return hash((img.mode, img.size, img.convert("RGBA").tobytes()))
+        return hash((img.mode, img.size, img.convert("RGB").tobytes()))

@@ -206,3 +206,29 @@ def test_toggling_zimage_reference_encodes_the_references_again(env, monkeypatch
         options.zimage_do_reference = value
         script.process(p, True, [reference])
     assert encoded == [True, False, True]
+
+
+def test_a_recoloured_reference_is_encoded_again(env, monkeypatch):
+    """The cache key hashed the luminance: a reference and its desaturated (or hue-shifted, same
+    brightness) copy were the same key, and the second run kept the first one's colours."""
+    module = env.module
+    encoded = []
+    monkeypatch.setattr(module.dynamic_args, "can_reference", lambda: True, raising=False)
+    monkeypatch.setattr(module.dynamic_args, "wan", False, raising=False)
+    monkeypatch.setattr(module, "images_tensor_to_samples", lambda image, approximation, model: encoded.append(tuple(image[0, :, 0, 0].tolist())))
+    monkeypatch.setattr(module.ImageStitch, "reset_references", staticmethod(lambda p: None))
+    monkeypatch.setattr(module.ImageStitch, "cached_parameters", None)
+    monkeypatch.setattr(module.ImageStitch, "cached_model", None)
+
+    class Engine:
+        pass
+
+    colour = Image.new("RGB", (32, 32), (200, 40, 160))
+    grey = colour.convert("L").convert("RGB")  # the same luminance, no colour
+    p, script = SimpleNamespace(sd_model=Engine(), width=64, height=64, batch_size=1), module.ImageStitch()
+    for reference in (colour, colour, grey):
+        script.process(p, True, [reference])
+    assert len(encoded) == 2 and encoded[0] != encoded[1]
+    for mode in ("RGBA", "P"):
+        a, b = colour.convert(mode), grey.convert(mode)
+        assert module.ImageStitch.hash_image(a) != module.ImageStitch.hash_image(b)
