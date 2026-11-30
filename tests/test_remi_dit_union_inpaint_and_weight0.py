@@ -223,3 +223,18 @@ def test_zimage_21_control_without_inpaint_gets_a_grey_inpaint_image(monkeypatch
     qwen = SimpleNamespace(control_in_dim=33, latent_channels=16, patch_size=1, target_layers_for_dit=lambda n: [0], to=lambda **k: None)
     made, encoded = _fake_run(monkeypatch, qwen, "qwen21", cond)
     assert made["masked_latent"] is None and len(encoded) == 1
+
+
+def test_usage_docs_give_the_union_weights_the_reference_runs_support():
+    """Z-Image 2.1 pose at 1.0 and two units at 0.75 each draw the maps' colours into the picture in VideoX-Fun's own
+    pipeline too (same noise, same model output): usage.md and its translation give the weights that hold."""
+
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "docs" / "remi-webui"
+    en = (root / "usage.md").read_text(encoding="utf-8")
+    zh = (root / "usage.zh-CN.md").read_text(encoding="utf-8")
+    for needle in ("about 0.9 to 0.95", "about 0.5 each", "**High res only**", "below denoise 1"):
+        assert needle in en, needle
+    for needle in ("约 0.9 到 0.95", "每个用约 0.5", "**仅高分辨率**", "重绘幅度低于 1"):
+        assert needle in zh, needle
