@@ -31,7 +31,7 @@ The React SPA (`webui/`) communicates solely over [`/api/v2`](api.md) and WebSoc
 | Guidance | NAG, Momentum Guidance, Skimmed CFG, SMC, CFG-Zero*, APG, TCFG, FDG, DCW, CNS, CFG active range (model-time fractions via `percent_to_sigma`, skips negative pass outside window when unused), CLIP Modulation (auto-downloads pinned adapter + CLIP-L on first use, or local files) |
 | Spatial & Diversity | Regional Conditioning, FreeFuse multi-LoRA routing, Artist Scheduled Mixer, DAVE (early-step DC attenuation), Cross-Attention Boost |
 | LoRA & Reliability | Layer weights, stage scheduling, cross-depth 2B/2.9B/3.8B remapping, prompt rescaling, conflict resolver, Hires Guard, safe fallbacks |
-| Acceleration & Low-bit | Spectrum forecasting, per-block `torch.compile` (symbolic sizes from the first call: a size gets the same graph in any job order; a few percent faster), `float8-e4m3fn (Anima scaled)`, `int8 (Anima ConvRot)` (CUDA 13 or `--enable-triton-backend`, SM 8.0+) |
+| Acceleration & Low-bit | Spectrum forecasting, per-block `torch.compile` (symbolic sizes from the first call: a size gets the same graph in any job order; a few percent faster; Anima images differ slightly from eager, with the same composition and the same accuracy against an fp32 reference, because compiled kernels round bf16 element-wise math differently), `float8-e4m3fn (Anima scaled)`, `int8 (Anima ConvRot)` (CUDA 13 or `--enable-triton-backend`, SM 8.0+) |
 
 Read the [Remi Anima generation and parameter guide](../remi-anima-generation-guide.zh-CN.md) before stacking experimental methods.
 

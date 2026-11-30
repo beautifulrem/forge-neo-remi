@@ -31,7 +31,7 @@ React 单页应用（`webui/`）仅通过 [`/api/v2`](api.md) 和 WebSocket（�
 | 引导 | NAG、Momentum Guidance、Skimmed CFG、SMC、CFG-Zero*、APG、TCFG、FDG、DCW、CNS、CFG 生效区间（按 `percent_to_sigma` 模型时间换算，窗口外无其他 hook 时跳过负向前向）、CLIP Modulation（默认首次下载固定 adapter + CLIP-L，支持本地文件） |
 | 空间与多样性 | Regional Conditioning、FreeFuse 多 LoRA 路由、Artist Scheduled Mixer、DAVE（前段 DC 衰减）、Cross-Attention Boost |
 | LoRA 与稳定性 | 分层权重、阶段调度、2B/2.9B/3.8B 跨深度重映射、提示词缩放、冲突解析器、Hires Guard、安全回退 |
-| 加速与低比特 | Spectrum 预测、per-block `torch.compile`（从首次调用起使用符号尺寸：同一尺寸无论任务先后都使用同一计算图；快几个百分点）、`float8-e4m3fn (Anima scaled)`、`int8 (Anima ConvRot)`（CUDA 13 或 `--enable-triton-backend`，SM 8.0+） |
+| 加速与低比特 | Spectrum 预测、per-block `torch.compile`（从首次调用起使用符号尺寸：同一尺寸无论任务先后都使用同一计算图；快几个百分点；Anima 图像与 eager 略有差异，构图相同，相对 fp32 参考的精度也相同，因为编译后的内核对 bf16 逐元素运算的舍入方式不同）、`float8-e4m3fn (Anima scaled)`、`int8 (Anima ConvRot)`（CUDA 13 或 `--enable-triton-backend`，SM 8.0+） |
 
 叠加实验性功能前请先阅读 [Remi Anima 生成与参数指南](../remi-anima-generation-guide.zh-CN.md)。
 
