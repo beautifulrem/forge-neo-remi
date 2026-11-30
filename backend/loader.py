@@ -1200,7 +1200,7 @@ def nunchaku_install_hint() -> str:
     return problem or "relaunch with --nunchaku"
 
 
-def refuse_unusable_svdq(path, metadata: dict | None) -> None:
+def refuse_unusable_svdq(path, metadata: dict | None, *, flux_engine: bool = False) -> None:
     """An SVDQuant (Nunchaku) checkpoint this install or GPU cannot run, said before any kernel does:
     without the package the loader failed on ``None.from_pretrained`` / ``No module named 'nunchaku'``,
     and an FP4 file on a GPU without FP4 kernels (anything but RTX 50, sm_120) left a sticky
@@ -1222,6 +1222,10 @@ def refuse_unusable_svdq(path, metadata: dict | None) -> None:
     # Nunchaku ships FP4 kernels for sm_120 / sm_121 only (get_precision() says "fp4" there)
     if "fp4" in dtype and get_precision() != "fp4":
         raise UnsupportedModelError(f"{name}: an SVDQuant FP4 checkpoint cannot run on this GPU ({torch.cuda.get_device_name()}): FP4 files need an RTX 50-series GPU; use the INT4 file (svdq-int4_...)")
+    # Nunchaku's C++ Flux engine refuses INT4 on sm_120 / sm_121 ("Please use "fp4" quantization for
+    # Blackwell GPUs"), which reached the user as an internal server error; Z-Image / Qwen-Image INT4 run there
+    if flux_engine and dtype == "int4" and get_precision() == "fp4":
+        raise UnsupportedModelError(f"{name}: an SVDQuant INT4 Flux checkpoint cannot run on this GPU ({torch.cuda.get_device_name()}): Nunchaku's Flux engine needs the FP4 file (svdq-fp4_...) on RTX 50-series GPUs")
 
 
 def refuse_unsupported_diffusers_dir(path) -> None:
@@ -1325,7 +1329,8 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
         memory_management.soft_empty_cache()
 
     if getattr(guess, "nunchaku", False):
-        refuse_unusable_svdq(path, metadata)
+        repo = str(getattr(guess, "huggingface_repo", "") or "")
+        refuse_unusable_svdq(path, metadata, flux_engine=not ("Z-Image" in repo or "Qwen" in repo))
     if getattr(guess, "nunchaku", False) and ("Z-Image" in guess.huggingface_repo or "Qwen" in guess.huggingface_repo):
         import json
 

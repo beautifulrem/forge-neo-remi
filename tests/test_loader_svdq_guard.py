@@ -71,6 +71,18 @@ def test_fp4_files_need_a_gpu_with_fp4_kernels(nunchaku, gpu, metadata, refused)
         refuse_unusable_svdq("/models/x.safetensors", metadata)
 
 
+@pytest.mark.parametrize(("flux_engine", "gpu", "refused"), [(True, "fp4", True), (True, "int4", False), (False, "fp4", False)])
+def test_int4_flux_on_an_fp4_gpu_is_refused_by_name(nunchaku, flux_engine, gpu, refused):
+    """On an RTX PRO 6000 (sm_120) Nunchaku's C++ Flux engine raised ``Please use "fp4" quantization for
+    Blackwell GPUs`` and the job failed as an internal server error; Z-Image / Qwen-Image INT4 ran there."""
+    nunchaku["gpu"] = gpu
+    if refused:
+        with pytest.raises(UnsupportedModelError, match=r"svdq-int4_r32-flux\.1-dev\.safetensors: an SVDQuant INT4 Flux checkpoint cannot run on this GPU.*svdq-fp4_"):
+            refuse_unusable_svdq("/models/svdq-int4_r32-flux.1-dev.safetensors", INT4, flux_engine=flux_engine)
+    else:
+        refuse_unusable_svdq("/models/svdq-int4_r32-flux.1-dev.safetensors", INT4, flux_engine=flux_engine)
+
+
 def test_svdq_t5_speaks_the_text_engine_interface(monkeypatch):
     """``SDClipModel`` reads ``num_layers`` and calls ``forward(input_ids, attention_mask, embeds=...)``
     for ``(last_hidden_state, intermediate)``, as it does for ``backend.nn.t5.T5``."""
