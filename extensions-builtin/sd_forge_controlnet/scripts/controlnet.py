@@ -658,8 +658,25 @@ class ControlNetForForgeOfficial(scripts.Script):
 
         current_params = getattr(self, "current_params", None) or {}
         for i, unit in enumerate(self.processed_units(args)):
-            if (params := current_params.get(i)) is not None:
+            if (params := current_params.get(i)) is None or params.model is None:
+                continue
+            objects = getattr(getattr(p, "sd_model", None), "forge_objects", None)
+            unet = getattr(objects, "unet", None)
+            try:
                 self.process_unit_before_every_sampling(p, unit, params, *args, **kwargs)
+            except Exception as error:  # noqa: BLE001 - as in process(): that unit is skipped, said in the job
+                # Upstream let it reach modules/scripts.py, which logs it to the console only: the job
+                # "completed" without this unit's control and without a word (Qwen-Image-2.1 inpaint_only).
+                logger.exception(f"ControlNet unit {i + 1} did not run")
+                if objects is not None and unet is not None:
+                    objects.unet = unet  # a preprocessor may have swapped in its patched clone before raising
+                params.model.process_after_every_sampling(p, params)  # detach what it attached (idempotent)
+                if (release := getattr(params.preprocessor, "release", None)) is not None:
+                    release()
+                current_params[i] = None
+                p.extra_generation_params.pop(Infotext.unit_prefix(i), None)
+                if callable(comment := getattr(p, "comment", None)):
+                    comment(unit_skipped_note(i, error))
 
     @torch.no_grad()
     def postprocess_batch_list(self, p, pp, *args, **kwargs):
@@ -668,8 +685,17 @@ class ControlNetForForgeOfficial(scripts.Script):
 
         current_params = getattr(self, "current_params", None) or {}
         for i, unit in enumerate(self.processed_units(args)):
-            if (params := current_params.get(i)) is not None:
+            if (params := current_params.get(i)) is None:
+                continue
+            try:
                 self.process_unit_after_every_sampling(p, unit, params, pp, *args, **kwargs)
+            except Exception as error:  # noqa: BLE001 - the images stay as sampled; the job says so
+                logger.exception(f"ControlNet unit {i + 1} failed after sampling")
+                if params.model is not None:
+                    params.model.process_after_every_sampling(p, params)
+                if callable(comment := getattr(p, "comment", None)):
+                    reason = error.args[0] if error.args and isinstance(error.args[0], ui.Sentence) else (str(error) or type(error).__name__)
+                    comment(ui.Sentence("ControlNet unit {{unit}} failed after sampling: {{reason}}", unit=i + 1, reason=reason))
 
     def postprocess(self, p, processed, *args):
         if getattr(p, "control_net_disabled", False):
@@ -687,6 +713,8 @@ class ControlNetForForgeOfficial(scripts.Script):
         # generation. The models' after-sampling hook undoes it and is idempotent.
         # A reference preprocessor's recordings (GPU tensors) are released the same way.
         for params in (getattr(self, "current_params", None) or {}).values():
+            if params is None:  # a unit skipped while sampling (process_before_every_sampling)
+                continue
             if params.model is not None:
                 params.model.process_after_every_sampling(p, params)
             if (release := getattr(params.preprocessor, "release", None)) is not None:

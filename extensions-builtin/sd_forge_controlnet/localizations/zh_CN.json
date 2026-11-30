@@ -90,6 +90,7 @@
   "The pose's {{key}} must be a size between 1 and {{max}}": "姿势的 {{key}} 应为 1 到 {{max}} 之间的尺寸",
   "The pose's {{key}} must be a list": "姿势的 {{key}} 应为列表",
   "ControlNet unit {{unit}} did not run: {{reason}}": "ControlNet 单元 {{unit}} 未运行：{{reason}}",
+  "ControlNet unit {{unit}} failed after sampling: {{reason}}": "ControlNet 单元 {{unit}} 在采样后的处理失败：{{reason}}",
   "ControlNet model {{model}} is not a control model ControlNet can run": "ControlNet 模型 {{model}} 不是 ControlNet 能运行的控制模型",
   "ControlNet model {{model}} does not fit the loaded checkpoint: Anima takes ControlNet-LLLite or control-LoRA models made for Anima": "ControlNet 模型 {{model}} 与已加载的模型不匹配：Anima 只能使用为 Anima 制作的 ControlNet-LLLite 或 control-LoRA 模型",
   "ControlNet model {{model}} does not fit the loaded checkpoint: it is made for Anima": "ControlNet 模型 {{model}} 与已加载的模型不匹配：它是为 Anima 制作的",

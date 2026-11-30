@@ -1035,6 +1035,7 @@ def test_zh_cn_covers_the_panel(cn, registry):
     # a skipped unit's job warning (process())
     texts |= {
         "ControlNet unit {{unit}} did not run: {{reason}}",
+        "ControlNet unit {{unit}} failed after sampling: {{reason}}",
         "ControlNet model {{model}} was not found (refresh the model list)",
         "Unknown preprocessor {{name}}",
         "select a ControlNet model",
@@ -1478,6 +1479,61 @@ def test_inpaint_only_noises_the_kept_region_as_the_model_samples(cn, monkeypatc
     assert torch.allclose(kept_region("const", 0.0), torch.full_like(flow, 3.0))  # the original at sigma 0
     eps = kept_region("epsilon", 1.0)
     assert abs(float(eps.mean()) - 3.0) < 0.1  # an epsilon model keeps upstream's rule: latent + sigma * noise
+
+
+def test_a_unit_that_fails_while_sampling_is_skipped_with_a_job_warning(cn, monkeypatch):
+    """An error in a unit's before-sampling or after-sampling step (Qwen-Image-2.1's RGBA VAE under
+    inpaint_only) reached ``modules/scripts.py``, which logs a script hook's error to the console only:
+    the job "completed" without that unit's control and without a word. Now the unit is undone (the
+    UNet its preprocessor swapped in, its model's patch, its infotext entry), the other units run, and
+    the job says which unit and why."""
+    from remi.jobs.runner import comment_notes
+    from remi.ui import Sentence
+
+    class Model:
+        def __init__(self):
+            self.detached = 0
+
+        def process_after_every_sampling(self, *args, **kwargs):
+            self.detached += 1
+
+    class P(SimpleNamespace):
+        def comment(self, text):
+            self.comments[text] = 1
+
+    original_unet = object()
+    p = P(comments={}, extra_generation_params={"ControlNet 0": "a", "ControlNet 1": "b"}, sd_model=SimpleNamespace(forge_objects=SimpleNamespace(unet=original_unet)))
+    script = cn.ControlNetForForgeOfficial()
+    units = [SimpleNamespace(), SimpleNamespace()]
+    script.current_units = units
+    params = [SimpleNamespace(model=Model(), preprocessor=None), SimpleNamespace(model=Model(), preprocessor=None)]
+    script.current_params = dict(enumerate(params))
+    ran = []
+
+    def before(p, unit, unit_params, *args, **kwargs):
+        if unit is units[0]:
+            p.sd_model.forge_objects.unet = object()  # the preprocessor's patched clone, then the error
+            raise RuntimeError("expected input[1, 3, 1, 1024, 1024] to have 4 channels")
+        ran.append(unit)
+
+    monkeypatch.setattr(script, "process_unit_before_every_sampling", before)
+    script.process_before_every_sampling(p)
+    assert ran == [units[1]] and p.sd_model.forge_objects.unet is original_unet
+    assert params[0].model.detached == 1 and script.current_params[0] is None and set(p.extra_generation_params) == {"ControlNet 1"}
+    [note] = p.comments
+    assert isinstance(note, Sentence) and note.template == "ControlNet unit {{unit}} did not run: {{reason}}" and note.params["unit"] == "1" and "4 channels" in note.params["reason"]
+
+    # the skipped unit takes no part after sampling, nor in cleanup; a unit failing there is said too
+    def after(p, unit, unit_params, pp, *args, **kwargs):
+        raise RuntimeError("The size of tensor a (3) must match the size of tensor b (4)")
+
+    monkeypatch.setattr(script, "process_unit_after_every_sampling", after)
+    p.comments = {}
+    script.postprocess_batch_list(p, SimpleNamespace(images=[]))
+    [note] = p.comments
+    assert note.template == "ControlNet unit {{unit}} failed after sampling: {{reason}}" and note.params["unit"] == "2"
+    assert comment_notes(list(p.comments))[0]["values"]["unit"] == "2"
+    script.cleanup(p)
 
 
 def test_inpaint_only_blends_an_rgba_result_over_the_rgb_original(cn, monkeypatch):
