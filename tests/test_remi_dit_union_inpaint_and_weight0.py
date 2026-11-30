@@ -206,3 +206,20 @@ def test_the_qwen21_edit_reference_keys_the_conditioning_cache(monkeypatch):
         qwen = [keys[True, *s] for s in states]
         assert all(a != b for i, a in enumerate(qwen) for b in qwen[i + 1 :])
         assert all(keys[False, *s] == keys[False, True, False] for s in states)  # other models: no extra misses
+
+
+def test_zimage_21_control_without_inpaint_gets_a_grey_inpaint_image(monkeypatch):
+    """A Z-Image 2.x control unit with no inpaint (txt2img pose, canny, multi): the inpaint channels hold
+    a mid-grey picture through the VAE, as VideoX-Fun's z_image_fun control examples and ComfyUI give the
+    model. A zero latent there made the model draw the control map itself (a pose skeleton's green and
+    black background). Qwen-Image-2.1's pipeline encodes no image there, so it keeps a zero latent."""
+    model = SimpleNamespace(control_in_dim=132, latent_channels=16, patch_size=2, target_layers_for_dit=lambda n: [0], to=lambda **k: None)
+    cond = torch.full((1, 3, 16, 16), 0.3)
+    made, encoded = _fake_run(monkeypatch, model, "zimage", cond)
+    assert made["mask"] is None and made["masked_latent"] is not None
+    assert len(encoded) == 2 and encoded[0][..., :3].eq(0.5).all() and encoded[1][..., :3].eq(0.3).all()
+    assert made["masked_latent"].eq(0.5).all()  # the grey picture's latent, not zeros
+
+    qwen = SimpleNamespace(control_in_dim=33, latent_channels=16, patch_size=1, target_layers_for_dit=lambda n: [0], to=lambda **k: None)
+    made, encoded = _fake_run(monkeypatch, qwen, "qwen21", cond)
+    assert made["masked_latent"] is None and len(encoded) == 1

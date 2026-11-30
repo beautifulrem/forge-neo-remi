@@ -1509,6 +1509,14 @@ class DiTControlNetUnionPatcher:
         patch_area = self.control_model.patch_size ** 2 if self.family == "zimage" else 1
         inpaint_capable = self.control_model.control_in_dim // patch_area == 2 * self.control_model.latent_channels + 1
         control_image, mask, masked_image = union_inpaint_inputs(cond, mask, pure=getattr(self, "init_image_as_control", False)) if inpaint_capable else (cond, mask, None)
+        if inpaint_capable and masked_image is None and self.family == "zimage":
+            # No inpaint: Z-Image 2.x was trained with a whole-masked image in the inpaint channels, a
+            # mid-grey picture through the VAE (VideoX-Fun's z_image_fun control examples pass a zero
+            # [-1, 1] image, ComfyUI's ZImageControlPatch 0.5 grey). A zero latent there is an input
+            # the model was not trained on (more of a pose map's colours drawn in, an over-saturated
+            # multi-unit image); with the grey picture the unit's input is VideoX-Fun's. Qwen-Image-2.1's
+            # own pipeline encodes no image (zero latent), so it keeps that.
+            masked_image = torch.full_like(cond[:, :3], 0.5)
         masked_latent = encode(masked_image) if masked_image is not None else None
         # Encode control image into active DiT latent space (zeros for a pure-inpaint unit)
         latent = encode(control_image) if control_image is not None else torch.zeros_like(masked_latent)
