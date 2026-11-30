@@ -1,87 +1,143 @@
-from typing import Mapping
+"""MediaPipe face mesh annotator.
 
-import mediapipe as mp
+MediaPipe 0.10.30 and later (the only builds for Python 3.13) dropped the
+legacy ``solutions`` API, so the face mesh comes from the Tasks API
+``FaceLandmarker`` with its published ``face_landmarker.task`` model. The
+drawing reproduces the old ControlNet face annotation: coloured contours for
+the face oval, eyes, eyebrows and lips, plus a small square on each pupil.
+"""
+
+import os
+
+import cv2
 import numpy
-
-
-mp_drawing = mp.solutions.drawing_utils
-mp_drawing_styles = mp.solutions.drawing_styles
-mp_face_detection = mp.solutions.face_detection  # Only for counting faces.
-mp_face_mesh = mp.solutions.face_mesh
-mp_face_connections = mp.solutions.face_mesh_connections.FACEMESH_TESSELATION
-mp_hand_connections = mp.solutions.hands_connections.HAND_CONNECTIONS
-mp_body_connections = mp.solutions.pose_connections.POSE_CONNECTIONS
-
-DrawingSpec = mp.solutions.drawing_styles.DrawingSpec
-PoseLandmark = mp.solutions.drawing_styles.PoseLandmark
 
 min_face_size_pixels: int = 64
 f_thick = 2
 f_rad = 1
-right_iris_draw = DrawingSpec(color=(10, 200, 250), thickness=f_thick, circle_radius=f_rad)
-right_eye_draw = DrawingSpec(color=(10, 200, 180), thickness=f_thick, circle_radius=f_rad)
-right_eyebrow_draw = DrawingSpec(color=(10, 220, 180), thickness=f_thick, circle_radius=f_rad)
-left_iris_draw = DrawingSpec(color=(250, 200, 10), thickness=f_thick, circle_radius=f_rad)
-left_eye_draw = DrawingSpec(color=(180, 200, 10), thickness=f_thick, circle_radius=f_rad)
-left_eyebrow_draw = DrawingSpec(color=(180, 220, 10), thickness=f_thick, circle_radius=f_rad)
-mouth_draw = DrawingSpec(color=(10, 180, 10), thickness=f_thick, circle_radius=f_rad)
-head_draw = DrawingSpec(color=(10, 200, 10), thickness=f_thick, circle_radius=f_rad)
 
-# mp_face_mesh.FACEMESH_CONTOURS has all the items we care about.
-face_connection_spec = {}
-for edge in mp_face_mesh.FACEMESH_FACE_OVAL:
-    face_connection_spec[edge] = head_draw
-for edge in mp_face_mesh.FACEMESH_LEFT_EYE:
-    face_connection_spec[edge] = left_eye_draw
-for edge in mp_face_mesh.FACEMESH_LEFT_EYEBROW:
-    face_connection_spec[edge] = left_eyebrow_draw
-# for edge in mp_face_mesh.FACEMESH_LEFT_IRIS:
-#    face_connection_spec[edge] = left_iris_draw
-for edge in mp_face_mesh.FACEMESH_RIGHT_EYE:
-    face_connection_spec[edge] = right_eye_draw
-for edge in mp_face_mesh.FACEMESH_RIGHT_EYEBROW:
-    face_connection_spec[edge] = right_eyebrow_draw
-# for edge in mp_face_mesh.FACEMESH_RIGHT_IRIS:
-#    face_connection_spec[edge] = right_iris_draw
-for edge in mp_face_mesh.FACEMESH_LIPS:
-    face_connection_spec[edge] = mouth_draw
-iris_landmark_spec = {468: right_iris_draw, 473: left_iris_draw}
+# Colours are listed in BGR order (as the old drawing was) and flipped to RGB
+# at the end.
+right_iris_color = (10, 200, 250)
+right_eye_color = (10, 200, 180)
+right_eyebrow_color = (10, 220, 180)
+left_iris_color = (250, 200, 10)
+left_eye_color = (180, 200, 10)
+left_eyebrow_color = (180, 220, 10)
+mouth_color = (10, 180, 10)
+head_color = (10, 200, 10)
+
+iris_landmark_colors = {468: right_iris_color, 473: left_iris_color}
+
+FACE_LANDMARKER_URL = (
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
+    "face_landmarker/float16/latest/face_landmarker.task"
+)
+FACE_LANDMARKER_FILE = "face_landmarker.task"
 
 
-def draw_pupils(image, landmark_list, drawing_spec, halfwidth: int = 2):
-    """We have a custom function to draw the pupils because the mp.draw_landmarks method requires a parameter for all
-    landmarks.  Until our PR is merged into mediapipe, we need this separate method."""
-    if len(image.shape) != 3:
-        raise ValueError("Input image must be H,W,C.")
-    image_rows, image_cols, image_channels = image.shape
-    if image_channels != 3:  # BGR channels
-        raise ValueError('Input image must contain three channel bgr data.')
-    for idx, landmark in enumerate(landmark_list.landmark):
-        if (
-                (landmark.HasField('visibility') and landmark.visibility < 0.9) or
-                (landmark.HasField('presence') and landmark.presence < 0.5)
-        ):
+def _connection_pairs(connections):
+    pairs = []
+    for c in connections:
+        if hasattr(c, "start"):
+            pairs.append((int(c.start), int(c.end)))
+        else:
+            pairs.append((int(c[0]), int(c[1])))
+    return pairs
+
+
+def face_connection_colors(connections_namespace) -> dict:
+    """Map each (start, end) landmark pair to its colour.
+
+    ``connections_namespace`` is the Tasks API ``FaceLandmarksConnections``.
+    """
+    spec = {}
+    groups = (
+        ("FACE_LANDMARKS_FACE_OVAL", head_color),
+        ("FACE_LANDMARKS_LEFT_EYE", left_eye_color),
+        ("FACE_LANDMARKS_LEFT_EYEBROW", left_eyebrow_color),
+        ("FACE_LANDMARKS_RIGHT_EYE", right_eye_color),
+        ("FACE_LANDMARKS_RIGHT_EYEBROW", right_eyebrow_color),
+        ("FACE_LANDMARKS_LIPS", mouth_color),
+    )
+    for name, color in groups:
+        for pair in _connection_pairs(getattr(connections_namespace, name)):
+            spec[pair] = color
+    return spec
+
+
+def _in_frame(landmark) -> bool:
+    return 0.0 <= landmark.x < 1.0 and 0.0 <= landmark.y < 1.0
+
+
+def _pixel(landmark, width: int, height: int):
+    return (
+        min(int(landmark.x * width), width - 1),
+        min(int(landmark.y * height), height - 1),
+    )
+
+
+def draw_face(image, landmarks, connection_colors: dict, halfwidth: int = 2):
+    """Draw one face's contours and pupils on a BGR ``image`` in place."""
+    height, width = image.shape[:2]
+    for (start, end), color in connection_colors.items():
+        if start >= len(landmarks) or end >= len(landmarks):
             continue
-        if landmark.x >= 1.0 or landmark.x < 0 or landmark.y >= 1.0 or landmark.y < 0:
+        a, b = landmarks[start], landmarks[end]
+        if not (_in_frame(a) and _in_frame(b)):
             continue
-        image_x = int(image_cols*landmark.x)
-        image_y = int(image_rows*landmark.y)
-        draw_color = None
-        if isinstance(drawing_spec, Mapping):
-            if drawing_spec.get(idx) is None:
-                continue
-            else:
-                draw_color = drawing_spec[idx].color
-        elif isinstance(drawing_spec, DrawingSpec):
-            draw_color = drawing_spec.color
-        image[image_y-halfwidth:image_y+halfwidth, image_x-halfwidth:image_x+halfwidth, :] = draw_color
+        cv2.line(image, _pixel(a, width, height), _pixel(b, width, height), color, f_thick)
+    for idx, color in iris_landmark_colors.items():
+        if idx >= len(landmarks) or not _in_frame(landmarks[idx]):
+            continue
+        x, y = int(width * landmarks[idx].x), int(height * landmarks[idx].y)
+        image[y - halfwidth:y + halfwidth, x - halfwidth:x + halfwidth, :] = color
+
+
+def face_is_large_enough(landmarks, width: int, height: int) -> bool:
+    if min_face_size_pixels <= 0:
+        return True
+    xs = [lm.x for lm in landmarks]
+    ys = [lm.y for lm in landmarks]
+    face_width = (max(xs) - min(xs)) * width
+    face_height = (max(ys) - min(ys)) * height
+    return min(face_width, face_height) >= min_face_size_pixels
 
 
 def reverse_channels(image):
     """Given a numpy array in RGB form, convert to BGR.  Will also convert from BGR to RGB."""
-    # im[:,:,::-1] is a neat hack to convert BGR to RGB by reversing the indexing order.
-    # im[:,:,::[2,1,0]] would also work but makes a copy of the data.
     return image[:, :, ::-1]
+
+
+def _model_path() -> str:
+    from annotator.annotator_path import models_path
+    from annotator.util import load_model
+
+    model_dir = os.path.join(models_path, "mediapipe")
+    return load_model(FACE_LANDMARKER_FILE, FACE_LANDMARKER_URL, model_dir)
+
+
+def detect_faces(img_rgb, max_faces: int, min_confidence: float):
+    """Return a list of faces, each a list of normalised landmarks."""
+    import mediapipe as mp
+    from mediapipe.tasks.python import BaseOptions, vision
+
+    options = vision.FaceLandmarkerOptions(
+        base_options=BaseOptions(model_asset_path=_model_path()),
+        running_mode=vision.RunningMode.IMAGE,
+        num_faces=max(1, int(max_faces)),
+        min_face_detection_confidence=float(min_confidence),
+        min_face_presence_confidence=float(min_confidence),
+    )
+    try:
+        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=numpy.ascontiguousarray(img_rgb))
+    except OSError as e:
+        # The Tasks runtime links against EGL/GLES even on CPU; headless Linux
+        # images often lack them.
+        raise RuntimeError(f"MediaPipe could not load its runtime ({e}). On Linux install libegl1 and libgles2.") from e
+    with vision.FaceLandmarker.create_from_options(options) as landmarker:
+        result = landmarker.detect(image)
+    return list(result.face_landmarks or [])
 
 
 def generate_annotation(
@@ -94,62 +150,21 @@ def generate_annotation(
     If min_face_size_pixels is provided and nonzero it will be used to filter faces that occupy less than this many
     pixels in the image.
     """
-    with mp_face_mesh.FaceMesh(
-            static_image_mode=True,
-            max_num_faces=max_faces,
-            refine_landmarks=True,
-            min_detection_confidence=min_confidence,
-    ) as facemesh:
-        img_height, img_width, img_channels = img_rgb.shape
-        assert(img_channels == 3)
+    img_height, img_width, img_channels = img_rgb.shape
+    assert img_channels == 3
 
-        results = facemesh.process(img_rgb).multi_face_landmarks
+    faces = detect_faces(img_rgb, max_faces, min_confidence)
+    if not faces:
+        print("No faces detected in controlnet image for Mediapipe face annotator.")
+        return numpy.zeros_like(img_rgb)
 
-        if results is None:
-            print("No faces detected in controlnet image for Mediapipe face annotator.")
-            return numpy.zeros_like(img_rgb)
+    from mediapipe.tasks.python.vision import FaceLandmarksConnections
 
-        # Filter faces that are too small
-        filtered_landmarks = []
-        for lm in results:
-            landmarks = lm.landmark
-            face_rect = [
-                landmarks[0].x,
-                landmarks[0].y,
-                landmarks[0].x,
-                landmarks[0].y,
-            ]  # Left, up, right, down.
-            for i in range(len(landmarks)):
-                face_rect[0] = min(face_rect[0], landmarks[i].x)
-                face_rect[1] = min(face_rect[1], landmarks[i].y)
-                face_rect[2] = max(face_rect[2], landmarks[i].x)
-                face_rect[3] = max(face_rect[3], landmarks[i].y)
-            if min_face_size_pixels > 0:
-                face_width = abs(face_rect[2] - face_rect[0])
-                face_height = abs(face_rect[3] - face_rect[1])
-                face_width_pixels = face_width * img_width
-                face_height_pixels = face_height * img_height
-                face_size = min(face_width_pixels, face_height_pixels)
-                if face_size >= min_face_size_pixels:
-                    filtered_landmarks.append(lm)
-            else:
-                filtered_landmarks.append(lm)
+    colors = face_connection_colors(FaceLandmarksConnections)
+    empty = numpy.zeros_like(img_rgb)
+    for landmarks in faces:
+        if face_is_large_enough(landmarks, img_width, img_height):
+            draw_face(empty, landmarks, colors, 2)
 
-        # Annotations are drawn in BGR for some reason, but we don't need to flip a zero-filled image at the start.
-        empty = numpy.zeros_like(img_rgb)
-
-        # Draw detected faces:
-        for face_landmarks in filtered_landmarks:
-            mp_drawing.draw_landmarks(
-                empty,
-                face_landmarks,
-                connections=face_connection_spec.keys(),
-                landmark_drawing_spec=None,
-                connection_drawing_spec=face_connection_spec
-            )
-            draw_pupils(empty, face_landmarks, iris_landmark_spec, 2)
-
-        # Flip BGR back to RGB.
-        empty = reverse_channels(empty).copy()
-
-        return empty
+    # Flip BGR back to RGB.
+    return reverse_channels(empty).copy()

@@ -137,6 +137,11 @@ class ControlNetForForgeOfficial(scripts.Script):
         enabled_units = [x for x in units if x.enabled]
         return enabled_units
 
+    def processed_units(self, args):
+        """The enabled units as process() checked them (defaults filled in), else parsed from args."""
+        units = getattr(self, "current_units", None)
+        return units if units is not None else self.get_enabled_units(args)
+
     def get_batch_input_dir(self, args) -> str:
         """The img2img "Controlnet input directory" argument; "" when absent,
         or when the WebUI hides directory settings (--hide-ui-dir-config:
@@ -555,11 +560,12 @@ class ControlNetForForgeOfficial(scripts.Script):
         if unit.processor_res < 0:
             unit.processor_res = int(preprocessor.slider_resolution.slider_kwargs.get("value", 512))
 
+        # the slider's own default, not truncated: reference_only's Style Fidelity is 0.5
         if unit.threshold_a < 0:
-            unit.threshold_a = int(preprocessor.slider_1.slider_kwargs.get("value", 1.0))
+            unit.threshold_a = preprocessor.slider_1.slider_kwargs.get("value", 1.0)
 
         if unit.threshold_b < 0:
-            unit.threshold_b = int(preprocessor.slider_2.slider_kwargs.get("value", 1.0))
+            unit.threshold_b = preprocessor.slider_2.slider_kwargs.get("value", 1.0)
 
         return
 
@@ -579,6 +585,10 @@ class ControlNetForForgeOfficial(scripts.Script):
         self.batch_input_dir = self.get_batch_input_dir(args) if isinstance(p, StableDiffusionProcessingImg2Img) else ""
         enabled_units = self.get_enabled_units(args)
         Infotext.write_infotext(enabled_units, p)
+        # The later hooks read these units, not a fresh parse of args: a unit sent as a dict (the
+        # API) is parsed anew on every get_enabled_units call, which drops what bound_check_params
+        # filled in (-1 thresholds reached tile_colorfix and reference_only as -1).
+        self.current_units = enabled_units
         for i, unit in enumerate(enabled_units):
             unit._idx = i
             self.bound_check_params(unit)
@@ -595,8 +605,10 @@ class ControlNetForForgeOfficial(scripts.Script):
         global _text_patches
         patched = []
         if not getattr(p, "control_net_disabled", False):
-            for i, unit in enumerate(self.get_enabled_units(args)):
+            for i, unit in enumerate(self.processed_units(args)):
                 params = (getattr(self, "current_params", None) or {}).get(i)
+                if params is not None and params.model is not None:
+                    params.model.strength = float(unit.weight)  # set here too: the text side reads it before sampling
                 if params is not None and params.model is not None and params.model.process_before_conditioning(p):
                     patched.append(unit.model)
         if tuple(patched) != _text_patches:
@@ -609,7 +621,7 @@ class ControlNetForForgeOfficial(scripts.Script):
             return
 
         current_params = getattr(self, "current_params", None) or {}
-        for i, unit in enumerate(self.get_enabled_units(args)):
+        for i, unit in enumerate(self.processed_units(args)):
             if (params := current_params.get(i)) is not None:
                 self.process_unit_before_every_sampling(p, unit, params, *args, **kwargs)
 
@@ -619,7 +631,7 @@ class ControlNetForForgeOfficial(scripts.Script):
             return
 
         current_params = getattr(self, "current_params", None) or {}
-        for i, unit in enumerate(self.get_enabled_units(args)):
+        for i, unit in enumerate(self.processed_units(args)):
             if (params := current_params.get(i)) is not None:
                 self.process_unit_after_every_sampling(p, unit, params, pp, *args, **kwargs)
 
@@ -627,6 +639,7 @@ class ControlNetForForgeOfficial(scripts.Script):
         if getattr(p, "control_net_disabled", False):
             return
         self.current_params = {}
+        self.current_units = None
 
     def cleanup(self, p, *args, **kwargs):
         if getattr(p, "control_net_disabled", False):
@@ -641,6 +654,7 @@ class ControlNetForForgeOfficial(scripts.Script):
             if (release := getattr(params.preprocessor, "release", None)) is not None:
                 release()
         self.current_params = {}
+        self.current_units = None
 
 
 def on_ui_settings():

@@ -88,6 +88,14 @@ def controlnet_api(_, app: FastAPI):
         from .unit_param import in_sliders
 
         controlnet_processor_res, controlnet_threshold_a, controlnet_threshold_b = in_sliders(processor_module, controlnet_processor_res, controlnet_threshold_a, controlnet_threshold_b)
+        # -1 is "unset" (in_sliders keeps it): the preprocessor's default, as a unit's -1 becomes
+        # in bound_check_params; passed on as -1 it crashed blur_gaussian (sigma -1)
+        if controlnet_processor_res == -1:
+            controlnet_processor_res = int(processor_module.slider_resolution.slider_kwargs.get("value", 512))
+        if controlnet_threshold_a == -1:
+            controlnet_threshold_a = processor_module.slider_1.slider_kwargs.get("value", 1.0)
+        if controlnet_threshold_b == -1:
+            controlnet_threshold_b = processor_module.slider_2.slider_kwargs.get("value", 1.0)
 
         if len(controlnet_input_images) == 0:
             raise HTTPException(status_code=422, detail="No image selected")

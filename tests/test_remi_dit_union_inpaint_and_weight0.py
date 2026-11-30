@@ -1,0 +1,96 @@
+"""Fun ControlNet-Union units: a weight-0 unit leaves the model untouched, and inpaint inputs follow
+VideoX-Fun (masked pixels mid grey, pure inpaint with zero control latents)."""
+
+from types import SimpleNamespace
+
+import torch
+
+from backend.nn.dit_control_patch import DiTControlNetUnionPatcher, Qwen21FunControlNet, union_inpaint_inputs
+
+
+def test_inpaint_preprocessor_marker_is_pure_inpaint_with_grey_fill():
+    cond = torch.full((1, 3, 4, 4), 0.8)
+    cond[:, :, :2, :2] = -1.0  # inpaint_global_harmonious marks the masked pixels -1
+    control, mask, masked = union_inpaint_inputs(cond, None)
+    assert control is None
+    assert mask.shape == (1, 1, 4, 4) and mask[0, 0, :2, :2].eq(1).all() and mask.sum() == 4
+    assert masked[:, :, :2, :2].eq(0.5).all()
+    assert masked[:, :, 2:, 2:].eq(0.8).all()
+
+
+def test_plain_image_with_mask_keeps_control_and_greys_the_masked_image():
+    cond = torch.full((1, 3, 8, 8), 0.2)
+    mask = torch.zeros(1, 1, 4, 4)
+    mask[..., :2, :] = 1.0
+    control, out_mask, masked = union_inpaint_inputs(cond, mask)
+    assert control is cond and out_mask is mask
+    assert masked[:, :, :3, :].eq(0.5).all() and masked[:, :, 5:, :].eq(0.2).all()  # bilinear edge between
+    assert union_inpaint_inputs(cond, None) == (cond, None, None)
+
+
+def test_weight_zero_unit_does_not_patch_the_model():
+    ctrl = Qwen21FunControlNet(inner_dim=32, num_attention_heads=2, attention_head_dim=16, mlp_ratio=2, control_in_dim=17, latent_channels=8, num_base_layers=4, control_layers=[0, 2])
+    patcher = DiTControlNetUnionPatcher(ctrl)
+    patcher.strength = 0.0
+    hooks = []
+    dit = SimpleNamespace(transformer_blocks=[SimpleNamespace(register_forward_pre_hook=lambda *a, **k: hooks.append(a))])
+    dit.register_forward_pre_hook = lambda *a, **k: hooks.append(a)
+
+    def encode(_):
+        raise AssertionError("a weight-0 unit must not encode its control image")
+
+    process = SimpleNamespace(sd_model=SimpleNamespace(forge_objects=SimpleNamespace(unet=SimpleNamespace(model=SimpleNamespace(diffusion_model=dit)), vae=SimpleNamespace(encode=encode))))
+    patcher.process_before_every_sampling(process, torch.zeros(1, 3, 8, 8), None)
+    assert patcher._patch is None and hooks == []
+
+
+def _fake_run(monkeypatch, control_model, family, cond, mask=None):
+    import backend.nn.dit_control_patch as dcp
+
+    made = {}
+
+    class Recorder:
+        def __init__(self, model, latent, **kw):
+            made.update(latent=latent, **kw)
+
+        def attach(self, dit):
+            made["attached"] = True
+
+        def detach(self):
+            pass
+
+    monkeypatch.setattr(dcp, "FunControlNetUnionPatch", Recorder)
+    encoded = []
+
+    def encode(pixels):  # (B, H, W, C) -> a latent tagged with the mean pixel value
+        encoded.append(pixels)
+        b, h, w, _ = pixels.shape
+        return torch.full((b, control_model.latent_channels, h // 8, w // 8), float(pixels[..., :3].mean()))
+
+    blocks = [object()] * 4
+    dit = SimpleNamespace(layers=blocks, transformer_blocks=blocks)
+    unet = SimpleNamespace(model=SimpleNamespace(diffusion_model=dit, computation_dtype=torch.float32), load_device=torch.device("cpu"))
+    process = SimpleNamespace(sd_model=SimpleNamespace(forge_objects=SimpleNamespace(unet=unet, vae=SimpleNamespace(encode=encode))))
+    patcher = dcp.DiTControlNetUnionPatcher.__new__(dcp.DiTControlNetUnionPatcher)
+    patcher.__dict__.update(model_patcher=None, control_model=control_model, family=family, strength=1.0, start_percent=0.0, end_percent=1.0, _patch=None)
+    patcher.process_before_every_sampling(process, cond, mask)
+    return made, encoded
+
+
+def test_zimage_21_inpaint_unit_gets_the_mask_and_masked_image(monkeypatch):
+    """Z-Image counts control_in_dim per 2x2 patch: 2.1 is 33 x 4 = 132, inpaint capable."""
+    model = SimpleNamespace(control_in_dim=132, latent_channels=16, patch_size=2, target_layers_for_dit=lambda n: [0], to=lambda **k: None)
+    cond = torch.full((1, 3, 16, 16), 0.8)
+    cond[:, :, :8, :] = -1.0
+    made, encoded = _fake_run(monkeypatch, model, "zimage", cond)
+    assert made["attached"] and made["masked_latent"] is not None
+    assert made["mask"].sum() == 8 * 16
+    assert len(encoded) == 1  # only the masked image: a pure-inpaint unit has zero control latents
+    assert made["latent"].abs().sum() == 0
+    assert encoded[0][0, :8, :, :3].eq(0.5).all()
+
+
+def test_zimage_10_control_only_unit_is_unchanged(monkeypatch):
+    model = SimpleNamespace(control_in_dim=64, latent_channels=16, patch_size=2, target_layers_for_dit=lambda n: [0], to=lambda **k: None)
+    made, encoded = _fake_run(monkeypatch, model, "zimage", torch.full((1, 3, 16, 16), 0.3), mask=torch.ones(1, 1, 16, 16))
+    assert made["masked_latent"] is None and len(encoded) == 1

@@ -92,6 +92,11 @@ def detect_dit_control_family(state_dict_or_keys: Mapping[str, Any] | Iterable[s
     ):
         return "anima"
 
+    # Z-Image-Turbo-Fun-Controlnet-Union as alibaba-pai releases it (VideoX-Fun
+    # ``ZImageControlTransformer2DModel``): ``control_layers`` + ``control_noise_refiner``
+    if any(k.startswith("control_layers.") for k in keys) and any(k.startswith(("control_all_x_embedder.", "control_noise_refiner.")) for k in keys):
+        return "zimage"
+
     has_control_blocks = any(k.startswith("control_blocks.") for k in keys)
     if not has_control_blocks:
         return None
@@ -262,6 +267,7 @@ class Qwen21FunControlNet(nn.Module):
         use_before_proj: bool = True,
         use_after_proj: bool = True,
         proj_bias: bool = False,
+        img_in_bias: bool = False,
         control_context_scale: float = 1.0,
         eps: float = 1e-6,
         _device: torch.device | None = None,
@@ -285,7 +291,7 @@ class Qwen21FunControlNet(nn.Module):
             dtype=_dtype if _dtype is not None else torch.float32,
             manual_cast_enabled=True,
         ):
-            self.control_img_in = nn.Linear(self.control_in_dim, self.inner_dim, bias=False)
+            self.control_img_in = nn.Linear(self.control_in_dim, self.inner_dim, bias=img_in_bias)
             self.control_blocks = nn.ModuleList(
                 [
                     ZeroGatedControlBlock(
@@ -354,6 +360,7 @@ class Qwen21FunControlNet(nn.Module):
         use_before_proj = "control_blocks.0.before_proj.weight" in sd
         use_after_proj = "control_blocks.0.after_proj.weight" in sd
         proj_bias = "control_blocks.0.after_proj.bias" in sd or "control_blocks.0.before_proj.bias" in sd
+        img_in_bias = "control_img_in.bias" in sd
         scale = float(meta.get("control_context_scale", 1.0))
 
         return {
@@ -369,6 +376,7 @@ class Qwen21FunControlNet(nn.Module):
             "use_before_proj": use_before_proj,
             "use_after_proj": use_after_proj,
             "proj_bias": proj_bias,
+            "img_in_bias": img_in_bias,
             "control_context_scale": scale,
         }
 
@@ -465,6 +473,47 @@ class Qwen21FunControlNet(nn.Module):
         c = ctrl_tokens
         for ctrl_idx, cb in enumerate(self.control_blocks):
             hint, c = cb(c, x_base, t_mod, pe, None, 0, {})
+            base_idx = layers[ctrl_idx]
+            if base_idx >= 0:
+                hints[base_idx] = hint
+        return hints
+
+    def forward_joint(
+        self,
+        control_input: torch.Tensor,
+        x_joint: torch.Tensor,
+        mod: tuple,
+        pe: torch.Tensor,
+        attn_fn,
+        prefix_len: int,
+        *,
+        target_layers: list[int] | None = None,
+    ) -> dict[int, torch.Tensor]:
+        """The control chain over the whole joint stream, as VideoX-Fun's
+        ``QwenImage21ControlTransformer2DModel`` runs it (its pipeline turns the prefix KV cache off
+        under control): the control tokens sit at the target positions and zeros at the prefix
+        (text / reference) positions, ``before_proj`` merges the base stream in at block 0, every
+        block attends over the prefix with the base blocks' own modulation rows and block-causal
+        attention, and each ``{base_layer_idx: hint}`` spans the whole joint stream."""
+
+        param = next(self.parameters())
+        device, dtype = param.device, param.dtype
+        x = x_joint.to(device=device, dtype=dtype)
+        ctrl_tokens = self.control_img_in(control_input.flatten(2).transpose(1, 2).to(device=device, dtype=dtype))
+        c = torch.zeros_like(x)
+        c[:, prefix_len:] = ctrl_tokens
+        pe = pe.to(device=device)
+
+        def cast(rows):
+            return tuple(r.to(device=device, dtype=dtype) for r in rows)
+
+        scale1, gate1, scale2, gate2, zero = mod
+        j_mod = (cast(scale1), cast(gate1), cast(scale2), cast(gate2), zero.to(device=device, dtype=dtype))
+
+        layers = self.control_layers if target_layers is None else target_layers
+        hints: dict[int, torch.Tensor] = {}
+        for ctrl_idx, cb in enumerate(self.control_blocks):
+            hint, c = cb(c, x, j_mod, pe, attn_fn, prefix_len, {})
             base_idx = layers[ctrl_idx]
             if base_idx >= 0:
                 hints[base_idx] = hint
@@ -741,6 +790,173 @@ class ZImageFunControlNet(nn.Module):
         return hints
 
 
+class _VXControlBlock(JointTransformerBlock):
+    """A VideoX-Fun ``ZImageControlTransformerBlock``: a Z-Image block whose first instance
+    (``block_id == 0``) merges the control stream into the base stream through ``before_proj``,
+    and which emits ``after_proj(c)`` as the hint (``gated``); a plain block when not gated
+    (the 1.0 ``control_noise_refiner``)."""
+
+    def __init__(self, block_id: int, gated: bool, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.block_id = int(block_id)
+        self.gated = bool(gated)
+        if self.gated:
+            if self.block_id == 0:
+                self.before_proj = nn.Linear(self.dim, self.dim, bias=True)
+            self.after_proj = nn.Linear(self.dim, self.dim, bias=True)
+
+
+class ZImageFunVXControlNet(nn.Module):
+    """``Z-Image-Turbo-Fun-Controlnet-Union`` as alibaba-pai releases it (1.0, 2.0/2.1, 2.1-lite).
+
+    Port of VideoX-Fun ``ZImageControlTransformer2DModel``: the control latent (16 ch, or 33 =
+    control + mask + masked image) goes through ``control_all_x_embedder`` and the two
+    ``control_noise_refiner`` blocks (2.x: zero-gated, adding hints to the base ``noise_refiner``),
+    is joined with the refined caption tokens, and runs the ``control_layers`` chain whose
+    ``after_proj`` outputs are added after the base layers ``control_layers_places``."""
+
+    family = "zimage"
+
+    def __init__(
+        self,
+        *,
+        dim: int = 3840,
+        n_heads: int = 30,
+        multiple_of: int = 256,
+        ffn_dim_multiplier: float = 8.0 / 3.0,
+        norm_eps: float = 1e-5,
+        qk_norm: bool = True,
+        patch_size: int = 2,
+        control_in_dim: int = 64,
+        latent_channels: int = 16,
+        n_control_layers: int = 6,
+        n_refiner_layers: int = 2,
+        refiner_gated: bool = False,
+        num_base_layers: int = 30,
+        control_layers: list[int] | None = None,
+        control_context_scale: float = 1.0,
+        _device: torch.device | None = None,
+        _dtype: torch.dtype | None = None,
+    ) -> None:
+        super().__init__()
+        self.dim = int(dim)
+        self.patch_size = int(patch_size)
+        self.control_in_dim = int(control_in_dim)
+        self.latent_channels = int(latent_channels)
+        self.num_base_layers = int(num_base_layers)
+        self.refiner_gated = bool(refiner_gated)
+        self.control_context_scale = float(control_context_scale)
+        if control_layers is None:
+            # VideoX-Fun configs: 6 -> [0, 5, ..., 25], 15 -> [0, 2, ..., 28], 3 (lite) -> [0, 10, 20]
+            step = max(1, self.num_base_layers // max(1, int(n_control_layers)))
+            control_layers = [i * step for i in range(int(n_control_layers))]
+        self.control_layers = [int(i) for i in control_layers]
+
+        block_kwargs = dict(dim=self.dim, n_heads=int(n_heads), n_kv_heads=int(n_heads), multiple_of=int(multiple_of), ffn_dim_multiplier=ffn_dim_multiplier, norm_eps=norm_eps, qk_norm=qk_norm, modulation=True, z_image_modulation=True)
+        with using_forge_operations(
+            device=_device if _device is not None else torch.device("cpu"),
+            dtype=_dtype if _dtype is not None else torch.float32,
+            manual_cast_enabled=True,
+        ):
+            self.control_img_in = nn.Linear(self.control_in_dim, self.dim, bias=True)
+            self.control_noise_refiner = nn.ModuleList([_VXControlBlock(i, self.refiner_gated, layer_id=1000 + i, **block_kwargs) for i in range(int(n_refiner_layers))])
+            self.control_layers_blocks = nn.ModuleList([_VXControlBlock(i, True, layer_id=place, **block_kwargs) for i, place in enumerate(self.control_layers)])
+
+    @staticmethod
+    def normalize_state_dict(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        sd = normalize_zimage_control_state_dict(state_dict)
+        return {("control_layers_blocks." + k[len("control_layers.") :]) if k.startswith("control_layers.") else k: v for k, v in sd.items()}
+
+    @classmethod
+    def infer_config(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        sd = cls.normalize_state_dict(state_dict)
+        meta = metadata or {}
+        img_in_w = sd.get("control_img_in.weight")
+        if img_in_w is None:
+            raise ValueError("Z-Image Fun ControlNet-Union checkpoint is missing control_all_x_embedder")
+        dim, control_in_dim = int(img_in_w.shape[0]), int(img_in_w.shape[1])
+        q_norm = sd.get("control_layers_blocks.0.attention.q_norm.weight")
+        n_heads = max(1, dim // (int(q_norm.shape[0]) if q_norm is not None else 128))
+        w1 = sd.get("control_layers_blocks.0.feed_forward.w1.weight")
+        hidden = int(w1.shape[0]) if w1 is not None else dim * 8 // 3
+        patch_size = int(meta.get("control_patch_size", 2))
+        per_patch = control_in_dim // max(1, patch_size * patch_size)
+        latent_channels = (per_patch - 1) // 2 if per_patch % 2 == 1 and per_patch > 1 else per_patch
+        n_ctrl = len({int(k.split(".")[1]) for k in sd if k.startswith("control_layers_blocks.")})
+        n_ref = len({int(k.split(".")[1]) for k in sd if k.startswith("control_noise_refiner.")})
+        control_layers = None
+        if "control_layers" in meta:
+            raw = meta["control_layers"]
+            control_layers = [int(x.strip()) for x in raw.strip("[]").split(",") if x.strip()] if isinstance(raw, str) else [int(x) for x in raw]
+        return {
+            "dim": dim,
+            "n_heads": n_heads,
+            "multiple_of": 256 if hidden % 256 == 0 else 1,
+            "ffn_dim_multiplier": hidden / dim,
+            "qk_norm": q_norm is not None,
+            "patch_size": patch_size,
+            "control_in_dim": control_in_dim,
+            "latent_channels": latent_channels,
+            "n_control_layers": n_ctrl,
+            "n_refiner_layers": n_ref,
+            "refiner_gated": "control_noise_refiner.0.before_proj.weight" in sd,
+            "num_base_layers": int(meta.get("control_num_base_layers", 30)),
+            "control_layers": control_layers,
+            "control_context_scale": float(meta.get("control_context_scale", 1.0)),
+        }
+
+    @classmethod
+    def from_state_dict(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> ZImageFunVXControlNet:
+        sd = cls.normalize_state_dict(state_dict)
+        cfg = cls.infer_config(state_dict, metadata)
+        dtype = next((v.dtype for v in sd.values() if isinstance(v, torch.Tensor) and v.is_floating_point()), torch.float32)
+        model = cls(**cfg, _device=torch.device("meta"), _dtype=dtype)
+        model.load_state_dict(sd, strict=True, assign=True)
+        return model.eval().requires_grad_(False)
+
+    def build_control_input(self, control_latent: torch.Tensor, *, mask: torch.Tensor | None = None, masked_latent: torch.Tensor | None = None) -> torch.Tensor:
+        # VideoX-Fun's mask channel is 1 where the image is kept (1 - inpaint mask)
+        keep = None if mask is None else 1.0 - mask.float()
+        return ZImageFunControlNet.build_control_input(self, control_latent, mask=keep, masked_latent=masked_latent)
+
+    def target_layers_for_dit(self, num_dit_layers: int) -> list[int]:
+        return [i for i in self.control_layers if 0 <= i < num_dit_layers]
+
+    def _param(self) -> torch.Tensor:
+        return next(self.parameters())
+
+    def refine(self, ctrl_tokens: torch.Tensor, x_img: torch.Tensor, freqs_img: torch.Tensor, adaln: torch.Tensor) -> tuple[torch.Tensor, list[torch.Tensor]]:
+        """The control_noise_refiner chain: (refined control tokens, hints for the base noise_refiner)."""
+
+        param = self._param()
+        c = ctrl_tokens.to(device=param.device, dtype=param.dtype)
+        x = x_img.to(device=param.device, dtype=param.dtype)
+        freqs = freqs_img.to(device=param.device)
+        t = adaln.to(device=param.device, dtype=param.dtype)
+        hints: list[torch.Tensor] = []
+        for block in self.control_noise_refiner:
+            if block.gated and block.block_id == 0:
+                c = block.before_proj(c) + x
+            c = block(c, None, freqs, t)
+            if block.gated:
+                hints.append(block.after_proj(c))
+        return c, hints
+
+    def layer_hints(self, c: torch.Tensor, x: torch.Tensor, x_mask, freqs: torch.Tensor, adaln: torch.Tensor) -> list[torch.Tensor]:
+        param = self._param()
+        c = c.to(device=param.device, dtype=param.dtype)
+        x = x.to(device=param.device, dtype=param.dtype)
+        freqs = freqs.to(device=param.device)
+        t = adaln.to(device=param.device, dtype=param.dtype)
+        hints: list[torch.Tensor] = []
+        for block in self.control_layers_blocks:
+            if block.block_id == 0:
+                c = block.before_proj(c) + x
+            c = block(c, x_mask, freqs, t)
+            hints.append(block.after_proj(c))
+        return hints
+
+
 # endregion
 
 
@@ -918,11 +1134,14 @@ class FunControlNetUnionPatch(DiTControlPatch):
     def _compute_qwen21_hints(self, args: tuple, kwargs: dict) -> dict[int, torch.Tensor] | None:
         # QwenImage21TransformerBlock.forward(x, mod, pe, attn_fn, prefix_len, transformer_options=...)
         x, mod, pe = args[0], args[1], args[2]
+        attn_fn = args[3] if len(args) > 3 else kwargs.get("attn_fn")
         prefix_len = int(args[4]) if len(args) > 4 else int(kwargs.get("prefix_len", 0))
         b, seq_len, _ = x.shape
         target_tokens = seq_len - prefix_len
 
-        ctrl_in = self.control_model.build_control_input(self.control_latent, mask=self.mask, masked_latent=self.masked_latent)
+        # VideoX-Fun's mask channel is 1 where the image is kept (1 - the inpaint mask)
+        keep = None if self.mask is None else 1.0 - self.mask.float()
+        ctrl_in = self.control_model.build_control_input(self.control_latent, mask=keep, masked_latent=self.masked_latent)
         ctrl_tok = int(ctrl_in.shape[-2] * ctrl_in.shape[-1])
         if ctrl_tok != target_tokens or b % ctrl_in.shape[0] != 0:
             if not self._warned:
@@ -936,6 +1155,10 @@ class FunControlNetUnionPatch(DiTControlPatch):
         if ctrl_in.shape[0] != b:
             ctrl_in = ctrl_in.repeat(b // ctrl_in.shape[0], 1, 1, 1)
 
+        if attn_fn is not None or prefix_len == 0:
+            # the whole joint stream (the reference): hints for every position
+            self._last_span = (0, seq_len)
+            return self.control_model.forward_joint(ctrl_in, x, mod, pe, attn_fn, prefix_len, target_layers=self.target_layers)
         self._last_span = (prefix_len, target_tokens)
         x_target = x[:, prefix_len:]
         pe_target = pe[:, :, prefix_len:] if pe.ndim >= 4 and pe.shape[2] == seq_len else pe[:, prefix_len:]
@@ -985,6 +1208,99 @@ class FunControlNetUnionPatch(DiTControlPatch):
         return out
 
 
+class ZImageFunVXPatch(DiTControlPatch):
+    """Hooks a :class:`ZImageFunVXControlNet` into ``NextDiT``: on entry to ``noise_refiner[0]``
+    the control tokens are embedded and refined (2.x: their hints are added after each base
+    refiner block); on entry to ``layers[0]`` the refined control tokens replace the image tokens
+    of the joint ``[caption, image]`` stream and the ``control_layers`` chain gives the hints added
+    after the base layers at ``control_layers_places``."""
+
+    def __init__(self, control_model: ZImageFunVXControlNet, control_latent: torch.Tensor, *, strength: float = 1.0, mask: torch.Tensor | None = None, masked_latent: torch.Tensor | None = None, target_layers: list[int] | None = None, active: Callable[[], bool] | None = None) -> None:
+        self.control_model = control_model
+        self.control_latent = control_latent
+        self.masked_latent = masked_latent
+        self._ctrl: torch.Tensor | None = None
+        self._refiner_hints: list[torch.Tensor] = []
+        self._place_index = {place: i for i, place in enumerate(control_model.control_layers)}
+        super().__init__(family="zimage", target_layers=list(control_model.control_layers) if target_layers is None else list(target_layers), strength=strength, control_context_scale=control_model.control_context_scale, mask=mask, active=active)
+
+    def _block_list(self, dit: nn.Module) -> nn.ModuleList:
+        blocks = getattr(dit, "layers", None)
+        if blocks is None or not hasattr(dit, "noise_refiner"):
+            raise ValueError("Z-Image Fun ControlNet-Union requires a NextDiT model with .layers and .noise_refiner")
+        return blocks
+
+    def attach(self, dit: nn.Module) -> None:
+        super().attach(dit)
+        refiner = dit.noise_refiner
+        self._handles.append(refiner[0].register_forward_pre_hook(self._pre_refiner0, with_kwargs=True))
+        if self.control_model.refiner_gated:
+            for i in range(min(len(refiner), len(self.control_model.control_noise_refiner))):
+                self._handles.append(refiner[i].register_forward_hook(self._make_refiner_hook(i), with_kwargs=True))
+
+    def _on(self) -> bool:
+        return self.strength != 0.0 and (self.active is None or self.active())
+
+    def _pre_refiner0(self, _module, args: tuple, kwargs: dict):
+        self._ctrl, self._refiner_hints = None, []
+        if not self._on():
+            return None
+        # NextDiT.noise_refiner block: (x_tok, mask, freqs_cis_img, t, transformer_options=...)
+        x_tok = args[0]
+        freqs = args[2] if len(args) > 2 else kwargs.get("freqs_cis")
+        t = args[3] if len(args) > 3 else kwargs.get("adaln_input")
+        b, n_tok, _ = x_tok.shape
+        param = self.control_model._param()
+        patches = self.control_model.build_control_input(self.control_latent, mask=self.mask, masked_latent=self.masked_latent)
+        ctrl = self.control_model.control_img_in(patches.to(device=param.device, dtype=param.dtype))
+        if ctrl.shape[1] < n_tok and (pad := getattr(self._dit, "x_pad_token", None)) is not None:
+            ctrl = torch.cat([ctrl, pad.to(device=ctrl.device, dtype=ctrl.dtype).unsqueeze(0).expand(ctrl.shape[0], n_tok - ctrl.shape[1], -1)], dim=1)
+        if ctrl.shape[1] != n_tok or b % ctrl.shape[0] != 0:
+            if not self._warned:
+                self._warned = True
+                logger.warning("Z-Image Fun ControlNet-Union skipped: control tokens (%d) != image tokens (%d)", ctrl.shape[1], n_tok)
+            return None
+        if ctrl.shape[0] != b:
+            ctrl = ctrl.repeat(b // ctrl.shape[0], 1, 1)
+        c, hints = self.control_model.refine(ctrl, x_tok, freqs, t)
+        scale = self.strength * self.control_context_scale
+        self._ctrl = c
+        self._refiner_hints = [h * scale for h in hints]
+        return None
+
+    def _make_refiner_hook(self, i: int):
+        def _hook(_module, args: tuple, kwargs: dict, output: torch.Tensor) -> torch.Tensor:
+            if i >= len(self._refiner_hints):
+                return output
+            return output + self._refiner_hints[i].to(device=output.device, dtype=output.dtype)
+
+        return _hook
+
+    def _compute_call_hints(self, block_args: tuple, block_kwargs: dict) -> dict[int, torch.Tensor] | None:
+        ctrl, self._ctrl = self._ctrl, None
+        if ctrl is None:
+            return None
+        x = block_args[0]
+        x_mask = block_args[1] if len(block_args) > 1 else block_kwargs.get("x_mask")
+        freqs = block_args[2] if len(block_args) > 2 else block_kwargs.get("freqs_cis")
+        adaln = block_args[3] if len(block_args) > 3 else block_kwargs.get("adaln_input")
+        cap_len = getattr(self._dit, "_last_cap_len", None)
+        n = ctrl.shape[1]
+        if not isinstance(cap_len, int) or cap_len + n > x.shape[1]:
+            cap_len = x.shape[1] - n
+        c = x.clone()
+        c[:, cap_len : cap_len + n] = ctrl.to(device=c.device, dtype=c.dtype)
+        hints = self.control_model.layer_hints(c, x, x_mask, freqs, adaln)
+        return {place: hints[self._place_index[place]] for place in self.target_layers if place in self._place_index}
+
+    def _apply_hint_to_output(self, output: torch.Tensor, hint: torch.Tensor) -> torch.Tensor:
+        return output + hint.to(device=output.device, dtype=output.dtype)
+
+    def detach(self) -> None:
+        super().detach()
+        self._ctrl, self._refiner_hints = None, []
+
+
 # endregion
 
 
@@ -1015,6 +1331,37 @@ def _step_window(process: Any, start_percent: float, end_percent: float) -> Call
 
     return active
 
+
+
+def union_inpaint_inputs(cond: torch.Tensor, mask: torch.Tensor | None) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
+    """Split a unit's control image into the Fun-Union inputs ``(control_image, mask, masked_image)``.
+
+    Pixel tensors are ``(B, C, H, W)`` in ``[0, 1]``; ``mask`` is 1 where the image is regenerated.
+
+    - The inpaint preprocessors mark the masked pixels -1. That unit is VideoX-Fun's pure-inpaint
+      recipe: no control signal (``control_image`` None: zero control latents), the mask from the
+      marker, and the image with the masked pixels removed.
+    - Otherwise the image is the control signal; with a mask the masked image is that image with the
+      masked pixels removed.
+
+    Removed pixels are mid grey: VideoX-Fun zeroes them in the VAE's ``[-1, 1]`` range. Black reads as
+    content to keep, and the region came out as a dark box.
+    """
+
+    marker = (cond < -0.5).any(dim=1, keepdim=True)
+    if bool(marker.any()):
+        image = cond.clamp(0.0, 1.0)
+        m = marker.to(cond.dtype)
+        return None, m, image * (1.0 - m) + 0.5 * m
+    if mask is None:
+        return cond, None, None
+    m = mask.float()
+    if m.ndim == 3:
+        m = m.unsqueeze(1)
+    if m.shape[-2:] != cond.shape[-2:]:
+        m = F.interpolate(m, size=cond.shape[-2:], mode="bilinear", align_corners=False)
+    m = m[:, :1].to(device=cond.device, dtype=cond.dtype)
+    return cond, mask, cond * (1.0 - m) + 0.5 * m
 
 
 class DiTControlNetUnionPatcher:
@@ -1051,6 +1398,8 @@ class DiTControlNetUnionPatcher:
                 metadata = {}
         if family == "qwen21":
             model = Qwen21FunControlNet.from_state_dict(state_dict, metadata=metadata)
+        elif any(_strip_key_prefix(k).startswith("control_layers.") for k in state_dict):
+            model = ZImageFunVXControlNet.from_state_dict(state_dict, metadata=metadata)
         else:
             model = ZImageFunControlNet.from_state_dict(state_dict, metadata=metadata)
         return DiTControlNetUnionPatcher(model)
@@ -1073,6 +1422,14 @@ class DiTControlNetUnionPatcher:
         if self.family == "zimage" and not hasattr(dit, "layers"):
             raise ValueError("Z-Image Fun ControlNet-Union requires an active Z-Image checkpoint")
 
+        if self._patch is not None:
+            self._patch.detach()
+            self._patch = None
+        if self.strength == 0.0:
+            # A weight-0 unit adds nothing; attaching would still turn off Qwen-Image-2.1's prefix
+            # KV cache and change the image (the hints are scaled to zero, the numerics are not).
+            return
+
         blocks = dit.transformer_blocks if self.family == "qwen21" else dit.layers
         target_layers = self.control_model.target_layers_for_dit(len(blocks))
 
@@ -1089,25 +1446,25 @@ class DiTControlNetUnionPatcher:
         if mask is not None and getattr(process, "inpainting_mask_invert", False):
             mask = 1.0 - mask
 
-        # Encode control image into active DiT latent space
-        vae_in = cond.movedim(1, -1)
-        if self.family == "qwen21" and vae_in.shape[-1] == 3:
-            vae_in = torch.cat([vae_in, torch.ones_like(vae_in[..., :1])], dim=-1)
-        latent = objects.vae.encode(vae_in)
         latent_format = getattr(getattr(process.sd_model, "model_config", None), "latent_format", None)
-        if latent_format is not None and hasattr(latent_format, "process_in"):
-            latent = latent_format.process_in(latent)
 
-        masked_latent = None
-        if mask is not None and self.control_model.control_in_dim == 2 * self.control_model.latent_channels + 1:
-            m_img = F.interpolate(mask.float(), size=cond.shape[-2:], mode="bilinear", align_corners=False) if mask.shape[-2:] != cond.shape[-2:] else mask.float()
-            masked_cond = cond * (1.0 - m_img.to(device=cond.device, dtype=cond.dtype))
-            m_in = masked_cond.movedim(1, -1)
-            if self.family == "qwen21" and m_in.shape[-1] == 3:
-                m_in = torch.cat([m_in, torch.ones_like(m_in[..., :1])], dim=-1)
-            masked_latent = objects.vae.encode(m_in)
+        def encode(pixels: torch.Tensor) -> torch.Tensor:
+            vae_in = pixels.movedim(1, -1)
+            if self.family == "qwen21" and vae_in.shape[-1] == 3:
+                vae_in = torch.cat([vae_in, torch.ones_like(vae_in[..., :1])], dim=-1)
+            out = objects.vae.encode(vae_in)
             if latent_format is not None and hasattr(latent_format, "process_in"):
-                masked_latent = latent_format.process_in(masked_latent)
+                out = latent_format.process_in(out)
+            return out
+
+        # Z-Image counts control_in_dim per patch (2.1: 33 channels x 2x2); a plain compare read the
+        # inpaint-capable 2.1 file as control-only and never handed it the mask or the masked image
+        patch_area = self.control_model.patch_size ** 2 if self.family == "zimage" else 1
+        inpaint_capable = self.control_model.control_in_dim // patch_area == 2 * self.control_model.latent_channels + 1
+        control_image, mask, masked_image = union_inpaint_inputs(cond, mask) if inpaint_capable else (cond, mask, None)
+        masked_latent = encode(masked_image) if masked_image is not None else None
+        # Encode control image into active DiT latent space (zeros for a pure-inpaint unit)
+        latent = encode(control_image) if control_image is not None else torch.zeros_like(masked_latent)
 
         device, dtype = unet.load_device, unet.model.computation_dtype
         self.control_model.to(device=device, dtype=dtype)
@@ -1117,7 +1474,8 @@ class DiTControlNetUnionPatcher:
 
         if self._patch is not None:
             self._patch.detach()
-        self._patch = FunControlNetUnionPatch(
+        patch_cls = ZImageFunVXPatch if isinstance(self.control_model, ZImageFunVXControlNet) else FunControlNetUnionPatch
+        self._patch = patch_cls(
             self.control_model,
             latent,
             strength=self.strength,

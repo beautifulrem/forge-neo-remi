@@ -385,8 +385,10 @@ def test_detect_keeps_its_values_inside_the_preprocessor_sliders(cn, registry):
         assert client.post("/controlnet/detect", json=body).status_code == 200
         assert client.post("/controlnet/detect", json={**body, "controlnet_processor_res": 3, "controlnet_threshold_a": 0.5}).status_code == 200
         assert client.post("/controlnet/detect", json={**body, "controlnet_processor_res": -1}).status_code == 200  # unset: the preprocessor's default
+        assert client.post("/controlnet/detect", json={**body, "controlnet_threshold_a": -1, "controlnet_threshold_b": -1}).status_code == 200  # unset too
         assert client.post("/controlnet/detect", json={**body, "controlnet_module": "no_such_module"}).status_code == 422
-    assert seen == [(2048, 255, 1e9), (128, 1, 1e9), (-1, 255, 1e9)]
+    # -1 reached the preprocessor as -1 (blur_gaussian: sigma -1, an OpenCV error)
+    assert seen == [(2048, 255, 1e9), (128, 1, 1e9), (512, 255, 1e9), (2048, 100, 0.5)]
 
 
 def test_processing_args_are_what_the_legacy_controls_built(cn, registry, files):
@@ -1546,3 +1548,30 @@ def test_hires_with_one_resize_side_takes_the_other_from_the_aspect_ratio(cn, re
     assert (h, w) == (align_dim_latent(1216), align_dim_latent(832))
     assert (hr_y, hr_x) == (align_dim_latent(sRound(upscale_y)), align_dim_latent(sRound(upscale_x)))
     assert hr_y > 0 and hr_x > 0
+
+
+def test_api_units_keep_their_filled_in_defaults_while_sampling(cn, monkeypatch, registry):
+    """An ``/sdapi`` unit is a dict, parsed anew on every ``get_enabled_units`` call: the hooks after
+    ``process()`` got a fresh unit whose unset thresholds were -1 again (tile_colorfix: kernel -1,
+    reference_only: style fidelity -1). They read the units ``process()`` checked; a float slider
+    default is not truncated (reference_only's 0.5 became 0)."""
+    from modules_forge.supported_preprocessor import Preprocessor, PreprocessorParameter
+
+    class Fidelity(Preprocessor):
+        def __init__(self):
+            super().__init__()
+            self.name = "fidelity_test"
+            self.slider_1 = PreprocessorParameter(label="Style Fidelity", value=0.5, minimum=0.0, maximum=1.0, step=0.01, visible=True)
+
+    registry.supported_preprocessors["fidelity_test"] = Fidelity()
+    script = cn.ControlNetForForgeOfficial()
+    seen = []
+    monkeypatch.setattr(script, "process_unit_after_click_generate", lambda p, unit, params, *a, **k: setattr(params, "model", object()))
+    monkeypatch.setattr(script, "process_unit_before_every_sampling", lambda p, unit, params, *a, **k: seen.append((unit.threshold_a, unit.processor_res)))
+    args = [{"enabled": True, "module": "fidelity_test", "model": "None"}]
+    p = SimpleNamespace(extra_generation_params={})
+    script.process(p, *args)
+    script.process_before_every_sampling(p, *args)
+    assert seen == [(0.5, 512)]
+    script.postprocess(p, None, *args)
+    assert script.current_units is None

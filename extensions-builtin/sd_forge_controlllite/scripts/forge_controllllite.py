@@ -171,7 +171,8 @@ class ControlLLLitePatcher(ControlModelPatcher):
 class AnimaControlLoraPatcher(ControlModelPatcher):
     """Anima control-LoRA (``lib_controllllite.anima_control_lora``): the unit's weight scales the
     control image's embedding and its start / end bound it; the LoRA trained with it is applied
-    at 1.0 for the whole pass, to the DiT and (before the prompts are encoded) the LLM adapter."""
+    at 1.0 for the whole pass, to the DiT and (before the prompts are encoded) the LLM adapter.
+    At weight 0 the unit is off (no LoRA either)."""
 
     anima_compatible = True
 
@@ -207,6 +208,8 @@ class AnimaControlLoraPatcher(ControlModelPatcher):
             raise ValueError(f"Anima control-LoRA {self.filename}: its LoRA does not fit this model ({error})") from error
 
     def process_before_conditioning(self, process) -> bool:
+        if self.strength == 0.0:
+            return False  # a weight-0 unit is off: neither its control nor its LoRA
         objects = process.sd_model.forge_objects
         _, patched = self._patched(objects.unet, objects.clip)
         changed = patched is not objects.clip
@@ -214,6 +217,13 @@ class AnimaControlLoraPatcher(ControlModelPatcher):
         return changed
 
     def process_before_every_sampling(self, process, cond, mask, *args, **kwargs):
+        if self._injection is not None:
+            self._injection.detach()
+            self._injection = None
+        if self.strength == 0.0:
+            # The LoRA trained with the embedder is applied at 1.0 whenever the unit runs, so a
+            # weight-0 unit restyled the image; at 0 the unit is off, like every other control type
+            return
         objects = process.sd_model.forge_objects
         orig_unet = objects.unet
         objects.unet, _ = self._patched(objects.unet, objects.clip)

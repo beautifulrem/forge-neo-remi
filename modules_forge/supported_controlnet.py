@@ -222,7 +222,15 @@ class ControlNetPatcher(ControlModelPatcher):
         control = ControlNet(control_model, global_average_pooling=global_average_pooling, load_device=load_device, manual_cast_dtype=computation_dtype)
         return ControlNetPatcher(control)
 
+    def is_union(self) -> bool:
+        return getattr(getattr(self.model_patcher, "control_model", None), "control_add_embedding", None) is not None
+
     def process_before_every_sampling(self, process, cond, mask, *args, control_type=None, **kwargs):
+        if self.is_union() and isinstance(cond, torch.Tensor) and bool((cond < 0).any()):
+            # The inpaint preprocessors mark the masked pixels -1 (lllyasviel's inpaint ControlNet);
+            # a union ControlNet (xinsir promax "repaint") takes them black, and on -1 its fp16 run
+            # gave NaN: the masked area came out black
+            cond = cond.clamp(min=0.0)
         unet = process.sd_model.forge_objects.unet
         unet = apply_controlnet_advanced(
             unet=unet,

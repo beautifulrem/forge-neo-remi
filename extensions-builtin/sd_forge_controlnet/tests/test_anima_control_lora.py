@@ -194,7 +194,7 @@ def test_the_prompt_cache_is_cleared_when_the_text_patching_units_change():
     script = cn.ControlNetForForgeOfficial()
     patches = {"on": True}
     model = SimpleNamespace(process_before_conditioning=lambda p: patches["on"])
-    unit = SimpleNamespace(model="anima_pose_preview2")
+    unit = SimpleNamespace(model="anima_pose_preview2", weight=1.0)
     script.get_enabled_units = lambda args: [unit]
     script.current_params = {0: SimpleNamespace(model=model)}
     cleared = []
@@ -210,3 +210,23 @@ def test_the_prompt_cache_is_cleared_when_the_text_patching_units_change():
     script.process_batch(p)
     assert len(cleared) == 2
     cn._text_patches = ()
+
+
+def test_a_weight_zero_unit_applies_neither_control_nor_lora(lllite, networks):
+    """The brief for every control type: weight 0 gives the no-control image. The LoRA rides with
+    the unit, so at 0 it stays off too (it restyled the image before)."""
+    patcher = lllite.AnimaControlLoraPatcher.try_build_from_state_dict(release_like(), "/models/ControlNet/anima_pose.safetensors")
+    dit = SimpleNamespace(x_embedder=torch.nn.Identity())
+    unet = SimpleNamespace(load_device="cpu", model=SimpleNamespace(computation_dtype=torch.float32, diffusion_model=dit))
+    clip = SimpleNamespace(name="clip")
+
+    def encode(_images):
+        raise AssertionError("a weight-0 unit must not encode its control image")
+
+    objects = SimpleNamespace(unet=unet, clip=clip, vae=SimpleNamespace(encode=encode))
+    process = SimpleNamespace(sd_model=SimpleNamespace(forge_objects=objects), steps=8)
+    patcher.strength = 0.0
+    assert patcher.process_before_conditioning(process) is False
+    patcher.process_before_every_sampling(process, torch.full((1, 3, 32, 48), 0.5), None)
+    assert networks == [] and objects.unet is unet and objects.clip is clip
+    assert not dit.x_embedder(torch.zeros(1, 1, 2, 3, 32)).any()
