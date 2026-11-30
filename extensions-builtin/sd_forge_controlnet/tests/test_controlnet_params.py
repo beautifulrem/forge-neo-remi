@@ -651,6 +651,24 @@ def test_infotext_round_trips_through_the_unit(cn, registry):
     assert {field: plain(getattr(unit, field)) for field in ControlNetUnit.infotext_fields()} == {field: plain(getattr(source, field)) for field in ControlNetUnit.infotext_fields()}
 
 
+def test_infotext_writes_the_plain_value_of_enum_fields(cn):
+    """A unit normalised by ``process()`` holds enums; the infotext names their value
+    (``Hr Option: Both``), not ``HiResFixOption.BOTH``."""
+
+    from lib_controlnet.enums import HiResFixOption
+    from lib_controlnet.external_code import ControlMode, ControlNetUnit, ResizeMode
+    from lib_controlnet.infotext import Infotext
+
+    unit = ControlNetUnit(enabled=True, module="canny", model="m", hr_option=HiResFixOption.LOW_RES_ONLY, control_mode=ControlMode.CONTROL, resize_mode=ResizeMode.OUTER_FIT)
+    p = SimpleNamespace(extra_generation_params={})
+    Infotext.write_infotext([unit], p)
+    text = p.extra_generation_params["ControlNet 0"]
+    assert "Hr Option: Low res only" in text
+    assert "Control Mode: ControlNet is more important" in text
+    assert "Resize Mode: Resize and Fill" in text
+    assert "HiResFixOption" not in text and "ControlMode." not in text and "ResizeMode." not in text
+
+
 def test_api_written_infotext_and_bad_fields_paste(cn):
     """Every infotext field is pasted, as the old paste of a whole
     ``ControlNetUnit`` did: the ones the entry leaves out (the infotext

@@ -1,4 +1,5 @@
 from collections.abc import Collection
+from enum import Enum
 
 from lib_controlnet import external_code
 from lib_controlnet.logging import logger
@@ -26,8 +27,15 @@ def parse_value(value: str) -> bool | int | float | str:
             return value
 
 
+def infotext_value(value):
+    """An enum field (``hr_option``, ``control_mode``, ``resize_mode``) as its plain value
+    (``Both``), the text the UI shows and a paste reads; ``str()`` wrote ``HiResFixOption.BOTH``."""
+
+    return value.value if isinstance(value, Enum) else value
+
+
 def serialize_unit(unit: external_code.ControlNetUnit) -> str:
-    log_value = {field_to_displaytext(field): getattr(unit, field) for field in external_code.ControlNetUnit.infotext_fields() if getattr(unit, field) != -1}
+    log_value = {field_to_displaytext(field): infotext_value(getattr(unit, field)) for field in external_code.ControlNetUnit.infotext_fields() if getattr(unit, field) != -1}
 
     if not all("," not in str(v) and ":" not in str(v) for v in log_value.values()):
         logger.error(f"Unexpected tokens encountered:\n{log_value}")
