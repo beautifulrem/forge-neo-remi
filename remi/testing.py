@@ -40,6 +40,30 @@ def processing_script_classes(names=PROCESSING_SCRIPTS) -> list:
     return classes
 
 
+def _bind_module_opts(opts) -> list[tuple[dict, Any]]:
+    """Point every module-level ``opts`` the WebUI's modules took from ``modules.shared`` at ``opts``.
+
+    They bind it at import (``from modules.shared import opts``), which in the WebUI happens after
+    ``shared_init`` set it once. Under tests ``webui_state`` swaps ``shared.opts`` per test, so a module first
+    imported outside one kept None (txt2img via the runner, images via ``FileStore.scan_outputs``) or an
+    earlier state's settings for the rest of its process. Returns what it replaced, for the restore."""
+
+    import sys
+
+    from modules import options as options_module
+
+    replaced = []
+    for name, module in list(sys.modules.items()):
+        values = getattr(module, "__dict__", None)
+        if not values or "opts" not in values or name == "modules.shared":
+            continue
+        value = values["opts"]
+        if isinstance(value, options_module.Options) or (value is None and (name == "modules" or name.startswith("modules."))):
+            replaced.append((values, value))
+            values["opts"] = opts
+    return replaced
+
+
 _OWN_FOLDER_PREFIX = "remi-test-styles-"
 
 
@@ -71,6 +95,7 @@ def webui_state(options: dict | None = None, *, script_classes=None, postprocess
     shared.options_templates = dict(shared_options.options_templates)
     shared.options_templates.update(_SCRIPT_OPTION_TEMPLATES)
     shared.opts = options_module.Options(shared.options_templates, shared_options.restricted_opts)
+    rebound = _bind_module_opts(shared.opts)
     # saving styles writes the file and a .bak: not in the data folder (the repository under pytest)
     styles_dir = tempfile.TemporaryDirectory(prefix=_OWN_FOLDER_PREFIX)
     try:
@@ -117,6 +142,8 @@ def webui_state(options: dict | None = None, *, script_classes=None, postprocess
     finally:
         for name, value in saved.items():
             setattr(shared, name, value)
+        for values, value in reversed(rebound):
+            values["opts"] = value
         styles_dir.cleanup()
 
 

@@ -44,8 +44,7 @@ def run_job(job: Job, ctx: JobContext) -> JobResult:
         inner, said = collect_comments(ctx)
         try:
             if source := job.meta.get("upscale_from"):
-                # the source first: a job whose source went away fails before the WebUI's txt2img is
-                # imported (imported without settings, it kept `opts` None for the rest of the process)
+                # the source first: a job whose source went away fails without loading the WebUI's txt2img
                 image = upscale_source(inner, source)
                 from modules.txt2img import run_txt2img_upscale
 
