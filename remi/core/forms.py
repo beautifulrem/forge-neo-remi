@@ -206,10 +206,34 @@ def _prompts(tab: str, runner: ScriptRunner | None = None) -> ui.Node:
     )
 
 
+class BatchSize(ui.Slider):
+    """``batch_size``: a batch's images, or a video model's frames. Its bounds follow the UI
+    preset (``forge_preset_patch``: 8 images; a video preset's frames), and a value past them is
+    refused, not clamped: 33 frames asked under an image preset ran 8, which Wan cut to 5
+    (4n + 1), without a word."""
+
+    def coerce(self, value: Any, ctx: ui.Context) -> int | float:
+        from remi.ui.nodes import to_number
+
+        number = to_number(value)
+        if number > self.maximum:
+            from modules_forge.presets import FRAMES
+            from remi.core.presets import current_preset
+
+            preset = current_preset()
+            if FRAMES.get(preset, 1) <= 1:
+                video = ", ".join(name for name, fps in FRAMES.items() if fps > 1)
+                raise ui.ParamError(ui.Sentence("at most {{maximum}} under the UI preset {{preset}}, got {{value}}: a video model's frames need its UI preset ({{video}})", maximum=self.maximum, preset=preset, value=number, video=video))
+            raise ui.ParamError(ui.Sentence("must be at most {{maximum}}, got {{value}}", maximum=self.maximum, value=number))
+        if number < self.minimum:
+            raise ui.ParamError(ui.Sentence("must be at least {{minimum}}, got {{value}}", minimum=self.minimum, value=number))
+        return super().coerce(number, ctx)
+
+
 def _batch() -> list[ui.Node]:
     return [
         ui.Slider("batch_count", 1, 128, 1, 1, label="Batch Count", hint=hints.BATCH_COUNT),
-        ui.Slider("batch_size", 1, 8, 1, 1, label="Batch Size", hint=hints.BATCH_SIZE, infotext="Batch size"),
+        BatchSize("batch_size", 1, 8, 1, 1, label="Batch Size", hint=hints.BATCH_SIZE, infotext="Batch size"),
     ]
 
 

@@ -1065,6 +1065,8 @@
   "expected true or false, got {{value}}": "应为 true 或 false，当前为 {{value}}",
   "must be at least {{minimum}}, got {{value}}": "不能小于 {{minimum}}，当前为 {{value}}",
   "must be at most {{maximum}}, got {{value}}": "不能大于 {{maximum}}，当前为 {{value}}",
+  "at most {{maximum}} under the UI preset {{preset}}, got {{value}}: a video model's frames need its UI preset ({{video}})": "界面预设 {{preset}} 下最多为 {{maximum}}，当前为 {{value}}：视频模型的帧数需要选择其界面预设（{{video}}）",
+  "Wan makes 4n + 1 frames: {{asked}} asked, {{made}} made": "Wan 生成 4n + 1 帧：请求 {{asked}} 帧，实际生成 {{made}} 帧",
   "no file store to read the image from": "没有可读取图像的文件存储",
   "not a setting": "不是设置项",
   "only txt2img jobs Hires. fix an existing image": "只有 txt2img 任务能对已有图像做高分辨率修复",

@@ -916,7 +916,13 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
     video_path = None
     if shared.sd_model.is_wan and args.dynamic_args.wan:
         _times = ((getattr(p, "batch_size", 1) - 1) // 4) + 1  # https://github.com/comfyanonymous/ComfyUI/blob/v0.3.64/comfy_extras/nodes_wan.py#L41
+        _asked = getattr(p, "batch_size", 1)
         p.batch_size = (_times - 1) * 4 + 1
+        if p.batch_size != _asked:  # Remi: Wan makes 4n + 1 frames; say so (a job warning), not silently
+            from remi.ui import Sentence
+
+            logger.warning(f"Wan makes 4n + 1 frames: {_asked} asked, {p.batch_size} made")
+            p.comment(Sentence("Wan makes 4n + 1 frames: {{asked}} asked, {{made}} made", asked=_asked, made=p.batch_size))
         _is_video: bool = _times > 1
         if _is_video:
             p.do_not_save_grid = True

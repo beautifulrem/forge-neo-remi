@@ -253,6 +253,8 @@ venv/bin/python -m remi.data_version restore 20261201-120000-0.0.1-to-0.0.2
 
 **RadialAttention**（Wan 2.1 / 2.2 视频）需要 SpargeAttn：用 `--sparge` 启动一次即可。未安装时面板保持隐藏，启动时控制台会说明原因。Linux 没有已发布的 wheel，启动器会针对已安装的 PyTorch 编译 [woct0rdho/SpargeAttn](https://github.com/woct0rdho/SpargeAttn) 的固定提交；这需要与 PyTorch 的 CUDA 主版本一致的 CUDA toolkit，耗时数分钟。启用面板生成时，infotext 会写入 `RadialAttention: …`，日志会记录所用的掩码（潜空间帧数、token 数、保留的注意力比例）。帧数越多加速越明显：帧数少时掩码保留了大部分注意力。
 
+**视频帧数**跟随界面预设：视频预设（`wan`）的帧数字段（`batch_size`）最多 241，图像预设的批次大小最多 8。超过预设上限的任务会被拒绝，错误信息会指出所用的预设（此前会按 8 运行，Wan 再截成 5 帧）；请先选择视频预设，通过 API 也一样（`PATCH /api/v2/options {"forge_preset": "wan"}`）。Wan 生成 4n + 1 帧：其他帧数会按不超过它的最近值运行，任务会给出警告说明。
+
 ## 安全与远程访问
 
 默认仅监听 `127.0.0.1`。完整威胁模型与部署清单见 [security.md](security.md)。

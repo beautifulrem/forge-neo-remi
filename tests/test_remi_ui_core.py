@@ -963,6 +963,34 @@ def test_tab_schema_and_validation_follow_the_ui_preset(webui):
         webui.opts.data.update(saved)
 
 
+def test_frames_past_the_preset_bound_are_refused_not_clamped(webui):
+    """A Wan job asking 33 frames under an image UI preset ran 8 (the slider clamped to the
+    preset's bound), which Wan cut to 5 (4n + 1), with no error or warning: it is refused, the
+    message naming the preset and the video one."""
+    from remi.core.tabs import processing_args
+
+    saved = dict(webui.opts.data)
+    try:
+        webui.opts.data.update(forge_preset="sd")
+        assert processing_args("txt2img", {"batch_size": 8}, {})[0]["batch_size"] == 8
+        with pytest.raises(ui.ValidationError) as caught:
+            processing_args("txt2img", {"batch_size": 33}, {})
+        (error,) = caught.value.to_json()["errors"]
+        assert (error["owner"], error["param"]) == ("core", "batch_size")
+        assert "at most 8 under the UI preset sd, got 33" in error["message"] and "(wan)" in error["message"]
+        with pytest.raises(ui.ValidationError):
+            processing_args("txt2img", {"batch_size": 0}, {})
+
+        webui.opts.data.update(forge_preset="wan")
+        assert processing_args("txt2img", {"batch_size": 81}, {})[0]["batch_size"] == 81
+        with pytest.raises(ui.ValidationError) as caught:
+            processing_args("txt2img", {"batch_size": 300}, {})
+        assert "must be at most 241, got 300" in caught.value.to_json()["errors"][0]["message"]
+    finally:
+        webui.opts.data.clear()
+        webui.opts.data.update(saved)
+
+
 def test_forge_preset_action_switches_the_model_on_the_server(webui, monkeypatch):
     import sys
 

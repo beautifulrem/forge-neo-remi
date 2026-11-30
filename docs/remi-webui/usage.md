@@ -253,6 +253,8 @@ All bundled extensions are ported to `remi.ui` and tested with Remi: Agent Sched
 
 **RadialAttention** (Wan 2.1 / 2.2 video) needs SpargeAttn: launch once with `--sparge`. Without it the panel stays hidden and the console says why at startup. On Linux there is no published wheel, so the launcher builds a pinned commit of [woct0rdho/SpargeAttn](https://github.com/woct0rdho/SpargeAttn) against the installed PyTorch; that needs the CUDA toolkit of the same major version as PyTorch's CUDA, and takes several minutes. A run with the panel on writes `RadialAttention: …` into the infotext and logs the mask it uses (latent frames, tokens, the share of attention kept). The speed-up grows with the frame count: few frames keep most of the attention.
 
+**Video frames** follow the UI preset: the Frames field (`batch_size`) of a video preset (`wan`) goes up to 241, an image preset's Batch Size stops at 8. A job asking more than its preset allows is refused with an error that names the preset (it used to run with 8, which Wan cut to 5); select the video preset first, also over the API (`PATCH /api/v2/options {"forge_preset": "wan"}`). Wan makes 4n + 1 frames: another count runs with the nearest one below, and the job says so in a warning.
+
 ## Security and Remote Access
 
 By default the server binds `127.0.0.1` only. See [security.md](security.md) for the full threat model and checklist.
