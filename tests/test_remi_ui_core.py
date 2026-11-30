@@ -981,11 +981,22 @@ def test_frames_past_the_preset_bound_are_refused_not_clamped(webui):
         with pytest.raises(ui.ValidationError):
             processing_args("txt2img", {"batch_size": 0}, {})
 
+        # an infotext of a 33-frame video pasted under an image preset: that value is a paste
+        # problem named for the field, the rest is read
+        from modules import infotext_utils
+        from remi.core.tabs import core_layout
+
+        params = infotext_utils.parse_generation_parameters("a car\nSteps: 20, Sampler: Euler, CFG scale: 6, Seed: 1, Size: 832x480, Batch size: 33")
+        values, problems = core_layout("txt2img").paste(params)
+        assert "batch_size" not in values and values["width"] == 832
+        assert [problem.param for problem in problems] == ["batch_size"]
+
         webui.opts.data.update(forge_preset="wan")
         assert processing_args("txt2img", {"batch_size": 81}, {})[0]["batch_size"] == 81
         with pytest.raises(ui.ValidationError) as caught:
             processing_args("txt2img", {"batch_size": 300}, {})
         assert "must be at most 241, got 300" in caught.value.to_json()["errors"][0]["message"]
+        assert core_layout("txt2img").paste(params)[0]["batch_size"] == 33
     finally:
         webui.opts.data.clear()
         webui.opts.data.update(saved)
