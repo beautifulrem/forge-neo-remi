@@ -59,7 +59,7 @@ class StableDiffusion3(ForgeDiffusionEngine):
             model_dict["t5xxl"] = huggingface_components["text_encoder_3"]
             tokenizer_dict["t5xxl"] = huggingface_components["tokenizer_3"]
         else:
-            memory_management.logger.info("Stable Diffusion 3: no T5-XXL, using the CLIP context alone")
+            memory_management.logger.info("Stable Diffusion 3: no T5-XXL, its tokens are zeros")
 
         clip = CLIP(model_dict=model_dict, tokenizer_dict=tokenizer_dict)
         vae = VAE(model=huggingface_components["vae"])
