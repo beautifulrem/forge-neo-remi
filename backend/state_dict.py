@@ -278,6 +278,28 @@ def _convert_scaled_fp8(state_dict: dict[str, torch.Tensor], model_prefix: str, 
     return out_sd
 
 
+def _tag_bare_fp8_scales(state_dict: dict[str, torch.Tensor]) -> None:
+    """Remi: lightx2v's ``*_fp8_e4m3fn_scaled`` merges (e.g. Qwen-Image-Edit-2511-Lightning) store an FP8
+    ``weight`` beside a per-row ``weight_scale`` [out, 1] (or a scalar one) with no metadata and no
+    ``scaled_fp8`` key; tag those layers so the scale is applied instead of dropped as an unexpected key."""
+    fp8 = {torch.float8_e4m3fn: "float8_e4m3fn", torch.float8_e5m2: "float8_e5m2"}
+    for key in [k for k in state_dict if k.endswith(".weight_scale")]:
+        stem = key[: -len(".weight_scale")]
+        weight = state_dict.get(f"{stem}.weight")
+        if weight is None or weight.dtype not in fp8 or f"{stem}.comfy_quant" in state_dict or f"{stem}.input_scale" in state_dict:
+            continue
+        scale = state_dict[key]
+        if scale.numel() == 1:
+            state_dict[key] = scale.reshape(()).float()
+            fmt = fp8[weight.dtype]
+        elif scale.dim() == 2 and scale.shape == (weight.shape[0], 1):
+            state_dict[key] = scale.float()
+            fmt = f"{fp8[weight.dtype]}_rowwise"
+        else:
+            continue
+        state_dict[f"{stem}.comfy_quant"] = torch.tensor(list(json.dumps({"format": fmt}).encode("utf-8")), dtype=torch.uint8)
+
+
 def convert_quantization(state_dict: dict[str, torch.Tensor], metadata: dict) -> tuple[dict[str, torch.Tensor], dict]:
     # https://github.com/Comfy-Org/ComfyUI/blob/v0.19.0/comfy/utils.py#L1358
     if metadata is None:
@@ -296,6 +318,7 @@ def convert_quantization(state_dict: dict[str, torch.Tensor], metadata: dict) ->
         model_prefixes = sorted({key[: -len("scaled_fp8")] for key in state_dict.keys() if key.endswith("scaled_fp8")}, key=len, reverse=True)
 
         if not model_prefixes:
+            _tag_bare_fp8_scales(state_dict)
             return state_dict, metadata
 
         layers = {}

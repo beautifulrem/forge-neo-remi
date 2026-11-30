@@ -127,6 +127,15 @@ def test_marker_buffer_loads_without_unexpected_keys():
     assert qwen_nn.TIMESTEP_ZERO_MARKER not in _build().state_dict()  # 2509 / Qwen-Image: no marker
 
 
+def test_2511_file_without_marker_reports_nothing_missing():
+    # lightx2v's merged 2511 files carry no marker; "2511" in the name selects the method instead
+    model = _build(default_ref_method=qwen_nn.TIMESTEP_ZERO)
+    sd = {k: v for k, v in model.state_dict().items() if k != qwen_nn.TIMESTEP_ZERO_MARKER}
+    missing, unexpected = model.load_state_dict(sd, strict=True)
+    assert not missing and not unexpected
+    assert qwen_nn.TIMESTEP_ZERO_MARKER not in sd  # the caller's dict is left alone
+
+
 @pytest.mark.parametrize("refs", [1, 3])
 def test_references_take_timestep_zero(clean_dynamic_args, monkeypatch, refs):
     model = _build(default_ref_method=qwen_nn.TIMESTEP_ZERO)
@@ -226,6 +235,36 @@ def test_detection_reads_the_marker(prefix, marker):
     assert guess.unet_config.get("default_ref_method") == ("index_timestep_zero" if marker else None)
 
 
+def test_gguf_marker_reaches_the_model(tmp_path):
+    """unsloth's GGUF conversions keep the empty marker: it is detected and loads into the buffer."""
+    gguf = pytest.importorskip("gguf")
+    import huggingface_guess
+    from transformers.modeling_utils import no_init_weights
+
+    from backend.loader import preprocess_state_dict
+    from backend.state_dict import load_state_dict
+    from backend.utils import load_torch_file
+
+    path = tmp_path / "qwen-image-edit-2511-Q8_0.gguf"
+    writer = gguf.GGUFWriter(str(path), "qwen_image")
+    for key, value in _tiny_sd(marker=True).items():
+        writer.add_tensor(key, value.float().numpy())
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    sd = preprocess_state_dict(load_torch_file(str(path)))
+    guess = huggingface_guess.guess(sd)
+    assert guess.unet_config["default_ref_method"] == qwen_nn.TIMESTEP_ZERO
+    config = {**TINY, **{k: v for k, v in guess.unet_config.items() if k not in ("in_channels", "num_layers")}}
+    with no_init_weights(), operations.using_forge_operations(device=torch.device("cpu"), dtype=torch.float32, manual_cast_enabled=False, extra_dtype="gguf"):
+        model = qwen_nn.QwenImageTransformer2DModel(**config)
+    load_state_dict(model, {k.removeprefix("model.diffusion_model."): v for k, v in sd.items()})
+    assert tuple(getattr(model, qwen_nn.TIMESTEP_ZERO_MARKER).shape) == (0,)
+    assert not any(p.is_meta for p in model.parameters())
+
+
 @pytest.mark.parametrize(
     "name, marker, edit, expected_method, expected_edit",
     [
@@ -246,6 +285,43 @@ def test_loader_sets_the_method(clean_dynamic_args, name, marker, edit, expected
     _set_qwen_edit_ref_method(f"/models/Stable-diffusion/{name}", guess)
     assert guess.unet_config.get("default_ref_method") == expected_method
     assert dynamic_args.edit is expected_edit
+
+
+@pytest.mark.parametrize("per_row", [True, False])
+def test_lightx2v_scaled_fp8_applies_its_weight_scale(per_row):
+    # lightx2v's qwen_image_edit_2511_fp8_e4m3fn_scaled_* files: FP8 weight + BF16 weight_scale, no metadata
+    from backend import operations_mixed_precision as omp
+    from backend.state_dict import convert_quantization, detect_quantization
+
+    torch.manual_seed(0)
+    w = torch.randn(128, 256)
+    scale = (w.abs().amax(dim=1, keepdim=True) if per_row else w.abs().amax().reshape(1)) / 448.0
+    stem = "transformer_blocks.0.attn.to_q"
+    sd = {
+        f"{stem}.weight": (w / scale).to(torch.float8_e4m3fn),
+        f"{stem}.weight_scale": scale.to(torch.bfloat16),
+        f"{stem}.bias": torch.zeros(128, dtype=torch.bfloat16),
+        "img_in.weight": torch.randn(8, 4, dtype=torch.bfloat16),
+    }
+    expected = sd[f"{stem}.weight"].float() * sd[f"{stem}.weight_scale"].float()
+    sd, _ = convert_quantization(sd, {})
+    assert detect_quantization(sd, is_unet=True)["mixed_ops"] is True
+    assert "img_in.comfy_quant" not in sd
+
+    ops = omp.mixed_precision_ops(compute_dtype=torch.bfloat16, full_precision_mm=True, disabled=[])
+    layer = ops.Linear(256, 128, bias=True, dtype=torch.bfloat16)
+    missing, unexpected = layer.load_state_dict({k.removeprefix(f"{stem}."): v for k, v in sd.items() if k.startswith(stem)}, strict=False)
+    assert not missing and not unexpected
+    x = torch.randn(3, 256, dtype=torch.bfloat16)
+    torch.testing.assert_close(layer(x).float(), x.float() @ expected.T, rtol=2e-2, atol=2e-1)
+
+
+def test_unscaled_fp8_and_unquantized_scales_are_left_alone():
+    from backend.state_dict import convert_quantization
+
+    sd = {"a.weight": torch.zeros(4, 4, dtype=torch.float8_e4m3fn), "b.weight": torch.zeros(4, 4), "b.weight_scale": torch.ones(4, 1)}
+    out, _ = convert_quantization(dict(sd), {})
+    assert not any(k.endswith(".comfy_quant") for k in out)  # FP8 without a scale, or a scale beside a non-FP8 weight
 
 
 # endregion

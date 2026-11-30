@@ -415,6 +415,12 @@ class QwenImageTransformer2DModel(nn.Module):
             self.norm_out = LastLayer(self.inner_dim, self.inner_dim)
             self.proj_out = nn.Linear(self.inner_dim, patch_size * patch_size * self.out_channels, bias=True)
 
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if self.default_ref_method == TIMESTEP_ZERO:
+            # Remi: a 2511 file found by its name carries no marker; do not report the buffer as missing
+            state_dict.setdefault(prefix + TIMESTEP_ZERO_MARKER, torch.tensor([]))
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
     def process_img(self, x, index=0, h_offset=0, w_offset=0):
         bs, c, t, h, w = x.shape
         patch_size = self.patch_size
