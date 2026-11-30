@@ -5,7 +5,7 @@
  * stage) on their Shift windows, else the panel's own window, which blocks
  * the LoRA when the template only blocks stages.
  */
-import { clamp, stageWindow, type StageKind, type Window, windowCurveFactor } from "../_anima/schedule"
+import { clamp, stageBanWindow, stageWindow, type StageKind, type Window, windowCurveFactor } from "../_anima/schedule"
 
 export type Timing = { auto: boolean; start: number; end: number; peak: number; strength: number; curve: string }
 export type Part = { stage: string; mode: "allow" | "ban" | string; curve: string; strength: number }
@@ -14,7 +14,7 @@ export type Choice = { value: string; label: string }
 export type Curve = Choice & { shape?: string }
 export type Stage = Choice & { kind?: StageKind }
 
-export const DEFAULT_TIMING: Timing = { auto: true, start: 0.62, end: 1, peak: 0.86, strength: 1, curve: "" }
+export const DEFAULT_TIMING: Timing = { auto: true, start: 0.05, end: 1, peak: 0.65, strength: 1, curve: "" }
 
 /** A timing value, whatever the form holds (missing keys: the defaults). */
 export function timingOf(value: unknown, fallbackCurve: string): Timing {
@@ -56,9 +56,14 @@ export function resolve(timing: Timing, template: Template | undefined, shift: n
   const shape = shapeOf(timing.curve, curves)
   if (timing.auto) {
     const kind = kindOf(template?.stage ?? "", stages)
+    // A template that only blocks shows the window it blocks the LoRA in (finalize_timing)
+    const onlyBans = parts.length > 0 && parts.every((part) => part.mode === "ban")
     return {
-      window: stageWindow(kind, shift),
-      parts: parts.map((part) => ({ ...part, kind: kindOf(part.stage, stages), window: stageWindow(kindOf(part.stage, stages), shift) })),
+      window: onlyBans ? stageBanWindow(kind, shift) : stageWindow(kind, shift),
+      parts: parts.map((part) => {
+        const kind = kindOf(part.stage, stages)
+        return { ...part, kind, window: part.mode === "ban" ? stageBanWindow(kind, shift) : stageWindow(kind, shift) }
+      }),
       banWindow: false,
       strength,
       shape,

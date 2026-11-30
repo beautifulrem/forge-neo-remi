@@ -57,6 +57,7 @@ from lib_stage_scheduler.options import (
 )
 from lib_stage_scheduler.templates import (
     _auto_stage_values,
+    _ban_window,
     _parse_lora_template_overrides,
     _primary_template_part,
     _template_config,
@@ -206,14 +207,14 @@ def _stage_curve_factor(config, progress) -> float:
 
         # _template_parts normalized the parts: valid curve, clamped strength
         for part in config.parts:
-            start, end, peak, _ = _auto_stage_values(part["stage"], config.shift)
-
             if part["mode"] == PART_BAN:
+                start, end, _ = _ban_window(part["stage"], config.shift)
                 window_start, window_end = (start, end) if start <= end else (end, start)
                 if window_start <= progress <= window_end:
                     ban_active = True
                 continue
 
+            start, end, peak, _ = _auto_stage_values(part["stage"], config.shift)
             allow_factors.append(_curve_factor_for_window(progress, start, end, peak, part["strength"], part["curve"]))
 
         # The panel's stage strength scales the template's curves
@@ -296,7 +297,10 @@ class PassConfig:
         stage = _primary_template_part(template)["stage"] if self.parts else template.get("stage") or self.stage or _primary_template_part(template)["stage"]
         self.stage = stage if stage in STAGE_CHOICES else STAGE_CHARACTER
 
-        if self.auto_timing:
+        if self.auto_timing and self.parts and _primary_template_part(template)["mode"] == PART_BAN:
+            # A template that only blocks: the window it blocks the LoRA in (what the infotext records)
+            self.start, self.end, self.peak = _ban_window(stage, self.shift)
+        elif self.auto_timing:
             self.start, self.end, self.peak, _ = _auto_stage_values(stage, self.shift)
         else:
             self.start = _clamp(_to_float(self.start), 0.0, 1.0)

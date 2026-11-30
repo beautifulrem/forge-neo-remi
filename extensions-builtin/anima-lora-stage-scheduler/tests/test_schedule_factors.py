@@ -116,20 +116,43 @@ def test_composition_window_is_strongest_at_the_start():
     assert _factors(config, (0, 16, 32, 50)) == pytest.approx([1.0, 0.5, 0.0, 0.0])
 
 
-def test_style_ban_zeroes_only_its_window_and_moves_with_shift():
-    config = _config(options.PRESET_STYLE_BAN)  # style window from 0.62
-    assert _factors(config, (0, 50, 61, 62, 70, 100)) == [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+def test_style_ban_blocks_the_first_steps_and_moves_with_shift():
+    """A style LoRA's look is set in the first steps on Anima: blocking the style window (0.05 to
+    the end) left 0.50 (2B) / 0.54 (3.8B) of it; blocking 0-0.40 left 0.00-0.10 (real weights)."""
+    config = _config(options.PRESET_STYLE_BAN)  # blocked 0-0.40 at shift 3
+    assert _factors(config, (0, 4, 20, 40, 41, 70, 100)) == [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    # what the run records (infotext) is the window it blocked
+    assert (config.start, config.end, config.peak) == pytest.approx((0.0, 0.40, 0.40))
 
-    late = _config(options.PRESET_STYLE_BAN, shift=24.0)  # style window from 0.74
-    assert _factors(late, (70, 74)) == [1.0, 0.0]
+    late = _config(options.PRESET_STYLE_BAN, shift=24.0)  # to 0.52
+    assert _factors(late, (52, 53)) == [0.0, 1.0]
+    assert late.end == pytest.approx(0.52)
+
+
+def test_style_template_holds_the_lora_from_the_first_steps_to_the_end():
+    """Anima sets a LoRA's look (line work, shading, palette) in the first tenth of the schedule:
+    the style window upstream took over (0.62-1.00, eased in and back out to 0) kept none of a
+    style LoRA's look on 2B and 3.8B (real weights), nor did a window held from 0.30."""
+    config = _config(options.PRESET_STYLE_ALLOW)
+    assert _factors(config, (0, 4, 5, 10, 50, 86, 100)) == [0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+
+    # Euler / Simple: progress is the step's index in the schedule. 28 steps: the first two
+    # (progress 0 and 0.037) run without the LoRA; 20 steps: only the first (0.053 is in)
+    for steps, off in ((28, 2), (20, 1)):
+        factors = [runtime._stage_curve_factor(config, index / (steps - 1)) for index in range(steps)]
+        assert factors == [0.0] * off + [1.0] * (steps - off)
 
 
 def test_bundled_multi_part_template():
     config = _config("防画风过拟合")  # composition + character allowed, style banned
 
-    start, middle, late, end = _factors(config, (0, 47, 70, 100))
-    assert start == pytest.approx(1.0) and middle == pytest.approx(1.0)
-    assert late == end == 0.0  # still inside the character window, but style is banned
+    # the style ban blocks 0-0.40, over the composition window and the start of the character
+    # one: the LoRA's look is set in those steps on Anima, so the template keeps what comes after
+    assert _factors(config, (0, 4, 20, 40)) == [0.0, 0.0, 0.0, 0.0]
+    after, late, end = _factors(config, (41, 70, 100))
+    assert 0.0 < late < after <= 1.0 and end == 0.0
+    # the run records its first applying part's window (composition)
+    assert (config.start, config.end) == pytest.approx((0.0, 0.32))
 
 
 def test_prompt_lora_tags_get_the_panel_multiplier():
@@ -218,7 +241,7 @@ def test_hires_fix_reloads_loras_only_when_the_passes_differ(monkeypatch, hires_
 def test_shared_patches_follow_the_timing_of_the_current_pass(monkeypatch):
     p = SimpleNamespace(is_hr_pass=False)
     base = _config(options.PRESET_CHARACTER_ALLOW, panel=BLOCKS)  # window 0.20-0.74
-    hires = _config(options.PRESET_STYLE_ALLOW, panel=BLOCKS)  # window 0.62-1.00
+    hires = _config(options.PRESET_STYLE_ALLOW, panel=BLOCKS)  # window 0.05-1.00
     state = runtime.RuntimeState(p, True, base, hires, options.DISABLE_NONE, [], False)
     strength = runtime.ScheduledStrength(1.0, "x.safetensors", state.patch_pass("base"))
     state.register(strength)
@@ -232,7 +255,7 @@ def test_shared_patches_follow_the_timing_of_the_current_pass(monkeypatch):
     assert strength.pass_name == runtime.BOTH_PASSES
     assert factor_at(47) == pytest.approx(1.0) and factor_at(90) == 0.0
     p.is_hr_pass = True
-    assert factor_at(47) == 0.0 and factor_at(90) > 0.0
+    assert factor_at(3) == 0.0 and factor_at(90) > 0.0
 
 
 def _manual(template, start, end, peak, strength=1.0):
@@ -240,18 +263,18 @@ def _manual(template, start, end, peak, strength=1.0):
 
 
 def test_a_ban_template_keeps_blocking_under_manual_timing():
-    ban = _manual(options.PRESET_STYLE_BAN, 0.62, 1.0, 0.86)  # its window, as the template loads it
-    assert _factors(ban, (30, 61, 62, 90)) == [1.0, 1.0, 0.0, 0.0]
+    ban = _manual(options.PRESET_STYLE_BAN, 0.05, 1.0, 0.65)  # its window, as the template loads it
+    assert _factors(ban, (0, 4, 5, 90)) == [1.0, 1.0, 0.0, 0.0]
 
-    allow = _manual(options.PRESET_STYLE_ALLOW, 0.62, 1.0, 0.86)
-    assert _factors(allow, (30, 61, 62, 90)) == [0.0, 0.0, 1.0, 1.0]
+    allow = _manual(options.PRESET_STYLE_ALLOW, 0.05, 1.0, 0.65)
+    assert _factors(allow, (0, 4, 5, 90)) == [0.0, 0.0, 1.0, 1.0]
 
 
 def test_stage_strength_scales_auto_timed_templates():
     half = runtime._build_pass_config(options.MODE_PROMPT_ALL, "", "", options.PRESET_CHARACTER_ALLOW, "", True, None, 0.2, 0.8, 0.5, 0.5, options.CURVE_SMOOTH, 3.0)
     assert max(_factors(half, range(101))) == pytest.approx(0.5)
     ban = runtime._build_pass_config(options.MODE_PROMPT_ALL, "", "", options.PRESET_STYLE_BAN, "", True, None, 0.2, 0.8, 0.5, 0.5, options.CURVE_SMOOTH, 3.0)
-    assert _factors(ban, (0, 90)) == [0.5, 0.0]
+    assert _factors(ban, (0, 90)) == [0.0, 0.5]
 
     # Moving the timing with Shift keeps the slider's multiplier
     timing = ui.auto_timing(options.PRESET_CHARACTER_ALLOW, 5.0, {"auto": True, "start": 0.2, "end": 0.74, "peak": 0.47, "strength": 0.5})

@@ -23,8 +23,13 @@ describe("the scheduled strength", () => {
     fixture.points.forEach((x, i) => expect(factorAt(resolved, x, CURVES)).toBeCloseTo(factors[i]!, 12))
   })
 
+  it.each(fixture.cases)("shows the window the run records for $template (auto $timing.auto, shift $shift)", ({ template, timing, shift, window }) => {
+    const resolved = resolve(timingOf(timing, "平滑淡入淡出"), templates[template], shift, STAGES, CURVES)
+    expect([resolved.window.start, resolved.window.end, resolved.window.peak].map((v) => v.toFixed(10))).toEqual(window.map((v) => v.toFixed(10)))
+  })
+
   it("reads a partial value with the defaults", () => {
-    expect(timingOf({ start: 0.3, curve: "" }, "保持")).toEqual({ auto: true, start: 0.3, end: 1, peak: 0.86, strength: 1, curve: "保持" })
+    expect(timingOf({ start: 0.4, curve: "" }, "保持")).toEqual({ auto: true, start: 0.4, end: 1, peak: 0.65, strength: 1, curve: "保持" })
     expect(timingOf(null, "保持").auto).toBe(true)
   })
 })

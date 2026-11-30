@@ -300,7 +300,10 @@ def _default_timing(template_name: str | None = None) -> dict:
 STAGE_DEFAULT_CURVES = {
     STAGE_COMPOSITION: CURVE_FRONT,
     STAGE_CHARACTER: CURVE_SMOOTH,
-    STAGE_STYLE: CURVE_SMOOTH,
+    # Remi: full strength from the window's start to the last step. Upstream's eased
+    # triangle faded the LoRA in and back out to 0, so even on the window it was
+    # mostly off (modules/anima_lora_support.stage_window)
+    STAGE_STYLE: CURVE_HOLD,
 }
 
 PRESET_PARTS = {
@@ -315,7 +318,7 @@ PRESET_PARTS = {
 # Default (start, end, peak) of each stage's window, used until auto timing
 # derives it from the Shift
 STAGE_DEFAULT_TIMINGS = {
-    STAGE_STYLE: (0.62, 1.0, 0.86),
+    STAGE_STYLE: (0.05, 1.0, 0.65),
     STAGE_COMPOSITION: (0.0, 0.32, 0.08),
     STAGE_CHARACTER: (0.20, 0.74, 0.48),
 }

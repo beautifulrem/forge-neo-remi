@@ -18,12 +18,24 @@ export function stageWindow(kind: StageKind, shift: number): Window {
     return { start: 0, end, peak: clamp(0.08 + move * 0.25, 0, end) }
   }
   if (kind === "style") {
-    const start = clamp(0.62 + move, 0.48, 0.82)
-    return { start, end: 1, peak: clamp(0.86 + move * 0.35, start, 1) }
+    const start = clamp(0.05 + move, 0, 0.2)
+    return { start, end: 1, peak: clamp(0.65 + move * 0.35, start, 1) }
   }
   const start = clamp(0.2 + move * 0.65, 0.12, 0.36)
   const end = clamp(0.74 + move * 0.45, 0.58, 0.88)
   return { start, end, peak: clamp((start + end) * 0.5, start, end) }
+}
+
+/**
+ * The window in which a template that blocks stage `kind` blocks the LoRA at
+ * sampler `shift`: the stage's own window, except the style stage's, which a
+ * ban blocks from the first step to 0.40 (`stage_ban_window`).
+ */
+export function stageBanWindow(kind: StageKind, shift: number): Window {
+  if (kind !== "style") return stageWindow(kind, shift)
+  const move = clamp((clamp(Number.isFinite(shift) ? shift : 3, 1, 24) - 3) / 21, -0.1, 1) * 0.12
+  const end = clamp(0.4 + move, 0.3, 0.55)
+  return { start: 0, end, peak: end }
 }
 
 /**

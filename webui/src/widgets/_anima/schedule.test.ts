@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import fixture from "./schedule.fixture.json"
-import { curvePath, flowSigma, stageWindow, windowCurveFactor, type StageKind } from "./schedule"
+import { curvePath, flowSigma, stageBanWindow, stageWindow, windowCurveFactor, type StageKind } from "./schedule"
 
 describe("stageWindow", () => {
   it.each(fixture.windows)("matches Python's stage_window($stage, $shift)", ({ stage, shift, window }) => {
@@ -12,6 +12,15 @@ describe("stageWindow", () => {
 
   it("reads a missing Shift as 3", () => {
     expect(stageWindow("style", Number.NaN)).toEqual(stageWindow("style", 3))
+  })
+})
+
+describe("stageBanWindow", () => {
+  it.each(fixture.windows)("matches Python's stage_ban_window($stage, $shift)", ({ stage, shift, ban }) => {
+    const got = stageBanWindow(stage as StageKind, shift)
+    expect(got.start).toBeCloseTo(ban[0]!, 12)
+    expect(got.end).toBeCloseTo(ban[1]!, 12)
+    expect(got.peak).toBeCloseTo(ban[2]!, 12)
   })
 })
 

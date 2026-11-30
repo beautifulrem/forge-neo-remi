@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from lib_stage_scheduler import options, runtime, templates, ui
 
-from modules.anima_lora_support import stage_window, window_curve_factor
+from modules.anima_lora_support import stage_ban_window, stage_window, window_curve_factor
 
 WIDGETS = Path(__file__).resolve().parents[3] / "webui" / "src" / "widgets"
 SCHEDULE = WIDGETS / "_anima" / "schedule.fixture.json"
@@ -25,11 +25,14 @@ def _check(path, rebuilt):
 
 
 def _schedule(fixture):
-    """``stage_window`` / ``window_curve_factor`` at the fixture's inputs."""
+    """``stage_window`` / ``stage_ban_window`` / ``window_curve_factor`` at the fixture's inputs."""
     points = fixture["points"]
     return {
         **fixture,
-        "windows": [{**case, "window": list(stage_window(case["stage"], case["shift"]))} for case in fixture["windows"]],
+        "windows": [
+            {**case, "window": list(stage_window(case["stage"], case["shift"])), "ban": list(stage_ban_window(case["stage"], case["shift"]))}
+            for case in fixture["windows"]
+        ],
         "curves": [
             {**case, "values": [window_curve_factor(x, case["start"], case["end"], case["peak"], case["shape"], case["floor"]) for x in points]}
             for case in fixture["curves"]
@@ -59,7 +62,9 @@ def _model(fixture):
         config = runtime._build_pass_config(
             options.MODE_PROMPT_ALL, "", "", case["template"], "", timing["auto"], None, timing["start"], timing["end"], timing["peak"], timing["strength"], timing["curve"], case["shift"]
         )
-        cases.append({**case, "factors": [runtime._stage_curve_factor(config, x) for x in fixture["points"]]})
+        # the window the panel shows and the infotext records
+        window = [config.start, config.end, config.peak]
+        cases.append({**case, "window": window, "factors": [runtime._stage_curve_factor(config, x) for x in fixture["points"]]})
     return {**fixture, "templates": {name: payload[name] for name in fixture["templates"]}, "cases": cases}
 
 

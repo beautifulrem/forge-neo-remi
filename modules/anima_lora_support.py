@@ -395,7 +395,14 @@ def stage_window(stage: str, shift: float) -> tuple[float, float, float]:
     ("composition", "character" or "style") at sampler shift ``shift``.
 
     Shift 3.0 is Forge's common default; higher shift keeps useful structure
-    later in the denoise path, so the windows move slightly later."""
+    later in the denoise path, so the windows move slightly later.
+
+    The style stage runs from 0.05 (sigma ~0.99 at shift 3) to the end, held:
+    on Anima a LoRA's look (line work, shading, palette) is set in the first
+    tenth of the schedule. Measured with a style LoRA on 2B and 3.8B (real
+    weights, 28 steps), the share of its look a held window keeps: from 0.05
+    0.70 / 0.74, from 0.10 0.58 / 0.29, from 0.30 0.00 / 0.13; upstream's
+    0.62-1.00 window (eased to 0 at both ends) kept none of it."""
 
     move = clamp((clamp(float(shift), 1.0, 24.0) - 3.0) / 21.0, -0.10, 1.0) * 0.12
     if stage == "composition":
@@ -403,12 +410,33 @@ def stage_window(stage: str, shift: float) -> tuple[float, float, float]:
         end = clamp(0.32 + move, 0.22, 0.46)
         return start, end, clamp(0.08 + move * 0.25, start, end)
     if stage == "style":
-        start = clamp(0.62 + move, 0.48, 0.82)
+        start = clamp(0.05 + move, 0.0, 0.20)
         end = 1.0
-        return start, end, clamp(0.86 + move * 0.35, start, end)
+        return start, end, clamp(0.65 + move * 0.35, start, end)
     start = clamp(0.20 + move * 0.65, 0.12, 0.36)
     end = clamp(0.74 + move * 0.45, 0.58, 0.88)
     return start, end, clamp((start + end) * 0.5, start, end)
+
+
+def stage_ban_window(stage: str, shift: float) -> tuple[float, float, float]:
+    """``(start, end, peak)`` sampling-progress window in which a template that
+    blocks ``stage`` ("composition", "character" or "style") blocks the LoRA at
+    sampler shift ``shift``: the stage's own window, except the style stage's,
+    which a ban blocks from the first step to 0.40 (at shift 3).
+
+    The style window (0.05 to the end) is where an allowed style LoRA's look
+    is kept, not where it is set: blocking that window left 0.50 (2B) and
+    0.54 (3.8B) of a style LoRA's look. The look is set in the first steps,
+    so a ban blocks those: from 0 to 0.40 the share left was 0.00 / 0.10 (2B,
+    two seeds) and 0.08 (3.8B), and the image is close to the one without
+    the LoRA's trigger; ending at 0.35 or 0.45 changed it by at most 0.05
+    (real weights, 28 / 32 steps)."""
+
+    if stage != "style":
+        return stage_window(stage, shift)
+    move = clamp((clamp(float(shift), 1.0, 24.0) - 3.0) / 21.0, -0.10, 1.0) * 0.12
+    end = clamp(0.40 + move, 0.30, 0.55)
+    return 0.0, end, end
 
 
 def stage_window_of(stage, shift, *, composition, style) -> tuple[float, float, float]:

@@ -19,7 +19,7 @@ from lib_stage_scheduler.options import (
 )
 from lib_stage_scheduler.templates import (
     _TEMPLATES,
-    _auto_stage_values,
+    _auto_part_window,
     _part_preset_display_name,
     _parts_from_presets,
     _primary_template_part,
@@ -96,7 +96,7 @@ def apply_template(template_name, shift_value) -> dict:
         curve = CURVE_SMOOTH
 
     if auto:
-        start, end, peak, _ = _auto_stage_values(primary_part["stage"], shift_value)
+        start, end, peak = _auto_part_window(primary_part, shift_value)
     else:
         start = _clamp(_to_float(config.get("start"), 0.2), 0.0, 1.0)
         end = _clamp(_to_float(config.get("end"), 0.8), 0.0, 1.0)
@@ -109,12 +109,13 @@ def apply_template(template_name, shift_value) -> dict:
 
 def auto_timing(template_name, shift_value, timing) -> dict:
     """``timing`` with auto timing applied: the template's stage window at
-    the Shift (the strength stays the user's multiplier)."""
+    the Shift, or the window a template that only blocks blocks the LoRA in
+    (the strength stays the user's multiplier)."""
 
     timing = _timing_value(timing)
     if not timing["auto"]:
         return timing
-    start, end, peak, _ = _auto_stage_values(_primary_template_part(_template_config(template_name))["stage"], shift_value)
+    start, end, peak = _auto_part_window(_primary_template_part(_template_config(template_name)), shift_value)
     return {**timing, "start": round(start, 4), "end": round(end, 4), "peak": round(peak, 4)}
 
 

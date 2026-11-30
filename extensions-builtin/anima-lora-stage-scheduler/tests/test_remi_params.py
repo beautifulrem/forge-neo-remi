@@ -45,7 +45,11 @@ def test_params_match_the_legacy_ui(tab):
         timing = ported[f"{prefix}_timing"]
         recorded = [legacy[f"{prefix}_{arg}"] for arg in options.TIMING_ARGS]
         assert timing["kind"] == "custom" and timing["widget"] == "stage-timeline"
-        assert timing["default"] == dict(zip(options.TIMING_KEYS, (entry["default"] for entry in recorded), strict=True))
+        legacy_default = dict(zip(options.TIMING_KEYS, (entry["default"] for entry in recorded), strict=True))
+        # Remi moved the style window (0.62-1.00 peak 0.86 then; see modules/anima_lora_support.stage_window)
+        assert (legacy_default["start"], legacy_default["end"], legacy_default["peak"]) == (0.62, 1.0, 0.86)
+        start, end, peak = options.STAGE_DEFAULT_TIMINGS[options.STAGE_STYLE]
+        assert timing["default"] == {**legacy_default, "start": start, "end": end, "peak": peak}
         # Pasted from the recorded keys of all six (the first names the value)
         assert timing["infotext"] == recorded[0]["infotext"] and timing["paste"]
         assert all(entry["kind"] in ("toggle", "slider", "choice") for entry in recorded)

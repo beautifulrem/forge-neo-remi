@@ -7,6 +7,7 @@ from pathlib import Path
 
 from modules.anima_user_data import TemplateStore
 from modules.anima_lora_support import (
+    stage_ban_window,
     stage_window_of,
 )
 from modules.anima_support import clamp as _clamp, to_float as _to_float
@@ -210,3 +211,18 @@ def _template_stage_from_name(name: str, fallback=STAGE_CHARACTER) -> str:
 
 def _auto_stage_values(stage: str, shift_value) -> tuple[float, float, float, float]:
     return (*stage_window_of(stage, shift_value, composition=STAGE_COMPOSITION, style=STAGE_STYLE), 1.0)
+
+
+def _ban_window(stage: str, shift_value) -> tuple[float, float, float]:
+    """The window in which a template part that blocks ``stage`` blocks the LoRA (stage_ban_window)."""
+    kind = {STAGE_COMPOSITION: "composition", STAGE_STYLE: "style"}.get(stage, "character")
+    return stage_ban_window(kind, _to_float(shift_value, 3.0))
+
+
+def _auto_part_window(part: dict, shift_value) -> tuple[float, float, float]:
+    """The window auto timing gives template part ``part`` at the Shift: its
+    stage's window, or for a part that blocks its stage the window it blocks
+    the LoRA in."""
+    if part["mode"] == PART_BAN:
+        return _ban_window(part["stage"], shift_value)
+    return _auto_stage_values(part["stage"], shift_value)[:3]

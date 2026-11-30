@@ -70,7 +70,7 @@ const schema: TabSchema = {
           { type: "custom", name: "base_timing", label: "Stage timing", widget: "stage-timeline", props },
         ],
       },
-      defaults: { base_template: STYLE_ONLY, base_timing: { auto: true, start: 0.62, end: 1, peak: 0.86, strength: 1, curve: SMOOTH } },
+      defaults: { base_template: STYLE_ONLY, base_timing: { auto: true, start: 0.05, end: 1, peak: 0.65, strength: 1, curve: SMOOTH } },
       args: ["base_template", "base_timing"],
     },
   ],
@@ -106,7 +106,7 @@ describe("stage-timeline", { timeout: 60_000 }, () => {
     fireEvent.click(group.getByRole("switch", { name: "Auto timing from Shift" }))
     const style = stageWindow("style", 3)
     expect(timing(store)).toMatchObject({ auto: false, start: Number(style.start.toFixed(4)), end: 1, peak: Number(style.peak.toFixed(4)) })
-    expect(group.getByRole("slider", { name: "Start ratio" })).toHaveAttribute("aria-valuenow", "0.62")
+    expect(group.getByRole("slider", { name: "Start ratio" })).toHaveAttribute("aria-valuenow", "0.05")
   })
 
   it("moves the window handles from the keyboard and keeps them in order", async () => {
