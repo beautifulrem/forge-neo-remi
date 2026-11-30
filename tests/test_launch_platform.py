@@ -104,7 +104,7 @@ class TorchInstallTests(unittest.TestCase):
             run_extensions_installers=lambda **k: None,
             print=printed.append,
         )
-        self.helpers["args"] = SimpleNamespace(nunchaku=True, skip_python_version_check=True, reinstall_torch=False, skip_torch_cuda_test=True, xformers=False, sage=False, flash=False, pynvml=False, ngrok=False, skip_install=True, ui_settings_file="", reinstall_xformers=False)
+        self.helpers["args"] = SimpleNamespace(nunchaku=True, sparge=False, skip_python_version_check=True, reinstall_torch=False, skip_torch_cuda_test=True, xformers=False, sage=False, flash=False, pynvml=False, ngrok=False, skip_install=True, ui_settings_file="", reinstall_xformers=False)
         for torch_version, installs in (("2.14.0+cu126", False), ("2.14.0+cu130", True)):
             pips.clear()
             with self.subTest(torch=torch_version), patch("importlib.metadata.version", return_value=torch_version), patch.dict(os.environ, {}, clear=False):
