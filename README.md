@@ -55,7 +55,7 @@ The [usage guide](docs/remi-webui/usage.md#the-remi-webui) describes every page.
 **Linux and macOS**
 
 ```bash
-git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git
+git clone --branch stable https://github.com/beautifulrem/forge-neo-remi.git
 cd forge-neo-remi
 ./webui.sh
 ```

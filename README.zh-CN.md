@@ -55,7 +55,7 @@ Forge Neo Remi 是 [Forge Neo](https://github.com/Haoming02/sd-webui-forge-class
 **Linux 和 macOS**
 
 ```bash
-git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git
+git clone --branch stable https://github.com/beautifulrem/forge-neo-remi.git
 cd forge-neo-remi
 ./webui.sh
 ```

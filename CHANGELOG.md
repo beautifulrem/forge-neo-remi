@@ -6,6 +6,8 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 
 ## Unreleased
 
+## 0.0.1 (alpha) - 2026-12-01
+
 The first formal release of Forge Neo Remi, based on Forge Neo 2.33. Until now Remi was only available as the head of the `remi` branch; from this release on, the `stable` branch follows the latest release and the `remi` branch is the development channel.
 
 ### Highlights

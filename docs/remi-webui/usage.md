@@ -73,7 +73,7 @@ Remi auto-detects 2B (28 blocks), 2.9B (40), and 3.8B (52) DiT depths. Layer Wei
 ### Install and run
 
 ```bash
-git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
+git clone --branch stable https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
 cd forge-neo-remi
 ```
 

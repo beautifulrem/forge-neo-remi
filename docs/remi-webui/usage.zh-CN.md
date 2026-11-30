@@ -73,7 +73,7 @@ Remi 自动识别 2B（28 层）、2.9B（40 层）与 3.8B（52 层）DiT 深�
 ### 安装与运行
 
 ```bash
-git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
+git clone --branch stable https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
 cd forge-neo-remi
 ```
 
