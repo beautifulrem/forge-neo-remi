@@ -92,23 +92,68 @@ class NunchakuModelMixin(nn.Module):
 # region Flux
 
 
-class SVDQFluxTransformer2DModel(nn.Module):
+def flux_python_engine() -> bool:
+    """Remi: SVDQuant Flux runs on Nunchaku's Python transformer (``svdq_flux_python``) with "Repeatable
+    results" on: the C++ engine's GEMMs are out of reach of ``svdq_deterministic``. Off, it runs the C++
+    engine, a few percent faster per step (L4 INT4 683 vs 744 ms, RTX PRO 6000 FP4 132 vs 137 ms)."""
+
+    from backend.nn import svdq_flux_python
+
+    return svdq_flux_python.AVAILABLE and bool(getattr(shared.opts, "svdq_repeatable", True))
+
+
+class SVDQFluxTransformer2DModel(NunchakuModelMixin):
     """https://github.com/nunchaku-tech/ComfyUI-nunchaku/blob/v1.0.0/wrappers/flux.py"""
 
     def __init__(self, config: dict):
         super().__init__()
-        model = NunchakuFluxTransformer2dModel.from_pretrained(config.pop("filename"), offload=shared.opts.svdq_cpu_offload)
-        model = apply_cache_on_transformer(transformer=model, residual_diff_threshold=shared.opts.svdq_cache_threshold)
-        model.set_attention_impl(shared.opts.svdq_attention)
-
-        self.model = model
-        self.dtype = next(model.parameters()).dtype
+        self.filename = config.pop("filename")
         self.config = config
+        self.model = None
+        self._load_engine()
         self.loras = []
 
         # for first-block cache
         self._prev_timestep = None
         self._cache_context = None
+
+    def _load_engine(self):
+        """The Python transformer or the C++ engine (``flux_python_engine``), replacing the one loaded:
+        "Repeatable results" switched since takes effect at the next step, LoRAs composed again."""
+
+        python = flux_python_engine()
+        if self.model is not None:
+            logger.info(f"[Nunchaku] Flux: switching to the {'Python transformer' if python else 'C++ engine'} (Repeatable results {'on' if python else 'off'})")
+            self.model = None
+            gc.collect()
+            soft_empty_cache()
+        if python:
+            from backend import memory_management
+            from backend.nn.svdq_flux_python import PythonFluxTransformer
+
+            model = PythonFluxTransformer.load(
+                self.filename,
+                device=memory_management.get_torch_device(),
+                offload=shared.opts.svdq_cpu_offload,
+                use_pin_memory=shared.opts.svdq_use_pin_memory,
+                num_blocks_on_gpu=shared.opts.svdq_num_blocks_on_gpu,
+                cache_threshold=shared.opts.svdq_cache_threshold,
+                attention=shared.opts.svdq_attention,
+            )
+            # offloaded blocks stay with their manager: NunchakuPatcher's .to leaves the model as it is
+            self.offload = model.offload
+        else:
+            model = NunchakuFluxTransformer2dModel.from_pretrained(self.filename, offload=shared.opts.svdq_cpu_offload)
+            model = apply_cache_on_transformer(transformer=model, residual_diff_threshold=shared.opts.svdq_cache_threshold)
+            model.set_attention_impl(shared.opts.svdq_attention)
+            self.offload = False
+        self.python_engine = python
+        self.model = model
+        self.dtype = next(model.parameters()).dtype
+
+    def _sync_engine(self):
+        if self.python_engine != flux_python_engine():
+            self._load_engine()
 
     def forward(self, x, timestep, context, y, guidance, control=None, transformer_options={}, **kwargs):
         if isinstance(timestep, torch.Tensor):
@@ -120,8 +165,8 @@ class SVDQFluxTransformer2DModel(nn.Module):
             assert isinstance(timestep, float)
             timestep_float = timestep
 
+        self._sync_engine()
         model = self.model
-        assert isinstance(model, NunchakuFluxTransformer2dModel)
 
         bs, c, h_orig, w_orig = x.shape
         patch_size = self.config.get("patch_size", 2)
