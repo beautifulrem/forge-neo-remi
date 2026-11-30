@@ -74,7 +74,7 @@ cd forge-neo-remi
 
 | 模型 | 说明 |
 | --- | --- |
-| **Anima、Anima Edit** | 2B、2.9B 和 3.8B（3.8B 需要额外的文本编码器；支持 bf16、MXFP8、GGUF，以及 v1 搭配其 progressive adapter）；LoRA 和 ControlNet-LLLite 跨尺寸重映射；Control-LoRA；[Anima RGBA](https://huggingface.co/localai0301/Anima-RGBA)（[详情](docs/remi-webui/usage.zh-CN.md#anima-29b-与-38b-checkpoint)） |
+| **Anima、Anima Edit** | 2B、2.9B 和 3.8B（3.8B 需要额外的文本编码器；支持 bf16、MXFP8、GGUF，以及 v1 搭配其 progressive adapter）；LoRA 和 ControlNet-LLLite 跨尺寸重映射；Control-LoRA 与参考控制 LoRA（Scribble+Canny）；[Anima RGBA](https://huggingface.co/localai0301/Anima-RGBA)（[详情](docs/remi-webui/usage.zh-CN.md#anima-29b-与-38b-checkpoint)） |
 | **Qwen-Image、Qwen-Image 2.1、Qwen-Image Edit** | Base 与 8 步 Turbo；Edit 2509 与 2511（最多 3 张图；单文件或 Diffusers 目录）及其 Lightning LoRA（[详情](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)）；RGBA 编辑；`Qwen-Image-2.1-Fun-Controlnet-Union` |
 | **FLUX.3、FLUX.2、FLUX.1 Kontext** | 多参考图编辑；JSON Builder 中的布局框 |
 | **FLUX.1 Fill、Depth、Canny** | Fill 对图生图的图片与蒙版做局部重绘，并通过“调整大小并填充”扩图；Depth 与 Canny（完整模型，或 FLUX.1 [dev] 加 Depth / Canny LoRA）使用 Model 为 "None" 的 ControlNet 单元的图片；可加载单文件、GGUF 或 Diffusers 目录（[详情](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)） *（FLUX.1 [dev] 非商业许可）* |

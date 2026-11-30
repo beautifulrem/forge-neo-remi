@@ -74,7 +74,7 @@ The usage guide covers [other install methods](docs/remi-webui/usage.md#quick-st
 
 | Family | Notes |
 | --- | --- |
-| **Anima, Anima Edit** | 2B, 2.9B, and 3.8B (the 3.8B needs its extra text encoder; bf16, MXFP8 or GGUF, and v1 with its progressive adapter); LoRA and ControlNet-LLLite remapped across sizes; Control-LoRA; [Anima RGBA](https://huggingface.co/localai0301/Anima-RGBA) ([details](docs/remi-webui/usage.md#anima-29b-and-38b-checkpoints)) |
+| **Anima, Anima Edit** | 2B, 2.9B, and 3.8B (the 3.8B needs its extra text encoder; bf16, MXFP8 or GGUF, and v1 with its progressive adapter); LoRA and ControlNet-LLLite remapped across sizes; Control-LoRA and reference control-LoRA (Scribble+Canny); [Anima RGBA](https://huggingface.co/localai0301/Anima-RGBA) ([details](docs/remi-webui/usage.md#anima-29b-and-38b-checkpoints)) |
 | **Qwen-Image, Qwen-Image 2.1, Qwen-Image Edit** | Base and 8-step Turbo; Edit 2509 and 2511 (up to 3 images; single files or Diffusers folders) and their Lightning LoRAs ([details](docs/remi-webui/usage.md#dit-families-controlnet-union--acceleration)); RGBA editing; `Qwen-Image-2.1-Fun-Controlnet-Union` |
 | **FLUX.3, FLUX.2, FLUX.1 Kontext** | Multi-reference editing; layout boxes in JSON Builder |
 | **FLUX.1 Fill, Depth, Canny** | Fill inpaints the img2img image and mask, and outpaints with Resize and Fill; Depth and Canny (full models, or the Depth / Canny LoRA on FLUX.1 [dev]) take a ControlNet unit's image with Model "None"; they load as single files, GGUF or Diffusers folders ([details](docs/remi-webui/usage.md#dit-families-controlnet-union--acceleration)) *(FLUX.1 [dev] Non-Commercial licence)* |

@@ -68,6 +68,21 @@ def _strip_key_prefix(key: str) -> str:
     return key
 
 
+ANIMA_REFERENCE_LORA_SUFFIXES = (".lora_down.weight", ".lora_up.weight", ".alpha", ".lora_A.weight", ".lora_B.weight", ".dora_scale")
+ANIMA_REFERENCE_METADATA_KEYS = ("anima.per_control_strength", "anima.control_strength_range")
+
+
+def is_anima_reference_control_lora(keys: Iterable[str], metadata: Mapping[str, Any] | None) -> bool:
+    """An Anima reference control-LoRA (CabalResearch's Scribble+Canny control LoRA, for
+    Cosmos-Reference's ``kv_gating``): LoRA tensors only, and metadata naming its control training.
+    Its tensor names are an ordinary LoRA's, so the metadata tells it apart."""
+
+    if not metadata or not any(key in metadata for key in ANIMA_REFERENCE_METADATA_KEYS):
+        return False
+    keys = list(keys)
+    return bool(keys) and all(key.endswith(ANIMA_REFERENCE_LORA_SUFFIXES) for key in keys)
+
+
 def detect_dit_control_family(state_dict_or_keys: Mapping[str, Any] | Iterable[str]) -> str | None:
     """Classify a control checkpoint by tensor keys (without loading weights).
 

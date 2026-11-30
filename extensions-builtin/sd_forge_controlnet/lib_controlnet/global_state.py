@@ -101,7 +101,7 @@ _FAMILY_CACHE: dict[tuple, str] = {}
 
 def control_model_family(filename: str | None) -> str:
     """"anima" for the control models that go on the Anima DiT
-    (ControlNet-LLLite for Anima, Anima control-LoRA), "unet" for the rest
+    (ControlNet-LLLite for Anima, Anima control-LoRA, reference control-LoRA), "unet" for the rest
     (SD / SDXL / Flux ControlNets, T2I adapters, SD LLLite): read from the
     tensor names of a .safetensors file, cached per file version."""
 
@@ -118,11 +118,14 @@ def control_model_family(filename: str | None) -> str:
 
             with safe_open(filename, framework="pt", device="cpu") as f:
                 keys = list(f.keys())
+                metadata = f.metadata() or {}
         except Exception:
-            keys = []
-        from backend.nn.dit_control_patch import detect_dit_control_family
+            keys, metadata = [], {}
+        from backend.nn.dit_control_patch import detect_dit_control_family, is_anima_reference_control_lora
 
-        family = _FAMILY_CACHE[key] = detect_dit_control_family(keys) or "unet"
+        # an Anima reference control-LoRA has an ordinary LoRA's tensor names: its metadata tells
+        family = detect_dit_control_family(keys) or ("anima" if is_anima_reference_control_lora(keys, metadata) else "unet")
+        _FAMILY_CACHE[key] = family
     return family
 
 

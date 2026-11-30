@@ -50,7 +50,7 @@ Remi 自动识别 2B（28 层）、2.9B（40 层）与 3.8B（52 层）DiT 深�
 - **Anima-3.8B v1 progressive adapter：** 独立的 `Anima-3.8B-expanded_adapter.safetensors`（v1 的 quality anchor：混合 Qwen3.5 四层隐状态并交叉注意到 Anima 条件上，每步相同）作为 VAE / Text Encoder 模块与 v1 DiT 一起选用，按训练强度 1.0 运行（没有强度调节）。v1.1 自带连接器，与其同选时 adapter 会被忽略并给出警告；与 28 或 40 层模型同选时仍会套用并警告（它是在 52 层 DiT 上训练的）。
 - **Anima-3.8B MXFP8 与 GGUF：** MXFP8 checkpoint（逐层 `comfy_quant`，连接器保持 bf16）在 Blackwell（RTX 50 / B200）上原生 MXFP8 矩阵乘，其他 GPU 与 CPU 上逐层反量化（MPS 无法转换 FP8 时经 CPU 反量化）。city96 ComfyUI-GGUF 布局（arch `cosmos`，含连接器）的 3.8B GGUF 与其他 GGUF checkpoint 一样加载；DiT 与文本编码器各自保留一份 LLM adapter。
 - **LoRA 跨深度重映射：** 自动跨 28/40/52 层重映射并写入 infotext（`Lora remap: name: 28→40`）；可用 `<lora:name:1:src=40>` 手动指定来源深度。插入层策略在 **设置 → 附加网络 → 更深的 Anima 模型上的 LoRA：插入块** 配置（默认 `copy` 或 `skip`）。无法套用的 LoRA 会记入任务警告；LLM adapter LoRA 会同步至 3.8B 连接器。
-- **Anima 控制：** ControlNet 列表仅保留 Anima 兼容的 ControlNet-LLLite（支持跨深度重映射）与 **Control-LoRA**（如 [Anima-Control-Pose](https://huggingface.co/Claquasse/Anima-Control-Pose)，`anima_pose_preview2.safetensors` 放 `models/ControlNet`，非商业权重）。需黑底细骨架（含脸/手部点），1024 px 左右权重 1.0–1.5 效果最佳（配套 LoRA 全程以 1.0 生效）。
+- **Anima 控制：** ControlNet 列表仅保留 Anima 兼容的 ControlNet-LLLite（支持跨深度重映射）与 **Control-LoRA**（如 [Anima-Control-Pose](https://huggingface.co/Claquasse/Anima-Control-Pose)，`anima_pose_preview2.safetensors` 放 `models/ControlNet`，非商业权重）。需黑底细骨架（含脸/手部点），1024 px 左右权重 1.0–1.5 效果最佳（配套 LoRA 全程以 1.0 生效）。**参考控制 LoRA** [Anima Scribble+Canny Variable Control LoRA](https://huggingface.co/CabalResearch/Anima-Canny-Scribble-Adjustable-Control-LoRA) 也放在 `models/ControlNet`：单元的控制图（canny、涂鸦或二者混合）作为参考帧叠加，权重按 Cosmos-Reference 的 `kv_gating` 控制其注意力（1.0 为训练设定，低于 1 更弱，最高 3 更强）；其 LoRA 以 1.0 生效。不要再在提示词中把它当作 LoRA 加载。
 
 ### DiT 模型家族、ControlNet-Union 与推理加速
 
