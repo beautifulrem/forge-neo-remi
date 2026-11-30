@@ -583,9 +583,12 @@ class NunchakuQwenImageTransformer2DModel(NunchakuModelMixin, QwenImageTransform
         pooled_projection_dim: int = 768,
         guidance_embeds: bool = False,
         axes_dims_rope: tuple[int, int, int] = (16, 56, 56),
-        scale_shift: float = 1.0,
+        scale_shift: float = 0.0,
         **kwargs,
     ):
+        # Remi: 0, as Nunchaku's own loader builds every block (NunchakuQwenImageTransformer2DModel._patch_model):
+        # the SVDQuant Qwen-Image files carry the "1 +" of the adaLN scale in the modulation bias. With 1.0 the
+        # scale was doubled; the transformer's output was 3.5 times as far from bf16 as Nunchaku's at t = 0.2.
         super(QwenImageTransformer2DModel, self).__init__()
         self.patch_size = patch_size
         self.out_channels = out_channels or in_channels
