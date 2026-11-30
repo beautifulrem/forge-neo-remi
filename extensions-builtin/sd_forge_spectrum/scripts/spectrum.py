@@ -84,7 +84,7 @@ class SpectrumForForge(scripts.Script):
                 ),
                 ui.Slider("window_growth", 0.0, 2.0, DEFAULT["spec_flex_window"], 0.05, label="Window Growth", info="higher = more speed & less accurate ; lower = more consistent accuracy but less speed gain"),
                 ui.Row(
-                    ui.Slider("warmup", 0, 20, DEFAULT["spec_warmup_steps"], 1, label="Warmup Steps", info="Run the full model before caching starts; the first steps set the composition (Anima, 30 steps: 10 keeps pose and outfit, 6 changed them)"),
+                    ui.Slider("warmup", 0, 20, DEFAULT["spec_warmup_steps"], 1, label="Warmup Steps", info="Run the full model before caching starts; the first steps set the composition (Anima, 30 steps: 10 keeps pose and outfit while details such as a collar or a hair tie can change, 6 changed pose and outfit)"),
                     ui.Slider("stop", 0.0, 1.0, DEFAULT["spec_stop_caching_step"], 0.05, label="Stop Caching Step", info="Run the full model for the last few steps"),
                 ),
                 ui.Row(

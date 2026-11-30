@@ -4,7 +4,7 @@ Built-in Forge Neo Remi feature-forecasting accelerator. On Anima, forecasts hid
 
 ## Expected Result
 
-Spectrum forecasts the model on skipped steps: the image is close to, not the same as, the one without it. The first steps set the composition, so **Warmup Steps** defaults to 10 (upstream Spectrum: 6). On Anima base (30 steps, CFG 4, A100, three seeds) the defaults run about 1.35x faster at 23-26 dB PSNR against Spectrum off, with the same pose, outfit and composition; 6 warmup steps ran about 1.44x but changed pose and outfit (12-19 dB), as upstream Spectrum at its defaults does on the same weights. Running fewer steps for the same time instead (19 steps) changed the image more (12-22 dB).
+Spectrum forecasts the model on skipped steps: the image is close to, not the same as, the one without it. The first steps set the composition, so **Warmup Steps** defaults to 10 (upstream Spectrum: 6). On Anima base (30 steps, CFG 4, A100, three seeds) the defaults run about 1.35x faster at 23-26 dB PSNR against Spectrum off, with the same pose, outfit and composition (details such as a collar or a hair tie can change); 6 warmup steps ran about 1.44x but changed pose and outfit (12-19 dB), as upstream Spectrum at its defaults does on the same weights. Running fewer steps for the same time instead (19 steps) changed the image more (12-22 dB).
 
 ## Refresh Schedules
 

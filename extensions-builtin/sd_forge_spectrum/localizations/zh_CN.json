@@ -11,7 +11,7 @@
   "Window Growth": "窗口增长",
   "higher = more speed & less accurate ; lower = more consistent accuracy but less speed gain": "越高 = 更快但不太准确 ;越低 = 更一致的准确性,但速度提升较少",
   "Warmup Steps": "预热步数",
-  "Run the full model before caching starts; the first steps set the composition (Anima, 30 steps: 10 keeps pose and outfit, 6 changed them)": "在缓存开始前运行完整模型；前几步决定构图（Anima 30 步：10 保持姿势与服装，6 会改变它们）",
+  "Run the full model before caching starts; the first steps set the composition (Anima, 30 steps: 10 keeps pose and outfit while details such as a collar or a hair tie can change, 6 changed pose and outfit)": "在缓存开始前运行完整模型；前几步决定构图（Anima 30 步：10 保持姿势与服装，衣领或发饰等细节仍可能变化；6 会改变姿势与服装）",
   "Stop Caching Step": "停止缓存步",
   "Run the full model for the last few steps": "在最后几步运行完整模型",
   "Minimum Tail Actual Steps": "末尾最少实际步数",
