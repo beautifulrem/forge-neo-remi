@@ -22,9 +22,17 @@ import math
 
 CURVES = ["Linear", "Cosine", "Exponential"]
 
-# Matches diffusers' FlowMatchEulerDiscreteScheduler convention:
-# base timesteps run from 1.0 down to 1/num_train_timesteps, then a final 0.
+# diffusers' FlowMatchEulerDiscreteScheduler (static shift s): its training sigmas are
+# time_snr_shift(s, k / 1000) for k = 1000..1, so its sigma_min is time_snr_shift(s, 1/1000);
+# set_timesteps spaces the timesteps linearly from sigma_max (1.0) to that sigma_min and then
+# applies the shift again. The base grid below follows it, so a constant ramp gives the same
+# sigmas as the FlowMatchEulerDiscrete scheduler (and the last step's shift sets the grid's end).
 _T_MIN = 1.0 / 1000.0
+
+
+def grid_end(shift: float) -> float:
+    """The last base timestep of an n-step FlowMatchEulerDiscrete grid at constant ``shift``."""
+    return time_snr_shift(shift, _T_MIN)
 
 
 def time_snr_shift(shift: float, t: float) -> float:
@@ -55,10 +63,11 @@ def compute_sigmas(n: int, shift_start: float, shift_end: float, curve: str = "L
     shift_start = max(float(shift_start), 0.01)
     shift_end = max(float(shift_end), 0.01)
 
+    t_end = grid_end(shift_end)
     sigmas: list[float] = []
     for i in range(n):
         u = i / max(n - 1, 1)                    # 0 .. 1 across steps
-        t = 1.0 + (_T_MIN - 1.0) * u             # 1.0 .. 1/1000, linear
+        t = 1.0 + (t_end - 1.0) * u              # 1.0 .. grid_end(shift_end), linear
         s = _interp_shift(shift_start, shift_end, u, curve)
         sigmas.append(time_snr_shift(s, t))
 

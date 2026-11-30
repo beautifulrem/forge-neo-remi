@@ -1,6 +1,6 @@
 # Dynamic Shift Scheduler
 
-Built-in Forge Neo Remi extension (open **Dynamic Shift** below the sampler controls in txt2img or img2img; default off) that ramps the flow-matching **shift** across sampling steps instead of applying a single constant value. Supports flow models with `use_shift = True` (Anima, Lumina, Qwen-Image, etc.); silently skips SDXL/SD1.5 with a console notice.
+Built-in Forge Neo Remi extension (open **Dynamic Shift** below the sampler controls in txt2img or img2img; default off) that ramps the flow-matching **shift** across sampling steps instead of applying a single constant value. Supports flow-matching models: those with `use_shift = True` (Anima, Lumina, Z-Image, etc.) and those on the `PredictionFlux` predictor (Qwen-Image, FLUX), whose `mu` shift is read as `s = exp(mu)`; skips SDXL/SD1.5 with a console notice.
 
 ## Why & How It Works
 

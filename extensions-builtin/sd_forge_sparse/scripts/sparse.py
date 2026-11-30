@@ -212,13 +212,19 @@ REQUIREMENT_NOTE = (
 
 def make_attention_override(patch: "SparseAttnPatch", prev_attn: Callable) -> Callable:
 
-    def override(func: Callable, q, k, v, heads, **kwargs):
+    def override(func: Callable, q, k, v, heads, mask=None, *rest, **kwargs):
+        # backend.attention's functions take (q, k, v, heads, mask=None, ...) and
+        # some models pass the mask positionally (Lumina / Z-Image:
+        # attention(q, k, v, heads, x_mask, skip_reshape=True, ...)), even as None
 
         def dense():
-            args = (q, k, v, heads)
-            return func(*args, **kwargs) if prev_attn is None else prev_attn(func, *args, **kwargs)
+            if rest:
+                args, extra = (q, k, v, heads, mask, *rest), kwargs
+            else:
+                args, extra = (q, k, v, heads), ({**kwargs, "mask": mask} if mask is not None else kwargs)
+            return func(*args, **extra) if prev_attn is None else prev_attn(func, *args, **extra)
 
-        if kwargs.get("mask", None) is not None:
+        if mask is not None or rest:
             return dense()
 
         transformer_options: dict = kwargs.get("transformer_options") or {}

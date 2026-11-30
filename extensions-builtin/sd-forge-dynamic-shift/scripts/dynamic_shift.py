@@ -6,13 +6,14 @@ one constant value, via p.sampler_noise_scheduler_override. High shift early
 biases steps toward the high-noise / composition regime; low shift late gives
 more steps to the detail regime (or the reverse, if you prefer).
 
-Only activates for flow-matching models (sd_model.use_shift == True, e.g.
-Anima, Lumina, Qwen-Image...). While enabled, the Schedule type dropdown and
+Only activates for flow-matching models: sd_model.use_shift == True (Anima,
+Lumina, Z-Image...) or a PredictionFlux predictor (Qwen-Image, FLUX). While enabled, the Schedule type dropdown and
 the built-in Shift slider are bypassed for the sigma schedule of the affected
 passes.
 """
 
 import logging
+import math
 import sys
 from pathlib import Path
 
@@ -52,6 +53,27 @@ NOTE_SCHEDULE = "**Compatibility:** Dynamic Shift controls the schedule; Schedul
 
 def _shift(name, default, label, infotext, preset, *, hidden=False):
     return ui.Slider(name, 0.1, 12.0, default, 0.05, label=label, infotext=infotext, preset=preset, hidden=hidden)
+
+
+def flow_shift(sd_model):
+    """The model's constant flow shift as the time-SNR ``s`` that ``compute_sigmas`` uses, or
+    None when the model is not flow-matching.
+
+    ``use_shift`` engines (Anima, Lumina, Z-Image...) run PredictionDiscreteFlow, whose
+    ``shift`` is ``s``. Qwen-Image and the FLUX engines leave ``use_shift`` off (their Shift
+    slider is not exposed) but run PredictionFlux: ``sigma(t) = flux_time_shift(mu, 1, t)``,
+    the same curve with ``s = exp(mu)``, and ``timestep(sigma) == sigma``, so the same
+    [0, 1] sigma schedule drives them."""
+    predictor = getattr(getattr(getattr(getattr(sd_model, "forge_objects", None), "unet", None), "model", None), "predictor", None)
+    if getattr(sd_model, "use_shift", False):
+        return float(getattr(predictor, "shift", 1.0) or 1.0)
+    if predictor is None:
+        return None
+    from backend.modules.k_prediction import PredictionFlux
+
+    if isinstance(predictor, PredictionFlux):
+        return math.exp(float(predictor.shift))
+    return None
 
 
 def _curve(value):
@@ -123,7 +145,7 @@ class DynamicShiftScript(scripts.Script):
         if not enabled:
             return
 
-        if not getattr(p.sd_model, "use_shift", False):
+        if flow_shift(p.sd_model) is None:
             logger.warning("Current model is not a flow/shift model; Dynamic Shift skipped")
             return
 
@@ -161,8 +183,7 @@ class DynamicShiftScript(scripts.Script):
                 elif hr_mode == "Static (built-in shift)":
                     # constant-shift schedule using the model's current (hires)
                     # shift value, i.e. what FlowMatchEulerDiscrete would do
-                    s = float(getattr(p.sd_model.forge_objects.unet.model.predictor, "shift", 1.0))
-                    s0 = s1 = s
+                    s0 = s1 = flow_shift(p.sd_model)
                 else:
                     s0, s1 = shift_start, shift_end
             else:

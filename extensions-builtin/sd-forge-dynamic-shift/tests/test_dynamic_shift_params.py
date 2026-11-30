@@ -126,6 +126,32 @@ def test_process_installs_the_schedule(env):
     assert not problems and layout.values_to_args(values) == args
 
 
+def test_prediction_flux_models_run_with_their_exp_mu_shift(env):
+    """Qwen-Image / FLUX leave use_shift off but are flow-matching (PredictionFlux): Dynamic
+    Shift installs its schedule, and the Static hires mode uses s = exp(mu)."""
+    import math
+
+    from backend.modules.k_prediction import PredictionFlux
+
+    predictor = PredictionFlux.__new__(PredictionFlux)
+    predictor.shift = 1.15
+    model = SimpleNamespace(use_shift=False, forge_objects=SimpleNamespace(unet=SimpleNamespace(model=SimpleNamespace(predictor=predictor))))
+    assert math.isclose(env.module.flow_shift(model), math.exp(1.15))
+    assert env.module.flow_shift(SimpleNamespace(use_shift=False)) is None
+
+    script, layout = env.kit.layout_of(env.module.DynamicShiftScript, "txt2img")
+    args = layout.values_to_args({"enabled": True, "shift_start": 6.0, "shift_end": 1.0, "curve": "Cosine", "hr_mode": "Static (built-in shift)"})
+    p = SimpleNamespace(sd_model=model, sampler_name="Euler", scheduler="Normal", sampler_noise_scheduler_override=None, extra_generation_params={}, enable_hr=True, is_hr_pass=False)
+    script.process(p, *args)
+    assert p.extra_generation_params["DynShift enabled"] is True
+    first = p.sampler_noise_scheduler_override(8)
+    assert len(first) == 9 and float(first[-1]) == 0.0
+    p.is_hr_pass = True
+    static = [float(x) for x in p.sampler_noise_scheduler_override(8)]
+    s = math.exp(1.15)
+    assert static == pytest.approx(env.module.compute_sigmas(8, s, s, "Cosine"), abs=1e-6)
+
+
 def test_schema_export(env):
     from remi.core.tabs import tab_schema
     from remi.ui.schema import dumps
@@ -147,3 +173,14 @@ def test_localized(env):
 
 def test_standalone(ext_kit):
     ext_kit.assert_standalone(EXTENSION, [SCRIPT])
+
+
+@pytest.mark.parametrize(("steps", "shift"), [(8, 3.0), (30, 3.0), (20, 6.0), (9, 1.0)])
+def test_constant_ramp_is_the_flow_match_euler_discrete_schedule(env, steps, shift):
+    """README: a constant ramp reproduces the stock FlowMatchEulerDiscrete schedule (the
+    "FlowMatchEulerDiscrete" scheduler, modules/sd_schedulers.py, with the model's shift)."""
+    from diffusers.schedulers.scheduling_flow_match_euler_discrete import FlowMatchEulerDiscreteScheduler
+
+    scheduler = FlowMatchEulerDiscreteScheduler.from_config({"num_train_timesteps": 1000, "shift": shift, "use_dynamic_shifting": False, "time_shift_type": "exponential"})
+    scheduler.set_timesteps(steps, mu=0.0)
+    assert env.module.compute_sigmas(steps, shift, shift, "Cosine") == pytest.approx([float(x) for x in scheduler.sigmas], abs=1e-6)

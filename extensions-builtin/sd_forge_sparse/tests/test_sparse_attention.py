@@ -278,3 +278,22 @@ def test_the_reference_falls_back_to_dense_when_it_cannot_run(sparse, monkeypatc
 
 
 # endregion
+
+def test_a_positional_mask_reaches_the_override(sparse, kernel):
+    """Lumina / Z-Image call attention(q, k, v, heads, x_mask, skip_reshape=True, ...):
+    the mask comes positionally, None for the image layers (which run sparse) and a
+    tensor for padded caption layers (which stay dense)."""
+    from backend.attention import attention_pytorch
+
+    unet = _enabled_unet(sparse)
+    q, k, v = _qkv(skip_reshape=True)
+    options = {**unet.model_options["transformer_options"], "sigmas": torch.tensor([0.5])}
+
+    out = attention_pytorch(q, k, v, HEADS, None, skip_reshape=True, transformer_options=options)
+    assert len(kernel) == 1
+    torch.testing.assert_close(out, attention_pytorch(q, k, v, HEADS, skip_reshape=True), atol=3e-2, rtol=3e-2)
+
+    mask = torch.zeros(TOKENS, TOKENS)
+    out = attention_pytorch(q, k, v, HEADS, mask, skip_reshape=True, transformer_options=options)
+    assert len(kernel) == 1
+    torch.testing.assert_close(out, attention_pytorch(q, k, v, HEADS, mask, skip_reshape=True))

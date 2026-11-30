@@ -60,6 +60,9 @@ def load_lora(lora, to_load):
 
     patch_dict = {}
     loaded_keys = set()
+    # PEFT DoRA stores its magnitude as "<module>.lora_magnitude_vector" (diffusers' kohya conversion
+    # keeps a dot before the last module name: "..._attn1.to_k.lora_magnitude_vector")
+    magnitudes = {k[: -len(".lora_magnitude_vector")].replace(".", "_"): k for k in lora.keys() if k.endswith(".lora_magnitude_vector")}
     for x in to_load:
         alpha_name = "{}.alpha".format(x)
         alpha = None
@@ -72,6 +75,9 @@ def load_lora(lora, to_load):
         if dora_scale_name in lora.keys():
             dora_scale = lora[dora_scale_name]
             loaded_keys.add(dora_scale_name)
+        elif (magnitude_name := magnitudes.get(x.replace(".", "_"))) is not None:
+            dora_scale = lora[magnitude_name]
+            loaded_keys.add(magnitude_name)
 
         for adapter_cls in weight_adapter.adapters:
             adapter = adapter_cls.load(x, lora, alpha, dora_scale, loaded_keys)
