@@ -852,7 +852,7 @@ class ZImageFunVXControlNet(nn.Module):
             control_layers = [i * step for i in range(int(n_control_layers))]
         self.control_layers = [int(i) for i in control_layers]
 
-        block_kwargs = dict(dim=self.dim, n_heads=int(n_heads), n_kv_heads=int(n_heads), multiple_of=int(multiple_of), ffn_dim_multiplier=ffn_dim_multiplier, norm_eps=norm_eps, qk_norm=qk_norm, modulation=True, z_image_modulation=True)
+        block_kwargs = {"dim": self.dim, "n_heads": int(n_heads), "n_kv_heads": int(n_heads), "multiple_of": int(multiple_of), "ffn_dim_multiplier": ffn_dim_multiplier, "norm_eps": norm_eps, "qk_norm": qk_norm, "modulation": True, "z_image_modulation": True}
         with using_forge_operations(
             device=_device if _device is not None else torch.device("cpu"),
             dtype=_dtype if _dtype is not None else torch.float32,

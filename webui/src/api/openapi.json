@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Remi WebUI",
-    "version": "0.0.1 (alpha), dev 391521d04 · Forge neo 2.33"
+    "version": "0.0.1 (alpha)"
   },
   "paths": {
     "/api/v2/app": {

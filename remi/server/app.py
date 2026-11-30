@@ -384,9 +384,11 @@ def create_app(
             unsubscribe()
             await hub.close_all()
 
+    from remi.release import label
+
     app = FastAPI(
         title="Remi WebUI",
-        version=version(),
+        version=label(),  # the API document's version: the release, not the commit (openapi.json is committed)
         lifespan=lifespan,
         # FastAPI's docs pages load their viewers from a CDN: ours serve the build's copies
         docs_url=None,

@@ -249,7 +249,11 @@ export function ServerView({ onImport, onExport }: { onImport: () => void; onExp
           {statusFailure ? (
             <LoadFailed error={statusFailure.error} retrying={statusFailure.retrying} message={t("Could not read the server status")} onRetry={() => void status.refetch()} className="-my-1 py-0" />
           ) : (
-            <span className="min-h-5">{status.data ? t("Version {{version}}", { version: status.data.version }) : " "}</span>
+            // one line at every width (release, channel, commit and the Forge base can be wider than a phone):
+            // a wrapped version would make the line taller than the failure that takes its place
+            <span className="min-h-5 max-w-full truncate" title={status.data?.version}>
+              {status.data ? t("Version {{version}}", { version: status.data.version }) : " "}
+            </span>
           )}
           <a href={`${ROOT}/docs`} target="_blank" rel="noopener noreferrer" className="relative inline-flex items-center gap-1 underline-offset-4 after:absolute after:inset-x-0 after:-inset-y-1.5 hover:text-foreground hover:underline">
             <BookOpen className="size-3.5" aria-hidden />

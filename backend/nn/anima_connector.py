@@ -615,9 +615,8 @@ def progressive_adapter_keys(state_dict: dict, metadata: dict | None = None) -> 
         return None
     if any(key.startswith(("timestep_gates.", "anchor_deviation", "dit_blocks.")) for key in state_dict):
         raise ValueError("This Anima-3.8B adapter is a training variant (timestep gates, de-anchored or with DiT blocks): only the released v1 progressive adapter is supported")
-    if raw := metadata.get("layer_indices"):
-        if tuple(int(value) for value in raw.strip("[] ").split(",")) != SEMANTIC_LAYERS:
-            raise ValueError(f"This Anima-3.8B adapter reads Qwen3.5 layers {raw}, not {list(SEMANTIC_LAYERS)}")
+    if (raw := metadata.get("layer_indices")) and tuple(int(value) for value in raw.strip("[] ").split(",")) != SEMANTIC_LAYERS:
+        raise ValueError(f"This Anima-3.8B adapter reads Qwen3.5 layers {raw}, not {list(SEMANTIC_LAYERS)}")
     if unknown := sorted(key for key in state_dict if not key.startswith(_PROGRESSIVE_STEMS)):
         raise ValueError(f"Not the Anima-3.8B v1 progressive adapter: unexpected tensors {unknown[:3]}")
     return {f"{CONNECTOR_PREFIX}quality_anchor.{key}": value for key, value in state_dict.items()}
