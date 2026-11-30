@@ -4,7 +4,7 @@ from typing import Optional
 import cv2
 import numpy as np
 import torch
-from lib_controlnet import external_code, global_state, unit_actions
+from lib_controlnet import external_code, flux_tools, global_state, unit_actions
 from lib_controlnet.api import controlnet_api
 from lib_controlnet.enums import HiResFixOption
 from lib_controlnet.external_code import ControlNetUnit
@@ -455,6 +455,9 @@ class ControlNetForForgeOfficial(scripts.Script):
         if preprocessor.do_not_need_model:
             model_filename = "Not Needed"
             params.model = ControlModelPatcher()
+        elif unit.model == "None" and flux_tools.takes_control_unit(p.sd_model):  # Remi: FLUX.1 Depth / Canny take the image itself
+            model_filename = flux_tools.MODEL_LABEL
+            params.model = flux_tools.FluxConcatControlPatcher()
         else:
             assert unit.model != "None", "You have not selected any control model!"
             model_filename = global_state.get_controlnet_filename(unit.model)

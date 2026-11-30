@@ -53,6 +53,7 @@ from backend.nn.fibo2 import (
     fast_forward_fibo2,
     is_diffusers_fibo2_transformer,
 )
+from backend.nn.flux_tools import flux_tools_workflow_advice
 from backend.nn.sd3 import (
     SD3_BLOCK_PREFIXES,
     SD3_SAMPLING,
@@ -335,6 +336,17 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             attention_backends=("sdpa", "flash", "sage"),
             quant_formats=("bf16", "fp16", "fp8", "scaled_fp8", "gguf"),
             structured_advice=_sd3_structured_advice,
+        )
+    )
+
+    # FLUX.1 Fill / Depth / Canny: advice only (sentinel class names match no model, file or preset)
+    register_dit_capability(
+        _build_capability(
+            name="flux1_tools",
+            dit_cls_name="Flux1ToolsAdvice",
+            model_type_name="Flux1ToolsAdvice",
+            engine_label="FLUX.1 Tools",
+            workflow_advice=flux_tools_workflow_advice,
         )
     )
 

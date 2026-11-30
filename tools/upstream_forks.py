@@ -61,6 +61,7 @@ file or folder; ``tests/test_remi_upstream_forks.py`` keeps the two in step."""
 DIVERGED = (
     "backend/args.py",
     "backend/attention.py",
+    "backend/diffusion_engine/flux.py",
     "backend/diffusion_engine/krea.py",
     "backend/diffusion_engine/qwen.py",
     "backend/diffusion_engine/qwen21.py",
@@ -156,6 +157,7 @@ touches them and every row is guarded by a verified pinning test on disk."""
 DIVERGED_CLASSIFICATION: dict[str, str] = {
     "backend/args.py": REMI_ARCHITECTURE_HOOK,
     "backend/attention.py": REMI_RUNTIME_FIX,
+    "backend/diffusion_engine/flux.py": REMI_ARCHITECTURE_HOOK,
     "backend/diffusion_engine/krea.py": REMI_RUNTIME_FIX,
     "backend/diffusion_engine/qwen.py": REMI_RUNTIME_FIX,
     "backend/diffusion_engine/qwen21.py": REMI_RUNTIME_FIX,

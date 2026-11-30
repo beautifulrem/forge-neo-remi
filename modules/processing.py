@@ -140,6 +140,8 @@ def create_binary_mask(image, round=True):
 
 def txt2img_image_conditioning(sd_model, x, width, height):
     if sd_model.is_inpaint:  # Inpainting models
+        if callable(fill := getattr(sd_model, "fill_concat_conditioning", None)):  # Remi: FLUX.1 Fill, the whole canvas masked
+            return fill(torch.zeros(x.shape[0], 3, height, width, device=x.device), None, x)
 
         # The "masked-image" in this case will just be all 0.5 since the entire image is masked.
         image_conditioning = torch.ones(x.shape[0], 3, height, width, device=x.device) * 0.5
@@ -371,6 +373,8 @@ class StableDiffusionProcessing:
         # Smoothly interpolate between the masked and unmasked latent conditioning image using a parameter.
         conditioning_mask = conditioning_mask.to(device=source_image.device, dtype=source_image.dtype)
         conditioning_image = torch.lerp(source_image, source_image * (1.0 - conditioning_mask), getattr(self, "inpainting_mask_weight", shared.opts.inpainting_mask_weight))
+        if callable(fill := getattr(self.sd_model, "fill_concat_conditioning", None)):  # Remi: FLUX.1 Fill's layout
+            return fill(conditioning_image, conditioning_mask, latent_image)
 
         # Encode the new masked image using first stage of network.
         conditioning_image = self.sd_model.get_first_stage_encoding(self.sd_model.encode_first_stage(conditioning_image))

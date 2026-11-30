@@ -77,6 +77,7 @@ cd forge-neo-remi
 | **Anima、Anima Edit** | 2B、2.9B 和 3.8B（3.8B 需要额外的文本编码器；支持 bf16、MXFP8、GGUF，以及 v1 搭配其 progressive adapter）；LoRA 和 ControlNet-LLLite 跨尺寸重映射；Control-LoRA；[Anima RGBA](https://huggingface.co/localai0301/Anima-RGBA)（[详情](docs/remi-webui/usage.zh-CN.md#anima-29b-与-38b-checkpoint)） |
 | **Qwen-Image、Qwen-Image 2.1、Qwen-Image Edit** | Base 与 8 步 Turbo；RGBA 编辑；`Qwen-Image-2.1-Fun-Controlnet-Union` |
 | **FLUX.3、FLUX.2、FLUX.1 Kontext** | 多参考图编辑；JSON Builder 中的布局框 |
+| **FLUX.1 Fill、Depth、Canny** | Fill 对图生图的图片与蒙版做局部重绘与扩图；Depth 与 Canny（完整模型，或 FLUX.1 [dev] 加 Depth / Canny LoRA）使用 Model 为 "None" 的 ControlNet 单元的图片（[详情](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)） *（FLUX.1 [dev] 非商业许可）* |
 | **Z-Image、ERNIE-Image** | Z-Image Base 和 Turbo；ERNIE-Image 8B；`Z-Image-Turbo-Fun-Controlnet-Union` |
 | **MOSS-Image、Kromoss** | JSON Builder 中的结构化布局；8 步 DMD2 LoRA 建议 |
 | **Krea 2、Identity Edit** | 配合 Edit LoRA 的参考图编辑（**[Krea2] Enable Reference**） |

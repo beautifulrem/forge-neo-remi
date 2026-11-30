@@ -463,7 +463,12 @@ def sampling_function(self: "CFGDenoiser", denoiser_params: "CFGDenoiserParams",
     else:
         image_cond_in = denoiser_params.image_cond
 
-    if isinstance(image_cond_in, torch.Tensor) and self.inner_model.inner_model.is_inpaint:
+    takes_concat = self.inner_model.inner_model.is_inpaint
+    if callable(fit_concat := getattr(self.inner_model.inner_model, "fit_concat_condition", None)):
+        # Remi: FLUX.1 Fill / Depth / Canny (and the control LoRAs) take extra latent channels (backend/nn/flux_tools.py)
+        image_cond_in, takes_concat = fit_concat(x, image_cond_in)
+
+    if isinstance(image_cond_in, torch.Tensor) and takes_concat:
         if image_cond_in.shape[0] == x.shape[0] and image_cond_in.shape[2] == x.shape[2] and image_cond_in.shape[3] == x.shape[3]:
             if uncond is not None:
                 for i in range(len(uncond)):

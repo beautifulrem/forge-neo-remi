@@ -277,6 +277,10 @@ class Flux(BASE):
 
     unet_target = "transformer"
 
+    def inpaint_model(self):
+        # Remi: FLUX.1 Fill [dev] takes the masked image and the mask next to the noise (96 input channels)
+        return self.unet_config.get("in_channels", 16) > 2 * self.unet_config.get("out_channels", 16)
+
     def model_type(self, state_dict):
         return ModelType.FLUX
 

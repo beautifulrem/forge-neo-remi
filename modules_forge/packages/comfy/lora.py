@@ -50,6 +50,10 @@ def load_lora(lora, to_load):
         sd_out = {}
         for k in sd:
             k_to = "diffusion_model.{}".format(k.replace(".lora_B.bias", ".diff_b").replace("_norm.scale", "_norm.scale.set_weight"))
+            if k_to.endswith("_norm.scale.set_weight") and k_to[: -len(".set_weight")] not in to_load:
+                # Remi: Forge's FLUX.1 QK norms are nn.RMSNorm ("...key_norm.weight", keyed "...key_norm"):
+                # Comfy's ".scale" name matched nothing, so the LoRA's norm scales were dropped
+                k_to = k_to[: -len(".scale.set_weight")] + ".set_weight"
             sd_out[k_to] = sd[k]
 
         sd_out["diffusion_model.img_in.reshape_weight"] = torch.tensor([sd["img_in.lora_B.weight"].shape[0], sd["img_in.lora_A.weight"].shape[1]])

@@ -9,6 +9,7 @@ from huggingface_guess import model_list
 from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.nn import flux_tools
 from backend.patcher.clip import CLIP
 from backend.patcher.unet import UnetPatcher
 from backend.patcher.vae import VAE
@@ -88,3 +89,38 @@ class Flux(ForgeDiffusionEngine):
     @torch.inference_mode()
     def encode_first_stage(self, x: torch.Tensor):
         return super().encode_first_stage(x, multiple=16 if dynamic_args.kontext else 0)
+
+    # region FLUX.1 Fill / Depth / Canny (Remi; backend/nn/flux_tools.py)
+
+    def flux_extra_channels(self) -> int:
+        """Latent channels the transformer takes after the noise, LoRAs included: 0, 16 (Depth / Canny) or 80 (Fill)."""
+        return flux_tools.extra_channels(self.forge_objects.unet)
+
+    @torch.inference_mode()
+    def fill_concat_conditioning(self, source: torch.Tensor, mask: "torch.Tensor | None", latent: torch.Tensor) -> torch.Tensor:
+        """FLUX.1 Fill's concat conditioning: the masked image's latent and the 8 x 8-folded mask."""
+        return flux_tools.fill_conditioning(lambda x: self._encode_first_stage(x).float(), source, mask, latent)
+
+    @torch.inference_mode()
+    def control_latent(self, image: torch.Tensor) -> torch.Tensor:
+        """A Depth / Canny control image (B, 3, H, W in [0, 1]) as the latent the model concatenates."""
+        return self._encode_first_stage(image.float() * 2.0 - 1.0).float()
+
+    def fit_concat_condition(self, x: torch.Tensor, image_cond):
+        """The concat condition for this call (sampling_function): ``image_cond`` fitted to ``x``, a
+        default when none fits, or ``(image_cond, is_inpaint)`` unchanged for plain FLUX.1."""
+        channels = self.flux_extra_channels()
+        if channels == 0:
+            return image_cond, self.is_inpaint
+        process_in = self.forge_objects.vae.first_stage_model.process_in
+        cond, defaulted = flux_tools.fit_condition(image_cond, x, channels, lambda: flux_tools.default_condition(x, channels, process_in))
+        if getattr(self, "_flux_tools_logged", None) != (channels, defaulted):
+            self._flux_tools_logged = (channels, defaulted)
+            memory_management.logger.info(f"FLUX.1 tools: {channels} extra input channels ({'default' if defaulted else 'given'} {'image + mask' if channels == flux_tools.FILL_CHANNELS else 'control image'})")
+        if defaulted and not getattr(self, "_flux_tools_warned", False):
+            self._flux_tools_warned = True
+            what = "an image and mask (img2img inpaint)" if channels == flux_tools.FILL_CHANNELS else 'a control image (a ControlNet unit with a depth or canny preprocessor and Model "None")'
+            memory_management.logger.warning(f"FLUX.1 tools: this model takes {what}; none was given, so it runs without one")
+        return cond, True
+
+    # endregion
