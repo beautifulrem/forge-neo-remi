@@ -94,15 +94,20 @@ INVERT_HINT = "Set the preprocessor to [invert] If your image has white backgrou
 
 
 def _loaded_model_takes_the_image() -> bool:
-    """A unit with Model "None" runs on FLUX.1 Depth / Canny (or [dev] with their LoRA): the loaded model
-    takes the control image itself (``lib_controlnet.flux_tools``, as ``process_unit_after_click_generate``
-    routes it). A job runs on the loaded model."""
+    """A unit with Model "None" runs on FLUX.1 Depth / Canny (or [dev] with their LoRA): the model takes the
+    control image itself (``lib_controlnet.flux_tools``, as ``process_unit_after_click_generate`` routes
+    it). A job runs on the selected checkpoint, which loads lazily (at the first generation after it is
+    picked): the engine in memory tells only when it is that checkpoint; until then the unit's run decides
+    (a model that takes no image stops it there with "not selected any control model")."""
 
     from lib_controlnet import flux_tools
 
-    from modules import shared
+    from modules import sd_models
 
-    return flux_tools.takes_control_unit(getattr(shared, "sd_model", None))
+    data = sd_models.model_data
+    if not data.forge_loading_parameters or data.forge_hash != str(data.forge_loading_parameters):
+        return True  # the selected checkpoint is not loaded yet
+    return flux_tools.takes_control_unit(data.sd_model)
 
 
 def _plain(value: Any) -> Any:

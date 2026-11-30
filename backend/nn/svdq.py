@@ -300,19 +300,14 @@ class SVDQFluxTransformer2DModel(NunchakuModelMixin):
 
         composed_lora = compose_lora(lora_to_be_composed)
 
-        if len(composed_lora) == 0:
-            model.reset_lora()
-            return
-        if "x_embedder.lora_A.weight" in composed_lora:
-            new_in_channels = composed_lora["x_embedder.lora_A.weight"].shape[1]
-            current_in_channels = model.x_embedder.in_features
-            if new_in_channels < current_in_channels:
-                model.reset_x_embedder()
-        elif model.x_embedder.in_features != getattr(model, "_original_in_channels", model.x_embedder.in_features):
-            # Remi: a FLUX.1 Depth / Canny LoRA widened x_embedder (64 -> 128 inputs) and update_lora_params
-            # never narrows it back: the next LoRA set without one ran on 64 inputs into a 128-wide layer
-            model.reset_x_embedder()
-        model.update_lora_params(composed_lora)
+        # Remi: the base weights back before every new LoRA set. update_lora_params never narrows the
+        # x_embedder a FLUX.1 Depth / Canny LoRA widened (64 -> 128 inputs: the next set ran 64 inputs into a
+        # 128-wide layer), and Nunchaku's reset_x_embedder / _expand_module copy the module's current weights,
+        # which hold the previous LoRA merged in, into its base copy: narrowing or widening while a LoRA is
+        # applied kept that LoRA in every later image. reset_lora loads the base first, then narrows.
+        model.reset_lora()
+        if len(composed_lora) > 0:
+            model.update_lora_params(composed_lora)
 
     def load_state_dict(self, *args, **kwargs):
         return [], []

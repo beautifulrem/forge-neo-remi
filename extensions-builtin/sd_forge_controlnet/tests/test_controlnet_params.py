@@ -492,9 +492,23 @@ def test_img2img_units_read_the_img2img_image_unless_independent(cn, registry, f
     assert own.image.shape == (4, 4, 4) and own.use_preview_as_input is True
 
 
-def test_enabled_units_are_checked_before_the_job(cn, registry, files):
+def loaded(monkeypatch, engine):
+    """``engine`` is the selected checkpoint, loaded (``sd_models.model_data``)."""
+
+    from modules import sd_models
+
+    params = {"checkpoint_info": "selected.safetensors"}
+    monkeypatch.setattr(sd_models.model_data, "sd_model", engine)
+    monkeypatch.setattr(sd_models.model_data, "forge_loading_parameters", params)
+    monkeypatch.setattr(sd_models.model_data, "forge_hash", str(params))
+
+
+def test_enabled_units_are_checked_before_the_job(cn, registry, files, monkeypatch):
+    from types import SimpleNamespace
+
     from remi import ui
 
+    loaded(monkeypatch, SimpleNamespace(is_sdxl=False))  # SD 1.5: Model "None" is refused
     lay = layout(cn)
     ctx = ui.Context(resolve_upload=files.check_upload)
     image = files.add_upload_bytes(png(Image.new("RGB", (4, 4))), "a.png").id
@@ -520,11 +534,12 @@ def test_enabled_units_are_checked_before_the_job(cn, registry, files):
 
 def test_a_model_free_unit_passes_the_check_when_flux1_takes_the_image(cn, registry, files, monkeypatch):
     """FLUX.1 Depth / Canny (or [dev], which a control LoRA widens) take a unit with Model "None" at run
-    time; a /api/v2/jobs job must not be refused with "select a ControlNet model" before it runs."""
+    time; a /api/v2/jobs job must not be refused with "select a ControlNet model" before it runs. The
+    selected checkpoint loads lazily: until it is the engine in memory, the unit's run decides."""
 
     from types import SimpleNamespace
 
-    from modules import shared
+    from modules import sd_models
     from remi import ui
 
     lay = layout(cn)
@@ -532,16 +547,23 @@ def test_a_model_free_unit_passes_the_check_when_flux1_takes_the_image(cn, regis
     image = files.add_upload_bytes(png(Image.new("RGB", (4, 4))), "a.png").id
     unit = {"enabled": True, "module": "canny", "model": "None", "image": image}
     for channels in (16, 0):  # Depth / Canny, and [dev] before its LoRA
-        monkeypatch.setattr(shared, "sd_model", SimpleNamespace(flux_extra_channels=lambda c=channels: c), raising=False)
+        loaded(monkeypatch, SimpleNamespace(flux_extra_channels=lambda c=channels: c))
         lay.values_to_args({"unit_0": unit}, ctx)
         with pytest.raises(ui.ValidationError) as error:  # the image is still required
             lay.values_to_args({"unit_0": {**unit, "image": None}}, ctx)
         assert "upload a control image" in str(error.value)
-    for engine in (SimpleNamespace(flux_extra_channels=lambda: 80), SimpleNamespace(), None):  # Fill, other models, none
-        monkeypatch.setattr(shared, "sd_model", engine, raising=False)
+    for engine in (SimpleNamespace(flux_extra_channels=lambda: 80), SimpleNamespace()):  # Fill, other models
+        loaded(monkeypatch, engine)
         with pytest.raises(ui.ValidationError) as error:
             lay.values_to_args({"unit_0": unit}, ctx)
         assert "select a ControlNet model" in str(error.value)
+
+    # a checkpoint picked but not loaded yet (the server's /api/v2/options load is lazy; an SD engine still
+    # in memory): not judged by the stale engine
+    monkeypatch.setattr(sd_models.model_data, "forge_hash", "the previous checkpoint")
+    lay.values_to_args({"unit_0": unit}, ctx)
+    monkeypatch.setattr(sd_models.model_data, "forge_loading_parameters", {})  # nothing selected yet
+    lay.values_to_args({"unit_0": unit}, ctx)
 
 
 def test_api_units_and_the_batch_directory_reach_processing(cn, monkeypatch):

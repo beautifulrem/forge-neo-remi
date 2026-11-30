@@ -282,37 +282,98 @@ def test_svdq_flux1_takes_the_channels_of_its_queued_control_lora(tmp_path):
     assert flux_tools.extra_channels(_svdq_patcher([], original=384, current=384)) == 80  # an SVDQ FLUX.1 Fill
 
 
-def test_svdq_narrows_x_embedder_when_the_next_loras_bring_none(monkeypatch):
+class _FakeNunchakuFlux:
+    """The x_embedder part of Nunchaku's NunchakuFluxTransformer2dModel LoRA handling, as its source has it:
+    ``_update_unquantized_part_lora_params`` widens a module with ``_expand_module`` (which copies the
+    module's *current* weight into the base copy ``_unquantized_part_sd``), then loads base + B @ A;
+    ``reset_x_embedder`` copies the current weight's first columns into the base copy; ``reset_lora``
+    loads the base first, then narrows."""
+
+    def __init__(self, weight):
+        self._original_in_channels = weight.shape[1]
+        self._unquantized_part_sd = {"x_embedder.weight": weight.clone()}
+        self._unquantized_part_loras = {}
+        self.x_embedder = torch.nn.Linear(weight.shape[1], weight.shape[0], bias=False)
+        self.x_embedder.weight.data.copy_(weight)
+        self.comfy_lora_meta_list, self.comfy_lora_sd_list = [], []
+
+    def _linear(self, weight):
+        module = torch.nn.Linear(weight.shape[1], weight.shape[0], bias=False)
+        module.weight.data.copy_(weight)
+        self.x_embedder = module
+
+    def _update_unquantized_part_lora_params(self):
+        a, b = self._unquantized_part_loras.get("x_embedder.lora_A.weight"), self._unquantized_part_loras.get("x_embedder.lora_B.weight")
+        base = self._unquantized_part_sd["x_embedder.weight"]
+        if a is not None and a.shape[1] > base.shape[1]:  # _expand_module
+            current = self.x_embedder.weight.data
+            wide = torch.zeros(base.shape[0], a.shape[1])
+            wide[:, : current.shape[1]] = current
+            self._unquantized_part_sd["x_embedder.weight"] = wide.clone()
+            self._linear(wide)
+        base = self._unquantized_part_sd["x_embedder.weight"]
+        if a is not None:
+            a = torch.cat([a, torch.zeros(a.shape[0], base.shape[1] - a.shape[1])], dim=1)
+        self._linear(base if a is None else base + b @ a)
+
+    def update_lora_params(self, state_dict):
+        unquantized = {k: v for k, v in state_dict.items() if "transformer_blocks" not in k}
+        if self._unquantized_part_loras or unquantized:
+            self._unquantized_part_loras = unquantized
+            self._update_unquantized_part_lora_params()
+
+    def reset_x_embedder(self):
+        if self.x_embedder.in_features != self._original_in_channels:
+            narrow = self.x_embedder.weight.data[:, : self._original_in_channels].clone()
+            self._unquantized_part_sd["x_embedder.weight"] = narrow.clone()
+            self._linear(narrow)
+
+    def reset_lora(self):
+        if self._unquantized_part_loras:
+            self._unquantized_part_loras = {}
+            self._update_unquantized_part_lora_params()
+        self.reset_x_embedder()
+
+
+def test_svdq_lora_changes_never_bake_a_lora_into_the_base(monkeypatch):
+    """A Depth / Canny LoRA widens x_embedder 64 -> 128; the next LoRA set (none, a style LoRA, a LoRA with
+    its own 64-input x_embedder) runs on the base weights, and no LoRA stays in a later image."""
+
     from backend.nn import svdq
 
-    calls = []
-    nunchaku = SimpleNamespace(
-        comfy_lora_meta_list=[("canny.safetensors", 0.85)],
-        comfy_lora_sd_list=[{}],
-        _original_in_channels=64,
-        x_embedder=SimpleNamespace(in_features=128),  # widened by the Canny LoRA of the previous generation
-        reset_x_embedder=lambda: (calls.append("reset_x_embedder"), setattr(nunchaku.x_embedder, "in_features", 64)),
-        reset_lora=lambda: calls.append("reset_lora"),
-        update_lora_params=lambda sd: calls.append(("update", sorted(sd))),
-    )
-    monkeypatch.setattr(svdq, "load_state_dict_in_safetensors", lambda path: {"path": path}, raising=False)
-    monkeypatch.setattr(svdq, "compose_lora", lambda loras: {"transformer_blocks.0.attn.to_q.lora_A.weight": torch.zeros(1)}, raising=False)
+    gen = torch.Generator().manual_seed(0)
+    base = torch.randn(4, 64, generator=gen)
+    files = {
+        "canny": {"x_embedder.lora_A.weight": torch.randn(2, 128, generator=gen), "x_embedder.lora_B.weight": torch.randn(4, 2, generator=gen)},
+        "style": {"transformer_blocks.0.attn.to_q.lora_A.weight": torch.zeros(1)},
+        "x64": {"x_embedder.lora_A.weight": torch.randn(2, 64, generator=gen), "x_embedder.lora_B.weight": torch.randn(4, 2, generator=gen)},
+    }
+    monkeypatch.setattr(svdq, "load_state_dict_in_safetensors", lambda path: files[path], raising=False)
+    monkeypatch.setattr(svdq, "compose_lora", lambda loras: {k: v for sd, _ in loras for k, v in sd.items()}, raising=False)
+    model = _FakeNunchakuFlux(base)
     wrapper = svdq.SVDQFluxTransformer2DModel.__new__(svdq.SVDQFluxTransformer2DModel)
     torch.nn.Module.__init__(wrapper)
-    wrapper.loras = [("turbo.safetensors", 1.0)]
-    wrapper._sync_loras(nunchaku)
-    assert calls == ["reset_x_embedder", ("update", ["transformer_blocks.0.attn.to_q.lora_A.weight"])]
-    assert nunchaku.comfy_lora_meta_list == [("turbo.safetensors", 1.0)]
 
-    calls.clear()  # the same LoRAs again: nothing to do
-    wrapper._sync_loras(nunchaku)
+    def run(*names):
+        wrapper.loras = [(name, 1.0) for name in names]
+        wrapper._sync_loras(model)
+        return model.x_embedder.weight.data
+
+    def merged(name, width):
+        a, b = files[name]["x_embedder.lora_A.weight"], files[name]["x_embedder.lora_B.weight"]
+        wide = torch.zeros(4, width)
+        wide[:, :64] = base
+        return wide + b @ torch.cat([a, torch.zeros(2, width - a.shape[1])], dim=1)
+
+    assert torch.allclose(run("canny"), merged("canny", 128))
+    assert torch.equal(run("style"), base)  # narrowed back to the base, not to base + the Canny LoRA
+    assert torch.allclose(run("x64"), merged("x64", 64))
+    assert torch.allclose(run("canny"), merged("canny", 128))  # widened from the base, not from base + x64
+    assert torch.equal(run(), base) and torch.equal(model._unquantized_part_sd["x_embedder.weight"], base)
+    calls = []
+    model.reset_lora = lambda: calls.append("reset")
+    run()  # the same (no) LoRAs again: nothing to do
     assert calls == []
-
-    calls.clear()  # a control LoRA again: x_embedder is left to Nunchaku, which widens it
-    monkeypatch.setattr(svdq, "compose_lora", lambda loras: {"x_embedder.lora_A.weight": torch.zeros(4, 128)}, raising=False)
-    wrapper.loras = [("canny.safetensors", 0.85)]
-    wrapper._sync_loras(nunchaku)
-    assert calls == [("update", ["x_embedder.lora_A.weight"])]
 
 
 # endregion
