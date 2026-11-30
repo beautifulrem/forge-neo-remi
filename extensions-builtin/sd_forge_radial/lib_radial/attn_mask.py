@@ -70,11 +70,10 @@ def shrink_mask_strict(mask, block_size=128):
     non_zero_densities = col_densities > 0
     high_density_cols = col_densities > 1 / 3
     frac_high_density_cols = high_density_cols.sum(dim=-1) / (non_zero_densities.sum(dim=-1) + 1e-9)
-    block_mask = frac_high_density_cols > 0.6
-    block_mask[0, 0] = True
-    block_mask[-1, -1] = True
-
-    return block_mask
+    # mit-han-lab/radial-attention (72788d4) writes ``block_mask[0:0] = True`` / ``[-1:-1]``: empty
+    # slices, so its corners are never forced on; the port's ``[0, 0]`` / ``[-1, -1]`` added two
+    # blocks to every frame pair the radial pattern leaves out
+    return frac_high_density_cols > 0.6
 
 
 def get_diagonal_split_mask(i, j, token_per_frame, sparse_type, device):
@@ -102,8 +101,8 @@ def get_window_width(i, j, token_per_frame, sparse_type, decay_factor=1, block_s
     if model_type == "wan":
         if dist < 1:
             return token_per_frame
-        if dist == 1:
-            return token_per_frame // 2
+        if dist == 1:  # a neighbouring frame whole, as mit-han-lab/radial-attention 72788d4 (was // 2)
+            return token_per_frame
     elif model_type == "hunyuan":
         if dist <= 1:
             return token_per_frame

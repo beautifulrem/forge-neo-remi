@@ -76,6 +76,25 @@ def test_mask_density_falls_with_more_frames(kernel):
     assert 0.0 < many < few <= 1.0
 
 
+@pytest.mark.parametrize(("frames", "block_size", "blocks", "kept"), [(9, 128, 110, 6384), (21, 128, 256, 22534), (9, 64, 220, 23040)])
+def test_the_mask_is_the_reference_implementations(kernel, frames, block_size, blocks, kept):
+    """The block counts mit-han-lab/radial-attention 72788d4's ``gen_log_mask_shrinked`` gives at
+    Wan 832x480 (1560 tokens a latent frame), decay 0.2. The port halved the window to a
+    neighbouring frame (upstream attends it whole since 72788d4) and forced two corner blocks of
+    every frame pair on (upstream's ``block_mask[0:0] = True`` is an empty slice): it kept 49.1% /
+    32.6% of the blocks at 9 / 21 frames where the reference keeps 52.8% / 34.4%."""
+    attn_mask = kernel[0]
+    tokens = frames * 1560
+    mask = attn_mask.query_log_mask(tokens, frames, (attn_mask.mask_grid(tokens),), "cpu", "radial", block_size=block_size, decay_factor=0.2, model_type="wan")
+    assert tuple(mask.shape) == (blocks, blocks) and int(mask.sum()) == kept
+
+
+def test_a_neighbouring_frame_is_attended_whole(kernel):
+    attn_mask = kernel[0]
+    assert attn_mask.get_window_width(4, 5, 1560, "radial", decay_factor=0.2, model_type="wan") == 1560
+    assert not attn_mask.shrink_mask_strict(torch.zeros(256, 256, dtype=torch.bool), block_size=128).any()
+
+
 class WanModel:
     patch_size = (1, 2, 2)
 
