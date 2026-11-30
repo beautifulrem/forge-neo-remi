@@ -93,16 +93,20 @@ def test_the_runner_hands_the_image_and_its_parameters_to_run_txt2img_upscale(mo
     assert result.images == [source]
 
 
-def test_a_source_that_went_away_fails_the_job_as_a_validation_error():
+def test_a_source_that_went_away_fails_the_job_as_a_validation_error(monkeypatch):
+    """...before the WebUI's txt2img is imported: imported with no settings loaded, it kept ``opts``
+    None, and the processing tests that ran after it in the same worker failed."""
     from remi import ui
 
     def gone(node, file_id):
         raise ui.ParamError(f"unknown upload {file_id!r}")
 
+    monkeypatch.delitem(sys.modules, "modules.txt2img", raising=False)
     job = Job(id="job-1", seq=1, tab="txt2img", core={}, scripts={}, meta={"upscale_from": "out-1"})
     with pytest.raises(ui.ValidationError) as caught:
         runner.run_job(job, JobContext(resolve_upload=gone))
     assert caught.value.to_json()["errors"][0]["param"] == "upscale_from"
+    assert "modules.txt2img" not in sys.modules
 
 
 def test_grid_extra_images_and_the_video_are_told_apart():
