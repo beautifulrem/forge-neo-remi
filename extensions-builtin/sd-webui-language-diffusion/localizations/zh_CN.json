@@ -515,7 +515,6 @@
     "Use same seed for each tab in adetailer": "ADetailer 中每个选项卡使用相同种子",
     "Power scaling for dynamic denoise strength based on bounding box size": "基于 bbox 大小动态调整去噪强度的幂次缩放",
     "Try to match inpainting size to bounding box size, if 'Use separate width/height' is not set": "在未设置“使用独立的宽度/高度”时，尝试使重绘尺寸与 bbox 大小匹配",
-    "Off": "关闭",
     "Strict (SDXL only)": "Strict(仅 SDXL)",
     "Free": "自由",
     "Remember last-used settings between restarts": "重启间记住上次使用的设置",

@@ -52,11 +52,23 @@ from backend.memory_management import logger, soft_empty_cache
 from backend.utils import process_img
 from modules import shared
 
+REPEATABLE_MODES = ("Auto", "On", "Off")
+
+
+def repeatable_mode() -> str:
+    """The "Repeatable results" setting: Auto (repeatable where it costs little: Qwen-Image and Z-Image;
+    SVDQuant Flux keeps the C++ engine), On (Flux too, on the Python transformer) or Off."""
+    value = getattr(shared.opts, "svdq_repeatable", "Auto")
+    if isinstance(value, bool):  # an on/off value from an earlier build of this setting
+        return "Auto" if value else "Off"
+    return value if value in REPEATABLE_MODES else "Auto"
+
+
 if SVDQ_AVAILABLE:
     # same seed, same image: the kernels' low-rank sums otherwise land in a different order every run
     from backend.nn import svdq_deterministic
 
-    svdq_deterministic.install(lambda: bool(getattr(shared.opts, "svdq_repeatable", True)))
+    svdq_deterministic.install(lambda: repeatable_mode() != "Off")
 
 
 class NunchakuModelMixin(nn.Module):
@@ -64,6 +76,10 @@ class NunchakuModelMixin(nn.Module):
 
     def set_offload(self, offload: bool, use_pin_memory: bool, num_blocks_on_gpu: int):
         raise NotImplementedError
+
+    def svdq_infotext(self) -> dict[str, str]:
+        """The infotext entry naming what ran: Qwen-Image and Z-Image run Nunchaku's kernels from Python."""
+        return {"Nunchaku": "Python (repeatable)" if repeatable_mode() != "Off" else "Python"}
 
     def to(self, *args, **kwargs):
         has_dtype: bool = any(isinstance(arg, torch.dtype) for arg in args) or kwargs.get("dtype", None) is not None
@@ -94,12 +110,12 @@ class NunchakuModelMixin(nn.Module):
 
 def flux_python_engine() -> bool:
     """Remi: SVDQuant Flux runs on Nunchaku's Python transformer (``svdq_flux_python``) with "Repeatable
-    results" on: the C++ engine's GEMMs are out of reach of ``svdq_deterministic``. Off, it runs the C++
-    engine, faster per step (RTX PRO 6000, FP4, 1024²: 131 vs 150 ms resident, 0.228 vs 0.292 s/it with CPU offload)."""
+    results" On: the C++ engine's GEMMs are out of reach of ``svdq_deterministic``. Auto and Off keep the
+    C++ engine, faster per step (RTX PRO 6000, FP4, 1024²: 131 vs 150 ms resident, 0.228 vs 0.292 s/it with CPU offload)."""
 
     from backend.nn import svdq_flux_python
 
-    return svdq_flux_python.AVAILABLE and bool(getattr(shared.opts, "svdq_repeatable", True))
+    return svdq_flux_python.AVAILABLE and repeatable_mode() == "On"
 
 
 class SVDQFluxTransformer2DModel(NunchakuModelMixin):
@@ -123,7 +139,7 @@ class SVDQFluxTransformer2DModel(NunchakuModelMixin):
 
         python = flux_python_engine()
         if self.model is not None:
-            logger.info(f"[Nunchaku] Flux: switching to the {'Python transformer' if python else 'C++ engine'} (Repeatable results {'on' if python else 'off'})")
+            logger.info(f"[Nunchaku] Flux: switching to the {'Python transformer' if python else 'C++ engine'} (Repeatable results {repeatable_mode()})")
             self.model = None
             gc.collect()
             soft_empty_cache()
@@ -154,6 +170,9 @@ class SVDQFluxTransformer2DModel(NunchakuModelMixin):
     def _sync_engine(self):
         if self.python_engine != flux_python_engine():
             self._load_engine()
+
+    def svdq_infotext(self) -> dict[str, str]:
+        return {"Nunchaku": "Python (repeatable)" if flux_python_engine() else "C++ engine"}
 
     def forward(self, x, timestep, context, y, guidance, control=None, transformer_options={}, **kwargs):
         if isinstance(timestep, torch.Tensor):

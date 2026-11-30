@@ -230,14 +230,14 @@ def engines(webui, monkeypatch):
     monkeypatch.setattr(P, "AVAILABLE", True)
     monkeypatch.setattr(P, "PythonFluxTransformer", FakePython, raising=False)
     monkeypatch.setattr(memory_management, "get_torch_device", lambda: torch.device("cpu"))
-    for key, value in {"svdq_repeatable": True, "svdq_cpu_offload": True, "svdq_use_pin_memory": False, "svdq_num_blocks_on_gpu": 1, "svdq_cache_threshold": 0.0, "svdq_attention": "flashattn2"}.items():
+    for key, value in {"svdq_repeatable": "On", "svdq_cpu_offload": True, "svdq_use_pin_memory": False, "svdq_num_blocks_on_gpu": 1, "svdq_cache_threshold": 0.0, "svdq_attention": "flashattn2"}.items():
         monkeypatch.setitem(shared.opts.data, key, value)
     return types.SimpleNamespace(svdq=svdq, opts=shared.opts)
 
 
-def test_repeatable_results_load_flux_on_the_python_transformer(engines):
+def test_repeatable_results_on_load_flux_on_the_python_transformer(engines):
     model = engines.svdq.SVDQFluxTransformer2DModel({"filename": "svdq-int4_r32-flux.1-dev.safetensors", "guidance_embed": True})
-    # the C++ engine's GEMMs are out of reach of the repeatable low-rank sums: with the setting on, Flux runs the Python one
+    # the C++ engine's GEMMs are out of reach of the repeatable low-rank sums: with the setting On, Flux runs the Python one
     assert isinstance(model.model, FakePython) and model.python_engine and FakeCpp.loads == []
     assert FakePython.loads == [("python", "svdq-int4_r32-flux.1-dev.safetensors", True)]
     assert model.offload is True  # its offloaded blocks stay with their manager: .to leaves the model alone
@@ -248,13 +248,55 @@ def test_switching_the_setting_changes_the_engine_at_the_next_step(engines, monk
     model = engines.svdq.SVDQFluxTransformer2DModel({"filename": "f.safetensors", "guidance_embed": True})
     model._sync_engine()
     assert len(FakePython.loads) == 1  # unchanged: nothing reloads
-    monkeypatch.setitem(engines.opts.data, "svdq_repeatable", False)
+    monkeypatch.setitem(engines.opts.data, "svdq_repeatable", "Off")
     model._sync_engine()
     assert isinstance(model.model, FakeCpp) and not model.python_engine and model.offload is False
     assert FakeCpp.loads == [("cpp", "f.safetensors", True)]
-    monkeypatch.setitem(engines.opts.data, "svdq_repeatable", True)
+    monkeypatch.setitem(engines.opts.data, "svdq_repeatable", "On")
     model._sync_engine()
     assert isinstance(model.model, FakePython) and len(FakePython.loads) == 2
+
+
+@pytest.mark.parametrize(
+    "setting, python, infotext",
+    [
+        ("On", True, "Python (repeatable)"),
+        # Auto: repeatable where it costs little; Flux keeps the faster C++ engine
+        ("Auto", False, "C++ engine"),
+        ("Off", False, "C++ engine"),
+        (True, False, "C++ engine"),  # an on/off value from the earlier build of the setting reads as Auto
+        (False, False, "C++ engine"),
+        ("nonsense", False, "C++ engine"),
+    ],
+)
+def test_the_setting_picks_the_flux_engine_and_the_infotext_names_it(engines, monkeypatch, setting, python, infotext):
+    monkeypatch.setitem(engines.opts.data, "svdq_repeatable", setting)
+    model = engines.svdq.SVDQFluxTransformer2DModel({"filename": "f.safetensors", "guidance_embed": True})
+    assert model.python_engine is python and isinstance(model.model, FakePython if python else FakeCpp)
+    assert model.svdq_infotext() == {"Nunchaku": infotext}
+
+
+@pytest.mark.parametrize("setting, mode, infotext", [("Auto", "Auto", "Python (repeatable)"), ("On", "On", "Python (repeatable)"), ("Off", "Off", "Python"), (True, "Auto", "Python (repeatable)"), (False, "Off", "Python")])
+def test_qwen_image_and_z_image_repeat_unless_the_setting_is_off(engines, monkeypatch, setting, mode, infotext):
+    monkeypatch.setitem(engines.opts.data, "svdq_repeatable", setting)
+    assert engines.svdq.repeatable_mode() == mode
+    # the Qwen-Image / Z-Image models run Nunchaku's kernels from Python: the mixin's entry
+    assert engines.svdq.NunchakuModelMixin.svdq_infotext(None) == {"Nunchaku": infotext}
+
+
+def test_the_infotext_names_the_svdq_engine_of_the_loaded_model(engines, monkeypatch):
+    from modules import processing
+
+    model = engines.svdq.SVDQFluxTransformer2DModel({"filename": "f.safetensors", "guidance_embed": True})
+    sd_model = types.SimpleNamespace(forge_objects=types.SimpleNamespace(unet=types.SimpleNamespace(model=types.SimpleNamespace(diffusion_model=model))))
+    assert processing.svdq_infotext(sd_model) == {"Nunchaku": "Python (repeatable)"}
+    monkeypatch.setitem(engines.opts.data, "svdq_repeatable", "Auto")
+    assert processing.svdq_infotext(sd_model) == {"Nunchaku": "C++ engine"}
+    model._sync_engine()  # the first step loads the engine the infotext named
+    assert isinstance(model.model, FakeCpp)
+    other = types.SimpleNamespace(forge_objects=types.SimpleNamespace(unet=types.SimpleNamespace(model=types.SimpleNamespace(diffusion_model=nn.Linear(1, 1)))))
+    assert processing.svdq_infotext(other) == {}
+    assert processing.svdq_infotext(types.SimpleNamespace()) == {}
 
 
 def test_without_the_python_transformer_flux_stays_on_the_cpp_engine(engines, monkeypatch):
@@ -264,3 +306,10 @@ def test_without_the_python_transformer_flux_stays_on_the_cpp_engine(engines, mo
 
 
 # endregion
+
+
+@pytest.mark.parametrize("value", ["C++ engine", "Python (repeatable)", "Python"])
+def test_the_engine_names_stay_unquoted_in_the_infotext(value):
+    from modules.infotext_utils import quote
+
+    assert quote(value) == value

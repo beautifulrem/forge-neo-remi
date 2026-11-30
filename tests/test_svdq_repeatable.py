@@ -174,9 +174,10 @@ def test_install_wraps_every_module_that_imported_the_kernels(monkeypatch):
     assert other.svdq_gemm_w4a4_cuda is fake.gemm
 
 
-def test_the_setting_is_on_by_default():
+def test_the_setting_is_auto_by_default():
     from modules import shared_options
 
     option = shared_options.options_templates["svdq_repeatable"]
-    assert option.default is True
+    assert option.default == "Auto"
+    assert option.component_args["choices"] == ["Auto", "On", "Off"]
     assert option.section[0] == "svdq"

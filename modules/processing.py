@@ -696,6 +696,14 @@ def program_version() -> str:
     return f"{version}-{release}"
 
 
+def svdq_infotext(sd_model) -> dict:
+    """Remi: the infotext entry naming the SVDQuant (Nunchaku) engine this job runs, repeatable or not; empty
+    for other models. Read before sampling: the model switches engine from the same settings at its first step."""
+    unet = getattr(getattr(sd_model, "forge_objects", None), "unet", None)
+    infotext = getattr(getattr(getattr(unet, "model", None), "diffusion_model", None), "svdq_infotext", None)
+    return infotext() if callable(infotext) else {}
+
+
 def create_infotext(p: "StableDiffusionProcessing", all_prompts, all_seeds, all_subseeds, comments=None, iteration=0, position_in_batch=0, use_main_prompt=False, index=None, all_negative_prompts=None):
     """
     this function is used to generate the infotext that is stored in the generated images, it's contains the parameters that are required to generate the imagee
@@ -1053,6 +1061,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
             p.setup_conds()
 
             p.extra_generation_params.update(p.sd_model.extra_generation_params)
+            p.extra_generation_params.update(svdq_infotext(p.sd_model))
 
             for comment in p.sd_model.comments:
                 p.comment(comment)
