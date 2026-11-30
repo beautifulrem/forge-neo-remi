@@ -253,6 +253,68 @@ def test_the_bfl_control_lora_widens_img_in_and_is_undone(online):
         assert dit.img_in.weight.shape == (HIDDEN, 64) and torch.equal(dit.img_in.weight, base)
 
 
+def _svdq_patcher(loras, *, original=64, current=64):
+    """A unet patcher around ``backend.nn.svdq.SVDQFluxTransformer2DModel``'s shape: the Nunchaku
+    transformer under ``.model`` (its x_embedder possibly still widened by an earlier LoRA), ``.loras``."""
+    nunchaku = SimpleNamespace(_original_in_channels=original, config=SimpleNamespace(in_channels=current), x_embedder=SimpleNamespace(in_features=current))
+    dm = torch.nn.Module()
+    dm.model, dm.loras = nunchaku, loras
+    return SimpleNamespace(model=SimpleNamespace(diffusion_model=dm), patches={}, backup={})
+
+
+def test_svdq_flux1_takes_the_channels_of_its_queued_control_lora(tmp_path):
+    from safetensors.torch import save_file
+
+    from backend.nn import flux_tools
+
+    canny = tmp_path / "flux1-canny-dev-lora.safetensors"
+    save_file({"img_in.lora_A.weight": torch.zeros(4, 128), "img_in.lora_B.weight": torch.zeros(3072, 4)}, str(canny))
+    turbo = tmp_path / "turbo.safetensors"
+    save_file({"transformer.transformer_blocks.0.attn.to_q.lora_A.weight": torch.zeros(4, 3072)}, str(turbo))
+    diffusers = tmp_path / "diffusers-canny.safetensors"
+    save_file({"transformer.x_embedder.lora_A.weight": torch.zeros(4, 128)}, str(diffusers))
+
+    assert flux_tools.lora_file_img_in_width(canny) == 128 and flux_tools.lora_file_img_in_width(turbo) == 0
+    assert flux_tools.lora_file_img_in_width(diffusers) == 128 and flux_tools.lora_file_img_in_width(tmp_path / "missing.safetensors") == 0
+    assert flux_tools.extra_channels(_svdq_patcher([])) == 0
+    assert flux_tools.extra_channels(_svdq_patcher([(str(canny), 0.85)])) == 16
+    assert flux_tools.extra_channels(_svdq_patcher([(str(turbo), 1.0)], current=128)) == 0  # an earlier LoRA's widened x_embedder
+    assert flux_tools.extra_channels(_svdq_patcher([], original=384, current=384)) == 80  # an SVDQ FLUX.1 Fill
+
+
+def test_svdq_narrows_x_embedder_when_the_next_loras_bring_none(monkeypatch):
+    from backend.nn import svdq
+
+    calls = []
+    nunchaku = SimpleNamespace(
+        comfy_lora_meta_list=[("canny.safetensors", 0.85)],
+        comfy_lora_sd_list=[{}],
+        _original_in_channels=64,
+        x_embedder=SimpleNamespace(in_features=128),  # widened by the Canny LoRA of the previous generation
+        reset_x_embedder=lambda: (calls.append("reset_x_embedder"), setattr(nunchaku.x_embedder, "in_features", 64)),
+        reset_lora=lambda: calls.append("reset_lora"),
+        update_lora_params=lambda sd: calls.append(("update", sorted(sd))),
+    )
+    monkeypatch.setattr(svdq, "load_state_dict_in_safetensors", lambda path: {"path": path}, raising=False)
+    monkeypatch.setattr(svdq, "compose_lora", lambda loras: {"transformer_blocks.0.attn.to_q.lora_A.weight": torch.zeros(1)}, raising=False)
+    wrapper = svdq.SVDQFluxTransformer2DModel.__new__(svdq.SVDQFluxTransformer2DModel)
+    torch.nn.Module.__init__(wrapper)
+    wrapper.loras = [("turbo.safetensors", 1.0)]
+    wrapper._sync_loras(nunchaku)
+    assert calls == ["reset_x_embedder", ("update", ["transformer_blocks.0.attn.to_q.lora_A.weight"])]
+    assert nunchaku.comfy_lora_meta_list == [("turbo.safetensors", 1.0)]
+
+    calls.clear()  # the same LoRAs again: nothing to do
+    wrapper._sync_loras(nunchaku)
+    assert calls == []
+
+    calls.clear()  # a control LoRA again: x_embedder is left to Nunchaku, which widens it
+    monkeypatch.setattr(svdq, "compose_lora", lambda loras: {"x_embedder.lora_A.weight": torch.zeros(4, 128)}, raising=False)
+    wrapper.loras = [("canny.safetensors", 0.85)]
+    wrapper._sync_loras(nunchaku)
+    assert calls == [("update", ["x_embedder.lora_A.weight"])]
+
+
 # endregion
 
 # region engine, sampler and processing hooks
@@ -335,6 +397,96 @@ def _check_fill_hooks(processing, monkeypatch):
     assert torch.equal(sent_mask, mask) and torch.allclose(sent_source, source * (1 - mask))
 
 
+def test_resize_and_fill_border_matches_images_resize_image():
+    import numpy as np
+    from PIL import Image
+
+    from backend.nn.flux_tools import resize_and_fill_border
+
+    with _webui():
+        from modules import images
+
+        # images.resize_image mode 2 on a photo whose every pixel differs: the filled border repeats the
+        # photo's edge rows / columns, so along the fill direction it is constant; the photo is not
+        rng = np.random.default_rng(0)
+        for source, target, axis, band in (((512, 768), (768, 768), 1, (128, 640)), ((768, 512), (768, 768), 0, (128, 640)), ((640, 480), (1024, 512), 1, (171, 853))):
+            photo = Image.fromarray(rng.integers(0, 256, (source[1], source[0], 3), dtype=np.uint8))
+            filled = np.asarray(images.resize_image(2, photo, *target)).astype(int)
+            border = np.asarray(resize_and_fill_border(source, target)) > 127
+            lo, hi = band
+            keep = np.zeros(target[::-1], bool)
+            if axis == 1:
+                keep[:, lo:hi] = True
+                stretched = np.abs(np.diff(filled[:, : lo - 1], axis=1)).sum() + np.abs(np.diff(filled[:, hi + 1 :], axis=1)).sum()
+                varied = np.abs(np.diff(filled[:, lo + 1 : hi - 1], axis=1)).min(axis=1).sum()
+            else:
+                keep[lo:hi, :] = True
+                stretched = np.abs(np.diff(filled[: lo - 1], axis=0)).sum() + np.abs(np.diff(filled[hi + 1 :], axis=0)).sum()
+                varied = np.abs(np.diff(filled[lo + 1 : hi - 1], axis=0)).min(axis=0).sum()
+            assert np.array_equal(border, ~keep)
+            assert stretched == 0 and varied >= 0  # the band the formula marks is exactly what Resize and Fill stretched
+        assert resize_and_fill_border((512, 512), (768, 768)) is None  # the same aspect: nothing is filled
+
+
+def _webui():
+    from remi.testing import webui_state
+
+    return webui_state()
+
+
+def _fill_p(processing, monkeypatch, channels, *, mask=None, invert=False, resize_mode=2, size=(512, 768)):
+    from PIL import Image
+
+    monkeypatch.setattr(processing.shared, "sd_model", SimpleNamespace(flux_extra_channels=lambda: channels))  # p.sd_model reads it
+    p = object.__new__(processing.StableDiffusionProcessingImg2Img)
+    p.init_images, p.image_mask, p.inpainting_mask_invert = [Image.new("RGB", size, (10, 200, 10))], mask, invert
+    p.resize_mode, p.width, p.height = resize_mode, 768, 768
+    return p
+
+
+def test_fill_outpaints_the_border_resize_and_fill_adds(monkeypatch):
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    from backend.nn.flux_tools import fill_outpaint
+
+    with _webui():
+        from modules import processing
+
+        for channels, mode in ((0, 2), (16, 2), (80, 0), (80, 1)):  # [dev], Depth / Canny, Fill on other modes
+            p = _fill_p(processing, monkeypatch, channels, resize_mode=mode)
+            assert not fill_outpaint(p) and p.image_mask is None and p.init_images[0].size == (512, 768)
+
+        p = _fill_p(processing, monkeypatch, 80)  # no mask: the border is the mask
+        assert fill_outpaint(p)
+        mask = np.asarray(p.image_mask)
+        assert p.init_images[0].size == (768, 768) and mask.shape == (768, 768)
+        assert (mask[:, :128] == 255).all() and (mask[:, 640:] == 255).all() and (mask[:, 128:640] == 0).all()
+        assert np.asarray(p.init_images[0])[384, 384].tolist() == [10, 200, 10]
+
+        user = Image.new("L", (512, 768), 0)
+        ImageDraw.Draw(user).rectangle((100, 100, 200, 200), fill=255)
+        p = _fill_p(processing, monkeypatch, 80, mask=user)  # a mask too: both are filled
+        assert fill_outpaint(p)
+        mask = np.asarray(p.image_mask)
+        assert (mask[:, :128] == 255).all() and mask[150, 128 + 150] == 255 and mask[600, 384] == 0
+
+        p = _fill_p(processing, monkeypatch, 80, mask=user, invert=True)  # "Inpaint not masked": inverted later, border still filled
+        assert fill_outpaint(p)
+        after = 255 - np.asarray(p.image_mask)  # what processing's inversion makes of it
+        assert (after[:, :128] == 255).all() and after[150, 128 + 150] == 0 and after[600, 384] == 255
+
+
+def test_img2img_init_outpaints_before_the_mask_is_read():
+    import inspect
+
+    with _webui():
+        from modules import processing
+
+        source = inspect.getsource(processing.StableDiffusionProcessingImg2Img.init)
+    assert source.index("fill_outpaint(self)") < source.index("image_mask = self.image_mask")
+
+
 def test_processing_keeps_the_sd_layout_for_sd_inpaint_models(monkeypatch):
     from remi.testing import webui_state
 
@@ -388,6 +540,85 @@ def test_advice_is_registered_without_claiming_a_model_or_preset():
     assert dit_registry.capability_for_state_dict({"img_in.weight": torch.zeros(1)}) is not cap
     # the Skip Layer Guidance script's comment hook collects every capability's advice
     assert any("FLUX.1 Fill" in str(m) for m in dit_registry.collect_workflow_advice(_advice_p(80, cfg=3.5)))
+
+
+# endregion
+
+# region Diffusers folders
+
+
+def _bfl_checkpoint(in_channels):
+    """A FLUX.1 [dev]-shaped BFL state dict (hidden 3072: diffusers' converter splits by it) whose 2-D
+    weights keep their real row counts but only 2 columns, so every row split and swap is exercised;
+    img_in keeps its width (it tells Fill, Depth / Canny and [dev] apart)."""
+    dit = _tiny_dit(in_channels, device="meta", hidden=3072)
+    gen = torch.Generator().manual_seed(1)
+    out = {}
+    for name, value in dit.state_dict().items():
+        shape = (value.shape[0], min(2, value.shape[1])) if value.ndim == 2 and name != "img_in.weight" else tuple(value.shape)
+        out[name.replace("_norm.weight", "_norm.scale")] = torch.randn(shape, generator=gen)  # BFL names the QK norms "scale"
+    return out
+
+
+def _write_component(directory, tensors, name="diffusion_pytorch_model.safetensors"):
+    import safetensors.torch
+
+    directory.mkdir(parents=True, exist_ok=True)
+    safetensors.torch.save_file({k: v.contiguous() for k, v in tensors.items()}, str(directory / name))
+
+
+@pytest.mark.parametrize(("pipeline", "in_channels"), [("FluxFillPipeline", 96), ("FluxControlPipeline", 32), ("FluxPipeline", 16)])
+def test_flux1_pipeline_folders_load_as_their_single_files(tmp_path, pipeline, in_channels):
+    import json
+
+    from diffusers.loaders.single_file_utils import convert_flux_transformer_checkpoint_to_diffusers
+
+    from backend.nn.dit_registry import diffusers_checkpoint_info, is_diffusers_checkpoint_dir, load_diffusers_checkpoint_dir
+
+    native = _bfl_checkpoint(in_channels)
+    root = tmp_path / f"FLUX.1-{in_channels}-dev"
+    _write_component(root / "transformer", convert_flux_transformer_checkpoint_to_diffusers(dict(native)))
+    (root / "transformer" / "config.json").write_text(json.dumps({"_class_name": "FluxTransformer2DModel", "in_channels": in_channels * 4}))
+    (root / "model_index.json").write_text(json.dumps({"_class_name": pipeline, "transformer": ["diffusers", "FluxTransformer2DModel"], "text_encoder": ["transformers", "CLIPTextModel"], "text_encoder_2": ["transformers", "T5EncoderModel"], "vae": ["diffusers", "AutoencoderKL"]}))
+    _write_component(root / "text_encoder", {"text_model.final_layer_norm.weight": torch.ones(4), "text_model.encoder.layers.0.layer_norm1.bias": torch.zeros(4)}, "model.safetensors")
+    _write_component(root / "text_encoder_2", {"shared.weight": torch.ones(8, 4), "encoder.final_layer_norm.weight": torch.ones(4)}, "model.safetensors")
+    _write_component(root / "vae", {"decoder.conv_in.weight": torch.ones(4, 16, 3, 3)})
+
+    assert is_diffusers_checkpoint_dir(root) and diffusers_checkpoint_info(root)[0] == "flux-1/diffusers"
+    sd, _ = load_diffusers_checkpoint_dir(root)
+    transformer = {k[len("model.diffusion_model.") :]: v for k, v in sd.items() if k.startswith("model.diffusion_model.")}
+    assert set(transformer) == set(native)  # the exact inverse of diffusers' converter
+    for key, value in native.items():
+        assert torch.equal(transformer[key], value), key
+    assert "text_encoders.clip_l.transformer.text_model.final_layer_norm.weight" in sd
+    assert "text_encoders.t5xxl.transformer.encoder.final_layer_norm.weight" in sd and "vae.decoder.conv_in.weight" in sd
+
+    from huggingface_guess import guess as guess_model
+    from huggingface_guess import model_list
+
+    from backend.loader import preprocess_state_dict
+
+    guess = guess_model(preprocess_state_dict(dict(sd)))
+    assert type(guess) is model_list.Flux and guess.unet_config["in_channels"] == in_channels  # img_in width / 4, as for the single file
+    assert guess.inpaint_model() == (in_channels == 96)
+    assert guess.clip_target(sd) == {"clip_l": "text_encoder", "t5xxl": "text_encoder_2"}
+
+    # the transformer folder alone loads too
+    assert is_diffusers_checkpoint_dir(root / "transformer")
+    alone, _ = load_diffusers_checkpoint_dir(root / "transformer")
+    assert set(alone) == {f"model.diffusion_model.{k}" for k in native}
+
+
+def test_other_flux_family_folders_are_not_taken_for_flux1(tmp_path):
+    import json
+
+    from backend.nn.flux1_diffusers import is_flux1_checkpoint_dir
+
+    for pipeline, transformer in (("Flux2Pipeline", "Flux2Transformer2DModel"), ("ChromaPipeline", "ChromaTransformer2DModel"), ("FluxPipeline", "ChromaTransformer2DModel")):
+        root = tmp_path / pipeline / transformer
+        _write_component(root / "transformer", {"x_embedder.weight": torch.zeros(1)})
+        (root / "model_index.json").write_text(json.dumps({"_class_name": pipeline, "transformer": ["diffusers", transformer]}))
+        assert not is_flux1_checkpoint_dir(root), (pipeline, transformer)
 
 
 # endregion

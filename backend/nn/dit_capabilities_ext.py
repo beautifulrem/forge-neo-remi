@@ -53,6 +53,7 @@ from backend.nn.fibo2 import (
     fast_forward_fibo2,
     is_diffusers_fibo2_transformer,
 )
+from backend.nn.flux1_diffusers import flux1_diffusers_primary_file, is_flux1_checkpoint_dir, load_flux1_diffusers_dir
 from backend.nn.flux_tools import flux_tools_workflow_advice
 from backend.nn.sd3 import (
     SD3_BLOCK_PREFIXES,
@@ -347,6 +348,20 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             model_type_name="Flux1ToolsAdvice",
             engine_label="FLUX.1 Tools",
             workflow_advice=flux_tools_workflow_advice,
+        )
+    )
+    # FLUX.1 Diffusers folders ([dev], [schnell], Fill, Depth, Canny, Kontext): loading only; the model is
+    # the FLUX.1 single file's once converted, so nothing else (class, preset, quantization) is claimed
+    register_dit_capability(
+        _build_capability(
+            name="flux1_diffusers",
+            dit_cls_name="FluxTransformer2DModel (Diffusers layout)",
+            model_type_name="FluxTransformer2DModel (Diffusers layout)",
+            engine_label="FLUX.1",
+            diffusers_arch="flux-1/diffusers",
+            is_diffusers_dir=is_flux1_checkpoint_dir,
+            diffusers_primary_file=flux1_diffusers_primary_file,
+            load_diffusers_dir=load_flux1_diffusers_dir,
         )
     )
 

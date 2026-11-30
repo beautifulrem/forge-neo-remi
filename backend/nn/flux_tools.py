@@ -59,14 +59,56 @@ def img_in_width(unet_patcher) -> int:
     return width
 
 
+_LORA_WIDTHS: dict[tuple[str, float, int], int] = {}
+
+
+def lora_file_img_in_width(path) -> int:
+    """The input width a LoRA file's ``img_in`` / ``x_embedder`` ``lora_A`` takes (128 for the FLUX.1
+    Depth / Canny LoRAs), or 0; read from the safetensors header only."""
+    import os
+
+    try:
+        stat = os.stat(path)
+        key = (os.fspath(path), stat.st_mtime, stat.st_size)
+        if key not in _LORA_WIDTHS:
+            from safetensors import safe_open
+
+            width = 0
+            with safe_open(os.fspath(path), framework="pt") as f:
+                for name in f.keys():
+                    if name.endswith(("img_in.lora_A.weight", "x_embedder.lora_A.weight", "img_in.lora_down.weight", "x_embedder.lora_down.weight")):
+                        width = max(width, int(f.get_slice(name).get_shape()[1]))
+            _LORA_WIDTHS[key] = width
+        return _LORA_WIDTHS[key]
+    except Exception:  # noqa: BLE001 - not a readable safetensors file: it widens nothing
+        return 0
+
+
+def _svdq_in_width(diffusion_model) -> int:
+    """Nunchaku SVDQuant FLUX.1 (``backend.nn.svdq.SVDQFluxTransformer2DModel``): the transformer's own
+    input width (``_original_in_channels``: a widened x_embedder from an earlier LoRA does not count),
+    widened by the LoRAs queued in ``loras`` (Nunchaku composes them at the next forward), or 0."""
+    model = getattr(diffusion_model, "model", None)
+    loras = getattr(diffusion_model, "loras", None)
+    if model is None or not isinstance(loras, list):
+        return 0
+    base = getattr(model, "_original_in_channels", None)
+    if base is None:
+        base = getattr(getattr(model, "config", None), "in_channels", None)
+    if not isinstance(base, int):
+        return 0
+    return max([base, *(lora_file_img_in_width(entry[0]) for entry in loras)])
+
+
 def extra_channels(unet_patcher) -> int:
     """Latent channels the transformer takes after the noise: 0 (FLUX.1 [dev]), 16 (Depth / Canny,
-    full model or LoRA) or 80 (Fill). 0 for a transformer without a plain ``img_in`` Linear (Nunchaku
-    SVDQuant FLUX.1 runs on the same engine)."""
+    full model or LoRA) or 80 (Fill). Nunchaku SVDQuant FLUX.1 runs on the same engine without a plain
+    ``img_in`` Linear: its width comes from the Nunchaku transformer and its queued LoRAs."""
     diffusion_model = unet_patcher.model.diffusion_model
     weight = getattr(getattr(diffusion_model, "img_in", None), "weight", None)
     if weight is None or len(weight.shape) != 2 or not hasattr(diffusion_model, "patch_size") or not hasattr(diffusion_model, "out_channels"):
-        return 0
+        width = _svdq_in_width(diffusion_model)  # packed: 2 x 2 patches of 16 latent channels
+        return max(0, width // 4 - LATENT_CHANNELS) if width else 0
     patch = int(diffusion_model.patch_size) ** 2
     return max(0, img_in_width(unet_patcher) // patch - int(diffusion_model.out_channels) // patch)
 
@@ -131,6 +173,49 @@ def default_condition(x: torch.Tensor, channels: int, process_in) -> torch.Tenso
     if channels == FILL_CHANNELS:
         image = torch.cat([image, torch.ones(x.shape[0], 64, *x.shape[-2:], device=x.device, dtype=image.dtype)], dim=1)
     return image.to(x)
+
+
+def resize_and_fill_border(source_size: tuple[int, int], target_size: tuple[int, int]):
+    """The part of a ``target_size`` canvas img2img's "Resize and Fill" (``images.resize_image`` mode 2)
+    fills around a ``source_size`` image, as an L mask (255 = filled), or None when the image covers it."""
+    from PIL import Image, ImageDraw
+
+    (iw, ih), (w, h) = source_size, target_size
+    ratio, src_ratio = w / h, iw / ih
+    src_w = w if ratio < src_ratio else iw * h // ih
+    src_h = h if ratio >= src_ratio else ih * w // iw
+    x, y = w // 2 - src_w // 2, h // 2 - src_h // 2
+    if x <= 0 and y <= 0:
+        return None
+    mask = Image.new("L", (w, h), 255)
+    ImageDraw.Draw(mask).rectangle((max(0, x), max(0, y), min(w, x + src_w) - 1, min(h, y + src_h) - 1), fill=0)
+    return mask
+
+
+def fill_outpaint(p) -> bool:
+    """FLUX.1 Fill outpaints through img2img's "Resize and Fill": the init images are resized and filled
+    to the canvas here, and the border the fill added joins the inpaint mask (or becomes it), so Fill
+    generates the border from the photo instead of keeping the stretched edge pixels. True when it did."""
+    channels = getattr(getattr(p, "sd_model", None), "flux_extra_channels", None)
+    if getattr(p, "resize_mode", None) != 2 or not getattr(p, "init_images", None) or not callable(channels) or channels() != FILL_CHANNELS:
+        return False
+    border = resize_and_fill_border(p.init_images[0].size, (p.width, p.height))
+    if border is None:
+        return False
+    from PIL import ImageChops
+
+    from modules import images
+    from modules.processing import create_binary_mask
+
+    p.init_images = [images.resize_image(2, image, p.width, p.height) for image in p.init_images]
+    if p.image_mask is None:
+        mask = ImageChops.invert(border) if p.inpainting_mask_invert else border
+    else:
+        user = images.resize_image(2, create_binary_mask(p.image_mask, round=False), p.width, p.height).convert("L")
+        # "Inpaint not masked" inverts the mask later: the border must come out filled either way
+        mask = ImageChops.darker(user, ImageChops.invert(border)) if p.inpainting_mask_invert else ImageChops.lighter(user, border)
+    p.image_mask = mask
+    return True
 
 
 def tool_kind(channels: int, names: str = "") -> str | None:

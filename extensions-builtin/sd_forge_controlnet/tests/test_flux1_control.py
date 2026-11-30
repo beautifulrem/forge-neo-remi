@@ -75,10 +75,14 @@ def test_the_patcher_refuses_a_model_without_control_channels(cn):
     from lib_controlnet import flux_tools
 
     notes = []
-    p = SimpleNamespace(sd_model=flux_engine(0), comment=notes.append)
-    with pytest.raises(ValueError, match="Depth-dev-lora"):
-        flux_tools.FluxConcatControlPatcher().process_before_every_sampling(p, torch.rand(1, 3, 16, 16), None)
-    assert len(notes) == 1 and "takes none" in notes[0]  # shown with the image: the script runner only logs the error
+    engine = flux_engine(0)
+    original = engine.forge_objects.unet
+    p = SimpleNamespace(sd_model=engine, comment=notes.append, extra_generation_params={"ControlNet 0": "Module: canny, Model: None", "ControlNet 1": "kept"})
+    unit = SimpleNamespace(_idx=0, weight=1.0, guidance_start=0.0, guidance_end=1.0)
+    flux_tools.FluxConcatControlPatcher().process_before_every_sampling(p, torch.rand(1, 3, 16, 16), None, unit=unit)  # no exception
+    assert len(notes) == 1 and "takes none" in notes[0] and "Depth-dev-lora" in notes[0]  # the UI and the API job's warnings
+    assert p.extra_generation_params == {"ControlNet 1": "kept"}  # the unit did not run: not in the infotext
+    assert engine.forge_objects.unet is original and engine.encoded == []
 
 
 def test_a_canny_unit_with_model_none_runs_its_preprocessor_into_the_flux_patcher(cn, monkeypatch):
@@ -101,6 +105,20 @@ def test_a_canny_unit_with_model_none_runs_its_preprocessor_into_the_flux_patche
 
     script.process_unit_before_every_sampling(p, unit, params)
     assert engine.forge_objects.unet.extra_concat_condition.shape == (1, 16, 8, 8)
+
+    # FLUX.1 [dev] without a control LoRA: the unit is set up (the LoRA is only applied later), then turned
+    # down at sampling, and its "ControlNet 0" written by process() leaves the infotext
+    from lib_controlnet.infotext import Infotext
+
+    plain, notes = flux_engine(0), []
+    p2 = SimpleNamespace(sd_model=plain, width=64, height=64, batch_size=1, seed=1, extra_result_images=[], comment=notes.append, extra_generation_params={})
+    Infotext.write_infotext([unit], p2)
+    unit._idx = 0
+    assert "ControlNet 0" in p2.extra_generation_params
+    params2 = cn.ControlNetCachedParameters()
+    script.process_unit_after_click_generate(p2, unit, params2)
+    script.process_unit_before_every_sampling(p2, unit, params2)
+    assert "ControlNet 0" not in p2.extra_generation_params and len(notes) == 1 and plain.forge_objects.unet.extra_concat_condition is None
 
     sd15 = SimpleNamespace(is_sdxl=False)
     p.sd_model = sd15

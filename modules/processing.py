@@ -1812,6 +1812,10 @@ class StableDiffusionProcessingImg2Img(StableDiffusionProcessing):
                 args.dynamic_args.lq_latent[0] = self.init_latent.squeeze(2)
                 return
 
+        from backend.nn.flux_tools import fill_outpaint
+
+        fill_outpaint(self)  # Remi: FLUX.1 Fill outpaints the border "Resize and Fill" adds (it joins the mask)
+
         crop_region = None
 
         image_mask = self.image_mask
