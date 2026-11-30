@@ -763,30 +763,54 @@ def _fp16_linear_wanted(x: torch.Tensor) -> bool:
     return x.dtype == torch.float16 and x.is_cuda and getattr(torch.backends.cuda.matmul, "allow_fp16_accumulation", False)
 
 
-@torch.compiler.disable
-def linear_input_act(linear: torch.nn.Linear, x: torch.Tensor, input_act: str, act_weight: torch.Tensor = None, act_eps: float = 0.0, residual: torch.Tensor = None, residual_scale: float = None) -> torch.Tensor:
-    """https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/ops.py#L976"""
-
-    def _residual_out(out):
-        if residual is None:
-            return out
-        return torch.addcmul(residual, out, residual_scale)
-
+def _int8_kernel_wanted(linear: torch.nn.Linear, x: torch.Tensor) -> bool:
+    """Whether ``linear_input_act`` runs Comfy Kitchen's fused INT8 kernel (a
+    TensorWise INT8 weight on a device with INT8 compute)."""
     weight = linear.weight
-    full_precision_mm = getattr(linear, "_full_precision_mm", False)
+    return isinstance(weight, QuantizedTensor) and weight._layout_cls == "TensorWiseINT8Layout" and not getattr(weight._params, "transposed", False) and not getattr(linear, "_full_precision_mm", False) and supports_int8_compute(x.device)
 
-    if not isinstance(weight, QuantizedTensor) or weight._layout_cls != "TensorWiseINT8Layout" or getattr(weight._params, "transposed", False) or full_precision_mm or not supports_int8_compute(x.device):
-        if not isinstance(weight, QuantizedTensor) and not full_precision_mm and _fp16_linear_wanted(x) and getattr(weight, "gguf_cls", None) is None:
-            weight, bias, offload_stream = weights_manual_cast(linear, x)
-            with main_stream_worker(weight, bias, offload_stream):
-                return ck.fp16_linear(_eager_input_act(x, input_act, act_weight, act_eps), weight, bias, residual=residual, residual_scale=residual_scale)
 
-        return _residual_out(linear(_eager_input_act(x, input_act, act_weight, act_eps)))
+def _fp16_kernel_wanted(linear: torch.nn.Linear, x: torch.Tensor) -> bool:
+    """Whether ``linear_input_act`` runs Comfy Kitchen's fp16-accumulation GEMM."""
+    weight = linear.weight
+    return not isinstance(weight, QuantizedTensor) and not getattr(linear, "_full_precision_mm", False) and _fp16_linear_wanted(x) and getattr(weight, "gguf_cls", None) is None
+
+
+def _residual_out(out: torch.Tensor, residual: torch.Tensor = None, residual_scale: float = None) -> torch.Tensor:
+    if residual is None:
+        return out
+    if not torch.is_tensor(residual_scale):  # a float scale (the annotated type) or none: addcmul needs a tensor
+        return torch.add(residual, out, alpha=1.0 if residual_scale is None else residual_scale)
+    return torch.addcmul(residual, out, residual_scale)
+
+
+def linear_input_act(linear: torch.nn.Linear, x: torch.Tensor, input_act: str, act_weight: torch.Tensor = None, act_eps: float = 0.0, residual: torch.Tensor = None, residual_scale: float = None) -> torch.Tensor:
+    """https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/ops.py#L976
+
+    The activation and the layer's own ``forward`` (a plain bf16 / fp32 / FP8
+    weight) are ordinary PyTorch ops and stay traceable: under ``torch.compile``
+    (the per-block presets) they join the block's graph, where the activation
+    fuses into one kernel. Only Comfy Kitchen's fused INT8 and fp16-accumulation
+    kernels run outside the graph (:func:`_linear_input_act_kernels`). Before,
+    the whole call was excluded, which split every Qwen-Image-2.1 / MOSS-Image
+    block in three graphs around an eager MLP."""
+
+    if _int8_kernel_wanted(linear, x) or _fp16_kernel_wanted(linear, x):
+        return _linear_input_act_kernels(linear, x, input_act, act_weight, act_eps, residual, residual_scale)
+    return _residual_out(linear(_eager_input_act(x, input_act, act_weight, act_eps)), residual, residual_scale)
+
+
+@torch.compiler.disable
+def _linear_input_act_kernels(linear: torch.nn.Linear, x: torch.Tensor, input_act: str, act_weight: torch.Tensor = None, act_eps: float = 0.0, residual: torch.Tensor = None, residual_scale: float = None) -> torch.Tensor:
+    if not _int8_kernel_wanted(linear, x):
+        weight, bias, offload_stream = weights_manual_cast(linear, x)
+        with main_stream_worker(weight, bias, offload_stream):
+            return ck.fp16_linear(_eager_input_act(x, input_act, act_weight, act_eps), weight, bias, residual=residual, residual_scale=residual_scale)
 
     weight, bias, offload_stream = weights_manual_cast(linear, x)
     with main_stream_worker(weight, bias, offload_stream):
         if not isinstance(weight, QuantizedTensor):
-            return _residual_out(torch.nn.functional.linear(_eager_input_act(x, input_act, act_weight, act_eps), weight, bias))
+            return _residual_out(torch.nn.functional.linear(_eager_input_act(x, input_act, act_weight, act_eps), weight, bias), residual, residual_scale)
 
         qdata, scale = TensorWiseINT8Layout.get_plain_tensors(weight)
         return ck.int8_linear(
