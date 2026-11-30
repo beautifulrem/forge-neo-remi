@@ -50,7 +50,9 @@ class ParameterGGUF(torch.nn.Parameter):
     def dequantize_as_pytorch_parameter(self):
         if self.gguf_cls is not None:
             self.gguf_cls.bake(self)
-        return torch.nn.Parameter(dequantize_tensor(self), requires_grad=False)
+        # Remi: an unquantized (F32 / F16) tensor dequantizes to itself, a ParameterGGUF that
+        # torch.nn.Parameter refuses; wrap its plain data instead
+        return torch.nn.Parameter(dequantize_tensor(self).as_subclass(torch.Tensor), requires_grad=False)
 
     def copy_with_data(self, data):
         new = ParameterGGUF(data, no_init=True)

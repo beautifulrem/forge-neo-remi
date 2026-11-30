@@ -104,8 +104,8 @@ class _StaticConnectorCache:
     resampler_mask: torch.Tensor | None
     query_rope: tuple[torch.Tensor, torch.Tensor]
     source_rope: tuple[torch.Tensor, torch.Tensor]
-    bank_rope: tuple[torch.Tensor, torch.Tensor]
-    resampler_kv: tuple[tuple[torch.Tensor, torch.Tensor], ...]
+    bank_rope: tuple[torch.Tensor, torch.Tensor] | None  # None for v1 (no resampler)
+    resampler_kv: tuple[tuple[torch.Tensor, torch.Tensor], ...] | None
     anchor_kv: tuple[tuple[torch.Tensor, torch.Tensor], ...]
 
     def alive(self, adapter: nn.Module) -> bool:
@@ -261,6 +261,11 @@ class SemanticConnector(nn.Module):
 
     Holds only its own weights: the native adapter (the DiT's ``llm_adapter``) is passed to
     ``forward``, so the two keep their own state-dict prefixes.
+
+    ``version=1`` is the separate v1 progressive adapter (``Anima-3.8B-expanded_adapter``,
+    ``anima_progressive_qwen35_cross_adapter_v1``), the pair of the v1 ``Anima-3.8B`` DiT:
+    the quality anchor alone (its weights are the v1 file's, under ``quality_anchor.``), no
+    resampler and no v2 attention, so the context does not depend on the timestep.
     """
 
     def __init__(
@@ -275,14 +280,21 @@ class SemanticConnector(nn.Module):
         resampler_dim: int = 2048,
         resampler_heads: int = 16,
         mlp_hidden_dim: int = 5632,
+        version: int = 2,
     ):
         super().__init__()
+        if version not in (1, 2):
+            raise ValueError(f"Unknown Anima-3.8B connector version {version}")
+        self.version = version
         self.layers = tuple(int(layer) for layer in layers)
         self.quality_anchor = QualityAnchor(adapter_blocks, len(self.layers), model_dim, source_dim, adapter_heads)
-        self.semantic_resampler = SemanticResampler(source_dim, model_dim, len(self.layers), num_queries, resampler_blocks, resampler_dim, resampler_heads, mlp_hidden_dim)
-        self.v2_query_norms = nn.ModuleList(nn.RMSNorm(model_dim, eps=1e-6) for _ in range(adapter_blocks))
-        self.v2_semantic_norms = nn.ModuleList(nn.RMSNorm(model_dim, eps=1e-6) for _ in range(adapter_blocks))
-        self.v2_attentions = nn.ModuleList(Attention(model_dim, model_dim, adapter_heads, model_dim // adapter_heads) for _ in range(adapter_blocks))
+        if version == 2:
+            self.semantic_resampler = SemanticResampler(source_dim, model_dim, len(self.layers), num_queries, resampler_blocks, resampler_dim, resampler_heads, mlp_hidden_dim)
+            self.v2_query_norms = nn.ModuleList(nn.RMSNorm(model_dim, eps=1e-6) for _ in range(adapter_blocks))
+            self.v2_semantic_norms = nn.ModuleList(nn.RMSNorm(model_dim, eps=1e-6) for _ in range(adapter_blocks))
+            self.v2_attentions = nn.ModuleList(Attention(model_dim, model_dim, adapter_heads, model_dim // adapter_heads) for _ in range(adapter_blocks))
+        else:
+            self.semantic_resampler = self.v2_query_norms = self.v2_semantic_norms = self.v2_attentions = None
         self._static_cache: OrderedDict[tuple, _StaticConnectorCache] = OrderedDict()
 
     def clear_cache(self) -> None:
@@ -300,10 +312,11 @@ class SemanticConnector(nn.Module):
             getattr(adapter.in_proj, "weight", None),
             getattr(adapter.in_proj, "bias", None),
             getattr(adapter.rotary_emb, "inv_freq", None),
-            self.semantic_resampler.layer_embeddings,
             self.quality_anchor.layer_mix_logits,
         ]
-        for block in self.semantic_resampler.blocks:
+        if self.semantic_resampler is not None:
+            params.append(self.semantic_resampler.layer_embeddings)
+        for block in self.semantic_resampler.blocks if self.semantic_resampler is not None else ():
             modules.extend((block.source_norm, block.cross_attention, block.cross_attention.k_proj, block.cross_attention.v_proj))
             params.extend((block.source_norm.weight, block.source_norm.bias, block.cross_attention.k_proj.weight, block.cross_attention.v_proj.weight))
         for norm, attn in zip(self.quality_anchor.source_norms, self.quality_anchor.semantic_attentions, strict=True):
@@ -324,7 +337,7 @@ class SemanticConnector(nn.Module):
 
     def _estimated_cache_bytes(self, batch: int, sem_len: int, elem_size: int) -> int:
         resampler = self.semantic_resampler
-        resampler_kv = len(resampler.blocks) * 2 * batch * (len(self.layers) * sem_len) * resampler.dim
+        resampler_kv = 0 if resampler is None else len(resampler.blocks) * 2 * batch * (len(self.layers) * sem_len) * resampler.dim
         anchor = self.quality_anchor
         model_dim = anchor.semantic_attentions[0].n_heads * anchor.semantic_attentions[0].head_dim
         anchor_kv = len(anchor.semantic_attentions) * 2 * batch * sem_len * model_dim
@@ -363,7 +376,8 @@ class SemanticConnector(nn.Module):
         source_cast = source.to(dtype=compute_dtype)
         semantic_cast = [state.to(dtype=compute_dtype) for state in semantic_layers]
         anchor_mask = _attention_mask(semantic_mask)
-        resampler_mask = None if semantic_mask is None else _attention_mask(torch.cat([semantic_mask] * len(self.layers), dim=1))
+        resampler = self.semantic_resampler
+        resampler_mask = None if semantic_mask is None or resampler is None else _attention_mask(torch.cat([semantic_mask] * len(self.layers), dim=1))
 
         def rope(length: int):
             return adapter.rotary_emb(embedded_in, torch.arange(length, device=embedded_in.device).unsqueeze(0))
@@ -371,9 +385,9 @@ class SemanticConnector(nn.Module):
         query_rope = rope(embedded_in.shape[1])
         source_rope = rope(source_cast.shape[1])
         anchor_rope = rope(semantic_cast[0].shape[1])
-        bank_rope = rope(self.semantic_resampler.query_tokens.shape[1])
+        bank_rope = rope(resampler.query_tokens.shape[1]) if resampler is not None else None
 
-        resampler_kv = self.semantic_resampler.project_static_kv(semantic_cast)
+        resampler_kv = resampler.project_static_kv(semantic_cast) if resampler is not None else None
 
         anchor = self.quality_anchor
         mix = anchor.layer_mix_logits.float().softmax(dim=-1).to(device=embedded_in.device, dtype=compute_dtype)
@@ -424,8 +438,10 @@ class SemanticConnector(nn.Module):
             semantic_layers = list(semantic)
         if len(semantic_layers) != len(self.layers):
             raise ValueError(f"Semantic Connector v2 expects {len(self.layers)} Qwen3.5 layers, got {len(semantic_layers)}")
-        if len(adapter.blocks) != len(self.v2_attentions):
-            raise ValueError(f"Semantic Connector v2 wraps a {len(self.v2_attentions)}-block LLM adapter, got {len(adapter.blocks)} blocks")
+        blocks = len(self.quality_anchor.semantic_attentions)
+        if len(adapter.blocks) != blocks:
+            raise ValueError(f"Semantic Connector v{self.version} wraps a {blocks}-block LLM adapter, got {len(adapter.blocks)} blocks")
+        v2 = self.semantic_resampler is not None
 
         use_cache = (
             include_inserted_blocks
@@ -468,14 +484,15 @@ class SemanticConnector(nn.Module):
 
                 # TransformerBlock.forward mutates x in-place (x.add_), so clone the cached seed.
                 x = cached.embedded_in.clone()
-                bank = self.semantic_resampler.forward_with_kv(
-                    cached.resampler_kv,
-                    timesteps,
-                    cached.resampler_mask,
-                    batch=x.shape[0],
-                    device=x.device,
-                    dtype=x.dtype,
-                )
+                if v2:
+                    bank = self.semantic_resampler.forward_with_kv(
+                        cached.resampler_kv,
+                        timesteps,
+                        cached.resampler_mask,
+                        batch=x.shape[0],
+                        device=x.device,
+                        dtype=x.dtype,
+                    )
                 anchor = self.quality_anchor
                 for index, block in enumerate(adapter.blocks):
                     x = block(x, cached.source_cast, position_embeddings=cached.query_rope, position_embeddings_context=cached.source_rope)
@@ -488,12 +505,13 @@ class SemanticConnector(nn.Module):
                         cached.anchor_mask,
                         cached.query_rope,
                     )
-                    x = x + self.v2_attentions[index](
-                        self.v2_query_norms[index](x),
-                        context=self.v2_semantic_norms[index](bank),
-                        position_embeddings=cached.query_rope,
-                        position_embeddings_context=cached.bank_rope,
-                    )
+                    if v2:
+                        x = x + self.v2_attentions[index](
+                            self.v2_query_norms[index](x),
+                            context=self.v2_semantic_norms[index](bank),
+                            position_embeddings=cached.query_rope,
+                            position_embeddings_context=cached.bank_rope,
+                        )
                 return adapter.norm(adapter.out_proj(x))
 
         embedded = adapter.embed(target_ids)
@@ -503,7 +521,7 @@ class SemanticConnector(nn.Module):
         source = source.to(dtype=x.dtype)
         semantic_layers = [state.to(dtype=x.dtype) for state in semantic_layers]
         anchor_mask = _attention_mask(semantic_mask)
-        bank = self.semantic_resampler(semantic_layers, timesteps, semantic_mask) if include_inserted_blocks else None
+        bank = self.semantic_resampler(semantic_layers, timesteps, semantic_mask) if include_inserted_blocks and v2 else None
 
         def rope(length: int):
             return adapter.rotary_emb(x, torch.arange(length, device=x.device).unsqueeze(0))
@@ -519,7 +537,8 @@ class SemanticConnector(nn.Module):
                 continue
             mixed = sum(state * mix[index, layer] for layer, state in enumerate(semantic_layers))
             x = x + anchor.semantic_attentions[index](anchor.query_norms[index](x), mask=anchor_mask, context=anchor.source_norms[index](mixed), position_embeddings=query_rope, position_embeddings_context=anchor_rope)
-            x = x + self.v2_attentions[index](self.v2_query_norms[index](x), context=self.v2_semantic_norms[index](bank), position_embeddings=query_rope, position_embeddings_context=bank_rope)
+            if bank is not None:
+                x = x + self.v2_attentions[index](self.v2_query_norms[index](x), context=self.v2_semantic_norms[index](bank), position_embeddings=query_rope, position_embeddings_context=bank_rope)
         return adapter.norm(adapter.out_proj(x))
 
 
@@ -529,7 +548,22 @@ def connector_config(state_dict: dict, prefix: str = "", metadata: dict | None =
 
     query_tokens = state_dict.get(f"{prefix}{CONNECTOR_PREFIX}semantic_resampler.query_tokens")
     if query_tokens is None:
-        return None
+        layer_mix = state_dict.get(f"{prefix}{CONNECTOR_PREFIX}quality_anchor.layer_mix_logits")
+        if layer_mix is None:
+            return None
+        # the v1 progressive adapter (a quality anchor alone), see ``progressive_adapter_keys``
+        anchor = f"{prefix}{CONNECTOR_PREFIX}quality_anchor."
+        model_dim = state_dict[f"{anchor}semantic_attentions.0.q_proj.weight"].shape[0]
+        if layer_mix.shape[1] != len(SEMANTIC_LAYERS):
+            raise ValueError(f"The Anima-3.8B v1 adapter mixes {layer_mix.shape[1]} Qwen3.5 layers, not {len(SEMANTIC_LAYERS)}")
+        return {
+            "adapter_blocks": int(layer_mix.shape[0]),
+            "model_dim": int(model_dim),
+            "adapter_heads": int(model_dim // state_dict[f"{anchor}semantic_attentions.0.q_norm.weight"].shape[0]),
+            "source_dim": int(state_dict[f"{anchor}source_norms.0.weight"].shape[0]),
+            "layers": SEMANTIC_LAYERS,
+            "version": 1,
+        }
     metadata = metadata or {}
 
     def count(stem: str) -> int:
@@ -560,3 +594,42 @@ def connector_config(state_dict: dict, prefix: str = "", metadata: dict | None =
         "resampler_heads": int(metadata.get("anima_v2_adapter_semantic_resampler_heads", 16)),
         "mlp_hidden_dim": int(mlp_out.shape[1]),
     }
+
+
+PROGRESSIVE_ARCHITECTURE = "anima_progressive_qwen35_cross_adapter_v1"
+_PROGRESSIVE_STEMS = ("layer_mix_logits", "query_norms.", "source_norms.", "semantic_attentions.")
+
+
+def progressive_adapter_keys(state_dict: dict, metadata: dict | None = None) -> dict | None:
+    """The v1 progressive adapter file (``lylogummy/Anima-3.8B``
+    ``text_encoders/Anima-3.8B-expanded_adapter.safetensors``, chosen beside the v1 DiT as a
+    VAE / Text Encoder module): its tensors renamed to the DiT's ``anima_v2_connector.quality_anchor.``,
+    or None for any other file. Its training variants that the reference nodes refuse (timestep
+    gates, de-anchored, joint DiT checkpoints) raise."""
+
+    metadata = metadata or {}
+    architecture = metadata.get("architecture")
+    if architecture not in (None, PROGRESSIVE_ARCHITECTURE) or "layer_mix_logits" not in state_dict:
+        return None
+    if architecture is None and not all(key.startswith(_PROGRESSIVE_STEMS) for key in state_dict):
+        return None
+    if any(key.startswith(("timestep_gates.", "anchor_deviation", "dit_blocks.")) for key in state_dict):
+        raise ValueError("This Anima-3.8B adapter is a training variant (timestep gates, de-anchored or with DiT blocks): only the released v1 progressive adapter is supported")
+    if raw := metadata.get("layer_indices"):
+        if tuple(int(value) for value in raw.strip("[] ").split(",")) != SEMANTIC_LAYERS:
+            raise ValueError(f"This Anima-3.8B adapter reads Qwen3.5 layers {raw}, not {list(SEMANTIC_LAYERS)}")
+    if unknown := sorted(key for key in state_dict if not key.startswith(_PROGRESSIVE_STEMS)):
+        raise ValueError(f"Not the Anima-3.8B v1 progressive adapter: unexpected tensors {unknown[:3]}")
+    return {f"{CONNECTOR_PREFIX}quality_anchor.{key}": value for key, value in state_dict.items()}
+
+
+def connector_state_keys(config: dict) -> set[str]:
+    """The DiT state-dict names the connector of ``config`` and the DiT's copy of the LLM adapter
+    must load (built on the meta device with plain modules, so quantized ops that only get
+    their weights at load time cannot hide one)."""
+
+    from backend.nn.anima import LLMAdapter
+
+    with torch.device("meta"):
+        connector, adapter = SemanticConnector(**config), LLMAdapter()
+    return {f"anima_v2_connector.{key}" for key in connector.state_dict()} | {f"llm_adapter.{key}" for key in adapter.state_dict()}

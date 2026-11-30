@@ -43,9 +43,12 @@ Remi 自动识别 2B（28 层）、2.9B（40 层）与 3.8B（52 层）DiT 深�
 | --- | --- | --- |
 | Anima 2B（preview、base、aesthetic、turbo） | checkpoint 放 `models/Stable-diffusion`；`qwen_image_vae` + `qwen_3_06b_base` 作 VAE / 文本编码器 | Anima 预设 |
 | [Anima-2.9B](https://huggingface.co/Gazingstars123/Anima-2.9B) preview-v1 | 同上 | Anima-2.9B（Euler、SGM Uniform、30 步、CFG 4） |
-| [Anima-3.8B](https://huggingface.co/lylogummy/Anima-3.8B) v1.1 | 同上，**另加 `qwen35_4b.safetensors`** 放 `models/text_encoder`（第三模块） | Anima-3.8B（Res Multistep、Beta、32 步、CFG 5） |
+| [Anima-3.8B](https://huggingface.co/lylogummy/Anima-3.8B) v1.1（bf16、[MXFP8](https://huggingface.co/kefallrain/Anima-3.8B-v1.1-MXFP8)、GGUF） | 同上，**另加 `qwen35_4b.safetensors`** 放 `models/text_encoder`（第三模块） | Anima-3.8B（Res Multistep、Beta、32 步、CFG 5） |
+| Anima-3.8B v1（`Anima-3.8B.safetensors`）+ v1 progressive adapter | 同上，另加 `qwen35_4b` **与 `Anima-3.8B-expanded_adapter.safetensors`** 放 `models/text_encoder`（第四模块）；不选 adapter 时 v1 DiT 按普通 52 层 Anima 运行 | Anima-3.8B |
 
-- **Anima-3.8B 语义连接器：** 原生利用 `qwen35_4b` FP8 隐状态（第 7/15/23/31 层）逐步重写文本条件；未选 `qwen35_4b` 会中止并报错。负面提示词默认仅走 Anima 自身编码器（可在 **设置 → Stable Diffusion → [Anima 3.8B] 负面提示词也使用语义连接器** 开启）；Regional/Artist 附加提示词仅走 Anima 编码器。不支持 v1 独立 progressive adapter、MXFP8 与 GGUF 3.8B。
+- **Anima-3.8B 语义连接器：** 原生利用 `qwen35_4b` FP8 隐状态（第 7/15/23/31 层）逐步重写文本条件；未选 `qwen35_4b` 会中止并报错。负面提示词默认仅走 Anima 自身编码器（可在 **设置 → Stable Diffusion → [Anima 3.8B] 负面提示词也使用语义连接器** 开启）；Regional/Artist 附加提示词仅走 Anima 编码器。
+- **Anima-3.8B v1 progressive adapter：** 独立的 `Anima-3.8B-expanded_adapter.safetensors`（v1 的 quality anchor：混合 Qwen3.5 四层隐状态并交叉注意到 Anima 条件上，每步相同）作为 VAE / Text Encoder 模块与 v1 DiT 一起选用，按训练强度 1.0 运行（没有强度调节）。v1.1 自带连接器，与其同选时 adapter 会被忽略并给出警告；与 28 或 40 层模型同选时仍会套用并警告（它是在 52 层 DiT 上训练的）。
+- **Anima-3.8B MXFP8 与 GGUF：** MXFP8 checkpoint（逐层 `comfy_quant`，连接器保持 bf16）在 Blackwell（RTX 50 / B200）上原生 MXFP8 矩阵乘，其他 GPU 与 CPU 上逐层反量化（MPS 无法转换 FP8 时经 CPU 反量化）。city96 ComfyUI-GGUF 布局（arch `cosmos`，含连接器）的 3.8B GGUF 与其他 GGUF checkpoint 一样加载；DiT 与文本编码器各自保留一份 LLM adapter。
 - **LoRA 跨深度重映射：** 自动跨 28/40/52 层重映射并写入 infotext（`Lora remap: name: 28→40`）；可用 `<lora:name:1:src=40>` 手动指定来源深度。插入层策略在 **设置 → 附加网络 → 更深的 Anima 模型上的 LoRA：插入块** 配置（默认 `copy` 或 `skip`）。无法套用的 LoRA 会记入任务警告；LLM adapter LoRA 会同步至 3.8B 连接器。
 - **Anima 控制：** ControlNet 列表仅保留 Anima 兼容的 ControlNet-LLLite（支持跨深度重映射）与 **Control-LoRA**（如 [Anima-Control-Pose](https://huggingface.co/Claquasse/Anima-Control-Pose)，`anima_pose_preview2.safetensors` 放 `models/ControlNet`，非商业权重）。需黑底细骨架（含脸/手部点），1024 px 左右权重 1.0–1.5 效果最佳（配套 LoRA 全程以 1.0 生效）。
 

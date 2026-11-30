@@ -681,7 +681,9 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             if getattr(model, "anima_v2_connector", None) is not None:
                 # Remi: a connector loaded with missing (zero-filled) weights would silently
                 # do nothing; a quantized 3.8B that dropped it is refused instead
-                expected = {f"{name}.{key}" for name in ("anima_v2_connector", "llm_adapter") for key in getattr(model, name).state_dict()}
+                from backend.nn.anima_connector import connector_state_keys
+
+                expected = connector_state_keys(unet_config["semantic_connector"])
                 if missing := sorted(expected - state_dict.keys()):
                     raise ValueError(f"Anima-3.8B checkpoint without its semantic connector weights: missing {len(missing)} ({', '.join(missing[:3])}...)")
             load_state_dict(model, state_dict)
@@ -731,6 +733,20 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
         )
 
         asd = convert_vae_state_dict(asd)
+
+    #   Anima-3.8B's v1 progressive adapter (Remi): the quality anchor of the DiT's connector
+    from backend.nn.anima_connector import progressive_adapter_keys
+
+    if (adapter := progressive_adapter_keys(asd, metadata)) is not None:
+        unet_prefix = guess.unet_key_prefix[0]
+        if any(k.startswith(f"{unet_prefix}anima_v2_connector.") for k in sd):
+            logger.warning(f"{os.path.basename(os.fspath(path))} (the Anima-3.8B v1 adapter) is ignored: this checkpoint bundles its own Semantic Connector v2")
+            return sd
+        depth = len({k[len(unet_prefix) :].split(".")[1] for k in sd if k.startswith(f"{unet_prefix}blocks.")})
+        if depth != 52:
+            logger.warning(f"{os.path.basename(os.fspath(path))} was trained with the 52-block Anima-3.8B (v1), not this {depth}-block model")
+        sd.update({f"{unet_prefix}{k}": v for k, v in adapter.items()})
+        return sd
 
     #   diffusers Anima text_conditioner (LLMAdapter standalone file)
     if is_diffusers_anima_text_conditioner(asd):
@@ -1056,6 +1072,10 @@ def process_anima(dit: dict[str, torch.Tensor], enc: dict[str, torch.Tensor], ke
             # A GGUF DiT quantizes the adapter too; dequantize it (it is small)
             # so the text encoder is not switched to GGUF ops just for it.
             if hasattr(value, "dequantize_as_pytorch_parameter"):
+                if keep_in_dit:
+                    # Baking rewrites a GGUF tensor in place (its scales in the computation
+                    # dtype of the moment): the DiT's copy must stay as stored
+                    value = value.copy_with_data(value.data.clone())
                 value = value.dequantize_as_pytorch_parameter()
             enc[k] = value
 
@@ -1128,6 +1148,21 @@ def refuse_unsupported_layouts(sd, path) -> None:
             raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet")
     if (name := _unsupported_wan_variant(sd)) is not None:
         raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet (see ROADMAP.md)")
+    refuse_broken_anima_gguf(sd, path)
+
+
+def refuse_broken_anima_gguf(sd, path) -> None:
+    """An Anima GGUF whose quantized tensors are twice as wide as the model (vanes430's
+    Anima-2.9B GGUFs: the converter quantized the bf16 bytes as numbers) holds no usable
+    weights; say so instead of a size mismatch in the text encoder."""
+    embed = next((key for key in sd if key == "llm_adapter.embed.weight" or key.endswith(".llm_adapter.embed.weight")), None)
+    if embed is None or getattr(sd[embed], "gguf_cls", None) is None:
+        return
+    norm = sd.get(embed.removesuffix("embed.weight") + "norm.weight")
+    if norm is not None and len(norm.shape) == 1 and len(sd[embed].shape) == 2 and sd[embed].shape[1] == 2 * norm.shape[0]:
+        raise UnsupportedModelError(
+            f"{os.path.basename(os.fspath(path))}: a broken GGUF conversion (every quantized tensor is twice as wide as the model: the bf16 bytes were quantized as numbers); use another GGUF of this model or its safetensors"
+        )
 
 
 def refuse_unusable_svdq(path, metadata: dict | None) -> None:

@@ -46,6 +46,17 @@ MMAP_TORCH_FILES = args.mmap_torch_files
 DISABLE_MMAP = args.disable_mmap
 
 
+class GGUFReader(gguf.GGUFReader):
+    """Remi: some converters copy the reader's own header fields (``GGUF.version``,
+    ``GGUF.tensor_count``, ``GGUF.kv_count``) into the key-value list (vanes430's Anima-2.9B
+    GGUFs do); gguf's reader refused the duplicate. The header's own values are kept."""
+
+    def _push_field(self, field, skip_sum: bool = False) -> int:
+        if field.name.startswith("GGUF.") and field.name in self.fields:
+            return 0 if skip_sum else sum(int(part.nbytes) for part in field.parts)
+        return super()._push_field(field, skip_sum)
+
+
 def read_arbitrary_config(directory: os.PathLike) -> dict:
     config_path = os.path.join(directory, "config.json")
 
@@ -99,7 +110,7 @@ def load_torch_file(ckpt: str, *, safe_load=True, device=None, return_metadata=F
             raise
 
     elif ckpt.lower().endswith(".gguf"):
-        reader = gguf.GGUFReader(ckpt)
+        reader = GGUFReader(ckpt)
         sd = {}
         for tensor in reader.tensors:
             tensor_name = str(tensor.name)
