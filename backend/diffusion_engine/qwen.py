@@ -43,7 +43,8 @@ def single_image_prompt(count: int) -> bool:
 
 
 DEFAULT_SHIFT = 1.15
-"""Qwen-Image's flow shift (``model_list.QwenImage.sampling_settings``): the **[Qwen-Image] Shift** default (Remi)"""
+"""Qwen-Image's flow shift (``model_list.QwenImage.sampling_settings``): the **[Qwen-Image] Shift** default (Remi); a μ, as
+ComfyUI's ModelSamplingFlux takes it (the sigmas shifted by e^μ = 3.16), not a linear shift"""
 
 
 def qwen_shift() -> float:

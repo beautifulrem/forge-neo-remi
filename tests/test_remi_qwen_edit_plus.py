@@ -523,4 +523,35 @@ def test_shift_setting_is_declared():
     assert "[Qwen-Image] Shift" in zh
 
 
+@pytest.mark.parametrize("mu", [1.15, math.log(3.0)])
+def test_shift_setting_is_comfyui_mu(mu):
+    """Qwen-Image samples with ModelSamplingFlux (``model_type`` FLUX), so [Qwen-Image] Shift is μ: the schedule is
+    diffusers' static shift e^μ (1.15 = 3.16, ln 3 = the Lightning LoRAs' shift 3), not a shift of μ itself; its
+    description says so."""
+    import json
+
+    diffusers = pytest.importorskip("diffusers")
+    from backend.modules.k_prediction import PredictionFlux
+    from modules_forge.packages.huggingface_guess import model_list
+
+    assert model_list.QwenImage.model_type(None, {}).name == "FLUX"
+    predictor = PredictionFlux(types.SimpleNamespace(sampling_settings={"shift": mu}))
+    steps = 20
+    t = np.linspace(1.0, 1.0 / steps, steps)
+    scheduler = diffusers.FlowMatchEulerDiscreteScheduler(shift=math.exp(mu), use_dynamic_shifting=False)
+    scheduler.set_timesteps(sigmas=t)
+    remi = torch.tensor([predictor.sigma(float(x)) for x in t])
+    torch.testing.assert_close(remi, scheduler.sigmas[:-1].float().cpu(), rtol=1e-5, atol=1e-6)
+    linear = diffusers.FlowMatchEulerDiscreteScheduler(shift=mu, use_dynamic_shifting=False)
+    linear.set_timesteps(sigmas=t)
+    assert (remi - linear.sigmas[:-1].float()).abs().max() > 0.05  # a linear shift of 1.15 is another schedule
+
+    source = (ROOT / "modules" / "shared_options.py").read_text(encoding="utf-8")
+    line = next(ln for ln in source.splitlines() if '"qwen_shift": OptionInfo(' in ln)
+    assert "e^μ" in line and "3 in ComfyUI's Qwen-Image-Edit workflows" not in line
+    info = line.split('.info("', 1)[1].rsplit('")', 1)[0]
+    zh = json.loads((ROOT / "localizations" / "zh_CN.json").read_text(encoding="utf-8"))
+    assert "e^μ" in zh[info]
+
+
 # endregion

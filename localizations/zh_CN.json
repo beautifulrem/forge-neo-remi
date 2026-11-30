@@ -200,7 +200,7 @@
   "how the reference images are labelled in the prompt ; Auto = Single image for the first Qwen-Image-Edit (detected by its file name) given one image, Picture N otherwise": "参考图在提示词中的标注方式；Auto = 初代 Qwen-Image-Edit（由文件名识别）在只有一张图时用“单图”，其他情况用 Picture N",
   "Picture N is QwenImageEditPlusPipeline's \"Picture 1: ...\" format": "Picture N 即 QwenImageEditPlusPipeline 的 \"Picture 1: ...\" 格式",
   "[Qwen-Image] Shift": "[Qwen-Image] Shift 偏移",
-  "the flow shift of Qwen-Image and Qwen-Image-Edit ; 1.15 by default, 3 in ComfyUI's Qwen-Image-Edit workflows and for the Lightning LoRAs": "Qwen-Image 与 Qwen-Image-Edit 的流匹配偏移（shift）；默认 1.15，ComfyUI 的 Qwen-Image-Edit 工作流与 Lightning LoRA 使用 3",
+  "μ of the flow schedule of Qwen-Image and Qwen-Image-Edit (as ComfyUI's model sampling: the sigmas shifted by e^μ) ; 1.15 by default (e^1.15 ≈ 3.16, about ModelSamplingAuraFlow's shift 3 and the Lightning LoRAs' schedule, μ = ln 3 ≈ 1.10)": "Qwen-Image 与 Qwen-Image-Edit 流匹配调度的 μ（与 ComfyUI 的模型采样相同：sigma 按 e^μ 偏移）；默认 1.15（e^1.15 ≈ 3.16，约等于 ModelSamplingAuraFlow 的 shift 3 与 Lightning LoRA 的调度，μ = ln 3 ≈ 1.10）",
   "[Anima] Enable Reference": "[Anima] 启用参考图",
   "requires specfic Edit LoRA": "需要特定的编辑 LoRA",
   "[Krea2] Enable Reference": "[Krea2] 启用参考图",
