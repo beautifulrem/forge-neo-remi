@@ -93,6 +93,18 @@ CONTROLS: dict[str, dict[str, Any]] = {
 INVERT_HINT = "Set the preprocessor to [invert] If your image has white background and black lines."
 
 
+def _loaded_model_takes_the_image() -> bool:
+    """A unit with Model "None" runs on FLUX.1 Depth / Canny (or [dev] with their LoRA): the loaded model
+    takes the control image itself (``lib_controlnet.flux_tools``, as ``process_unit_after_click_generate``
+    routes it). A job runs on the loaded model."""
+
+    from lib_controlnet import flux_tools
+
+    from modules import shared
+
+    return flux_tools.takes_control_unit(getattr(shared, "sd_model", None))
+
+
 def _plain(value: Any) -> Any:
     return value.value if hasattr(value, "value") and not isinstance(value, (bool, int, float, str)) else value
 
@@ -482,8 +494,13 @@ class ControlNetUnitParam(ui.Custom):
             raise ui.ParamError(ui.Sentence("unknown preprocessor {{name}}", name=repr(module)))
         if not preprocessor.do_not_need_model:
             if value["model"] == "None":
-                raise ui.ParamError("select a ControlNet model")
+                if not _loaded_model_takes_the_image():
+                    raise ui.ParamError("select a ControlNet model")
+                return self._check_image(value, preview)
             if value["model"] not in global_state.controlnet_filename_dict:
                 raise ui.ParamError(ui.Sentence("ControlNet model {{model}} was not found (refresh the model list)", model=repr(value["model"])))
+        self._check_image(value, preview)
+
+    def _check_image(self, value: dict[str, Any], preview: bool) -> None:
         if not self.is_img2img and not preview and not value["image"]:
             raise ui.ParamError("upload a control image")

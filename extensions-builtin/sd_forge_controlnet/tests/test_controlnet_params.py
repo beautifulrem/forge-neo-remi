@@ -518,6 +518,32 @@ def test_enabled_units_are_checked_before_the_job(cn, registry, files):
     lay.values_to_args({"unit_0": {**good, "image": None, "generated_image": image, "use_preview_as_input": True}}, ctx)
 
 
+def test_a_model_free_unit_passes_the_check_when_flux1_takes_the_image(cn, registry, files, monkeypatch):
+    """FLUX.1 Depth / Canny (or [dev], which a control LoRA widens) take a unit with Model "None" at run
+    time; a /api/v2/jobs job must not be refused with "select a ControlNet model" before it runs."""
+
+    from types import SimpleNamespace
+
+    from modules import shared
+    from remi import ui
+
+    lay = layout(cn)
+    ctx = ui.Context(resolve_upload=files.check_upload)
+    image = files.add_upload_bytes(png(Image.new("RGB", (4, 4))), "a.png").id
+    unit = {"enabled": True, "module": "canny", "model": "None", "image": image}
+    for channels in (16, 0):  # Depth / Canny, and [dev] before its LoRA
+        monkeypatch.setattr(shared, "sd_model", SimpleNamespace(flux_extra_channels=lambda c=channels: c), raising=False)
+        lay.values_to_args({"unit_0": unit}, ctx)
+        with pytest.raises(ui.ValidationError) as error:  # the image is still required
+            lay.values_to_args({"unit_0": {**unit, "image": None}}, ctx)
+        assert "upload a control image" in str(error.value)
+    for engine in (SimpleNamespace(flux_extra_channels=lambda: 80), SimpleNamespace(), None):  # Fill, other models, none
+        monkeypatch.setattr(shared, "sd_model", engine, raising=False)
+        with pytest.raises(ui.ValidationError) as error:
+            lay.values_to_args({"unit_0": unit}, ctx)
+        assert "select a ControlNet model" in str(error.value)
+
+
 def test_api_units_and_the_batch_directory_reach_processing(cn, monkeypatch):
     """``/sdapi`` sends unit dicts: one per unit slot, then (img2img) the
     batch directory; arguments past the slots are ignored, as before."""
