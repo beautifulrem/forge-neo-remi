@@ -414,4 +414,6 @@ class Qwen2VLVisionTransformer(nn.Module):
             hidden_states = block(hidden_states, position_embeddings, cu_seqlens_now, optimized_attention=attention_function)
 
         hidden_states = self.merger(hidden_states)
+        # Remi: back from window order to raster order, as transformers' Qwen2_5_VisionTransformerPretrainedModel does
+        hidden_states = hidden_states[torch.argsort(window_index.to(hidden_states.device)), :]
         return hidden_states
