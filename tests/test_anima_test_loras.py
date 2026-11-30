@@ -27,6 +27,9 @@ def _checkpoint(path, blocks=3, dim=16, hidden=48):
         tensors[f"{prefix}.mlp.layer1.weight"] = torch.zeros(hidden, dim)
         tensors[f"{prefix}.mlp.layer2.weight"] = torch.zeros(dim, hidden)
         tensors[f"model.diffusion_model.llm_adapter.blocks.{block}.self_attn.o_proj.weight"] = torch.zeros(8, 8)
+        tensors[f"model.diffusion_model.llm_adapter.blocks.{block}.cross_attn.o_proj.weight"] = torch.zeros(8, 8)
+        tensors[f"model.diffusion_model.llm_adapter.blocks.{block}.cross_attn.k_norm.weight"] = torch.zeros(4)
+        tensors[f"model.diffusion_model.llm_adapter.blocks.{block}.mlp.2.weight"] = torch.zeros(8, 32)
     save_file(tensors, str(path))
     return path
 
@@ -108,3 +111,50 @@ def test_test_lokr_fits_the_checkpoint_and_reads_as_an_anima_lokr(tmp_path):
     assert lora_coverage(path, "lokr").blocks == {0, 1, 2}
     again = load_file(str(tool.write_test_lokr(checkpoint, tmp_path / "again")))
     assert again.keys() == tensors.keys() and all(torch.equal(again[key], tensors[key]) for key in tensors)
+
+
+def test_adapter_lora_patches_every_llm_adapter_block_where_the_loader_places_it(tmp_path):
+    """The LLM-adapter test LoRA: the loader moves its keys to the text encoder's adapter (and,
+    on Anima-3.8B, mirrors them to the DiT's copy), where every key finds its weight."""
+    from modules_forge.packages.comfy.lora import load_lora, model_lora_keys_clip
+    from test_anima_lora_formats import process_anima
+
+    checkpoint = _checkpoint(tmp_path / "anima.safetensors")
+    path = tool.write_adapter_lora(checkpoint, tmp_path / "Lora")
+    assert path.name == "remi-test-adapter.safetensors"
+    layers = tool.adapter_layers(tool.read_header(checkpoint))
+    assert set(layers) == {f"llm_adapter.blocks.{block}.{module}" for block in range(3) for module in tool.ADAPTER_MODULES}
+    assert layers["llm_adapter.blocks.0.mlp.2"] == (8, 32)
+
+    lora = load_file(str(path))
+    assert len(lora) == 3 * len(layers) and all(key.startswith("diffusion_model.llm_adapter.blocks.") for key in lora)
+    assert all(lora[f"diffusion_model.{layer}.lora_up.weight"].abs().sum() > 0 for layer in layers)  # a real delta
+
+    assert process_anima(lora, 3) is None  # adapter-only: fits every depth
+    assert all(key.startswith("text_encoders.qwen3_06b.llm_adapter.blocks.") for key in lora)
+
+    clip = torch.nn.Module()
+    clip.qwen3_06b = torch.nn.Module()
+    clip.qwen3_06b.llm_adapter = torch.nn.Module()
+    clip.qwen3_06b.llm_adapter.blocks = torch.nn.ModuleList()
+    for _ in range(3):
+        block = torch.nn.Module()
+        block.self_attn, block.cross_attn = torch.nn.Module(), torch.nn.Module()
+        block.self_attn.o_proj = torch.nn.Linear(8, 8, bias=False)
+        block.cross_attn.o_proj = torch.nn.Linear(8, 8, bias=False)
+        block.mlp = torch.nn.Sequential(torch.nn.Linear(8, 32), torch.nn.GELU(), torch.nn.Linear(32, 8))
+        clip.qwen3_06b.llm_adapter.blocks.append(block)
+    patches, unmatched = load_lora(lora, model_lora_keys_clip(clip, {}))
+    assert not unmatched
+    assert set(patches) == {f"qwen3_06b.{layer}.weight" for layer in layers}
+
+
+def test_unplaceable_lora_matches_no_anima_weight(tmp_path):
+    from modules_forge.packages.comfy.lora import load_lora, model_lora_keys_clip, model_lora_keys_unet
+    from test_anima_lora_formats import _FakeModel, process_anima
+
+    lora = load_file(str(tool.write_unplaceable_lora(tmp_path)))
+    assert process_anima(lora, 1) is None
+    keys = {**model_lora_keys_unet(_FakeModel(), {}), **model_lora_keys_clip(torch.nn.Linear(2, 2), {})}
+    patches, unmatched = load_lora(lora, keys)
+    assert not patches and len(unmatched) == len(lora) == 12

@@ -23,6 +23,15 @@ writes a second, genuinely different checkpoint instead: a copy of ``CHECKPOINT`
 third seeded delta of the same kind merged into its weights (every other tensor and the
 metadata unchanged). ``tools/smoke_real.py --features`` uses one as the Refiner checkpoint,
 so the refiner pass is seen changing the image (the weights must differ for that).
+
+    python tools/anima_test_loras.py --adapter CHECKPOINT OUT_DIR
+
+writes ``remi-test-adapter.safetensors`` instead: a LoRA on the LLM adapter only (every adapter
+block's attention outputs and MLP, ``diffusion_model.llm_adapter.blocks.<n>.<module>.lora_down /
+lora_up / alpha``, shapes from the checkpoint's adapter), which the loader moves to the text
+encoder's adapter and, on Anima-3.8B, also to the adapter its semantic connector runs in the DiT.
+It also writes ``remi-test-unplaceable.safetensors``, a LoRA whose keys are another model's (SDXL
+UNet names), which no Anima layer takes: the generation reports it as not applied.
 """
 
 from __future__ import annotations
@@ -46,6 +55,13 @@ RANK = 4
 # The Linear layers each block gets a delta on (their output feeds the residual stream)
 MODULES = ("self_attn.output_proj", "cross_attn.output_proj", "mlp.layer2")
 _BLOCK_WEIGHT = re.compile(r"^(?:model\.)?(?:diffusion_model\.|net\.)?blocks\.(\d+)\.(.+)\.weight$")
+ADAPTER_NAME = "remi-test-adapter"
+ADAPTER_SEED = 5
+# The LLM adapter's Linear layers whose output feeds its residual stream
+ADAPTER_MODULES = ("self_attn.o_proj", "cross_attn.o_proj", "mlp.2")
+_ADAPTER_WEIGHT = re.compile(r"^(?:model\.)?(?:diffusion_model\.|net\.)?llm_adapter\.blocks\.(\d+)\.(.+)\.weight$")
+UNPLACEABLE_NAME = "remi-test-unplaceable"
+UNPLACEABLE_SEED = 6
 
 
 def read_header(path: Path | str) -> dict:
@@ -68,6 +84,19 @@ def target_layers(header: dict) -> dict[str, tuple[int, int]]:
             out_features, in_features = entry["shape"]
             layers[f"blocks.{int(match[1])}.{match[2]}"] = (int(out_features), int(in_features))
     return dict(sorted(layers.items(), key=lambda item: (int(item[0].split(".")[1]), item[0])))
+
+
+def adapter_layers(header: dict) -> dict[str, tuple[int, int]]:
+    """``{"llm_adapter.blocks.<n>.<module>": (out_features, in_features)}`` of the LLM adapter
+    layers the adapter test LoRA patches (empty when the checkpoint holds no adapter)."""
+
+    layers = {}
+    for key, entry in header.items():
+        match = _ADAPTER_WEIGHT.match(key)
+        if match and match[2] in ADAPTER_MODULES and len(entry.get("shape", ())) == 2:
+            out_features, in_features = entry["shape"]
+            layers[f"llm_adapter.blocks.{int(match[1])}.{match[2]}"] = (int(out_features), int(in_features))
+    return dict(sorted(layers.items(), key=lambda item: (int(item[0].split(".")[2]), item[0])))
 
 
 def make_lora(layers: dict[str, tuple[int, int]], seed: int, *, rank: int = RANK, scale: float = 0.12) -> dict:
@@ -145,6 +174,41 @@ def write_test_loras(checkpoint: Path | str, out_dir: Path | str) -> list[Path]:
     return paths
 
 
+def write_adapter_lora(checkpoint: Path | str, out_dir: Path | str, *, scale: float = 0.12) -> Path:
+    """Write the LLM-adapter test LoRA for ``checkpoint`` into ``out_dir``; its path."""
+
+    from safetensors.torch import save_file
+
+    layers = adapter_layers(read_header(checkpoint))
+    if not layers:
+        raise ValueError(f"{checkpoint}: no LLM adapter layers ({', '.join(ADAPTER_MODULES)}) in the header")
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{ADAPTER_NAME}.safetensors"
+    save_file(make_lora(layers, ADAPTER_SEED, scale=scale), str(path), metadata={"ss_network_dim": str(RANK), "remi_test_lora": "1"})
+    return path
+
+
+def write_unplaceable_lora(out_dir: Path | str) -> Path:
+    """Write a LoRA no Anima layer takes (SDXL UNet key names) into ``out_dir``; its path."""
+
+    import torch
+    from safetensors.torch import save_file
+
+    generator = torch.Generator().manual_seed(UNPLACEABLE_SEED)
+    tensors = {}
+    for block in range(4):
+        prefix = f"lora_unet_input_blocks_{block + 4}_1_transformer_blocks_0_attn1_to_out_0"
+        tensors[f"{prefix}.lora_down.weight"] = torch.randn(RANK, 640, generator=generator).to(torch.float16)
+        tensors[f"{prefix}.lora_up.weight"] = torch.randn(640, RANK, generator=generator).to(torch.float16)
+        tensors[f"{prefix}.alpha"] = torch.tensor(float(RANK), dtype=torch.float16)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{UNPLACEABLE_NAME}.safetensors"
+    save_file(tensors, str(path), metadata={"ss_network_dim": str(RANK), "remi_test_lora": "1"})
+    return path
+
+
 def write_refiner_checkpoint(checkpoint: Path | str, out_path: Path | str, *, scale: float = 0.25) -> Path:
     """Write a copy of ``checkpoint`` with a seeded low-rank delta merged into the DiT
     layers the test LoRAs patch (``up @ down`` added to each weight, in its dtype): a
@@ -185,7 +249,12 @@ def main() -> int:
     parser.add_argument("checkpoint", type=Path, help="the Anima checkpoint (.safetensors) the LoRAs are for")
     parser.add_argument("out_dir", type=Path, help="where to write them (e.g. a --lora-dir); with --refiner the output file")
     parser.add_argument("--refiner", action="store_true", help="write a perturbed copy of the checkpoint (a second, different checkpoint) to out_dir")
+    parser.add_argument("--adapter", action="store_true", help="write the LLM-adapter test LoRA and a LoRA no Anima layer takes instead")
     options = parser.parse_args()
+    if options.adapter:
+        for path in (write_adapter_lora(options.checkpoint, options.out_dir), write_unplaceable_lora(options.out_dir)):
+            print(f"{path} ({path.stat().st_size / 1e6:.1f} MB)")
+        return 0
     if options.refiner:
         path = write_refiner_checkpoint(options.checkpoint, options.out_dir)
         print(f"{path} ({path.stat().st_size / 1e9:.2f} GB)")
