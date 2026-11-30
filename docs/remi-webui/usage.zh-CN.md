@@ -154,6 +154,7 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 | `--uv`、`--uv-symlink`、`--uv-local-cache` | 使用 `uv` 安装 Python 依赖 |
 | `--skip-install`、`--skip-prepare-environment` | 跳过依赖安装与前端构建 |
 | `--sage` / `--flash` | 安装可选 attention 后端（原生 PyTorch attention 通常最兼容） |
+| `--sparge` | 安装 RadialAttention 扩展所需的内核 SpargeAttn（`spas_sage_attn`）：Windows 使用预编译 wheel，Linux 从源码编译（需要 CUDA toolkit 的 `nvcc`）；`SPARGE_PACKAGE` 可指定其他 wheel |
 | `--disable-extra-extensions` / `--disable-all-extensions` | 禁用用户扩展或全部扩展 |
 | `--disable-preset sd xl …` / `--sort-preset` | 隐藏指定界面预设 / 按字母排序预设 |
 | `--force-w4a8` / `--use-ck-attention` / `--enable-triton-backend` / `--pynvml` | `convrot_w4a4` 按 `w4a8` 加载 / Comfy-Kitchen attention / Triton 内核 / NVML 显存读取 |
@@ -249,6 +250,8 @@ venv/bin/python -m remi.data_version restore 20261201-120000-0.0.1-to-0.0.2
 ## 内置扩展
 
 所有内置扩展均已移植至 `remi.ui` 并通过测试覆盖：Agent Scheduler（即**队列**页）、ADetailer Neo、NegPiP、Detail Daemon、Prompt Anchor、Prompt Blacklist、Post Processing Suite、Lock img2img Steps、JoyCaption、Prompt Workshop、JSON Builder、提示词工具、TagComplete、语言包（Language Diffusion）、Extra Options 选项区、内置 LoRA 网络与 LoRA Control（按步 LoRA 调度）、Forge ControlNet（预处理器、ControlLLLite、IP-Adapter）、MultiDiffusion、Image Stitch、Soft Inpainting、Never OOM、Sparse/Radial attention、编译、PiD，以及完整 Anima 套件（引导、Regional、FreeFuse、Artist Mixer、DAVE、Cross-Attention Boost、LoRA 分层/分段、提示词缩放、分辨率、Dynamic Shift、Hires Guard、Spectrum 与预设）。
+
+**RadialAttention**（Wan 2.1 / 2.2 视频）需要 SpargeAttn：用 `--sparge` 启动一次即可。未安装时面板保持隐藏，启动时控制台会说明原因。Linux 没有已发布的 wheel，启动器会针对已安装的 PyTorch 编译 [woct0rdho/SpargeAttn](https://github.com/woct0rdho/SpargeAttn) 的固定提交；这需要与 PyTorch 的 CUDA 主版本一致的 CUDA toolkit，耗时数分钟。启用面板生成时，infotext 会写入 `RadialAttention: …`，日志会记录所用的掩码（潜空间帧数、token 数、保留的注意力比例）。帧数越多加速越明显：帧数少时掩码保留了大部分注意力。
 
 ## 安全与远程访问
 

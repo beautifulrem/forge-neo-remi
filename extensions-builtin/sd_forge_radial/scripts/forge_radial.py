@@ -1,5 +1,6 @@
 # https://github.com/woct0rdho/ComfyUI-RadialAttn/blob/main/nodes.py
 
+import logging
 from functools import wraps
 from typing import TYPE_CHECKING
 
@@ -7,17 +8,27 @@ if TYPE_CHECKING:
     from backend.patcher.unet import UnetPatcher
 
 import torch
-import torch.nn.functional as F
-from lib_radial.attn_mask import RADIAL_ENABLE
+from lib_radial.attn_mask import RADIAL_ENABLE, UNAVAILABLE_REASON
 
+from backend.logging import setup_logger
 from backend.nn import wan
 from modules import scripts
 from remi import ui
 
 ORIG_ATTENTION = wan.attention
+INFOTEXT_KEY = "RadialAttention"
+
+logger = logging.getLogger("RadialAttn")
+setup_logger(logger)
+
+if not RADIAL_ENABLE and torch.cuda.is_available():
+    # the panel is hidden: say why, once, where the user can see it
+    logger.info(f"RadialAttention is hidden: its kernel package spas_sage_attn (SpargeAttn) does not load ({UNAVAILABLE_REASON}); launch once with --sparge to install it")
 
 
 def get_radial_attn_func(video_token_num, num_frame, block_size, decay_factor, allow_compile):
+    """``video_token_num``: the tokens of one video (frames x tokens per frame), NOT padded to the
+    block size (the kernel masks the keys past the sequence; zero padding were keys it attends to)."""
     from lib_radial.attn_mask import MaskMap, RadialAttention
 
     mask_map = MaskMap(video_token_num, num_frame)
@@ -35,14 +46,8 @@ def get_radial_attn_func(video_token_num, num_frame, block_size, decay_factor, a
             q, k, v = map(lambda t: t.view(b, orig_seq_len, heads, head_dim), (q, k, v))
 
         # The backend reads ONE video of video_token_num tokens: each row (cond, uncond, batch) runs
-        # apart, padded to it, else the flattened batch gives it the first video and drops the rest
-        outs = []
-        for i in range(b):
-            qi, ki, vi = (t[i] for t in (q, k, v))
-            if orig_seq_len != video_token_num:
-                qi, ki, vi = (F.pad(t, (0, 0, 0, 0, 0, video_token_num - orig_seq_len)) for t in (qi, ki, vi))
-            outs.append(RadialAttention(qi, ki, vi, mask_map=mask_map, block_size=block_size, decay_factor=decay_factor, model_type="wan")[:orig_seq_len])
-        out = torch.cat(outs, dim=0)
+        # apart, else the flattened batch gives it the first video and drops the rest
+        out = torch.cat([RadialAttention(q[i], k[i], v[i], mask_map=mask_map, block_size=block_size, decay_factor=decay_factor, model_type="wan") for i in range(b)], dim=0)
 
         if skip_output_reshape:
             out = out.reshape(b, orig_seq_len, heads, head_dim).permute(0, 2, 1, 3)
@@ -61,10 +66,12 @@ class PatchRadialAttn:
 
     @staticmethod
     def patch_radial_attn(model: "UnetPatcher", dense_block: int, dense_timestep: int, last_dense_timestep: int, block_size: int, decay_factor: float, allow_compile: bool):
-        model = model.clone()
-
         diffusion_model = model.get_model_object("diffusion_model")
-        assert diffusion_model.__class__.__name__ == "WanModel"
+        if diffusion_model.__class__.__name__ != "WanModel":
+            logger.warning(f"RadialAttention only applies to Wan (2.1 / 2.2) models, not {diffusion_model.__class__.__name__}: skipped")
+            return model
+
+        model = model.clone()
 
         model.model_options["transformer_options"]["radial_attn"] = {
             "patch_size": diffusion_model.patch_size,
@@ -77,6 +84,7 @@ class PatchRadialAttn:
         }
 
         previous_wrapper = model.model_options.get("model_function_wrapper")
+        logged = set()  # what this generation has logged
 
         def unet_wrapper_function(model_function, kwargs):
             input = kwargs["input"]
@@ -105,24 +113,25 @@ class PatchRadialAttn:
                 # Wan pads the latent up to the patch size (pad_to_patch_size), so the patches round up
                 frame_size = -(-input.shape[3] // patch_size[1]) * -(-input.shape[4] // patch_size[2])
                 video_token_num = frame_size * num_frame
-
-                padded_video_token_num = video_token_num
                 block_size = ra_options["block_size"]
-                if video_token_num % block_size != 0:
-                    padded_video_token_num = (video_token_num // block_size + 1) * block_size
 
                 dense_block = ra_options["dense_block"]
-                radial_attn_func = get_radial_attn_func(padded_video_token_num, num_frame, block_size, ra_options["decay_factor"], ra_options["allow_compile"])
+                radial_attn_func = get_radial_attn_func(video_token_num, num_frame, block_size, ra_options["decay_factor"], ra_options["allow_compile"])
+                if (num_frame, frame_size) not in logged:
+                    logged.add((num_frame, frame_size))
+                    log_engaged(ra_options, num_frame, frame_size, len(sigmas) - 1, input.device)
 
                 @wraps(ORIG_ATTENTION)
                 def try_radial_attn(*args, **kwargs):
                     transformer_options = kwargs.get("transformer_options", {})
                     block_index = transformer_options.get("block_index", -1)
 
-                    if block_index >= dense_block:
+                    if block_index >= dense_block and _sequence_length(args, kwargs) == video_token_num:
                         return radial_attn_func(*args, **kwargs)
-                    else:
-                        return ORIG_ATTENTION(*args, **kwargs)
+                    if block_index >= dense_block and "length" not in logged:
+                        logged.add("length")
+                        logger.warning(f"RadialAttention: the attention runs on {_sequence_length(args, kwargs)} tokens, not the {video_token_num} of the video: dense attention instead")
+                    return ORIG_ATTENTION(*args, **kwargs)
 
                 wan.attention = try_radial_attn
 
@@ -136,6 +145,21 @@ class PatchRadialAttn:
         model.set_model_unet_function_wrapper(unet_wrapper_function)
 
         return model
+
+
+def _sequence_length(args, kwargs) -> int:
+    q = args[0] if args else kwargs["q"]
+    return q.shape[2] if kwargs.get("skip_reshape") else q.shape[1]
+
+
+def log_engaged(ra_options: dict, num_frame: int, frame_size: int, steps: int, device) -> None:
+    from lib_radial.attn_mask import mask_density
+
+    tokens = num_frame * frame_size
+    density = mask_density(tokens, num_frame, ra_options["block_size"], ra_options["decay_factor"], device)
+    first, last = ra_options["dense_timestep"], steps - 1 - ra_options["last_dense_timestep"]
+    steps_text = f"steps {first + 1}-{last + 1} of {steps}" if last >= first else f"no step of {steps}"
+    logger.info(f"RadialAttention: {num_frame} latent frames x {frame_size} tokens ({tokens}), block {ra_options['block_size']}, decay {ra_options['decay_factor']}: the mask keeps {density:.1%} of the attention, on {steps_text}, from block {ra_options['dense_block']}")
 
 
 class RadialAttentionForForge(scripts.ScriptBuiltinUI):
@@ -176,9 +200,14 @@ class RadialAttentionForForge(scripts.ScriptBuiltinUI):
 
         unet = p.sd_model.forge_objects.unet
 
-        unet = PatchRadialAttn.patch_radial_attn(unet, *args)
+        patched = PatchRadialAttn.patch_radial_attn(unet, *args)
+        if patched is unet:  # not a Wan model
+            return
 
-        p.sd_model.forge_objects.unet = unet
+        p.sd_model.forge_objects.unet = patched
+        if (extra := getattr(p, "extra_generation_params", None)) is not None:
+            dense_block, dense_timestep, last_dense_timestep, block_size, decay_factor = args[:5]
+            extra[INFOTEXT_KEY] = f"dense block {dense_block}, dense steps {dense_timestep}+{last_dense_timestep}, block {block_size}, decay {decay_factor}"
 
     def cleanup(self, p, enable: bool = False, *args, **kwargs):
         # The wrapper swaps the module-global wan.attention and puts it back only on a dense step:

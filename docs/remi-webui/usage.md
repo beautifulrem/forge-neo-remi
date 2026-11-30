@@ -154,6 +154,7 @@ Pass flags in `COMMANDLINE_ARGS` or directly to `python launch.py`. Run `python 
 | `--uv`, `--uv-symlink`, `--uv-local-cache` | Install Python packages with `uv` |
 | `--skip-install`, `--skip-prepare-environment` | Skip dependency install and frontend build |
 | `--sage` / `--flash` | Install optional attention backends (native PyTorch attention is often most compatible) |
+| `--sparge` | Install SpargeAttn (`spas_sage_attn`), the kernel of the RadialAttention extension: the prebuilt wheel on Windows, a source build on Linux (needs the CUDA toolkit, `nvcc`); `SPARGE_PACKAGE` names another wheel |
 | `--disable-extra-extensions` / `--disable-all-extensions` | Disable user extensions or all extensions |
 | `--disable-preset sd xl …` / `--sort-preset` | Hide specific UI presets / sort presets alphabetically |
 | `--force-w4a8` / `--use-ck-attention` / `--enable-triton-backend` / `--pynvml` | Load `convrot_w4a4` as `w4a8` / Comfy-Kitchen attention / Triton kernels / NVML free VRAM |
@@ -249,6 +250,8 @@ Models, `config.json`, `styles.csv`, `output/`, and infotext carry over unchange
 ## Built-in Extensions
 
 All bundled extensions are ported to `remi.ui` and tested with Remi: Agent Scheduler (the **Queue** page), ADetailer Neo, NegPiP, Detail Daemon, Prompt Anchor, Prompt Blacklist, Post Processing Suite, Lock img2img Steps, JoyCaption, Prompt Workshop, JSON Builder, Prompt Tools, TagComplete, localization packs (Language Diffusion), Extra Options section, built-in LoRA networks and LoRA Control (per-step LoRA schedule), Forge ControlNet (preprocessors, ControlLLLite, IP-Adapter), MultiDiffusion, Image Stitch, Soft Inpainting, Never OOM, Sparse/Radial attention, compile, PiD, and the full Anima suite (Guidance, Regional, FreeFuse, Artist Mixer, DAVE, Cross-Attention Boost, LoRA layer/stage tools, Prompt Rescale, Resolutions, Dynamic Shift, Hires Guard, Spectrum, Presets).
+
+**RadialAttention** (Wan 2.1 / 2.2 video) needs SpargeAttn: launch once with `--sparge`. Without it the panel stays hidden and the console says why at startup. On Linux there is no published wheel, so the launcher builds a pinned commit of [woct0rdho/SpargeAttn](https://github.com/woct0rdho/SpargeAttn) against the installed PyTorch; that needs the CUDA toolkit of the same major version as PyTorch's CUDA, and takes several minutes. A run with the panel on writes `RadialAttention: …` into the infotext and logs the mask it uses (latent frames, tokens, the share of attention kept). The speed-up grows with the frame count: few frames keep most of the attention.
 
 ## Security and Remote Access
 

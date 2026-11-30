@@ -50,6 +50,7 @@ parser.add_argument("--sage", action="store_true", help="install sageattention")
 parser.add_argument("--flash", action="store_true", help="install flash_attn")
 parser.add_argument("--xformers", action="store_true", help="install xformers")
 parser.add_argument("--nunchaku", action="store_true", help="install nunchaku for SVDQ inference")
+parser.add_argument("--sparge", action="store_true", help="install SpargeAttn (spas_sage_attn) for the RadialAttention extension (builds from source on Linux: needs the CUDA toolkit)")
 parser.add_argument("--pynvml", action="store_true", help="install pyNVML for accurate VRAM tracking")
 
 parser.add_argument("--disable-sage", action="store_true", help="disable sageattention")

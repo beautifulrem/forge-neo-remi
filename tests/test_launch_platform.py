@@ -20,10 +20,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load_launch_helpers():
     source = ast.parse((ROOT / "modules/launch_utils.py").read_text())
-    names = {"default_torch_command", "default_torch_index_url", "default_cuda_flavor", "nvidia_driver_major", "_torch_version", "clear_restart_marker", "prepare_environment", "nunchaku_wheel_problem"}
+    names = {"default_torch_command", "default_torch_index_url", "default_cuda_flavor", "nvidia_driver_major", "_torch_version", "clear_restart_marker", "prepare_environment", "nunchaku_wheel_problem", "sparge_install_plan"}
     constants = {"CUDA_FLAVOR_MIN_DRIVER", "NUNCHAKU_WHEEL_BUILDS", "NUNCHAKU_WHEEL_PYTHONS"}
     nodes = [node for node in source.body if (isinstance(node, ast.FunctionDef) and node.name in names) or (isinstance(node, ast.Assign) and any(getattr(target, "id", None) in constants for target in node.targets))]
-    namespace = {"os": os, "sys": sys, "re": __import__("re"), "subprocess": subprocess}
+    namespace = {"os": os, "sys": sys, "re": __import__("re"), "subprocess": subprocess, "shutil": shutil}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "launch_utils.py", "exec"), namespace)
     return namespace
 
@@ -151,6 +151,72 @@ class TorchInstallTests(unittest.TestCase):
                     with self.assertRaises(InstallationCaptured):
                         self.helpers["prepare_environment"]()
                 self.assertEqual(commands[-1], '"/custom/python" -m pip install custom-torch')
+
+
+class SpargeInstallTests(unittest.TestCase):
+    """``--sparge``: SpargeAttn (spas_sage_attn) for the RadialAttention extension, from one commit
+    of woct0rdho's fork: the published wheel on Windows, a source build elsewhere."""
+
+    COMMIT = "1af24c88998b963e2a3280254f53fa0f91e98e5d"
+
+    def setUp(self):
+        self.plan = load_launch_helpers()["sparge_install_plan"]
+        self.tools = {"nvcc": "/usr/local/cuda/bin/nvcc", "g++": "/usr/bin/g++", "gcc": "/usr/bin/gcc"}
+
+    def which(self, name):
+        return self.tools.get(name)
+
+    def test_windows_installs_the_stable_abi_wheel_of_the_torch_cuda(self):
+        for cuda, wheel in (("cu130", "cu130"), ("cu126", "cu128")):
+            with self.subTest(cuda=cuda):
+                command, env, problem = self.plan(True, cuda, {}, which=self.which)
+                self.assertIsNone(problem)
+                self.assertIsNone(env)
+                self.assertEqual(command, f"install -U --no-deps https://github.com/woct0rdho/SpargeAttn/releases/download/v0.1.0-windows.post4/spas_sage_attn-0.1.0+{wheel}torch2.9.0andhigher.post4-cp39-abi3-win_amd64.whl")
+
+    def test_linux_builds_the_pinned_commit_against_the_installed_torch(self):
+        command, env, problem = self.plan(False, "cu130", {"PATH": "/usr/bin"}, which=self.which)
+        self.assertIsNone(problem)
+        # no build isolation: pip would build against another torch in a throwaway environment
+        self.assertEqual(command, f'install --no-build-isolation --no-deps "spas_sage_attn@git+https://github.com/woct0rdho/SpargeAttn@{self.COMMIT}"')
+        # nvcc's own pre-include, which only its preprocessing passes see: -Xcompiler -include,cassert
+        # (the upstream flag) also reached the host compile of the preprocessed file ("redefinition
+        # of 'void std::__terminate()'"), and without it CUDA 13's cuda_fp8.hpp lacks assert
+        self.assertEqual(env["NVCC_APPEND_FLAGS"], "--pre-include cassert")
+        self.assertEqual((env["CXX"], env["CC"]), ("g++", "gcc"))
+        self.assertEqual(env["PATH"], "/usr/bin")
+
+    def test_linux_keeps_the_users_compiler_and_nvcc_flags(self):
+        _, env, _ = self.plan(False, "cu126", {"CXX": "g++-12", "CC": "gcc-12", "NVCC_APPEND_FLAGS": "--threads 4"}, which=self.which)
+        self.assertEqual(env["NVCC_APPEND_FLAGS"], "--threads 4 --pre-include cassert")
+        self.assertEqual((env["CXX"], env["CC"]), ("g++-12", "gcc-12"))
+        _, env, _ = self.plan(False, "cu130", {"NVCC_APPEND_FLAGS": "-include cassert"}, which=self.which)
+        self.assertEqual(env["NVCC_APPEND_FLAGS"], "-include cassert")
+
+    def test_without_nvcc_or_cuda_nothing_is_built(self):
+        del self.tools["nvcc"]
+        command, _, problem = self.plan(False, "cu130", {}, which=self.which)
+        self.assertIsNone(command)
+        self.assertIn("CUDA toolkit", problem)
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, "bin"))
+            open(os.path.join(home, "bin", "nvcc"), "w").close()
+            command, _, problem = self.plan(False, "cu130", {"CUDA_HOME": home}, which=self.which)
+            self.assertIsNone(problem)
+        command, _, problem = self.plan(False, "cpu", {}, which=self.which)
+        self.assertIsNone(command)
+        self.assertIn("CUDA build of PyTorch", problem)
+
+    def test_sparge_package_overrides_the_default(self):
+        for nt in (True, False):
+            command, env, problem = self.plan(nt, "cu130", {"SPARGE_PACKAGE": "/wheels/spas_sage_attn-0.1.0-cp313-cp313-linux_x86_64.whl"}, which=lambda name: None)
+            self.assertIsNone(problem)
+            self.assertIn("/wheels/spas_sage_attn-0.1.0-cp313-cp313-linux_x86_64.whl", command)
+
+    def test_the_flag_reaches_the_installer(self):
+        source = (ROOT / "modules/launch_utils.py").read_text()
+        self.assertIn('if args.sparge and not is_installed("spas_sage_attn"):\n        install_sparge(ver_CUDA, triton_package)', source.replace("\r\n", "\n"))
+        self.assertIn('"--sparge"', (ROOT / "backend/args.py").read_text())
 
 
 @unittest.skipUnless(os.name == "posix", "Unix launcher")

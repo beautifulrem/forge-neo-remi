@@ -178,16 +178,18 @@ def backend(monkeypatch):
 @pytest.mark.parametrize("skip_reshape", [False, True])
 def test_radial_attention_runs_each_sample_of_the_batch(radial, backend, skip_reshape):
     """cond and uncond in one call (2 rows): each row is one video, which the backend reads as one
-    sequence of ``video_token_num`` tokens; the flattened batch gave it the first video only."""
+    sequence of ``video_token_num`` tokens; the flattened batch gave it the first video only. The
+    rows are not padded to the block size (72 tokens, block 64): zero tokens were keys the kernel
+    attends to (logit 0), while it masks the keys past an unpadded sequence itself."""
     import torch
 
-    heads, head_dim, tokens, padded = 2, 4, 72, 128
-    attention = radial.get_radial_attn_func(padded, 1, 64, 0.5, True)
+    heads, head_dim, tokens = 2, 4, 72
+    attention = radial.get_radial_attn_func(tokens, 1, 64, 0.5, True)
     v = torch.arange(2 * tokens * heads * head_dim, dtype=torch.float32).reshape(2, tokens, heads * head_dim)
     if skip_reshape:
         v = v.reshape(2, tokens, heads, head_dim).permute(0, 2, 1, 3)  # (b, heads, tokens, head_dim)
     out = attention(v.clone(), v.clone(), v, heads, skip_reshape=skip_reshape, skip_output_reshape=skip_reshape)
-    assert backend == [padded, padded]
+    assert backend == [tokens, tokens]
     assert torch.equal(out, v)
 
 
@@ -219,5 +221,5 @@ def test_the_frame_token_count_rounds_up_as_wan_pads(radial, monkeypatch):
     options = patched.model_options["transformer_options"]["radial_attn"]
     sigmas = torch.tensor([1.0, 0.5, 0.0])
     patched.wrapper(lambda x, t, **c: x, {"input": torch.zeros(1, 16, 3, 17, 15), "timestep": torch.tensor([0.5]), "c": {"transformer_options": {"sampling_sigmas": sigmas, "radial_attn": options}}})
-    # 3 frames of 9 x 8 patches: 216 tokens, padded to 256
-    assert seen == [(256, 3)]
+    # 3 frames of 9 x 8 patches: 216 tokens (the mask, not the sequence, is padded to the block size)
+    assert seen == [(216, 3)]

@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -136,13 +137,71 @@ def repo_dir(name):
     return os.path.join(script_path, dir_repos, name)
 
 
-def run_pip(command, desc=None, live=default_command_live):
+def run_pip(command, desc=None, live=default_command_live, custom_env=None):
     if args.skip_install:
         return
 
     index_url_line = f" --index-url {index_url}" if index_url != "" else ""
-    return run(f'"{python}" -m pip {command} --prefer-binary{index_url_line}', desc=f"Installing {desc}", errdesc=f"Couldn't install {desc}", live=live)
+    return run(f'"{python}" -m pip {command} --prefer-binary{index_url_line}', desc=f"Installing {desc}", errdesc=f"Couldn't install {desc}", custom_env=custom_env, live=live)
 
+
+def sparge_install_plan(nt: bool, ver_CUDA: str, environ, which=shutil.which) -> tuple[str | None, dict | None, str | None]:
+    """How ``--sparge`` installs ``spas_sage_attn`` (SpargeAttn, the kernel of the RadialAttention
+    extension): ``(pip arguments, environment, problem)``; with a problem, nothing is installed.
+
+    Both come from woct0rdho's fork at one commit (``abi3_stable``: libtorch stable ABI, any torch
+    from 2.9). Windows gets its published wheel (built for CUDA 13.0 and 12.8). There is no wheel
+    for Linux, so pip builds that commit against the installed torch (``--no-build-isolation``),
+    which needs the CUDA toolkit (``nvcc``). nvcc gets ``--pre-include cassert``: CUDA 13's
+    ``cuda_fp8.hpp`` calls ``assert`` without including ``<cassert>``, and the upstream repo's fix
+    for that, ``-Xcompiler -include,cassert``, also reaches nvcc's host compile of the already
+    preprocessed source, where ``c++config.h`` comes in a second time ("redefinition of
+    'void std::__terminate()'" with any GCC and CUDA 12 or 13). ``SPARGE_PACKAGE`` replaces the
+    package (a wheel path or URL)."""
+
+    commit = "1af24c88998b963e2a3280254f53fa0f91e98e5d"
+    if nt:
+        cuda = "cu130" if ver_CUDA.startswith("cu13") else "cu128"
+        wheel = f"https://github.com/woct0rdho/SpargeAttn/releases/download/v0.1.0-windows.post4/spas_sage_attn-0.1.0+{cuda}torch2.9.0andhigher.post4-cp39-abi3-win_amd64.whl"
+        return f"install -U --no-deps {environ.get('SPARGE_PACKAGE', wheel)}", None, None
+
+    if "SPARGE_PACKAGE" in environ:
+        return f'install -U --no-deps "{environ["SPARGE_PACKAGE"]}"', None, None
+    if not ver_CUDA.startswith("cu"):
+        return None, None, f"SpargeAttn needs an NVIDIA GPU and a CUDA build of PyTorch (this one is {ver_CUDA})"
+    cuda_home = environ.get("CUDA_HOME") or environ.get("CUDA_PATH")
+    if not (which("nvcc") or (cuda_home and os.path.isfile(os.path.join(cuda_home, "bin", "nvcc")))):
+        return None, None, "SpargeAttn has no Linux wheel: building it needs the CUDA toolkit (nvcc on PATH, or CUDA_HOME); or set SPARGE_PACKAGE to a wheel"
+
+    env = dict(environ)
+    flags = env.get("NVCC_APPEND_FLAGS", "")
+    if "cassert" not in flags:
+        env["NVCC_APPEND_FLAGS"] = f"{flags} --pre-include cassert".strip()
+    if not env.get("CXX") and which("g++"):
+        # a standalone Python (uv, python-build-standalone) names clang++ as its C++ compiler
+        env["CXX"] = "g++"
+        if not env.get("CC") and which("gcc"):
+            env["CC"] = "gcc"
+    return f'install --no-build-isolation --no-deps "spas_sage_attn@git+https://github.com/woct0rdho/SpargeAttn@{commit}"', env, None
+
+
+def install_sparge(ver_CUDA: str, triton_package: str) -> bool:
+    """``--sparge``: install SpargeAttn as ``sparge_install_plan`` says; False when it did not."""
+    command, env, problem = sparge_install_plan(os.name == "nt", ver_CUDA, os.environ)
+    if problem:
+        print(f"Not installing SpargeAttn: {problem}")
+        return False
+    try:
+        if os.name == "nt" and not is_installed("triton"):
+            run_pip(f"install -U -I --no-deps {triton_package}", "triton")
+        if env is not None and not (is_installed("setuptools") and is_installed("wheel")):
+            run_pip("install setuptools wheel", "setuptools")
+        run_pip(command, "SpargeAttn (spas_sage_attn)" + (", building it from source: this takes a while" if env is not None else ""), custom_env=env)
+    except RuntimeError as e:
+        print(f"Failed to install SpargeAttn; Please manually install it\n{e}")
+        return False
+    startup_timer.record("install spas_sage_attn")
+    return True
 
 def check_run_python(code: str, *, return_error: bool = False) -> bool | tuple[bool, str]:
     result = subprocess.run([python, "-c", code], capture_output=True, shell=False)
@@ -540,6 +599,9 @@ torch.ones([1], device=device).mul_(2.0).cpu()
             print("Failed to install flash_attn; Please manually install it")
         else:
             startup_timer.record("install flash_attn")
+
+    if args.sparge and not is_installed("spas_sage_attn"):
+        install_sparge(ver_CUDA, triton_package)
 
     if args.nunchaku and not is_installed("nunchaku"):
         # the default URL names a wheel for this torch / Python: when none is published, say so instead of a pip 404
