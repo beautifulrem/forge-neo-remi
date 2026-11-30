@@ -314,6 +314,8 @@ def detect_unet_config(state_dict: dict, key_prefix: str) -> dict:
         dit_config["image_model"] = "qwen_image"
         dit_config["in_channels"] = int(state_dict["{}img_in.weight".format(key_prefix)].shape[1])
         dit_config["num_layers"] = count_blocks(state_dict_keys, "{}transformer_blocks.".format(key_prefix) + "{}.")
+        if "{}__index_timestep_zero__".format(key_prefix) in state_dict_keys:  # Remi: Qwen-Image-Edit-2511
+            dit_config["default_ref_method"] = "index_timestep_zero"
         return dit_config
 
     if "{}txtfusion.projector.weight".format(key_prefix) in state_dict_keys:  # Krea 2

@@ -370,10 +370,13 @@ from backend.nn.flux import EmbedND
 from backend.nn.qwen import (
     GELU,
     FeedForward,
+    TIMESTEP_ZERO,
     LastLayer,
     QwenImageTransformer2DModel,
+    QwenImageTransformerBlock,
     QwenTimestepProjEmbeddings,
     apply_rotary_emb,
+    resolve_ref_method,
 )
 
 
@@ -579,10 +582,15 @@ class NunchakuQwenImageTransformerBlock(nn.Module):
             **kwargs,
         )
 
-    def _modulate(self, x: torch.Tensor, mod_params: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def _modulate(self, x: torch.Tensor, mod_params: torch.Tensor, timestep_zero_index: Optional[int] = None) -> tuple[torch.Tensor, torch.Tensor]:
         shift, scale, gate = mod_params.chunk(3, dim=-1)
         if self.scale_shift != 0:
             scale.add_(self.scale_shift)
+        if timestep_zero_index is not None:  # Remi: Qwen-Image-Edit-2511, see QwenImageTransformerBlock._modulate
+            batch = shift.size(0) // 2
+            reg = x[:, :timestep_zero_index] * scale[:batch].unsqueeze(1) + shift[:batch].unsqueeze(1)
+            zero = x[:, timestep_zero_index:] * scale[batch:].unsqueeze(1) + shift[batch:].unsqueeze(1)
+            return torch.cat((reg, zero), dim=1), (gate[:batch].unsqueeze(1), gate[batch:].unsqueeze(1))
         return x * scale.unsqueeze(1) + shift.unsqueeze(1), gate.unsqueeze(1)
 
     def forward(
@@ -592,10 +600,13 @@ class NunchakuQwenImageTransformerBlock(nn.Module):
         encoder_hidden_states_mask: torch.Tensor,
         temb: torch.Tensor,
         image_rotary_emb: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
+        timestep_zero_index: Optional[int] = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
 
         # Get modulation parameters for both streams
         img_mod_params = self.img_mod(temb)  # [B, 6*dim]
+        if timestep_zero_index is not None:
+            temb = temb.chunk(2, dim=0)[0]  # the text stream keeps the noisy timestep
         txt_mod_params = self.txt_mod(temb)  # [B, 6*dim]
 
         # Nunchaku's mod_params is [B, 6*dim] instead of [B, dim*6]
@@ -607,7 +618,7 @@ class NunchakuQwenImageTransformerBlock(nn.Module):
 
         # Process image stream - norm1 + modulation
         img_normed = self.img_norm1(hidden_states)
-        img_modulated, img_gate1 = self._modulate(img_normed, img_mod1)
+        img_modulated, img_gate1 = self._modulate(img_normed, img_mod1, timestep_zero_index)
 
         # Process text stream - norm1 + modulation
         txt_normed = self.txt_norm1(encoder_hidden_states)
@@ -625,14 +636,20 @@ class NunchakuQwenImageTransformerBlock(nn.Module):
         img_attn_output, txt_attn_output = attn_output
 
         # Apply attention gates and add residual (like in Megatron)
-        hidden_states = hidden_states + img_gate1 * img_attn_output
+        if timestep_zero_index is None:
+            hidden_states = hidden_states + img_gate1 * img_attn_output
+        else:
+            hidden_states = QwenImageTransformerBlock._apply_gate(img_attn_output, hidden_states, img_gate1, timestep_zero_index)
         encoder_hidden_states = encoder_hidden_states + txt_gate1 * txt_attn_output
 
         # Process image stream - norm2 + MLP
         img_normed2 = self.img_norm2(hidden_states)
-        img_modulated2, img_gate2 = self._modulate(img_normed2, img_mod2)
+        img_modulated2, img_gate2 = self._modulate(img_normed2, img_mod2, timestep_zero_index)
         img_mlp_output = self.img_mlp(img_modulated2)
-        hidden_states = hidden_states + img_gate2 * img_mlp_output
+        if timestep_zero_index is None:
+            hidden_states = hidden_states + img_gate2 * img_mlp_output
+        else:
+            hidden_states = QwenImageTransformerBlock._apply_gate(img_mlp_output, hidden_states, img_gate2, timestep_zero_index)
 
         # Process text stream - norm2 + MLP
         txt_normed2 = self.txt_norm2(encoder_hidden_states)
@@ -660,12 +677,14 @@ class NunchakuQwenImageTransformer2DModel(NunchakuModelMixin, QwenImageTransform
         guidance_embeds: bool = False,
         axes_dims_rope: tuple[int, int, int] = (16, 56, 56),
         scale_shift: float = 0.0,
+        default_ref_method: str = "index",
         **kwargs,
     ):
         # Remi: 0, as Nunchaku's own loader builds every block (NunchakuQwenImageTransformer2DModel._patch_model):
         # the SVDQuant Qwen-Image files carry the "1 +" of the adaLN scale in the modulation bias. With 1.0 the
         # scale was doubled; the transformer's output was 3.5 times as far from bf16 as Nunchaku's at t = 0.2.
         super(QwenImageTransformer2DModel, self).__init__()
+        self.default_ref_method = default_ref_method  # Remi: "index_timestep_zero" for Qwen-Image-Edit-2511
         self.patch_size = patch_size
         self.out_channels = out_channels or in_channels
         self.inner_dim = num_attention_heads * attention_head_dim
@@ -727,11 +746,13 @@ class NunchakuQwenImageTransformer2DModel(NunchakuModelMixin, QwenImageTransform
 
         ref_latents: list[torch.Tensor] = dynamic_args.ref_latents
 
+        timestep_zero_index = None
         if bool(ref_latents):
             h = 0
             w = 0
             index = 0
-            index_ref_method = kwargs.get("ref_latents_method", "index") == "index"
+            ref_method = kwargs.get("ref_latents_method") or resolve_ref_method(self.default_ref_method)
+            index_ref_method = ref_method in ("index", TIMESTEP_ZERO)
             for ref in ref_latents:
                 if index_ref_method:
                     index += 1
@@ -751,6 +772,10 @@ class NunchakuQwenImageTransformer2DModel(NunchakuModelMixin, QwenImageTransform
                 kontext, kontext_ids, _ = self.process_img(ref.to(x), index=index, h_offset=h_offset, w_offset=w_offset)
                 hidden_states = torch.cat([hidden_states, kontext], dim=1)
                 img_ids = torch.cat([img_ids, kontext_ids], dim=1)
+
+            if ref_method == TIMESTEP_ZERO and index > 0:  # Remi: Qwen-Image-Edit-2511
+                timestep = torch.cat([timestep, timestep * 0], dim=0)
+                timestep_zero_index = num_embeds
 
         txt_start = round(
             max(
@@ -810,6 +835,7 @@ class NunchakuQwenImageTransformer2DModel(NunchakuModelMixin, QwenImageTransform
                             encoder_hidden_states_mask=encoder_hidden_states_mask,
                             temb=args["vec"],
                             image_rotary_emb=args["pe"],
+                            timestep_zero_index=timestep_zero_index,
                         )
                         return out
 
@@ -826,6 +852,7 @@ class NunchakuQwenImageTransformer2DModel(NunchakuModelMixin, QwenImageTransform
                         encoder_hidden_states_mask=encoder_hidden_states_mask,
                         temb=temb,
                         image_rotary_emb=image_rotary_emb,
+                        timestep_zero_index=timestep_zero_index,
                     )
                 # ControlNet helpers(device/dtype-safe residual adds)
                 _control = control if control is not None else (transformer_options.get("control", None) if isinstance(transformer_options, dict) else None)
@@ -849,6 +876,9 @@ class NunchakuQwenImageTransformer2DModel(NunchakuModelMixin, QwenImageTransform
 
             if self.offload:
                 self.offload_manager.step(compute_stream)
+
+        if timestep_zero_index is not None:
+            temb = temb.chunk(2, dim=0)[0]
 
         hidden_states = self.norm_out(hidden_states, temb)
         hidden_states = self.proj_out(hidden_states)

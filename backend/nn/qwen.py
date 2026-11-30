@@ -14,6 +14,28 @@ from backend.attention import attention_function
 from backend.nn.flux import EmbedND
 from backend.utils import pad_to_patch_size
 
+TIMESTEP_ZERO = "index_timestep_zero"
+"""Qwen-Image-Edit-2511's reference method: reference latents at timestep 0 (Remi)"""
+TIMESTEP_ZERO_MARKER = "__index_timestep_zero__"
+"""The empty tensor ComfyUI (and ComfyUI-saved files, GGUF conversions) put in a 2511 checkpoint"""
+REF_TIMESTEP_CHOICES = ("Auto", "Noisy (2509)", "Zero (2511)")
+"""Choices of the setting qwen_edit_ref_timestep; Auto keeps what the checkpoint was detected as"""
+
+
+def resolve_ref_method(default: str) -> str:
+    """The reference method for this call: the checkpoint's own unless the setting overrides it (Remi)."""
+    try:
+        from modules.shared import opts
+
+        choice = getattr(opts, "qwen_edit_ref_timestep", "Auto")
+    except Exception:  # the backend without the WebUI (tests, tools)
+        choice = "Auto"
+    if choice == REF_TIMESTEP_CHOICES[1]:
+        return "index"
+    if choice == REF_TIMESTEP_CHOICES[2]:
+        return TIMESTEP_ZERO
+    return default
+
 
 def get_timestep_embedding(
     timesteps: torch.Tensor,
@@ -275,9 +297,22 @@ class QwenImageTransformerBlock(nn.Module):
             eps=eps,
         )
 
-    def _modulate(self, x: torch.Tensor, mod_params: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _modulate(self, x: torch.Tensor, mod_params: torch.Tensor, timestep_zero_index: Optional[int] = None) -> Tuple[torch.Tensor, torch.Tensor]:
         shift, scale, gate = torch.chunk(mod_params, 3, dim=-1)
+        if timestep_zero_index is not None:
+            # Remi: Qwen-Image-Edit-2511 ("index_timestep_zero"): mod_params holds the noisy rows, then
+            # the t=0 rows; the tokens from timestep_zero_index on (the reference latents) take the t=0 ones
+            batch = shift.size(0) // 2
+            reg = torch.addcmul(shift[:batch].unsqueeze(1), x[:, :timestep_zero_index], 1 + scale[:batch].unsqueeze(1))
+            zero = torch.addcmul(shift[batch:].unsqueeze(1), x[:, timestep_zero_index:], 1 + scale[batch:].unsqueeze(1))
+            return torch.cat((reg, zero), dim=1), (gate[:batch].unsqueeze(1), gate[batch:].unsqueeze(1))
         return torch.addcmul(shift.unsqueeze(1), x, 1 + scale.unsqueeze(1)), gate.unsqueeze(1)
+
+    @staticmethod
+    def _apply_gate(x: torch.Tensor, residual: torch.Tensor, gate, timestep_zero_index: Optional[int] = None) -> torch.Tensor:
+        if timestep_zero_index is not None:
+            return residual + torch.cat((x[:, :timestep_zero_index] * gate[0], x[:, timestep_zero_index:] * gate[1]), dim=1)
+        return torch.addcmul(residual, gate, x)
 
     def forward(
         self,
@@ -286,14 +321,17 @@ class QwenImageTransformerBlock(nn.Module):
         encoder_hidden_states_mask: torch.Tensor,
         temb: torch.Tensor,
         image_rotary_emb: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
+        timestep_zero_index: Optional[int] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         img_mod_params = self.img_mod(temb)
+        if timestep_zero_index is not None:
+            temb = temb.chunk(2, dim=0)[0]  # the text stream keeps the noisy timestep
         txt_mod_params = self.txt_mod(temb)
         img_mod1, img_mod2 = img_mod_params.chunk(2, dim=-1)
         txt_mod1, txt_mod2 = txt_mod_params.chunk(2, dim=-1)
 
         img_normed = self.img_norm1(hidden_states)
-        img_modulated, img_gate1 = self._modulate(img_normed, img_mod1)
+        img_modulated, img_gate1 = self._modulate(img_normed, img_mod1, timestep_zero_index)
         txt_normed = self.txt_norm1(encoder_hidden_states)
         txt_modulated, txt_gate1 = self._modulate(txt_normed, txt_mod1)
 
@@ -304,12 +342,15 @@ class QwenImageTransformerBlock(nn.Module):
             image_rotary_emb=image_rotary_emb,
         )
 
-        hidden_states = hidden_states + img_gate1 * img_attn_output
+        if timestep_zero_index is None:
+            hidden_states = hidden_states + img_gate1 * img_attn_output
+        else:
+            hidden_states = self._apply_gate(img_attn_output, hidden_states, img_gate1, timestep_zero_index)
         encoder_hidden_states = encoder_hidden_states + txt_gate1 * txt_attn_output
 
         img_normed2 = self.img_norm2(hidden_states)
-        img_modulated2, img_gate2 = self._modulate(img_normed2, img_mod2)
-        hidden_states = torch.addcmul(hidden_states, img_gate2, self.img_mlp(img_modulated2))
+        img_modulated2, img_gate2 = self._modulate(img_normed2, img_mod2, timestep_zero_index)
+        hidden_states = self._apply_gate(self.img_mlp(img_modulated2), hidden_states, img_gate2, timestep_zero_index)
 
         txt_normed2 = self.txt_norm2(encoder_hidden_states)
         txt_modulated2, txt_gate2 = self._modulate(txt_normed2, txt_mod2)
@@ -347,8 +388,10 @@ class QwenImageTransformer2DModel(nn.Module):
         axes_dims_rope: Tuple[int, int, int] = (16, 56, 56),
         image_model=None,
         final_layer=True,
+        default_ref_method: str = "index",
     ):
         super().__init__()
+        self.default_ref_method = default_ref_method
         self.patch_size = patch_size
         self.in_channels = in_channels
         self.out_channels = out_channels or in_channels
@@ -363,6 +406,10 @@ class QwenImageTransformer2DModel(nn.Module):
         self.txt_in = nn.Linear(joint_attention_dim, self.inner_dim)
 
         self.transformer_blocks = nn.ModuleList([QwenImageTransformerBlock(dim=self.inner_dim, num_attention_heads=num_attention_heads, attention_head_dim=attention_head_dim) for _ in range(num_layers)])
+
+        if self.default_ref_method == TIMESTEP_ZERO:
+            # Remi: the empty marker tensor of Qwen-Image-Edit-2511 checkpoints (loads without an "unexpected key")
+            self.register_buffer(TIMESTEP_ZERO_MARKER, torch.tensor([]))
 
         if final_layer:
             self.norm_out = LastLayer(self.inner_dim, self.inner_dim)
@@ -398,11 +445,13 @@ class QwenImageTransformer2DModel(nn.Module):
 
         ref_latents: list[torch.Tensor] = dynamic_args.ref_latents
 
+        timestep_zero_index = None
         if bool(ref_latents):
             h = 0
             w = 0
             index = 0
-            index_ref_method = kwargs.get("ref_latents_method", "index") == "index"
+            ref_method = kwargs.get("ref_latents_method") or resolve_ref_method(self.default_ref_method)
+            index_ref_method = ref_method in ("index", TIMESTEP_ZERO)
             for ref in ref_latents:
                 if index_ref_method:
                     index += 1
@@ -428,6 +477,12 @@ class QwenImageTransformer2DModel(nn.Module):
                 hidden_states = torch.cat([hidden_states, kontext], dim=1)
                 img_ids = torch.cat([img_ids, kontext_ids], dim=1)
 
+            if ref_method == TIMESTEP_ZERO and index > 0:
+                # Remi: Qwen-Image-Edit-2511 embeds the reference tokens at timestep 0 (ComfyUI
+                # "index_timestep_zero", diffusers zero_cond_t), the noisy tokens at t
+                timestep = torch.cat([timestep, timestep * 0], dim=0)
+                timestep_zero_index = num_embeds
+
         txt_start = round(max(((x.shape[-1] + (self.patch_size // 2)) // self.patch_size) // 2, ((x.shape[-2] + (self.patch_size // 2)) // self.patch_size) // 2))
         txt_ids = torch.arange(txt_start, txt_start + context.shape[1], device=x.device).reshape(1, -1, 1).repeat(x.shape[0], 1, 3)
         ids = torch.cat((txt_ids, img_ids), dim=1)
@@ -452,7 +507,7 @@ class QwenImageTransformer2DModel(nn.Module):
 
                 def block_wrap(args):
                     out = {}
-                    out["txt"], out["img"] = block(hidden_states=args["img"], encoder_hidden_states=args["txt"], encoder_hidden_states_mask=encoder_hidden_states_mask, temb=args["vec"], image_rotary_emb=args["pe"])
+                    out["txt"], out["img"] = block(hidden_states=args["img"], encoder_hidden_states=args["txt"], encoder_hidden_states_mask=encoder_hidden_states_mask, temb=args["vec"], image_rotary_emb=args["pe"], timestep_zero_index=timestep_zero_index)
                     return out
 
                 out = blocks_replace[("double_block", i)]({"img": hidden_states, "txt": encoder_hidden_states, "vec": temb, "pe": image_rotary_emb}, {"original_block": block_wrap})
@@ -465,6 +520,7 @@ class QwenImageTransformer2DModel(nn.Module):
                     encoder_hidden_states_mask=encoder_hidden_states_mask,
                     temb=temb,
                     image_rotary_emb=image_rotary_emb,
+                    timestep_zero_index=timestep_zero_index,
                 )
 
             if "double_block" in patches:
@@ -479,6 +535,9 @@ class QwenImageTransformer2DModel(nn.Module):
                     add = control_i[i]
                     if add is not None:
                         hidden_states[:, : add.shape[1]] += add
+
+        if timestep_zero_index is not None:
+            temb = temb.chunk(2, dim=0)[0]
 
         hidden_states = self.norm_out(hidden_states, temb)
         hidden_states = self.proj_out(hidden_states)

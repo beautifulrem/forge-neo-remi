@@ -1404,6 +1404,20 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
     return state_dict, guess
 
 
+def _set_qwen_edit_ref_method(path: os.PathLike, guess) -> None:
+    """Qwen-Image-Edit-2511: the marker key (ComfyUI / GGUF / ComfyUI-saved merges) or, for files without it
+    (lightx2v FP8 and Lightning merges), "2511" in an edit checkpoint's file name (Remi)."""
+    from backend.nn.qwen import TIMESTEP_ZERO
+
+    if guess.unet_config.get("default_ref_method") == TIMESTEP_ZERO:
+        backend.args.dynamic_args.edit = True  # only the edit model carries the marker (Rapid-AIO merges have no "edit" in the name)
+    elif backend.args.dynamic_args.edit and "2511" in os.path.basename(os.path.normpath(os.fspath(path))):
+        guess.unet_config["default_ref_method"] = TIMESTEP_ZERO
+    else:
+        return
+    logger.info("Qwen-Image-Edit-2511: reference latents at timestep 0")
+
+
 @torch.inference_mode()
 def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = None) -> "ForgeDiffusionEngine":
     state_dicts, estimated_config = split_state_dict(sd, additional_state_dicts=additional_state_dicts)
@@ -1412,6 +1426,8 @@ def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = No
     backend.args.dynamic_args.reset()
     backend.args.dynamic_args.kontext = "kontext" in str(sd).lower()
     backend.args.dynamic_args.edit = "qwen" in str(sd).lower() and "edit" in str(sd).lower()
+    if repo_name == "Qwen/Qwen-Image":  # Remi: Qwen-Image-Edit-2511 embeds its reference latents at timestep 0
+        _set_qwen_edit_ref_method(sd, estimated_config)
     backend.args.dynamic_args.qwen21 = "Qwen-Image-2.1" in repo_name
     backend.args.dynamic_args.nunchaku = getattr(estimated_config, "nunchaku", False)
     backend.args.dynamic_args.klein = "klein" in repo_name or "FLUX.2-dev" in repo_name  # Remi: the FLUX.2 schedule for [dev] too
