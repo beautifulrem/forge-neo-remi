@@ -178,3 +178,31 @@ def test_a_qwen21_union_unit_turns_off_the_img2img_edit_reference(monkeypatch):
         assert not dcp.turn_off_init_image_reference(SimpleNamespace(sd_model=engine, init_images=None))
     with webui_state({"qwen21_do_reference": False}):
         assert not dcp.turn_off_init_image_reference(process)
+
+
+def test_the_qwen21_edit_reference_keys_the_conditioning_cache(monkeypatch):
+    """The cached prompt conditioning holds the img2img image Qwen-Image-2.1 encoded as an edit reference.
+    The cache was keyed on the prompt and the image only: a job with the reference off (the option, an
+    ``override_settings``, or a Union unit turning it off) right after one with it on reused the edit
+    conditioning, so turning it off changed nothing (byte-identical images) and the control map ghosted
+    over the img2img image even at denoise 1.0."""
+    from remi.testing import webui_state
+
+    with webui_state() as state:
+        from modules import processing
+        from modules.processing import StableDiffusionProcessing
+
+        monkeypatch.setattr(processing, "opts", state.opts)
+        keys = {}
+        for qwen21 in (False, True):
+            engine = SimpleNamespace(is_qwen21_engine=qwen21, init_image_reference_off=False)
+            p = SimpleNamespace(width=1024, height=1024, distilled_cfg_scale=3.5, sd_model=engine)
+            for option in (True, False):
+                state.opts.data["qwen21_do_reference"] = option
+                for off in (False, True):
+                    engine.init_image_reference_off = off
+                    keys[qwen21, option, off] = StableDiffusionProcessing.cached_params(p, ["a bronze statue"], 8, {}, None)
+        states = [(o, f) for o in (True, False) for f in (False, True)]
+        qwen = [keys[True, *s] for s in states]
+        assert all(a != b for i, a in enumerate(qwen) for b in qwen[i + 1 :])
+        assert all(keys[False, *s] == keys[False, True, False] for s in states)  # other models: no extra misses

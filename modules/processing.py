@@ -159,6 +159,14 @@ def txt2img_image_conditioning(sd_model, x, width, height):
         return x.new_zeros(x.shape[0], 5, 1, 1, dtype=x.dtype, device=x.device)
 
 
+def _qwen21_reference_state(engine) -> tuple[bool, bool] | None:
+    """For the conditioning cache: whether Qwen-Image-2.1 encodes the img2img image as an edit reference."""
+
+    if not getattr(engine, "is_qwen21_engine", False):
+        return None
+    return bool(getattr(opts, "qwen21_do_reference", True)), bool(getattr(engine, "init_image_reference_off", False))
+
+
 @dataclass(repr=False)
 class StableDiffusionProcessing:
     sd_model: "ForgeDiffusionEngine" = None
@@ -456,6 +464,9 @@ class StableDiffusionProcessing:
             getattr(opts, "fibo_do_reference", None) if args.dynamic_args.fibo else None,  # Fibo 2.0 encodes the images to edit in the prompt
             getattr(opts, "zimage_do_reference", None) if getattr(args.dynamic_args, "zimage_omni", False) else None,  # Z-Image-Omni / Edit: the prompt layout around the references
             getattr(opts, "qwen_edit_prompt_format", None) if args.dynamic_args.edit else None,  # Qwen-Image-Edit: the prompt layout around the references
+            # Qwen-Image-2.1 img2img: the image is encoded into the prompt as an edit reference or not (the option,
+            # or a Fun ControlNet-Union unit turning it off for its job); a hit across that change kept the other
+            _qwen21_reference_state(getattr(self, "sd_model", None)),
         )
 
     def get_conds_with_caching(self, function: prompt_parser.get_learned_conditioning | prompt_parser.get_multicond_learned_conditioning, required_prompts, steps, caches, extra_network_data, hires_steps=None):
