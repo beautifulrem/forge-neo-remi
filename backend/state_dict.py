@@ -240,6 +240,44 @@ def _convert_torchao_qdata(state_dict: dict[str, torch.Tensor], metadata: dict) 
     return state_dict
 
 
+def _convert_scaled_fp8(state_dict: dict[str, torch.Tensor], model_prefix: str, layers: dict) -> dict[str, torch.Tensor]:
+    """One component of an old Comfy ``scaled_fp8`` checkpoint: ``<prefix>scaled_fp8`` marks it,
+    ``.scale_weight`` / ``.scale_input`` become ``.weight_scale`` / ``.input_scale`` and each scaled
+    layer gets a ``float8_e4m3fn`` entry in ``layers``."""
+    scaled_fp8_key = "{}scaled_fp8".format(model_prefix)
+    full_precision_matrix_mult = state_dict[scaled_fp8_key].nelement() == 2
+
+    out_sd = {}
+    for k in list(state_dict.keys()):
+        if k == scaled_fp8_key:
+            continue
+        if not k.startswith(model_prefix):
+            out_sd[k] = state_dict[k]
+            continue
+        k_out = k
+        w = state_dict.pop(k)
+        layer = None
+        if k_out.endswith(".scale_weight"):
+            layer = k_out[: -len(".scale_weight")]
+            k_out = "{}.weight_scale".format(layer)
+
+        if layer is not None:
+            layer_conf = {"format": "float8_e4m3fn"}
+            if full_precision_matrix_mult:
+                layer_conf["full_precision_matrix_mult"] = full_precision_matrix_mult
+            layers[layer] = layer_conf
+
+        if k_out.endswith(".scale_input"):
+            layer = k_out[: -len(".scale_input")]
+            k_out = "{}.input_scale".format(layer)
+            if w.item() == 1.0:
+                continue
+
+        out_sd[k_out] = w
+
+    return out_sd
+
+
 def convert_quantization(state_dict: dict[str, torch.Tensor], metadata: dict) -> tuple[dict[str, torch.Tensor], dict]:
     # https://github.com/Comfy-Org/ComfyUI/blob/v0.19.0/comfy/utils.py#L1358
     if metadata is None:
@@ -250,57 +288,19 @@ def convert_quantization(state_dict: dict[str, torch.Tensor], metadata: dict) ->
     if "_quantization_metadata" in metadata:
         quant_metadata = json.loads(metadata["_quantization_metadata"]) or {}
     else:
-        model_prefix = None
+        # Remi: every `scaled_fp8` marker, not just the first. A checkpoint bundling several scaled
+        # components carries one each (Comfy's sd3.5_large_fp8_scaled: the DiT's
+        # `model.diffusion_model.scaled_fp8` and the T5's `text_encoders.t5xxl.transformer.scaled_fp8`);
+        # stopping at the first left the T5's `scale_weight`s unconverted and it ran unscaled.
+        # Longest prefix first, so an outer (root) marker never claims an inner component's keys.
+        model_prefixes = sorted({key[: -len("scaled_fp8")] for key in state_dict.keys() if key.endswith("scaled_fp8")}, key=len, reverse=True)
 
-        for key in state_dict.keys():
-            if key.endswith("scaled_fp8"):
-                model_prefix = key.replace("scaled_fp8", "")
-                break
-
-        if model_prefix is None:
+        if not model_prefixes:
             return state_dict, metadata
 
-        scaled_fp8_key = "{}scaled_fp8".format(model_prefix)
-        scaled_fp8_weight = state_dict[scaled_fp8_key]
-        scaled_fp8_dtype = scaled_fp8_weight.dtype
-        if scaled_fp8_dtype is torch.float32:
-            scaled_fp8_dtype = torch.float8_e4m3fn
-
-        if scaled_fp8_weight.nelement() == 2:
-            full_precision_matrix_mult = True
-        else:
-            full_precision_matrix_mult = False
-
-        out_sd = {}
         layers = {}
-        for k in list(state_dict.keys()):
-            if k == scaled_fp8_key:
-                continue
-            if not k.startswith(model_prefix):
-                out_sd[k] = state_dict[k]
-                continue
-            k_out = k
-            w = state_dict.pop(k)
-            layer = None
-            if k_out.endswith(".scale_weight"):
-                layer = k_out[: -len(".scale_weight")]
-                k_out = "{}.weight_scale".format(layer)
-
-            if layer is not None:
-                layer_conf = {"format": "float8_e4m3fn"}
-                if full_precision_matrix_mult:
-                    layer_conf["full_precision_matrix_mult"] = full_precision_matrix_mult
-                layers[layer] = layer_conf
-
-            if k_out.endswith(".scale_input"):
-                layer = k_out[: -len(".scale_input")]
-                k_out = "{}.input_scale".format(layer)
-                if w.item() == 1.0:
-                    continue
-
-            out_sd[k_out] = w
-
-        state_dict = out_sd
+        for model_prefix in model_prefixes:
+            state_dict = _convert_scaled_fp8(state_dict, model_prefix, layers)
         quant_metadata = {"layers": layers}
 
     if layers := quant_metadata.get("layers", None):

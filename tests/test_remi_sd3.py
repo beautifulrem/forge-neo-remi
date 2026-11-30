@@ -586,4 +586,41 @@ def test_ai_toolkit_dotted_text_encoder_lora_names():
     assert key_map["lora_te2_text_model_encoder_layers_0_mlp_fc1"] == "clip_g.transformer.text_model.encoder.layers.0.mlp.fc1.weight"
 
 
+def _scaled_fp8_layer(sd: dict, stem: str) -> None:
+    sd[f"{stem}.weight"] = torch.randn(4, 4).to(torch.float8_e4m3fn)
+    sd[f"{stem}.scale_weight"] = torch.tensor(0.5)
+
+
+def test_every_scaled_fp8_component_of_a_checkpoint_is_converted():
+    """Comfy's ``sd3.5_large_fp8_scaled`` scales both the DiT and the bundled T5, with one
+    ``scaled_fp8`` marker each; converting only the first marker's component left the T5 unscaled
+    (its ``scale_weight``s were reported as unexpected keys and dropped)."""
+    from backend.state_dict import convert_quantization, detect_quantization
+
+    dit, t5 = "model.diffusion_model.joint_blocks.0.x_block.attn.qkv", "text_encoders.t5xxl.transformer.encoder.block.0.layer.0.SelfAttention.q"
+    sd = {"model.diffusion_model.scaled_fp8": torch.empty(0, dtype=torch.float8_e4m3fn), "text_encoders.t5xxl.transformer.scaled_fp8": torch.empty(0, dtype=torch.float8_e4m3fn)}
+    _scaled_fp8_layer(sd, dit)
+    _scaled_fp8_layer(sd, t5)
+    sd["text_encoders.clip_l.transformer.text_model.final_layer_norm.weight"] = torch.ones(4)
+
+    out, _ = convert_quantization(sd, {})
+
+    assert not [k for k in out if k.endswith(("scaled_fp8", ".scale_weight"))]
+    for stem in (dit, t5):
+        assert out[f"{stem}.weight_scale"].item() == 0.5
+        assert json.loads(out[f"{stem}.comfy_quant"].numpy().tobytes()) == {"format": "float8_e4m3fn"}
+    assert "text_encoders.clip_l.transformer.text_model.final_layer_norm.weight" in out
+    t5_sd = {k[len("text_encoders.t5xxl.transformer.") :]: v for k, v in out.items() if k.startswith("text_encoders.t5xxl.transformer.")}
+    assert detect_quantization(t5_sd) == {"mixed_ops": True, "TE": True, "layout": "TensorCoreFP8E4M3Layout"}
+
+    # a root marker (a stand-alone scaled file) next to an inner one: the inner keeps its own settings
+    sd = {"scaled_fp8": torch.empty(0, dtype=torch.float8_e4m3fn), "inner.scaled_fp8": torch.empty(2, dtype=torch.float8_e4m3fn)}
+    _scaled_fp8_layer(sd, "a")
+    _scaled_fp8_layer(sd, "inner.b")
+    out, _ = convert_quantization(sd, {})
+    assert json.loads(out["a.comfy_quant"].numpy().tobytes()) == {"format": "float8_e4m3fn"}
+    assert json.loads(out["inner.b.comfy_quant"].numpy().tobytes()) == {"format": "float8_e4m3fn", "full_precision_matrix_mult": True}
+    assert not [k for k in out if k.endswith(("scaled_fp8", ".scale_weight"))]
+
+
 # endregion
