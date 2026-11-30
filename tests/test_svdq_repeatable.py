@@ -119,7 +119,9 @@ def test_a_fused_swiglu_projects_up_times_silu_gate(kernels, glu_chunk):
     first = quantize(x, lora_down=down, fuse_glu=True, glu_chunk=glu_chunk)[2]
     assert torch.equal(first, quantize(x, lora_down=down, fuse_glu=True, glu_chunk=glu_chunk)[2])
     up, gate = x.chunk(2, dim=-1) if glu_chunk else (x[:, 0::2], x[:, 1::2])
-    glu = (up.float() * torch.nn.functional.silu(gate.float())).to(torch.bfloat16)
+    # silu(gate) rounded to bf16 before the product, as the kernel does: unrounded, one entry in a few
+    # random draws fell outside the tolerance (the test failed about one run in five)
+    glu = (up.float() * torch.nn.functional.silu(gate.float()).to(torch.bfloat16).float()).to(torch.bfloat16)
     assert torch.allclose(first, _truth(glu, down, 256), rtol=1e-2, atol=1e-1)
     # the other layout is a different activation
     other = (x[:, 0::2], x[:, 1::2]) if glu_chunk else x.chunk(2, dim=-1)

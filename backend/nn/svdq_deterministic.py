@@ -26,6 +26,7 @@ from typing import Callable
 import torch
 
 _ORDER: dict[tuple, torch.Tensor] = {}
+_POSITION: dict[tuple, torch.Tensor] = {}
 _MAX_ROWS = 1 << 16
 """bf16 holds the row code (``row // 256``, ``row % 256``) exactly up to 65536 rows"""
 _LEARN_ROWS = 8192
@@ -74,7 +75,24 @@ def lora_act_order(rows: int, rank: int, fp4: bool, dtype: torch.dtype, device: 
         if not torch.equal(order // (_PAD * rank), positions // (_PAD * rank)):
             raise RuntimeError("the Nunchaku lora_act layout interleaves rows across 256-row slabs")
         _ORDER[key] = order
+        _POSITION.pop(key, None)
     return order[: rows * rank]
+
+
+def lora_act_positions(rows: int, rank: int, fp4: bool, dtype: torch.dtype, device: torch.device) -> torch.Tensor | None:
+    """The inverse of ``lora_act_order``: the packed position of each entry of the row-major ``[rows, rank]``
+    product (a prefix of it covers the leading rows, as each 256-row slab stays in place)."""
+    order = lora_act_order(rows, rank, fp4, dtype, device)
+    if order is None:
+        return None
+    key = (rank, bool(fp4), dtype, str(device))
+    full = _ORDER[key]
+    position = _POSITION.get(key)
+    if position is None or position.numel() != full.numel():
+        position = torch.empty_like(full)
+        position[full] = torch.arange(full.numel(), device=full.device)
+        _POSITION[key] = position
+    return position[: rows * rank]
 
 
 def _product(x: torch.Tensor, down: torch.Tensor) -> torch.Tensor:
@@ -91,14 +109,17 @@ def fill_lora_act(lora_act: torch.Tensor, x: torch.Tensor, lora_down: torch.Tens
     summed in a fixed order. ``x`` is the 2-D input the kernel saw (at most ``rows_padded`` rows).
     False when the shape is out of range and the kernel's own sums stay."""
     rows, rank = lora_act.shape
-    order = lora_act_order(rows, rank, fp4, x.dtype, x.device)
-    if order is None:
+    position = lora_act_positions(rows, rank, fp4, x.dtype, x.device)
+    if position is None:
         return False
     _, _, unpack = _ops()
     down = unpack(lora_down, down=True)  # [rank, in_features]
-    product = torch.zeros(rows, rank, dtype=torch.float32, device=x.device)
-    product[: x.shape[0]] = _product(x[:rows], down)
-    lora_act.view(-1).copy_(product.view(-1)[order])
+    product = _product(x[:rows], down)
+    flat = lora_act.view(-1)
+    if product.shape[0] < rows:
+        flat.zero_()  # the padded rows' entries
+    # scattered straight into the packed layout: one kernel per layer, not a zeroed copy, a gather and a copy
+    flat.index_copy_(0, position[: product.numel()], product.reshape(-1))
     return True
 
 
@@ -110,15 +131,31 @@ def _glu(x: torch.Tensor, chunk: bool) -> torch.Tensor:
     return (up.float() * silu.float()).to(x.dtype)
 
 
+def _names(stock: Callable) -> tuple[str, ...]:
+    """The kernel entry point's parameter names, in order (all positional-or-keyword)."""
+    parameters = inspect.signature(stock).parameters.values()
+    if any(p.kind not in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY) for p in parameters):
+        raise TypeError(f"{getattr(stock, '__name__', stock)}: unexpected parameter kinds")
+    return tuple(p.name for p in parameters)
+
+
+def _arguments(names: tuple[str, ...], args: tuple, kwargs: dict) -> dict:
+    """The call's arguments by name, defaults left out (each one read here defaults to None or False):
+    ``inspect.Signature.bind`` on each of the few hundred calls per step cost more than a kernel launch."""
+    a = dict(zip(names, args))
+    a.update(kwargs)
+    return a
+
+
 def repeatable_quantize(stock: Callable, enabled: Callable[[], bool]) -> Callable:
     """``svdq_quantize_w4a4_act_fuse_lora_cuda`` whose low-rank activation is summed in a fixed order."""
-    signature = inspect.signature(stock)
+    names = _names(stock)
 
     def quantize(*args, **kwargs):
         result = stock(*args, **kwargs)
         if not enabled():
             return result
-        a = signature.bind(*args, **kwargs).arguments
+        a = _arguments(names, args, kwargs)
         if a.get("lora_down") is None:
             return result
         x = a["input"]
@@ -135,13 +172,12 @@ def repeatable_quantize(stock: Callable, enabled: Callable[[], bool]) -> Callabl
 def repeatable_gemm(stock: Callable, enabled: Callable[[], bool]) -> Callable:
     """``svdq_gemm_w4a4_cuda`` whose epilogue low-rank activation for the next layer (``lora_down`` /
     ``lora_act_out``, the fused GELU MLP) is recomputed from the activation the epilogue wrote to ``out``."""
-    signature = inspect.signature(stock)
+    names = _names(stock)
 
     def gemm(*args, **kwargs):
         if not enabled():
             return stock(*args, **kwargs)
-        bound = signature.bind(*args, **kwargs)
-        a = bound.arguments
+        a = _arguments(names, args, kwargs)
         lora_down, lora_act_out = a.get("lora_down"), a.get("lora_act_out")
         # the epilogue writes `out` beside the quantized `qout` only on the quantize-for-the-next-layer path
         if lora_down is None or lora_act_out is None or a.get("qout") is None or a.get("oscales") is None:
@@ -150,7 +186,7 @@ def repeatable_gemm(stock: Callable, enabled: Callable[[], bool]) -> Callable:
             act, wgt = a["act"], a["wgt"]
             dtype = a["lora_up"].dtype if a.get("lora_up") is not None else torch.bfloat16
             a["out"] = torch.empty(act.shape[0], wgt.shape[0], dtype=dtype, device=act.device)
-        result = stock(*bound.args, **bound.kwargs)
+        result = stock(**a)
         fill_lora_act(lora_act_out, a["out"], lora_down, bool(a.get("fp4")))
         return result
 
