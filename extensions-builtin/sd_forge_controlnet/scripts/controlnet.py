@@ -24,6 +24,7 @@ from tqdm import tqdm
 import modules.scripts as scripts
 import modules.util as util
 from backend.nn.cnets.control_types import convert_control_type
+from backend.nn.dit_control_patch import restore_init_image_reference
 from modules import images, masking, script_callbacks, shared
 from modules.processing import (
     StableDiffusionProcessing,
@@ -596,6 +597,7 @@ class ControlNetForForgeOfficial(scripts.Script):
 
     @torch.no_grad()
     def process(self, p, *args, **kwargs):
+        restore_init_image_reference(getattr(p, "sd_model", None))
         if getattr(p, "control_net_disabled", False):
             return
 
@@ -626,6 +628,8 @@ class ControlNetForForgeOfficial(scripts.Script):
             self.current_params[i] = params
             if params.model is None:  # it does not run: no infotext entry
                 p.extra_generation_params.pop(Infotext.unit_prefix(i), None)
+        if getattr(getattr(p, "sd_model", None), "init_image_reference_off", False) and callable(comment := getattr(p, "comment", None)):
+            comment(ui.Sentence("Qwen-Image-2.1: the img2img image is not an edit reference while a Fun ControlNet-Union unit runs"))
 
     @torch.no_grad()
     def process_batch(self, p, *args, **kwargs):
@@ -669,8 +673,10 @@ class ControlNetForForgeOfficial(scripts.Script):
             return
         self.current_params = {}
         self.current_units = None
+        restore_init_image_reference(getattr(p, "sd_model", None))
 
     def cleanup(self, p, *args, **kwargs):
+        restore_init_image_reference(getattr(p, "sd_model", None))
         if getattr(p, "control_net_disabled", False):
             return
         # A generation that raised never reached postprocess_batch_list: a model that patched the

@@ -153,7 +153,9 @@ class QwenImage21(ForgeDiffusionEngine):
         if x.size(1) == 3:
             x = torch.cat([x, torch.ones_like(x[:, :1])], dim=1)
 
-        if shared.opts.qwen21_do_reference:
+        # A Fun ControlNet-Union unit turns this off for its job (dit_control_patch.turn_off_init_image_reference):
+        # the img2img image as an edit reference made the job an edit that the control could not steer
+        if shared.opts.qwen21_do_reference and not getattr(self, "init_image_reference_off", False):
             self.store_reference(x[:1].movedim(1, -1).mul(0.5).add(0.5).cpu())
 
         if not dynamic_args.is_referencing:

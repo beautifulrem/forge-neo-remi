@@ -1379,6 +1379,30 @@ def union_inpaint_inputs(cond: torch.Tensor, mask: torch.Tensor | None) -> tuple
     return cond, mask, cond * (1.0 - m) + 0.5 * m
 
 
+def turn_off_init_image_reference(process) -> bool:
+    """Qwen-Image-2.1 img2img with a Fun ControlNet-Union unit: the img2img image is no edit reference
+    for this job (``QwenImage21.encode_first_stage`` reads ``init_image_reference_off``).
+
+    VideoX-Fun's control and inpaint pipelines never show the image to the text encoder; with the
+    reference on the job was an edit of the image, which held its content against the control map
+    and the inpaint prompt. True when it was on and is now off."""
+
+    engine = getattr(process, "sd_model", None)
+    if not getattr(engine, "is_qwen21_engine", False) or not getattr(process, "init_images", None):
+        return False
+    from modules import shared
+
+    if not getattr(shared.opts, "qwen21_do_reference", True):
+        return False
+    engine.init_image_reference_off = True
+    return True
+
+
+def restore_init_image_reference(engine) -> None:
+    if engine is not None and getattr(engine, "init_image_reference_off", False):
+        engine.init_image_reference_off = False
+
+
 class DiTControlNetUnionPatcher:
     """Forge ``ControlModelPatcher`` subclass for Qwen-Image-2.1 and Z-Image
     Fun ControlNet-Union models (registered via ``add_supported_control_model``)."""
@@ -1420,7 +1444,8 @@ class DiTControlNetUnionPatcher:
         return DiTControlNetUnionPatcher(model)
 
     def process_after_running_preprocessors(self, process, params, *args, **kwargs):
-        return
+        if self.family == "qwen21":
+            turn_off_init_image_reference(process)
 
     def process_before_conditioning(self, process) -> bool:
         return False

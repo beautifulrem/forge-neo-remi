@@ -94,3 +94,35 @@ def test_zimage_10_control_only_unit_is_unchanged(monkeypatch):
     model = SimpleNamespace(control_in_dim=64, latent_channels=16, patch_size=2, target_layers_for_dit=lambda n: [0], to=lambda **k: None)
     made, encoded = _fake_run(monkeypatch, model, "zimage", torch.full((1, 3, 16, 16), 0.3), mask=torch.ones(1, 1, 16, 16))
     assert made["masked_latent"] is None and len(encoded) == 1
+
+
+def test_a_qwen21_union_unit_turns_off_the_img2img_edit_reference(monkeypatch):
+    """Qwen-Image-2.1 img2img stores the img2img image as an edit reference (``qwen21_do_reference``,
+    on by default): the job became an edit of the image, which kept its content against the control
+    map and the inpaint prompt. VideoX-Fun's control and inpaint pipelines never show the image to the
+    text encoder. A Fun ControlNet-Union unit turns it off for its job; the next job has it again."""
+    import backend.diffusion_engine.base as base
+    import backend.nn.dit_control_patch as dcp
+    from backend.diffusion_engine.qwen21 import QwenImage21
+    from remi.testing import webui_state
+
+    monkeypatch.setattr(base.ForgeDiffusionEngine, "encode_first_stage", lambda self, x, **k: torch.zeros(1, 16, 2, 2))
+    engine = object.__new__(QwenImage21)
+    engine.ref_latents, engine.ini_latent, engine.is_qwen21_engine = [], None, True
+    process = SimpleNamespace(sd_model=engine, init_images=[object()])
+    patcher = dcp.DiTControlNetUnionPatcher.__new__(dcp.DiTControlNetUnionPatcher)
+    patcher.__dict__.update(family="qwen21", _patch=None)
+    x = torch.zeros(1, 3, 16, 16)
+    with webui_state({"qwen21_do_reference": True}):
+        patcher.process_after_running_preprocessors(process, SimpleNamespace(preprocessor=SimpleNamespace(name="canny"), from_init_image=False))
+        engine.encode_first_stage(x)
+        assert engine.ini_latent is None
+        dcp.restore_init_image_reference(engine)
+        engine.encode_first_stage(x)
+        assert engine.ini_latent is not None
+        # txt2img (no img2img image) and other engines are left alone
+        other = SimpleNamespace(is_qwen21_engine=False)
+        assert not dcp.turn_off_init_image_reference(SimpleNamespace(sd_model=other, init_images=[object()]))
+        assert not dcp.turn_off_init_image_reference(SimpleNamespace(sd_model=engine, init_images=None))
+    with webui_state({"qwen21_do_reference": False}):
+        assert not dcp.turn_off_init_image_reference(process)

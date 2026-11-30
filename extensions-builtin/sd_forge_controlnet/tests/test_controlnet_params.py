@@ -1040,6 +1040,7 @@ def test_zh_cn_covers_the_panel(cn, registry):
         "ControlNet model {{model}} is not a control model ControlNet can run",
         "ControlNet model {{model}} does not fit the loaded checkpoint: Anima takes ControlNet-LLLite or control-LoRA models made for Anima",
         "ControlNet model {{model}} does not fit the loaded checkpoint: it is made for Anima",
+        "Qwen-Image-2.1: the img2img image is not an edit reference while a Fun ControlNet-Union unit runs",
     }
     texts |= {info.label for key, info in shared.opts.data_labels.items() if key.startswith("control_net_")} | {"ControlNet", "e.g. training output directory"}
     harness.assert_localized(EXTENSION, schemas, extra=texts)
@@ -1728,3 +1729,45 @@ def test_api_units_keep_their_filled_in_defaults_while_sampling(cn, monkeypatch,
     assert seen == [(0.5, 512)]
     script.postprocess(p, None, *args)
     assert script.current_units is None
+
+
+def test_a_unit_that_turned_off_the_qwen21_reference_says_so_in_the_job(cn, registry, monkeypatch):
+    """A model that turned the Qwen-Image-2.1 edit reference off is said in the job, and the flag is
+    cleared after the job (and before the next)."""
+    from lib_controlnet.external_code import ControlNetUnit
+
+    from backend.nn.dit_control_patch import turn_off_init_image_reference
+    from modules_forge import supported_controlnet
+    from remi.ui import Sentence
+
+    class Model(supported_controlnet.ControlModelPatcher):
+        anima_compatible = False
+
+        def process_after_running_preprocessors(self, process, params, *args, **kwargs):
+            turn_off_init_image_reference(process)
+
+    monkeypatch.setattr(cn, "try_load_supported_control_model", lambda filename: Model())
+    monkeypatch.setattr(registry, "model_is_anima", lambda: False)
+    monkeypatch.setattr(registry.shared.opts, "qwen21_do_reference", True, raising=False)
+    script = cn.ControlNetForForgeOfficial()
+
+    class P(SimpleNamespace):
+        def comment(self, text):
+            self.comments[text] = 1
+
+    engine = SimpleNamespace(is_qwen21_engine=True)
+    image = Image.new("RGB", (64, 64), (200, 30, 30))
+    mask = Image.new("L", (64, 64), 255)
+    units = [ControlNetUnit(enabled=True, module="None", model="control_v11p_sd15_canny", processor_res=64)]
+    monkeypatch.setattr(script, "get_enabled_units", lambda args: units)
+    p = P(extra_generation_params={}, comments={}, width=64, height=64, batch_size=1, seed=1, all_seeds=[1], extra_result_images=[], outpath_samples="",
+          init_images=[image], image_mask=mask, resize_mode=0, sd_model=engine)
+    script.process(p)
+    assert engine.init_image_reference_off
+    assert [n.template for n in p.comments if isinstance(n, Sentence)] == ["Qwen-Image-2.1: the img2img image is not an edit reference while a Fun ControlNet-Union unit runs"]
+    script.postprocess(p, None)
+    assert not engine.init_image_reference_off
+    engine.init_image_reference_off = True  # a job that died before its cleanup
+    p2 = P(extra_generation_params={}, comments={}, sd_model=engine, control_net_disabled=True)
+    script.process(p2)
+    assert not engine.init_image_reference_off and not p2.comments

@@ -92,5 +92,6 @@
   "ControlNet unit {{unit}} did not run: {{reason}}": "ControlNet 单元 {{unit}} 未运行：{{reason}}",
   "ControlNet model {{model}} is not a control model ControlNet can run": "ControlNet 模型 {{model}} 不是 ControlNet 能运行的控制模型",
   "ControlNet model {{model}} does not fit the loaded checkpoint: Anima takes ControlNet-LLLite or control-LoRA models made for Anima": "ControlNet 模型 {{model}} 与已加载的模型不匹配：Anima 只能使用为 Anima 制作的 ControlNet-LLLite 或 control-LoRA 模型",
-  "ControlNet model {{model}} does not fit the loaded checkpoint: it is made for Anima": "ControlNet 模型 {{model}} 与已加载的模型不匹配：它是为 Anima 制作的"
+  "ControlNet model {{model}} does not fit the loaded checkpoint: it is made for Anima": "ControlNet 模型 {{model}} 与已加载的模型不匹配：它是为 Anima 制作的",
+  "Qwen-Image-2.1: the img2img image is not an edit reference while a Fun ControlNet-Union unit runs": "Qwen-Image-2.1：Fun ControlNet-Union 单元运行时，图生图图像不作为编辑参考"
 }
