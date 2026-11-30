@@ -159,8 +159,19 @@ def get_all_preprocessor_tags() -> list[str]:
     return ["All"] + tags + ["Region"]
 
 
+class PreprocessorNotFound(KeyError):
+    """A unit names a preprocessor this install does not have (A1111's ``normal_bae``: upstream
+    removed it). Still a ``KeyError`` for the callers that catch one; its message a
+    ``remi.ui.Sentence``, so a skipped unit's job warning says which preprocessor, not ``'normal_bae'``."""
+
+
 def get_preprocessor(name: str):
-    return supported_preprocessors[name]
+    try:
+        return supported_preprocessors[name]
+    except KeyError:
+        from remi.ui import Sentence
+
+        raise PreprocessorNotFound(Sentence("Unknown preprocessor {{name}}", name=repr(name))) from None
 
 
 def get_default_preprocessor(tag: str) -> str:

@@ -1036,6 +1036,7 @@ def test_zh_cn_covers_the_panel(cn, registry):
     texts |= {
         "ControlNet unit {{unit}} did not run: {{reason}}",
         "ControlNet model {{model}} was not found (refresh the model list)",
+        "Unknown preprocessor {{name}}",
         "select a ControlNet model",
         "ControlNet model {{model}} is not a control model ControlNet can run",
         "ControlNet model {{model}} does not fit the loaded checkpoint: Anima takes ControlNet-LLLite or control-LoRA models made for Anima",
@@ -1520,6 +1521,15 @@ def test_a_unit_that_cannot_run_is_skipped_with_a_job_warning(cn, registry, monk
         # the unit is skipped: no model, no infotext entry; the next unit still runs
         assert script.current_params[0].model is None and script.current_params[1].model is loaded["/models/control_v11p_sd15_canny.safetensors"]
         assert set(p.extra_generation_params) == {"ControlNet 1"}, model
+
+    # a preprocessor this install lacks (A1111's normal_bae, removed upstream): the reason names it
+    units = [ControlNetUnit(enabled=True, module="normal_bae", model="control_v11p_sd15_canny"), ControlNetUnit(enabled=True, module="canny", model="control_v11p_sd15_canny", threshold_a=100, threshold_b=200, processor_res=64)]
+    monkeypatch.setattr(script, "get_enabled_units", lambda args: units)
+    p = P(extra_generation_params={}, comments={}, width=64, height=64, batch_size=1, seed=1, all_seeds=[1], extra_result_images=[], outpath_samples="")
+    script.process(p)
+    [note] = p.comments
+    assert isinstance(note.params["reason"], Sentence) and note.params["reason"].template == "Unknown preprocessor {{name}}" and note.params["reason"].params["name"] == "'normal_bae'"
+    assert script.current_params[1].model is loaded["/models/control_v11p_sd15_canny.safetensors"]
 
     # the job warning of a Sentence reason keeps its template and values for the UI
     from remi.jobs.runner import comment_notes
