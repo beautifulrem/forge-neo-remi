@@ -10,9 +10,9 @@ different image each time (Nunchaku FAQ: "Why do the same seeds produce slightly
 
 ``install`` wraps the two kernel entry points: after the kernel ran, the buffer is recomputed with one
 ordinary GEMM (``x @ lora_down.T`` in fp32, the same every run) and scattered into the kernel's packed
-layout. The layout is read from the kernel itself, once per rank / precision / dtype: it is run on an
-input whose low-rank product is ``row * rank + r`` (small integers, exact in bf16 and fp32), so the
-value found at each packed position names the entry stored there. Quantization, the 4-bit GEMM and the
+layout. The layout is read from the kernel itself, once per rank / precision / dtype: it is run on inputs
+whose low-rank product is the row index, then the column index (sums of numbers up to 256, exact in bf16,
+fp16 and fp32), so the values found at each packed position name the entry stored there. Quantization, the 4-bit GEMM and the
 LoRA-up epilogue already run in a fixed order. Nunchaku's C++ Flux engine calls the kernels from C++
 and is not covered.
 """
@@ -28,7 +28,7 @@ import torch
 _ORDER: dict[tuple, torch.Tensor] = {}
 _POSITION: dict[tuple, torch.Tensor] = {}
 _MAX_ROWS = 1 << 16
-"""bf16 holds the row code (``row // 256``, ``row % 256``) exactly up to 65536 rows"""
+"""the row code (``row // 256``, ``row % 256``) is exact in bf16 up to 65536 rows"""
 _LEARN_ROWS = 8192
 _PAD = 256
 _QUANTIZE = "svdq_quantize_w4a4_act_fuse_lora_cuda"
@@ -57,17 +57,26 @@ def lora_act_order(rows: int, rank: int, fp4: bool, dtype: torch.dtype, device: 
         n = min(-(-n // _PAD) * _PAD, _MAX_ROWS)
         channels = 256
         m = torch.arange(n, device=device)
+        r = torch.arange(rank, device=device)
         x = torch.zeros(n, channels, dtype=dtype, device=device)
         x[:, 0] = (m // 256).to(dtype)
         x[:, 1] = (m % 256).to(dtype)
         x[:, 2] = 1
-        down = torch.zeros(rank, channels, dtype=dtype, device=device)
-        down[:, 0] = 256 * rank
-        down[:, 1] = rank
-        down[:, 2] = torch.arange(rank, device=device).to(dtype)
+        x[:, 3] = 256
         smooth = torch.ones(channels, dtype=dtype, device=device)
-        _, _, act = quantize(x, lora_down=pack(down, down=True), smooth=smooth, fp4=bool(fp4), pad_size=_PAD)
-        order = act.flatten().round().long()
+
+        def packed(columns: dict[int, torch.Tensor]) -> torch.Tensor:
+            down = torch.zeros(rank, channels, dtype=dtype, device=device)
+            for c, value in columns.items():
+                down[:, c] = value.to(dtype) if isinstance(value, torch.Tensor) else value
+            _, _, act = quantize(x, lora_down=pack(down, down=True), smooth=smooth, fp4=bool(fp4), pad_size=_PAD)
+            return act.flatten().round().long()
+
+        # two passes, each term at most 256: one code ``row * rank + r`` overflowed bf16's 8-bit mantissa past
+        # rank 256 (a Qwen-Image qkv layer is 32 + 3 x the LoRA rank) and fp16's range from rank 256
+        rows_code = packed({0: 256, 1: 1})  # row index
+        cols_code = packed({2: r % 256, 3: r // 256})  # column index
+        order = rows_code * rank + cols_code
         positions = torch.arange(n * rank, device=device)
         if not torch.equal(torch.sort(order).values, positions):
             raise RuntimeError("the Nunchaku lora_act layout is not a permutation of [rows, rank]")

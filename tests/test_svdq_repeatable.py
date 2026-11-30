@@ -94,6 +94,23 @@ def test_the_packed_layout_is_read_from_the_kernel(kernels):
     assert det.lora_act_order(1 << 17, RANK, False, torch.bfloat16, torch.device("cpu")) is None
 
 
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+@pytest.mark.parametrize("rank", [256, 272, 416, 1056])
+def test_the_layout_is_read_at_ranks_past_256(kernels, dtype, rank):
+    # a Qwen-Image qkv layer with a rank-64 LoRA is 32 + 3 x 64 = 224; two such LoRAs make 416. One code
+    # ``row * rank + r`` lost r past 256 in bf16 (8-bit mantissa) and overflowed fp16 from rank 256: the
+    # generation failed with "not a permutation"
+    order = det.lora_act_order(512, rank, False, dtype, torch.device("cpu"))
+    product = torch.arange(512 * rank, dtype=torch.float64).view(512, rank)
+    assert torch.equal(product.view(-1)[order].view(512, rank), FakeKernels()._pack(product))
+    x = torch.randn(300, 64).to(dtype)
+    down = torch.randn(64, rank).to(dtype)
+    quantize = det.repeatable_quantize(kernels.quantize, lambda: True)
+    first = quantize(x, lora_down=down, smooth=None, fp4=False, pad_size=256)[2]
+    assert torch.equal(first, quantize(x, lora_down=down, smooth=None, fp4=False, pad_size=256)[2])
+    assert torch.allclose(first, _truth(x, down, first.shape[0]), rtol=1e-4, atol=1e-3)
+
+
 def test_quantize_is_repeatable_and_keeps_the_kernel_layout(kernels):
     quantize = det.repeatable_quantize(kernels.quantize, lambda: True)
     x = torch.randn(4096 + 77, 256).to(torch.bfloat16)
