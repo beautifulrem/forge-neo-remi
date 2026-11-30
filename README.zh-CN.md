@@ -87,7 +87,7 @@ cd forge-neo-remi
 
 尚未支持的图片和视频模型列在[路线图](ROADMAP.zh-CN.md)中。
 
-**格式与加速**：Diffusers 目录和单文件、GGUF、FP8、INT8-ConvRot、NVFP4 和 SVDQuant（以 `--nunchaku` 启动，需要 CUDA 13.0 版 PyTorch，即 NVIDIA 驱动 580+）；Anima、MOSS-Image、Krea 2、FLUX.3、Qwen-Image 2.1、Z-Image 和 ERNIE-Image 可逐块 `torch.compile`；Spectrum 步数预测（Chebyshev、TaylorSeer、MagCache）。详见 [DiT 模型家族与推理加速](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)；下载地址见上游的[模型下载指南](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models)。
+**格式与加速**：Diffusers 目录和单文件、GGUF、FP8、INT8-ConvRot、NVFP4 和 SVDQuant（以 `--nunchaku` 启动，需要 CUDA 13.0 版 PyTorch，即 NVIDIA 驱动 580+）；Anima、MOSS-Image、Krea 2、FLUX.3、Qwen-Image 2.1、Z-Image 和 ERNIE-Image 可逐块 `torch.compile`（Anima、Krea 2、Qwen-Image 2.1 与 Z-Image 仅快几个百分点：矩阵乘法与注意力占大部分时间）；Spectrum 步数预测（Chebyshev、TaylorSeer、MagCache：Anima 30 步约 1.35 倍，接近关闭时的图像但不完全相同）；大图 Sparse Attention（1536² 起 1.1-1.25 倍）。详见 [DiT 模型家族与推理加速](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)；下载地址见上游的[模型下载指南](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models)。
 
 ## 文档
 

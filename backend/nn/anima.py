@@ -55,6 +55,10 @@ def _has_fused_adaln(x: torch.Tensor) -> bool:
     its eager fallback is one kernel slower than ``addcmul``"""
     key = (x.device, x.dtype)
     if (fused := _FUSED_ADALN_BACKENDS.get(key)) is None:
+        if torch.compiler.is_compiling():
+            # not resolved yet (Anima.forward resolves it eagerly before the
+            # blocks run): the registry lookup is not traceable
+            return False
         try:
             fused = ck.registry.get_capable_backend("adaln", {"x": x, "scale": x, "shift": x}) != "eager"
         except Exception:
@@ -64,9 +68,13 @@ def _has_fused_adaln(x: torch.Tensor) -> bool:
 
 
 def _fn(x: torch.Tensor, _norm: nn.Module, y: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
-    # LayerNorm + modulation in one pass instead of three kernels; kept native under
-    # torch.compile, where Inductor fuses it (an opaque custom op would block that)
-    if isinstance(_norm, nn.LayerNorm) and _norm.weight is None and _norm.bias is None and not torch.compiler.is_compiling():
+    # LayerNorm + modulation in one pass instead of three kernels, also under
+    # torch.compile (the per-block presets): Comfy Kitchen's adaln is a custom op
+    # the graph keeps, so compiled blocks round like the eager default. Inductor's
+    # own fusion of the native formula was no faster (A100: 95.0 vs 95.3 ms per
+    # 1024² call) and rounded differently, which moved compiled images further
+    # from eager than eager's fused and native paths are from each other.
+    if isinstance(_norm, nn.LayerNorm) and _norm.weight is None and _norm.bias is None:
         # the kernel takes one dtype: only when upcasting y / z to x's dtype is exact
         if _norm.normalized_shape == x.shape[-1:] and torch.promote_types(torch.promote_types(y.dtype, z.dtype), x.dtype) == x.dtype and _has_fused_adaln(x):
             # keep ``1 + y`` rounded in y's dtype like the native path (subtracting 1 again
@@ -723,6 +731,8 @@ class Anima(nn.Module):
         if x_B_T_H_W_D.dtype is torch.float16:
             x_B_T_H_W_D = x_B_T_H_W_D.float()
 
+        if not torch.compiler.is_compiling():
+            _has_fused_adaln(x_B_T_H_W_D)  # resolved here, eagerly, for compiled blocks
         for block_index, block in enumerate(self.blocks):
             # Like Flux / Wan / UNet: lets attention overrides act per block
             # (e.g. Sparse Attention's "Dense Blocks").

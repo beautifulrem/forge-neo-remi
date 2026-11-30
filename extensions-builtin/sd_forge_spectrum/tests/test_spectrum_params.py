@@ -18,6 +18,9 @@ from lib_spectrum.presets import DEFAULTS, INFOTEXT_KEYS, PresetManager  # noqa:
 
 SCRIPT = ROOT / "scripts" / "spectrum.py"
 PRESET_NAME = {15: {"kind": "choice", "label": "Preset Name", "default": "", "choices": [], "infotext": None, "paste": False, "preset": None}}
+# Intended: Warmup Steps 10 (the legacy 6, as upstream, cached the steps that set
+# the composition: pose and outfit changed on Anima base, 30 steps, CFG 4)
+WARMUP = {6: {"default": 10}}
 FORECAST_MODE = {16: {"kind": "choice", "label": "Forecasting Mode", "default": "Chebyshev", "choices": ["Chebyshev", "TaylorSeer", "MagCache"], "infotext": "spec_forecast_mode", "paste": True, "preset": None}}
 SETTINGS = [0.5, 3, 0.2, 3, 0.1, 4, 0.8, 2, 12, "SEA (auto-calibrated)", 0.3, 3.0, "Legacy / fastest", True]
 
@@ -48,7 +51,7 @@ def _call(action, values):
 @pytest.mark.parametrize("tab", harness.TABS)
 def test_params_match_the_legacy_ui(tab):
     layout = harness.script_layout(spectrum.SpectrumForForge(), tab)
-    harness.assert_matches_snapshot(layout, harness.load_snapshot(SCRIPT, tab), {**PRESET_NAME, **FORECAST_MODE})
+    harness.assert_matches_snapshot(layout, harness.load_snapshot(SCRIPT, tab), {**PRESET_NAME, **FORECAST_MODE, **WARMUP})
 
 
 def test_arguments_are_the_script_argument_table():

@@ -23,7 +23,13 @@ INFOTEXT = {
     4: {"infotext": "Sparse attention extra tokens"},
     5: {"paste": True},
 }
-CHANGES = {index: {**RANGE_SLIDER.get(index, {}), **INFOTEXT.get(index, {})} for index in {*RANGE_SLIDER, *INFOTEXT}}
+# Intended: defaults without duplicated subjects. The legacy 0.15 start ran
+# sparse attention on the steps that set the composition (a second head on
+# Anima at 1536², three foxes on Z-Image at 2048², A100); from 30% to the
+# end with Tau 1.3 and 256 extra tokens (ComfyUI's node, later start) keeps
+# the composition and 1.1-1.25x of the speed-up.
+DEFAULTS = {1: {"default": 1.3}, 2: {"default": [0.3, 1.0]}, 4: {"default": 256}}
+CHANGES = {index: {**RANGE_SLIDER.get(index, {}), **INFOTEXT.get(index, {}), **DEFAULTS.get(index, {})} for index in {*RANGE_SLIDER, *INFOTEXT, *DEFAULTS}}
 
 
 @pytest.fixture(scope="module")
@@ -109,7 +115,7 @@ def test_the_range_reaches_the_patch(sparse, monkeypatch):
 
     text = "cat\nSteps: 20, Sampler: Euler, " + ", ".join(f"{key}: {quote(value)}" for key, value in p.extra_generation_params.items())
     pasted, problems = layout.paste(parse_generation_parameters(text))
-    assert problems == [] and pasted == {"enable": True, "tau": 1.5, "percent": [0.25, 0.75], "min_tokens": 1024, "extra_tokens": 0, "dense_blocks": "1, 3-4"}
+    assert problems == [] and pasted == {"enable": True, "tau": 1.5, "percent": [0.25, 0.75], "min_tokens": 1024, "extra_tokens": 256, "dense_blocks": "1, 3-4"}
     # an image made without it turns it off
     assert layout.paste(parse_generation_parameters("cat\nSteps: 20, Sampler: Euler, Seed: 1"))[0] == {"enable": False}
 
@@ -130,10 +136,10 @@ def test_without_the_kernels_the_reference_runs_and_the_job_says_so(sparse, monk
     script = sparse.SparseAttentionForForge()
     script.process_before_every_sampling(p, *harness.script_layout(script).values_to_args({"enable": True, "min_tokens": 256}))
     assert p.comments == ["Sparse Attention Integrated used the reference implementation (CUDA device is required): slower than regular attention"]
-    assert seen["percents"] == [0.15, 0.85]
+    assert seen["percents"] == [0.3, 1.0]
     override = p.sd_model.forge_objects.unet.model_options["transformer_options"]["optimized_attention_override"]
     assert override.__closure__ is not None and any(getattr(cell.cell_contents, "fused", None) is False for cell in override.__closure__)
-    assert p.extra_generation_params == {"Sparse attention tau": 1.25, "Sparse attention range": "0.15, 0.85", "Sparse attention min tokens": 256, "Sparse attention extra tokens": 0}
+    assert p.extra_generation_params == {"Sparse attention tau": 1.3, "Sparse attention range": "0.3, 1.0", "Sparse attention min tokens": 256, "Sparse attention extra tokens": 256}
 
 
 def test_schema_export(sparse):
@@ -145,7 +151,7 @@ def test_schema_export(sparse):
         "type": "custom",
         "name": "percent",
         "label": "Timestep Range",
-        "default": [0.15, 0.85],
+        "default": [0.3, 1.0],
         "widget": "range-slider",
         "props": {"minimum": 0.0, "maximum": 1.0, "step": 0.05},
         "infotext": "Sparse attention range",

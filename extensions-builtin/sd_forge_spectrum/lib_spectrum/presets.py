@@ -35,7 +35,7 @@ CONTROLS: Final[tuple] = (
     ("spec_lam", "spectrum.regularization", float, 0.1),
     ("spec_window_size", "spectrum.window", int, 2),
     ("spec_flex_window", "spectrum.window_growth", float, 0.0),
-    ("spec_warmup_steps", "spectrum.warmup", int, 6),
+    ("spec_warmup_steps", "spectrum.warmup", int, 10),
     ("spec_stop_caching_step", "spectrum.stop", float, 0.9),
     ("spec_tail_actual_steps", "spectrum.tail_actual", int, 3),
     ("spec_history_size", "spectrum.history", int, 10),

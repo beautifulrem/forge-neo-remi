@@ -31,7 +31,7 @@ React 单页应用（`webui/`）仅通过 [`/api/v2`](api.md) 和 WebSocket（�
 | 引导 | NAG、Momentum Guidance、Skimmed CFG、SMC、CFG-Zero*、APG、TCFG、FDG、DCW、CNS、CFG 生效区间（按 `percent_to_sigma` 模型时间换算，窗口外无其他 hook 时跳过负向前向）、CLIP Modulation（默认首次下载固定 adapter + CLIP-L，支持本地文件） |
 | 空间与多样性 | Regional Conditioning、FreeFuse 多 LoRA 路由、Artist Scheduled Mixer、DAVE（前段 DC 衰减）、Cross-Attention Boost |
 | LoRA 与稳定性 | 分层权重、阶段调度、2B/2.9B/3.8B 跨深度重映射、提示词缩放、冲突解析器、Hires Guard、安全回退 |
-| 加速与低比特 | Spectrum 预测、Anima per-block `torch.compile`（首次重编后复用动态图）、`float8-e4m3fn (Anima scaled)`、`int8 (Anima ConvRot)`（CUDA 13 或 `--enable-triton-backend`，SM 8.0+） |
+| 加速与低比特 | Spectrum 预测、per-block `torch.compile`（从首次调用起使用符号尺寸：同一尺寸无论任务先后都使用同一计算图）、`float8-e4m3fn (Anima scaled)`、`int8 (Anima ConvRot)`（CUDA 13 或 `--enable-triton-backend`，SM 8.0+） |
 
 叠加实验性功能前请先阅读 [Remi Anima 生成与参数指南](../remi-anima-generation-guide.zh-CN.md)。
 
@@ -61,7 +61,7 @@ Remi 自动识别 2B（28 层）、2.9B（40 层）与 3.8B（52 层）DiT 深�
 - **Krea 2 参考图：** 开启 **[Krea2] Enable Reference** 后，img2img 图像和 ImageStitch 参考图按 [comfyui-krea2edit](https://github.com/lbouaraba/comfyui-krea2edit) v2 节点的方式加入序列（`Krea2 ref boost`、位置、适配、grounding）。编辑时请加载 Edit LoRA（Krea 2 General Edit 或 Identity Edit）：没有它，Krea 2 Turbo 会照搬参考图而忽略指令，在 ComfyUI 中使用这些节点也是如此。
 - **Bria Fibo 2.0 与 MOSS-Image / Kromoss：** Fibo 2.0 集成 VGL 2.0（JSON Builder/PUP）与 4 步 Edit Turbo 建议 *（权重为 CC BY-NC 4.0 非商业许可）*；MOSS-Image/Kromoss 内置 Layout JSON 与 8 步 DMD2 LoRA 建议（`steps=8, cfg=1.0`）。
 - **SVDQuant（Nunchaku）：** 4 位 `svdq-int4_*` / `svdq-fp4_*` 的 Flux.1、Qwen-Image 与 Z-Image checkpoint（以 `--nunchaku` 启动）。FP4 文件需要 RTX 50 系列或 RTX PRO 6000 Blackwell GPU（sm_120/121），其他 NVIDIA GPU 使用 INT4 文件，用错的文件会被点名拒绝（任务的错误信息会说明原因；`/sdapi/v1` 以 `422` 返回原因）。RTX 50 系列请使用 FP4 文件：INT4 Flux 文件在其上会被拒绝（Nunchaku 的 Flux 引擎不接受），INT4 Z-Image / Qwen-Image 文件可以运行但更慢（RTX PRO 6000：Z-Image 1.7 而非 9.4 it/s，Qwen-Image 1.73 而非 1.01 s/it）。Nunchaku 内核每次运行都以不同顺序累加每层的一部分，因此以前同一种子每次会得到略有不同的图；**设置 → Nunchaku → 可复现结果**（默认 **Auto**）对 Z-Image 和 Qwen-Image 改为固定顺序累加，Qwen-Image 每步最多慢约 9%（L4、INT4：4.93 → 5.25 s/it；RTX PRO 6000、FP4：0.93 → 1.01 s/it），Z-Image 的差异在运行间波动范围内；选 **Off** 可换取极限速度。Flux 在 Nunchaku 的 Python Transformer 上可复现，LoRA、Kontext、ControlNet、CPU 卸载与缓存照常可用（**使用锁页内存**与 **常驻 GPU 的块数** 也对其生效）。Auto 在它更快之处使用它，即开启 **CPU 卸载** 并 **使用锁页内存** 时（L4、INT4、1024²：单步 836 ms，C++ 引擎为 1277 ms，C++ 引擎本身不提供锁页内存选项；经 WebUI 20 步：0.81 对 1.24 至 1.28 s/it）；其余情况 Auto 让 Flux 保留 C++ 引擎，其累加无法控制，因此 Flux 多次运行之间有细微差异。选 **On** 时处处使用 Python Transformer，在其余情况下代价更高（1024² 单步，模型常驻 GPU：L4、INT4 689 → 807 ms，经 WebUI 0.685 → 0.769 s/it；RTX PRO 6000、FP4 131 → 150 ms；从普通内存 CPU 卸载：L4 1277 → 1558 ms，RTX PRO 6000 0.228 → 0.292 s/it）。信息文本中的 `Nunchaku` 一项注明实际所用：`C++ engine`、`Python (repeatable)` 或 `Python`。SVDQuant Qwen-Image 的输出与 Nunchaku 自己的管线一致：同一固定输入下，Remi 的 Transformer 与 bf16 模型的差距不大于 Nunchaku 的。普通 SVDQuant Qwen-Image 文件上的 LoRA 以完整强度作用于注意力的 q / k / v 层（此前这些层只得到三分之一）。Qwen-Image-Lightning LoRA 用于普通文件时，与加载该 LoRA 的 bf16 模型的接近程度现已与 Nunchaku 预先融合的 Lightning 文件（`svdq-*_r32-qwen-image-lightningv1.0-4steps`）相当：A100、INT4、4 步，首步误差 0.25 对 0.24，各取六次运行平均（修复前在 L4 上为 0.28 对 0.23）。
-- **Spectrum 与 Apple Silicon MPS：** 除默认 **Chebyshev** 外提供 **TaylorSeer** 与 **MagCache**；内置有界 MPS 反量化权重缓存（`backend/operations_mixed_precision.py`）与统一内存预算感知（`backend/memory_management.py`）。运行 `python tools/perf/bench_inference.py --synthetic`（或对运行中的服务使用 `--real`）运行基准，`--help` 列出全部选项。
+- **Spectrum 与 Apple Silicon MPS：** Spectrum 在跳过的步数上预测模型输出，因此图像接近但不等同于关闭时的结果：默认 10 步预热（Anima base，30 步，CFG 4，A100）约快 1.35 倍，PSNR 23-26 dB，姿势、服装与构图不变；更少的预热步数（上游的 6 步）约快 1.44 倍，但会改变姿势与服装（12-19 dB）。除默认 **Chebyshev** 外提供 **TaylorSeer** 与 **MagCache**；内置有界 MPS 反量化权重缓存（`backend/operations_mixed_precision.py`）与统一内存预算感知（`backend/memory_management.py`）。运行 `python tools/perf/bench_inference.py --synthetic`（或对运行中的服务使用 `--real`）运行基准，`--help` 列出全部选项。
 
 ## 快速开始
 
@@ -287,6 +287,7 @@ venv/bin/python -m remi.data_version restore 20261201-120000-0.0.1-to-0.0.2
 
 - Forge Neo 已移除的训练功能与旧模型/组件不会在 Remi 中恢复。
 - FlashAttention 等 CUDA 专用后端在 Apple Silicon / 非 CUDA 平台不可用。
+- **Sparse Attention** 默认 Tau 1.3、时间步范围 0.3-1.0、额外 256 个 Token：在最初几步（旧的 0.15 起点）使用稀疏注意力会让主体重复。Token 越多收益越大（多数模型为像素数 / 256）：A100 上 1536² 约 1.1 倍，2048² 约 1.15-1.25 倍（Anima、Z-Image）；低于 Token 阈值（4,096）时注意力保持稠密。
 - `torch.compile`（整模型与 **Anima per-block**）在 NAG、NegPiP、Regional、FreeFuse、Artist Mixer、DAVE、Cross-Attention Boost 或 Sparse Attention 生效步自动回退 eager，避免缓存图静默跳过功能。
 - **Anima FlowMatch** 在非 flow 模型上自动回退 Simple；在 flow 模型（Anima、Flux）上使用 SD 噪声尺度调度（Karras、Exponential、Polyexponential、KL Optimal、Align Your Steps）会告警，DDIM、PLMS 与 Kohaku LoNyu Yog 直接拒绝；CFG++ 采样器在 CFG 1 下保留负向提示词。
 - 真实 checkpoint 生成结果才是最终画质验证标准；单元测试不代表每种模型与量化的视觉效果。

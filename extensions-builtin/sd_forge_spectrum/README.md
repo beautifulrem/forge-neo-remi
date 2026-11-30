@@ -2,6 +2,10 @@
 
 Built-in Forge Neo Remi feature-forecasting accelerator. On Anima, forecasts hidden features immediately before the final DiT layer while still running timestep embedding, AdaLN final layer, unpatchify, and flow-prediction conversion on cached steps (avoiding stale denoised reuse). Non-Anima architectures fall back to whole-output forecasting like upstream Spectrum.
 
+## Expected Result
+
+Spectrum forecasts the model on skipped steps: the image is close to, not the same as, the one without it. The first steps set the composition, so **Warmup Steps** defaults to 10 (upstream Spectrum: 6). On Anima base (30 steps, CFG 4, A100, three seeds) the defaults run about 1.35x faster at 23-26 dB PSNR against Spectrum off, with the same pose, outfit and composition; 6 warmup steps ran about 1.44x but changed pose and outfit (12-19 dB), as upstream Spectrum at its defaults does on the same weights. Running fewer steps for the same time instead (19 steps) changed the image more (12-22 dB).
+
 ## Refresh Schedules
 
 - **Window**: grows the step-skip window progressively.

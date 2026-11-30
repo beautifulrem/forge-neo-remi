@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from functools import wraps
 
 import torch
@@ -125,12 +126,29 @@ def block_compile_config(guard_filter_fn) -> dict:
     """torch.compile options for the per-block preset. Every block shares
     Block.forward's code object, so with ``dynamic=False`` each new
     (batch, H, W) adds a cache entry until Dynamo's recompile limit, then the
-    blocks run eager. ``dynamic=None`` marks a changed size dynamic on its
-    first recompile, so later sizes reuse that graph, except where Dynamo
-    specializes: a size of 1 always gets a graph of its own (batch 1 at CFG 1
-    or outside the CFG range; the single frame of a pass without reference
-    images, against T=2 with one)."""
-    return dict(backend="inductor", dynamic=None, fullgraph=False, options={"guard_filter_fn": guard_filter_fn})
+    blocks run eager. ``dynamic=True`` traces sizes symbolically from the
+    first call and :func:`_independent_sizes` gives every size its own symbol,
+    so the graph a size runs does not depend on the sizes before it. Before,
+    ``dynamic=None`` gave the first size a static graph and a later size a
+    dynamic one: Anima's CFG (batch 2) images changed with the job order
+    (18.2 dB PSNR between a CFG job after a CFG-1 job and the same job
+    first, A100). Dynamo still specializes sizes of 1: batch 1 (CFG 1 or
+    outside the CFG range) and the single frame of a pass without reference
+    images, against T=2 with one, get graphs of their own, the same ones in
+    any order."""
+    return dict(backend="inductor", dynamic=True, fullgraph=False, options={"guard_filter_fn": guard_filter_fn})
+
+
+def _independent_sizes():
+    """Dynamo's duck sizing gives equal sizes one symbol (H == W on a square
+    first image), so a square first job traced another graph than a portrait
+    one, a later size reusing whichever came first: one symbol per size keeps
+    the graph independent of the order (and as fast as static graphs on A100:
+    95.4 vs 97.5 ms per 1024² Anima call)."""
+    config = getattr(getattr(torch.fx, "experimental", None), "_config", None)
+    if config is None or not hasattr(config, "use_duck_shape"):
+        return contextlib.nullcontext()
+    return config.patch(use_duck_shape=False)
 
 
 # Graph variants the shared Block.forward code object may collect before the
@@ -217,7 +235,7 @@ class AnimaBlockCompileManager:
                 # the blocks eager without a word, raised to RECOMPILE_LIMIT
                 # for this preset only.
                 limit_config, limit_settings = _recompile_limit_patch()
-                with torch._dynamo.config.patch(suppress_errors=False), limit_config.patch(**limit_settings):
+                with torch._dynamo.config.patch(suppress_errors=False), limit_config.patch(**limit_settings), _independent_sizes():
                     result = original_apply_model(*args, **kwargs)
             except Exception as error:
                 if not _is_compile_failure(error):

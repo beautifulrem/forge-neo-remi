@@ -99,7 +99,7 @@ SAFE_BASE_AESTHETIC_PRESET: dict[str, object] = {
     "spectrum.regularization": 0.1,
     "spectrum.window": 2,
     "spectrum.window_growth": 0.0,
-    "spectrum.warmup": 6,
+    "spectrum.warmup": 10,
     "spectrum.stop": 0.9,
     "spectrum.tail_actual": 3,
     "spectrum.history": 10,

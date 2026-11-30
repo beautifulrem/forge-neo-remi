@@ -4,6 +4,8 @@ from torch import nn
 
 from backend.nn import anima
 
+_REAL_HAS_FUSED = anima._has_fused_adaln
+
 
 def _reference(x, norm, y, z):
     return torch.addcmul(z, norm(x), 1 + y)
@@ -69,10 +71,42 @@ def test_fused_adaln_is_skipped_for_affine_norms(fused_calls):
     assert fused_calls == []
 
 
-def test_fused_adaln_is_skipped_while_compiling(fused_calls, monkeypatch):
+def test_compiled_blocks_keep_the_fused_adaln(monkeypatch):
+    """The per-block presets compile Block.forward: once Anima.forward resolved
+    the backend eagerly, the compiled graph keeps the fused kernel, so compiled
+    and eager blocks round alike (Inductor's fusion of the native formula moved
+    compiled images further from eager than eager's own two paths)."""
+    x, norm, y, z = _inputs(torch.bfloat16, torch.bfloat16)
+    calls = []
+    real = anima.ck.adaln
+
+    def spy(x, scale, shift, eps=1e-6):
+        calls.append(x.dtype)
+        return real(x, scale, shift, eps)
+
+    monkeypatch.setattr(anima.ck, "adaln", spy)
+    monkeypatch.setitem(anima._FUSED_ADALN_BACKENDS, (x.device, x.dtype), True)
+    graphs = []
+
+    def backend(gm, example_inputs):
+        graphs.append(gm)
+        return gm.forward
+
+    out = torch.compile(lambda *a: anima._fn(*a), backend=backend, fullgraph=True)(x, norm, y, z)
+    assert calls, "the compiled graph traced the fused adaLN"
+    assert len(graphs) == 1
+    assert torch.allclose(out.float(), _reference(x, norm, y, z).float(), atol=3e-2, rtol=3e-2)
+
+
+def test_unresolved_backend_stays_native_while_compiling(fused_calls, monkeypatch):
+    """Under tracing an unresolved backend is not looked up (the registry is
+    not traceable): the native formula runs."""
     x, norm, y, z = _inputs()
+    monkeypatch.setattr(anima, "_has_fused_adaln", _REAL_HAS_FUSED)
+    monkeypatch.setattr(anima.ck.registry, "get_capable_backend", lambda *a, **k: pytest.fail("registry queried while compiling"))
     monkeypatch.setattr(torch.compiler, "is_compiling", lambda: True)
+    monkeypatch.delitem(anima._FUSED_ADALN_BACKENDS, (x.device, x.dtype), raising=False)
 
-    anima._fn(x, norm, y, z)
-
+    assert not anima._has_fused_adaln(x)
+    assert torch.equal(anima._fn(x, norm, y, z), _reference(x, norm, y, z))
     assert fused_calls == []

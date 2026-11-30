@@ -208,6 +208,13 @@ REQUIREMENT_NOTE = (
     "CPU, older GPUs) the run uses Comfy Kitchen's reference implementation of the same algorithm: the same sparse-attention "
     "image (up to the kernels' rounding), but slower than regular attention, and the job says so."
 )
+DEFAULTS_NOTE = (
+    "**Defaults:** sparse from 30% of the steps to the last one, Tau 1.3, 256 extra tokens (ComfyUI's Sparse Attention "
+    "node, with a later start and a lower Tokens Threshold). The first steps set the composition: sparse attention there duplicated subjects (a second "
+    "head or fox at the old 15% start). The speed-up grows with the token count (pixels / 256 on most models): about 1.1x "
+    "at 1536\u00b2 (9,216 tokens) and 1.15-1.25x at 2048\u00b2 (16,384 tokens) on an A100; below the Tokens Threshold "
+    "(4,096 tokens, smaller than 1024\u00b2) attention stays dense."
+)
 
 
 def make_attention_override(patch: "SparseAttnPatch", prev_attn: Callable) -> Callable:
@@ -282,21 +289,21 @@ class SparseAttentionForForge(scripts.Script):
             # Like Refiner: an image without the record ran without sparse attention
             enable=ui.Toggle("enable", False, label=self.title(), paste=lambda d: f"{INFOTEXT_PREFIX} tau" in d),
             children=[
-                ui.Markdown(REQUIREMENT_NOTE),
+                ui.Markdown(REQUIREMENT_NOTE + "\n\n" + DEFAULTS_NOTE),
                 ui.Row(
-                    ui.Slider("tau", 0.0, 4.0, 1.25, 0.05, label="Tau", info="higher = faster & worse quality", infotext=f"{INFOTEXT_PREFIX} tau"),
-                    ui.RangeSlider("percent", 0.0, 1.0, (0.15, 0.85), 0.05, label="Timestep Range", infotext=f"{INFOTEXT_PREFIX} range"),
+                    ui.Slider("tau", 0.0, 4.0, 1.3, 0.05, label="Tau", info="higher = faster & worse quality", infotext=f"{INFOTEXT_PREFIX} tau"),
+                    ui.RangeSlider("percent", 0.0, 1.0, (0.3, 1.0), 0.05, label="Timestep Range", infotext=f"{INFOTEXT_PREFIX} range"),
                 ),
                 ui.Row(
                     ui.Slider("min_tokens", 0, 32768, 4096, 512, label="Tokens Threshold", info="model & resolution dependent ; higher = slower & better quality", infotext=f"{INFOTEXT_PREFIX} min tokens"),
-                    ui.Slider("extra_tokens", 0, 256, 0, 64, label="Extra Tokens", info="higher = slower & better quality", infotext=f"{INFOTEXT_PREFIX} extra tokens"),
+                    ui.Slider("extra_tokens", 0, 256, 256, 64, label="Extra Tokens", info="higher = slower & better quality", infotext=f"{INFOTEXT_PREFIX} extra tokens"),
                 ),
                 ui.Text("dense_blocks", "", max_lines=1, placeholder="0, 1, 25-27", label="Dense Blocks", info="blocks to keep dense (i.e. slower / better quality)", paste=lambda d: d.get(f"{INFOTEXT_PREFIX} dense blocks", "" if f"{INFOTEXT_PREFIX} tau" in d else None)),
                 ui.Toggle("verbose", False, label="Verbose (Debug)"),
             ],
         )
 
-    def process_before_every_sampling(self, p, enable: bool, tau: float = 1.25, percent: tuple[float, float] = (0.15, 0.85), min_tokens: int = 4096, extra_tokens: int = 0, dense_blocks: str = "", verbose: bool = False, **kwargs):
+    def process_before_every_sampling(self, p, enable: bool, tau: float = 1.3, percent: tuple[float, float] = (0.3, 1.0), min_tokens: int = 4096, extra_tokens: int = 256, dense_blocks: str = "", verbose: bool = False, **kwargs):
         if not enable:
             return
 

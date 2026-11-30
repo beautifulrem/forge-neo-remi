@@ -4,6 +4,7 @@ Inductor) on a tiny 12-block Anima: the unit tests mock ``torch.compile``."""
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -220,11 +221,44 @@ class AnimaBlockCompileSizesTests(unittest.TestCase):
         runs = self._run_sizes()
         self.assertTrue(all(count > 0 for count in runs), runs)
         self.assertEqual(self.fallbacks, [])
-        # Specialized batch-1 / two-frame graphs go past Dynamo's default 8, within the preset's limit
-        self.assertGreater(self.backend.frame_count, 8)
-        self.assertLessEqual(self.backend.frame_count, RECOMPILE_LIMIT)
+        # Symbolic sizes from the first call: only the size-1 specializations
+        # (batch 1, one frame) add graphs, within Dynamo's default 8
+        self.assertLessEqual(self.backend.frame_count, 8)
         # The raised limit is scoped to the compiled call
         self.assertEqual(torch._dynamo.config.recompile_limit, 8)
+
+    def test_a_size_runs_the_same_graph_whatever_ran_before(self):
+        """The graph a size gets does not depend on the job order. Under
+        ``dynamic=None`` a CFG (batch 2) job after a CFG-1 job ran a dynamic
+        graph and the same job first a static one, and Anima's CFG images
+        differed with the order (18.2 dB PSNR, A100)."""
+
+        def graphs_by_size(order):
+            torch._dynamo.reset()
+            seen = {}
+            current = [None]
+
+            def backend(gm, example_inputs):
+                code = re.sub(r"\b[su]\d+\b", "s", gm.code)  # symbol numbering follows the trace order
+
+                def run(*args):
+                    seen.setdefault(current[0], set()).add(code)
+                    return gm.forward(*args)
+
+                return run
+
+            kmodel = _KModel(_anima(num_blocks=2))
+            AnimaBlockCompileManager.install(kmodel, {**block_compile_config(_guard_filter), "backend": backend})
+            with torch.inference_mode():
+                for batch, frames, height, width in order:
+                    current[0] = (batch, frames, height, width)
+                    generator = torch.Generator().manual_seed(0)
+                    x = torch.randn(batch, 4, frames, height, width, generator=generator)
+                    kmodel.apply_model(x, torch.rand(batch, generator=generator), torch.randn(batch, 5, 32, generator=generator), transformer_options={})
+            return seen
+
+        sizes = [(1, 1, 8, 8), (2, 1, 8, 8), (2, 1, 16, 8)]
+        self.assertEqual(graphs_by_size(sizes), graphs_by_size(sizes[::-1]))
 
     def test_the_recompile_limit_is_a_reported_fallback(self):
         self._install(dynamic=False)  # a new cache entry per size
