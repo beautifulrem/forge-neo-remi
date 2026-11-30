@@ -1527,6 +1527,28 @@ def test_a_unit_that_cannot_run_is_skipped_with_a_job_warning(cn, registry, monk
     assert warning["message"] == "ControlNet unit {{unit}} did not run: {{reason}}" and warning["values"]["unit"] == "1"
 
 
+def test_a_model_added_while_running_is_found_without_a_restart(cn, registry, monkeypatch, tmp_path):
+    """The model list was read once at start (and by the unit panel's own refresh): a unit naming a
+    file added since failed. A name the list lacks makes a rescan, for the job and for its check;
+    the server-wide refreshes rescan ``models/ControlNet`` too."""
+    from remi.server import runtime
+
+    folder = tmp_path / "ControlNet"
+    folder.mkdir()
+    monkeypatch.setattr(registry.shared.opts, "control_net_models_path", str(folder), raising=False)
+    monkeypatch.setattr(registry, "controlnet_filename_dict", {"None": None})
+    assert not registry.has_controlnet("new_model")
+    (folder / "new_model.safetensors").write_bytes(b"")
+    assert registry.get_controlnet_filename("new_model") == str(folder / "new_model.safetensors")
+    assert "new_model" in registry.get_all_controlnet_names()
+
+    (folder / "later.safetensors").write_bytes(b"")
+    monkeypatch.setattr(runtime, "_main_entry", lambda: type("M", (), {"refresh_models": lambda self: None})())
+    monkeypatch.setattr(runtime, "refresh_upscalers", lambda: None)
+    runtime.refresh_models()
+    assert "later" in registry.get_all_controlnet_names()
+
+
 def test_a_generation_that_raised_releases_the_reference_recordings(cn, monkeypatch):
     """An error during sampling never reaches the reference preprocessor's after-sampling hook:
     ControlNet's cleanup releases its recorded attention tensors (and its recording flag)."""

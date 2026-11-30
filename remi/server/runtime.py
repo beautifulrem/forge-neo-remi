@@ -13,6 +13,7 @@ import logging
 import warnings
 from typing import Any
 
+from remi.core.model_refresh import refresh_extension_models
 from remi.setting_values import setting
 from remi.ui.manifest import not_ported as not_ported
 
@@ -165,11 +166,13 @@ def select_unet_dtype(dtype: str) -> bool:
 
 
 def refresh_models() -> None:
-    """Re-scan checkpoints, VAE and text encoders (once each), and the
-    upscalers."""
+    """Re-scan checkpoints, VAE and text encoders (once each), the
+    upscalers and the extensions' model folders
+    (:func:`remi.core.model_refresh.on_models_refresh`)."""
 
     _main_entry().refresh_models()
     refresh_upscalers()
+    refresh_extension_models()
 
 
 def refresh_upscalers() -> None:

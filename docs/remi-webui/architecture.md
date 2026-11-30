@@ -12,7 +12,7 @@ remi/jobs/     SQLite persistent queue, linear multi-stage chains + stage cache
 remi/worker/   WorkerProtocol, RuntimeBridge, SubprocessWorker, WorkerPool, MlxSidecarWorker
 remi/recipes.py Cross-model parameter Recipes store (SQLite)
 remi/ui/       Declarative parameter/layout DSL (REMI_API_VERSION = "1.0"), manifest, schema, actions
-remi/core/     Generation forms, tab schema, ModelCapability bridge, infotext, conflicts, presets
+remi/core/     Generation forms, tab schema, ModelCapability bridge, infotext, conflicts, presets, extension model-folder refresh hooks (`model_refresh.py`)
 remi/pages/    Extension pages (replaces on_ui_tabs)
 modules/       Processing pipeline, scripts runtime (requires_capabilities, cleanup), options
 backend/       Inference engines, DiT capability registry (dit_registry, model_capabilities, dit_control_patch)

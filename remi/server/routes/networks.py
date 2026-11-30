@@ -52,10 +52,11 @@ def kinds(services: ServicesDep) -> list[dict[str, Any]]:
 
 @router.post("/networks/refresh", response_model=m.Ok, summary="Re-scan every kind and the upscalers (and prune the preview caches)")
 async def refresh_all(services: ServicesDep) -> dict[str, Any]:
-    from remi.server.runtime import refresh_upscalers
+    from remi.server.runtime import refresh_extension_models, refresh_upscalers
 
     await run_in_threadpool(services.networks.refresh)
     await run_in_threadpool(refresh_upscalers)
+    await run_in_threadpool(refresh_extension_models)  # ControlNet's model list
     services.bus.publish("networks.changed")
     # The upscaler choices live in the tab schemas, which clients refetch on this
     services.bus.publish("options.changed", keys=["upscalers"])

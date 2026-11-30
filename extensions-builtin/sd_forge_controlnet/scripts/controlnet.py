@@ -35,8 +35,12 @@ from modules_forge.shared import try_load_supported_control_model
 from modules_forge.supported_controlnet import ControlModelPatcher
 from modules_forge.utils import HWC3, numpy_to_pytorch
 from remi import ui
+from remi.core.model_refresh import on_models_refresh
 
 global_state.update_controlnet_filenames()
+
+# the model refreshes (POST /api/v2/models/refresh, Networks "refresh all") rescan models/ControlNet too
+on_models_refresh("controlnet", global_state.update_controlnet_filenames)
 
 
 def unit_skipped_note(index: int, error: BaseException) -> ui.Sentence:

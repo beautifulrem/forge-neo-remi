@@ -502,7 +502,7 @@ class ControlNetUnitParam(ui.Custom):
                 if not _loaded_model_takes_the_image():
                     raise ui.ParamError("select a ControlNet model")
                 return self._check_image(value, preview)
-            if value["model"] not in global_state.controlnet_filename_dict:
+            if not global_state.has_controlnet(value["model"]):  # rescans for a file added since
                 raise ui.ParamError(ui.Sentence("ControlNet model {{model}} was not found (refresh the model list)", model=repr(value["model"])))
         self._check_image(value, preview)
 

@@ -67,9 +67,17 @@ def get_all_controlnet_names() -> list[str]:
 
 
 def has_controlnet(controlnet_name: str) -> bool:
-    """Whether the model list has ``controlnet_name``."""
+    """Whether the model list has ``controlnet_name``; a name it lacks makes a
+    rescan (a file added to the folder since the last scan), taken when it
+    lists the name."""
 
-    return controlnet_name in controlnet_filename_dict
+    if controlnet_name in controlnet_filename_dict:
+        return True
+    found = _scan_controlnet_filenames()
+    if controlnet_name not in found:
+        return False
+    _use(found)
+    return True
 
 
 class ControlModelNotFound(ValueError):
@@ -78,7 +86,7 @@ class ControlModelNotFound(ValueError):
 
 def get_controlnet_filename(controlnet_name: str) -> str:
     """The file of ``controlnet_name``; :class:`ControlModelNotFound` (its message
-    a ``remi.ui.Sentence``) when the model list lacks it.
+    a ``remi.ui.Sentence``) when no model folder has it, also after a rescan.
     Upstream raised a bare ``KeyError``, which ControlNet's ``process()`` swallowed."""
 
     if not has_controlnet(controlnet_name):
