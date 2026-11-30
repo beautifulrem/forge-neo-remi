@@ -128,6 +128,11 @@ class PreprocessorInpaintOnly(PreprocessorInpaint):
                 mask = F.interpolate(mask.unsqueeze(0), size=size, mode="bilinear").squeeze(0).clip(0, 1)
                 raw = F.interpolate(raw.unsqueeze(0), size=size, mode="bilinear").squeeze(0).clip(0, 1)
 
+            if img.shape[0] > raw.shape[0]:
+                # Remi: an RGBA result (Qwen-Image-2.1 decodes four channels) over the RGB original:
+                # blend the colour, keep the result's alpha (upstream raised on the channel count)
+                new_results.append(torch.cat([raw * (1.0 - mask) + img[: raw.shape[0]] * mask, img[raw.shape[0] :]]))
+                continue
             new_results.append(raw * (1.0 - mask) + img * mask)
 
         a1111_batch_result.images = new_results

@@ -1480,6 +1480,26 @@ def test_inpaint_only_noises_the_kept_region_as_the_model_samples(cn, monkeypatc
     assert abs(float(eps.mean()) - 3.0) < 0.1  # an epsilon model keeps upstream's rule: latent + sigma * noise
 
 
+def test_inpaint_only_blends_an_rgba_result_over_the_rgb_original(cn, monkeypatch):
+    """Qwen-Image-2.1 decodes RGBA: inpaint_only's blend of the RGB original over a four-channel
+    result raised (``The size of tensor a (3) must match ... (4)``). The colour is blended, the
+    result's alpha kept."""
+    import torch
+
+    from modules_forge import shared as forge_shared
+
+    monkeypatch.setattr(forge_shared, "supported_preprocessors", dict(forge_shared.supported_preprocessors))
+    inpaint = harness.load_script(harness.REPO / "extensions-builtin" / "forge_preprocessor_inpaint" / "scripts" / "preprocessor_inpaint.py", "preprocessor_inpaint_under_test_rgba")
+    mask = torch.zeros(1, 1, 32, 32)
+    mask[..., :, :16] = 1
+    params = SimpleNamespace(inpaint_only_image=torch.full((1, 3, 32, 32), 0.25), inpaint_only_mask=mask)
+    batch = SimpleNamespace(images=[torch.cat([torch.ones(3, 32, 32), torch.full((1, 32, 32), 0.5)])])
+    inpaint.PreprocessorInpaintOnly().process_after_every_sampling(SimpleNamespace(), params, batch)
+    [image] = batch.images
+    assert image.shape == (4, 32, 32) and torch.allclose(image[3], torch.full((32, 32), 0.5))
+    assert torch.allclose(image[:3, 16, 28], torch.full((3,), 0.25)) and torch.allclose(image[:3, 16, 2], torch.ones(3))
+
+
 def test_a_unit_whose_model_fails_to_load_leaves_no_infotext(cn, monkeypatch):
     """The units are written to the infotext before they run (so pixel perfect and preview-as-input
     do not change what was asked for); a unit whose control model failed to load does not run, so

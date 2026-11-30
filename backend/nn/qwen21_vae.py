@@ -576,6 +576,11 @@ class Wan22VAE(nn.Module, ProcessLatent, ConfigMixin):
     def encode(self, x):
         if x.ndim == 4:
             return self.encode(x.unsqueeze(2)).squeeze(2)
+        if x.shape[1] == 3 and self.config.image_channels == 4:
+            # Remi: Qwen-Image-2.1's VAE is RGBA. An RGB image (ControlNet's inpaint_only and
+            # tile_colorfix, any extension encoding a picture) is opaque: alpha 1 (the [-1, 1] range),
+            # as encode_first_stage and the Fun ControlNet-Union pad it. Upstream raised a conv error.
+            x = torch.cat([x, torch.ones_like(x[:, :1])], dim=1)
         x = patchify(x, patch_size=self.patch_size)
         if x.shape[2] == 1:
             return self.conv1(self.encoder(x)).chunk(2, dim=1)[0]
