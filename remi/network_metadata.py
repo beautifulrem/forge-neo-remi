@@ -32,7 +32,7 @@ _ANIMA_DEPTH_LABELS: dict[int, str] = {
     52: "3.8B (52 blocks)",
 }
 
-ARCHS = ("sd", "xl", "flux", "klein", "qwen", "lumina", "zit", "wan", "anima", "ernie", "pid", "krea", "qwen21", "moss", "flux3")
+ARCHS = ("sd", "xl", "flux", "klein", "qwen", "lumina", "zit", "wan", "anima", "ernie", "pid", "krea", "qwen21", "moss", "flux3", "sd3")
 """``modules_forge.presets.PresetArch`` names (kept in sync by a test)."""
 SD_VERSIONS = ("Unknown", *ARCHS)
 """Values of the user-metadata ``sd version`` key (sd_forge_lora's ``network.SD_VERSION``)."""
@@ -232,6 +232,7 @@ _ARCH_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("flux", r"flux.*krea|krea[-_. ]?flux"),
         ("krea", r"krea"),
         ("flux", r"flux"),
+        ("sd3", r"stable-diffusion-v?3|(?:^|[^a-z])sd[-_ ]?3(?:[-_.]?5)?(?:[^0-9]|$)"),
         ("xl", r"(?:^|[^a-z])(?:sdxl|stable-diffusion-xl|xl[-_]?v?1|sd[-_]?xl|illustrious|pony|noobai)"),
         ("lumina", r"lumina"),
         ("zit", r"z[-_]?image"),

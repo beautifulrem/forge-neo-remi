@@ -35,6 +35,7 @@ export const PRESET_LABELS: Record<string, string> = {
   qwen21: "Qwen-Image 2.1",
   moss: "Moss-Image",
   flux3: "FLUX.3 Image Klein",
+  sd3: "Stable Diffusion 3.5",
 }
 
 /** Display labels for extended DiT families not yet in upstream `PresetArch.choices()`. */

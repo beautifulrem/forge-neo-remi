@@ -259,6 +259,13 @@ options_templates.update(
             "slg_start_percent": OptionInfo(0.0, "Start Percent", ui.Number, infotext="SLG Start Percent"),
             "slg_end_percent": OptionInfo(0.5, "End Percent", ui.Number, infotext="SLG End Percent"),
             "slg_0": OptionRow(),
+            "sd3_slg_enable": OptionInfo(True, "[SD 3.5 Medium] Enable Skip Layer Guidance", infotext="SD3 SLG").info("Stability's recommended sampling for SD 3.5 Medium: skip blocks 7-9 in an extra conditional pass early on; needs CFG above 1"),
+            "sd3_slg_layers": OptionInfo("7, 8, 9", "Layers to Skip", ui.Text, {"lines": 1, "max_lines": 1, "placeholder": "7, 8, 9"}, infotext="SD3 SLG Layers").info("comma-separated joint block indices"),
+            "sd3_slg_1": OptionRow(),
+            "sd3_slg_scale": OptionInfo(2.5, "Scale", ui.Number, infotext="SD3 SLG Scale"),
+            "sd3_slg_start_percent": OptionInfo(0.01, "Start Percent", ui.Number, infotext="SD3 SLG Start"),
+            "sd3_slg_end_percent": OptionInfo(0.20, "End Percent", ui.Number, infotext="SD3 SLG End"),
+            "sd3_slg_0": OptionRow(),
             "divlumina": OptionDiv(),
             "neta_template_positive": OptionInfo(
                 "You are an assistant designed to generate anime images with the highest degree of image-text alignment based on danbooru tags. <Prompt Start>",

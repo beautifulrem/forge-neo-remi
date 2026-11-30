@@ -117,6 +117,10 @@
 /backend/huggingface/runwayml/stable-diffusion-inpainting/tokenizer/merges.txt
 /backend/huggingface/runwayml/stable-diffusion-v1-5/tokenizer/vocab.json
 /backend/huggingface/runwayml/stable-diffusion-v1-5/tokenizer/merges.txt
+/backend/huggingface/stabilityai/stable-diffusion-3.5-large/tokenizer/vocab.json
+/backend/huggingface/stabilityai/stable-diffusion-3.5-large/tokenizer/merges.txt
+/backend/huggingface/stabilityai/stable-diffusion-3.5-large/tokenizer_2/vocab.json
+/backend/huggingface/stabilityai/stable-diffusion-3.5-large/tokenizer_2/merges.txt
 /backend/huggingface/stabilityai/stable-diffusion-xl-base-1.0/tokenizer/vocab.json
 /backend/huggingface/stabilityai/stable-diffusion-xl-base-1.0/tokenizer/merges.txt
 /backend/huggingface/stabilityai/stable-diffusion-xl-base-1.0/tokenizer_2/vocab.json

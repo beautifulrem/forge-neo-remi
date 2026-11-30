@@ -113,6 +113,8 @@ _CLIP_DIRS = (
     "diffusers/stable-diffusion-xl-1.0-inpainting-0.1/tokenizer_2",
     "runwayml/stable-diffusion-inpainting/tokenizer",
     "runwayml/stable-diffusion-v1-5/tokenizer",
+    "stabilityai/stable-diffusion-3.5-large/tokenizer",
+    "stabilityai/stable-diffusion-3.5-large/tokenizer_2",
     "stabilityai/stable-diffusion-xl-base-1.0/tokenizer",
     "stabilityai/stable-diffusion-xl-base-1.0/tokenizer_2",
     "stabilityai/stable-diffusion-xl-refiner-1.0/tokenizer",

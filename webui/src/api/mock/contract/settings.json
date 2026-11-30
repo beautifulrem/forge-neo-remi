@@ -1455,6 +1455,59 @@
        ]
       },
       {
+       "type": "toggle",
+       "name": "sd3_slg_enable",
+       "label": "[SD 3.5 Medium] Enable Skip Layer Guidance",
+       "default": true,
+       "infotext": "SD3 SLG",
+       "notes": [
+        "Stability's recommended sampling for SD 3.5 Medium: skip blocks 7-9 in an extra conditional pass early on; needs CFG above 1"
+       ]
+      },
+      {
+       "type": "text",
+       "name": "sd3_slg_layers",
+       "label": "Layers to Skip",
+       "default": "7, 8, 9",
+       "lines": 1,
+       "max_lines": 1,
+       "placeholder": "7, 8, 9",
+       "prompt": false,
+       "infotext": "SD3 SLG Layers",
+       "notes": [
+        "comma-separated joint block indices"
+       ]
+      },
+      {
+       "type": "row",
+       "children": [
+        {
+         "type": "number",
+         "name": "sd3_slg_scale",
+         "label": "Scale",
+         "default": 2.5,
+         "integer": false,
+         "infotext": "SD3 SLG Scale"
+        },
+        {
+         "type": "number",
+         "name": "sd3_slg_start_percent",
+         "label": "Start Percent",
+         "default": 0.01,
+         "integer": false,
+         "infotext": "SD3 SLG Start"
+        },
+        {
+         "type": "number",
+         "name": "sd3_slg_end_percent",
+         "label": "End Percent",
+         "default": 0.2,
+         "integer": false,
+         "infotext": "SD3 SLG End"
+        }
+       ]
+      },
+      {
        "type": "separator"
       },
       {
@@ -3408,6 +3461,10 @@
          "label": "forge_additional_modules_sd"
         },
         {
+         "value": "forge_additional_modules_sd3",
+         "label": "forge_additional_modules_sd3"
+        },
+        {
          "value": "forge_additional_modules_wan",
          "label": "forge_additional_modules_wan"
         },
@@ -3488,6 +3545,10 @@
          "label": "forge_checkpoint_sd"
         },
         {
+         "value": "forge_checkpoint_sd3",
+         "label": "forge_checkpoint_sd3"
+        },
+        {
          "value": "forge_checkpoint_wan",
          "label": "forge_checkpoint_wan"
         },
@@ -3554,6 +3615,10 @@
         {
          "value": "forge_unet_storage_dtype_sd",
          "label": "forge_unet_storage_dtype_sd"
+        },
+        {
+         "value": "forge_unet_storage_dtype_sd3",
+         "label": "forge_unet_storage_dtype_sd3"
         },
         {
          "value": "forge_unet_storage_dtype_wan",
@@ -4624,6 +4689,106 @@
          "label": "scaling_factor"
         },
         {
+         "value": "sd3_i2i_batch_size",
+         "label": "sd3_i2i_batch_size"
+        },
+        {
+         "value": "sd3_i2i_cfg",
+         "label": "sd3_i2i_cfg"
+        },
+        {
+         "value": "sd3_i2i_dcfg",
+         "label": "sd3_i2i_dcfg"
+        },
+        {
+         "value": "sd3_i2i_height",
+         "label": "sd3_i2i_height"
+        },
+        {
+         "value": "sd3_i2i_sampler",
+         "label": "sd3_i2i_sampler"
+        },
+        {
+         "value": "sd3_i2i_scheduler",
+         "label": "sd3_i2i_scheduler"
+        },
+        {
+         "value": "sd3_i2i_step",
+         "label": "sd3_i2i_step"
+        },
+        {
+         "value": "sd3_i2i_width",
+         "label": "sd3_i2i_width"
+        },
+        {
+         "value": "sd3_show_shift",
+         "label": "sd3_show_shift"
+        },
+        {
+         "value": "sd3_slg_enable",
+         "label": "sd3_slg_enable"
+        },
+        {
+         "value": "sd3_slg_end_percent",
+         "label": "sd3_slg_end_percent"
+        },
+        {
+         "value": "sd3_slg_layers",
+         "label": "sd3_slg_layers"
+        },
+        {
+         "value": "sd3_slg_scale",
+         "label": "sd3_slg_scale"
+        },
+        {
+         "value": "sd3_slg_start_percent",
+         "label": "sd3_slg_start_percent"
+        },
+        {
+         "value": "sd3_t2i_batch_size",
+         "label": "sd3_t2i_batch_size"
+        },
+        {
+         "value": "sd3_t2i_cfg",
+         "label": "sd3_t2i_cfg"
+        },
+        {
+         "value": "sd3_t2i_dcfg",
+         "label": "sd3_t2i_dcfg"
+        },
+        {
+         "value": "sd3_t2i_height",
+         "label": "sd3_t2i_height"
+        },
+        {
+         "value": "sd3_t2i_hr_cfg",
+         "label": "sd3_t2i_hr_cfg"
+        },
+        {
+         "value": "sd3_t2i_hr_dcfg",
+         "label": "sd3_t2i_hr_dcfg"
+        },
+        {
+         "value": "sd3_t2i_hr_step",
+         "label": "sd3_t2i_hr_step"
+        },
+        {
+         "value": "sd3_t2i_sampler",
+         "label": "sd3_t2i_sampler"
+        },
+        {
+         "value": "sd3_t2i_scheduler",
+         "label": "sd3_t2i_scheduler"
+        },
+        {
+         "value": "sd3_t2i_step",
+         "label": "sd3_t2i_step"
+        },
+        {
+         "value": "sd3_t2i_width",
+         "label": "sd3_t2i_width"
+        },
+        {
          "value": "sd_checkpoint_dropdown_use_short",
          "label": "sd_checkpoint_dropdown_use_short"
         },
@@ -5479,6 +5644,26 @@
         {
          "value": "SLG End Percent",
          "label": "SLG End Percent"
+        },
+        {
+         "value": "SD3 SLG",
+         "label": "SD3 SLG"
+        },
+        {
+         "value": "SD3 SLG Layers",
+         "label": "SD3 SLG Layers"
+        },
+        {
+         "value": "SD3 SLG Scale",
+         "label": "SD3 SLG Scale"
+        },
+        {
+         "value": "SD3 SLG Start",
+         "label": "SD3 SLG Start"
+        },
+        {
+         "value": "SD3 SLG End",
+         "label": "SD3 SLG End"
         },
         {
          "value": "Krea2 ref boost",
@@ -15004,6 +15189,616 @@
        ]
       }
      ]
+    },
+    {
+     "id": "ui_sd3",
+     "label": "SD3",
+     "items": [
+      {
+       "type": "row",
+       "children": [
+        {
+         "type": "choice",
+         "name": "sd3_t2i_sampler",
+         "label": "txt2img Sampler",
+         "default": "Euler",
+         "choices": [
+          {
+           "value": "DPM++ 2M",
+           "label": "DPM++ 2M"
+          },
+          {
+           "value": "DPM++ SDE",
+           "label": "DPM++ SDE"
+          },
+          {
+           "value": "DPM++ 2M SDE",
+           "label": "DPM++ 2M SDE"
+          },
+          {
+           "value": "DPM++ 3M SDE",
+           "label": "DPM++ 3M SDE"
+          },
+          {
+           "value": "DPM++ 2s a RF",
+           "label": "DPM++ 2s a RF"
+          },
+          {
+           "value": "Euler a",
+           "label": "Euler a"
+          },
+          {
+           "value": "Euler",
+           "label": "Euler"
+          },
+          {
+           "value": "Anima Flow Euler",
+           "label": "Anima Flow Euler"
+          },
+          {
+           "value": "Anima Flow UniPC2",
+           "label": "Anima Flow UniPC2"
+          },
+          {
+           "value": "Anima Flow PC3",
+           "label": "Anima Flow PC3"
+          },
+          {
+           "value": "Anima SPEED",
+           "label": "Anima SPEED"
+          },
+          {
+           "value": "Anima FreeFuse Euler",
+           "label": "Anima FreeFuse Euler"
+          },
+          {
+           "value": "ER SDE",
+           "label": "ER SDE"
+          },
+          {
+           "value": "Anima ER SDE CNS",
+           "label": "Anima ER SDE CNS"
+          },
+          {
+           "value": "LCM",
+           "label": "LCM"
+          },
+          {
+           "value": "LMS",
+           "label": "LMS"
+          },
+          {
+           "value": "Heun",
+           "label": "Heun"
+          },
+          {
+           "value": "DPM2",
+           "label": "DPM2"
+          },
+          {
+           "value": "Res Multistep",
+           "label": "Res Multistep"
+          },
+          {
+           "value": "Kohaku LoNyu Yog",
+           "label": "Kohaku LoNyu Yog"
+          },
+          {
+           "value": "Restart",
+           "label": "Restart"
+          },
+          {
+           "value": "UniPC",
+           "label": "UniPC"
+          },
+          {
+           "value": "DDIM",
+           "label": "DDIM"
+          },
+          {
+           "value": "PLMS",
+           "label": "PLMS"
+          },
+          {
+           "value": "DPM++ 2M CFG++",
+           "label": "DPM++ 2M CFG++"
+          },
+          {
+           "value": "Euler a CFG++",
+           "label": "Euler a CFG++"
+          },
+          {
+           "value": "Euler CFG++",
+           "label": "Euler CFG++"
+          }
+         ],
+         "style": "dropdown",
+         "allow_custom": true
+        },
+        {
+         "type": "choice",
+         "name": "sd3_t2i_scheduler",
+         "label": "txt2img Scheduler",
+         "default": "SGM Uniform",
+         "choices": [
+          {
+           "value": "Automatic",
+           "label": "Automatic"
+          },
+          {
+           "value": "Karras",
+           "label": "Karras"
+          },
+          {
+           "value": "Exponential",
+           "label": "Exponential"
+          },
+          {
+           "value": "Polyexponential",
+           "label": "Polyexponential"
+          },
+          {
+           "value": "Normal",
+           "label": "Normal"
+          },
+          {
+           "value": "Simple",
+           "label": "Simple"
+          },
+          {
+           "value": "Uniform",
+           "label": "Uniform"
+          },
+          {
+           "value": "SGM Uniform",
+           "label": "SGM Uniform"
+          },
+          {
+           "value": "Linear Quadratic",
+           "label": "Linear Quadratic"
+          },
+          {
+           "value": "KL Optimal",
+           "label": "KL Optimal"
+          },
+          {
+           "value": "DDIM",
+           "label": "DDIM"
+          },
+          {
+           "value": "Align Your Steps",
+           "label": "Align Your Steps"
+          },
+          {
+           "value": "Beta",
+           "label": "Beta"
+          },
+          {
+           "value": "Beta57",
+           "label": "Beta57"
+          },
+          {
+           "value": "Turbo",
+           "label": "Turbo"
+          },
+          {
+           "value": "Bong Tangent",
+           "label": "Bong Tangent"
+          },
+          {
+           "value": "FlowMatchEulerDiscrete",
+           "label": "FlowMatchEulerDiscrete"
+          },
+          {
+           "value": "Anima FlowMatch",
+           "label": "Anima FlowMatch"
+          },
+          {
+           "value": "Flux2",
+           "label": "Flux2"
+          }
+         ],
+         "style": "dropdown",
+         "allow_custom": true
+        }
+       ]
+      },
+      {
+       "type": "row",
+       "children": [
+        {
+         "type": "choice",
+         "name": "sd3_i2i_sampler",
+         "label": "img2img Sampler",
+         "default": "Euler",
+         "choices": [
+          {
+           "value": "DPM++ 2M",
+           "label": "DPM++ 2M"
+          },
+          {
+           "value": "DPM++ SDE",
+           "label": "DPM++ SDE"
+          },
+          {
+           "value": "DPM++ 2M SDE",
+           "label": "DPM++ 2M SDE"
+          },
+          {
+           "value": "DPM++ 3M SDE",
+           "label": "DPM++ 3M SDE"
+          },
+          {
+           "value": "DPM++ 2s a RF",
+           "label": "DPM++ 2s a RF"
+          },
+          {
+           "value": "Euler a",
+           "label": "Euler a"
+          },
+          {
+           "value": "Euler",
+           "label": "Euler"
+          },
+          {
+           "value": "Anima Flow Euler",
+           "label": "Anima Flow Euler"
+          },
+          {
+           "value": "Anima Flow UniPC2",
+           "label": "Anima Flow UniPC2"
+          },
+          {
+           "value": "Anima Flow PC3",
+           "label": "Anima Flow PC3"
+          },
+          {
+           "value": "Anima SPEED",
+           "label": "Anima SPEED"
+          },
+          {
+           "value": "Anima FreeFuse Euler",
+           "label": "Anima FreeFuse Euler"
+          },
+          {
+           "value": "ER SDE",
+           "label": "ER SDE"
+          },
+          {
+           "value": "Anima ER SDE CNS",
+           "label": "Anima ER SDE CNS"
+          },
+          {
+           "value": "LCM",
+           "label": "LCM"
+          },
+          {
+           "value": "LMS",
+           "label": "LMS"
+          },
+          {
+           "value": "Heun",
+           "label": "Heun"
+          },
+          {
+           "value": "DPM2",
+           "label": "DPM2"
+          },
+          {
+           "value": "Res Multistep",
+           "label": "Res Multistep"
+          },
+          {
+           "value": "Kohaku LoNyu Yog",
+           "label": "Kohaku LoNyu Yog"
+          },
+          {
+           "value": "Restart",
+           "label": "Restart"
+          },
+          {
+           "value": "UniPC",
+           "label": "UniPC"
+          },
+          {
+           "value": "DDIM",
+           "label": "DDIM"
+          },
+          {
+           "value": "PLMS",
+           "label": "PLMS"
+          },
+          {
+           "value": "DPM++ 2M CFG++",
+           "label": "DPM++ 2M CFG++"
+          },
+          {
+           "value": "Euler a CFG++",
+           "label": "Euler a CFG++"
+          },
+          {
+           "value": "Euler CFG++",
+           "label": "Euler CFG++"
+          }
+         ],
+         "style": "dropdown",
+         "allow_custom": true
+        },
+        {
+         "type": "choice",
+         "name": "sd3_i2i_scheduler",
+         "label": "img2img Scheduler",
+         "default": "SGM Uniform",
+         "choices": [
+          {
+           "value": "Automatic",
+           "label": "Automatic"
+          },
+          {
+           "value": "Karras",
+           "label": "Karras"
+          },
+          {
+           "value": "Exponential",
+           "label": "Exponential"
+          },
+          {
+           "value": "Polyexponential",
+           "label": "Polyexponential"
+          },
+          {
+           "value": "Normal",
+           "label": "Normal"
+          },
+          {
+           "value": "Simple",
+           "label": "Simple"
+          },
+          {
+           "value": "Uniform",
+           "label": "Uniform"
+          },
+          {
+           "value": "SGM Uniform",
+           "label": "SGM Uniform"
+          },
+          {
+           "value": "Linear Quadratic",
+           "label": "Linear Quadratic"
+          },
+          {
+           "value": "KL Optimal",
+           "label": "KL Optimal"
+          },
+          {
+           "value": "DDIM",
+           "label": "DDIM"
+          },
+          {
+           "value": "Align Your Steps",
+           "label": "Align Your Steps"
+          },
+          {
+           "value": "Beta",
+           "label": "Beta"
+          },
+          {
+           "value": "Beta57",
+           "label": "Beta57"
+          },
+          {
+           "value": "Turbo",
+           "label": "Turbo"
+          },
+          {
+           "value": "Bong Tangent",
+           "label": "Bong Tangent"
+          },
+          {
+           "value": "FlowMatchEulerDiscrete",
+           "label": "FlowMatchEulerDiscrete"
+          },
+          {
+           "value": "Anima FlowMatch",
+           "label": "Anima FlowMatch"
+          },
+          {
+           "value": "Flux2",
+           "label": "Flux2"
+          }
+         ],
+         "style": "dropdown",
+         "allow_custom": true
+        }
+       ]
+      },
+      {
+       "type": "row",
+       "children": [
+        {
+         "type": "slider",
+         "name": "sd3_t2i_step",
+         "label": "txt2img Steps",
+         "default": 28,
+         "minimum": 0,
+         "maximum": 150,
+         "step": 1,
+         "integer": true
+        },
+        {
+         "type": "slider",
+         "name": "sd3_t2i_hr_step",
+         "label": "txt2img Hires. Steps",
+         "default": 28,
+         "minimum": 0,
+         "maximum": 150,
+         "step": 1,
+         "integer": true
+        },
+        {
+         "type": "slider",
+         "name": "sd3_i2i_step",
+         "label": "img2img Steps",
+         "default": 28,
+         "minimum": 0,
+         "maximum": 150,
+         "step": 1,
+         "integer": true
+        }
+       ]
+      },
+      {
+       "type": "row",
+       "children": [
+        {
+         "type": "slider",
+         "name": "sd3_t2i_cfg",
+         "label": "txt2img CFG",
+         "default": 3.5,
+         "minimum": 0,
+         "maximum": 24,
+         "step": 0.5,
+         "integer": false
+        },
+        {
+         "type": "slider",
+         "name": "sd3_t2i_hr_cfg",
+         "label": "txt2img Hires. CFG",
+         "default": 3.5,
+         "minimum": 0,
+         "maximum": 24,
+         "step": 0.5,
+         "integer": false
+        },
+        {
+         "type": "slider",
+         "name": "sd3_i2i_cfg",
+         "label": "img2img CFG",
+         "default": 3.5,
+         "minimum": 0,
+         "maximum": 24,
+         "step": 0.5,
+         "integer": false
+        }
+       ]
+      },
+      {
+       "type": "toggle",
+       "name": "sd3_show_shift",
+       "label": "Display Shift Slider",
+       "default": true
+      },
+      {
+       "type": "row",
+       "children": [
+        {
+         "type": "slider",
+         "name": "sd3_t2i_dcfg",
+         "label": "txt2img Shift",
+         "default": 3.0,
+         "minimum": 1,
+         "maximum": 24,
+         "step": 0.5,
+         "integer": false
+        },
+        {
+         "type": "slider",
+         "name": "sd3_t2i_hr_dcfg",
+         "label": "txt2img Hires. Shift",
+         "default": 3.0,
+         "minimum": 1,
+         "maximum": 24,
+         "step": 0.5,
+         "integer": false
+        },
+        {
+         "type": "slider",
+         "name": "sd3_i2i_dcfg",
+         "label": "img2img Shift",
+         "default": 3.0,
+         "minimum": 1,
+         "maximum": 24,
+         "step": 0.5,
+         "integer": false
+        }
+       ]
+      },
+      {
+       "type": "row",
+       "children": [
+        {
+         "type": "slider",
+         "name": "sd3_t2i_batch_size",
+         "label": "txt2img Batch Size",
+         "default": 1,
+         "minimum": 1,
+         "maximum": 8,
+         "step": 1,
+         "integer": true
+        },
+        {
+         "type": "slider",
+         "name": "sd3_i2i_batch_size",
+         "label": "img2img Batch Size",
+         "default": 1,
+         "minimum": 1,
+         "maximum": 8,
+         "step": 1,
+         "integer": true
+        }
+       ]
+      },
+      {
+       "type": "row",
+       "children": [
+        {
+         "type": "slider",
+         "name": "sd3_t2i_width",
+         "label": "txt2img Width",
+         "default": 0,
+         "minimum": 0,
+         "maximum": 2048,
+         "step": 64,
+         "integer": true
+        },
+        {
+         "type": "slider",
+         "name": "sd3_i2i_width",
+         "label": "img2img Width",
+         "default": 0,
+         "minimum": 0,
+         "maximum": 2048,
+         "step": 64,
+         "integer": true
+        }
+       ]
+      },
+      {
+       "type": "row",
+       "children": [
+        {
+         "type": "slider",
+         "name": "sd3_t2i_height",
+         "label": "txt2img Height",
+         "default": 0,
+         "minimum": 0,
+         "maximum": 2048,
+         "step": 64,
+         "integer": true
+        },
+        {
+         "type": "slider",
+         "name": "sd3_i2i_height",
+         "label": "img2img Height",
+         "default": 0,
+         "minimum": 0,
+         "maximum": 2048,
+         "step": 64,
+         "integer": true
+        }
+       ]
+      }
+     ]
     }
    ]
   }
@@ -15122,6 +15917,11 @@
   "slg_single_layers": "22",
   "slg_start_percent": 0.0,
   "slg_end_percent": 0.5,
+  "sd3_slg_enable": true,
+  "sd3_slg_layers": "7, 8, 9",
+  "sd3_slg_scale": 2.5,
+  "sd3_slg_start_percent": 0.01,
+  "sd3_slg_end_percent": 0.2,
   "neta_template_positive": "You are an assistant designed to generate anime images with the highest degree of image-text alignment based on danbooru tags. <Prompt Start>",
   "neta_template_negative": "You are an assistant designed to generate low-quality images based on textual prompts. <Prompt Start>",
   "anima_semantic_negative": false,
@@ -15614,6 +16414,29 @@
   "flux3_i2i_width": 0,
   "flux3_t2i_height": 0,
   "flux3_i2i_height": 0,
+  "forge_checkpoint_sd3": null,
+  "forge_additional_modules_sd3": [],
+  "forge_unet_storage_dtype_sd3": "Automatic",
+  "sd3_t2i_sampler": "Euler",
+  "sd3_t2i_scheduler": "SGM Uniform",
+  "sd3_i2i_sampler": "Euler",
+  "sd3_i2i_scheduler": "SGM Uniform",
+  "sd3_t2i_step": 28,
+  "sd3_t2i_hr_step": 28,
+  "sd3_i2i_step": 28,
+  "sd3_t2i_cfg": 3.5,
+  "sd3_t2i_hr_cfg": 3.5,
+  "sd3_i2i_cfg": 3.5,
+  "sd3_show_shift": true,
+  "sd3_t2i_dcfg": 3.0,
+  "sd3_t2i_hr_dcfg": 3.0,
+  "sd3_i2i_dcfg": 3.0,
+  "sd3_t2i_batch_size": 1,
+  "sd3_i2i_batch_size": 1,
+  "sd3_t2i_width": 0,
+  "sd3_i2i_width": 0,
+  "sd3_t2i_height": 0,
+  "sd3_i2i_height": 0,
   "refiner_lora_replacement": "high_noise=low_noise\nhigh-noise=low-noise",
   "enable_prompt_comments": true,
   "save_prompt_comments": false,
@@ -15735,6 +16558,11 @@
   "slg_single_layers": "22",
   "slg_start_percent": 0.0,
   "slg_end_percent": 0.5,
+  "sd3_slg_enable": true,
+  "sd3_slg_layers": "7, 8, 9",
+  "sd3_slg_scale": 2.5,
+  "sd3_slg_start_percent": 0.01,
+  "sd3_slg_end_percent": 0.2,
   "neta_template_positive": "You are an assistant designed to generate anime images with the highest degree of image-text alignment based on danbooru tags. <Prompt Start>",
   "neta_template_negative": "You are an assistant designed to generate low-quality images based on textual prompts. <Prompt Start>",
   "anima_semantic_negative": false,
@@ -16227,6 +17055,29 @@
   "flux3_i2i_width": 0,
   "flux3_t2i_height": 0,
   "flux3_i2i_height": 0,
+  "forge_checkpoint_sd3": null,
+  "forge_additional_modules_sd3": [],
+  "forge_unet_storage_dtype_sd3": "Automatic",
+  "sd3_t2i_sampler": "Euler",
+  "sd3_t2i_scheduler": "SGM Uniform",
+  "sd3_i2i_sampler": "Euler",
+  "sd3_i2i_scheduler": "SGM Uniform",
+  "sd3_t2i_step": 28,
+  "sd3_t2i_hr_step": 28,
+  "sd3_i2i_step": 28,
+  "sd3_t2i_cfg": 3.5,
+  "sd3_t2i_hr_cfg": 3.5,
+  "sd3_i2i_cfg": 3.5,
+  "sd3_show_shift": true,
+  "sd3_t2i_dcfg": 3.0,
+  "sd3_t2i_hr_dcfg": 3.0,
+  "sd3_i2i_dcfg": 3.0,
+  "sd3_t2i_batch_size": 1,
+  "sd3_i2i_batch_size": 1,
+  "sd3_t2i_width": 0,
+  "sd3_i2i_width": 0,
+  "sd3_t2i_height": 0,
+  "sd3_i2i_height": 0,
   "refiner_lora_replacement": "high_noise=low_noise\nhigh-noise=low-noise",
   "enable_prompt_comments": true,
   "save_prompt_comments": false,

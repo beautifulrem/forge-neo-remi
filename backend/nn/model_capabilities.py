@@ -94,7 +94,7 @@ class _PresetBaseline:
     quant_formats: tuple[str, ...] = ("bf16", "fp8", "gguf")
 
 
-# All 15 PresetArch presets in modules_forge/presets.py
+# All 16 PresetArch presets in modules_forge/presets.py
 _PRESET_BASELINES: dict[str, _PresetBaseline] = {
     "sd": _PresetBaseline(
         preset="sd",
@@ -212,6 +212,13 @@ _PRESET_BASELINES: dict[str, _PresetBaseline] = {
         reference_slot_format="ref_image_{i}",
         reference_slot_start=0,
         quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
+    ),
+    "sd3": _PresetBaseline(
+        preset="sd3",
+        engine_label="Stable Diffusion 3",
+        dit_alias="sd3",
+        capabilities=frozenset({"distilled_cfg1"}),  # SD 3.5 Large Turbo
+        quant_formats=("bf16", "fp16", "fp8", "scaled_fp8", "gguf"),
     ),
 }
 
@@ -398,7 +405,7 @@ def capability_summary_for_preset(
     opts: Any = None,
 ) -> dict[str, Any]:
     """Build the unified JSON capability summary for ``preset`` (covering all
-    15 ``PresetArch`` values plus any self-registered external DiT family).
+    16 ``PresetArch`` values plus any self-registered external DiT family).
 
     Merges live ``DiTCapability`` registrations over ``PresetArch`` defaults so
     runtime and UI share a single source of truth.
@@ -511,7 +518,7 @@ def capability_summary_for_preset(
 
 
 def all_preset_capability_summaries() -> dict[str, dict[str, Any]]:
-    """Capability summaries for all 15 ``PresetArch`` values plus any extra registered DiTs."""
+    """Capability summaries for all 16 ``PresetArch`` values plus any extra registered DiTs."""
 
     from modules_forge.presets import PresetArch
 

@@ -82,6 +82,7 @@ The usage guide covers [other install methods](docs/remi-webui/usage.md#quick-st
 | **Krea 2, Identity Edit** | Reference editing with an Edit LoRA (**[Krea2] Enable Reference**) |
 | **Bria Fibo 2.0** | 8.1B Dev and 4-step Edit Turbo; VGL 2.0 JSON prompts *(weights are CC BY-NC 4.0, non-commercial only)* |
 | **Bria FIBO, Fibo-Edit** | FIBO 1.0, 6-step FIBO 1.5 and 8-step Fibo-lite; Fibo-Edit 1.0 and 1.5 (base, 4-step Turbo) edit the img2img image, with an inpaint mask (**[FIBO Edit] Enable Reference**); 1.5 also takes ImageStitch references; Diffusers folders and single files; VGL JSON prompts *(weights are CC BY-NC 4.0, non-commercial only)* |
+| **Stable Diffusion 3.5, SD3** | SD 3.5 Large, 4-step Large Turbo, 3.5 Medium (with its Skip Layer Guidance) and SD3 Medium; single files with or without bundled text encoders, separate `clip_l` / `clip_g` / `t5xxl` (fp16 or fp8, T5 optional), Diffusers folders, FP8 and GGUF *(Stability AI Community License)* |
 | **Classic and video** | SD 1.x, SDXL and its variants, PiD 1.5, Mugen, Lumina Image 2, Chroma, Wan 2.2 14B (T2V / I2V; the 5B TI2V model is not supported) |
 
 Models that are not supported yet, image and video, are listed in the [roadmap](ROADMAP.md).

@@ -32,10 +32,10 @@ def _sha256_file(path: Path) -> str:
 
 
 def test_assets_archives_exist_and_match_sha256():
-    assert len(ASSETS) == 55
+    assert len(ASSETS) == 59
     assert sum(asset.filename == "tokenizer.json" for asset in ASSETS) == 13
-    assert sum(asset.filename == "vocab.json" for asset in ASSETS) == 21
-    assert sum(asset.filename == "merges.txt" for asset in ASSETS) == 21
+    assert sum(asset.filename == "vocab.json" for asset in ASSETS) == 23
+    assert sum(asset.filename == "merges.txt" for asset in ASSETS) == 23
 
     checked_archives: dict[str, str] = {}
     for asset in ASSETS:

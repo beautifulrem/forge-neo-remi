@@ -45,6 +45,11 @@ def detect_unet_config(state_dict: dict, key_prefix: str) -> dict:
 
         return fibo2_unet_config(state_dict, key_prefix)
 
+    if "{}joint_blocks.0.context_block.attn.qkv.weight".format(key_prefix) in state_dict and "{}x_embedder.proj.weight".format(key_prefix) in state_dict:  # Stable Diffusion 3 / 3.5 (Remi)
+        from backend.nn.sd3 import sd3_unet_config
+
+        return sd3_unet_config(state_dict, key_prefix)
+
     if "{}caption_projection.0.linear.weight".format(key_prefix) in state_dict and "{}transformer_blocks.0.attn.add_q_proj.weight".format(key_prefix) in state_dict and "{}single_transformer_blocks.0.proj_mlp.weight".format(key_prefix) in state_dict:  # Bria FIBO v1 (Remi)
         from backend.nn.fibo1 import fibo1_unet_config
 

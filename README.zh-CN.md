@@ -82,6 +82,7 @@ cd forge-neo-remi
 | **Krea 2、Identity Edit** | 配合 Edit LoRA 的参考图编辑（**[Krea2] Enable Reference**） |
 | **Bria Fibo 2.0** | 8.1B Dev 与 4 步 Edit Turbo；VGL 2.0 JSON 提示词 *（权重为 CC BY-NC 4.0，仅限非商业用途）* |
 | **Bria FIBO、Fibo-Edit** | FIBO 1.0、6 步 FIBO 1.5 与 8 步 Fibo-lite；Fibo-Edit 1.0 与 1.5（base、4 步 Turbo）编辑图生图的输入图，支持局部重绘蒙版（**[FIBO Edit] 启用参考图**）；1.5 还可通过 ImageStitch 添加参考图；支持 Diffusers 文件夹与单文件；VGL JSON 提示词 *（权重为 CC BY-NC 4.0，仅限非商业用途）* |
+| **Stable Diffusion 3.5、SD3** | SD 3.5 Large、4 步 Large Turbo、3.5 Medium（含其 Skip Layer Guidance）与 SD3 Medium；支持内置或不内置文本编码器的单文件、单独的 `clip_l` / `clip_g` / `t5xxl`（fp16 或 fp8，T5 可选）、Diffusers 文件夹、FP8 与 GGUF *（Stability AI Community License）* |
 | **经典与视频模型** | SD 1.x、SDXL 及其变体、PiD 1.5、Mugen、Lumina Image 2、Chroma、Wan 2.2 14B（T2V / I2V；暂不支持 5B TI2V 模型） |
 
 尚未支持的图片和视频模型列在[路线图](ROADMAP.zh-CN.md)中。

@@ -752,6 +752,47 @@ class Fibo1(BASE):
         return ModelType.FLUX
 
 
+class SD3(BASE):
+    """Stable Diffusion 3 / 3.5 (Remi): SD3 Medium, 3.5 Medium (MMDiT-X), 3.5 Large and Large Turbo
+    (Stability AI Community License); CLIP-L + CLIP-G + optional T5-XXL. Upstream dropped it in
+    850b242e8 as out of scope; the logic is in backend/nn/sd3.py."""
+
+    huggingface_repo = "stabilityai/stable-diffusion-3.5-large"
+
+    unet_config = {
+        "image_model": "mmdit",
+    }
+
+    sampling_settings = {
+        "shift": 3.0,
+    }
+
+    unet_extra_config = {}
+    latent_format = latent.SD3
+
+    memory_usage_factor = 1.6
+
+    supported_inference_dtypes = [torch.bfloat16, torch.float16, torch.float32]
+
+    text_encoder_key_prefix = ["text_encoders."]
+    unet_target = "transformer"
+    optional_components = ("text_encoder", "text_encoder_2", "text_encoder_3")  # T5-XXL may be left out; the engine names a missing CLIP
+
+    def clip_target(self, state_dict: dict):
+        result = {}
+        pref = self.text_encoder_key_prefix[0]
+        if "{}clip_l.transformer.text_model.final_layer_norm.weight".format(pref) in state_dict:
+            result["clip_l"] = "text_encoder"
+        if "{}clip_g.transformer.text_model.final_layer_norm.weight".format(pref) in state_dict:
+            result["clip_g"] = "text_encoder_2"
+        if "{}t5xxl.transformer.encoder.final_layer_norm.weight".format(pref) in state_dict or "{}t5xxl.transformer.encoder.final_layer_norm.qweight".format(pref) in state_dict:
+            result["t5xxl"] = "text_encoder_3"
+        return result
+
+    def model_type(self, state_dict):
+        return ModelType.FLOW
+
+
 class Krea2(BASE):
     huggingface_repo = "krea/Krea-2-Raw"
 
@@ -869,4 +910,5 @@ models = [
     Fibo1,
     ErnieImage,
     PiD,
+    SD3,
 ]

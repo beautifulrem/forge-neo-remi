@@ -155,6 +155,7 @@ def model_lora_keys_clip(model, key_map=None):
                 lora_key = "lora_te1_text_model_encoder_layers_{}_{}".format(b, LORA_CLIP_MAP[c])  # SDXL base
                 key_map[lora_key] = k
                 clip_l_present = True
+                key_map["lora_te1.text_model.encoder.layers.{}.{}".format(b, c)] = k  # Remi: ai-toolkit (dotted kohya names)
                 lora_key = "text_encoder.text_model.encoder.layers.{}.{}".format(b, c)  # diffusers lora
                 key_map[lora_key] = k
 
@@ -166,6 +167,7 @@ def model_lora_keys_clip(model, key_map=None):
                     key_map[lora_key] = k
                     lora_key = "text_encoder_2.text_model.encoder.layers.{}.{}".format(b, c)  # diffusers lora
                     key_map[lora_key] = k
+                    key_map["lora_te2.text_model.encoder.layers.{}.{}".format(b, c)] = k  # Remi: ai-toolkit (dotted kohya names)
                 else:
                     lora_key = "lora_te_text_model_encoder_layers_{}_{}".format(b, LORA_CLIP_MAP[c])  # TODO: test if this is correct for SDXL-Refiner
                     key_map[lora_key] = k
@@ -368,5 +370,10 @@ def model_lora_keys_unet(model, key_map=None):
         from backend.nn.flux3_diffusers import flux3_lora_key_map
 
         key_map.update(flux3_lora_key_map(sd))
+
+    if "stable-diffusion-3" in _model_name:  # Remi: SD3 / 3.5 (Diffusers / PEFT, OneTrainer, LyCORIS; fused-qkv slices)
+        from backend.nn.sd3 import sd3_lora_key_map
+
+        key_map.update(sd3_lora_key_map(sd, int(model.diffusion_model.config.get("depth", 0))))
 
     return key_map

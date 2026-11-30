@@ -45,6 +45,9 @@ class SkipLayerGuidance(scripts.Script):
             for note in collect_workflow_advice(p, opts=opts):
                 comment(note)
 
+        if dynamic_args.sd3:  # Remi: SD 3.5 Medium's own Skip Layer Guidance (backend/nn/sd3.py)
+            return self.apply_sd3(p)
+
         # opts.slg_enable ("[Moss-Image] Enable Skip Layer Guidance", default True, layer 22)
         # is specifically tuned for MOSS-Image's 42-layer DiT; never apply it silently to Krea-2-Raw.
         if not dynamic_args.moss or not opts.slg_enable:
@@ -85,6 +88,42 @@ class SkipLayerGuidance(scripts.Script):
                 "SLG Single Layers": ", ".join(map(str, single_layers)) if single_layers else None,
                 "SLG Start Percent": p_start,
                 "SLG End Percent": p_end,
+            }
+        )
+
+    @staticmethod
+    def apply_sd3(p: "StableDiffusionProcessing"):
+        from backend.nn.sd3 import sd3_slg_post_cfg
+
+        sd_model = p.sd_model
+        if getattr(sd_model, "sd3_variant", None) != "sd3.5-medium" or not opts.sd3_slg_enable:
+            return
+        cfg_scale = getattr(p, "cfg_scale", None)
+        if isinstance(cfg_scale, (int, float)) and cfg_scale <= 1.0:
+            return
+        unet = sd_model.forge_objects.unet
+        blocks = getattr(getattr(getattr(unet, "model", None), "diffusion_model", None), "joint_blocks", None)
+        layers = [layer for layer in parse_layers(opts.sd3_slg_layers) if blocks is None or 0 <= layer < len(blocks)]
+        scale = float(opts.sd3_slg_scale)
+        if not layers or scale == 0:
+            return
+
+        p_start = max(min(opts.sd3_slg_start_percent, 1.0), 0.0)
+        p_end = max(min(opts.sd3_slg_end_percent, 1.0), 0.0)
+        predictor = unet.model.predictor
+        post_cfg = sd3_slg_post_cfg(layers, scale, float(predictor.percent_to_sigma(p_start)), float(predictor.percent_to_sigma(p_end)))
+
+        m = unet.clone()
+        m.set_model_sampler_post_cfg_function(post_cfg)
+        sd_model.forge_objects.unet = m
+
+        p.extra_generation_params.update(
+            {
+                "SD3 SLG": True,
+                "SD3 SLG Layers": ", ".join(map(str, layers)),
+                "SD3 SLG Scale": scale,
+                "SD3 SLG Start": p_start,
+                "SD3 SLG End": p_end,
             }
         )
 

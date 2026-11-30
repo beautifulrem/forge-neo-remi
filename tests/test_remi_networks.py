@@ -255,7 +255,7 @@ def test_training_info_and_network_type():
 def test_user_metadata_edits_are_checked():
     assert nm.normalize_user_metadata({"preferred weight": "0.75", "tags": "a, b, a,", "sd version": "xl", "x": [1]}) == {"preferred weight": 0.75, "tags": ["a", "b"], "sd version": "xl", "x": [1]}
     assert nm.normalize_user_metadata({"notes": None}) == {"notes": None}
-    for bad in ({"preferred weight": "heavy"}, {"preferred weight": float("nan")}, {"preferred weight": True}, {"sd version": "sd3"}, {"description": 5}, {"tags": 3}):
+    for bad in ({"preferred weight": "heavy"}, {"preferred weight": float("nan")}, {"preferred weight": True}, {"sd version": "sd2"}, {"description": 5}, {"tags": 3}):
         with pytest.raises(ValueError):
             nm.normalize_user_metadata(bad)
 

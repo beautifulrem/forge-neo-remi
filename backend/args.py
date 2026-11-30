@@ -159,6 +159,8 @@ class dynamic_args(metaclass=_DynamicArgsMeta):
     """FLUX.3 Image Klein (Remi)"""
     fibo: bool = False
     """Bria Fibo 2.0 (Remi)"""
+    sd3: bool = False
+    """Stable Diffusion 3 / 3.5 (Remi)"""
     fibo1_edit: bool = False
     """Bria Fibo-Edit 1.0 / 1.5 (Remi): the FIBO v1 edit models take reference images"""
     zimage_omni: bool = False

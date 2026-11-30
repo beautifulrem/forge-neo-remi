@@ -1,4 +1,4 @@
-"""Extended DiT Capability registrations (Z-Image, ERNIE-Image, Bria Fibo 2.0, Bria FIBO).
+"""Extended DiT Capability registrations (Z-Image, ERNIE-Image, Bria Fibo 2.0, Bria FIBO, SD3 / 3.5).
 
 Self-registers into ``backend.nn.dit_registry`` via ``register_dit_capability()``
 without modifying ``backend/nn/dit_registry.py``. Dynamically populates any
@@ -52,6 +52,18 @@ from backend.nn.fibo2 import (
     convert_diffusers_fibo2_transformer,
     fast_forward_fibo2,
     is_diffusers_fibo2_transformer,
+)
+from backend.nn.sd3 import (
+    SD3_BLOCK_PREFIXES,
+    SD3_SAMPLING,
+    SD3_SENSITIVE_PREFIXES,
+    convert_diffusers_sd3_transformer,
+    is_diffusers_sd3_transformer,
+    is_sd3_checkpoint_dir,
+    is_sd3_state_dict,
+    load_sd3_diffusers_dir,
+    sd3_diffusers_primary_file,
+    sd3_workflow_advice,
 )
 from backend.nn.zimage_diffusers import (
     ZIMAGE_INT8_LINEAR_SUFFIXES,
@@ -144,8 +156,16 @@ def _fibo1_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     return _structured_advice_from_messages(fibo1_workflow_advice(p, opts=opts), _FIBO1_ADVICE_RULES, ("fibo1.info", "info", None))
 
 
+def _sd3_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    """One-click patches to the detected release's model-card steps and CFG (backend.nn.sd3.SD3_SAMPLING)."""
+
+    rec = SD3_SAMPLING.get(getattr(getattr(p, "sd_model", None), "sd3_variant", None) or "sd3.5-large", SD3_SAMPLING["sd3.5-large"])
+    patch = {"sampler.steps": {"value": rec["steps"]}, "cfg_scale": {"value": rec["cfg"]}}
+    return [AdviceItem(code="sd3.turbo_mismatch" if "distilled" in msg else "sd3.low_steps", severity="warning", message=msg, patch=dict(patch)) for msg in sd3_workflow_advice(p, opts=opts)]
+
+
 def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
-    """Idempotently register ``zimage``, ``ernie``, and ``fibo`` in ``dit_registry``."""
+    """Idempotently register ``zimage``, ``ernie``, ``fibo``, ``fibo1`` and ``sd3`` in ``dit_registry``."""
 
     zimage_cap = register_dit_capability(
         _build_capability(
@@ -287,4 +307,35 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
         )
     )
 
-    return (zimage_cap, ernie_cap, fibo_cap, fibo1_cap)
+    sd3_cap = register_dit_capability(  # Remi: Stable Diffusion 3 / 3.5 (backend/nn/sd3.py)
+        _build_capability(
+            name="sd3",
+            dit_cls_name="SD3Transformer2DModel",
+            model_type_name="MMDiTX",
+            engine_label="Stable Diffusion 3",
+            sensitive_prefixes=SD3_SENSITIVE_PREFIXES,
+            sensitive_module_types=("RMSNorm", "LayerNorm"),
+            matches_state_dict=is_sd3_state_dict,
+            block_linear_filter=lambda k: k.startswith(SD3_BLOCK_PREFIXES) and k.endswith(".weight") and ".ln_" not in k,
+            fp8_rowwise=True,
+            diffusers_arch="stable-diffusion-v3/diffusers",
+            is_diffusers_dir=is_sd3_checkpoint_dir,
+            diffusers_primary_file=sd3_diffusers_primary_file,
+            load_diffusers_dir=load_sd3_diffusers_dir,
+            is_diffusers_single_file=is_diffusers_sd3_transformer,
+            convert_diffusers_single_file=convert_diffusers_sd3_transformer,
+            matches_engine=lambda model: bool(getattr(model, "is_sd3_engine", False)),
+            workflow_advice=sd3_workflow_advice,
+            capabilities=frozenset({"distilled_cfg1"}),  # SD 3.5 Large Turbo
+            preset_arch="sd3",
+            max_references=0,
+            reference_slot_format=None,
+            supports_rgba=False,
+            supports_control_blocks=False,
+            attention_backends=("sdpa", "flash", "sage"),
+            quant_formats=("bf16", "fp16", "fp8", "scaled_fp8", "gguf"),
+            structured_advice=_sd3_structured_advice,
+        )
+    )
+
+    return (zimage_cap, ernie_cap, fibo_cap, fibo1_cap, sd3_cap)

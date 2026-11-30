@@ -30,6 +30,7 @@ from backend.diffusion_engine.pid import PiD
 from backend.diffusion_engine.qwen import QwenImage
 from backend.diffusion_engine.qwen21 import QwenImage21
 from backend.diffusion_engine.sd15 import StableDiffusion
+from backend.diffusion_engine.sd35 import StableDiffusion3
 from backend.diffusion_engine.sdxl import StableDiffusionXL, StableDiffusionXLRefiner
 from backend.diffusion_engine.wan import Wan
 from backend.diffusion_engine.zimage import ZImage
@@ -49,7 +50,7 @@ from backend.utils import (
 )
 from modules_forge.packages.comfy.utils import convert_diffusers_mmdit
 
-possible_models: tuple["ForgeDiffusionEngine"] = (StableDiffusion, StableDiffusionXLRefiner, StableDiffusionXL, Mugen, Chroma, Flux, Flux2, Flux2Dev, Flux3, Wan, QwenImage, QwenImage21, Krea2, Lumina2, ZImage, Anima, ErnieImage, PiD, MOSSImage, Fibo2, Fibo1)
+possible_models: tuple["ForgeDiffusionEngine"] = (StableDiffusion, StableDiffusionXLRefiner, StableDiffusionXL, Mugen, Chroma, Flux, Flux2, Flux2Dev, Flux3, Wan, QwenImage, QwenImage21, Krea2, Lumina2, ZImage, Anima, ErnieImage, PiD, MOSSImage, Fibo2, Fibo1, StableDiffusion3)
 
 logger = logging.getLogger("loader")
 setup_logger(logger)
@@ -515,7 +516,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
         # region UNet / DiT
 
-        if cls_name in ["UNet2DConditionModel", "FluxTransformer2DModel", "Flux2Transformer2DModel", "Flux3Transformer2DModel", "ChromaTransformer2DModel", "WanTransformer3DModel", "QwenImageTransformer2DModel", "QwenImage21Transformer2DModel", "Lumina2Transformer2DModel", "ZImageTransformer2DModel", "CosmosTransformer3DModel", "ErnieImageTransformer2DModel", "PiDTransformer2DModel", "Krea2Transformer2DModel", "MOSSImageTransformer", "BriaFibo2Transformer2DModel", "BriaFiboTransformer2DModel"]:
+        if cls_name in ["UNet2DConditionModel", "FluxTransformer2DModel", "Flux2Transformer2DModel", "Flux3Transformer2DModel", "ChromaTransformer2DModel", "WanTransformer3DModel", "QwenImageTransformer2DModel", "QwenImage21Transformer2DModel", "Lumina2Transformer2DModel", "ZImageTransformer2DModel", "CosmosTransformer3DModel", "ErnieImageTransformer2DModel", "PiDTransformer2DModel", "Krea2Transformer2DModel", "MOSSImageTransformer", "BriaFibo2Transformer2DModel", "BriaFiboTransformer2DModel", "SD3Transformer2DModel"]:
             assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have model state dict!"
             pre_func: Callable[[torch.nn.Module], torch.nn.Module] = lambda mdl: mdl
             model_loader = None
@@ -592,6 +593,10 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                 from backend.nn.fibo1 import Fibo1Transformer
 
                 model_loader = lambda c: Fibo1Transformer(**c)
+            elif cls_name == "SD3Transformer2DModel":  # Remi: Stable Diffusion 3 / 3.5
+                from backend.nn.mmditx import MMDiTX
+
+                model_loader = lambda c: MMDiTX(**c)
             elif cls_name == "Flux3Transformer2DModel":
                 from backend.nn.flux3 import Flux3 as Flux3DiT
 
@@ -781,6 +786,8 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
                 model_type = "sdxl"
     elif flux_test_key in sd or flux_test_key_weight in sd or svdq_test_key in sd:
         model_type = "flux"
+    elif "model.diffusion_model.joint_blocks.0.context_block.attn.qkv.weight" in sd:
+        model_type = "sd3"  # Remi: Stable Diffusion 3 / 3.5
 
     ##  prefixes used by various model types for CLIP-L
     prefix_L = {
@@ -789,6 +796,7 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
         "xlrf": None,
         "sdxl": "conditioner.embedders.0.transformer.",
         "flux": "text_encoders.clip_l.transformer.",
+        "sd3": "text_encoders.clip_l.transformer.",
     }
     ##  prefixes used by various model types for CLIP-G
     prefix_G = {
@@ -797,6 +805,7 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
         "xlrf": "conditioner.embedders.0.model.transformer.",
         "sdxl": "conditioner.embedders.1.model.transformer.",
         "flux": None,
+        "sd3": "text_encoders.clip_g.transformer.",
     }
 
     ##  VAE format 0 (extracted from model, could be sd1/sdxl)
@@ -805,6 +814,10 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
             assert asd["first_stage_model.decoder.conv_in.weight"].shape[1] == 4
             for k, v in asd.items():
                 sd[k] = v
+        elif model_type == "sd3" and asd["first_stage_model.decoder.conv_in.weight"].shape[1] == 16:
+            for k, v in asd.items():
+                if k.startswith("first_stage_model."):
+                    sd[k] = v
 
     ##  CLIP-G
     CLIP_G = {"conditioner.embedders.1.model.transformer.resblocks.0.ln_1.bias": "conditioner.embedders.1.model.transformer.", "text_encoders.clip_g.transformer.text_model.encoder.layers.0.layer_norm1.bias": "text_encoders.clip_g.transformer.", "text_model.encoder.layers.0.layer_norm1.bias": "", "transformer.resblocks.0.ln_1.bias": "transformer."}  #   key to identify source model                                                old_prefix
@@ -814,7 +827,13 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
             old_prefix = CLIP_G[CLIP_key]
 
             if new_prefix is not None:
-                if "resblocks" not in CLIP_key:  # need to convert
+                if model_type == "sd3":  # Remi: SD3 keeps CLIP-G in the transformers layout
+                    if "resblocks" in CLIP_key:
+                        raise ValueError("Stable Diffusion 3 needs CLIP-G in the transformers layout (text_model.*), not OpenCLIP's resblocks")
+                    for k, v in asd.items():
+                        if k.startswith(old_prefix):
+                            sd[new_prefix + k[len(old_prefix) :]] = v
+                elif "resblocks" not in CLIP_key:  # need to convert
 
                     def convert_transformers(statedict, prefix_from, prefix_to, number):
                         keys_to_replace = {
@@ -1346,6 +1365,10 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
 
         guess.fibo1_variant = detect_fibo1_variant(path, metadata, state_dict["transformer"])
         guess.fibo1_max_references = fibo1_max_references(path, metadata, state_dict["transformer"])
+    if guess.huggingface_repo == "stabilityai/stable-diffusion-3.5-large":  # Remi: the four SD3 releases share one config
+        from backend.nn.sd3 import detect_sd3_variant
+
+        guess.sd3_variant = detect_sd3_variant(guess.unet_config, path=path, metadata=metadata)
     if "PiD" in guess.huggingface_repo:
         process_pid(state_dict["transformer"])
         state_dict["vae"]["_dim"] = guess.unet_config["lq_latent_channels"]
@@ -1377,6 +1400,7 @@ def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = No
     backend.args.dynamic_args.flux3 = "FLUX.3" in repo_name
     backend.args.dynamic_args.fibo = "Fibo-2.0" in repo_name
     backend.args.dynamic_args.zimage_omni = getattr(estimated_config, "zimage_variant", None) in ("omni", "edit")
+    backend.args.dynamic_args.sd3 = repo_name == "stabilityai/stable-diffusion-3.5-large"
     backend.args.dynamic_args.fibo1_edit = getattr(estimated_config, "fibo1_variant", None) in ("edit", "edit-turbo")
     if "Fibo-2.0" in repo_name:  # Dev and Edit Turbo share one layout: the file or folder name tells them apart
         from backend.nn.fibo2 import is_fibo2_turbo_path
@@ -1399,6 +1423,8 @@ def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = No
         if isinstance(v, list) and len(v) == 2:
             lib_name, cls_name = v
             component_sd = state_dicts.pop(component_name, None)
+            if not component_sd and component_name in getattr(estimated_config, "optional_components", ()):
+                continue  # Remi: e.g. SD3 without T5-XXL
             component = load_huggingface_component(estimated_config, component_name, lib_name, cls_name, local_path, component_sd)
             if component_sd is not None:
                 del component_sd
