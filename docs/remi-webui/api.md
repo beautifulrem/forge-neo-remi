@@ -123,6 +123,7 @@ Enabled with `--api` or `--nowebui`. Keeps A1111/Forge endpoints (`txt2img`, `im
 - **`alwayson_scripts` / `script_args`:** Positional in `params()` / `param_order` order (matching legacy `ui()`); omitted slots use layout defaults; `GET /sdapi/v1/script-info` exports metadata from layouts.
 - **`infotext` field:** Uses `remi.core.infotext.parse_infotext` (restores extension params; explicit request fields win).
 - **Locking & interrupt:** Shares the generation lock with the Remi queue; `/api/v2/interrupt` and `/sdapi/v1/interrupt` stop either.
+- **A model the WebUI cannot run:** When `txt2img` / `img2img` load the selected checkpoint and the loader refuses it (an SVDQuant FP4 file before RTX 50, an INT4 Flux file on one, a layout no loader runs), the answer is `422` with `{"detail": "the model was not loaded: <file>: <reason>"}`, as `POST /api/v2/models/reload` answers; any other failure stays a generic `500` with a log id. A `/api/v2/jobs` job records the same reason as its `error` (`UnsupportedModelError: <file>: <reason>`).
 - **`POST /sdapi/v1/options`:** Refuses `restricted` settings, validates changed values like `PATCH /api/v2/options` (refuses nesting > 64 levels and invalid types with `422`), and broadcasts `options.changed`.
 - **Retired extension APIs:** `/agent-scheduler/v1/*`, `/prompt-queue/*`, `/tacapi/v1/*`, `/physton_prompt/*`, and the legacy `/file=` route return `410 Gone`, with or without `--nowebui`; use `/api/v2/jobs`, `/queue/*`, and `/prompt-tools/*` instead.
 

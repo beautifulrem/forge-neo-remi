@@ -62,3 +62,12 @@ class Refused(Exception):
         self.message = message
         if status is not None:
             self.status = status
+
+
+class UnusableModel(ValueError):
+    """A model file the backend recognises but cannot run here (the base of
+    ``backend.loader.UnsupportedModelError``): an SVDQuant FP4 file on a GPU
+    before RTX 50, a layout no loader runs. It is the user's choice of file,
+    not a server fault: any route it escapes from (``/sdapi/v1/txt2img`` that
+    loads the selected model) answers 422 with its message, as
+    ``POST /api/v2/models/reload`` does, and a job records it as its error."""

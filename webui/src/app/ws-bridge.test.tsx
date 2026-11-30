@@ -144,6 +144,19 @@ describe("ws-bridge", () => {
     hook.unmount()
   })
 
+  // A model the backend refuses (an SVDQuant FP4 file before RTX 50) fails the job with the
+  // loader's reason: the toast says it, naming the file and what to use instead.
+  it("shows why a refused model failed the job", async () => {
+    vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue()
+    const error = vi.spyOn(toast, "error").mockReturnValue(0)
+    const { hook, send } = await connected()
+    useProgress.getState().track("r1", "txt2img")
+    const reason = "UnsupportedModelError: svdq-fp4_r32-flux.1-dev.safetensors: an SVDQuant FP4 checkpoint cannot run on this GPU (NVIDIA L4): FP4 files need an RTX 50-series GPU; use the INT4 file (svdq-int4_...)"
+    send({ type: "job.failed", job_id: "r1", status: "failed", error: reason })
+    expect(error.mock.calls[0]![1]).toEqual({ description: reason })
+    hook.unmount()
+  })
+
   it("says how a job or a model load ended in the UI language", async () => {
     vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue()
     const error = vi.spyOn(toast, "error").mockReturnValue(0)

@@ -49,6 +49,7 @@ from backend.utils import (
     read_arbitrary_config,
 )
 from modules_forge.packages.comfy.utils import convert_diffusers_mmdit
+from remi.ui.errors import UnusableModel
 
 possible_models: tuple["ForgeDiffusionEngine"] = (StableDiffusion, StableDiffusionXLRefiner, StableDiffusionXL, Mugen, Chroma, Flux, Flux2, Flux2Dev, Flux3, Wan, QwenImage, QwenImage21, Krea2, Lumina2, ZImage, Anima, ErnieImage, PiD, MOSSImage, Fibo2, Fibo1, StableDiffusion3)
 
@@ -1125,9 +1126,10 @@ def process_pid(state_dict: dict[str, torch.Tensor]):
     state_dict.update(out)
 
 
-class UnsupportedModelError(ValueError):
+class UnsupportedModelError(UnusableModel):
     """A checkpoint this WebUI recognises but cannot run: said plainly, instead of a
-    KeyError from whichever converter the keys happen to resemble."""
+    KeyError from whichever converter the keys happen to resemble. A ValueError
+    (UnusableModel's base): every route answers it 422 with this message."""
 
 
 _UNSUPPORTED_LAYOUTS: tuple[tuple[str, str], ...] = ()  # (key suffix, family name) of recognised layouts no loader runs

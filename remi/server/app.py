@@ -38,7 +38,7 @@ from remi.server.spa import DIST, RetiredApis, Spa
 from remi.server.ws import Hub
 from remi.setting_values import encodable
 from remi.ui import ParamError, ValidationError
-from remi.ui.errors import Refused
+from remi.ui.errors import Refused, UnusableModel
 from remi.ui.sentence import error_fields
 
 log = logging.getLogger(__name__)
@@ -204,6 +204,17 @@ def _refused(request: Request, error: JobError | RecipeError | Refused) -> JSONR
     translates."""
 
     return ErrorResponse(status_code=error.status, content={"detail": str(error), **error_fields(error.message)})
+
+
+def _unusable_model(request: Request, error: UnusableModel) -> JSONResponse:
+    """A model the backend refuses to run (an SVDQuant FP4 file before RTX 50,
+    an unsupported layout), from any route that loads one (``/sdapi/v1/txt2img``
+    loads the selected model first): 422 and its message, as
+    ``POST /api/v2/models/reload`` answers, not a 500 with an error id. The
+    message names the file and what to use instead; it holds no server data."""
+
+    log.warning("%s %s: the model was not loaded: %s", request.method, request.url.path, error)
+    return ErrorResponse(status_code=422, content={"detail": f"the model was not loaded: {error}"})
 
 
 REQUEST_422 = {"$ref": "#/components/schemas/HTTPValidationError"}
@@ -394,7 +405,7 @@ def create_app(
         docs_url=None,
         redoc_url=None,
         default_response_class=TextSafeResponse,
-        exception_handlers={Exception: handle_exception, RequestValidationError: _request_validation_error, ValidationError: _validation_error, JobError: _refused, RecipeError: _refused, Refused: _refused, FileError: _file_error},
+        exception_handlers={Exception: handle_exception, RequestValidationError: _request_validation_error, ValidationError: _validation_error, JobError: _refused, RecipeError: _refused, Refused: _refused, FileError: _file_error, UnusableModel: _unusable_model},
         # every route's JSON body, /sdapi's (added below) included
         dependencies=[Depends(refuse_broken_text)],
         # A body without a Content-Type is read as JSON, as Forge Neo's FastAPI reads it: A1111 API
