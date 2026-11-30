@@ -47,6 +47,9 @@ class FakeKernels:
 
     def quantize(self, input, output=None, oscales=None, lora_down=None, lora_act_out=None, smooth=None, act_unsigned=False, fuse_glu=False, fp4=False, pad_size=256, glu_chunk=False):
         rows = -(-input.shape[0] // pad_size) * pad_size
+        if fuse_glu:
+            up, gate = input.chunk(2, dim=-1) if glu_chunk else (input[:, 0::2], input[:, 1::2])
+            input = (up.float() * torch.nn.functional.silu(gate.float())).to(input.dtype)
         product = torch.zeros(rows, lora_down.shape[1], dtype=torch.float32)
         product[: input.shape[0]] = input.float() @ lora_down.float()
         quantized = torch.zeros(rows, input.shape[1] // 2, dtype=torch.uint8)
@@ -108,11 +111,20 @@ def test_off_the_kernel_result_is_returned_untouched(kernels):
     assert not torch.equal(quantize(x, lora_down=down)[2], quantize(x, lora_down=down)[2])
 
 
-def test_a_fused_glu_is_left_to_the_kernel(kernels):
+@pytest.mark.parametrize("glu_chunk", [False, True])
+def test_a_fused_swiglu_projects_up_times_silu_gate(kernels, glu_chunk):
     quantize = det.repeatable_quantize(kernels.quantize, lambda: True)
-    x = torch.randn(256, 128).to(torch.bfloat16)
+    x = torch.randn(256, 256).to(torch.bfloat16)
     down = torch.randn(128, RANK).to(torch.bfloat16)
-    assert not torch.equal(quantize(x, lora_down=down, fuse_glu=True)[2], quantize(x, lora_down=down, fuse_glu=True)[2])
+    first = quantize(x, lora_down=down, fuse_glu=True, glu_chunk=glu_chunk)[2]
+    assert torch.equal(first, quantize(x, lora_down=down, fuse_glu=True, glu_chunk=glu_chunk)[2])
+    up, gate = x.chunk(2, dim=-1) if glu_chunk else (x[:, 0::2], x[:, 1::2])
+    glu = (up.float() * torch.nn.functional.silu(gate.float())).to(torch.bfloat16)
+    assert torch.allclose(first, _truth(glu, down, 256), rtol=1e-2, atol=1e-1)
+    # the other layout is a different activation
+    other = (x[:, 0::2], x[:, 1::2]) if glu_chunk else x.chunk(2, dim=-1)
+    wrong = (other[0].float() * torch.nn.functional.silu(other[1].float())).to(torch.bfloat16)
+    assert not torch.allclose(first, _truth(wrong, down, 256), rtol=1e-2, atol=1e-1)
 
 
 def test_the_fused_mlp_epilogue_is_recomputed_from_its_activation(kernels):

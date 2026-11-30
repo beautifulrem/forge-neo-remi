@@ -102,6 +102,14 @@ def fill_lora_act(lora_act: torch.Tensor, x: torch.Tensor, lora_down: torch.Tens
     return True
 
 
+def _glu(x: torch.Tensor, chunk: bool) -> torch.Tensor:
+    """The kernel's fused SwiGLU input ``up * silu(gate)``, rounded to the input dtype as it is: pairs
+    ``[up0, gate0, up1, gate1, ...]``, or a diffusers row ``[up | gate]`` with ``chunk``."""
+    up, gate = x.chunk(2, dim=-1) if chunk else (x[:, 0::2], x[:, 1::2])
+    silu = torch.nn.functional.silu(gate.float()).to(x.dtype)
+    return (up.float() * silu.float()).to(x.dtype)
+
+
 def repeatable_quantize(stock: Callable, enabled: Callable[[], bool]) -> Callable:
     """``svdq_quantize_w4a4_act_fuse_lora_cuda`` whose low-rank activation is summed in a fixed order."""
     signature = inspect.signature(stock)
@@ -111,11 +119,13 @@ def repeatable_quantize(stock: Callable, enabled: Callable[[], bool]) -> Callabl
         if not enabled():
             return result
         a = signature.bind(*args, **kwargs).arguments
-        # with a fused GLU the kernel projects the GLU output, which is not materialized here
-        if a.get("lora_down") is None or a.get("fuse_glu") or a.get("glu_chunk"):
+        if a.get("lora_down") is None:
             return result
         x = a["input"]
-        fill_lora_act(result[2], x.reshape(-1, x.shape[-1]), a["lora_down"], bool(a.get("fp4")))
+        x = x.reshape(-1, x.shape[-1])
+        if a.get("fuse_glu"):
+            x = _glu(x, bool(a.get("glu_chunk")))
+        fill_lora_act(result[2], x, a["lora_down"], bool(a.get("fp4")))
         return result
 
     quantize.__wrapped__ = stock
