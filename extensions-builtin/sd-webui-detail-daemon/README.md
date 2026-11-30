@@ -9,6 +9,7 @@ Detail Daemon scales the sampler's sigma (noise level) schedule over normalized 
 - **Positive amount** lowers sigma so the model denoises slightly less at those steps, leaving residual noise that later steps turn into finer detail.
 - **Negative amount** raises sigma to smooth out fine detail.
 - Keep early steps (composition/color) and final steps (cleanup) unadjusted so mid-to-late steps shape detail without breaking structure.
+- **Anima**: a lower sigma alone made Anima read the image as faded. On Anima 2B a positive amount washed the image out and took detail away, and a negative one burnt it in. On Anima-3.8B a negative amount burnt the image in and a positive one faded it. On Anima the daemon also scales the model's input to the lowered sigma's signal level, so a positive amount adds detail and a negative one smooths, at the image's own tone, as on SD. Other models keep the lowered sigma alone: measured at `±0.1`, Lumina 2, Flux and Z-Image already get more detail from a positive amount and less from a negative one, and Qwen-Image changes little (its tone fades slightly at `+`); scaling their input made the daemon do next to nothing on Lumina 2, Z-Image and Qwen-Image and turned it slightly the wrong way on Flux. It is the model, not the prompt or the schedule: Lumina 2 with Anima's prompt and CFG still gets more detail at `+`, and Anima with a photo prompt still loses it, both at Shift 3. Why Anima reads a lowered sigma this way is not known.
 
 ## Controls & Modes
 

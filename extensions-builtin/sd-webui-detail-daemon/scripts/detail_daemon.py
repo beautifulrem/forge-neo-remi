@@ -11,35 +11,102 @@ COND, UNCOND = 0, 1
 """The branch labels of ``transformer_options["cond_or_uncond"]`` (backend/sampling/sampling_function.py)."""
 
 
-def branch_timesteps(timestep, cond_or_uncond, scales):
-    """``timestep`` (one sigma per row of a model call) with each branch's rows scaled by its factor
-    in ``scales``. The call's rows are ``cond_or_uncond``'s chunks in order, each as many rows as
-    the others: Forge batches cond and uncond in one call, or runs them as separate calls (MPS,
-    CPU, or when they do not fit), and with CFG 1 there is no uncond chunk at all."""
+def flow_told_sigma(sigma, factor):
+    """``(told sigma, input scale)`` that tell a rectified-flow model ``factor`` times its noise.
+
+    Detail Daemon tells the model a lower sigma than the latent has, so it reads part of the noise
+    as detail. On an eps / v model (SD) the model's input is scaled for the told sigma, so only the
+    noise is understated. A rectified-flow (``const``) latent is ``(1 - sigma) * x0 + sigma * noise``
+    and its input is not scaled: a lower told sigma also tells the model the image is brighter than
+    the latent shows. Anima reads it so: it takes the image as faded, and the denoised image keeps
+    ``sigma - told`` less of it (+ washed the image out and flattened it, - burnt it in). Here the
+    factor scales the noise-to-signal ratio ``sigma / (1 - sigma)`` (SD's sigma) and the input is
+    scaled to the told sigma's signal level, so the model sees what an SD model does: the image as
+    it is, with ``factor`` times its noise. ``factor`` below zero is zero (told: no noise left)."""
+
+    factor = max(float(factor), 0.0) if not hasattr(factor, "clamp") else factor.clamp(min=0.0)
+    scale = 1.0 / (1.0 - sigma + factor * sigma)
+    return factor * sigma * scale, scale
+
+
+def scales_flow_input(sd_model) -> bool:
+    """Whether ``sd_model`` gets its input scaled with the told sigma (``flow_told_sigma``): Anima.
+
+    Measured on the real weights: with the told sigma alone, Anima 2B's + took detail away and
+    washed the image out, and - added detail and burnt it in; scaled, + adds detail and - smooths,
+    at the image's own tone. Anima-3.8B's - burnt the image in and its + faded it (+-0.2, cond
+    +-0.25); scaled, both keep its tone.
+
+    The other flow models read the told sigma alone the right way round (+-0.1, Laplacian
+    detail, off -> + / -): Lumina 2 19.1 -> 20.8 / 16.8, Flux 23.2 -> 24.0 / 23.0, Z-Image 11.6 ->
+    12.0 / 11.3, Qwen-Image 6.24 unchanged (its tone fades a little at +); Anima 2B 32.2 -> 27.9 /
+    36.5, washed out and burnt in. Scaled, the daemon did next to
+    nothing on Lumina 2, Z-Image and Qwen-Image and turned slightly the wrong way on Flux, so they
+    keep the told sigma alone.
+
+    It is the model, not the setup: Lumina 2 at Anima's CFG with Anima's prompt still gets more
+    detail at + (13.2 -> 15.6) and Anima 2B with Lumina's photo prompt still loses it (25.1 ->
+    19.1), both at Shift 3, Euler / Simple. Why Anima reads a lowered sigma as a faded image is not
+    known: the x0 every model predicts at a lowered sigma (same input) is fainter, by about as
+    much on all of them, so no measured property of the model separates Anima and the rule names
+    it."""
+
+    if not getattr(sd_model, "is_anima_engine", False):
+        return False
+    predictor = getattr(getattr(getattr(getattr(sd_model, "forge_objects", None), "unet", None), "model", None), "predictor", None)
+    return getattr(predictor, "prediction_type", None) == "const"
+
+
+def _rows(values, like):
+    """``values`` (one per row) shaped to multiply ``like`` row-wise."""
+    return values.reshape(values.shape[0], *([1] * (like.ndim - 1))).to(like)
+
+
+def branch_factors(timestep, cond_or_uncond, scales):
+    """The factor of each row of a model call (``timestep``: one sigma per row) from its branch's
+    factor in ``scales``, or None when every one is 1. The call's rows are ``cond_or_uncond``'s
+    chunks in order, each as many rows as the others: Forge batches cond and uncond in one call,
+    or runs them as separate calls (MPS, CPU, or when they do not fit), and with CFG 1 there is no
+    uncond chunk at all."""
 
     chunks = len(cond_or_uncond)
     if chunks == 0 or timestep.shape[0] % chunks:
-        return timestep
+        return None
     factors = [float(scales.get(branch, 1.0)) for branch in cond_or_uncond]
     if all(factor == 1.0 for factor in factors):
-        return timestep
+        return None
     import torch
 
     factors = torch.tensor(factors, dtype=timestep.dtype, device=timestep.device)
-    return timestep * factors.repeat_interleave(timestep.shape[0] // chunks)
+    return factors.repeat_interleave(timestep.shape[0] // chunks)
 
 
-def branch_sigma_wrapper(previous, scales):
+def branch_timesteps(timestep, cond_or_uncond, scales):
+    """``timestep`` (one sigma per row of a model call) with each branch's rows scaled by its factor
+    in ``scales`` (see ``branch_factors``)."""
+
+    factors = branch_factors(timestep, cond_or_uncond, scales)
+    return timestep if factors is None else timestep * factors
+
+
+def branch_sigma_wrapper(previous, scales, flow=lambda: False):
     """A ``model_function_wrapper`` that runs each model call with its cond / uncond rows' sigmas
     scaled by ``scales()`` (``{COND: factor, UNCOND: factor}``, read per call), then delegates to
-    the wrapper it replaces (``previous``), or to the model."""
+    the wrapper it replaces (``previous``), or to the model. ``flow()``: the model's rows
+    also get their input scaled (``flow_told_sigma``; ``scales_flow_input``)."""
 
     from modules.anima_support import call_model_wrapper, inherit_wrapper_flags
 
     def wrapper(model_function, args):
         current = scales()
         if any(factor != 1.0 for factor in current.values()):
-            args = {**args, "timestep": branch_timesteps(args["timestep"], args.get("cond_or_uncond") or (), current)}
+            timestep = args["timestep"]
+            factors = branch_factors(timestep, args.get("cond_or_uncond") or (), current)
+            if factors is not None and flow():
+                told, scale = flow_told_sigma(timestep, factors)
+                args = {**args, "timestep": told, "input": args["input"] * _rows(scale, args["input"])}
+            elif factors is not None:
+                args = {**args, "timestep": timestep * factors}
         return call_model_wrapper(previous, model_function, args)
 
     # Spectrum may not forecast around it: a forecast step would skip the adjustment
@@ -274,6 +341,7 @@ class Script(scripts.Script):
         if not hasattr(self, 'callback_added'):
             on_cfg_denoiser(self.denoiser_callback)
             self.callback_added = True
+        self.flow = scales_flow_input(getattr(p, "sd_model", None))
         self.cfg_scale = p.cfg_scale
         # The host samples the Hires. fix pass with its own CFG (sd_samplers_cfg_denoiser)
         self.hr_cfg = getattr(p, "hr_cfg", p.cfg_scale)
@@ -287,11 +355,13 @@ class Script(scripts.Script):
         self.is_hires_pass = True
 
     def process_before_every_sampling(self, p, *args, **kwargs):
+        # The pass's model (a Hires. fix checkpoint may differ): Anima gets its input scaled
+        self.flow = scales_flow_input(getattr(p, "sd_model", None))
         # `cond` / `uncond` scale the sigma of their branch's rows in each model call
         if not hasattr(self, 'callback_added') or all(daemon['mode'] == "both" for daemon in self.daemon_data):
             return
         unet = p.sd_model.forge_objects.unet.clone()
-        unet.set_model_unet_function_wrapper(branch_sigma_wrapper(unet.model_options.get("model_function_wrapper"), lambda: self.branch_scale))
+        unet.set_model_unet_function_wrapper(branch_sigma_wrapper(unet.model_options.get("model_function_wrapper"), lambda: self.branch_scale, lambda: self.flow))
         p.sd_model.forge_objects.unet = unet
 
     def _remove_callback(self):
@@ -335,7 +405,12 @@ class Script(scripts.Script):
                 branch_scale[UNCOND] *= 1 + multiplier
             else:
                 cfg_scale = self.hr_cfg if self.is_hires_pass else self.cfg_scale
-                params.sigma *= 1 - multiplier * cfg_scale
+                if getattr(self, "flow", False):
+                    # a new tensor: params.x may be the sampler's own latent
+                    params.sigma, scale = flow_told_sigma(params.sigma, 1 - multiplier * cfg_scale)
+                    params.x = params.x * _rows(scale, params.x)
+                else:
+                    params.sigma *= 1 - multiplier * cfg_scale
 
             if shared.opts.data.get("detail_daemon_verbose", False):
                 tqdm.write(f'\033[32mDetail Daemon:\033[0m {name} | mode: {mode} | sigma: {params.sigma} | cond x{branch_scale[COND]:.4f} | uncond x{branch_scale[UNCOND]:.4f} | step: {idx}/{actual_steps - 1} | multiplier: {multiplier:.4f}')
