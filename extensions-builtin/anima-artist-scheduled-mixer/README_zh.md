@@ -16,13 +16,13 @@
 
 - 建议每行填写一个画师以获得可预测的调度效果（逗号分隔的旧画师串仍兼容）。
 - **层数**：统一按 28 层（2B）布局填写。在 2.9B（40 层）与 3.8B（52 层）加深模型上，每个 2B 层会自动包含其复制插入层（`10-18` 对应 2.9B 的 `15-27`、3.8B 的 `20-36`）。大于 27 的序号会被忽略（`0-51` 选中全部层）；留空取预设默认值（平衡/质量为 `0-51`，性能为 `10-18`）；无有效层时跳过该行并在控制台警告。
-- **阶段 + Shift + 自动Shift**：构图偏早、人物居中、画风偏晚。选择非自定义阶段会立即刷新开始/结束/峰值；手动微调前请关闭自动Shift。
+- **阶段 + Shift + 自动Shift**：构图偏早、人物居中、画风从最初几步到结束（与 LoRA 阶段调度器的画风窗口相同，见其说明）。选择非自定义阶段会立即刷新开始/结束/峰值；手动微调前请关闭自动Shift。
 - **推荐默认值**：`平衡`、`输出平均`、`插值融合`、全局画师强度 `0.70`、默认层数 `0-51`（性能预设为 `10-18`）。
 
 ## Infotext 与 API
 
 - **Infotext**：在 `Anima Artist Mixer` 摘要旁以 JSON 内部值记录 `Anima Artist Mixer options`、`Anima Artist Mixer base`（每行 `[artist, weight, blocks, start, end, peak, curve, stage, auto_shift]`）与 `Anima Artist Mixer hires`（独立高分修复时）。中英文界面可互相粘贴恢复面板，且不改动模板或缓存开关。
-- **API（`alwayson_scripts`）**：按面板顺序传入 15 个参数 — `enable`、`hires_independent`、`disable_hires_mixing`、`global_strength`、`optimization`、`combine_mode`、`fusion_mode`、`apply_uncond`、`enable_cache`、`base_rows`、`hires_rows`，及可省略的模板参数（`template`、`template_target`、`template_name`、`rename_to`，运行时忽略）。行元素支持字典或同序列表；Shift 读取请求的 `distilled_cfg_scale` / `hr_distilled_cfg`。不再接受旧版 Gradio 的 653 位参数布局。
+- **API（`alwayson_scripts`）**：按面板顺序传入 15 个参数 — `enable`、`hires_independent`、`disable_hires_mixing`、`global_strength`、`optimization`、`combine_mode`、`fusion_mode`、`apply_uncond`、`enable_cache`、`base_rows`、`hires_rows`，及可省略的模板参数（`template`、`template_target`、`template_name`、`rename_to`，运行时忽略）。行元素支持字典或同序列表；未给曲线的行按“保持”处理，与面板新增的行相同（平滑曲线从零开始：Anima 2B 上画风阶段的行用平滑只留下 wlop 画风的 0.09，用保持则完整保留）；Shift 读取请求的 `distilled_cfg_scale` / `hr_distilled_cfg`。不再接受旧版 Gradio 的 653 位参数布局。
 
 ## 旧版设置
 

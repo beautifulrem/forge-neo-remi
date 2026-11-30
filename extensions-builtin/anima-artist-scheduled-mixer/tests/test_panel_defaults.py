@@ -51,3 +51,12 @@ def test_a_schema_build_computes_the_defaults_once(monkeypatch):
     for _build in range(2):
         layout.defaults()
     assert len(calls) == 1
+
+
+def test_a_row_without_a_curve_holds_like_a_new_panel_row():
+    """An API row that names a stage but no curve: Smooth starts from 0 and left a Style row 0.09
+    of wlop's look on Anima 2B (0.53 of kantoku's); Hold, a new panel row's curve, kept 0.98 / all."""
+    (row,) = mixer._normalized_table([{"artist": "@wlop", "stage": "Style", "auto_shift": True}], 1)
+    assert row["curve"] == mixer.CURVE_HOLD
+    (row,) = mixer._normalized_table([{"artist": "@wlop", "stage": "Style", "curve": "Smooth"}], 1)
+    assert row["curve"] == mixer.CURVE_SMOOTH

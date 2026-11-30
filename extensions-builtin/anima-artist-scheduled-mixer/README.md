@@ -16,13 +16,13 @@ Built-in Forge Neo Remi extension for Anima artist tag mixing closer to SDXL-sty
 
 - Put one artist per row for predictable scheduling (comma-separated chains still work).
 - **Blocks**: written in the 28-block (2B) layout. On 2.9B (40-block) and 3.8B (52-block) models, each 2B index also selects its inserted copies (`10-18` → `15-27` on 2.9B, `20-36` on 3.8B). Indices past 27 are ignored (`0-51` selects all blocks); empty uses the preset default (`0-51` for Balance/Quality, `10-18` for Performance); invalid-only ranges skip that row with a console warning.
-- **Stage + Shift + Auto Shift**: Composition (early), Character (middle), Style (late). Picking a non-Custom stage updates Start/End/Peak immediately; turn off Auto Shift to fine-tune manually.
+- **Stage + Shift + Auto Shift**: Composition (early), Character (middle), Style (from the first steps to the end; the stage scheduler's style window, see its README). Picking a non-Custom stage updates Start/End/Peak immediately; turn off Auto Shift to fine-tune manually.
 - **Recommended defaults**: `Balance`, `Output average`, `Interpolate`, global strength `0.70`, default blocks `0-51` (`10-18` for Performance).
 
 ## Infotext & API
 
 - **Infotext**: writes JSON internal values alongside the `Anima Artist Mixer` summary: `Anima Artist Mixer options`, `Anima Artist Mixer base` (`[artist, weight, blocks, start, end, peak, curve, stage, auto_shift]`), and `Anima Artist Mixer hires` (when Hires mixes independently). Pasting restores the panel across EN/ZH UIs without modifying templates or the cache toggle.
-- **API (`alwayson_scripts`)**: 15 slots in panel order — `enable`, `hires_independent`, `disable_hires_mixing`, `global_strength`, `optimization`, `combine_mode`, `fusion_mode`, `apply_uncond`, `enable_cache`, `base_rows`, `hires_rows`, plus optional template slots (`template`, `template_target`, `template_name`, `rename_to`, ignored during runs). Row entries accept dicts or lists in field order; Shift comes from `distilled_cfg_scale` / `hr_distilled_cfg`. Legacy 653-arg Gradio payloads are rejected.
+- **API (`alwayson_scripts`)**: 15 slots in panel order — `enable`, `hires_independent`, `disable_hires_mixing`, `global_strength`, `optimization`, `combine_mode`, `fusion_mode`, `apply_uncond`, `enable_cache`, `base_rows`, `hires_rows`, plus optional template slots (`template`, `template_target`, `template_name`, `rename_to`, ignored during runs). Row entries accept dicts or lists in field order; a row without a curve holds, as a new panel row does (Smooth starts from zero: a Style row on Smooth kept 0.09 of wlop's look on Anima 2B, on Hold all of it); Shift comes from `distilled_cfg_scale` / `hr_distilled_cfg`. Legacy 653-arg Gradio payloads are rejected.
 
 ## Settings of the old extension
 

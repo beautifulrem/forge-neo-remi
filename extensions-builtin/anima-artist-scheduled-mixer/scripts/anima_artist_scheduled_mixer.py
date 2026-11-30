@@ -474,7 +474,9 @@ def _normalize_rows(value, row_count=None, shift=3.0, optimization=OPT_BALANCE, 
         start = _clamp(_to_float(raw[4], defaults[index][4]), 0.0, 1.0)
         end = _clamp(_to_float(raw[5], defaults[index][5]), 0.0, 1.0)
         peak = _clamp(_to_float(raw[6], defaults[index][6]), 0.0, 1.0)
-        curve = _option_key("curve", raw[7], CURVE_SMOOTH)
+        # A row without a curve holds, as a new panel row does: Smooth starts from 0 and left a
+        # Style row 0.09 of wlop's look on Anima 2B, where Hold kept all of it (real weights)
+        curve = _option_key("curve", raw[7], defaults[index][7])
         stage = _option_key("stage", raw[8], PRESET_CUSTOM)
         auto = _to_bool(raw[9], True)
         if auto and stage != PRESET_CUSTOM:
