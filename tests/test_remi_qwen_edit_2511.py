@@ -325,3 +325,50 @@ def test_unscaled_fp8_and_unquantized_scales_are_left_alone():
 
 
 # endregion
+
+# region a Nunchaku 2511 file found by its metadata
+
+QUANT = '{"method": "svdquant", "weight": {"dtype": "int4", "scale_dtype": null, "group_size": 64}, "activation": {"dtype": "int4", "scale_dtype": null, "group_size": 64}, "rank": 128}'
+CONFIG_2511 = '{"_class_name": "QwenImageTransformer2DModel", "_diffusers_version": "0.36.0.dev0", "num_layers": 60, "patch_size": 2, "zero_cond_t": true}'
+CONFIG_2509 = '{"_class_name": "QwenImageTransformer2DModel", "_diffusers_version": "0.34.0.dev0", "num_layers": 60, "patch_size": 2}'
+
+
+@pytest.mark.parametrize(
+    "metadata, repo, expected",
+    [
+        ({"config": CONFIG_2511, "quantization_config": QUANT, "model_class": "NunchakuQwenImageTransformer2DModel"}, "Qwen/Qwen-Image", True),  # QuantFunc's 2511
+        ({"config": CONFIG_2509, "quantization_config": QUANT, "model_class": "NunchakuQwenImageTransformer2DModel"}, "Qwen/Qwen-Image", False),  # nunchaku-ai's 2509
+        ({"config": "not json"}, "Qwen/Qwen-Image", False),
+        (None, "Qwen/Qwen-Image", False),
+        ({"config": CONFIG_2511}, "Qwen/Qwen-Image-2.1", False),
+    ],
+)
+def test_2511_from_safetensors_metadata(metadata, repo, expected):
+    from backend.loader import mark_qwen_edit_2511_from_metadata
+
+    guess = types.SimpleNamespace(huggingface_repo=repo, unet_config={})
+    assert mark_qwen_edit_2511_from_metadata(guess, metadata) is expected
+    assert guess.unet_config.get("default_ref_method") == (qwen_nn.TIMESTEP_ZERO if expected else None)
+
+
+def test_renamed_nunchaku_2511_is_an_edit_model_at_timestep_zero(clean_dynamic_args):
+    """A Nunchaku 2511 file renamed without "2511" (or "edit") still embeds its references at timestep 0."""
+    from backend.loader import _set_qwen_edit_ref_method, mark_qwen_edit_2511_from_metadata
+
+    guess = types.SimpleNamespace(huggingface_repo="Qwen/Qwen-Image", unet_config={})
+    mark_qwen_edit_2511_from_metadata(guess, {"config": CONFIG_2511, "quantization_config": QUANT})
+    dynamic_args.edit = False  # forge_loader: no "edit" in the name
+    _set_qwen_edit_ref_method("/models/Stable-diffusion/svdq_int4_balance.safetensors", guess)
+    assert guess.unet_config["default_ref_method"] == qwen_nn.TIMESTEP_ZERO
+    assert dynamic_args.edit is True
+
+
+def test_split_state_dict_reads_the_metadata():
+    import inspect
+
+    from backend import loader
+
+    assert "mark_qwen_edit_2511_from_metadata(guess, metadata)" in inspect.getsource(loader.split_state_dict)
+
+
+# endregion

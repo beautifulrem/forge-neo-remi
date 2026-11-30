@@ -427,14 +427,31 @@ def test_true_cfg_norm_odd_latent_pads_the_patch():
     torch.testing.assert_close(norm, _unpack(expected, 6, 8)[:, :1, :5, :7], rtol=1e-5, atol=1e-5)
 
 
-@pytest.mark.parametrize(("scale", "edit", "refs"), [(1.0, True, True), (4.0, False, True), (4.0, True, False)])
-def test_true_cfg_norm_leaves_other_cases(clean_edit_args, scale, edit, refs):
-    """CFG 1, text-to-image and an edit model without references keep the plain CFG result."""
+@pytest.mark.parametrize(("edit", "refs"), [(True, True), (False, False)])
+def test_true_cfg_norm_leaves_cfg_1(clean_edit_args, edit, refs):
+    """CFG 1 (no unconditional pass) keeps the conditional result."""
     from backend.diffusion_engine.qwen import true_cfg_norm
 
     dynamic_args.edit, dynamic_args.ref_latents = edit, [torch.zeros(1)] if refs else []
-    args = _cfg_args(scale, torch.Generator().manual_seed(1))
+    args = _cfg_args(1.0, torch.Generator().manual_seed(1))
     assert true_cfg_norm(args) is args["denoised"]
+    args["uncond_denoised"] = None
+    args["cond_scale"] = 4.0
+    assert true_cfg_norm(args) is args["denoised"]
+
+
+@pytest.mark.parametrize(("edit", "refs"), [(False, False), (True, False)])
+def test_true_cfg_norm_applies_to_text_to_image(clean_edit_args, edit, refs):
+    """diffusers' QwenImagePipeline rescales its true CFG the same way as QwenImageEditPlusPipeline."""
+    from backend.diffusion_engine.qwen import true_cfg_norm
+
+    dynamic_args.edit, dynamic_args.ref_latents = edit, [torch.zeros(1)] if refs else []
+    args = _cfg_args(4.0, torch.Generator().manual_seed(1))
+    x, s = args["input"], args["sigma"].reshape(-1, 1, 1, 1)
+    v_cond, v_uncond = (x - args["cond_denoised"]) / s, (x - args["uncond_denoised"]) / s
+    comb = _pack(v_uncond + 4.0 * (v_cond - v_uncond))
+    noise = comb * (torch.norm(_pack(v_cond), dim=-1, keepdim=True) / torch.norm(comb, dim=-1, keepdim=True))
+    torch.testing.assert_close(true_cfg_norm(args), x - _unpack(noise, 6, 10) * s, rtol=1e-5, atol=1e-5)
 
 
 def test_engine_installs_true_cfg_norm(monkeypatch):

@@ -1347,6 +1347,8 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
             }
         )
 
+    mark_qwen_edit_2511_from_metadata(guess, metadata)
+
     if isinstance(additional_state_dicts, list):
         for asd in additional_state_dicts:
             _asd, _meta = load_torch_file(asd, return_metadata=True, key_filter=_additional_key_filter(asd, guess))
@@ -1422,9 +1424,30 @@ def is_first_qwen_image_edit(path: os.PathLike) -> bool:
     return bool(_FIRST_QWEN_EDIT.search(re.sub(r"[-_. ]+", " ", name.lower())))
 
 
+def mark_qwen_edit_2511_from_metadata(guess, metadata) -> bool:
+    """Qwen-Image-Edit-2511 saved with its diffusers config in the safetensors metadata ("zero_cond_t": true in
+    "config", as Nunchaku SVDQ files carry it): references at timestep 0 whatever the file is called (Remi)."""
+    import json
+
+    from backend.nn.qwen import TIMESTEP_ZERO
+
+    if getattr(guess, "huggingface_repo", None) != "Qwen/Qwen-Image" or not isinstance(metadata, dict):
+        return False
+    for key in ("config", "quantization_config"):
+        try:
+            config = json.loads(metadata.get(key) or "{}")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(config, dict) and config.get("zero_cond_t"):
+            guess.unet_config["default_ref_method"] = TIMESTEP_ZERO
+            return True
+    return False
+
+
 def _set_qwen_edit_ref_method(path: os.PathLike, guess) -> None:
-    """Qwen-Image-Edit-2511: the marker key (ComfyUI / GGUF / ComfyUI-saved merges) or, for files without it
-    (lightx2v FP8 and Lightning merges), "2511" in an edit checkpoint's file name (Remi). The first
+    """Qwen-Image-Edit-2511: the marker key (ComfyUI / GGUF / ComfyUI-saved merges), ``zero_cond_t`` in the
+    metadata's config (Nunchaku, ``mark_qwen_edit_2511_from_metadata``) or, for files without either (lightx2v FP8
+    and Lightning merges), "2511" in an edit checkpoint's file name (Remi). The first
     Qwen-Image-Edit is prompted without "Picture N:" labels for one image (``dynamic_args.qwen_edit_single``)."""
     from backend.nn.qwen import TIMESTEP_ZERO
     from backend.nn.qwen_image_diffusers import is_qwen_image_edit_dir, pipeline_class

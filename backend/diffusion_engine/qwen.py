@@ -67,11 +67,12 @@ def _patch_norm(v: torch.Tensor) -> torch.Tensor:
 
 
 def true_cfg_norm(args: dict) -> torch.Tensor:
-    """QwenImageEditPlusPipeline's true CFG: the guided velocity rescaled, token by token (2x2 latent patch), to the
-    norm of the conditional velocity (Remi; ComfyUI's edit workflows add CFGNorm for the same)."""
+    """diffusers' true CFG (QwenImagePipeline and QwenImageEditPlusPipeline alike): the guided velocity rescaled,
+    token by token (2x2 latent patch), to the norm of the conditional velocity (Remi; ComfyUI's edit workflows add
+    CFGNorm for the same)."""
     denoised = args["denoised"]
     cond, uncond = args.get("cond_denoised"), args.get("uncond_denoised")
-    if args["cond_scale"] <= 1.0 or cond is None or uncond is None or not (dynamic_args.edit and dynamic_args.ref_latents):
+    if args["cond_scale"] <= 1.0 or cond is None or uncond is None:
         return denoised
     x = args["input"]
     sigma = args["sigma"].reshape(-1, *([1] * (x.ndim - 1))).to(torch.float32)
@@ -113,7 +114,7 @@ class QwenImage(ForgeDiffusionEngine):
         k_predictor = self._get_predictor()
 
         unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
-        unet.set_model_sampler_post_cfg_function(true_cfg_norm)  # Remi: Qwen-Image-Edit's true-CFG rescale
+        unet.set_model_sampler_post_cfg_function(true_cfg_norm)  # Remi: diffusers' true-CFG rescale
 
         self.text_processing_engine_qwen = Qwen25VL7BEngine(
             text_encoder=clip.cond_stage_model.qwen25_7b,
