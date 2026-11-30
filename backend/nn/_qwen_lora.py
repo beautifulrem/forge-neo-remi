@@ -232,21 +232,23 @@ def _fuse_qkv_lora(qkv_weights: dict[str, torch.Tensor]) -> tuple[Optional[torch
     if not (A_q.shape == A_k.shape == A_v.shape):
         return None, None, None
 
-    alpha_q, alpha_k, alpha_v = qkv_weights.get("Q_alpha"), qkv_weights.get("K_alpha"), qkv_weights.get("V_alpha")
-    alpha_fused = None
-    if alpha_q is not None and alpha_k is not None and alpha_v is not None and (alpha_q.item() == alpha_k.item() == alpha_v.item()):
-        alpha_fused = alpha_q
-
     A_fused = torch.cat([A_q, A_k, A_v], dim=0)
 
     r = B_q.shape[1]
+
+    # Remi: each part's alpha / rank is folded into its B here and no alpha is returned. The caller scales
+    # by alpha / A.shape[0], and the fused A has 3 x the rank, so q, k and v got a third of their LoRA
+    # (and no alpha scale at all when the three alphas differed).
+    def scale(alpha: Optional[torch.Tensor]) -> float:
+        return 1.0 if alpha is None else float(alpha) / r
+
     out_q, out_k, out_v = B_q.shape[0], B_k.shape[0], B_v.shape[0]
     B_fused = torch.zeros(out_q + out_k + out_v, 3 * r, dtype=B_q.dtype, device=B_q.device)
-    B_fused[:out_q, :r] = B_q
-    B_fused[out_q : out_q + out_k, r : 2 * r] = B_k
-    B_fused[out_q + out_k :, 2 * r :] = B_v
+    B_fused[:out_q, :r] = B_q * scale(qkv_weights.get("Q_alpha"))
+    B_fused[out_q : out_q + out_k, r : 2 * r] = B_k * scale(qkv_weights.get("K_alpha"))
+    B_fused[out_q + out_k :, 2 * r :] = B_v * scale(qkv_weights.get("V_alpha"))
 
-    return A_fused, B_fused, alpha_fused
+    return A_fused, B_fused, None
 
 
 def _handle_proj_out_split(lora_dict: dict[str, dict[str, torch.Tensor]], base_key: str, model: nn.Module) -> tuple[dict[str, tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]], list[str]]:
