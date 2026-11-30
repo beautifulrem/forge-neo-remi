@@ -111,15 +111,19 @@ def test_semantic_context_replaces_the_encoded_context_with_weights_padding_and_
     source, ids, semantic = inputs()
     context = torch.zeros(1, 512, 1024)
     weights = torch.linspace(0.5, 1.5, 9)[None]
+    weights[0, 3] = -1.5
     negpip = torch.ones(1, 512, 1)
-    negpip[0, 3] = -1
+    negpip[0, 3] = -1.5  # NegPiP's mask holds a negative token's weight
     kwargs = {"anima_source": source, "anima_ids": ids, "anima_weights": weights, "anima_semantic": semantic, "anima_semantic_mask": torch.ones(1, 11, dtype=torch.long)}
 
     got = Anima.semantic_context(dit, context, torch.tensor([0.4]), {**kwargs, "c_negpip_mask": negpip})
-    want = model(adapter, source, ids, semantic, torch.tensor([0.4])) * weights[..., None]
+    plain = model(adapter, source, ids, semantic, torch.tensor([0.4]))
+    want = plain * weights[..., None]
 
     assert got.shape == context.shape
     assert torch.allclose(got[:, :9] * negpip[:, :9], want, atol=1e-6)
+    # the negative token stays unweighted: its weight goes to V and K in NegPiP's attention hook
+    assert torch.allclose(got[:, 3], plain[:, 3], atol=1e-6)
     assert not got[:, 9:].any()
     assert Anima.semantic_context(dit, context, torch.tensor([0.4]), {}) is context
     with pytest.raises(RuntimeError, match="semantic connector"):

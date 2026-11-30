@@ -83,6 +83,35 @@ def test_anima_batch_hooks_the_model_and_finishing_unhooks_it(anima, finish):
     _assert_restored(model, dit, originals)
 
 
+def test_every_sampling_pass_gets_the_negative_prompt_transfer(anima):
+    """Forge copies forge_objects again after process_batch, right before each pass samples: a
+    modifier put on the UNet in process_batch never ran ((aqua hair:-x) in the negative prompt
+    gave the same images whatever the transfer did, Anima 2B on a GPU)."""
+    from backend.patcher.unet import UnetPatcher
+
+    class Unet(SimpleNamespace):
+        add_conditioning_modifier = UnetPatcher.add_conditioning_modifier
+        append_model_option = UnetPatcher.append_model_option
+
+        def clone(self):
+            return Unet(model=self.model, model_options={key: list(value) for key, value in self.model_options.items()})
+
+    model, _dit, _originals = anima
+    script = negpip.NegPiP()
+    p = _process(model)
+    script.process_batch(p)
+    for _pass in ("first pass", "Hires. fix"):
+        # what processing does before each pass: a fresh copy of the model's objects
+        model.forge_objects.unet = Unet(model=model.forge_objects.unet.model, model_options={})
+        script.process_before_every_sampling(p)
+        assert model.forge_objects.unet.model_options["conditioning_modifiers"] == [negpip_anima.transfer_negative_prompt_negatives]
+
+    script.cleanup(p)
+    model.forge_objects.unet = Unet(model=model.forge_objects.unet.model, model_options={})
+    script.process_before_every_sampling(p)  # NegPiP off: nothing added
+    assert model.forge_objects.unet.model_options == {}
+
+
 def test_a_batch_without_negative_weights_leaves_the_previous_hooks_undone(anima):
     model, dit, originals = anima
     script = negpip.NegPiP()

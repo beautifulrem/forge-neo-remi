@@ -64,12 +64,12 @@ def _attention():
     return attention, captured
 
 
-def test_mask_marks_negative_weights_and_fits_the_token_length():
-    engine = _Engine({"a": [[1.0, -0.5], [2.0]], "long": [[-1.0, 1.0, -1.0, -1.0]], "plain": [[]]})
+def test_mask_holds_negative_weights_and_fits_the_token_length():
+    engine = _Engine({"a": [[1.0, -0.5], [2.0]], "long": [[-1.5, 1.0, -1.0, -1.0]], "plain": [[]]})
 
     mask = negpip_anima._build_negpip_mask(engine, "a", 5, torch.device("cpu"), torch.float32)
-    assert mask.tolist() == [1.0, -1.0, 1.0, 1.0, 1.0]  # chunks joined, padded with 1
-    assert negpip_anima._build_negpip_mask(engine, "long", 3, "cpu", torch.float32).tolist() == [-1.0, 1.0, -1.0]
+    assert mask.tolist() == [1.0, -0.5, 1.0, 1.0, 1.0]  # chunks joined, padded with 1
+    assert negpip_anima._build_negpip_mask(engine, "long", 3, "cpu", torch.float32).tolist() == [-1.5, 1.0, -1.0]
     assert negpip_anima._build_negpip_mask(engine, "plain", 2, "cpu", torch.float16).tolist() == [1.0, 1.0]
 
 
@@ -157,6 +157,46 @@ def test_dit_hook_passes_the_mask_only_once_a_negative_was_seen(negatives_seen):
     finally:
         negpip_anima._hook_dit_forward(dit, True)
     assert "forward" not in dit.__dict__
+
+
+def test_conditioning_hook_keeps_negative_tokens_unweighted_and_their_weights_in_the_mask(negatives_seen):
+    class Model:
+        def __init__(self):
+            self.text_processing_engine_anima = _Engine({"(cat:-1.5)": [[1.0, -1.5]]})
+
+        def get_learned_conditioning(self, prompt):
+            return [torch.tensor([[1.0, 1.0], [-3.0, -3.0], [3.0, 3.0]])]
+
+    model = Model()
+    negpip_anima._hook_get_learned_conditioning(model, False)
+    try:
+        conds = model.get_learned_conditioning(_Prompt(["(cat:-1.5)"]))
+    finally:
+        negpip_anima._hook_get_learned_conditioning(model, True)
+    assert conds["crossattn"][0].tolist() == [[1.0, 1.0], [2.0, 2.0], [3.0, 3.0]]
+    assert conds["c_negpip_mask"][0, :, 0].tolist() == [1.0, -1.5, 1.0]
+
+
+def test_cross_attention_hook_gives_negative_tokens_their_weight_in_k_and_v(class_hook):
+    """The SD NegPiP's K grows with |weight|, and with it the spread of a negative token's
+    attention logits; Anima's k_norm takes that size out of K. Without it put back, (red:-1.5)
+    had the logits of (red:-1), too little to remove an explicit red dress (2B and 3.8B, real
+    weights). Its mean attention share hardly moves (2B: 0.00063 at K 1, 0.00061 at K 1.5): the
+    larger K sends the token's V to the image tokens whose queries match it, away from the rest."""
+    attention, captured = _attention()
+    x, context = torch.randn(2, 5, 8), torch.randn(2, 3, 6)
+    mask = torch.tensor([[[1.0], [-1.5], [1.0]]])
+    _, plain_k, _ = attention.compute_qkv(x, context)
+    _, _, masked_v = attention.compute_qkv(x, context * mask)
+
+    attention(x, context, None, {NEGPIP_MASK_KEY: mask})
+    torch.testing.assert_close(captured["v"], masked_v)
+    torch.testing.assert_close(captured["k"][:, 1], plain_k[:, 1] * 1.5)
+    torch.testing.assert_close(captured["k"][:, [0, 2]], plain_k[:, [0, 2]])
+
+    stacked = mask.unsqueeze(1)  # a stack of per-prompt contexts: [B, 1, tokens, dim]
+    attention(x, context.unsqueeze(1), None, {NEGPIP_MASK_KEY: stacked})
+    torch.testing.assert_close(captured["k"][:, 1], plain_k[:, 1] * 1.5)
 
 
 def test_cross_attention_hook_negates_values_only(class_hook):
@@ -271,3 +311,168 @@ def test_extra_prompts_of_a_feature_that_yields_do_not_enable_negpip(regional_fi
 def test_negpip_logger_is_visible():
     # The WebUI root logger sits at ERROR: an unconfigured logger drops every warning
     assert negpip_anima.logger.handlers and not negpip_anima.logger.propagate
+
+
+def test_negative_k_factor_is_capped_and_scaled_by_the_model_gain():
+    """(red:-2.5) at K 2.5 broke the 2B's image (a collage); SDXL's stays whole at -2.5."""
+    mask = torch.tensor([[[1.0], [-1.0], [-1.5], [-2.5], [-4.0], [0.5]]])
+    assert negpip_anima.negative_k_factor(mask)[0, :, 0].tolist() == [1.0, 1.0, 1.5, 2.0, 2.0, 1.0]
+    gained = negpip_anima.negative_k_factor(mask, 4.0 / 3.0)[0, :, 0]
+    torch.testing.assert_close(gained, torch.tensor([1.0, 4.0 / 3.0, 2.0, 2.0, 2.0, 1.0]))
+
+
+def test_depth_expanded_models_take_the_k_gain():
+    def dit(blocks):
+        return SimpleNamespace(blocks=torch.nn.ModuleList(torch.nn.Identity() for _ in range(blocks)))
+
+    assert negpip_anima.negpip_k_gain(dit(28)) == 1.0  # Anima 2B
+    assert negpip_anima.negpip_k_gain(dit(36)) == pytest.approx(4.0 / 3.0)  # depth-expanded
+    assert negpip_anima.negpip_k_gain(SimpleNamespace()) == 1.0
+
+
+def test_cross_attention_hook_caps_k_and_applies_the_gain(class_hook):
+    attention, captured = _attention()
+    x, context = torch.randn(1, 5, 8), torch.randn(1, 3, 6)
+    mask = torch.tensor([[[-1.5], [-3.0], [1.0]]])
+    _, plain_k, _ = attention.compute_qkv(x, context)
+
+    attention(x, context, None, {NEGPIP_MASK_KEY: mask})
+    torch.testing.assert_close(captured["k"][:, 1], plain_k[:, 1] * 2.0)
+    attention(x, context, None, {NEGPIP_MASK_KEY: mask, negpip_anima.NEGPIP_K_GAIN_KEY: 4.0 / 3.0})
+    torch.testing.assert_close(captured["k"][:, 0], plain_k[:, 0] * 2.0)
+    torch.testing.assert_close(captured["k"][:, 2], plain_k[:, 2])
+
+
+def _compiled(context, mask, indices=None):
+    entry = {
+        "cross_attn": context,
+        "model_conds": {"c_crossattn": condition.ConditionCrossAttn(context), "c_negpip_mask": condition.ConditionCrossAttn(mask)},
+    }
+    if indices is not None:
+        entry["batch_indices"] = indices
+    return entry
+
+
+def _transfer(uncond, cond, monkeypatch):
+    monkeypatch.setattr(negpip_anima, "_NEGATIVES_SEEN", [True])
+    result = negpip_anima.transfer_negative_prompt_negatives("model", "x", "t", uncond, cond, 5.0, {}, 1)
+    return result[3], result[4]
+
+
+def test_negative_prompt_negatives_move_to_the_cond_rows(monkeypatch):
+    """(aqua hair:-1.5) in the negative prompt: the negated V in the uncond left the hair dark on
+    2B and 3.8B; the text at |weight| on the cond side pulls the colour in (real weights)."""
+    uncond_context = torch.arange(2 * 4 * 3, dtype=torch.float32).reshape(2, 4, 3) + 1
+    uncond_mask = torch.tensor([[[1.0], [-1.5], [-2.0], [1.0]], [[1.0], [1.0], [1.0], [1.0]]])
+    cond_context = torch.ones(2, 4, 3)
+    uncond, cond = _transfer([_compiled(uncond_context, uncond_mask)], [_compiled(cond_context, torch.ones(2, 4, 1))], monkeypatch)
+
+    (u,), (c,) = uncond, cond
+    # the negatives leave the uncond: zero context (as padding), mask 1
+    assert u["model_conds"]["c_crossattn"].cond[0, 1:3].abs().sum() == 0
+    assert torch.equal(u["cross_attn"], u["model_conds"]["c_crossattn"].cond)
+    torch.testing.assert_close(u["model_conds"]["c_crossattn"].cond[:, [0, 3]], uncond_context[:, [0, 3]])
+    torch.testing.assert_close(u["model_conds"]["c_crossattn"].cond[1], uncond_context[1])
+    assert (u["model_conds"]["c_negpip_mask"].cond == 1).all()
+    # image 0's cond row carries them at |weight|; image 1 had none
+    extra = c["model_conds"][negpip_anima.TRANSFER_COND].cond
+    weight = c["model_conds"][negpip_anima.TRANSFER_WEIGHT_COND].cond
+    torch.testing.assert_close(extra[0], uncond_context[0, 1:3])
+    assert weight[:, :, 0].tolist() == [[1.5, 2.0], [0.0, 0.0]] and extra[1].abs().sum() == 0
+    # the uncond carries zero entries of the same shapes, so cond and uncond still batch
+    for key in (negpip_anima.TRANSFER_COND, negpip_anima.TRANSFER_WEIGHT_COND):
+        assert u["model_conds"][key].cond.abs().sum() == 0
+        assert u["model_conds"][key].can_concat(c["model_conds"][key])
+    # the caller's tensors are not changed
+    assert uncond_mask[0, 1, 0] == -1.5 and uncond_context[0, 1, 0] != 0
+
+
+def test_transfer_follows_the_batch_indices_of_grouped_rows(monkeypatch):
+    # prompts of different lengths arrive as groups: image 1's uncond negatives go to image 1's cond row
+    u_short = _compiled(torch.ones(1, 2, 3), torch.ones(1, 2, 1), [0])
+    u_long = _compiled(torch.full((1, 3, 3), 7.0), torch.tensor([[[1.0], [-1.0], [1.0]]]), [1])
+    c_rows = _compiled(torch.ones(2, 2, 3), torch.ones(2, 2, 1), [0, 1])
+    uncond, (c,) = _transfer([u_short, u_long], [c_rows], monkeypatch)
+    assert c["model_conds"][negpip_anima.TRANSFER_WEIGHT_COND].cond[:, :, 0].tolist() == [[0.0], [1.0]]
+    torch.testing.assert_close(c["model_conds"][negpip_anima.TRANSFER_COND].cond[1, 0], torch.full((3,), 7.0))
+    assert [u["model_conds"][negpip_anima.TRANSFER_COND].cond.shape for u in uncond] == [(1, 1, 3), (1, 1, 3)]
+
+
+def test_transfer_is_a_no_op_without_negative_prompt_negatives(monkeypatch):
+    uncond, cond = [_compiled(torch.ones(1, 2, 3), torch.ones(1, 2, 1))], [_compiled(torch.ones(1, 2, 3), -torch.ones(1, 2, 1))]
+    assert _transfer(uncond, cond, monkeypatch) == (uncond, cond)
+    monkeypatch.setattr(negpip_anima, "_NEGATIVES_SEEN", [False])
+    args = ("m", "x", "t", [_compiled(torch.ones(1, 2, 3), -torch.ones(1, 2, 1))], cond, 5.0, {}, 1)
+    assert negpip_anima.transfer_negative_prompt_negatives(*args) == args
+
+
+def test_cross_attention_hook_appends_the_transferred_tokens_per_row(class_hook):
+    attention, captured = _attention()
+    x, context = torch.randn(2, 5, 8), torch.randn(2, 3, 6)
+    extra = torch.randn(2, 2, 6)
+    weight = torch.tensor([[[1.5], [2.0]], [[0.0], [0.0]]])  # row 0: cond, row 1: uncond
+    options = {NEGPIP_MASK_KEY: torch.ones(1, 3, 1), negpip_anima.NEGPIP_TRANSFER_KEY: extra, negpip_anima.NEGPIP_TRANSFER_WEIGHT_KEY: weight}
+    _, plain_k, _ = attention.compute_qkv(x, context)
+    k_extra, v_extra = attention.compute_kv(extra)
+
+    attention(x, context, None, options)
+    assert captured["k"].shape[1] == captured["v"].shape[1] == 5
+    torch.testing.assert_close(captured["k"][:, :3], plain_k)
+    torch.testing.assert_close(captured["k"][0, 3:], k_extra[0])
+    torch.testing.assert_close(captured["v"][0, 3:], v_extra[0] * weight[0].unsqueeze(-1) * negpip_anima.TRANSFER_V_SCALE)
+    assert negpip_anima.TRANSFER_V_SCALE == 0.5  # measured: at |weight| the concept took the scene over
+    assert captured["k"][1, 3:].abs().sum() == 0 and captured["v"][1, 3:].abs().sum() == 0
+
+    attention(x, context, None, {**options, NEGPIP_CONTEXT_MASK_KEY: torch.ones(1, 3, 1)})  # a swapped-in context
+    assert captured["k"].shape[1] == 3
+
+
+def test_dit_hook_moves_the_transfer_conds_into_transformer_options(negatives_seen):
+    class DiT(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.blocks = torch.nn.ModuleList(torch.nn.Identity() for _ in range(36))
+
+        def forward(self, x, timesteps, context, padding_mask=None, **kwargs):
+            self.seen, self.kwargs = kwargs["transformer_options"], kwargs
+            return x
+
+    dit, extra, weight = DiT(), torch.ones(1, 2, 2), torch.ones(1, 2, 1)
+    conds = {"c_negpip_mask": torch.ones(1, 3, 1), negpip_anima.TRANSFER_COND: extra, negpip_anima.TRANSFER_WEIGHT_COND: weight}
+    negpip_anima._hook_dit_forward(dit, False)
+    try:
+        negatives_seen[0] = True
+        dit.forward(torch.zeros(1), torch.zeros(1), torch.zeros(1, 3, 2), **conds)
+        assert dit.seen[negpip_anima.NEGPIP_TRANSFER_KEY] is extra and dit.seen[negpip_anima.NEGPIP_TRANSFER_WEIGHT_KEY] is weight
+        assert dit.seen[negpip_anima.NEGPIP_K_GAIN_KEY] == pytest.approx(4.0 / 3.0)
+        assert negpip_anima.TRANSFER_COND not in dit.kwargs and negpip_anima.TRANSFER_WEIGHT_COND not in dit.kwargs
+
+        negatives_seen[0] = False  # the model never gets them, even unused
+        dit.forward(torch.zeros(1), torch.zeros(1), torch.zeros(1, 3, 2), **conds)
+        assert negpip_anima.TRANSFER_COND not in dit.kwargs and dit.seen[negpip_anima.NEGPIP_TRANSFER_KEY] is None
+    finally:
+        negpip_anima._hook_dit_forward(dit, True)
+
+
+def test_install_transfer_adds_the_modifier_to_a_clone_once():
+    from backend.patcher.unet import UnetPatcher
+
+    class Unet:
+        def __init__(self, options=None):
+            self.model_options = options or {}
+
+        def clone(self):
+            return Unet({key: list(value) for key, value in self.model_options.items()})
+
+        add_conditioning_modifier = UnetPatcher.add_conditioning_modifier
+        append_model_option = UnetPatcher.append_model_option
+
+    original = Unet()
+    p = SimpleNamespace(sd_model=SimpleNamespace(forge_objects=SimpleNamespace(unet=original)))
+    negpip_anima.install_transfer(p)
+    installed = p.sd_model.forge_objects.unet
+    assert installed is not original and original.model_options == {}
+    assert installed.model_options["conditioning_modifiers"] == [negpip_anima.transfer_negative_prompt_negatives]
+    negpip_anima.install_transfer(p)  # Hires on the same model: once
+    assert p.sd_model.forge_objects.unet is installed
+    negpip_anima.install_transfer(SimpleNamespace(sd_model=SimpleNamespace(forge_objects=SimpleNamespace(unet=SimpleNamespace()))))

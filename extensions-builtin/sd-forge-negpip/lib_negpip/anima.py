@@ -20,7 +20,7 @@ from backend.logging import setup_logger
 from backend.nn.anima import SelfCrossAttention
 from backend.sampling import condition, sampling_function
 from modules import shared
-from modules.anima_support import NEGPIP_MASK_KEY, negpip_mask_for
+from modules.anima_support import NEGPIP_CONTEXT_MASK_KEY, NEGPIP_MASK_KEY, negpip_mask_for
 from modules.forward_override import install_forward_override, restore_forward_override
 
 logger = logging.getLogger(__name__)
@@ -128,7 +128,9 @@ def _hook_get_learned_conditioning(model: "AnimaEngine", remove: bool):
 
             _count += int((mask < 0).sum())
 
-            crossattn.append(cond_data * mask.unsqueeze(-1).to(cond_data))
+            # The context keeps a negative token's encoding unweighted (K reads it); the mask
+            # holds its weight, which V and K take in the attention hook (_hook_forwards)
+            crossattn.append(cond_data / mask.unsqueeze(-1).to(cond_data))
             negpip_mask.append(mask.unsqueeze(-1).to(cond_data))
 
         if _count > 0:
@@ -174,8 +176,8 @@ def _build_negpip_mask(
         return torch.ones(token_length, device=device, dtype=dtype)
 
     weights = torch.tensor(multipliers, device=device, dtype=dtype)
-    ones = torch.ones_like(weights)
-    mask = torch.where(weights < 0, -ones, ones)
+    # A token weighted below zero: its weight; any other token: 1
+    mask = torch.where(weights < 0, weights, torch.ones_like(weights))
 
     if mask.shape[0] < token_length:
         mask = F.pad(mask, (0, token_length - mask.shape[0]), value=1.0)
@@ -200,6 +202,7 @@ def _hook_dit_forward(dit: "Anima", remove: bool):
     orig_forward = dit.forward
     # Closure flag, not a function attribute: @wraps copies __dict__.
     forward_detached = [False]
+    k_gain = negpip_k_gain(dit)
 
     @torch.inference_mode()
     @wraps(orig_forward)
@@ -220,11 +223,45 @@ def _hook_dit_forward(dit: "Anima", remove: bool):
         negpip_mask = kwargs.get("c_negpip_mask", None) if _NEGATIVES_SEEN[0] else None
 
         transformer_options[NEGPIP_MASK_KEY] = negpip_mask
+        transformer_options[NEGPIP_K_GAIN_KEY] = k_gain
+        transformer_options[NEGPIP_TRANSFER_KEY] = kwargs.pop(TRANSFER_COND, None) if negpip_mask is not None else None
+        transformer_options[NEGPIP_TRANSFER_WEIGHT_KEY] = kwargs.pop(TRANSFER_WEIGHT_COND, None) if negpip_mask is not None else None
+        kwargs.pop(TRANSFER_COND, None)
+        kwargs.pop(TRANSFER_WEIGHT_COND, None)
         kwargs["transformer_options"] = transformer_options
 
         return orig_forward(x, timesteps, context, padding_mask, **kwargs)
 
     dit._negpip_restore = (negpip_forward, install_forward_override(dit, negpip_forward), forward_detached)
+
+
+# A negative token's K factor: |weight|, at most this. The SD NegPiP's K (Original emphasis)
+# grows with |weight|; Anima's k_norm takes the size out of K and the hook puts it back, but
+# past 2 it broke the 2B's image ((red:-2.5): a collage), where SDXL's stays whole at -2.5.
+K_FACTOR_CAP = 2.0
+# Anima's depth-expanded models (2.9B, 3.8B: more blocks than the 2B's 28) take a negative
+# token's K factor 4/3 larger: a deliberate calibration, measured on 3.8B, where -1.5 left a red
+# dress red that it removes on 2B (the attention share, V size and logit spread of the negative
+# token matched on both models, so the per-layer arithmetic does not explain it).
+DEPTH_EXPANDED_K_GAIN = 4.0 / 3.0
+REFERENCE_BLOCKS = 28
+
+
+def negpip_k_gain(dit) -> float:
+    blocks = getattr(dit, "blocks", None)
+    try:
+        count = len(blocks)
+    except TypeError:
+        return 1.0
+    return DEPTH_EXPANDED_K_GAIN if count > REFERENCE_BLOCKS else 1.0
+
+
+def negative_k_factor(mask: torch.Tensor, gain: float = 1.0) -> torch.Tensor:
+    """The K factor of each token of a NegPiP ``mask`` (a negative weight where the token has
+    one, 1 elsewhere): ``min(|weight| * gain, K_FACTOR_CAP)`` for a negative token, 1 for the others."""
+
+    size = (mask.abs() * float(gain)).clamp(max=K_FACTOR_CAP)
+    return torch.where(mask < 0, size, torch.ones_like(size))
 
 
 # (installed forward, original forward, detached flag) while the class hook is active.
@@ -266,12 +303,158 @@ def _hook_forwards(remove: bool):
         negpip_mask = negpip_mask_for(context, transformer_options)
         if negpip_mask is None:
             return original(self, x, context, rope_emb, transformer_options)
-        # K keeps the sign-restored tokens; only V is negated.
+        # V takes the negative tokens' weights (negated); K their size (negative_k_factor), as
+        # the SD NegPiP's K takes it: Anima's k_norm takes it out, so it is put back after the norm.
         q, k, v = self.compute_qkv(x, context, rope_emb=rope_emb, value_context=context * negpip_mask)
+        mask = negpip_mask.flatten(1, 2) if negpip_mask.ndim == 4 else negpip_mask  # [B, tokens, 1]
+        options = transformer_options or {}
+        k = k * negative_k_factor(mask, options.get(NEGPIP_K_GAIN_KEY, 1.0)).unsqueeze(-1).to(k)
+        if NEGPIP_CONTEXT_MASK_KEY not in options:  # the base prompt's context, not a swapped-in one
+            k, v = _with_transferred(self, k, v, options)
         return self.compute_attention(q, k, v, transformer_options=transformer_options)
 
     SelfCrossAttention.forward = negpip_forward
     _CLASS_HOOK = (negpip_forward, original, detached)
+
+
+# ================================================================================ #
+# Negative weights in the negative prompt
+
+
+# Model conds the conditioning modifier adds (passed to the DiT's forward, taken off by its hook)
+TRANSFER_COND = "c_negpip_transfer"
+TRANSFER_WEIGHT_COND = "c_negpip_transfer_weight"
+# transformer_options keys the DiT hook sets for the attention hook
+NEGPIP_K_GAIN_KEY = "negpip_k_gain"
+NEGPIP_TRANSFER_KEY = "negpip_transfer"
+NEGPIP_TRANSFER_WEIGHT_KEY = "negpip_transfer_weight"
+
+
+def _rows_like(value: torch.Tensor, batch: int) -> Optional[torch.Tensor]:
+    """``value`` (rows of a call, or one row set tiled across it) fitted to ``batch`` rows."""
+    if value.shape[0] == batch:
+        return value
+    if batch % value.shape[0]:
+        return None
+    return value.repeat(batch // value.shape[0], *([1] * (value.ndim - 1)))
+
+
+# A transferred token's V: its |weight| times this. At |weight| (K 1) (aqua hair:-1.5) in the
+# negative prompt already gave the hair the positive prompt's colour and (red:-1.5) filled a
+# white dress's field with red flowers; half kept the dress white with a few red petals (SDXL:
+# white) and still turned the hair aqua at -1.5 to -2.5 with the image intact (2B, two seeds).
+# A K at |weight| as well (the positive prompt's K factor) broke the image at -2.
+TRANSFER_V_SCALE = 0.5
+
+
+def _with_transferred(attention: SelfCrossAttention, k: torch.Tensor, v: torch.Tensor, options: dict):
+    """K and V with the transferred tokens of this call's rows appended (transfer_negative_prompt_negatives):
+    the cond rows attend to the negative prompt's negative-weighted text, K as the text encodes
+    it and V at ``TRANSFER_V_SCALE`` times its |weight|; the other rows' entries are zero, so their
+    K and V are zero (as the context's zero padding)."""
+
+    extra = options.get(NEGPIP_TRANSFER_KEY)
+    weight = options.get(NEGPIP_TRANSFER_WEIGHT_KEY)
+    if not torch.is_tensor(extra) or not torch.is_tensor(weight) or extra.shape[1] == 0:
+        return k, v
+    extra, weight = _rows_like(extra, k.shape[0]), _rows_like(weight, k.shape[0])
+    if extra is None or weight is None:
+        return k, v
+    k_extra, v_extra = attention.compute_kv(extra.to(device=k.device))
+    weight = weight.to(k)  # [B, tokens, 1]
+    k_extra = k_extra * (weight > 0).to(k_extra).unsqueeze(-1)
+    v_extra = v_extra * (weight * TRANSFER_V_SCALE).unsqueeze(-1).to(v_extra)
+    return torch.cat([k, k_extra.to(k)], dim=1), torch.cat([v, v_extra.to(v)], dim=1)
+
+
+def _cond_tensor(entry: dict, key: str):
+    cond = entry.get("model_conds", {}).get(key)
+    value = getattr(cond, "cond", None)
+    return value if torch.is_tensor(value) else None
+
+
+def transfer_negative_prompt_negatives(model, x, timestep, uncond, cond, cond_scale, model_options, seed):
+    """A ``conditioning_modifiers`` entry: the negative prompt's negative-weighted text moves to
+    the positive side. Each uncond row's negative tokens leave its context (zeroed, as padding)
+    and ride with the cond rows of the same image as extra context the attention hook appends at
+    their |weight|.
+
+    The SD NegPiP keeps such a token in the uncond with V negated; under CFG,
+    ``uncond + s * (cond - uncond)``, that adds ``(s - 1)`` times the token's attention output,
+    close to the ``s`` times a cond-side token adds. On Anima the negated V in the uncond did
+    nothing ((aqua hair:-1.5) in the negative prompt left the hair dark on 2B and 3.8B), and at
+    -2 and -2.5 it washed the 2B's image out to blank white, while the same text on the cond side
+    pulls the concept in."""
+
+    if not _NEGATIVES_SEEN[0] or not uncond or not cond:
+        return model, x, timestep, uncond, cond, cond_scale, model_options, seed
+    tokens = {}  # image index -> (encodings [n, dim], weights [n])
+    new_uncond = []
+    for entry in uncond:
+        mask, context = _cond_tensor(entry, "c_negpip_mask"), _cond_tensor(entry, "c_crossattn")
+        if mask is None or context is None:
+            new_uncond.append(entry)
+            continue
+        flat_mask = mask.flatten(1, 2) if mask.ndim == 4 else mask  # [B, tokens, 1]
+        flat_context = context.flatten(1, 2) if context.ndim == 4 else context
+        if flat_mask.shape[:2] != flat_context.shape[:2]:
+            new_uncond.append(entry)
+            continue
+        negative = flat_mask[..., 0] < 0
+        if not bool(negative.any()):
+            new_uncond.append(entry)
+            continue
+        indices = entry.get("batch_indices") or list(range(flat_context.shape[0]))
+        for row, index in enumerate(indices[: flat_context.shape[0]]):
+            picked = negative[row]
+            tokens[index] = (flat_context[row][picked], flat_mask[row][picked][:, 0].abs())
+        kept = negative.unsqueeze(-1)
+        context = torch.where(kept, torch.zeros_like(flat_context), flat_context).reshape(context.shape)
+        mask = torch.where(kept, torch.ones_like(flat_mask), flat_mask).reshape(mask.shape)
+        model_conds = dict(entry["model_conds"])
+        model_conds["c_crossattn"] = condition.ConditionCrossAttn(context)
+        model_conds["c_negpip_mask"] = condition.ConditionCrossAttn(mask)
+        new_uncond.append({**entry, "cross_attn": context, "model_conds": model_conds})
+    if not tokens:
+        return model, x, timestep, uncond, cond, cond_scale, model_options, seed
+
+    count = max(enc.shape[0] for enc, _ in tokens.values())
+    sample = next(iter(tokens.values()))[0]
+    dim, device, dtype = sample.shape[-1], sample.device, sample.dtype
+
+    def extras(entry, take):
+        context = _cond_tensor(entry, "c_crossattn")
+        rows = context.shape[0] if context is not None else 1
+        indices = entry.get("batch_indices") or list(range(rows))
+        extra = torch.zeros((rows, count, dim), device=device, dtype=dtype)
+        weight = torch.zeros((rows, count, 1), device=device, dtype=dtype)
+        for row, index in enumerate(indices[:rows]):
+            if take and index in tokens:
+                enc, w = tokens[index]
+                extra[row, : enc.shape[0]] = enc
+                weight[row, : w.shape[0], 0] = w
+        model_conds = dict(entry["model_conds"])
+        model_conds[TRANSFER_COND] = condition.Condition(extra)
+        model_conds[TRANSFER_WEIGHT_COND] = condition.Condition(weight)
+        return {**entry, "model_conds": model_conds}
+
+    # Both sides carry the conds with the same shapes, so cond and uncond rows still batch
+    return model, x, timestep, [extras(entry, False) for entry in new_uncond], [extras(entry, True) for entry in cond], cond_scale, model_options, seed
+
+
+def install_transfer(process) -> None:
+    """Add transfer_negative_prompt_negatives to the pass's UNet (a clone: Forge copies
+    forge_objects for every batch, so it lasts the pass)."""
+
+    unet = getattr(getattr(getattr(process, "sd_model", None), "forge_objects", None), "unet", None)
+    options = getattr(unet, "model_options", None)
+    if not isinstance(options, dict) or not hasattr(unet, "add_conditioning_modifier"):
+        return
+    if transfer_negative_prompt_negatives in (options.get("conditioning_modifiers") or []):
+        return
+    unet = unet.clone()
+    unet.add_conditioning_modifier(transfer_negative_prompt_negatives)
+    process.sd_model.forge_objects.unet = unet
 
 
 # (installed function, original function) while the hook is active.

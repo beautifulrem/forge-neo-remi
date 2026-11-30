@@ -576,8 +576,9 @@ class Anima(nn.Module):
         if expanded.shape[1] < target_length:
             expanded = nn.functional.pad(expanded, (0, 0, 0, target_length - expanded.shape[1]))
         if negpip is not None and negpip.shape[1] == expanded.shape[1]:
-            # NegPiP sign-restores the encoded context and negates V instead
-            expanded = expanded * negpip.to(expanded)
+            # Remi: NegPiP keeps a negative token's encoding unweighted; its mask holds the
+            # weight, which V and K take in NegPiP's attention hook
+            expanded = expanded / negpip.to(expanded)
         return expanded.to(dtype)
 
     def semantic_context(self, context: torch.Tensor, timesteps: torch.Tensor, kwargs: dict) -> torch.Tensor:

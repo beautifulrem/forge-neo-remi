@@ -7,7 +7,7 @@ if TYPE_CHECKING:
 import torch
 from backend.logging import setup_logger
 from lib_negpip import IS_NEO, INCOMPATIBLE_EXTENSIONS
-from lib_negpip.anima import patch_anima_negpip, patched_engine
+from lib_negpip.anima import install_transfer, patch_anima_negpip, patched_engine
 from lib_negpip.sd import patch_sd_negpip
 from lib_negpip.utils import any_negative, any_negative_target, hr_dealer, negative_weights, reset_prompt_cache
 
@@ -182,6 +182,12 @@ class NegPiP(scripts.Script):
     def cleanup(self, *args, **kwargs):
         # Runs even when generation raises, so hooks never outlive a failed run.
         self.reset()
+
+    def process_before_every_sampling(self, p: "StableDiffusionProcessing", *args, **kwargs):
+        # Each pass samples with a fresh copy of the model's forge_objects (made after
+        # process_batch), so the conditioning modifier goes onto that pass's UNet
+        if self.active and self.is_anima:
+            install_transfer(p)
 
     def before_hr(self, p: "StableDiffusionProcessing", *args, **kwargs):
         self.is_hr = True
