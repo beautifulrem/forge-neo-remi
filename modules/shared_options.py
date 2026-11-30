@@ -587,7 +587,7 @@ options_templates.update(
         ("svdq", "Nunchaku", "svdq"),
         {
             "svdq_cpu_offload": OptionInfo(True, "CPU Offload").info("recommended if the VRAM is less than 16 GB"),
-            "svdq_repeatable": OptionInfo(True, "Repeatable results").info("the same seed gives the same image; Nunchaku's kernels otherwise sum the low-rank branch in a different order every run; Flux then runs on Nunchaku's Python transformer, a few percent slower than its C++ engine"),
+            "svdq_repeatable": OptionInfo(True, "Repeatable results").info("the same seed gives the same image; Nunchaku's kernels otherwise sum the low-rank branch in a different order every run; Flux then runs on Nunchaku's Python transformer, 15 to 30% slower per step than its C++ engine"),
             "svdq_flux_exp": OptionMarkdown("**Flux**"),
             "svdq_cache_threshold": OptionInfo(0.0, "Cache Threshold", ui.Slider, {"minimum": 0.0, "maximum": 1.0, "step": 0.01}).info("increasing the value enhances speed at the cost of quality; a typical value is 0.12; setting it to 0 disables the effect"),
             "svdq_attention": OptionInfo("nunchaku-fp16", "Attention", ui.Choice, {"style": "radio", "choices": ["nunchaku-fp16", "flashattn2"]}).info("RTX 20s GPUs can only use nunchaku-fp16"),

@@ -1244,5 +1244,5 @@
   "{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled Omni / Edit models run ~{{rec_steps}} steps with CFG.": "检测到 {{label}}，steps={{steps}}，cfg={{cfg}}：未蒸馏的 Omni / Edit 模型需运行约 {{rec_steps}} 步并使用 CFG。",
   "{{label}} detected with steps={{steps}}, cfg={{cfg}}: undistilled Z-Image Base typically needs ~28-50 steps, CFG 3.0-5.0 and Shift {{shift}} (or use Z-Image-Turbo for 8-step CFG 1.0).": "检测到 {{label}}，steps={{steps}}，cfg={{cfg}}：未蒸馏的 Z-Image Base 通常需要约 28–50 步、CFG 3.0–5.0 和 Shift {{shift}}（或用 Z-Image-Turbo 以 8 步、CFG 1.0 生成）。",
   "Repeatable results": "可复现结果",
-  "the same seed gives the same image; Nunchaku's kernels otherwise sum the low-rank branch in a different order every run; Flux then runs on Nunchaku's Python transformer, a few percent slower than its C++ engine": "同一种子得到同一张图；否则 Nunchaku 内核每次以不同顺序累加低秩分支；开启时 Flux 改用 Nunchaku 的 Python Transformer，比其 C++ 引擎慢几个百分点"
+  "the same seed gives the same image; Nunchaku's kernels otherwise sum the low-rank branch in a different order every run; Flux then runs on Nunchaku's Python transformer, 15 to 30% slower per step than its C++ engine": "同一种子得到同一张图；否则 Nunchaku 内核每次以不同顺序累加低秩分支；开启时 Flux 改用 Nunchaku 的 Python Transformer，每步比其 C++ 引擎慢 15% 到 30%"
 }

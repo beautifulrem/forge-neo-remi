@@ -95,7 +95,7 @@ class NunchakuModelMixin(nn.Module):
 def flux_python_engine() -> bool:
     """Remi: SVDQuant Flux runs on Nunchaku's Python transformer (``svdq_flux_python``) with "Repeatable
     results" on: the C++ engine's GEMMs are out of reach of ``svdq_deterministic``. Off, it runs the C++
-    engine, a few percent faster per step (L4 INT4 683 vs 744 ms, RTX PRO 6000 FP4 132 vs 137 ms)."""
+    engine, faster per step (RTX PRO 6000, FP4, 1024²: 131 vs 150 ms resident, 0.228 vs 0.292 s/it with CPU offload)."""
 
     from backend.nn import svdq_flux_python
 
