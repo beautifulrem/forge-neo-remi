@@ -490,9 +490,12 @@ def test_dit_control_patch_edge_cases_and_union_patcher(tmp_path, monkeypatch):
     # Mismatch tokens -> returns None (warns once)
     assert patch_q._compute_qwen21_hints((torch.zeros(1, 1, 16), mod_tuple, pe_q[:, :1], None, 0), {}) is None
     # Batch repeat 1 -> 2, full span output + hint (mock forward output to isolate FunControlNetUnionPatch dispatch)
+    # (no prefix: the whole joint stream goes through ``forward_joint``, as VideoX-Fun's reference)
     monkeypatch.setattr(q_model, "forward", lambda *a, **kw: {0: torch.ones(2, 4, 16)})
+    monkeypatch.setattr(q_model, "forward_joint", lambda *a, **kw: {0: torch.ones(2, 4, 16)})
     q_hints = patch_q._compute_qwen21_hints((torch.zeros(2, 4, 16), mod_tuple, pe_q, None, 0), {})
     assert q_hints is not None and set(q_hints) == {0} and q_hints[0].shape == (2, 4, 16)
+    assert patch_q._last_span == (0, 4)
     assert patch_q._apply_hint_to_output(torch.zeros(2, 4, 16), torch.ones(2, 4, 16)).sum() == 128
 
     # ZImage patch mismatch + batch repeat + trailing start fallback
