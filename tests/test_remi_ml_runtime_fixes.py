@@ -373,8 +373,8 @@ def test_qwen_image_preserves_per_item_prompt_batch():
 
     engine = object.__new__(QwenImage)
     recorded: list[tuple[list[str], int]] = []
-    engine.encode_vision = lambda img, idx: (img, img, f"Picture {idx}: <vision>")
-    engine.text_processing_engine_qwen = lambda prompts, images=None: (
+    engine.encode_vision = lambda img, idx, single=False: (img, img, f"Picture {idx + 1}: <vision>")
+    engine.text_processing_engine_qwen = lambda prompts, images=None, vision_in_template=True: (
         recorded.append((list(prompts), len(images or []))),
         [torch.ones(1, 2, 4) for _ in prompts],
     )[1]
@@ -384,7 +384,7 @@ def test_qwen_image_preserves_per_item_prompt_batch():
         ref = torch.zeros(1, 16, 16, 3)
         out = engine.get_learned_conditioning_with_image(["first prompt", "second prompt"], [ref])
         assert len(out) == 2
-        assert recorded == [(["Picture 0: <vision>\nfirst prompt", "Picture 0: <vision>\nsecond prompt"], 1)]
+        assert recorded == [(["Picture 1: <vision>first prompt", "Picture 1: <vision>second prompt"], 1)]
     finally:
         dynamic_args.ref_latents = orig_refs
 

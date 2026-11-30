@@ -24,7 +24,10 @@ def process_qwen2vl_images(
     merge_size: int = 2,
     image_mean: list = None,
     image_std: list = None,
+    resample: str = "bilinear",
 ):
+    """``resample="bicubic_uint8"``: the Qwen2-VL processor's own resize (PIL / torchvision bicubic with
+    antialias on the 8-bit image), as transformers' ``Qwen2VLImageProcessor`` does (Remi)."""
     if image_mean is None:
         image_mean = [0.48145466, 0.4578275, 0.40821073]
     if image_std is None:
@@ -52,7 +55,12 @@ def process_qwen2vl_images(
         h_bar = math.ceil(height * beta / factor) * factor
         w_bar = math.ceil(width * beta / factor) * factor
 
-    img_resized = F.interpolate(img.unsqueeze(0), size=(h_bar, w_bar), mode="bilinear", align_corners=False).squeeze(0)
+    if resample == "bicubic_uint8":
+        img8 = img.mul(255).round().clamp(0, 255).to(device="cpu", dtype=torch.uint8)
+        img_resized = img8 if tuple(img8.shape[-2:]) == (h_bar, w_bar) else F.interpolate(img8.unsqueeze(0), size=(h_bar, w_bar), mode="bicubic", antialias=True).squeeze(0)
+        img_resized = img_resized.to(device=img.device, dtype=torch.float32).div(255)
+    else:
+        img_resized = F.interpolate(img.unsqueeze(0), size=(h_bar, w_bar), mode="bilinear", align_corners=False).squeeze(0)
 
     normalized = img_resized.clone()
     for c in range(3):

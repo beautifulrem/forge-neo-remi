@@ -140,6 +140,8 @@ class dynamic_args(metaclass=_DynamicArgsMeta):
     """Flux Kontext"""
     edit: bool = False
     """Qwen-Image-Edit"""
+    qwen_edit_single: bool = False
+    """the first Qwen-Image-Edit (2508): one image, prompted without a "Picture 1:" label (Remi)"""
     qwen21: bool = False
     """Qwen-Image-2.1"""
     nunchaku: bool = False

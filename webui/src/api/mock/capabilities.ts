@@ -123,7 +123,7 @@ const PRESET_SPECS: Record<string, PresetSpec> = {
     capabilities: ["distilled_cfg1", "multi_reference"],
     max_references: 4,
     reference_slot_format: "Picture {i}",
-    reference_slot_start: 0,
+    reference_slot_start: 1,
     supports_rgba: false,
     supports_control_blocks: false,
     attention_backends: STD_ATTN,

@@ -223,7 +223,7 @@ export type ModelCapabilitySummary = {
   capabilities: string[]
   max_references: number
   reference_slot_format: string | null
-  /** 1 for `<image_1>`, 0 for `ref_image_0` / `Picture 0`. */
+  /** 1 for `<image_1>` / `Picture 1`, 0 for `ref_image_0`. */
   reference_slot_start?: number
   supports_rgba: boolean
   supports_control_blocks: boolean

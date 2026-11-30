@@ -17,6 +17,8 @@ class Qwen25VL7BEngine:
 
         self.llama_template = "<|im_start|>system\nDescribe the image by detailing the color, shape, size, texture, quantity, text, spatial relationships of the objects and background:<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n"
         self.image_template = "<|im_start|>system\nDescribe the key features of the input image (color, shape, size, texture, objects, background), then explain how the user's text instruction should alter or modify the image. Generate a new image that meets the user's requirements while maintaining consistency with the original input where appropriate.<|im_end|>\n<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>{}<|im_end|>\n<|im_start|>assistant\n"
+        # Remi: QwenImageEditPlusPipeline's (Edit 2509 / 2511): the "Picture N: <vision>" blocks come with the prompt
+        self.image_plus_template = self.image_template.replace("<|vision_start|><|image_pad|><|vision_end|>{}", "{}")
 
     @property
     def emphasis(self) -> "emphasis.Emphasis":
@@ -28,7 +30,7 @@ class Qwen25VL7BEngine:
         else:
             return [self.tokenizer.tokenizer(self.llama_template.format(t))["input_ids"] for t in texts]
 
-    def __call__(self, texts: list[str], images: list[torch.Tensor] = []) -> list[torch.Tensor]:
+    def __call__(self, texts: list[str], images: list[torch.Tensor] = [], vision_in_template: bool = True) -> list[torch.Tensor]:
         if any(emphasis.uses_emphasis(text) for text in texts):
             dynamic_args.last_extra_generation_params["Emphasis"] = "None"
 
@@ -39,7 +41,7 @@ class Qwen25VL7BEngine:
             if line in cache:
                 cond = cache[line]
             else:
-                chunk = self._tokenize_with_weights(line, images)
+                chunk = self._tokenize_with_weights(line, images, vision_in_template)
                 cond = self.text_encoder.encode_token_weights(chunk)[0]
                 tok_pairs = chunk[0]
 
@@ -67,8 +69,9 @@ class Qwen25VL7BEngine:
 
         return zs
 
-    def _tokenize_with_weights(self, text: str, images: list[torch.Tensor]) -> TOKEN_WEIGHTS:
-        llama_text = (self.image_template if len(images) > 0 else self.llama_template).format(text)
+    def _tokenize_with_weights(self, text: str, images: list[torch.Tensor], vision_in_template: bool = True) -> TOKEN_WEIGHTS:
+        template = (self.image_template if vision_in_template else self.image_plus_template) if len(images) > 0 else self.llama_template
+        llama_text = template.format(text)
         tokens = self.tokenizer.tokenize_with_weights(llama_text, disable_weights=True)
 
         embed_count = 0

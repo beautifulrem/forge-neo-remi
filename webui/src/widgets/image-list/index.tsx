@@ -82,6 +82,7 @@ export default function ImageListWidget({ value, onChange, props, disabled, id, 
     schemaStart: schemaSlotStart,
     preset,
     checkpoint,
+    tab: formId,
   })
   const ids = uploadIds(value)
   // After an upload the list may have changed (another upload, a removal): edit the stored list, not this render's

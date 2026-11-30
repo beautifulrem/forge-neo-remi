@@ -567,7 +567,7 @@ def test_fibo_reference_slots_are_the_pipelines_image_keys():
 
     assert _slot_start_for_format("ref_{i}") == 0
     assert _slot_start_for_format("ref_image_{i}") == 0
-    assert _slot_start_for_format("Picture {i}") == 0
+    assert _slot_start_for_format("Picture {i}") == 1  # QwenImageEditPlusPipeline's "Picture 1: ..."
     assert _slot_start_for_format("<image_{i}>") == 1
     assert _slot_start_for_format("image_{i}") == 1
 

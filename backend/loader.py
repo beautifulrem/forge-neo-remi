@@ -1,6 +1,7 @@
 import importlib
 import logging
 import os.path
+import re
 from functools import partial
 from typing import TYPE_CHECKING, Callable
 
@@ -1404,11 +1405,30 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
     return state_dict, guess
 
 
+_FIRST_QWEN_EDIT = re.compile(r"qwen ?image ?edit(?! ?(?:\d{4}|plus))")
+
+
+def is_first_qwen_image_edit(path: os.PathLike) -> bool:
+    """The first Qwen-Image-Edit (``qwen_image_edit_bf16``, ``Qwen_Image_Edit-Q4_K_M.gguf``, a
+    ``QwenImageEditPipeline`` folder) rather than Edit 2509 / 2511 / a merge of those (Remi)."""
+    name = os.path.basename(os.path.normpath(os.fspath(path)))
+    if os.path.isdir(path):
+        index = os.path.join(os.fspath(path), "model_index.json")
+        if os.path.isfile(index):
+            import json
+
+            with open(index, "r", encoding="utf-8") as stream:
+                return (json.load(stream) or {}).get("_class_name") == "QwenImageEditPipeline"
+    return bool(_FIRST_QWEN_EDIT.search(re.sub(r"[-_. ]+", " ", name.lower())))
+
+
 def _set_qwen_edit_ref_method(path: os.PathLike, guess) -> None:
     """Qwen-Image-Edit-2511: the marker key (ComfyUI / GGUF / ComfyUI-saved merges) or, for files without it
-    (lightx2v FP8 and Lightning merges), "2511" in an edit checkpoint's file name (Remi)."""
+    (lightx2v FP8 and Lightning merges), "2511" in an edit checkpoint's file name (Remi). The first
+    Qwen-Image-Edit is prompted without "Picture N:" labels for one image (``dynamic_args.qwen_edit_single``)."""
     from backend.nn.qwen import TIMESTEP_ZERO
 
+    backend.args.dynamic_args.qwen_edit_single = backend.args.dynamic_args.edit and guess.unet_config.get("default_ref_method") != TIMESTEP_ZERO and is_first_qwen_image_edit(path)
     if guess.unet_config.get("default_ref_method") == TIMESTEP_ZERO:
         backend.args.dynamic_args.edit = True  # only the edit model carries the marker (Rapid-AIO merges have no "edit" in the name)
     elif backend.args.dynamic_args.edit and "2511" in os.path.basename(os.path.normpath(os.fspath(path))):
@@ -1426,6 +1446,7 @@ def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = No
     backend.args.dynamic_args.reset()
     backend.args.dynamic_args.kontext = "kontext" in str(sd).lower()
     backend.args.dynamic_args.edit = "qwen" in str(sd).lower() and "edit" in str(sd).lower()
+    backend.args.dynamic_args.qwen_edit_single = False
     if repo_name == "Qwen/Qwen-Image":  # Remi: Qwen-Image-Edit-2511 embeds its reference latents at timestep 0
         _set_qwen_edit_ref_method(sd, estimated_config)
     backend.args.dynamic_args.qwen21 = "Qwen-Image-2.1" in repo_name

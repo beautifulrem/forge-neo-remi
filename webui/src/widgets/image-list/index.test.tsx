@@ -223,7 +223,11 @@ describe("image-list widget", { timeout: 30_000 }, () => {
   it("formats model-aware slot badges, inserts slot token into prompt, and shows RGBA badge", async () => {
     expect(formatSlotToken(0, resolveSlotFormat({ preset: "qwen21" }))).toBe("<image_1>")
     expect(formatSlotToken(0, resolveSlotFormat({ preset: "flux3" }))).toBe("ref_image_0")
-    expect(formatSlotToken(0, resolveSlotFormat({ preset: "qwen" }))).toBe("Picture 0")
+    // QwenImageEditPlusPipeline's "Picture 1: ..."; in img2img the init image is Picture 1
+    expect(formatSlotToken(0, resolveSlotFormat({ preset: "qwen" }))).toBe("Picture 1")
+    expect(formatSlotToken(0, resolveSlotFormat({ schemaFormat: "Picture {i}", schemaStart: 1, tab: "txt2img" }))).toBe("Picture 1")
+    expect(formatSlotToken(0, resolveSlotFormat({ schemaFormat: "Picture {i}", schemaStart: 1, tab: "img2img" }))).toBe("Picture 2")
+    expect(formatSlotToken(0, resolveSlotFormat({ preset: "flux3", tab: "img2img" }))).toBe("ref_image_0")
     expect(formatSlotToken(1, resolveSlotFormat({ preset: "xl" }))).toBe("Image 2")
 
     // PNG signature with IHDR color type 6 (RGBA) vs 2 (RGB)

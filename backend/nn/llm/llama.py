@@ -650,7 +650,8 @@ class Qwen25_7BVLI(BaseLlama, nn.Module):
 
     def preprocess_embed(self, embed, device):
         if embed["type"] == "image":
-            image, grid = qwen_vl.process_qwen2vl_images(embed["data"])
+            # Remi: resized as transformers' Qwen2VLImageProcessor does (8-bit bicubic), not bilinear on floats
+            image, grid = qwen_vl.process_qwen2vl_images(embed["data"], resample="bicubic_uint8")
             return self.visual(image.to(device, dtype=torch.float32), grid), grid
         return None, None
 

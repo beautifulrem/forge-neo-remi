@@ -129,7 +129,7 @@ _PRESET_BASELINES: dict[str, _PresetBaseline] = {
         capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
         max_references=4,
         reference_slot_format="Picture {i}",
-        reference_slot_start=0,
+        reference_slot_start=1,  # Remi: QwenImageEditPlusPipeline's "Picture 1: <vision>..."
     ),
     "lumina": _PresetBaseline(
         preset="lumina",
@@ -259,7 +259,7 @@ def _slot_start_for_format(slot_format: str | None, fallback: int = 1) -> int:
     if not slot_format:
         return fallback
     lower = slot_format.strip().lower()
-    if lower.startswith(("ref_image_", "ref_", "picture ")):
+    if lower.startswith(("ref_image_", "ref_")):
         return 0
     return 1
 

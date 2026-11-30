@@ -370,13 +370,11 @@ from backend.nn.flux import EmbedND
 from backend.nn.qwen import (
     GELU,
     FeedForward,
-    TIMESTEP_ZERO,
     LastLayer,
     QwenImageTransformer2DModel,
     QwenImageTransformerBlock,
     QwenTimestepProjEmbeddings,
     apply_rotary_emb,
-    resolve_ref_method,
 )
 
 
@@ -744,45 +742,8 @@ class NunchakuQwenImageTransformer2DModel(NunchakuModelMixin, QwenImageTransform
         hidden_states, img_ids, orig_shape = self.process_img(x)
         num_embeds = hidden_states.shape[1]
 
-        ref_latents: list[torch.Tensor] = dynamic_args.ref_latents
-
-        timestep_zero_index = None
-        if bool(ref_latents):
-            h = 0
-            w = 0
-            index = 0
-            ref_method = kwargs.get("ref_latents_method") or resolve_ref_method(self.default_ref_method)
-            index_ref_method = ref_method in ("index", TIMESTEP_ZERO)
-            for ref in ref_latents:
-                if index_ref_method:
-                    index += 1
-                    h_offset = 0
-                    w_offset = 0
-                else:
-                    index = 1
-                    h_offset = 0
-                    w_offset = 0
-                    if ref.shape[-2] + h > ref.shape[-1] + w:
-                        w_offset = w
-                    else:
-                        h_offset = h
-                    h = max(h, ref.shape[-2] + h_offset)
-                    w = max(w, ref.shape[-1] + w_offset)
-
-                kontext, kontext_ids, _ = self.process_img(ref.to(x), index=index, h_offset=h_offset, w_offset=w_offset)
-                hidden_states = torch.cat([hidden_states, kontext], dim=1)
-                img_ids = torch.cat([img_ids, kontext_ids], dim=1)
-
-            if ref_method == TIMESTEP_ZERO and index > 0:  # Remi: Qwen-Image-Edit-2511
-                timestep = torch.cat([timestep, timestep * 0], dim=0)
-                timestep_zero_index = num_embeds
-
-        txt_start = round(
-            max(
-                ((x.shape[-1] + (self.patch_size // 2)) // self.patch_size) // 2,
-                ((x.shape[-2] + (self.patch_size // 2)) // self.patch_size) // 2,
-            )
-        )
+        # Remi: the bf16 model's reference embedding (diffusers' rope positions, batch broadcast, 2511's timestep 0)
+        hidden_states, img_ids, timestep, timestep_zero_index, txt_start = self.embed_references(x, hidden_states, img_ids, timestep, kwargs)
         txt_ids = torch.arange(txt_start, txt_start + context.shape[1], device=x.device).reshape(1, -1, 1).repeat(x.shape[0], 1, 3)
         ids = torch.cat((txt_ids, img_ids), dim=1)
         image_rotary_emb = self.pe_embedder(ids).squeeze(1).unsqueeze(2).to(x.dtype)

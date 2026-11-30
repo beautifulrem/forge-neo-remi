@@ -436,20 +436,18 @@ class QwenImageTransformer2DModel(nn.Module):
         w_offset = (w_offset + (patch_size // 2)) // patch_size
 
         img_ids = torch.zeros((h_len, w_len, 3), device=x.device)
+        # Remi: rows / columns centred as diffusers' QwenEmbedRope(scale_rope=True): an odd side starts at -(n - n // 2), not -(n // 2)
         img_ids[:, :, 0] = img_ids[:, :, 1] + index
-        img_ids[:, :, 1] = img_ids[:, :, 1] + torch.linspace(h_offset, h_len - 1 + h_offset, steps=h_len, device=x.device, dtype=x.dtype).unsqueeze(1) - (h_len // 2)
-        img_ids[:, :, 2] = img_ids[:, :, 2] + torch.linspace(w_offset, w_len - 1 + w_offset, steps=w_len, device=x.device, dtype=x.dtype).unsqueeze(0) - (w_len // 2)
+        img_ids[:, :, 1] = img_ids[:, :, 1] + torch.linspace(h_offset, h_len - 1 + h_offset, steps=h_len, device=x.device, dtype=x.dtype).unsqueeze(1) - (h_len - h_len // 2)
+        img_ids[:, :, 2] = img_ids[:, :, 2] + torch.linspace(w_offset, w_len - 1 + w_offset, steps=w_len, device=x.device, dtype=x.dtype).unsqueeze(0) - (w_len - w_len // 2)
         return hidden_states, repeat(img_ids, "h w c -> b (h w) c", b=bs), orig_shape
 
-    def forward(self, x, timesteps, context, attention_mask=None, guidance: torch.Tensor = None, transformer_options={}, control=None, **kwargs):
-        timestep = timesteps
-        encoder_hidden_states = context
-        encoder_hidden_states_mask = attention_mask
-
-        hidden_states, img_ids, orig_shape = self.process_img(x)
+    def embed_references(self, x, hidden_states, img_ids, timestep, kwargs):
+        """Append the reference latents (``dynamic_args.ref_latents``) to the image tokens; returns
+        ``(hidden_states, img_ids, timestep, timestep_zero_index, txt_start)``."""
         num_embeds = hidden_states.shape[1]
-
         ref_latents: list[torch.Tensor] = dynamic_args.ref_latents
+        sizes = [tuple(x.shape[-2:])]
 
         timestep_zero_index = None
         if bool(ref_latents):
@@ -463,6 +461,7 @@ class QwenImageTransformer2DModel(nn.Module):
                     index += 1
                     h_offset = 0
                     w_offset = 0
+                    sizes.append(tuple(ref.shape[-2:]))
                 else:
                     index = 1
                     h_offset = 0
@@ -489,7 +488,21 @@ class QwenImageTransformer2DModel(nn.Module):
                 timestep = torch.cat([timestep, timestep * 0], dim=0)
                 timestep_zero_index = num_embeds
 
-        txt_start = round(max(((x.shape[-1] + (self.patch_size // 2)) // self.patch_size) // 2, ((x.shape[-2] + (self.patch_size // 2)) // self.patch_size) // 2))
+        # Remi: the text positions start after the largest image, the references included, as in diffusers'
+        # QwenEmbedRope (ComfyUI counts only the noisy latent)
+        half = self.patch_size // 2
+        txt_start = max(max(((hh + half) // self.patch_size) // 2, ((ww + half) // self.patch_size) // 2) for hh, ww in sizes)
+        return hidden_states, img_ids, timestep, timestep_zero_index, txt_start
+
+    def forward(self, x, timesteps, context, attention_mask=None, guidance: torch.Tensor = None, transformer_options={}, control=None, **kwargs):
+        timestep = timesteps
+        encoder_hidden_states = context
+        encoder_hidden_states_mask = attention_mask
+
+        hidden_states, img_ids, orig_shape = self.process_img(x)
+        num_embeds = hidden_states.shape[1]
+
+        hidden_states, img_ids, timestep, timestep_zero_index, txt_start = self.embed_references(x, hidden_states, img_ids, timestep, kwargs)
         txt_ids = torch.arange(txt_start, txt_start + context.shape[1], device=x.device).reshape(1, -1, 1).repeat(x.shape[0], 1, 3)
         ids = torch.cat((txt_ids, img_ids), dim=1)
         image_rotary_emb = self.pe_embedder(ids).squeeze(1).unsqueeze(2).to(x.dtype)
