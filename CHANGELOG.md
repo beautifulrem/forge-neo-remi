@@ -6,6 +6,10 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 
 ## Unreleased
 
+### Added
+
+- **FLUX.1 Fill, Depth and Canny [dev]**: Fill inpaints through img2img Inpaint and outpaints through Resize mode **Resize and Fill** (or the API with a padded image and mask); Depth and Canny take their control image from a ControlNet unit whose Model is **None**, as does FLUX.1 [dev] with the FLUX.1-Depth-dev-lora / FLUX.1-Canny-dev-lora LoRA (fp8, GGUF, low VRAM, on-the-fly LoRA and Nunchaku SVDQ). Single files, GGUF and Diffusers folders load. A unit the loaded model cannot take is skipped with a note in the generation info and in a `/api/v2/jobs` job's warnings ([usage guide](docs/remi-webui/usage.md#dit-families-controlnet-union--acceleration)). The weights are under the FLUX.1 [dev] Non-Commercial licence.
+
 ## 0.0.1 (alpha) - 2026-12-01
 
 The first formal release of Forge Neo Remi, based on Forge Neo 2.33. Until now Remi was only available as the head of the `remi` branch; from this release on, the `stable` branch follows the latest release and the `remi` branch is the development channel.
