@@ -33,6 +33,7 @@ def _ops():
     return svdq_quantize_w4a4_act_fuse_lora_cuda, pack_lowrank_weight, unpack_lowrank_weight
 
 
+@torch.no_grad()
 def lora_act_order(rows: int, rank: int, fp4: bool, dtype: torch.dtype, device: torch.device) -> torch.Tensor | None:
     """For a packed ``lora_act`` buffer of ``rows`` (a multiple of 256) x ``rank``: the index into the
     row-major ``[rows, rank]`` product that each packed position holds, or None past ``_MAX_ROWS``."""
@@ -68,6 +69,7 @@ def lora_act_order(rows: int, rank: int, fp4: bool, dtype: torch.dtype, device: 
     return order
 
 
+@torch.no_grad()
 def fill_lora_act(lora_act: torch.Tensor, x: torch.Tensor, proj_down: torch.Tensor, fp4: bool) -> bool:
     """Overwrite the kernel's ``lora_act`` (``[rows_padded, rank]`` fp32, packed) with ``x @ down.T``
     summed in a fixed order. ``x`` is the 2-D input the kernel saw. False when the shape is out of range."""
