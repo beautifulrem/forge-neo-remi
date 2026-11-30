@@ -121,7 +121,7 @@ class TorchInstallTests(unittest.TestCase):
             nvidia_driver_major=lambda: 590,
             print=printed.append,
         )
-        self.helpers["args"] = SimpleNamespace(nunchaku=True, skip_python_version_check=True, reinstall_torch=False, skip_torch_cuda_test=True, xformers=False, sage=False, flash=False, pynvml=False, ngrok=False, skip_install=True, ui_settings_file="", reinstall_xformers=False)
+        self.helpers["args"] = SimpleNamespace(nunchaku=True, skip_python_version_check=True, reinstall_torch=False, skip_torch_cuda_test=True, xformers=False, sage=False, flash=False, sparge=False, pynvml=False, ngrok=False, skip_install=True, ui_settings_file="", reinstall_xformers=False)
         with patch("importlib.metadata.version", return_value="2.14.0+cu126"), patch.object(sys, "platform", "linux"), patch.dict(os.environ, {}, clear=False):
             os.environ.pop("NUNCHAKU_PACKAGE", None)
             try:
