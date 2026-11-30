@@ -353,10 +353,12 @@ def test_the_context_is_clip_lg_padded_to_4096_then_t5(monkeypatch, with_t5):
     context, vector = cond["crossattn"], cond["vector"]
     assert vector.shape == (2, 2048)
     assert (vector[:, :768] == 768).all() and (vector[:, 768:] == 1280).all()
-    assert context.shape == (2, 77 + (256 if with_t5 else 0), 4096)
+    # without a T5 its 256 tokens are zeros, not dropped: SD3 was trained with a dropped encoder's
+    # output set to zero (Esser et al. 2024, B.3), and Diffusers fills them so (the CLIP context
+    # alone, as ComfyUI does, gave darker, different SD3 Medium images than Diffusers on the same latents)
+    assert context.shape == (2, 77 + 256, 4096)
     assert (context[:, :77, :768] == 768).all() and (context[:, :77, 768:2048] == 1280).all() and (context[:, :77, 2048:] == 0).all()
-    if with_t5:
-        assert (context[:, 77:] == 5).all()
+    assert (context[:, 77:] == (5 if with_t5 else 0)).all()
 
 
 def test_the_clip_encoders_read_the_penultimate_layer_like_diffusers():

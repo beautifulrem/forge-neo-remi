@@ -4,7 +4,8 @@ the 16-channel SD3 VAE and the rectified-flow schedule at shift 3.0.
 
 The context is ``[CLIP-L | CLIP-G]`` padded to 4096 wide, followed by T5-XXL's tokens; the
 pooled vector is CLIP-L's unprojected pooled output next to CLIP-G's projected one. Without a
-T5-XXL the CLIP context is used alone (as ComfyUI does). The upstream engine read the last CLIP
+T5-XXL its 256 tokens are zeros, as SD3 was trained to drop an encoder and as Diffusers fills
+them (ComfyUI drops them, which changes the image). The upstream engine read the last CLIP
 layer, zeroed T5 unless an option was on and blanked an empty negative prompt: none of those is
 what the model was trained with, and all three are gone.
 """
@@ -30,6 +31,8 @@ from backend.text_processing.flux_engine import T5XXLEngine
 from backend.text_processing.sd_engine import ClipEngine
 
 SD3_LICENSE = "Stability AI Community License"
+# T5-XXL's token count: the prompt is padded to it (T5XXLEngine), and without a T5 it is filled with zeros
+SD3_T5_TOKENS = 256
 
 
 class StableDiffusion3(ForgeDiffusionEngine):
@@ -120,7 +123,11 @@ class StableDiffusion3(ForgeDiffusionEngine):
         pooled = torch.cat([pooled_l, pooled_g], dim=-1)
 
         if self.text_processing_engine_t5 is None:
-            return dict(crossattn=cond_lg, vector=pooled)
+            # T5's place as zeros, not dropped: SD3 was trained with each encoder's output set to zero
+            # (Esser et al. 2024, B.3) and Diffusers fills it so; the CLIP context alone (ComfyUI) gave
+            # darker, different images than Diffusers on the same latents
+            zeros = cond_lg.new_zeros(cond_lg.shape[0], SD3_T5_TOKENS, cond_lg.shape[-1])
+            return dict(crossattn=torch.cat([cond_lg, zeros], dim=1), vector=pooled)
 
         cond_t5 = self.text_processing_engine_t5(prompt)
         contexts = [torch.cat([cond_lg[i], t5.to(cond_lg)], dim=0) for i, t5 in enumerate(cond_t5)]
