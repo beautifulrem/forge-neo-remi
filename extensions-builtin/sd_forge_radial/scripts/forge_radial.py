@@ -17,6 +17,14 @@ from remi import ui
 
 ORIG_ATTENTION = wan.attention
 INFOTEXT_KEY = "RadialAttention"
+SHORT_KEY = "RadialAttention warning"
+
+# Below this many skipped tokens a query (the video's tokens x the share the mask drops) Radial was no
+# faster than dense: Wan 2.1 1.3B on an A100, panel defaults, whole job (two rounds): 0.95x at 2k, 1.03x at 5k,
+# 1.06x at 6k, 1.10x at 11k, 1.17x at 16-17k, 1.22x at 20k, 1.31x at 30k. That is under 49 frames at
+# 832x480 / 768x512 and under 33 at 1280x720. The reference (mit-han-lab) runs Radial at any length,
+# so a short clip still runs it; the job says it buys nothing
+MIN_SKIPPED_TOKENS = 10_000
 
 logger = logging.getLogger("RadialAttn")
 setup_logger(logger)
@@ -65,7 +73,9 @@ def get_radial_attn_func(video_token_num, num_frame, block_size, decay_factor, a
 class PatchRadialAttn:
 
     @staticmethod
-    def patch_radial_attn(model: "UnetPatcher", dense_block: int, dense_timestep: int, last_dense_timestep: int, block_size: int, decay_factor: float, allow_compile: bool):
+    def patch_radial_attn(model: "UnetPatcher", dense_block: int, dense_timestep: int, last_dense_timestep: int, block_size: int, decay_factor: float, allow_compile: bool, on_short=None):
+        """``on_short(num_frame, frame_size, density)``: called once a size when the video is too short
+        for Radial to be faster than dense (``MIN_SKIPPED_TOKENS``)."""
         diffusion_model = model.get_model_object("diffusion_model")
         if diffusion_model.__class__.__name__ != "WanModel":
             logger.warning(f"RadialAttention only applies to Wan (2.1 / 2.2) models, not {diffusion_model.__class__.__name__}: skipped")
@@ -119,7 +129,11 @@ class PatchRadialAttn:
                 radial_attn_func = get_radial_attn_func(video_token_num, num_frame, block_size, ra_options["decay_factor"], ra_options["allow_compile"])
                 if (num_frame, frame_size) not in logged:
                     logged.add((num_frame, frame_size))
-                    log_engaged(ra_options, num_frame, frame_size, len(sigmas) - 1, input.device)
+                    density = log_engaged(ra_options, num_frame, frame_size, len(sigmas) - 1, input.device)
+                    if too_short(num_frame * frame_size, density):
+                        logger.warning(f"RadialAttention: {num_frame} latent frames x {frame_size} tokens is too short to be faster than dense attention (the mask skips {1 - density:.0%} of {num_frame * frame_size} tokens; it pays from about {MIN_SKIPPED_TOKENS} skipped): more frames or a larger size")
+                        if on_short is not None:
+                            on_short(num_frame, frame_size, density)
 
                 @wraps(ORIG_ATTENTION)
                 def try_radial_attn(*args, **kwargs):
@@ -152,7 +166,12 @@ def _sequence_length(args, kwargs) -> int:
     return q.shape[2] if kwargs.get("skip_reshape") else q.shape[1]
 
 
-def log_engaged(ra_options: dict, num_frame: int, frame_size: int, steps: int, device) -> None:
+def too_short(tokens: int, density: float) -> bool:
+    return tokens * (1 - density) < MIN_SKIPPED_TOKENS
+
+
+def log_engaged(ra_options: dict, num_frame: int, frame_size: int, steps: int, device) -> float:
+    """Logs the mask and returns the share of the attention it keeps."""
     from lib_radial.attn_mask import mask_density
 
     tokens = num_frame * frame_size
@@ -160,6 +179,7 @@ def log_engaged(ra_options: dict, num_frame: int, frame_size: int, steps: int, d
     first, last = ra_options["dense_timestep"], steps - 1 - ra_options["last_dense_timestep"]
     steps_text = f"steps {first + 1}-{last + 1} of {steps}" if last >= first else f"no step of {steps}"
     logger.info(f"RadialAttention: {num_frame} latent frames x {frame_size} tokens ({tokens}), block {ra_options['block_size']}, decay {ra_options['decay_factor']}: the mask keeps {density:.1%} of the attention, on {steps_text}, from block {ra_options['dense_block']}")
+    return density
 
 
 class RadialAttentionForForge(scripts.ScriptBuiltinUI):
@@ -200,7 +220,13 @@ class RadialAttentionForForge(scripts.ScriptBuiltinUI):
 
         unet = p.sd_model.forge_objects.unet
 
-        patched = PatchRadialAttn.patch_radial_attn(unet, *args)
+        def on_short(num_frame, frame_size, density):
+            frames = (num_frame - 1) * 4 + 1  # Wan's VAE: 4 frames a latent frame, the first alone
+            p.comment(ui.Sentence("RadialAttention is no faster than dense on {{frames}} frames at this size (the mask skips {{skipped}} of the attention): it pays from about 49 frames at 832x480, 33 at 1280x720", frames=frames, skipped=f"{1 - density:.0%}"))
+            if (extra := getattr(p, "extra_generation_params", None)) is not None:
+                extra[SHORT_KEY] = f"too short to speed up ({num_frame} latent frames x {frame_size} tokens, mask keeps {density:.0%})"
+
+        patched = PatchRadialAttn.patch_radial_attn(unet, *args, on_short=on_short)
         if patched is unet:  # not a Wan model
             return
 

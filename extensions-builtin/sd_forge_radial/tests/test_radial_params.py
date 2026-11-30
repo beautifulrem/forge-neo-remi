@@ -27,7 +27,7 @@ def test_params_match_the_legacy_ui(radial, tab):
 def test_arguments_reach_the_patch_in_its_order(radial, monkeypatch):
     seen = {}
 
-    def patch_radial_attn(model, *args):
+    def patch_radial_attn(model, *args, on_short=None):
         seen["args"] = args
         return model
 

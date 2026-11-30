@@ -126,6 +126,8 @@ def _processing(unet):
     p.sd_model = type("M", (), {})()
     p.sd_model.forge_objects = type("F", (), {"unet": unet})()
     p.extra_generation_params = {}
+    p.comments = {}
+    p.comment = lambda text: p.comments.__setitem__(text, 1)
     return p
 
 
@@ -144,10 +146,43 @@ def test_wan_run_writes_the_infotext_and_logs_the_mask(radial, caplog):
     with caplog.at_level(logging.INFO, logger="RadialAttn"):
         for step in (5, 6):  # radial steps: logged once
             patched.wrapper(lambda x, t, **c: x, {"input": torch.zeros(1, 16, 9, 60, 104), "timestep": sigmas[step : step + 1], "c": {"transformer_options": {"sampling_sigmas": sigmas, "radial_attn": options}}})
-    lines = [r.getMessage() for r in caplog.records if r.name == "RadialAttn"]
+    lines = [r.getMessage() for r in caplog.records if r.name == "RadialAttn" and r.levelno == logging.INFO]
     assert len(lines) == 1, lines
     assert "9 latent frames x 1560 tokens (14040)" in lines[0] and "steps 3-18 of 20" in lines[0] and "% of the attention" in lines[0]
     assert radial.wan.attention is radial.ORIG_ATTENTION
+
+
+def _run_radial_steps(radial, p, latent_frames, height, width):
+    """The panel on (defaults), then two radial steps of a Wan latent of that shape."""
+    radial.RadialAttentionForForge().process_before_every_sampling(p, True, 1, 1, 1, 128, 0.2, False)
+    patched = p.sd_model.forge_objects.unet
+    sigmas = torch.linspace(1, 0, 21)
+    options = patched.model_options["transformer_options"]["radial_attn"]
+    for step in (5, 6):
+        patched.wrapper(lambda x, t, **c: x, {"input": torch.zeros(1, 16, latent_frames, height, width), "timestep": sigmas[step : step + 1], "c": {"transformer_options": {"sampling_sigmas": sigmas, "radial_attn": options}}})
+
+
+# (latent frames, latent height, width): Wan 2.1 at 832x480 is 60x104 latents, 1560 tokens a frame;
+# 1280x720 is 90x160, 3600. On an A100 (1.3B, panel defaults) 33 frames at 768x512 ran 1.06x the dense
+# speed, 17 at 1280x720 1.03x, 49 at 768x512 1.10x (MIN_SKIPPED_TOKENS)
+@pytest.mark.parametrize(
+    ("latent_frames", "height", "width", "frames", "short"),
+    [(9, 60, 104, 33, True), (5, 90, 160, 17, True), (13, 60, 104, 49, False)],
+)
+def test_a_clip_too_short_to_speed_up_says_so_in_the_job_and_infotext(radial, caplog, latent_frames, height, width, frames, short):
+    p = _processing(_Unet(WanModel()))
+    with caplog.at_level(logging.WARNING, logger="RadialAttn"):
+        _run_radial_steps(radial, p, latent_frames, height, width)
+    warnings = [r.getMessage() for r in caplog.records if r.name == "RadialAttn" and r.levelno == logging.WARNING]
+    # Radial still runs (as the reference does at any length): only the job says it buys nothing
+    assert p.extra_generation_params[radial.INFOTEXT_KEY].startswith("dense block 1")
+    if not short:
+        assert not warnings and not p.comments and radial.SHORT_KEY not in p.extra_generation_params
+        return
+    assert len(warnings) == 1 and "too short to be faster than dense" in warnings[0]
+    (comment,) = p.comments
+    assert comment.template.startswith("RadialAttention is no faster than dense on {{frames}} frames") and comment.params["frames"] == str(frames)
+    assert p.extra_generation_params[radial.SHORT_KEY].startswith(f"too short to speed up ({latent_frames} latent frames x {height * width // 4} tokens")
 
 
 def test_a_model_other_than_wan_is_skipped_not_crashed(radial, caplog):
@@ -168,7 +203,7 @@ def test_a_sequence_other_than_the_video_runs_dense(radial, monkeypatch, caplog)
     monkeypatch.setattr(radial.wan, "attention", radial.wan.attention)
     monkeypatch.setattr(radial, "ORIG_ATTENTION", lambda *a, **kw: used.append("dense"))
     monkeypatch.setattr(radial, "get_radial_attn_func", lambda *args: (lambda *a, **kw: used.append("radial")))
-    monkeypatch.setattr(radial, "log_engaged", lambda *a, **kw: None)
+    monkeypatch.setattr(radial, "log_engaged", lambda *a, **kw: 1.0)
     patched = radial.PatchRadialAttn.patch_radial_attn(_Unet(WanModel()), dense_block=0, dense_timestep=0, last_dense_timestep=0, block_size=128, decay_factor=0.2, allow_compile=True)
     options = patched.model_options["transformer_options"]["radial_attn"]
     sigmas = torch.tensor([1.0, 0.5, 0.0])

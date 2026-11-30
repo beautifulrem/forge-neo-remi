@@ -9,5 +9,6 @@
   "Last Dense Timestep": "最后一个 Dense Timestep",
   "Number of last few Steps to bypass RadialAttention": "末尾绕过 RadialAttention 的步数",
   "Block Size": "块大小",
-  "Allow Torch.Compile": "允许 Torch.Compile"
+  "Allow Torch.Compile": "允许 Torch.Compile",
+  "RadialAttention is no faster than dense on {{frames}} frames at this size (the mask skips {{skipped}} of the attention): it pays from about 49 frames at 832x480, 33 at 1280x720": "在此尺寸下，{{frames}} 帧时 RadialAttention 并不比密集注意力快（掩码跳过了 {{skipped}} 的注意力）：832x480 约从 49 帧起、1280x720 约从 33 帧起才有加速"
 }
