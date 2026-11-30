@@ -67,9 +67,18 @@ class PreprocessorInpaintOnly(PreprocessorInpaint):
         latent_mask = torch.nn.functional.max_pool2d(latent_mask, (8, 8)).round().to(latent_image)
 
         unet: "UnetPatcher" = process.sd_model.forge_objects.unet.clone()
+        predictor = getattr(unet.model, "predictor", None)
 
         def pre_cfg(model, c, uc, x, timestep, model_options):
-            noisy_latent = latent_image.to(x) + timestep[:, None, None, None].to(x) * torch.randn_like(latent_image).to(x)
+            # Remi: the original noised at this sigma as the model's own sampling does. Upstream's
+            # `latent + sigma * noise` is the epsilon models' rule; a flow model (Flux, Z-Image,
+            # Qwen-Image, Anima, ...) takes `sigma * noise + (1 - sigma) * latent`: fed the other, the
+            # kept region was off the model's noise level at every step.
+            noise = torch.randn_like(latent_image).to(x)
+            if callable(scaling := getattr(predictor, "noise_scaling", None)):
+                noisy_latent = scaling(timestep.to(x), noise, latent_image.to(x))
+            else:
+                noisy_latent = latent_image.to(x) + timestep[:, None, None, None].to(x) * noise
             x = x * latent_mask.to(x) + noisy_latent.to(x) * (1.0 - latent_mask.to(x))
             return model, c, uc, x, timestep, model_options
 

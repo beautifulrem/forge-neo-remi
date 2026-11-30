@@ -1448,6 +1448,38 @@ def test_two_inpaint_only_units_blend_each_with_its_own_image_and_mask(cn, monke
     assert torch.equal(batch.images[0], torch.ones(3, 32, 32))
 
 
+def test_inpaint_only_noises_the_kept_region_as_the_model_samples(cn, monkeypatch):
+    """inpaint_only feeds the model the original, noised to the current sigma, outside the mask.
+    Upstream noised it as an epsilon model (``latent + sigma * noise``) for every model; a flow model
+    (Z-Image, Qwen-Image, Flux, Anima) samples ``sigma * noise + (1 - sigma) * latent``, so at the
+    first step it saw the original over full noise where it expected noise alone."""
+    import torch
+
+    from backend.modules.k_prediction import AbstractPrediction
+    from modules_forge import shared as forge_shared
+
+    monkeypatch.setattr(forge_shared, "supported_preprocessors", dict(forge_shared.supported_preprocessors))
+    inpaint = harness.load_script(harness.REPO / "extensions-builtin" / "forge_preprocessor_inpaint" / "scripts" / "preprocessor_inpaint.py", "preprocessor_inpaint_under_test_noise")
+    mask = torch.zeros(1, 1, 512, 512)
+    mask[..., :, :256] = 1  # the left half is regenerated, the right half kept
+
+    def kept_region(prediction_type, sigma):
+        process, added = _fake_process()
+        unet = process.sd_model.forge_objects.unet
+        unet.model = SimpleNamespace(predictor=AbstractPrediction(sigma_data=1.0, prediction_type=prediction_type))
+        process.sd_model.forge_objects.vae = SimpleNamespace(encode=lambda image: torch.full((1, 16, 64, 64), 3.0), first_stage_model=SimpleNamespace(process_in=lambda latent: latent))
+        inpaint.PreprocessorInpaintOnly().process_before_every_sampling(process, torch.zeros(1, 3, 512, 512), mask, params=SimpleNamespace())
+        torch.manual_seed(0)
+        x = added["pre_cfg"](None, None, None, torch.zeros(1, 16, 64, 64), torch.tensor([sigma]), {})[3]
+        return x[..., :, 40:]
+
+    flow = kept_region("const", 1.0)
+    assert abs(float(flow.mean())) < 0.1 and abs(float(flow.std()) - 1.0) < 0.1  # pure noise at sigma 1, as sampled
+    assert torch.allclose(kept_region("const", 0.0), torch.full_like(flow, 3.0))  # the original at sigma 0
+    eps = kept_region("epsilon", 1.0)
+    assert abs(float(eps.mean()) - 3.0) < 0.1  # an epsilon model keeps upstream's rule: latent + sigma * noise
+
+
 def test_a_unit_whose_model_fails_to_load_leaves_no_infotext(cn, monkeypatch):
     """The units are written to the infotext before they run (so pixel perfect and preview-as-input
     do not change what was asked for); a unit whose control model failed to load does not run, so
