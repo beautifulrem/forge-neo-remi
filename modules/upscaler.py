@@ -3,9 +3,14 @@ from abc import abstractmethod
 
 from PIL import Image
 
-from modules import devices, modelloader, shared
-from modules.images import LANCZOS, NEAREST
+from modules import devices, shared
 from modules.shared import models_path, opts
+
+# Remi: PIL's filters, as modules.images names them. Importing them from modules.images, and modelloader at
+# module level, closed import cycles (images -> sd_samplers -> ... -> modelloader -> upscaler -> images;
+# upscaler -> modelloader -> upscaler) that broke a process importing modules.images or this module first
+LANCZOS = Image.Resampling.LANCZOS
+NEAREST = Image.Resampling.NEAREST
 
 # hardcode
 UPSCALE_ITERATIONS = 4
@@ -67,6 +72,8 @@ class Upscaler:
         return img
 
     def find_models(self, ext_filter=None) -> list[str]:
+        from modules import modelloader
+
         return modelloader.load_models(
             model_path=self.model_path,
             model_url=self.model_url,

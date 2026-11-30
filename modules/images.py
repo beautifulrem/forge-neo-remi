@@ -20,7 +20,7 @@ import pytz
 from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps, PngImagePlugin
 from pillow_heif import register_heif_opener
 
-from modules import errors, script_callbacks, sd_samplers, shared
+from modules import errors, script_callbacks, shared
 from modules.paths_internal import roboto_ttf_file
 from modules.shared import opts
 
@@ -375,6 +375,8 @@ def sanitize_filename_part(text, replace_spaces=True):
 def get_scheduler_str(sampler_name, scheduler_name):
     """Returns {Scheduler} if the scheduler is applicable to the sampler"""
     if scheduler_name == "Automatic":
+        from modules import sd_samplers  # Remi: a module-level import closed a cycle (images -> sd_samplers -> ... -> upscaler -> images)
+
         config = sd_samplers.find_sampler_config(sampler_name)
         scheduler_name = config.options.get("scheduler", "Automatic")
     return scheduler_name.capitalize()
@@ -874,6 +876,8 @@ def read_info_from_image(image: Image.Image) -> tuple[str | None, dict]:
         if items.get("Software", None) == "NovelAI":
             try:
                 json_info = json.loads(items["Comment"])
+                from modules import sd_samplers  # Remi: a module-level import closed a cycle (images -> sd_samplers -> ... -> upscaler -> images)
+
                 sampler = sd_samplers.samplers_map.get(json_info["sampler"], "Euler a")
 
                 geninfo = f"""{items["Description"]}
