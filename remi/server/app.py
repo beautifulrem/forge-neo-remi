@@ -47,12 +47,17 @@ API_PREFIX = "/api/v2"
 
 
 def version() -> str:
+    """Remi's release, channel and commit, then the Forge Neo base: ``0.0.1 (alpha), dev 391521d04 · Forge neo 2.33``."""
+
+    from remi.release import current
+
+    text = current().describe()
     try:
         from modules_forge import forge_version
 
-        return f"{forge_version.version} {forge_version.release}"
+        return f"{text} · Forge {forge_version.version} {forge_version.release}"
     except Exception:
-        return "remi"
+        return text
 
 
 def auth_from_cmd_opts(root: Path) -> Auth:

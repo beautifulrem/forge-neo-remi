@@ -8,7 +8,7 @@
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Branch: remi](https://img.shields.io/badge/branch-remi-8A2BE2)](https://github.com/beautifulrem/forge-neo-remi/tree/remi)
+[![Latest release](https://img.shields.io/github/v/release/beautifulrem/forge-neo-remi?label=release&color=8A2BE2)](https://github.com/beautifulrem/forge-neo-remi/releases/latest)
 [![Upstream: Forge Neo](https://img.shields.io/badge/upstream-Forge%20Neo-2ea44f)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 
 <img src="docs/images/readme/hero-en.webp" alt="The Generate view of Forge Neo Remi with a generated Forge Remi logo" width="100%">
@@ -62,6 +62,8 @@ cd forge-neo-remi
 
 **Windows**: clone the repository the same way, then run `webui-user.bat`.
 
+The `stable` branch is the latest [release](https://github.com/beautifulrem/forge-neo-remi/releases) (the 0.0.x *alpha* series; changes are listed in the [CHANGELOG](CHANGELOG.md)); update it with `git pull`. **Nightly** prereleases are built from every push to `remi` that passes the checks, and the `remi` branch itself is the development line. Before a new version first opens your data, Remi saves a snapshot of `remi-data/`, so you can roll back. See [Updating and Rolling Back](docs/remi-webui/usage.md#updating-and-rolling-back).
+
 The first launch creates a virtual environment, installs the Python dependencies, builds the web interface, and serves it at `http://127.0.0.1:7860/`. Put checkpoints, VAEs, and text encoders under `models/` (or point Remi at an existing installation with `--forge-ref-a1111-home`), then pick them in the model bar at the top of the page.
 
 For a first Anima image, open **Anima Remi Presets** and apply **Official Base/Aesthetic — Safe (Recommended)**, or **Official Turbo** for Turbo checkpoints.
@@ -90,16 +92,17 @@ Models that are not supported yet, image and video, are listed in the [roadmap](
 
 | Read | For |
 | --- | --- |
-| [Usage guide](docs/remi-webui/usage.md) | Every page, installation, launch options, data, shortcuts, migration, troubleshooting |
+| [Usage guide](docs/remi-webui/usage.md) | Every page, installation, updating and rolling back, launch options, data, shortcuts, migration, troubleshooting |
 | [Anima generation guide](docs/remi-anima-generation-guide.zh-CN.md) (中文) | Presets, samplers, guidance, regional tools, LoRA scheduling, which options conflict |
 | [API guide](docs/remi-webui/api.md) | REST `/api/v2`, WebSocket events, `/sdapi/v1`, examples |
 | [Security](docs/remi-webui/security.md) · [Docker](docker/README.md) | Running on a network, login and TLS, NVIDIA and ROCm images |
 | [Extension guide](docs/remi-webui/extension-guide.md) · [Architecture](docs/remi-webui/architecture.md) | Writing and porting extensions, how the server is built |
+| [CHANGELOG](CHANGELOG.md) · [Releasing](docs/remi-webui/releasing.md) | What changed in each release; how releases and Nightlies are published |
 | [All documentation](docs/remi-webui/README.md) | Full index, including testing and upstream sync |
 
 ## Contributing
 
-Bug reports go to the [issue tracker](https://github.com/beautifulrem/forge-neo-remi/issues). Reproduce the bug on the latest `remi` branch with third-party extensions disabled, and include the commit hash, OS, GPU, Python and PyTorch versions, the model and its format, your launch options, and the console output. Report security problems privately as described in [SECURITY.md](SECURITY.md). Please don't send Remi issues or pull requests to the upstream projects.
+Bug reports go to the [issue tracker](https://github.com/beautifulrem/forge-neo-remi/issues). Reproduce the bug on the latest release or the `remi` branch with third-party extensions disabled, and include the version line Remi prints at startup (also on **Settings → Server and models**, e.g. `0.0.1 (alpha), stable 1a2b3c4d5`), OS, GPU, Python and PyTorch versions, the model and its format, your launch options, and the console output. Report security problems privately as described in [SECURITY.md](SECURITY.md). Please don't send Remi issues or pull requests to the upstream projects.
 
 To contribute code, read [CONTRIBUTING.md](CONTRIBUTING.md) and run `tools/check.sh` before opening a pull request.
 

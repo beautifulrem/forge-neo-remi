@@ -151,8 +151,8 @@ def models_summary() -> dict[str, Any]:
 @router.get("/app", response_model=m.Bootstrap, summary="Bootstrap: version, features, tabs, locales, options subset, models")
 def bootstrap(request: Request, services: ServicesDep, user: UserDep) -> dict[str, Any]:
     from modules import shared
-    from modules_forge import forge_version
     from remi import model_selection
+    from remi.server.app import version
     from remi.server.routes.system import source_url, user_assets
     from remi.server.runtime import not_ported
 
@@ -172,7 +172,7 @@ def bootstrap(request: Request, services: ServicesDep, user: UserDep) -> dict[st
         features.append("folders.open")
     pages = [{"id": page.id, "title": page.title, "icon": getattr(page, "icon", None), "widget": getattr(page, "widget", None)} for page in _registered_pages()]
     return {
-        "version": f"{forge_version.version} {forge_version.release}",
+        "version": version(),
         "features": features,
         "tabs": builtin_tabs(),
         "pages": pages,

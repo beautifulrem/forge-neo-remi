@@ -55,7 +55,7 @@ def test_manifest_loading_and_validation(tmp_path):
                 "name": "Demo Extension",
                 "version": "1.2.0",
                 "api_version": "^1.0",
-                "min_remi_version": "1.0.0",
+                "min_remi_version": "0.0.1",
                 "requires_capabilities": ["anima_hooks"],
                 "requires_widgets": ["image-list"],
                 "license": "MIT",
@@ -97,16 +97,19 @@ def test_an_extension_that_needs_a_newer_remi_is_incompatible(tmp_path):
 
     from pathlib import Path
 
-    assert ui.REMI_VERSION == "1.0.0"
-    # the guide's example and older requirements stay valid
-    for minimum in ("1.0.0", "1.0", "1", "v1.0.0", "0.9.12", "1.0.0-rc.1"):
+    # the running Remi's own version, its release (a plain X.Y.Z: the alpha stage is a label,
+    # not a SemVer prerelease) and older requirements stay valid
+    assert ui.REMI_VERSION == "0.0.1"
+    for minimum in ("0.0.1", "0.0", "0", "v0.0.1", "0.0.1-rc.1", "0.0.1-alpha"):
         assert ui.validate_manifest_dict({"api_version": "^1.0", "min_remi_version": minimum}).status == "valid", minimum
     newer = ui.validate_manifest_dict({"api_version": "^1.0", "min_remi_version": "1.1"})
     assert newer.status == "incompatible" and newer.compatible is False
     assert newer.manifest is not None and newer.manifest.min_remi_version == "1.1"
     (error,) = newer.errors
-    assert error == "requires Remi 1.1 or newer; this is Remi 1.0.0"
-    assert error.template == REMI_TOO_OLD and error.params == {"required": "1.1", "running": "1.0.0"}
+    assert error == "requires Remi 1.1 or newer; this is Remi 0.0.1"
+    assert error.template == REMI_TOO_OLD and error.params == {"required": "1.1", "running": "0.0.1"}
+    for minimum in ("1.0.0", "1.0", "1", "v1.0.0", "0.9.12", "1.0.0-rc.1"):
+        assert ui.validate_manifest_dict({"api_version": "^1.0", "min_remi_version": minimum}, remi_version="1.0.0").status == "valid", minimum
 
     def runs(minimum, running):
         return ui.validate_manifest_dict({"api_version": "^1.0", "min_remi_version": minimum}, remi_version=running).compatible
@@ -152,8 +155,8 @@ def test_the_diagnostics_list_why_a_manifest_is_incompatible_with_its_template(t
         (row,) = server.client.get("/api/v2/extensions/diagnostics").json()["items"]
     assert row["manifest_status"] == "incompatible" and row["health"] == "error" and row["enabled"] is True
     assert row["manifest"]["min_remi_version"] == "9.0"
-    assert row["manifest_errors"] == ["requires Remi 9.0 or newer; this is Remi 1.0.0"]
-    assert row["manifest_error_details"] == [{"message": "requires Remi 9.0 or newer; this is Remi 1.0.0", "template": REMI_TOO_OLD, "params": {"required": "9.0", "running": "1.0.0"}}]
+    assert row["manifest_errors"] == ["requires Remi 9.0 or newer; this is Remi 0.0.1"]
+    assert row["manifest_error_details"] == [{"message": "requires Remi 9.0 or newer; this is Remi 0.0.1", "template": REMI_TOO_OLD, "params": {"required": "9.0", "running": "0.0.1"}}]
 
 
 def test_action_timeout_and_error_isolation():

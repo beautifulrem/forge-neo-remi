@@ -188,7 +188,7 @@ export const adminRoutes: [method: string, pattern: RegExp, handler: Handler][] 
     if (Date.now() < downUntil) throw new MockHttpError(503, { detail: "Mock: restarting" })
     return { instance }
   }],
-  ["GET", /^\/server\/status$/, () => ({ restartable: true, extension_access: true, settings_frozen: false, model_loaded: loadedModel(), model_hash: loadedModel() ? "4f1c2a9d8e7b6c5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a" : null, version: "mock" })],
+  ["GET", /^\/server\/status$/, () => ({ restartable: true, extension_access: true, settings_frozen: false, model_loaded: loadedModel(), model_hash: loadedModel() ? "4f1c2a9d8e7b6c5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a" : null, version: "0.0.1 (alpha), dev 0123456789 · Forge neo 2.33", release: { version: "0.0.1", stage: "alpha", label: "0.0.1 (alpha)", channel: "dev", commit: "0123456789", build: null } })],
   [
     "POST",
     /^\/server\/(reload|restart)$/,

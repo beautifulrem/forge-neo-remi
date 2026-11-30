@@ -4,9 +4,9 @@ Remi is an independent downstream branch of [Forge Neo](https://github.com/Haomi
 
 ## Reporting bugs
 
-Reproduce on the current `remi` branch with third-party extensions disabled, then open an [issue](https://github.com/beautifulrem/forge-neo-remi/issues) with:
+Reproduce on the latest release (the `stable` branch) or the current `remi` branch with third-party extensions disabled, then open an [issue](https://github.com/beautifulrem/forge-neo-remi/issues) with:
 
-- the commit hash (`git rev-parse HEAD`)
+- the version line Remi prints at startup and shows on **Settings → Server and models** (`0.0.1 (alpha), stable 1a2b3c4d5`), or the commit hash (`git rev-parse HEAD`)
 - OS, GPU, Python and PyTorch versions
 - model family, checkpoint and quantization format
 - launch flags (`COMMANDLINE_ARGS`)
@@ -21,6 +21,7 @@ Security issues: see [SECURITY.md](SECURITY.md) instead of opening a public issu
 - **Line endings:** files listed in `tools/upstream_crlf.txt` keep CRLF (`python tools/check_line_endings.py`, `--fix` to repair).
 - **Localization:** new user-facing strings get `zh_CN` translations (the `i18n:server` / `i18n:spa` steps check parity).
 - **Docs:** update the README and usage guide in English and 简体中文 together when user-visible behavior changes.
+- **Changelog:** add a user-visible change under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) (with an **Upgrade notes** entry when users must act). A change to the data in `remi-data/` that an older Remi would misread raises `DATA_GENERATION` with a migration ([releasing.md](docs/remi-webui/releasing.md#data-migrations)).
 
 ## Checks
 

@@ -77,6 +77,8 @@ git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git forge
 cd forge-neo-remi
 ```
 
+`stable` 是最新正式版；Nightly 预发布版和开发分支（`remi`）见[更新与回滚](#更新与回滚)。
+
 - **Windows：** 运行 `webui-user.bat`（在其中设置 `COMMANDLINE_ARGS`，或写入 Git 忽略的 `webui.settings.bat`；`webui.bat` 在 `webui-user.bat` 之后加载它，其中设置的 `COMMANDLINE_ARGS` 会替换 `webui-user.bat` 里的值）。如需使用 `uv`，先运行 `uv venv venv --python 3.13 --seed`，再在 `COMMANDLINE_ARGS` 添加 `--uv`。
 - **Linux / macOS：** 运行 `./webui.sh`（优先 `python3.13`，否则自动用 `uv`；macOS 从 PyPI 安装原生 `torch`/`torchvision`）。个人配置写在 Git 忽略的 `webui.settings.sh`：
 
@@ -175,6 +177,44 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 | 浏览器本地 | 表单草稿、主题、语言、栏宽（生成菜单“重置所有参数”可恢复默认） |
 
 迁移安装或 Docker 卷时请保留 `remi-data/`；删除它会清空队列/历史/星标/看板与提示词历史，不影响 `output/` 中的图片。
+
+## 更新与回滚
+
+Remi 通过三个渠道发布，检出哪个分支或标签就使用哪个渠道。当前版本会在启动时打印，并显示在**设置 → 服务器与模型**中（例如 `0.0.1 (alpha), stable 1a2b3c4d5`）。
+
+| 渠道 | 检出 | 说明 |
+| --- | --- | --- |
+| **稳定版**（推荐） | `stable` 分支 | 最新的正式版（`vX.Y.Z`，见 [Releases](https://github.com/beautifulrem/forge-neo-remi/releases) 和 [CHANGELOG](../../CHANGELOG.md)）。每个正式版都通过包括 Windows 在内的全部检查后，`stable` 才会前进。阶段标为 *alpha* 期间，版本之间仍可能有较大变化。 |
+| **Nightly** | 标签 `vX.Y.Z-nightly.N` | 每次推送到 `remi` 且检查通过后自动构建的预发布版（不会成为 GitHub 的 Latest release，保留最新 20 个），用于在正式版之前试用修复。 |
+| **开发版** | `remi` 分支 | 每个提交合入后即可用。 |
+
+```bash
+# 跟随正式版（已有 remi 检出也可以这样切换）
+git fetch origin --tags
+git switch stable
+git pull                                   # 以后更新
+
+# 试用 Nightly，然后回到稳定版
+git switch --detach v0.0.2-nightly.5
+git switch stable
+
+# 跟随开发版
+git switch remi && git pull
+```
+
+**数据快照。** `remi-data/remi-version.json` 记录上一次打开数据的 Remi 版本。另一个版本启动时（更新、切换渠道、回滚），Remi 会先把 `jobs.db`、`files.db`、`recipes.db`、`prompt-tools.db` 和 `config.json` 复制到 `remi-data/backups/<时间>-<原版本>-to-<新版本>/`（保留最新三个），再按需迁移数据。输出图片、模型和扩展不会被复制。比数据布局更旧的 Remi 会给出提示并停止，而不是写入数据（设置 `REMI_ALLOW_NEWER_DATA=1` 可强制启动）。
+
+**回滚。** 停止 Remi，检出上一个正式版，恢复更新时保存的快照，然后重新启动：
+
+```bash
+git switch --detach v0.0.1
+venv/bin/python -m remi.data_version list          # Windows：venv\Scripts\python -m remi.data_version list
+venv/bin/python -m remi.data_version restore 20261201-120000-0.0.1-to-0.0.2
+```
+
+`restore` 会先把被替换的数据另存为一个快照。WebUI 使用了 `--data-dir`（或 `--ui-settings-file`）时，请同样传给它；`snapshot` 可手动保存快照。数据布局未变化时（发布说明会注明变化），不恢复快照直接回滚也可以。之后回到正式版：`git switch stable`。
+
+**Docker**：镜像由你的检出构建，按上面的方法切换渠道或版本后重新构建即可（[docker/README.md](../../docker/README.md)）。
 
 ## 键盘快捷键
 

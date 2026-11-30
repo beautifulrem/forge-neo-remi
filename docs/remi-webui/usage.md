@@ -77,6 +77,8 @@ git clone --branch remi https://github.com/beautifulrem/forge-neo-remi.git forge
 cd forge-neo-remi
 ```
 
+`stable` is the latest release; for Nightly prereleases or the development branch (`remi`), see [Updating and Rolling Back](#updating-and-rolling-back).
+
 - **Windows:** Run `webui-user.bat` (set `COMMANDLINE_ARGS` there, or in a git-ignored `webui.settings.bat`, which `webui.bat` loads after `webui-user.bat`, so a `COMMANDLINE_ARGS` set there replaces the one in `webui-user.bat`). For `uv`, run `uv venv venv --python 3.13 --seed` first and add `--uv` to `COMMANDLINE_ARGS`.
 - **Linux / macOS:** Run `./webui.sh` (prefers `python3.13` or uses `uv`; macOS installs native PyPI `torch`/`torchvision`). Customize via git-ignored `webui.settings.sh`:
 
@@ -175,6 +177,44 @@ All paths are relative to `--data-dir` (default: installation directory):
 | Browser local storage | Draft form values, theme, language, pane sizes (reset via Generate → "Reset all parameters") |
 
 Preserve `remi-data/` across migrations or Docker volumes; deleting it clears queue/history/stars/boards/prompt history without touching `output/`.
+
+## Updating and Rolling Back
+
+Remi is published on three channels. Pick one by the branch or tag you check out; the running version is printed at startup and shown on **Settings → Server and models** (for example `0.0.1 (alpha), stable 1a2b3c4d5`).
+
+| Channel | Check out | What it is |
+| --- | --- | --- |
+| **Stable** (recommended) | the `stable` branch | The latest formal release (`vX.Y.Z`, [Releases](https://github.com/beautifulrem/forge-neo-remi/releases), [CHANGELOG](../../CHANGELOG.md)). Releases pass every check, including Windows, before `stable` moves. While the stage reads *alpha*, expect changes between versions. |
+| **Nightly** | a tag `vX.Y.Z-nightly.N` | A prerelease built from every push to `remi` that passed the checks (never GitHub's latest release; the newest 20 are kept). For trying fixes before a release. |
+| **Development** | the `remi` branch | Every commit as it lands. |
+
+```bash
+# follow releases (from a remi checkout too)
+git fetch origin --tags
+git switch stable
+git pull                                   # later updates
+
+# try a Nightly, then go back
+git switch --detach v0.0.2-nightly.5
+git switch stable
+
+# follow development
+git switch remi && git pull
+```
+
+**Data snapshots.** `remi-data/remi-version.json` records which Remi last opened the data. When another version starts on it (an update, a channel switch, a rollback), Remi first copies `jobs.db`, `files.db`, `recipes.db`, `prompt-tools.db` and `config.json` into `remi-data/backups/<time>-<from>-to-<to>/` (the newest three are kept), then migrates the data if the new version needs to. Outputs, models and extensions are not copied. A Remi older than the data's layout stops with a message instead of writing into it (`REMI_ALLOW_NEWER_DATA=1` starts it anyway).
+
+**Rolling back.** Stop Remi, check out the previous release, put back the snapshot taken when you updated, and start again:
+
+```bash
+git switch --detach v0.0.1
+venv/bin/python -m remi.data_version list          # Windows: venv\Scripts\python -m remi.data_version list
+venv/bin/python -m remi.data_version restore 20261201-120000-0.0.1-to-0.0.2
+```
+
+`restore` first saves the data it replaces as another snapshot. Pass `--data-dir` (and `--ui-settings-file`) when the WebUI uses them; `snapshot` takes one by hand. Rolling back without restoring also works while the data layout is unchanged (the release notes say when it changes). To return to releases later: `git switch stable`.
+
+**Docker**: the image is built from your checkout, so switch channel or version as above, then rebuild ([docker/README.md](../../docker/README.md)).
 
 ## Keyboard Shortcuts
 

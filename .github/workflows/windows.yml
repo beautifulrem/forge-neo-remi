@@ -45,6 +45,13 @@ on:
       - 'requirements-dev.txt'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
+  # release.yml runs this job on the tagged commit before publishing a release
+  workflow_call:
+    inputs:
+      ref:
+        description: the commit to check
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -69,6 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0

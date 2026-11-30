@@ -302,6 +302,19 @@ def configured_upload_limit() -> int:
     return int(_within(_positive(option("remi_upload_max_mb", 64), 64), UPLOAD_MB) * 1024 * 1024)
 
 
+def prepare_data(root: Path) -> None:
+    """Stamp, snapshot and migrate ``remi-data/`` before a store opens it (remi/data_version.py):
+    the process's services are the only way in, and worker processes never create them."""
+
+    from modules.shared_cmd_options import cmd_opts
+    from remi import data_version
+    from remi.release import current
+
+    taken = data_version.prepare(root, settings_file=getattr(cmd_opts, "ui_settings_file", None), commit=current().commit)
+    if taken is not None:
+        log.warning("Remi data from another version: a snapshot was saved to %s (python -m remi.data_version list)", taken)
+
+
 def default_services(factory: Callable[[Path], Services] | None = None) -> Services:
     """The services of this process (created on first use)."""
 
@@ -315,6 +328,7 @@ def default_services(factory: Callable[[Path], Services] | None = None) -> Servi
             if factory:
                 _default = factory(root)
             else:
+                prepare_data(root)
                 use_process, use_gpus, use_mlx = worker_options_from_cmd_opts()
                 _default = Services.create(
                     root,

@@ -13,14 +13,23 @@ from dataclasses import dataclass
 
 from remi.ui.sentence import Sentence
 
-REMI_VERSION = "1.0.0"
-"""The running Remi WebUI's own version, which a manifest's ``min_remi_version``
-is compared with (extension-guide.md). It is Remi's, not Forge Neo's (bootstrap
-``version``, ``modules_forge.forge_version``, follows upstream) and not the
-extension API's: :data:`REMI_API_VERSION` stays 1.0 while the API grows, so an
-extension that needs something a later build added (``ui.Sentence``, a widget)
-says so with ``min_remi_version``. Raise the minor version with a change an
-extension may come to rely on, the patch version for fixes."""
+REMI_VERSION = "0.0.1"
+"""The running Remi WebUI's own version: the release it is or follows (tag
+``v<REMI_VERSION>``, CHANGELOG.md, docs/remi-webui/releasing.md), which a
+manifest's ``min_remi_version`` is compared with (extension-guide.md). It is
+Remi's, not Forge Neo's (bootstrap ``version``, ``modules_forge.forge_version``,
+follows upstream) and not the extension API's: :data:`REMI_API_VERSION` stays
+1.0 while the API grows, so an extension that needs something a later build
+added (``ui.Sentence``, a widget) says so with ``min_remi_version``. Raise the
+minor version with a change an extension may come to rely on, the patch version
+for fixes. A plain ``X.Y.Z``: the stage is :data:`REMI_RELEASE_STAGE`, not a
+SemVer prerelease, so ``min_remi_version: "0.0.1"`` holds on 0.0.1 (alpha)."""
+
+REMI_RELEASE_STAGE = "alpha"
+"""The release series' stage, shown after the version ("0.0.1 (alpha)") and in
+release titles: ``alpha`` while Remi's formal releases are an alpha series,
+later ``beta``, and ``""`` once a series is stable. A release with a stage is
+still a formal release (GitHub's latest release, the ``stable`` branch)."""
 
 REMI_API_VERSION = "1.0"
 """Current public ``remi.ui`` extension API version. It stays 1.0 while the

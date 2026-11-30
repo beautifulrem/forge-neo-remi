@@ -61,7 +61,10 @@ def check_python_version():
 
 
 def git_tag():
-    return f"{forge_version.version} {forge_version.release}"
+    # Remi's release first (remi/release.py: stdlib only, so it runs before the requirements are installed)
+    from remi.release import current
+
+    return f"Remi {current().describe()} - Forge {forge_version.version} {forge_version.release}"
 
 
 def run(command, desc=None, errdesc=None, custom_env=None, live: bool = default_command_live) -> str:

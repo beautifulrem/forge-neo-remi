@@ -7,7 +7,7 @@ import { queryClient } from "@/api/queries"
 import { useSession } from "@/api/session"
 import { ServerView } from "./ServerView"
 
-const STATUS = { restartable: true, extension_access: true, settings_frozen: false, model_loaded: "anima.safetensors [0123456789]", model_hash: "0123456789abcdef", version: "1.0.0" }
+const STATUS = { restartable: true, extension_access: true, settings_frozen: false, model_loaded: "anima.safetensors [0123456789]", model_hash: "0123456789abcdef", version: "1.0.0", release: { version: "0.0.1", stage: "alpha", label: "0.0.1 (alpha)", channel: "dev", commit: "0123456789", build: null } }
 
 function renderView(hashes: Awaited<ReturnType<typeof api.system.hashStatus>> | null = null) {
   vi.spyOn(api.system, "hashStatus").mockReturnValue(hashes ? Promise.resolve(hashes) : new Promise(() => {}))

@@ -10,6 +10,13 @@ on:
     branches: [remi]
   pull_request:
   workflow_dispatch:
+  # release.yml runs every job on the tagged commit before publishing a release
+  workflow_call:
+    inputs:
+      ref:
+        description: the commit to check
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -29,7 +36,7 @@ env:
 jobs:
   changes:
     name: Detect changed paths
-    if: ${{ github.event_name != 'workflow_dispatch' }}
+    if: ${{ github.event_name != 'workflow_dispatch' && !inputs.ref }}
     runs-on: ubuntu-latest
     outputs:
       python: ${{ steps.filter.outputs.python }}
@@ -102,12 +109,13 @@ jobs:
   python:
     name: Python (Gradio-free env, ruff, pytest + coverage, contracts, i18n)
     needs: changes
-    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.python == 'true')) }}
+    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || inputs.ref || (needs.changes.result == 'success' && needs.changes.outputs.python == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -151,7 +159,7 @@ jobs:
   webui:
     name: SPA (build, api-docs, oxlint, vitest + coverage, Playwright + axe)
     needs: changes
-    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.webui == 'true')) }}
+    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || inputs.ref || (needs.changes.result == 'success' && needs.changes.outputs.webui == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -160,6 +168,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0

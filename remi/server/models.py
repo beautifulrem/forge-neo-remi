@@ -649,13 +649,23 @@ class ModelReloadRequest(Model):
     force: bool = Field(False, description="load again even when the selected model is already loaded")
 
 
+class ReleaseInfo(Model):
+    version: str = Field(description="Remi's version (REMI_VERSION): the release this build is or follows")
+    stage: str = Field(description="the release series' stage (alpha, beta), empty for a stable series")
+    label: str = Field(description="the version and stage as shown: 0.0.1 (alpha)")
+    channel: Literal["stable", "nightly", "dev", "unknown"] = Field(description="stable: a release tag; nightly: a Nightly prerelease tag; dev: another commit; unknown: no git checkout")
+    commit: str | None = Field(None, description="the short commit hash, when git can tell")
+    build: str | None = Field(None, description="the Nightly's version (0.0.2-nightly.5) on the nightly channel")
+
+
 class ServerStatus(Model):
     restartable: bool = Field(description="whether /server/restart can restart the process")
     extension_access: bool
     settings_frozen: bool = Field(description="--freeze-settings: PATCH /options refuses every change")
     model_loaded: str | None = Field(None, description="the checkpoint in memory, if any")
     model_hash: str | None = Field(None, description="SHA256 of the checkpoint in memory, once it has been hashed (the old footer linked it to a CivitAI search)")
-    version: str
+    version: str = Field(description="one line for display and bug reports: release, channel, commit and the Forge Neo base")
+    release: ReleaseInfo
 
 
 # endregion

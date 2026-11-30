@@ -5447,6 +5447,40 @@ export interface components {
             /** Tags */
             tags?: string[] | null;
         };
+        /** ReleaseInfo */
+        ReleaseInfo: {
+            /**
+             * Version
+             * @description Remi's version (REMI_VERSION): the release this build is or follows
+             */
+            version: string;
+            /**
+             * Stage
+             * @description the release series' stage (alpha, beta), empty for a stable series
+             */
+            stage: string;
+            /**
+             * Label
+             * @description the version and stage as shown: 0.0.1 (alpha)
+             */
+            label: string;
+            /**
+             * Channel
+             * @description stable: a release tag; nightly: a Nightly prerelease tag; dev: another commit; unknown: no git checkout
+             * @enum {string}
+             */
+            channel: "stable" | "nightly" | "dev" | "unknown";
+            /**
+             * Commit
+             * @description the short commit hash, when git can tell
+             */
+            commit?: string | null;
+            /**
+             * Build
+             * @description the Nightly's version (0.0.2-nightly.5) on the nightly channel
+             */
+            build?: string | null;
+        };
         /** ReorderRequest */
         ReorderRequest: {
             /**
@@ -5571,8 +5605,12 @@ export interface components {
              * @description SHA256 of the checkpoint in memory, once it has been hashed (the old footer linked it to a CivitAI search)
              */
             model_hash?: string | null;
-            /** Version */
+            /**
+             * Version
+             * @description one line for display and bug reports: release, channel, commit and the Forge Neo base
+             */
             version: string;
+            release: components["schemas"]["ReleaseInfo"];
         };
         /**
          * SettingsSchema

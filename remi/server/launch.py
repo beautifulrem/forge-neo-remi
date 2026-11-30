@@ -234,10 +234,15 @@ def serve(*, webui: bool, startup_timer: Any = None) -> None:
 
     from modules import extension_route_guard, initialize, script_callbacks, timer
     from modules.shared_cmd_options import cmd_opts
+    from remi.data_version import NewerDataError
     from remi.server import create_app, default_services, runtime
 
     startup_timer = startup_timer or timer.startup_timer
-    services = default_services()
+    try:
+        services = default_services()
+    except NewerDataError as error:
+        print(f"Remi cannot start: {error}")
+        raise
     if (worker_summary := worker_mode_summary(cmd_opts)) is not None:
         print(worker_summary)
         log.info(worker_summary)

@@ -70,7 +70,7 @@ describe("settings page", { timeout: 20_000 }, () => {
     queryClient.setQueryData(keys.app, structuredClone(bootstrap))
     vi.spyOn(api, "options").mockResolvedValue(structuredClone(contract))
     vi.spyOn(api, "app").mockResolvedValue(structuredClone(bootstrap))
-    vi.spyOn(api.system, "status").mockResolvedValue({ restartable: true, extension_access: true, settings_frozen: false, model_loaded: null, version: "test" })
+    vi.spyOn(api.system, "status").mockResolvedValue({ restartable: true, extension_access: true, settings_frozen: false, model_loaded: null, version: "test", release: { version: "0.0.1", stage: "alpha", label: "0.0.1 (alpha)", channel: "dev", commit: "0123456789", build: null } })
     patch = vi.spyOn(api, "patchOptions").mockImplementation(async (changes) => ({ ...structuredClone(contract), values: { ...contract.values, ...(changes as SettingsSchema["values"]) } }))
   })
   afterEach(() => {
@@ -175,7 +175,7 @@ describe("settings page", { timeout: 20_000 }, () => {
 
   it("links the API documentation and the loaded checkpoint's hash (the old footer)", async () => {
     const hash = "0123456789abcdef".repeat(4)
-    vi.spyOn(api.system, "status").mockResolvedValue({ restartable: true, extension_access: true, settings_frozen: false, model_loaded: "anima.safetensors [0123456789]", model_hash: hash, version: "test" })
+    vi.spyOn(api.system, "status").mockResolvedValue({ restartable: true, extension_access: true, settings_frozen: false, model_loaded: "anima.safetensors [0123456789]", model_hash: hash, version: "test", release: { version: "0.0.1", stage: "alpha", label: "0.0.1 (alpha)", channel: "dev", commit: "0123456789", build: null } })
     renderPage("view=server")
     const docs = await screen.findByRole("link", { name: "API documentation" }, { timeout: 8000 })
     expect(docs).toHaveAttribute("href", "/docs")

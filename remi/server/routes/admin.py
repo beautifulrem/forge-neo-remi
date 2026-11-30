@@ -56,6 +56,7 @@ def loaded_model_hash() -> str | None:
 def server_status() -> dict[str, Any]:
     from modules import restart, shared
     from remi import extensions_admin
+    from remi.release import current as current_release
     from remi.server.app import version
 
     return {
@@ -65,6 +66,7 @@ def server_status() -> dict[str, Any]:
         "model_loaded": loaded_model(),
         "model_hash": loaded_model_hash(),
         "version": version(),
+        "release": current_release().as_dict(),
     }
 
 

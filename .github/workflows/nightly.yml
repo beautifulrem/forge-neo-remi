@@ -1,0 +1,60 @@
+# Nightly prereleases (docs/remi-webui/releasing.md): every push to remi whose check.yml run passed is
+# published as a GitHub prerelease, tag vX.Y.Z-nightly.N (the version it leads to, N commits after the
+# last release), never marked as the latest release. The newest 20 Nightlies are kept; older ones
+# are deleted with their tags. Formal releases are release.yml's.
+name: nightly
+
+on:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
+    branches: [remi]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # one run per commit (a newer push does not cancel the Nightly of an older one)
+  group: nightly-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    name: Publish the Nightly prerelease
+    # a push to remi whose checks passed (not a pull request's run, not a release's)
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'remi') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Publish
+        run: |
+          git merge-base --is-ancestor "$SHA" origin/remi || { echo "::error::$SHA is not on the remi branch"; exit 1; }
+          # a release commit has its release; a commit already published keeps its Nightly
+          if git tag --points-at "$SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then echo "$SHA is a release"; exit 0; fi
+          if git tag --points-at "$SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$'; then echo "$SHA already has a Nightly"; exit 0; fi
+          version="$(python3 tools/release.py nightly-version --ref "$SHA")"
+          tag="v$version"
+          title="$(python3 tools/release.py nightly-title --ref "$SHA")"
+          python3 tools/release.py nightly-notes --ref "$SHA" > "$RUNNER_TEMP/notes.md"
+          # the release creates the tag on the commit (--target); --latest=false keeps the formal
+          # release as GitHub's latest
+          gh release create "$tag" --target "$SHA" --prerelease --latest=false --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
+          echo "published $tag ($SHA)"
+
+      - name: Keep the newest Nightlies
+        run: |
+          gh release list --limit 200 --json tagName,isPrerelease,createdAt > "$RUNNER_TEMP/releases.json"
+          python3 tools/release.py nightly-prune --keep 20 < "$RUNNER_TEMP/releases.json" | while read -r tag; do
+            gh release delete "$tag" --cleanup-tag --yes || echo "::warning::could not delete $tag"
+          done

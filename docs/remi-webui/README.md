@@ -25,6 +25,7 @@ Start with the [README](../../README.md) ([简体中文](../../README.zh-CN.md))
 | [schema-format.md](schema-format.md) | JSON schema contract between `remi.ui` and the React renderer |
 | [frontend.md](frontend.md) · [webui/README.md](../../webui/README.md) | React 19 SPA structure, design tokens, API layer, widgets, i18n, tests, quick commands |
 | [remi-architecture-notes.md](../remi-architecture-notes.md) · [backend/README.md](../../backend/README.md) | Anima runtime seams, design trade-offs, and `backend/` engine layout |
+| [releasing.md](releasing.md) · [CHANGELOG.md](../../CHANGELOG.md) | Versions, the stable / Nightly / development channels, cutting a release, data migrations, a bad release |
 | [testing.md](testing.md) | `tools/check.sh` gates, real-server smoke tests, browser audit |
 | [upstream-absorption.md](upstream-absorption.md) | Forge Neo file mapping, in-tree divergences, pinning-test governance (`tools/upstream_forks.py`), sync procedure |
 | [tools/remote/README.md](../../tools/remote/README.md) | Optional Modal cloud validation of the working tree |

@@ -8,7 +8,7 @@
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Branch: remi](https://img.shields.io/badge/branch-remi-8A2BE2)](https://github.com/beautifulrem/forge-neo-remi/tree/remi)
+[![Latest release](https://img.shields.io/github/v/release/beautifulrem/forge-neo-remi?label=release&color=8A2BE2)](https://github.com/beautifulrem/forge-neo-remi/releases/latest)
 [![Upstream: Forge Neo](https://img.shields.io/badge/upstream-Forge%20Neo-2ea44f)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 
 <img src="docs/images/readme/hero-zh.webp" alt="Forge Neo Remi 的生成页，结果区是生成的 Forge Remi 标志" width="100%">
@@ -62,6 +62,8 @@ cd forge-neo-remi
 
 **Windows**：同样克隆仓库，然后运行 `webui-user.bat`。
 
+`stable` 分支是最新的[正式版](https://github.com/beautifulrem/forge-neo-remi/releases)（0.0.x *alpha* 系列，变更见 [CHANGELOG](CHANGELOG.md)），用 `git pull` 更新。每次推送到 `remi` 且检查通过后会自动构建 **Nightly** 预发布版，`remi` 分支本身是开发线。新版本第一次打开你的数据之前，Remi 会先保存 `remi-data/` 的快照，以便回滚。详见[更新与回滚](docs/remi-webui/usage.zh-CN.md#更新与回滚)。
+
 首次启动会创建虚拟环境、安装 Python 依赖、构建网页界面，并在 `http://127.0.0.1:7860/` 提供服务。把 checkpoint、VAE 和文本编码器放到 `models/` 下（也可以用 `--forge-ref-a1111-home` 指向已有的安装），然后在页面顶部的模型栏中选择。
 
 第一次生成 Anima 图像时，打开 **Anima Remi 预设**并应用 **Official Base/Aesthetic — Safe (Recommended)**；Turbo checkpoint 则用 **Official Turbo**。
@@ -90,16 +92,17 @@ cd forge-neo-remi
 
 | 文档 | 内容 |
 | --- | --- |
-| [使用指南](docs/remi-webui/usage.zh-CN.md) | 所有页面、安装、启动参数、数据、快捷键、迁移、故障排查 |
+| [使用指南](docs/remi-webui/usage.zh-CN.md) | 所有页面、安装、更新与回滚、启动参数、数据、快捷键、迁移、故障排查 |
 | [Anima 生成指南](docs/remi-anima-generation-guide.zh-CN.md) | 预设、采样器、引导、区域工具、LoRA 调度、哪些选项互相冲突 |
 | [API 指南](docs/remi-webui/api.md)（英文） | REST `/api/v2`、WebSocket 事件、`/sdapi/v1`、示例 |
 | [安全](docs/remi-webui/security.md) · [Docker](docker/README.md)（英文） | 在网络上运行、登录与 TLS、NVIDIA 与 ROCm 镜像 |
 | [扩展指南](docs/remi-webui/extension-guide.md) · [架构](docs/remi-webui/architecture.md)（英文） | 编写和移植扩展、服务端结构 |
+| [CHANGELOG](CHANGELOG.md) · [发布流程](docs/remi-webui/releasing.md)（英文） | 每个版本的变更；正式版与 Nightly 如何发布 |
 | [全部文档](docs/remi-webui/README.md)（英文） | 完整索引，包括测试和上游同步 |
 
 ## 参与贡献
 
-问题请提交到 [issue 区](https://github.com/beautifulrem/forge-neo-remi/issues)。请先在最新的 `remi` 分支上、禁用第三方扩展后复现，并附上 commit 哈希、操作系统、GPU、Python 和 PyTorch 版本、模型及其格式、启动参数和控制台输出。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。请不要把 Remi 的问题或 PR 提交到上游项目。
+问题请提交到 [issue 区](https://github.com/beautifulrem/forge-neo-remi/issues)。请先在最新正式版或 `remi` 分支上、禁用第三方扩展后复现，并附上 Remi 启动时打印的版本行（也显示在**设置 → 服务器与模型**中，例如 `0.0.1 (alpha), stable 1a2b3c4d5`）、操作系统、GPU、Python 和 PyTorch 版本、模型及其格式、启动参数和控制台输出。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。请不要把 Remi 的问题或 PR 提交到上游项目。
 
 提交代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，并在发起 PR 前运行 `tools/check.sh`。
 
