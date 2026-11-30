@@ -225,6 +225,41 @@ def test_zimage_21_control_without_inpaint_gets_a_grey_inpaint_image(monkeypatch
     assert made["masked_latent"] is None and len(encoded) == 1
 
 
+def test_the_control_model_gets_room_before_it_moves_to_the_gpu(monkeypatch):
+    """The union control model was moved to the GPU outside the memory manager, which still held the
+    DiT from the last job: on an L4 (24 GB) the Z-Image 2.1 union raised CUDA out of memory and the
+    unit was skipped. The memory manager frees its size (weights in the sampling dtype) first."""
+    import backend.nn.dit_control_patch as dcp
+    from backend import memory_management
+
+    calls = []
+    monkeypatch.setattr(memory_management, "free_memory", lambda required, device, keep_loaded=(): calls.append(("free", required, device.type)))
+    monkeypatch.setattr(memory_management, "extra_reserved_memory", lambda: 100)
+    weights = [torch.zeros(10, 10), torch.zeros(5)]  # 105 floats, 2 bytes each in bf16
+
+    class Model(SimpleNamespace):
+        def parameters(self):
+            return iter(weights)
+
+        def buffers(self):
+            return iter([torch.zeros(3, dtype=torch.int64)])  # 24 bytes, not cast
+
+        def to(self, **kwargs):
+            calls.append(("to", kwargs["device"].type))
+
+    model = Model(control_in_dim=64, latent_channels=16, patch_size=2, target_layers_for_dit=lambda n: [0])
+    assert dcp.make_room_for(model, torch.device("cuda"), torch.bfloat16) == 105 * 2 + 24 + 100
+    assert calls == [("free", 334, "cuda")]
+    calls.clear()
+    assert dcp.make_room_for(model, torch.device("cpu"), torch.bfloat16) == 0 and calls == []
+    # in a job: the room is made before the move
+    import backend.nn.dit_control_patch as dcp2
+
+    monkeypatch.setattr(dcp2, "make_room_for", lambda m, device, dtype: calls.append(("free", device.type)))
+    _fake_run(monkeypatch, model, "zimage", torch.full((1, 3, 16, 16), 0.3))
+    assert calls == [("free", "cpu"), ("to", "cpu")]
+
+
 def test_usage_docs_give_the_union_weights_the_reference_runs_support():
     """Z-Image 2.1 pose at 1.0 and two units at 0.75 each draw the maps' colours into the picture in VideoX-Fun's own
     pipeline too (same noise, same model output): usage.md and its translation give the weights that hold."""

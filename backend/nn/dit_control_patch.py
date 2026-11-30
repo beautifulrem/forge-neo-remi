@@ -1382,6 +1382,25 @@ def union_inpaint_inputs(cond: torch.Tensor, mask: torch.Tensor | None, pure: bo
     return (None if pure else cond), mask, cond * (1.0 - m) + 0.5 * m
 
 
+def make_room_for(model, device: torch.device, dtype: torch.dtype) -> int:
+    """Free the VRAM a union control model needs before it is moved there; returns the bytes asked for.
+
+    The model goes to the device outside the memory manager, which still held the DiT (and the text
+    encoder) from the last job: on a 24 GB card the Z-Image 2.1 union (about 6 GB in bf16) raised CUDA
+    out of memory, and the unit was skipped. ``free_memory`` offloads loaded models (the DiT partly)
+    until the control model fits; sampling then loads the DiT into what is left."""
+
+    if device.type == "cpu" or not callable(getattr(model, "parameters", None)):
+        return 0
+    item = torch.empty((), dtype=dtype).element_size()
+    size = sum(t.numel() * (item if t.is_floating_point() else t.element_size()) for t in (*model.parameters(), *model.buffers()) if t.device.type != device.type)
+    if size == 0:
+        return 0
+    required = size + memory_management.extra_reserved_memory()
+    memory_management.free_memory(required, device)
+    return required
+
+
 def turn_off_init_image_reference(process) -> bool:
     """Qwen-Image-2.1 img2img with a Fun ControlNet-Union unit: the img2img image is no edit reference
     for this job (``QwenImage21.encode_first_stage`` reads ``init_image_reference_off``).
@@ -1522,6 +1541,7 @@ class DiTControlNetUnionPatcher:
         latent = encode(control_image) if control_image is not None else torch.zeros_like(masked_latent)
 
         device, dtype = unet.load_device, unet.model.computation_dtype
+        make_room_for(self.control_model, device, dtype)
         self.control_model.to(device=device, dtype=dtype)
         latent = latent.to(device=device, dtype=dtype)
         if masked_latent is not None:
