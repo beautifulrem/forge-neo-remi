@@ -36,9 +36,8 @@ def get_all_models(path: str, sort_by: str, filter_by: None | str = None) -> dic
     return result
 
 
-def update_controlnet_filenames():
-    global controlnet_filename_dict, controlnet_names
-    controlnet_filename_dict = {"None": None}
+def _scan_controlnet_filenames() -> dict[str, str | None]:
+    found_all: dict[str, str | None] = {"None": None}
 
     ext_dirs = (
         getattr(shared.opts, "control_net_models_path", None),
@@ -49,16 +48,43 @@ def update_controlnet_filenames():
 
     for path in set(extra_paths):
         found = get_all_models(path, "name")
-        controlnet_filename_dict.update(found)
+        found_all.update(found)
+    return found_all
 
-    controlnet_names = sorted(controlnet_filename_dict.keys(), key=lambda mdl: mdl)
+
+def _use(found: dict[str, str | None]) -> None:
+    global controlnet_filename_dict, controlnet_names
+    controlnet_filename_dict = found
+    controlnet_names = sorted(found.keys(), key=lambda mdl: mdl)
+
+
+def update_controlnet_filenames():
+    _use(_scan_controlnet_filenames())
 
 
 def get_all_controlnet_names() -> list[str]:
     return controlnet_names
 
 
+def has_controlnet(controlnet_name: str) -> bool:
+    """Whether the model list has ``controlnet_name``."""
+
+    return controlnet_name in controlnet_filename_dict
+
+
+class ControlModelNotFound(ValueError):
+    """A unit names a control model the model folders do not have."""
+
+
 def get_controlnet_filename(controlnet_name: str) -> str:
+    """The file of ``controlnet_name``; :class:`ControlModelNotFound` (its message
+    a ``remi.ui.Sentence``) when the model list lacks it.
+    Upstream raised a bare ``KeyError``, which ControlNet's ``process()`` swallowed."""
+
+    if not has_controlnet(controlnet_name):
+        from remi.ui import Sentence
+
+        raise ControlModelNotFound(Sentence("ControlNet model {{model}} was not found (refresh the model list)", model=repr(controlnet_name)))
     return controlnet_filename_dict[controlnet_name]
 
 

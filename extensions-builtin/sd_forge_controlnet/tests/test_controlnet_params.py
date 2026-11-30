@@ -1032,6 +1032,15 @@ def test_zh_cn_covers_the_panel(cn, registry):
     texts |= {entry["name"] for entry in props["catalog"]["types"]}
     texts |= {spec["label"] for p in props["catalog"]["preprocessors"] for spec in (p["resolution"], p["slider_1"], p["slider_2"]) if spec["visible"] and p["name"] != "reference_test"}
     texts |= {"Upload a control image first", "Unknown preprocessor {{name}}", "The preprocessor failed: {{error}}", "The pose file is too large", "The pose is not valid JSON", *POSE_REASONS}
+    # a skipped unit's job warning (process())
+    texts |= {
+        "ControlNet unit {{unit}} did not run: {{reason}}",
+        "ControlNet model {{model}} was not found (refresh the model list)",
+        "select a ControlNet model",
+        "ControlNet model {{model}} is not a control model ControlNet can run",
+        "ControlNet model {{model}} does not fit the loaded checkpoint: Anima takes ControlNet-LLLite or control-LoRA models made for Anima",
+        "ControlNet model {{model}} does not fit the loaded checkpoint: it is made for Anima",
+    }
     texts |= {info.label for key, info in shared.opts.data_labels.items() if key.startswith("control_net_")} | {"ControlNet", "e.g. training output directory"}
     harness.assert_localized(EXTENSION, schemas, extra=texts)
 
@@ -1460,6 +1469,62 @@ def test_a_unit_whose_model_fails_to_load_leaves_no_infotext(cn, monkeypatch):
 
     assert set(p.extra_generation_params) == {"ControlNet 1"}
     assert "1024" not in p.extra_generation_params["ControlNet 1"]
+
+
+def test_a_unit_that_cannot_run_is_skipped_with_a_job_warning(cn, registry, monkeypatch):
+    """A unit naming a model the folders lack (a KeyError in upstream's ``get_controlnet_filename``),
+    no model, a file that is no control model, or a model of the other family raised in
+    ``process()``; ``modules/scripts.py`` logs a script's error to the console only, so every later
+    unit was dropped and the job "completed" without control or a word. Now that unit is skipped,
+    the rest run, and the job carries a warning naming the unit and why (a ``Sentence``)."""
+    from lib_controlnet.external_code import ControlNetUnit
+
+    from modules_forge import supported_controlnet
+    from remi.ui import Sentence
+
+    class Model(supported_controlnet.ControlModelPatcher):
+        anima_compatible = False
+
+    loaded = {"/models/control_v11p_sd15_canny.safetensors": Model(), "/models/diffusers_xl_depth_full.safetensors": None}
+    anima = Model()
+    anima.anima_compatible = True
+    loaded["/models/t2i_union_promax.safetensors"] = anima
+    monkeypatch.setattr(cn, "try_load_supported_control_model", lambda filename: loaded[filename])
+    monkeypatch.setattr(registry, "model_is_anima", lambda: False)
+    monkeypatch.setattr(registry, "_scan_controlnet_filenames", lambda: {"None": None})  # the folders hold none of them
+    script = cn.ControlNetForForgeOfficial()
+    monkeypatch.setattr(script, "get_input_data", lambda p, unit, preprocessor, h, w: ([(np.zeros((64, 64, 3), np.uint8), None)], unit.resize_mode))
+
+    class P(SimpleNamespace):
+        def comment(self, text):
+            self.comments[text] = 1
+
+    def run(*models):
+        units = [ControlNetUnit(enabled=True, module="canny", model=model, threshold_a=100, threshold_b=200, processor_res=64) for model in models]
+        monkeypatch.setattr(script, "get_enabled_units", lambda args: units)
+        p = P(extra_generation_params={}, comments={}, width=64, height=64, batch_size=1, seed=1, all_seeds=[1], extra_result_images=[], outpath_samples="")
+        script.process(p)
+        return p
+
+    for model, reason in (
+        ("gone", "ControlNet model {{model}} was not found (refresh the model list)"),
+        ("None", "select a ControlNet model"),
+        ("diffusers_xl_depth_full", "ControlNet model {{model}} is not a control model ControlNet can run"),
+        ("t2i_union_promax", "ControlNet model {{model}} does not fit the loaded checkpoint: it is made for Anima"),
+    ):
+        p = run(model, "control_v11p_sd15_canny")
+        [note] = p.comments
+        assert isinstance(note, Sentence) and note.template == "ControlNet unit {{unit}} did not run: {{reason}}", model
+        assert note.params["unit"] == "1" and isinstance(note.params["reason"], Sentence) and note.params["reason"].template == reason, model
+        # the unit is skipped: no model, no infotext entry; the next unit still runs
+        assert script.current_params[0].model is None and script.current_params[1].model is loaded["/models/control_v11p_sd15_canny.safetensors"]
+        assert set(p.extra_generation_params) == {"ControlNet 1"}, model
+
+    # the job warning of a Sentence reason keeps its template and values for the UI
+    from remi.jobs.runner import comment_notes
+
+    [warning] = comment_notes(list(run("gone").comments))
+    assert warning["message"] == "ControlNet unit {{unit}} did not run: {{reason}}" and warning["values"]["unit"] == "1"
 
 
 def test_a_generation_that_raised_releases_the_reference_recordings(cn, monkeypatch):

@@ -626,6 +626,8 @@ class Processed:
             "clip_skip": self.clip_skip,
             "is_using_inpainting_conditioning": self.is_using_inpainting_conditioning,
             "version": self.version,
+            # the job's notes (p.comment), one per line: what Remi shows as job warnings
+            "comments": self.comments,
         }
 
         return json.dumps(obj, default=lambda o: None)

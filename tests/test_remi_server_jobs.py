@@ -1275,3 +1275,21 @@ def test_deep_nested_job_payloads_round_trip_without_server_error(tmp_path):
 
 
 # endregion
+
+
+def test_sdapi_info_carries_the_job_notes(webui, monkeypatch):
+    """``/sdapi/v1`` returns ``Processed.js()`` as ``info``: a unit ControlNet skipped (or any other
+    ``p.comment``) was said only in the Remi job's warnings, an API client saw the job succeed with
+    no word. ``info["comments"]`` has the notes, one per line."""
+    import json
+    from types import SimpleNamespace
+
+    from modules import processing, txt2img
+    from remi.core import JobContext
+    from remi.ui.sentence import Sentence
+
+    p = txt2img.prepare_txt2img({"prompt": "cat"}, {}, JobContext())
+    p.comment(Sentence("ControlNet unit {{unit}} did not run: {{reason}}", unit=1, reason="no model"))
+    monkeypatch.setattr(processing, "state", SimpleNamespace(job_timestamp="0"))
+    info = json.loads(processing.Processed(p, []).js())
+    assert info["comments"] == "ControlNet unit 1 did not run: no model\n"

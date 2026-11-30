@@ -39,6 +39,14 @@ from remi import ui
 global_state.update_controlnet_filenames()
 
 
+def unit_skipped_note(index: int, error: BaseException) -> ui.Sentence:
+    """The job warning of a unit that did not run: its number (as the UI counts, from 1) and why
+    (the error's own ``Sentence`` when it has one, so the UI translates it)."""
+
+    reason = error.args[0] if error.args and isinstance(error.args[0], ui.Sentence) else (str(error) or type(error).__name__)
+    return ui.Sentence("ControlNet unit {{unit}} did not run: {{reason}}", unit=index + 1, reason=reason)
+
+
 def unit_count() -> int:
     """``control_net_unit_count`` (1-5; read when the layouts are built)."""
 
@@ -459,15 +467,18 @@ class ControlNetForForgeOfficial(scripts.Script):
             model_filename = flux_tools.MODEL_LABEL
             params.model = flux_tools.FluxConcatControlPatcher()
         else:
-            assert unit.model != "None", "You have not selected any control model!"
+            if unit.model == "None":
+                raise ValueError(ui.Sentence("select a ControlNet model"))
             model_filename = global_state.get_controlnet_filename(unit.model)
-            params.model = try_load_supported_control_model(model_filename)
-            if params.model is None:
+            model = try_load_supported_control_model(model_filename)
+            if model is None:
                 logger.error(f"Failed to load Control Model: {model_filename}")
-                return
-            if global_state.model_is_anima() != params.model.anima_compatible:
-                needed = "ControlNet-LLLite or control-LoRA models made for Anima" if global_state.model_is_anima() else "ControlNet models for this checkpoint's architecture (it is not Anima)"
-                raise ValueError(f'ControlNet model "{unit.model}" does not fit the loaded checkpoint: it takes {needed}')
+                raise ValueError(ui.Sentence("ControlNet model {{model}} is not a control model ControlNet can run", model=repr(unit.model)))
+            if global_state.model_is_anima() != model.anima_compatible:
+                if global_state.model_is_anima():
+                    raise ValueError(ui.Sentence("ControlNet model {{model}} does not fit the loaded checkpoint: Anima takes ControlNet-LLLite or control-LoRA models made for Anima", model=repr(unit.model)))
+                raise ValueError(ui.Sentence("ControlNet model {{model}} does not fit the loaded checkpoint: it is made for Anima", model=repr(unit.model)))
+            params.model = model
 
         params.preprocessor = preprocessor
 
@@ -594,11 +605,22 @@ class ControlNetForForgeOfficial(scripts.Script):
         self.current_units = enabled_units
         for i, unit in enumerate(enabled_units):
             unit._idx = i
-            self.bound_check_params(unit)
             params = ControlNetCachedParameters()
-            self.process_unit_after_click_generate(p, unit, params, *args, **kwargs)
+            try:
+                self.bound_check_params(unit)
+                self.process_unit_after_click_generate(p, unit, params, *args, **kwargs)
+            except Exception as error:  # noqa: BLE001 - one unit's error skips that unit, said in the job
+                # Upstream let it reach modules/scripts.py, which logs a script's process() error to the
+                # console only: every later unit was dropped and the job "completed" without control.
+                logger.exception(f"ControlNet unit {i + 1} did not run")
+                if callable(comment := getattr(p, "comment", None)):
+                    comment(unit_skipped_note(i, error))
+                if (release := getattr(params.preprocessor, "release", None)) is not None:
+                    release()  # a reference preprocessor set up before the error
+                params.model = None
+                params.preprocessor = None
             self.current_params[i] = params
-            if params.model is None:  # its model failed to load: the unit does not run
+            if params.model is None:  # it does not run: no infotext entry
                 p.extra_generation_params.pop(Infotext.unit_prefix(i), None)
 
     @torch.no_grad()

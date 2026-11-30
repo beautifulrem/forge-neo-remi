@@ -266,6 +266,7 @@ venv/bin/python -m remi.data_version restore 20261201-120000-0.0.1-to-0.0.2
 因此 480p 约从 49 帧起、720p 约从 33 帧起使用。低于此长度时仍会运行（与参考实现一致），但任务会给出警告 `RadialAttention is no faster than dense …`，infotext 写入 `RadialAttention warning: too short to speed up (…)`。
 
 **视频帧数**跟随界面预设：视频预设（`wan`）的帧数字段（`batch_size`）最多 241，图像预设的批次大小最多 8。超过预设上限的任务会被拒绝，错误信息会指出所用的预设（此前会按 8 运行，Wan 再截成 5 帧）；请先选择视频预设，通过 API 也一样（`PATCH /api/v2/options {"forge_preset": "wan"}`）。Wan 生成 4n + 1 帧：其他帧数会按不超过它的最近值运行，任务会给出警告说明。
+- **ControlNet 模型与错误：** 无法运行的单元（模型缺失、不是控制模型或属于其他模型家族）会被跳过，其余单元照常运行，任务会附带一条注明单元与原因的警告（`/sdapi/v1` 也写在 `info.comments` 中）。
 
 ## 安全与远程访问
 
