@@ -56,8 +56,9 @@ REPEATABLE_MODES = ("Auto", "On", "Off")
 
 
 def repeatable_mode() -> str:
-    """The "Repeatable results" setting: Auto (repeatable where it costs little: Qwen-Image and Z-Image;
-    SVDQuant Flux keeps the C++ engine), On (Flux too, on the Python transformer) or Off."""
+    """The "Repeatable results" setting: Auto (repeatable where it costs little: Qwen-Image, Z-Image, and
+    SVDQuant Flux where its Python transformer is the faster engine, see ``flux_python_engine``), On (Flux
+    always, on the Python transformer) or Off."""
     value = getattr(shared.opts, "svdq_repeatable", "Auto")
     if isinstance(value, bool):  # an on/off value from an earlier build of this setting
         return "Auto" if value else "Off"
@@ -109,13 +110,21 @@ class NunchakuModelMixin(nn.Module):
 
 
 def flux_python_engine() -> bool:
-    """Remi: SVDQuant Flux runs on Nunchaku's Python transformer (``svdq_flux_python``) with "Repeatable
-    results" On: the C++ engine's GEMMs are out of reach of ``svdq_deterministic``. Auto and Off keep the
-    C++ engine, faster per step (RTX PRO 6000, FP4, 1024²: 131 vs 150 ms resident, 0.228 vs 0.292 s/it with CPU offload)."""
+    """Remi: SVDQuant Flux runs on Nunchaku's Python transformer (``svdq_flux_python``), whose GEMMs
+    ``svdq_deterministic`` reaches (the C++ engine's are out of its reach), with "Repeatable results" On, and
+    with Auto where it is the faster engine: CPU offload from pinned memory. One step at 1024² (L4, INT4):
+    C++ engine 689 ms resident, 1277 ms with CPU offload; Python transformer, repeatable, 807 ms resident,
+    1558 ms offloaded from pageable memory, 836 ms from pinned memory (RTX PRO 6000, FP4: 131 vs 150 ms
+    resident). Elsewhere Auto and Off keep the C++ engine."""
 
     from backend.nn import svdq_flux_python
 
-    return svdq_flux_python.AVAILABLE and repeatable_mode() == "On"
+    if not svdq_flux_python.AVAILABLE:
+        return False
+    mode = repeatable_mode()
+    if mode == "Auto":
+        return bool(shared.opts.svdq_cpu_offload) and bool(shared.opts.svdq_use_pin_memory)
+    return mode == "On"
 
 
 class SVDQFluxTransformer2DModel(NunchakuModelMixin):

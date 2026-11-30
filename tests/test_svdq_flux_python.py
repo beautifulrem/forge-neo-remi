@@ -258,19 +258,27 @@ def test_switching_the_setting_changes_the_engine_at_the_next_step(engines, monk
 
 
 @pytest.mark.parametrize(
-    "setting, python, infotext",
+    "setting, offload, pinned, python, infotext",
     [
-        ("On", True, "Python (repeatable)"),
-        # Auto: repeatable where it costs little; Flux keeps the faster C++ engine
-        ("Auto", False, "C++ engine"),
-        ("Off", False, "C++ engine"),
-        (True, False, "C++ engine"),  # an on/off value from the earlier build of the setting reads as Auto
-        (False, False, "C++ engine"),
-        ("nonsense", False, "C++ engine"),
+        ("On", True, False, True, "Python (repeatable)"),
+        ("On", False, False, True, "Python (repeatable)"),
+        # Auto: repeatable where it costs little. Offloaded from pinned memory the Python transformer is the faster
+        # engine (L4, INT4, 1024²: 836 vs 1277 ms a step); elsewhere the C++ engine is (689 vs 807 ms resident)
+        ("Auto", True, True, True, "Python (repeatable)"),
+        ("Auto", True, False, False, "C++ engine"),
+        ("Auto", False, True, False, "C++ engine"),
+        ("Auto", False, False, False, "C++ engine"),
+        ("Off", True, True, False, "C++ engine"),
+        (True, True, True, True, "Python (repeatable)"),  # an on/off value from the earlier build of the setting reads as Auto
+        (True, True, False, False, "C++ engine"),
+        (False, True, True, False, "C++ engine"),
+        ("nonsense", True, False, False, "C++ engine"),
     ],
 )
-def test_the_setting_picks_the_flux_engine_and_the_infotext_names_it(engines, monkeypatch, setting, python, infotext):
+def test_the_setting_picks_the_flux_engine_and_the_infotext_names_it(engines, monkeypatch, setting, offload, pinned, python, infotext):
     monkeypatch.setitem(engines.opts.data, "svdq_repeatable", setting)
+    monkeypatch.setitem(engines.opts.data, "svdq_cpu_offload", offload)
+    monkeypatch.setitem(engines.opts.data, "svdq_use_pin_memory", pinned)
     model = engines.svdq.SVDQFluxTransformer2DModel({"filename": "f.safetensors", "guidance_embed": True})
     assert model.python_engine is python and isinstance(model.model, FakePython if python else FakeCpp)
     assert model.svdq_infotext() == {"Nunchaku": infotext}
@@ -294,6 +302,11 @@ def test_the_infotext_names_the_svdq_engine_of_the_loaded_model(engines, monkeyp
     assert processing.svdq_infotext(sd_model) == {"Nunchaku": "C++ engine"}
     model._sync_engine()  # the first step loads the engine the infotext named
     assert isinstance(model.model, FakeCpp)
+    # turning Use Pinned Memory on with CPU offload: Auto moves Flux to the Python transformer at the next step
+    monkeypatch.setitem(engines.opts.data, "svdq_use_pin_memory", True)
+    assert processing.svdq_infotext(sd_model) == {"Nunchaku": "Python (repeatable)"}
+    model._sync_engine()
+    assert isinstance(model.model, FakePython) and FakePython.loads[-1][0] == "python"
     other = types.SimpleNamespace(forge_objects=types.SimpleNamespace(unet=types.SimpleNamespace(model=types.SimpleNamespace(diffusion_model=nn.Linear(1, 1)))))
     assert processing.svdq_infotext(other) == {}
     assert processing.svdq_infotext(types.SimpleNamespace()) == {}

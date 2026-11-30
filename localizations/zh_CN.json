@@ -1246,5 +1246,5 @@
   "Repeatable results": "可复现结果",
   "On": "开启",
   "Off": "关闭",
-  "the same seed gives the same image; Nunchaku's kernels otherwise sum the low-rank branch in a different order every run; Auto: Qwen-Image and Z-Image repeat, Flux keeps its faster C++ engine; On: Flux repeats too, on Nunchaku's Python transformer, 15 to 30% slower per step; the infotext names the engine": "同一种子得到同一张图；否则 Nunchaku 内核每次以不同顺序累加低秩分支；Auto：Qwen-Image 与 Z-Image 可复现，Flux 保留更快的 C++ 引擎；On：Flux 也可复现，改用 Nunchaku 的 Python Transformer，每步慢 15% 到 30%；信息文本会注明所用引擎"
+  "the same seed gives the same image; Nunchaku's kernels otherwise sum the low-rank branch in a different order every run; Auto: Qwen-Image and Z-Image repeat, Flux repeats on Nunchaku's Python transformer where that is faster (CPU Offload with Use Pinned Memory) and keeps its C++ engine elsewhere; On: Flux always repeats, 15 to 30% slower per step elsewhere; the infotext names the engine": "同一种子得到同一张图；否则 Nunchaku 内核每次以不同顺序累加低秩分支；Auto：Qwen-Image 与 Z-Image 可复现，Flux 在 Python Transformer 更快之处（CPU 卸载并使用锁页内存）改用它并可复现，其余情况保留 C++ 引擎；On：Flux 始终可复现，在其余情况下每步慢 15% 到 30%；信息文本会注明所用引擎"
 }
