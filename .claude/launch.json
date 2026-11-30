@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "remi-webui",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": ["launch.py", "--skip-prepare-environment", "--port", "7860"],
+      "port": 7860
+    }
+  ]
+}
