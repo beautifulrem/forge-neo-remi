@@ -1731,19 +1731,24 @@ def test_api_units_keep_their_filled_in_defaults_while_sampling(cn, monkeypatch,
     assert script.current_units is None
 
 
-def test_a_unit_that_turned_off_the_qwen21_reference_says_so_in_the_job(cn, registry, monkeypatch):
-    """A model that turned the Qwen-Image-2.1 edit reference off is said in the job, and the flag is
-    cleared after the job (and before the next)."""
+def test_units_report_the_img2img_image_and_the_qwen21_reference_note(cn, registry, monkeypatch):
+    """A unit without an image gets the img2img image (and mask): its params say so, for the Fun-Union
+    models' pure inpaint. A model that turned the Qwen-Image-2.1 edit reference off is said in the
+    job, and the flag is cleared after the job (and before the next). The second unit's image is all
+    black (an empty pose map): without a foreground layer that raised a TypeError upstream."""
     from lib_controlnet.external_code import ControlNetUnit
 
     from backend.nn.dit_control_patch import turn_off_init_image_reference
     from modules_forge import supported_controlnet
     from remi.ui import Sentence
 
+    seen = []
+
     class Model(supported_controlnet.ControlModelPatcher):
         anima_compatible = False
 
         def process_after_running_preprocessors(self, process, params, *args, **kwargs):
+            seen.append(params.from_init_image)
             turn_off_init_image_reference(process)
 
     monkeypatch.setattr(cn, "try_load_supported_control_model", lambda filename: Model())
@@ -1758,11 +1763,13 @@ def test_a_unit_that_turned_off_the_qwen21_reference_says_so_in_the_job(cn, regi
     engine = SimpleNamespace(is_qwen21_engine=True)
     image = Image.new("RGB", (64, 64), (200, 30, 30))
     mask = Image.new("L", (64, 64), 255)
-    units = [ControlNetUnit(enabled=True, module="None", model="control_v11p_sd15_canny", processor_res=64)]
+    units = [ControlNetUnit(enabled=True, module="None", model="control_v11p_sd15_canny", processor_res=64),
+             ControlNetUnit(enabled=True, module="None", model="control_v11p_sd15_canny", processor_res=64, image=np.zeros((64, 64, 3), np.uint8))]
     monkeypatch.setattr(script, "get_enabled_units", lambda args: units)
     p = P(extra_generation_params={}, comments={}, width=64, height=64, batch_size=1, seed=1, all_seeds=[1], extra_result_images=[], outpath_samples="",
           init_images=[image], image_mask=mask, resize_mode=0, sd_model=engine)
     script.process(p)
+    assert seen == [True, False]
     assert engine.init_image_reference_off
     assert [n.template for n in p.comments if isinstance(n, Sentence)] == ["Qwen-Image-2.1: the img2img image is not an edit reference while a Fun ControlNet-Union unit runs"]
     script.postprocess(p, None)

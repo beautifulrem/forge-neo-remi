@@ -1348,7 +1348,7 @@ def _step_window(process: Any, start_percent: float, end_percent: float) -> Call
 
 
 
-def union_inpaint_inputs(cond: torch.Tensor, mask: torch.Tensor | None) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
+def union_inpaint_inputs(cond: torch.Tensor, mask: torch.Tensor | None, pure: bool = False) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
     """Split a unit's control image into the Fun-Union inputs ``(control_image, mask, masked_image)``.
 
     Pixel tensors are ``(B, C, H, W)`` in ``[0, 1]``; ``mask`` is 1 where the image is regenerated.
@@ -1358,6 +1358,9 @@ def union_inpaint_inputs(cond: torch.Tensor, mask: torch.Tensor | None) -> tuple
       marker, and the image with the masked pixels removed.
     - Otherwise the image is the control signal; with a mask the masked image is that image with the
       masked pixels removed.
+    - ``pure`` (the unit's image is the img2img image itself, no preprocessor): with a mask that is
+      the pure-inpaint recipe too. The image is no control map, and as one it held the regenerated
+      region's old content, so the fill followed it instead of the prompt.
 
     Removed pixels are mid grey: VideoX-Fun zeroes them in the VAE's ``[-1, 1]`` range. Black reads as
     content to keep, and the region came out as a dark box.
@@ -1376,7 +1379,7 @@ def union_inpaint_inputs(cond: torch.Tensor, mask: torch.Tensor | None) -> tuple
     if m.shape[-2:] != cond.shape[-2:]:
         m = F.interpolate(m, size=cond.shape[-2:], mode="bilinear", align_corners=False)
     m = m[:, :1].to(device=cond.device, dtype=cond.dtype)
-    return cond, mask, cond * (1.0 - m) + 0.5 * m
+    return (None if pure else cond), mask, cond * (1.0 - m) + 0.5 * m
 
 
 def turn_off_init_image_reference(process) -> bool:
@@ -1422,6 +1425,7 @@ class DiTControlNetUnionPatcher:
         self.advanced_sigma_weighting = None
         self.advanced_mask_weighting = None
         self._patch: FunControlNetUnionPatch | None = None
+        self.init_image_as_control = False
 
     @staticmethod
     def try_build_from_state_dict(state_dict: dict[str, torch.Tensor], ckpt_path: str | None = None):
@@ -1444,6 +1448,9 @@ class DiTControlNetUnionPatcher:
         return DiTControlNetUnionPatcher(model)
 
     def process_after_running_preprocessors(self, process, params, *args, **kwargs):
+        # the unit has no image of its own and no preprocessor: ControlNet handed it the img2img image
+        preprocessor = getattr(getattr(params, "preprocessor", None), "name", None)
+        self.init_image_as_control = bool(getattr(params, "from_init_image", False)) and preprocessor == "None"
         if self.family == "qwen21":
             turn_off_init_image_reference(process)
 
@@ -1501,7 +1508,7 @@ class DiTControlNetUnionPatcher:
         # inpaint-capable 2.1 file as control-only and never handed it the mask or the masked image
         patch_area = self.control_model.patch_size ** 2 if self.family == "zimage" else 1
         inpaint_capable = self.control_model.control_in_dim // patch_area == 2 * self.control_model.latent_channels + 1
-        control_image, mask, masked_image = union_inpaint_inputs(cond, mask) if inpaint_capable else (cond, mask, None)
+        control_image, mask, masked_image = union_inpaint_inputs(cond, mask, pure=getattr(self, "init_image_as_control", False)) if inpaint_capable else (cond, mask, None)
         masked_latent = encode(masked_image) if masked_image is not None else None
         # Encode control image into active DiT latent space (zeros for a pure-inpaint unit)
         latent = encode(control_image) if control_image is not None else torch.zeros_like(masked_latent)

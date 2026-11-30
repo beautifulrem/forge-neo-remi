@@ -96,6 +96,58 @@ def test_zimage_10_control_only_unit_is_unchanged(monkeypatch):
     assert made["masked_latent"] is None and len(encoded) == 1
 
 
+def test_a_unit_given_the_img2img_image_inpaints_with_zero_control(monkeypatch):
+    """img2img inpaint, a union unit with no image of its own and no preprocessor: ControlNet hands it
+    the img2img image. As a control map that image held the old content of the masked region, so the
+    fill redrew the parrot instead of the prompt's bird. It is VideoX-Fun's pure inpaint now: zero
+    control latents, the mask, the image with the masked pixels mid grey."""
+    import backend.nn.dit_control_patch as dcp
+
+    model = SimpleNamespace(control_in_dim=132, latent_channels=16, patch_size=2, target_layers_for_dit=lambda n: [0], to=lambda **k: None)
+    cond = torch.full((1, 3, 16, 16), 0.8)  # no -1 marker: preprocessor "None"
+    mask = torch.zeros(1, 1, 16, 16)
+    mask[..., :8, :] = 1.0
+    none = SimpleNamespace(name="None")
+
+    def run(params):
+        patcher = dcp.DiTControlNetUnionPatcher.__new__(dcp.DiTControlNetUnionPatcher)
+        patcher.__dict__.update(model_patcher=None, control_model=model, family="zimage", strength=1.0, start_percent=0.0, end_percent=1.0, _patch=None)
+        patcher.process_after_running_preprocessors(SimpleNamespace(), params)
+        made = {}
+
+        class Recorder:
+            def __init__(self, model, latent, **kw):
+                made.update(latent=latent, **kw)
+
+            def attach(self, dit):
+                pass
+
+        monkeypatch.setattr(dcp, "FunControlNetUnionPatch", Recorder)
+        encoded = []
+
+        def encode(pixels):
+            encoded.append(pixels)
+            b, h, w, _ = pixels.shape
+            return torch.full((b, 16, h // 8, w // 8), float(pixels[..., :3].mean()))
+
+        dit = SimpleNamespace(layers=[object()] * 4)
+        unet = SimpleNamespace(model=SimpleNamespace(diffusion_model=dit, computation_dtype=torch.float32), load_device=torch.device("cpu"))
+        process = SimpleNamespace(sd_model=SimpleNamespace(forge_objects=SimpleNamespace(unet=unet, vae=SimpleNamespace(encode=encode))))
+        patcher.process_before_every_sampling(process, cond, mask)
+        return made, encoded
+
+    made, encoded = run(SimpleNamespace(preprocessor=none, from_init_image=True))
+    assert len(encoded) == 1 and made["latent"].abs().sum() == 0  # no control image encoded
+    assert encoded[0][0, :8, :, :3].eq(0.5).all() and encoded[0][0, 8:, :, :3].eq(0.8).all()
+    assert made["mask"] is mask
+    # the unit's own image (a control map), or a preprocessor's output, stays the control signal
+    for params in (SimpleNamespace(preprocessor=none, from_init_image=False), SimpleNamespace(preprocessor=SimpleNamespace(name="canny"), from_init_image=True)):
+        made, encoded = run(params)
+        assert len(encoded) == 2 and made["latent"].abs().sum() > 0
+    # without a mask (plain img2img) the img2img image is still the control (a tile-like use)
+    assert dcp.union_inpaint_inputs(cond, None, pure=True) == (cond, None, None)
+
+
 def test_a_qwen21_union_unit_turns_off_the_img2img_edit_reference(monkeypatch):
     """Qwen-Image-2.1 img2img stores the img2img image as an edit reference (``qwen21_do_reference``,
     on by default): the job became an edit of the image, which kept its content against the control

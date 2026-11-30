@@ -69,6 +69,7 @@ class ControlNetCachedParameters:
         self.control_cond_for_hr_fix = None
         self.control_mask = None
         self.control_mask_for_hr_fix = None
+        self.from_init_image = False  # the unit had no image: it got the img2img image (and mask)
 
 
 # The units that patched the text encoder for the prompts last encoded (see process_batch)
@@ -255,7 +256,7 @@ class ControlNetForForgeOfficial(scripts.Script):
                 resize_mode = external_code.resize_mode_from_value(p.resize_mode)
                 image = HWC3(np.asarray(a1111_i2i_image))
                 using_a1111_data = True
-            elif (unit_image < 5).all() and (unit_image_fg > 5).any():
+            elif unit_image_fg is not None and (unit_image < 5).all() and (unit_image_fg > 5).any():  # an all-black image without a foreground raised
                 image = unit_image_fg
             else:
                 image = unit_image
@@ -283,6 +284,7 @@ class ControlNetForForgeOfficial(scripts.Script):
             mask = self.try_crop_image_with_a1111_mask(p, unit, mask, resize_mode, preprocessor, _is_mask=True)
 
         image_list = [[image, mask]]
+        self._input_from_init = using_a1111_data
 
         if resize_mode == external_code.ResizeMode.OUTER_FIT and preprocessor.expand_mask_when_resize_and_fill:
             new_image_list = []
@@ -352,6 +354,7 @@ class ControlNetForForgeOfficial(scripts.Script):
         preprocessor = global_state.get_preprocessor(unit.module)
 
         input_list, resize_mode = self.get_input_data(p, unit, preprocessor, h, w)
+        params.from_init_image = bool(getattr(self, "_input_from_init", False))
         preprocessor_outputs = []
         control_masks = []
         preprocessor_output_is_image = False
