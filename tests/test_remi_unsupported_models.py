@@ -69,3 +69,47 @@ def test_folder_scan_registers_the_extended_families_itself(tmp_path, monkeypatc
     assert dit_registry.is_diffusers_checkpoint_dir(tmp_path) is False
     assert dit_registry.diffusers_checkpoint_info(tmp_path) == (None, None)
     assert len(calls) == 2
+
+
+def _wan(in_dim=16, out_dim=16, *, prefix="", i2v=False, extra=()):
+    sd = {
+        prefix + "head.modulation": torch.zeros(1, 2, 8),
+        prefix + "head.head.weight": torch.zeros(out_dim * 4, 8),
+        prefix + "patch_embedding.weight": torch.zeros(8, in_dim, 1, 2, 2),
+        prefix + "blocks.0.ffn.0.weight": torch.zeros(16, 8),
+    }
+    if i2v:
+        sd[prefix + "img_emb.proj.0.bias"] = torch.zeros(8)
+    sd.update({prefix + key: torch.zeros(1) for key in extra})
+    return sd
+
+
+# Wan variants the detection reads as plain Wan 2.1 / 2.2 (a 14B with the wrong VAE, or the extra blocks
+# dropped): refused by name until supported (ROADMAP.md)
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
+@pytest.mark.parametrize(
+    ("sd_kwargs", "name"),
+    [
+        ({"in_dim": 48, "out_dim": 48}, "Wan 2.2 TI2V-5B"),
+        ({"in_dim": 100, "out_dim": 48}, "Wan 2.2 TI2V-5B"),  # the 5B Fun Control / Inpaint
+        ({"in_dim": 48, "i2v": True}, "Wan Fun Control"),
+        ({"in_dim": 52}, "Wan Fun Control"),
+        ({"extra": ("vace_blocks.0.after_proj.weight", "vace_patch_embedding.weight")}, "Wan VACE"),
+        ({"in_dim": 36, "i2v": True, "extra": ("control_adapter.conv.weight",)}, "Wan Fun Camera"),
+    ],
+)
+def test_unsupported_wan_variants_are_refused_by_name(prefix, sd_kwargs, name):
+    with pytest.raises(loader.UnsupportedModelError, match=f"wan_x.safetensors: {name} checkpoints are not supported yet"):
+        loader.refuse_unsupported_layouts(_wan(prefix=prefix, **sd_kwargs), "models/wan_x.safetensors")
+
+
+@pytest.mark.parametrize("sd_kwargs", [{}, {"in_dim": 36, "i2v": True}, {"in_dim": 36}])  # T2V, I2V / FLF2V / Fun InP, 2.2 I2V
+def test_supported_wan_layouts_pass(sd_kwargs):
+    loader.refuse_unsupported_layouts(_wan(**sd_kwargs), "wan.safetensors")
+
+
+def test_a_wan_tensor_without_a_readable_shape_is_not_refused():
+    sd = _wan()
+    sd["patch_embedding.weight"] = object()  # a quantized tensor whose shape is not exposed
+    sd["head.head.weight"] = object()
+    loader.refuse_unsupported_layouts(sd, "wan_q.gguf")

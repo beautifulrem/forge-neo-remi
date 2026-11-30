@@ -234,9 +234,14 @@ class SVDQFluxTransformer2DModel(nn.Module):
 # region T5
 
 
-def _forward(self: "T5EncoderModel", input_ids: torch.LongTensor, *args, **kwargs):
-    outputs = self.encoder(input_ids=input_ids, *args, **kwargs)
-    return outputs.last_hidden_state
+def _forward(self: "T5EncoderModel", input_ids: torch.LongTensor = None, attention_mask: torch.Tensor = None, embeds: torch.Tensor = None, **kwargs):
+    """The interface ``SDClipModel`` (text_processing/_comfy.py) calls, as ``backend.nn.t5.T5``:
+    token embeddings in, ``(last_hidden_state, intermediate)`` out."""
+    if embeds is not None:
+        outputs = self.encoder(inputs_embeds=torch.nan_to_num(embeds).to(self.shared.weight.dtype), attention_mask=attention_mask)
+    else:
+        outputs = self.encoder(input_ids=input_ids, attention_mask=attention_mask)
+    return outputs.last_hidden_state, None
 
 
 class WrappedEmbedding(nn.Module):
@@ -261,6 +266,7 @@ class SVDQT5(nn.Module):
         transformer = NunchakuT5EncoderModel.from_pretrained(path)
         transformer.forward = types.MethodType(_forward, transformer)
         transformer.shared = WrappedEmbedding(transformer.shared)
+        transformer.num_layers = transformer.config.num_layers  # read by SDClipModel
 
         self.transformer = transformer
         self.logit_scale = nn.Parameter(torch.tensor(4.6055))

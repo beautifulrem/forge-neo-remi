@@ -20,8 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load_launch_helpers():
     source = ast.parse((ROOT / "modules/launch_utils.py").read_text())
-    names = {"default_torch_command", "default_torch_index_url", "default_cuda_flavor", "nvidia_driver_major", "_torch_version", "clear_restart_marker", "prepare_environment"}
-    nodes = [node for node in source.body if (isinstance(node, ast.FunctionDef) and node.name in names) or (isinstance(node, ast.Assign) and any(getattr(target, "id", None) == "CUDA_FLAVOR_MIN_DRIVER" for target in node.targets))]
+    names = {"default_torch_command", "default_torch_index_url", "default_cuda_flavor", "nvidia_driver_major", "_torch_version", "clear_restart_marker", "prepare_environment", "nunchaku_wheel_problem"}
+    constants = {"CUDA_FLAVOR_MIN_DRIVER", "NUNCHAKU_WHEEL_BUILDS", "NUNCHAKU_WHEEL_PYTHONS"}
+    nodes = [node for node in source.body if (isinstance(node, ast.FunctionDef) and node.name in names) or (isinstance(node, ast.Assign) and any(getattr(target, "id", None) in constants for target in node.targets))]
     namespace = {"os": os, "sys": sys, "re": __import__("re"), "subprocess": subprocess}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "launch_utils.py", "exec"), namespace)
     return namespace
@@ -68,6 +69,51 @@ class TorchInstallTests(unittest.TestCase):
         # upstream a02a0516 dropped the older PyTorch pair for --nunchaku (Nunchaku 1.4.0 wheels follow torch)
         self.assertEqual(self.helpers["default_torch_command"](platform="linux").count("torch=="), 1)
         self.assertNotIn("2.11.0", self.helpers["default_torch_command"](platform="linux"))
+
+    def test_nunchaku_wheel_exists_only_for_the_cu130_pair(self):
+        # tonera/vitoom-nunchaku publishes 1.4.0 for cu13.0 + torch 2.14 only: the cu126 pair (driver < 580) has none
+        problem = self.helpers["nunchaku_wheel_problem"]
+        for python in ("cp311", "cp312", "cp313"):
+            self.assertIsNone(problem("cu130", "2.14", python))
+        for args, words in (
+            (("cu126", "2.14", "cp313"), ("CUDA 12.6", "580", "--reinstall-torch")),
+            (("cpu", "2.14", "cp313"), ("CUDA build",)),
+            (("rocm7.0", "2.14", "cp313"), ("CUDA build",)),
+            (("cu130", "2.15", "cp313"), ("PyTorch 2.15", "--reinstall-torch")),
+            (("cu130", "2.14", "cp314"), ("cp314",)),
+        ):
+            with self.subTest(args=args):
+                message = problem(*args)
+                self.assertIsNotNone(message)
+                for word in words:
+                    self.assertIn(word, message)
+
+    def test_nunchaku_skips_pip_without_a_published_wheel(self):
+        pips = []
+        printed = []
+        self.helpers.update(
+            script_path=tempfile.gettempdir(),
+            startup_timer=SimpleNamespace(record=lambda label: None),
+            git_tag=lambda: "test",
+            python=sys.executable,
+            run=lambda *a, **k: "",
+            run_pip=lambda command, desc=None, **k: pips.append(command),
+            is_installed=lambda name: name != "nunchaku",
+            check_python_version=lambda: None,
+            requirements_met=lambda path: True,
+            run_extensions_installers=lambda **k: None,
+            print=printed.append,
+        )
+        self.helpers["args"] = SimpleNamespace(nunchaku=True, skip_python_version_check=True, reinstall_torch=False, skip_torch_cuda_test=True, xformers=False, sage=False, flash=False, pynvml=False, ngrok=False, skip_install=True, ui_settings_file="", reinstall_xformers=False)
+        for torch_version, installs in (("2.14.0+cu126", False), ("2.14.0+cu130", True)):
+            pips.clear()
+            with self.subTest(torch=torch_version), patch("importlib.metadata.version", return_value=torch_version), patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("NUNCHAKU_PACKAGE", None)
+                try:
+                    self.helpers["prepare_environment"]()
+                except Exception:  # noqa: BLE001 - only the nunchaku step matters here
+                    pass
+                self.assertEqual(any("nunchaku" in command for command in pips), installs)
 
     def test_native_and_accelerator_version_strings(self):
         versions = {

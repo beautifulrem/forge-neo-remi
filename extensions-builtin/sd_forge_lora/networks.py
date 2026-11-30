@@ -218,6 +218,8 @@ def load_lora_for_models(model: "UnetPatcher", clip: "CLIP", lora: dict[str, tor
     ``notes`` receives ``"remap"``: how an Anima LoRA was re-mapped."""
 
     if dynamic_args.nunchaku:
+        if not hasattr(model.model.diffusion_model, "loras"):  # SVDQ Flux / Qwen compose LoRAs; SVDQ Z-Image has no LoRA path
+            raise LoraNotApplied(f"LoRAs do not apply to this Nunchaku (SVDQuant) model ({type(model.model.diffusion_model).__name__}); use its bf16 / fp8 checkpoint")
         model.model.diffusion_model.loras.append((filename, strength_model))
         return model, clip
     if dynamic_args.anima and model is not None:
@@ -383,7 +385,7 @@ def load_networks(names: list[str], te_multipliers: list[float] = None, unet_mul
     current_sd.forge_objects.unet = current_sd.forge_objects_original.unet
     current_sd.forge_objects.clip = current_sd.forge_objects_original.clip
 
-    if dynamic_args.nunchaku:
+    if dynamic_args.nunchaku and hasattr(current_sd.forge_objects.unet.model.diffusion_model, "loras"):
         current_sd.forge_objects.unet.model.diffusion_model.loras.clear()
 
     for (filename, strength_model, strength_clip, online_mode, source_blocks, inserted_policy), name in zip(compiled_lora_targets, compiled_names):

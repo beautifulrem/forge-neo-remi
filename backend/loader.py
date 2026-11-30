@@ -485,7 +485,10 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                 if memory_management.is_device_cpu(memory_management.text_encoder_device()):
                     raise SystemError("Nunchaku T5XXL does not support CPU!")
 
-                from backend.nn.svdq import SVDQT5
+                from backend.nn.svdq import SVDQ_AVAILABLE, SVDQT5
+
+                if not SVDQ_AVAILABLE:
+                    raise UnsupportedModelError(f"{os.path.basename(filename)}: the Nunchaku (AWQ INT4) T5 needs the nunchaku package; relaunch with --nunchaku")
 
                 logger.info("Using Nunchaku T5XXL")
                 model = SVDQT5(filename)
@@ -1091,10 +1094,64 @@ class UnsupportedModelError(ValueError):
 _UNSUPPORTED_LAYOUTS: tuple[tuple[str, str], ...] = ()  # (key suffix, family name) of recognised layouts no loader runs
 
 
+def _tensor_dim(tensor, axis: int) -> int | None:
+    shape = getattr(tensor, "shape", None)  # a GGUF ParameterGGUF reports its logical shape
+    try:
+        return int(shape[axis])
+    except (TypeError, IndexError, ValueError):
+        return None
+
+
+def _unsupported_wan_variant(sd) -> str | None:
+    """The Wan variants the Wan 2.1 / 2.2 detection would read as plain text- or image-to-video
+    (ROADMAP.md): VACE and Fun Camera by their extra blocks, the 5B family by its 48-channel
+    latent, Fun Control by an input that is neither text- (16) nor image-to-video (36)."""
+    prefix = next((key[: -len("head.modulation")] for key in sd if key.endswith("head.modulation")), None)
+    if prefix is None:
+        return None
+    if any(key.startswith(prefix + "vace_") for key in sd):
+        return "Wan VACE"
+    if any(key.startswith(prefix + "control_adapter.") for key in sd):
+        return "Wan Fun Camera"
+    head = _tensor_dim(sd.get(prefix + "head.head.weight"), 0)
+    if head is not None and head // 4 == 48:
+        return "Wan 2.2 TI2V-5B"
+    in_dim = _tensor_dim(sd.get(prefix + "patch_embedding.weight"), 1)
+    if in_dim is not None and in_dim not in (16, 36):
+        return "Wan Fun Control"
+    return None
+
+
 def refuse_unsupported_layouts(sd, path) -> None:
     for suffix, name in _UNSUPPORTED_LAYOUTS:
         if any(key == suffix or key.endswith("." + suffix) for key in sd):
             raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet")
+    if (name := _unsupported_wan_variant(sd)) is not None:
+        raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet (see ROADMAP.md)")
+
+
+def refuse_unusable_svdq(path, metadata: dict | None) -> None:
+    """An SVDQuant (Nunchaku) checkpoint this install or GPU cannot run, said before any kernel does:
+    without the package the loader failed on ``None.from_pretrained`` / ``No module named 'nunchaku'``,
+    and an FP4 file on a GPU without FP4 kernels (anything but RTX 50, sm_120) left a sticky
+    ``CUDA error: unspecified launch failure`` that broke every later job until a restart."""
+    name = os.path.basename(os.fspath(path))
+    try:
+        from nunchaku.utils import get_precision
+    except Exception as e:  # noqa: BLE001 - ImportError, or the extension failing to load
+        raise UnsupportedModelError(f"{name}: SVDQuant (Nunchaku) checkpoints need the nunchaku package ({type(e).__name__}: {e}); relaunch with --nunchaku") from None
+    if not torch.cuda.is_available():
+        raise UnsupportedModelError(f"{name}: SVDQuant (Nunchaku) checkpoints need an NVIDIA GPU")
+    import json
+
+    try:
+        config = json.loads((metadata or {}).get("quantization_config") or "{}")
+    except ValueError:
+        config = {}
+    dtype = str(((config.get("weight") or {}) if isinstance(config, dict) else {}).get("dtype") or "")
+    # Nunchaku ships FP4 kernels for sm_120 / sm_121 only (get_precision() says "fp4" there)
+    if "fp4" in dtype and get_precision() != "fp4":
+        raise UnsupportedModelError(f"{name}: an SVDQuant FP4 checkpoint cannot run on this GPU ({torch.cuda.get_device_name()}): FP4 files need an RTX 50-series GPU; use the INT4 file (svdq-int4_...)")
 
 
 def refuse_unsupported_diffusers_dir(path) -> None:
@@ -1197,6 +1254,8 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
     finally:
         memory_management.soft_empty_cache()
 
+    if getattr(guess, "nunchaku", False):
+        refuse_unusable_svdq(path, metadata)
     if getattr(guess, "nunchaku", False) and ("Z-Image" in guess.huggingface_repo or "Qwen" in guess.huggingface_repo):
         import json
 

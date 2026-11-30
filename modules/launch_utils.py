@@ -362,6 +362,32 @@ def requirements_met(requirements_file):
 CUDA_FLAVOR_MIN_DRIVER = (("cu130", 580), ("cu126", 525))
 
 
+# The Nunchaku wheels prepare_environment() points at (tonera/vitoom-nunchaku): 1.4.0 is built for
+# CUDA 13.0 + PyTorch 2.14 only (CPython 3.11-3.13, Linux x86_64 and Windows), not for the cu126
+# PyTorch the launcher picks below driver 580
+NUNCHAKU_WHEEL_BUILDS = (("cu130", "2.14"),)
+NUNCHAKU_WHEEL_PYTHONS = ("cp311", "cp312", "cp313")
+
+
+def nunchaku_wheel_problem(cuda_tag: str, torch_minor: str, python_tag: str) -> str | None:
+    """Why no published Nunchaku wheel fits this PyTorch / Python, or None when one does.
+
+    ``cuda_tag`` is torch's local version ("cu130", "cu126", "cpu", "rocm7.0"), ``torch_minor``
+    "2.14", ``python_tag`` "cp313"."""
+    if not re.fullmatch(r"cu\d{3}", cuda_tag):
+        return f"Nunchaku (SVDQuant) needs a CUDA build of PyTorch; this one is {torch_minor}+{cuda_tag}"
+    if (cuda_tag, torch_minor) in NUNCHAKU_WHEEL_BUILDS and python_tag in NUNCHAKU_WHEEL_PYTHONS:
+        return None
+    published = " or ".join(f"CUDA {c[2:-1]}.{c[-1]} + PyTorch {t}" for c, t in NUNCHAKU_WHEEL_BUILDS)
+    if not any(cuda_tag == c for c, _ in NUNCHAKU_WHEEL_BUILDS):
+        remedy = "update the NVIDIA driver to 580 or newer, then relaunch with --reinstall-torch --nunchaku (the launcher then installs the CUDA 13.0 PyTorch)"
+    elif not any(torch_minor == t for _, t in NUNCHAKU_WHEEL_BUILDS):
+        remedy = "relaunch with --reinstall-torch --nunchaku to install the launcher's PyTorch"
+    else:
+        remedy = f"use CPython {', '.join(NUNCHAKU_WHEEL_PYTHONS)}"
+    return f"no Nunchaku wheel is published for CUDA {cuda_tag[2:-1]}.{cuda_tag[-1]} + PyTorch {torch_minor} on {python_tag} (only {published}); {remedy}, or set NUNCHAKU_PACKAGE to a wheel built for this PyTorch"
+
+
 def nvidia_driver_major() -> int | None:
     """The NVIDIA driver's major version (nvidia-smi), or None without one."""
     try:
@@ -513,12 +539,17 @@ torch.ones([1], device=device).mul_(2.0).cpu()
             startup_timer.record("install flash_attn")
 
     if args.nunchaku and not is_installed("nunchaku"):
-        try:
-            run_pip(f"install {nunchaku_package}", "nunchaku")
-        except RuntimeError:
-            print("Failed to install nunchaku; Please manually install it")
+        # the default URL names a wheel for this torch / Python: when none is published, say so instead of a pip 404
+        problem = None if "NUNCHAKU_PACKAGE" in os.environ else nunchaku_wheel_problem(ver_CUDA, v_TORCH, ver_PY)
+        if problem:
+            print(f"Skipped installing nunchaku: {problem}")
         else:
-            startup_timer.record("install nunchaku")
+            try:
+                run_pip(f"install {nunchaku_package}", "nunchaku")
+            except RuntimeError:
+                print("Failed to install nunchaku; Please manually install it")
+            else:
+                startup_timer.record("install nunchaku")
 
     if args.pynvml and not is_installed("pynvml"):
         run_pip(f"install {pynvml_package}", "pynvml")
