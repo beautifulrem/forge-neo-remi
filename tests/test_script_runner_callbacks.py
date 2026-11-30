@@ -86,7 +86,7 @@ def test_after_model_load_runs_scripts_and_reports_failures(runner, monkeypatch)
     assert runner.reported == ["Error running after_model_load: broken.py"]
 
 
-def _process_images(calls, *, fail_in=None):
+def _process_images(calls, *, fail_in=None, opts=None, override_settings=None, set_config=None):
     """Run processing.py's real ``process_images`` against stubs: the module
     itself only imports inside an initialised WebUI."""
     import __future__
@@ -108,9 +108,9 @@ def _process_images(calls, *, fail_in=None):
         return run
 
     namespace = {
-        "opts": SimpleNamespace(data={}, get_default=lambda key: None),
+        "opts": opts or SimpleNamespace(data={}, get_default=lambda key: None),
         "sd_models": SimpleNamespace(checkpoint_aliases={}),
-        "set_config": lambda *args, **kwargs: None,
+        "set_config": set_config or (lambda *args, **kwargs: None),
         "manage_model_and_prompt_cache": step("load model"),
         "sd_samplers": SimpleNamespace(fix_p_invalid_sampler_and_scheduler=lambda p: None),
         "profiling": SimpleNamespace(Profiler=contextlib.nullcontext),
@@ -120,7 +120,7 @@ def _process_images(calls, *, fail_in=None):
     exec(code, namespace)  # noqa: S102 - our own source file
 
     hooks = SimpleNamespace(**{name: step(name) for name in ("before_process", "after_model_load", "cleanup")})
-    p = SimpleNamespace(scripts=hooks, override_settings={}, override_settings_restore_afterwards=True)
+    p = SimpleNamespace(scripts=hooks, override_settings=dict(override_settings or {}), override_settings_restore_afterwards=True)
     return namespace["process_images"](p)
 
 
@@ -136,3 +136,20 @@ def test_process_images_runs_cleanup_even_when_the_run_raises(fail_in):
     with pytest.raises(RuntimeError, match=fail_in):
         _process_images(calls, fail_in=fail_in)
     assert calls[-2:] == [fail_in, "cleanup"]
+
+
+def test_override_of_a_never_saved_setting_is_restored_to_its_default():
+    """An API ``override_settings`` entry for a setting not in config.json (only its default so far) is undone
+    after the request like any other; upstream skipped it, so ``qwen_shift: 3`` stuck for every later request."""
+    data = {"saved": 1}
+    labels = {"saved": SimpleNamespace(default=0), "qwen_shift": SimpleNamespace(default=1.15)}
+    opts = SimpleNamespace(data=data, data_labels=labels, get_default=lambda key: labels[key].default)
+    applied = []
+
+    def set_config(req, **kwargs):
+        applied.append(dict(req))
+        data.update(req)
+
+    _process_images([], opts=opts, override_settings={"qwen_shift": 3.0, "saved": 2}, set_config=set_config)
+    assert applied == [{"qwen_shift": 3.0, "saved": 2}, {"qwen_shift": 1.15, "saved": 1}]
+    assert data == {"saved": 1, "qwen_shift": 1.15}
