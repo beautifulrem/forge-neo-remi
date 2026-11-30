@@ -373,7 +373,7 @@ def test_qwen_image_preserves_per_item_prompt_batch():
 
     engine = object.__new__(QwenImage)
     recorded: list[tuple[list[str], int]] = []
-    engine.encode_vision = lambda img, idx, single=False: (img, img, f"Picture {idx + 1}: <vision>")
+    engine.encode_vision = lambda img, idx, single=False, latent=True: (img, img if latent else None, f"Picture {idx + 1}: <vision>")
     engine.text_processing_engine_qwen = lambda prompts, images=None, vision_in_template=True: (
         recorded.append((list(prompts), len(images or []))),
         [torch.ones(1, 2, 4) for _ in prompts],

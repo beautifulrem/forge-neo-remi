@@ -1434,7 +1434,7 @@ def _set_qwen_edit_ref_method(path: os.PathLike, guess) -> None:
         if guess.unet_config.get("default_ref_method") != TIMESTEP_ZERO:
             backend.args.dynamic_args.qwen_edit_single = backend.args.dynamic_args.edit and is_first_qwen_image_edit(path)
             return
-    backend.args.dynamic_args.qwen_edit_single =backend.args.dynamic_args.edit and guess.unet_config.get("default_ref_method") != TIMESTEP_ZERO and is_first_qwen_image_edit(path)
+    backend.args.dynamic_args.qwen_edit_single = backend.args.dynamic_args.edit and guess.unet_config.get("default_ref_method") != TIMESTEP_ZERO and is_first_qwen_image_edit(path)
     if guess.unet_config.get("default_ref_method") == TIMESTEP_ZERO:
         backend.args.dynamic_args.edit = True  # only the edit model carries the marker (Rapid-AIO merges have no "edit" in the name)
     elif backend.args.dynamic_args.edit and "2511" in os.path.basename(os.path.normpath(os.fspath(path))):

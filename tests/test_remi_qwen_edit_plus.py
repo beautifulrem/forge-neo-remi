@@ -21,11 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOKENIZER = ROOT / "backend" / "huggingface" / "Qwen" / "Qwen-Image" / "tokenizer"
 PAD, VISION_START = 151655, 151652
 PROMPT = "The woman in Picture 1 stands in front of the bakery in Picture 3, holding the teapot from Picture 2."
-PLUS_TEMPLATE = (
-    "<|im_start|>system\nDescribe the key features of the input image (color, shape, size, texture, objects, background), then explain how the user's text"
-    " instruction should alter or modify the image. Generate a new image that meets the user's requirements while maintaining consistency with the original"
-    " input where appropriate.<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n"
-)
+PLUS_TEMPLATE = "<|im_start|>system\nDescribe the key features of the input image (color, shape, size, texture, objects, background), then explain how the user's text instruction should alter or modify the image. Generate a new image that meets the user's requirements while maintaining consistency with the original input where appropriate.<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n"
 PREPROCESSOR = {"do_convert_rgb": True, "do_normalize": True, "do_rescale": True, "do_resize": True, "image_mean": [0.48145466, 0.4578275, 0.40821073], "image_std": [0.26862954, 0.26130258, 0.27577711], "max_pixels": 12845056, "min_pixels": 3136, "merge_size": 2, "patch_size": 14, "resample": 3, "rescale_factor": 1 / 255, "temporal_patch_size": 2}
 
 
@@ -98,9 +94,17 @@ class _Capture(torch.nn.Module):
         return (embeds,)
 
 
-def _remi(processor, monkeypatch, images, prompt=PROMPT):
-    """Runs QwenImage.get_learned_conditioning_with_image with the real tokenizer and engine; returns the token
-    ids (images expanded to their pad tokens), the 3D position ids, the pixel values and the VAE inputs."""
+class _Prompts(list):
+    def __init__(self, texts, negative):
+        super().__init__(texts)
+        self.is_negative_prompt = negative
+
+
+def _remi(processor, monkeypatch, images, prompt=PROMPT, negative=False):
+    """Runs QwenImage.get_learned_conditioning_with_image with the real tokenizer and engine (with ``negative``,
+    get_learned_conditioning for the negative prompt, the first image as img2img's); returns the token ids (images
+    expanded to their pad tokens), the 3D position ids, the pixel values and the VAE inputs."""
+    from backend import memory_management
     from backend.diffusion_engine import qwen as qwen_engine
     from backend.nn.llm import llama
     from backend.text_processing import qwen_image_engine
@@ -114,8 +118,17 @@ def _remi(processor, monkeypatch, images, prompt=PROMPT):
     vae = types.SimpleNamespace(encode=lambda x: vae_inputs.append(x) or torch.zeros(1, 16, 1, 1), first_stage_model=types.SimpleNamespace(process_in=lambda s: s))
     model = qwen_engine.QwenImage.__new__(qwen_engine.QwenImage)
     model.text_processing_engine_qwen = engine
-    model.forge_objects = types.SimpleNamespace(vae=vae)
-    model.get_learned_conditioning_with_image([prompt], [_tensor(im) for im in images])
+    model.forge_objects = types.SimpleNamespace(vae=vae, clip=types.SimpleNamespace(patcher=None))
+    tensors = [_tensor(im) for im in images]
+    if negative:
+        monkeypatch.setattr(memory_management, "load_model_gpu", lambda *a, **k: None)
+        dynamic_args.edit, dynamic_args.ref_latents = True, []
+        model.ini_latent, model.ref_latents = tensors[0], tensors[1:]
+        model.get_learned_conditioning(_Prompts([prompt], negative=True))
+        assert model.ini_latent is tensors[0], "the negative prompt leaves img2img's image to the positive"
+        assert dynamic_args.ref_latents == [], "the negative prompt sets no reference latents"
+    else:
+        model.get_learned_conditioning_with_image([prompt], tensors)
     dynamic_args.ref_latents = []
 
     stub = llama.Qwen25_7BVLI.__new__(llama.Qwen25_7BVLI)
@@ -331,3 +344,166 @@ def test_nunchaku_embeds_references_as_the_bf16_model():
     with pytest.raises(Embedded):
         svdq.NunchakuQwenImageTransformer2DModel.forward(fake, x, t, torch.zeros(1, 9, 64))
     assert calls and calls[0][0] is x and calls[0][1] is t
+
+
+# region the negative prompt and true CFG against QwenImageEditPlusPipeline
+
+NEGATIVE = "blurry, low quality"
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_negative_prompt_sees_the_images(processor, monkeypatch, clean_edit_args, count):
+    """QwenImageEditPlusPipeline encodes negative_prompt with image=condition_images (the edit template and its
+    "Picture N:" blocks); Remi encoded it as a text-to-image prompt, so true CFG pushed away from the references."""
+    dynamic_args.qwen_edit_single = False
+    images = _images()[:count]
+    inputs, position_ids = _reference(processor, images, prompt=NEGATIVE)
+    ids, positions, pixels, vae_inputs = _remi(processor, monkeypatch, images, prompt=NEGATIVE, negative=True)
+    assert ids == inputs["input_ids"][0].tolist()
+    torch.testing.assert_close(positions.long(), position_ids.long())
+    assert len(pixels) == count
+    assert vae_inputs == [], "the negative prompt needs no VAE encode"
+
+
+def test_negative_prompt_without_edit_is_text_only(monkeypatch, clean_edit_args):
+    from backend import memory_management
+    from backend.diffusion_engine import qwen as qwen_engine
+
+    monkeypatch.setattr(memory_management, "load_model_gpu", lambda *a, **k: None)
+    calls = []
+    model = qwen_engine.QwenImage.__new__(qwen_engine.QwenImage)
+    model.text_processing_engine_qwen = lambda prompt, **kw: calls.append((list(prompt), kw)) or "cond"
+    model.forge_objects = types.SimpleNamespace(clip=types.SimpleNamespace(patcher=None))
+    model.ini_latent, model.ref_latents = torch.zeros(1, 3, 8, 8), []
+    dynamic_args.edit, dynamic_args.ref_latents = False, []
+    assert model.get_learned_conditioning(_Prompts([NEGATIVE], negative=True)) == "cond"
+    assert calls == [([NEGATIVE], {})]
+
+
+def _pack(v):  # diffusers QwenImagePipeline._pack_latents: (B, C, H, W) -> (B, H/2 * W/2, C * 4)
+    b, c, h, w = v.shape
+    return v.view(b, c, h // 2, 2, w // 2, 2).permute(0, 2, 4, 1, 3, 5).reshape(b, (h // 2) * (w // 2), c * 4)
+
+
+def _unpack(v, h, w):
+    b, _, d = v.shape
+    return v.view(b, h // 2, w // 2, d // 4, 2, 2).permute(0, 3, 1, 4, 2, 5).reshape(b, d // 4, h, w)
+
+
+def _cfg_args(scale, generator):
+    x, cond, uncond = (torch.randn(2, 16, 6, 10, generator=generator) for _ in range(3))
+    sigma = torch.tensor([0.7, 0.7])
+    denoised = uncond + (cond - uncond) * scale  # sampling_function's CFG
+    return {"denoised": denoised, "cond_denoised": cond, "uncond_denoised": uncond, "cond_scale": scale, "sigma": sigma, "input": x}
+
+
+@pytest.mark.parametrize("ndim", [4, 5])
+def test_true_cfg_norm_matches_edit_plus(clean_edit_args, ndim):
+    """QwenImageEditPlusPipeline: noise_pred = comb_pred * (norm(cond) / norm(comb_pred)), per packed token; the
+    sampler hands Qwen's latents over as (B, C, 1, H, W)."""
+    from backend.diffusion_engine.qwen import true_cfg_norm
+
+    dynamic_args.edit, dynamic_args.ref_latents = True, [torch.zeros(1)]
+    args = _cfg_args(4.0, torch.Generator().manual_seed(0))
+    x, s = args["input"], args["sigma"].reshape(-1, 1, 1, 1)
+    v_cond, v_uncond = (x - args["cond_denoised"]) / s, (x - args["uncond_denoised"]) / s
+    comb = _pack(v_uncond + 4.0 * (v_cond - v_uncond))
+    noise = comb * (torch.norm(_pack(v_cond), dim=-1, keepdim=True) / torch.norm(comb, dim=-1, keepdim=True))
+    expected = x - _unpack(noise, 6, 10) * s
+    if ndim == 5:
+        args = {k: v.unsqueeze(2) if k in ("denoised", "cond_denoised", "uncond_denoised", "input") else v for k, v in args.items()}
+        expected = expected.unsqueeze(2)
+    torch.testing.assert_close(true_cfg_norm(args), expected, rtol=1e-5, atol=1e-5)
+    assert not torch.allclose(args["denoised"], expected, atol=1e-3), "the rescale changes the plain CFG result"
+
+
+def test_true_cfg_norm_odd_latent_pads_the_patch():
+    from backend.diffusion_engine.qwen import _patch_norm
+
+    v = torch.randn(1, 16, 5, 7)
+    norm = _patch_norm(v)
+    padded = torch.nn.functional.pad(v, (0, 1, 0, 1))
+    expected = torch.norm(_pack(padded), dim=-1, keepdim=True).expand(-1, -1, 64)
+    torch.testing.assert_close(norm, _unpack(expected, 6, 8)[:, :1, :5, :7], rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.parametrize(("scale", "edit", "refs"), [(1.0, True, True), (4.0, False, True), (4.0, True, False)])
+def test_true_cfg_norm_leaves_other_cases(clean_edit_args, scale, edit, refs):
+    """CFG 1, text-to-image and an edit model without references keep the plain CFG result."""
+    from backend.diffusion_engine.qwen import true_cfg_norm
+
+    dynamic_args.edit, dynamic_args.ref_latents = edit, [torch.zeros(1)] if refs else []
+    args = _cfg_args(scale, torch.Generator().manual_seed(1))
+    assert true_cfg_norm(args) is args["denoised"]
+
+
+def test_engine_installs_true_cfg_norm(monkeypatch):
+    from backend.diffusion_engine import qwen as qwen_engine
+
+    installed = []
+    unet = types.SimpleNamespace(set_model_sampler_post_cfg_function=installed.append)
+    clip = types.SimpleNamespace(cond_stage_model=types.SimpleNamespace(qwen25_7b=None), tokenizer=types.SimpleNamespace(qwen25_7b=None))
+    monkeypatch.setattr(qwen_engine, "CLIP", lambda **k: clip)
+    monkeypatch.setattr(qwen_engine, "VAE", lambda **k: None)
+    monkeypatch.setattr(qwen_engine.UnetPatcher, "from_model", staticmethod(lambda **k: unet))
+    monkeypatch.setattr(qwen_engine, "Qwen25VL7BEngine", lambda **k: None)
+    monkeypatch.setattr(qwen_engine.QwenImage, "_get_predictor", lambda self: None)
+    config = types.SimpleNamespace(latent_format=None, inpaint_model=lambda: False)
+    components = {"text_encoder": None, "tokenizer": None, "vae": types.SimpleNamespace(), "transformer": None}
+    qwen_engine.QwenImage(config, components)
+    assert installed == [qwen_engine.true_cfg_norm]
+
+
+# endregion
+
+# region the Qwen-Image shift setting
+
+
+class _Predictor:
+    def __init__(self, shift):
+        self.shift, self.calls = shift, []
+
+    def set_parameters(self, *, shift=None):
+        self.calls.append(shift)
+        self.shift = shift
+
+
+def _shift_model(monkeypatch, value):
+    from backend.diffusion_engine import qwen as qwen_engine
+    from modules import shared
+
+    opts = types.SimpleNamespace() if value is None else types.SimpleNamespace(qwen_shift=value)
+    monkeypatch.setattr(shared, "opts", opts, raising=False)
+    model = qwen_engine.QwenImage.__new__(qwen_engine.QwenImage)
+    predictor = _Predictor(1.15)
+    model.forge_objects = types.SimpleNamespace(unet=types.SimpleNamespace(model=types.SimpleNamespace(predictor=predictor)))
+    model.use_shift = False
+    return model, predictor
+
+
+def test_shift_setting_reaches_the_predictor(monkeypatch):
+    """[Qwen-Image] Shift sets the flow shift; the API's distilled_cfg_scale (3.5 by default) does not."""
+    model, predictor = _shift_model(monkeypatch, 3.0)
+    model.set_shift(shift=3.5, width=1024, height=1024)
+    assert predictor.shift == 3.0
+    assert model.shift_infotext() == {"Qwen shift": 3.0}
+
+
+@pytest.mark.parametrize("value", [None, 1.15])
+def test_shift_default_is_unchanged(monkeypatch, value):
+    model, predictor = _shift_model(monkeypatch, value)
+    model.set_shift(shift=3.5, width=1024, height=1024)
+    assert predictor.shift == 1.15 and predictor.calls == []
+    assert model.shift_infotext() == {}
+
+
+def test_shift_setting_is_declared():
+    import json
+
+    source = (ROOT / "modules" / "shared_options.py").read_text(encoding="utf-8")
+    assert '"qwen_shift": OptionInfo(1.15, "[Qwen-Image] Shift"' in source
+    zh = json.loads((ROOT / "localizations" / "zh_CN.json").read_text(encoding="utf-8"))
+    assert "[Qwen-Image] Shift" in zh
+
+
+# endregion

@@ -455,6 +455,7 @@ class StableDiffusionProcessing:
             krea2_edit.cache_token(),  # the reference fit / grounding size it encodes, and its infotext
             getattr(opts, "fibo_do_reference", None) if args.dynamic_args.fibo else None,  # Fibo 2.0 encodes the images to edit in the prompt
             getattr(opts, "zimage_do_reference", None) if getattr(args.dynamic_args, "zimage_omni", False) else None,  # Z-Image-Omni / Edit: the prompt layout around the references
+            getattr(opts, "qwen_edit_prompt_format", None) if args.dynamic_args.edit else None,  # Qwen-Image-Edit: the prompt layout around the references
         )
 
     def get_conds_with_caching(self, function: prompt_parser.get_learned_conditioning | prompt_parser.get_multicond_learned_conditioning, required_prompts, steps, caches, extra_network_data, hires_steps=None):
@@ -784,6 +785,8 @@ def create_infotext(p: "StableDiffusionProcessing", all_prompts, all_seeds, all_
         generation_params["Distilled CFG Scale"] = p.distilled_cfg_scale
     if p.sd_model.use_shift:
         generation_params["Shift"] = p.distilled_cfg_scale
+    if (shift_infotext := getattr(p.sd_model, "shift_infotext", None)) is not None:
+        generation_params.update(shift_infotext())  # Remi: [Qwen-Image] Shift
 
     generation_params.update(
         {

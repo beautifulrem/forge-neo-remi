@@ -42,6 +42,45 @@ def single_image_prompt(count: int) -> bool:
     return bool(dynamic_args.qwen_edit_single)
 
 
+DEFAULT_SHIFT = 1.15
+"""Qwen-Image's flow shift (``model_list.QwenImage.sampling_settings``): the **[Qwen-Image] Shift** default (Remi)"""
+
+
+def qwen_shift() -> float:
+    try:
+        from modules.shared import opts
+
+        return float(getattr(opts, "qwen_shift", DEFAULT_SHIFT) or DEFAULT_SHIFT)
+    except Exception:  # the backend without the WebUI (tests, tools)
+        return DEFAULT_SHIFT
+
+
+def _patch_norm(v: torch.Tensor) -> torch.Tensor:
+    """The norm of each 2x2 latent patch over all channels (a token of the DiT), broadcast back to ``v``'s shape."""
+    h, w = v.shape[-2:]
+    sq = torch.nn.functional.pad(v.float().pow(2).sum(dim=1, keepdim=True), (0, w % 2, 0, h % 2))
+    lead = sq.shape[:-2]
+    sq = sq.reshape(-1, 1, sq.shape[-2], sq.shape[-1])
+    norm = torch.nn.functional.avg_pool2d(sq, 2).mul(4).sqrt()
+    norm = norm.repeat_interleave(2, dim=-2).repeat_interleave(2, dim=-1)[..., :h, :w]
+    return norm.reshape(*lead, h, w)
+
+
+def true_cfg_norm(args: dict) -> torch.Tensor:
+    """QwenImageEditPlusPipeline's true CFG: the guided velocity rescaled, token by token (2x2 latent patch), to the
+    norm of the conditional velocity (Remi; ComfyUI's edit workflows add CFGNorm for the same)."""
+    denoised = args["denoised"]
+    cond, uncond = args.get("cond_denoised"), args.get("uncond_denoised")
+    if args["cond_scale"] <= 1.0 or cond is None or uncond is None or not (dynamic_args.edit and dynamic_args.ref_latents):
+        return denoised
+    x = args["input"]
+    sigma = args["sigma"].reshape(-1, *([1] * (x.ndim - 1))).to(torch.float32)
+    v_cfg = (x.float() - denoised.float()) / sigma
+    v_cond = (x.float() - cond.float()) / sigma
+    v = v_cfg * (_patch_norm(v_cond) / _patch_norm(v_cfg).clamp_min(1e-12))
+    return (x.float() - v * sigma).to(denoised.dtype)
+
+
 def target_size(height: int, width: int, area: int, multiple: int = 32) -> tuple[int, int]:
     """diffusers' calculate_dimensions: the size of ``area`` pixels at the image's aspect ratio, sides rounded to ``multiple``."""
     ratio = width / height
@@ -74,6 +113,7 @@ class QwenImage(ForgeDiffusionEngine):
         k_predictor = self._get_predictor()
 
         unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
+        unet.set_model_sampler_post_cfg_function(true_cfg_norm)  # Remi: Qwen-Image-Edit's true-CFG rescale
 
         self.text_processing_engine_qwen = Qwen25VL7BEngine(
             text_encoder=clip.cond_stage_model.qwen25_7b,
@@ -86,37 +126,54 @@ class QwenImage(ForgeDiffusionEngine):
 
         self.is_wan = True
 
+    def set_shift(self, shift: float, *args, **kwargs):
+        # Remi: [Qwen-Image] Shift (a setting, so the API's Distilled CFG / Shift default of 3.5 does not reach it)
+        value = qwen_shift()
+        predictor = self.forge_objects.unet.model.predictor
+        if not math.isclose(float(predictor.shift), value):
+            predictor.set_parameters(shift=value)
+
+    def shift_infotext(self) -> dict:
+        """``create_infotext``'s "Qwen shift", written only when it is not the default (Remi)"""
+        value = qwen_shift()
+        return {} if math.isclose(value, DEFAULT_SHIFT) else {"Qwen shift": value}
+
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
 
-        if not prompt.is_negative_prompt:
-            _references = [*self.ref_latents]
-            if self.ini_latent is not None:
-                _references.insert(0, self.ini_latent)
-                self.ini_latent = None
+        _references = [*self.ref_latents]
+        if self.ini_latent is not None:
+            _references.insert(0, self.ini_latent)
 
+        if prompt.is_negative_prompt:
+            # Remi: the negative prompt sees the same images in the same template, as QwenImageEditPlusPipeline's
+            # (it was the text-to-image template without them); it leaves the reference latents to the positive
             if dynamic_args.edit and bool(_references):
-                return self.get_learned_conditioning_with_image(prompt, _references)
-            else:
-                dynamic_args.ref_latents.clear()
+                return self.get_learned_conditioning_with_image(prompt, _references, negative=True)
+            return self.text_processing_engine_qwen(prompt)
 
+        self.ini_latent = None
+        if dynamic_args.edit and bool(_references):
+            return self.get_learned_conditioning_with_image(prompt, _references)
+        dynamic_args.ref_latents.clear()
         return self.text_processing_engine_qwen(prompt)
 
     @torch.inference_mode()
-    def get_learned_conditioning_with_image(self, prompt: list[str], images: list[torch.Tensor]):
+    def get_learned_conditioning_with_image(self, prompt: list[str], images: list[torch.Tensor], negative: bool = False):
         # Remi: QwenImageEditPlusPipeline's prompt, "Picture 1: <vision>Picture 2: <vision>...<prompt>" in a template
         # without a vision block of its own (it was "<vision>Picture 0: <vision>\n...": one image too many, each
         # label one early); the first Qwen-Image-Edit's single image keeps the template's block, unlabelled
         single = single_image_prompt(len(images))
         images_vl, ref_latents, image_prompts = [], [], []
         for i, image in enumerate(images):
-            v, r, p = self.encode_vision(image, i, single)
+            v, r, p = self.encode_vision(image, i, single, latent=not negative)
             images_vl.append(v)
             ref_latents.append(r)
             image_prompts.append(p)
 
-        dynamic_args.ref_latents = ref_latents.copy()
+        if not negative:
+            dynamic_args.ref_latents = ref_latents.copy()
         prompts = [prompt] if isinstance(prompt, str) else list(prompt)
         prefix = "" if single else "".join(image_prompts)
         return self.text_processing_engine_qwen([prefix + item for item in prompts], images=images_vl, vision_in_template=single)
@@ -127,7 +184,7 @@ class QwenImage(ForgeDiffusionEngine):
         return token_count, max(999, token_count)
 
     @torch.inference_mode()
-    def encode_vision(self, image: torch.Tensor, i: int, single: bool = False) -> tuple[torch.Tensor, torch.Tensor, str]:
+    def encode_vision(self, image: torch.Tensor, i: int, single: bool = False, latent: bool = True) -> tuple[torch.Tensor, torch.Tensor | None, str]:
         # Remi: sizes and resampling of QwenImageEditPlusPipeline: the text encoder sees the image at 384x384 pixels'
         # area, the VAE at 1024x1024's (sides rounded to 32, the reference size limit applied), both resized with
         # Lanczos on the 8-bit image; QwenImageEditPipeline (the first Edit, ``single``) gives both the VAE's image
@@ -140,8 +197,10 @@ class QwenImage(ForgeDiffusionEngine):
         s = resize_lanczos(samples, *target_size(height, width, side * side))
         _vision = (s if single else resize_lanczos(samples, *target_size(height, width, 384 * 384))).movedim(1, -1)
 
-        sample = self.forge_objects.vae.encode(s.movedim(1, -1))
-        _latent = self.forge_objects.vae.first_stage_model.process_in(sample)
+        _latent = None
+        if latent:  # the negative prompt needs only the text encoder's view
+            sample = self.forge_objects.vae.encode(s.movedim(1, -1))
+            _latent = self.forge_objects.vae.first_stage_model.process_in(sample)
 
         _prompt = f"Picture {i + 1}: {VISION_BLOCK}"
 
