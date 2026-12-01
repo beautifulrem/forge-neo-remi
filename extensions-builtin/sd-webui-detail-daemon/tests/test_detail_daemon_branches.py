@@ -375,7 +375,8 @@ INPUT_READERS = {"Lumina 2": (0.497, 0.528), "Flux": (0.601, 0.613), "Z-Image": 
 
 def test_the_fade_share_limit_sits_in_the_measured_gap_with_margin(dd):
     """Every measured share is on its side of FADE_SHARE_LIMIT by at least 0.05, more than the
-    seed-to-seed spread (up to 0.04); at 0.65 Z-Image's first-call share was 0.01 below it."""
+    seed-to-seed spread (up to 0.04); a limit of 0.65 left Z-Image's first txt2img share (0.64)
+    0.01 below it."""
     assert min(min(v) for v in SIGMA_READERS.values()) - dd.FADE_SHARE_LIMIT >= 0.05
     assert dd.FADE_SHARE_LIMIT - max(max(v) for v in INPUT_READERS.values()) >= 0.05
 
