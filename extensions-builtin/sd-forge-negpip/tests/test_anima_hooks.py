@@ -420,7 +420,7 @@ def test_cross_attention_hook_appends_the_transferred_tokens_per_row(class_hook)
     torch.testing.assert_close(captured["k"][:, :3], plain_k)
     torch.testing.assert_close(captured["k"][0, 3:], k_extra[0])
     torch.testing.assert_close(captured["v"][0, 3:], v_extra[0] * weight[0].unsqueeze(-1) * negpip_anima.TRANSFER_V_SCALE)
-    assert negpip_anima.TRANSFER_V_SCALE == 0.5  # measured: at |weight| the concept took the scene over
+    assert negpip_anima.TRANSFER_V_SCALE == 0.25  # measured: SDXL NegPiP's share of the concept (0.5: twice it)
     assert captured["k"][1, 3:].abs().sum() == 0 and captured["v"][1, 3:].abs().sum() == 0
 
     attention(x, context, None, {**options, NEGPIP_CONTEXT_MASK_KEY: torch.ones(1, 3, 1)})  # a swapped-in context

@@ -240,9 +240,21 @@ def _hook_dit_forward(dit: "Anima", remove: bool):
 # past 2 it broke the 2B's image ((red:-2.5): a collage), where SDXL's stays whole at -2.5.
 K_FACTOR_CAP = 2.0
 # Anima's depth-expanded models (2.9B, 3.8B: more blocks than the 2B's 28) take a negative
-# token's K factor 4/3 larger: a deliberate calibration, measured on 3.8B, where -1.5 left a red
-# dress red that it removes on 2B (the attention share, V size and logit spread of the negative
-# token matched on both models, so the per-layer arithmetic does not explain it).
+# token's K factor 4/3 larger: a calibration measured on 3.8B. The K that removes the red of
+# "a girl in a red dress" at (red:-1.5) (red below 0.1 of the image without it, per seed) is
+# 1.25-1.5 on 2B, 1.5-1.75 on 2.9B and 3.8B. The depth is not the cause, the text path is: the
+# heads, head size and key norms are 2B's in every copied block, the context is padded to 512 on
+# all, and on 2.9B zeroing every inserted block (self-attention, cross-attention, MLP, or all)
+# kept its threshold. 2.9B's only other difference from 2B is a retrained LLM adapter (3.8B has
+# a new text encoder and connector); swapping the adapters moved the threshold with them (8
+# seeds, red removed at K 1.25 and at K 1.5: 2B 3 and 8, 2B with 2.9B's adapter 1 and 5, 2.9B
+# with 2B's adapter 2 and 8, 2.9B 0 and 5), and 2.9B with 2B's adapter and its inserted blocks
+# zeroed is 2B, image for image. With 2.9B's adapter the dress is redder without NegPiP (red
+# 1.1-1.3 times 2B's, 3.8B 1.5), so the negative token has more to undo; its share of the
+# cross-attention output does not follow the adapter (2B 0.027, 2.9B 0.026, swapped 0.030 and
+# 0.026). No setting of the model's config tells a retrained text path, so the depth stands in
+# for it: both depth-expanded releases retrain theirs. At 4/3 2.9B's -1.5 gets K 2 (red removed
+# on 4 of 4 seeds, image whole) where about 1.15 would do.
 DEPTH_EXPANDED_K_GAIN = 4.0 / 3.0
 REFERENCE_BLOCKS = 28
 
@@ -339,12 +351,19 @@ def _rows_like(value: torch.Tensor, batch: int) -> Optional[torch.Tensor]:
     return value.repeat(batch // value.shape[0], *([1] * (value.ndim - 1)))
 
 
-# A transferred token's V: its |weight| times this. At |weight| (K 1) (aqua hair:-1.5) in the
-# negative prompt already gave the hair the positive prompt's colour and (red:-1.5) filled a
-# white dress's field with red flowers; half kept the dress white with a few red petals (SDXL:
-# white) and still turned the hair aqua at -1.5 to -2.5 with the image intact (2B, two seeds).
-# A K at |weight| as well (the positive prompt's K factor) broke the image at -2.
-TRANSFER_V_SCALE = 0.5
+# A transferred token's V: its |weight| times this, set to SDXL's NegPiP, the reference.
+# Measured as the share of "aqua hair" in the positive prompt that (aqua hair:w) in the negative
+# prompt brings in (cyan score, 4 seeds, CFG 7): SDXL 0.44 / 0.51 / 0.51 at -1.5 / -2 / -2.5
+# (per seed 0.13 to 1.06: aqua eyes and a cyan cast, or the hair itself). Anima 2B's share follows
+# this scale times |weight| (p): about 0 up to p 0.3, then 0.45 / 0.53 / 0.8 / 1.13 at p 0.45 /
+# 0.5 / 0.6 / 1.25, at CFG 3 as at 6. At 0.5 Anima brought in about twice SDXL's share (0.83 to
+# 1.13); 0.25 matches SDXL's mean over the three weights: measured at 0.25, 2B 0.14 / 0.54 /
+# 0.71 (at -1.5 a teal tint on 3 of 4 seeds), 3.8B 0.18 / 0.73 / 0.99. The shapes differ: SDXL's share
+# barely changes with the weight, while Anima's starts at a threshold, so at 0.25 -1.5 does
+# less than on SDXL and -2.5 does more. A white dress with (red:-1.5) stays white at 0.1 to
+# 0.3. At |weight| (scale 1) the concept took the scene over (a red flower field), and a K at
+# |weight| as well (the positive prompt's K factor) broke the image at -2.
+TRANSFER_V_SCALE = 0.25
 
 
 def _with_transferred(attention: SelfCrossAttention, k: torch.Tensor, v: torch.Tensor, options: dict):
@@ -376,8 +395,9 @@ def _cond_tensor(entry: dict, key: str):
 def transfer_negative_prompt_negatives(model, x, timestep, uncond, cond, cond_scale, model_options, seed):
     """A ``conditioning_modifiers`` entry: the negative prompt's negative-weighted text moves to
     the positive side. Each uncond row's negative tokens leave its context (zeroed, as padding)
-    and ride with the cond rows of the same image as extra context the attention hook appends at
-    their |weight|.
+    and ride with the cond rows of the same image as extra context the attention hook appends,
+    its value at ``TRANSFER_V_SCALE`` times their |weight|: the upstream NegPiP README's "positive
+    effect", at the strength SDXL's NegPiP gives it.
 
     The SD NegPiP keeps such a token in the uncond with V negated; under CFG,
     ``uncond + s * (cond - uncond)``, that adds ``(s - 1)`` times the token's attention output,
