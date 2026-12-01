@@ -103,6 +103,22 @@ def get_weight_and_bias(layer: torch.nn.Module) -> tuple[torch.Tensor, torch.Ten
     return weight, bias
 
 
+def _apply_functions(tensor: torch.Tensor, functions: list[Callable], dtype: torch.dtype | None) -> torch.Tensor:
+    """Remi: a streamed layer's LoRA (``LowVramPatch`` with ``takes_storage_dtype``) merges on the weight
+    in its storage dtype, as a resident layer's merge does (``ModelPatcher.patch_weight_to_device``), before
+    the cast to the compute dtype; every other function runs after the cast, as upstream."""
+
+    for f in functions:
+        if getattr(f, "takes_storage_dtype", False):
+            tensor = f(tensor)
+    if dtype is not None:
+        tensor = tensor.to(dtype=dtype)
+    for f in functions:
+        if not getattr(f, "takes_storage_dtype", False):
+            tensor = f(tensor)
+    return tensor
+
+
 def weights_manual_cast(
     layer: Union[torch.nn.Module, "ForgeWeights"],
     x: torch.Tensor = None,
@@ -176,18 +192,12 @@ def weights_manual_cast(
             weight = weight.dequantize()
         if weight_fn is not None:
             weight = weight_fn(weight)
-        if not skip_weight_dtype:
-            weight = weight.to(dtype=target_dtype)
-        for f in layer.weight_function:
-            weight = f(weight)
+        weight = _apply_functions(weight, layer.weight_function, None if skip_weight_dtype else target_dtype)
 
     if bias_has_function:
         if bias_fn is not None:
             bias = bias_fn(bias)
-        if not skip_bias_dtype:
-            bias = bias.to(dtype=target_dtype)
-        for f in layer.bias_function:
-            bias = f(bias)
+        bias = _apply_functions(bias, layer.bias_function, None if skip_bias_dtype else target_dtype)
 
     return weight, bias, (offload_stream, weight_a, bias_a)
 

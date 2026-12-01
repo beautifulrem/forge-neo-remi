@@ -89,12 +89,54 @@ def wipe_lowvram_weight(m: "ForgeWeights"):
 
 
 class LowVramPatch:
-    def __init__(self, key, patches):
+    """A LoRA on a streamed (low-VRAM) layer, merged each time the layer runs.
+
+    Remi: with ``storage_dtype`` (a plain float weight) it computes exactly what
+    ``ModelPatcher.patch_weight_to_device`` bakes into a resident layer: the merge in
+    ``lora_compute_dtype``, rounded to the storage dtype with the key's seed.
+    ``weights_manual_cast`` then hands it the weight in that storage dtype
+    (``takes_storage_dtype``) and casts the result to the compute dtype, so a layer
+    gives the same output whether it is resident or streamed and the low-VRAM split
+    no longer changes the image. Without it (quantized / GGUF weights, which bake
+    through their own set/convert functions) the merge runs in the compute dtype,
+    as upstream."""
+
+    def __init__(self, key, patches, storage_dtype: torch.dtype = None):
         self.key = key
         self.patches = patches
+        self.storage_dtype = storage_dtype
+
+    @property
+    def takes_storage_dtype(self) -> bool:
+        return self.storage_dtype is not None
 
     def __call__(self, weight):
-        return merge_lora_to_weight(self.patches[self.key], weight, self.key, computation_dtype=weight.dtype)
+        if self.storage_dtype is None or weight.dtype != self.storage_dtype:
+            return merge_lora_to_weight(self.patches[self.key], weight, self.key, computation_dtype=weight.dtype)
+        temp_dtype = _lora_temp_dtype(weight.device, weight.dtype)
+        out = merge_lora_to_weight(self.patches[self.key], weight.to(temp_dtype, copy=True), self.key)
+        return stochastic_rounding(out, weight.dtype, seed=string_to_seed(self.key))
+
+
+def _lora_temp_dtype(device: torch.device, weight_dtype: torch.dtype) -> torch.dtype:
+    """The dtype a LoRA merges in on ``device`` (resident and streamed alike)."""
+
+    temp_dtype = memory_management.lora_compute_dtype(device)
+    if temp_dtype == torch.float16 and weight_dtype == torch.bfloat16:
+        # fp16 cannot hold bf16 weights: below 6.1e-5 they lose bits or flush to
+        # zero, so even a strength-0 LoRA changed 0.06-0.27% of Anima's weights.
+        temp_dtype = torch.float32
+    return temp_dtype
+
+
+def _lowvram_storage_dtype(model, key) -> torch.dtype | None:
+    """The storage dtype a streamed LoRA rounds to like a resident one, or None when the
+    weight bakes through its own set / convert function (quantized) or is not a plain float tensor."""
+
+    weight, set_func, convert_func = get_key_weight(model, key)
+    if set_func is not None or convert_func is not None or type(weight) not in (torch.Tensor, torch.nn.Parameter):
+        return None
+    return weight.dtype if weight.dtype.is_floating_point else None
 
 
 class OnlineLoRAPatch:
@@ -453,11 +495,7 @@ class ModelPatcher:
         if key not in self.backup and not return_weight:
             self.backup[key] = collections.namedtuple("Dimension", ["weight", "inplace_update"])(weight.to(device=self.offload_device, copy=inplace_update), inplace_update)
 
-        temp_dtype = memory_management.lora_compute_dtype(device_to) if key in self.patches else None
-        if temp_dtype == torch.float16 and weight.dtype == torch.bfloat16:
-            # fp16 cannot hold bf16 weights: below 6.1e-5 they lose bits or flush to
-            # zero, so even a strength-0 LoRA changed 0.06-0.27% of Anima's weights.
-            temp_dtype = torch.float32
+        temp_dtype = _lora_temp_dtype(device_to, weight.dtype) if key in self.patches else None
         if device_to is not None:
             temp_weight = memory_management.cast_to_device(weight, device_to, temp_dtype, copy=True)
         else:
@@ -565,13 +603,13 @@ class ModelPatcher:
                     if force_patch_weights:
                         self.patch_weight_to_device(weight_key)
                     else:
-                        m.weight_function = [LowVramPatch(weight_key, self.patches)]
+                        m.weight_function = [LowVramPatch(weight_key, self.patches, _lowvram_storage_dtype(self.model, weight_key))]
                         patch_counter += 1
                 if bias_key in self.patches:
                     if force_patch_weights:
                         self.patch_weight_to_device(bias_key)
                     else:
-                        m.bias_function = [LowVramPatch(bias_key, self.patches)]
+                        m.bias_function = [LowVramPatch(bias_key, self.patches, _lowvram_storage_dtype(self.model, bias_key))]
                         patch_counter += 1
 
                 cast_weight = True
@@ -742,13 +780,13 @@ class ModelPatcher:
                             if force_patch_weights:
                                 self.patch_weight_to_device(weight_key)
                             else:
-                                m.weight_function.append(LowVramPatch(weight_key, self.patches))
+                                m.weight_function.append(LowVramPatch(weight_key, self.patches, _lowvram_storage_dtype(self.model, weight_key)))
                                 patch_counter += 1
                         if bias_key in self.patches:
                             if force_patch_weights:
                                 self.patch_weight_to_device(bias_key)
                             else:
-                                m.bias_function.append(LowVramPatch(bias_key, self.patches))
+                                m.bias_function.append(LowVramPatch(bias_key, self.patches, _lowvram_storage_dtype(self.model, bias_key)))
                                 patch_counter += 1
                         cast_weight = True
 
