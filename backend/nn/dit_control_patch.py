@@ -27,6 +27,8 @@ from __future__ import annotations
 import logging
 import math
 import os
+import sys
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
@@ -1452,6 +1454,34 @@ def restore_init_image_reference(engine) -> None:
         engine.init_image_reference_off = False
 
 
+_SHARED_CONTROL_MODELS: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+"""The union control models some unit still holds, by :func:`shared_model_key`: a second unit naming
+the same file runs on the same weights. Each unit built its own copy before (ControlNet loads a model
+per unit), so two Qwen-Image-2.1 units held two 3.8B-parameter copies (about 7.5 GB each in bf16) on
+the GPU next to an offloaded DiT, and a job took 235-280 s against 90 s."""
+
+_UNION_PATCHERS: weakref.WeakSet = weakref.WeakSet()
+
+
+def _run_dtype() -> torch.dtype | None:
+    shared = sys.modules.get("modules.shared")  # not loaded: no checkpoint either
+    model = getattr(getattr(getattr(getattr(shared, "sd_model", None), "forge_objects", None), "unet", None), "model", None)
+    return getattr(model, "computation_dtype", None)
+
+
+def shared_model_key(ckpt_path: str | os.PathLike | None) -> tuple | None:
+    """A built model is shared for the same file *contents* (real path, mtime, size) and the dtype it
+    runs at: the first unit casts it to the DiT's computation dtype in place."""
+
+    if not ckpt_path:
+        return None
+    try:
+        stat = os.stat(ckpt_path)
+    except OSError:
+        return None
+    return (os.path.realpath(ckpt_path), stat.st_mtime_ns, stat.st_size, str(_run_dtype()))
+
+
 class DiTControlNetUnionPatcher:
     """Forge ``ControlModelPatcher`` subclass for Qwen-Image-2.1 and Z-Image
     Fun ControlNet-Union models (registered via ``add_supported_control_model``)."""
@@ -1472,6 +1502,19 @@ class DiTControlNetUnionPatcher:
         self.advanced_mask_weighting = None
         self._patch: FunControlNetUnionPatch | None = None
         self.init_image_as_control = False
+        _UNION_PATCHERS.add(self)
+
+    @staticmethod
+    def try_reuse(ckpt_path: str | os.PathLike | None):
+        """A unit of its own (strength, window, hooks) on the model another unit already holds for
+        this file, before the file is read again (``modules_forge.shared.try_load_supported_control_model``)."""
+
+        key = shared_model_key(ckpt_path)
+        model = _SHARED_CONTROL_MODELS.get(key) if key is not None else None
+        if model is None:
+            return None
+        logger.info("Reusing the Fun ControlNet-Union model another unit holds")
+        return DiTControlNetUnionPatcher(model)
 
     @staticmethod
     def try_build_from_state_dict(state_dict: dict[str, torch.Tensor], ckpt_path: str | None = None):
@@ -1491,6 +1534,8 @@ class DiTControlNetUnionPatcher:
             model = ZImageFunVXControlNet.from_state_dict(state_dict, metadata=metadata)
         else:
             model = ZImageFunControlNet.from_state_dict(state_dict, metadata=metadata)
+        if (key := shared_model_key(ckpt_path)) is not None:
+            _SHARED_CONTROL_MODELS[key] = model
         return DiTControlNetUnionPatcher(model)
 
     def process_after_running_preprocessors(self, process, params, *args, **kwargs):
@@ -1599,6 +1644,10 @@ class DiTControlNetUnionPatcher:
         if self._patch is not None:
             self._patch.detach()
             self._patch = None
+        # a shared model stays while another unit is attached to it: a unit skipped before sampling
+        # (ControlNet's error path calls this) moved it to the CPU under the unit still to run
+        if any(other is not self and other.control_model is self.control_model and other._patch is not None for other in list(_UNION_PATCHERS)):
+            return
         self.control_model.to(device=memory_management.unet_offload_device())
 
 

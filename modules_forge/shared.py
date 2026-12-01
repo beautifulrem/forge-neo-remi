@@ -33,6 +33,12 @@ def add_supported_control_model(control_model: "ControlModelPatcher"):
 
 
 def try_load_supported_control_model(ckpt_path: os.PathLike):
+    # Remi: a type may hand back the model another unit already holds for this file, before the file
+    # is read again (two Fun ControlNet-Union units on one file shared nothing: two copies, slow jobs)
+    for supported_type in supported_control_models:
+        reuse = getattr(supported_type, "try_reuse", None)
+        if callable(reuse) and (model := reuse(ckpt_path)) is not None:
+            return model
     state_dict = utils.load_torch_file(ckpt_path, safe_load=True)
     for supported_type in supported_control_models:
         state_dict_copy = {k: v for k, v in state_dict.items()}
