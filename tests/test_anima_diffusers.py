@@ -11,7 +11,7 @@ import safetensors.torch
 import pytest
 import torch
 
-from backend.loader import _additional_key_filter, replace_state_dict, split_state_dict
+from backend.loader import _additional_key_filter, from_own_config, replace_state_dict, split_state_dict
 from backend.nn.anima import Anima
 from backend.nn.anima_diffusers import (
     anima_diffusers_primary_file,
@@ -158,7 +158,7 @@ def test_diffusers_wan_vae_bijects_all_194_keys_with_native_wan_vae():
     config["image_channels"] = 3
     config["conv_out_channels"] = 3
     with using_forge_operations(device=torch.device("meta"), dtype=torch.bfloat16):
-        native_vae = WanVAE.from_config(config)
+        native_vae = from_own_config(WanVAE, config)
     native_sd = native_vae.state_dict()
     assert len(native_sd) == 194
 

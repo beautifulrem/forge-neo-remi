@@ -126,7 +126,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
             with no_init_weights():
                 with using_forge_operations(device=memory_management.cpu, dtype=memory_management.vae_dtype(), extra_dtype="vae"):
-                    model = IntegratedAutoencoderKL.from_config(config)
+                    model = from_own_config(IntegratedAutoencoderKL, config)
 
             load_state_dict(model, state_dict, ignore_start="loss.")
             return model
@@ -141,7 +141,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
             with no_init_weights():
                 with using_forge_operations(device=memory_management.cpu, dtype=memory_management.vae_dtype(), extra_dtype="vae"):
-                    model = AutoencoderKLFlux2.from_config(config)
+                    model = from_own_config(AutoencoderKLFlux2, config)
 
             load_state_dict(model, state_dict, ignore_start="loss.")
             return model
@@ -157,7 +157,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
             with no_init_weights():
                 with using_forge_operations(device=memory_management.cpu, dtype=dtype, extra_dtype="vae"):
-                    model = Wan22VAE.from_config(config)
+                    model = from_own_config(Wan22VAE, config)
 
             load_state_dict(model, state_dict, ignore_start="loss.")
             return model
@@ -175,7 +175,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
             with no_init_weights():
                 with using_forge_operations(device=memory_management.cpu, dtype=dtype, extra_dtype="vae"):
-                    model = Wan22VAE.from_config(config)
+                    model = from_own_config(Wan22VAE, config)
 
             load_state_dict(model, state_dict, ignore_start="loss.")
             return model
@@ -198,7 +198,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
 
             with no_init_weights():
                 with using_forge_operations(device=memory_management.cpu, dtype=dtype, extra_dtype="vae"):
-                    model = WanVAE.from_config(config)
+                    model = from_own_config(WanVAE, config)
 
             load_state_dict(model, state_dict)
             return model
@@ -1099,6 +1099,14 @@ def process_anima(dit: dict[str, torch.Tensor], enc: dict[str, torch.Tensor], ke
                     value = value.copy_with_data(value.data.clone())
                 value = value.dequantize_as_pytorch_parameter()
             enc[k] = value
+
+
+def from_own_config(cls, config: dict):
+    """``cls.from_config`` without the config's ``_class_name``: for a name other than ``cls`` diffusers
+    looks the class up in ``diffusers``, which imports its module, here inside ``using_forge_operations``.
+    That module's ``nn.Conv3d`` subclasses (diffusers' ``WanCausalConv3d``) were then defined on Forge's
+    Conv3d, which skips weight initialisation: every later diffusers Wan VAE had uninitialised weights."""
+    return cls.from_config({k: v for k, v in config.items() if k != "_class_name"})
 
 
 def refuse_anima_without_adapter(enc: dict[str, torch.Tensor], path) -> None:
