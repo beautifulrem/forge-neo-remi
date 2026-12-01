@@ -1080,7 +1080,9 @@ class DiTControlPatch(ABC):
         if not hints:
             return None
         scale = self.strength * self.control_context_scale
-        self._hints[key] = {idx: h * scale for idx, h in hints.items()}
+        for idx in list(hints):  # one at a time: each unscaled hint is freed as its copy is made (hint_memory)
+            hints[idx] = hints[idx] * scale
+        self._hints[key] = hints
         return None
 
     def _make_post_hook(self, base_idx: int):
@@ -1401,6 +1403,31 @@ def make_room_for(model, device: torch.device, dtype: torch.dtype) -> int:
     return required
 
 
+def sampling_batch(process) -> int:
+    """The batch each DiT call runs: the job's batch, twice when CFG adds the negative prompt."""
+
+    batch = max(1, int(getattr(process, "batch_size", 1) or 1))
+    return batch * (2 if float(getattr(process, "cfg_scale", 1.0) or 1.0) > 1.0 else 1)
+
+
+def hint_memory(model, latent: torch.Tensor, target_layers: list[int], batch: int, dtype: torch.dtype) -> int:
+    """The VRAM a union unit's hints take while the DiT samples, for the sampler to keep free.
+
+    A unit computes one hint per target layer (image tokens x the control width) on entry to the
+    DiT's first block and holds them until its last target layer; one more covers the hint being
+    scaled (VideoX-Fun 2.x: the refined control tokens) and the refiner hints. The sampler's
+    estimate covers the DiT alone: two Qwen-Image-2.1 units (16 hints of 4096 x 4096 each, about
+    1.1 GB a unit at 1024x1024 with CFG) left 1.4 GB free on a 24 GB card and ran out of memory."""
+
+    width = int(getattr(model, "inner_dim", 0) or getattr(model, "dim", 0) or 0)
+    if width <= 0 or latent is None or latent.ndim < 2:
+        return 0
+    patch = int(getattr(model, "patch_size", 2) or 2)
+    tokens = (int(latent.shape[-2]) // patch) * (int(latent.shape[-1]) // patch)
+    held = len(target_layers) + len(getattr(model, "control_noise_refiner", None) or ()) + 1
+    return held * batch * tokens * width * torch.empty((), dtype=dtype).element_size()
+
+
 def turn_off_init_image_reference(process) -> bool:
     """Qwen-Image-2.1 img2img with a Fun ControlNet-Union unit: the img2img image is no edit reference
     for this job (``QwenImage21.encode_first_stage`` reads ``init_image_reference_off``).
@@ -1560,6 +1587,13 @@ class DiTControlNetUnionPatcher:
             active=_step_window(process, self.start_percent, self.end_percent),
         )
         self._patch.attach(dit)
+
+        # the hints this unit holds through each DiT call are memory the sampler's own estimate leaves out
+        reserve = hint_memory(self.control_model, latent, target_layers, sampling_batch(process), dtype)
+        if reserve and callable(getattr(objects.unet, "add_extra_preserved_memory_during_sampling", None)):
+            unet = objects.unet.clone()  # this pass's copy: the job's own UNet patcher is shared by every pass
+            unet.add_extra_preserved_memory_during_sampling(reserve)
+            objects.unet = unet
 
     def process_after_every_sampling(self, *args, **kwargs):
         if self._patch is not None:

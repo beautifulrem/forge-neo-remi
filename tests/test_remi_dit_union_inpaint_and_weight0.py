@@ -44,7 +44,7 @@ def test_weight_zero_unit_does_not_patch_the_model():
     assert patcher._patch is None and hooks == []
 
 
-def _fake_run(monkeypatch, control_model, family, cond, mask=None):
+def _fake_run(monkeypatch, control_model, family, cond, mask=None, unet=None, **process_kw):
     import backend.nn.dit_control_patch as dcp
 
     made = {}
@@ -69,11 +69,13 @@ def _fake_run(monkeypatch, control_model, family, cond, mask=None):
 
     blocks = [object()] * 4
     dit = SimpleNamespace(layers=blocks, transformer_blocks=blocks)
-    unet = SimpleNamespace(model=SimpleNamespace(diffusion_model=dit, computation_dtype=torch.float32), load_device=torch.device("cpu"))
-    process = SimpleNamespace(sd_model=SimpleNamespace(forge_objects=SimpleNamespace(unet=unet, vae=SimpleNamespace(encode=encode))))
+    unet = unet or SimpleNamespace(load_device=torch.device("cpu"))
+    unet.model = SimpleNamespace(diffusion_model=dit, computation_dtype=torch.float32)
+    process = SimpleNamespace(sd_model=SimpleNamespace(forge_objects=SimpleNamespace(unet=unet, vae=SimpleNamespace(encode=encode))), **process_kw)
     patcher = dcp.DiTControlNetUnionPatcher.__new__(dcp.DiTControlNetUnionPatcher)
     patcher.__dict__.update(model_patcher=None, control_model=control_model, family=family, strength=1.0, start_percent=0.0, end_percent=1.0, _patch=None)
     patcher.process_before_every_sampling(process, cond, mask)
+    made["unet"] = process.sd_model.forge_objects.unet
     return made, encoded
 
 
@@ -258,6 +260,38 @@ def test_the_control_model_gets_room_before_it_moves_to_the_gpu(monkeypatch):
     monkeypatch.setattr(dcp2, "make_room_for", lambda m, device, dtype: calls.append(("free", device.type)))
     _fake_run(monkeypatch, model, "zimage", torch.full((1, 3, 16, 16), 0.3))
     assert calls == [("free", "cpu"), ("to", "cpu")]
+
+
+def test_a_union_unit_keeps_room_for_its_hints_while_sampling(monkeypatch):
+    """Two Qwen-Image-2.1 union units ran out of memory on a 24 GB card: each holds a hint per target
+    layer (16 of 4096 tokens x 4096 wide, with CFG) through the DiT call, memory the sampler's estimate
+    left out (1.4 GB free). The unit asks the sampler to keep it free, on this pass's copy of the UNet."""
+    import backend.nn.dit_control_patch as dcp
+
+    class Unet:
+        load_device = torch.device("cpu")
+
+        def __init__(self, preserved=0):
+            self.preserved = preserved
+
+        def clone(self):
+            return Unet(self.preserved)
+
+        def add_extra_preserved_memory_during_sampling(self, n):
+            self.preserved += n
+
+    monkeypatch.setattr(dcp, "make_room_for", lambda *a: 0)
+    qwen = SimpleNamespace(control_in_dim=64, latent_channels=16, inner_dim=32, target_layers_for_dit=lambda n: [0, 2], to=lambda **k: None)
+    shared = Unet()
+    made, _ = _fake_run(monkeypatch, qwen, "qwen21", torch.full((1, 3, 64, 64), 0.3), unet=shared, batch_size=2, cfg_scale=2.5)
+    # latent 8 x 8 -> 16 tokens of 2 x 2; 2 target hints + 1; batch 2 with the negative prompt; float32
+    assert made["unet"] is not shared and shared.preserved == 0
+    assert made["unet"].preserved == 3 * 4 * 16 * 32 * 4
+    made, _ = _fake_run(monkeypatch, qwen, "qwen21", torch.full((1, 3, 64, 64), 0.3), unet=Unet(), cfg_scale=1.0)
+    assert made["unet"].preserved == 3 * 1 * 16 * 32 * 4
+    # the Z-Image VideoX-Fun 2.x model also holds its refiner hints and refined control tokens
+    vx = SimpleNamespace(dim=8, patch_size=2, control_noise_refiner=[0, 1])
+    assert dcp.hint_memory(vx, torch.zeros(1, 16, 16, 16), [0, 2, 4], 1, torch.bfloat16) == (3 + 2 + 1) * 64 * 8 * 2
 
 
 def test_usage_docs_give_the_union_weights_the_reference_runs_support():
