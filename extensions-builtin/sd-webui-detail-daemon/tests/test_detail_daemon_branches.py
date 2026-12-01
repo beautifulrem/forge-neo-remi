@@ -332,11 +332,45 @@ def test_the_fade_share_tells_a_sigma_reader_from_an_input_reader(dd, flow_sigma
     assert dd.told_fade_share(run, args) < dd.FADE_SHARE_LIMIT - 0.4
 
 
-# told_fade_share measured on GPU (two seeds each): on the first call of a txt2img pass, and on
-# each model's own sampling path at sigma 0.5-0.7 (what a pass starting from an image is expected
-# to probe; no img2img or Hires pass was measured).
-SIGMA_READERS = {"Anima 2B": (0.880, 0.890, 0.81, 0.90), "Anima-3.8B": (0.838, 0.878, 0.78, 0.81)}
-INPUT_READERS = {"Lumina 2": (0.497, 0.528, 0.44, 0.53), "Flux": (0.601, 0.613, 0.28, 0.34), "Z-Image": (0.638, 0.641, 0.12, 0.12)}
+def _image_shy_reader(start):
+    """A sigma reader that reads its noise from its input instead when the input shows the image
+    ``start`` (an input that correlates with it), as Anima 2B and Qwen-Image read lower when
+    probed from the image an img2img pass starts from; from pure noise (told sigma 1) it predicts
+    the mean image, as on the first call of a txt2img pass."""
+
+    def reader(x, sigma):
+        if bool((sigma >= 0.999).all()):
+            return torch.zeros_like(x)
+        shown = torch.nn.functional.cosine_similarity(x.flatten(1), start.flatten(1), dim=1)
+        return _input_reader(x, sigma) if bool((shown > 0.2).all()) else _sigma_reader(x, sigma)
+
+    return reader
+
+
+@pytest.mark.parametrize("flow_sigma", [0.3, 0.45, 0.6])
+def test_a_pass_from_an_image_measures_the_fade_share_of_its_txt2img_pass(dd, flow_sigma):
+    """The probe starts from noise of its own, not the pass's latent: a pass that starts from an
+    image (img2img at denoising strength 0.3-0.6) gets the decision of a txt2img pass, where
+    probing from the start image read a sigma reader as an input reader (Anima 2B 0.70 at 0.3).
+    The sampler's random state is left as it was."""
+
+    torch.manual_seed(1)
+    reader = _image_shy_reader(_signal(torch.randn(2, 4, 32, 32)))  # _toy_call's image at seed 1
+    txt2img_run, txt2img_args = _toy_call(reader, 1.0)
+    run, args = _toy_call(reader, flow_sigma)
+    state = torch.random.get_rng_state()
+    share = dd.told_fade_share(run, args)
+    assert torch.equal(torch.random.get_rng_state(), state)
+    assert share > dd.FADE_SHARE_LIMIT + 0.2
+    assert share == pytest.approx(dd.told_fade_share(txt2img_run, txt2img_args), abs=1e-6)
+
+
+# told_fade_share measured on GPU: on the first call of a txt2img pass from the sampler's noise (two
+# seeds each), then from the probe's own noise on every pass (txt2img and img2img at denoising
+# strength 0.3-0.9, then a 1.5x Hires pass). Flux and Lumina 2 were not measured with the probe's
+# noise.
+SIGMA_READERS = {"Anima 2B": (0.880, 0.890, 0.849, 0.928), "Anima-3.8B": (0.838, 0.878, 0.828), "Qwen-Image": (0.81, 0.84, 0.808, 0.864)}
+INPUT_READERS = {"Lumina 2": (0.497, 0.528), "Flux": (0.601, 0.613), "Z-Image": (0.638, 0.641, 0.651, 0.655)}
 
 
 def test_the_fade_share_limit_sits_in_the_measured_gap_with_margin(dd):

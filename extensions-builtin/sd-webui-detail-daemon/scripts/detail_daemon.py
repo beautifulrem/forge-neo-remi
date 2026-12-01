@@ -38,26 +38,31 @@ def is_flow_model(sd_model) -> bool:
 
 
 # A flow model gets its input scaled with the told sigma when its fade share is above this.
-# Calibrated, not derived: told_fade_share on the first call of a txt2img pass (two seeds each)
-# gave Anima 2B 0.88 / 0.89, Anima-3.8B 0.84 / 0.88, Qwen-Image 0.81 / 0.84, Z-Image 0.64 / 0.64,
-# Flux 0.60 / 0.61, Lumina 2 0.50 / 0.53. A pass that starts from an image (img2img, Hires; not
-# measured) probes a sharp image, expected to read as each model's own sampling path at sigma
-# 0.5-0.7: Anima 0.78-0.90, Qwen-Image 0.54-0.61, Lumina 2 0.44-0.53, Flux 0.28-0.34, Z-Image
-# 0.12. The limit sits in the gap of both (0.64 to 0.78). Qwen-Image falls on either side (scaled
-# on a txt2img pass, likely told on a pass from an image); neither changes its detail at the
-# daemon's amounts.
+# Calibrated, not derived: on the first call of a txt2img pass, probed from the sampler's noise (two
+# seeds each), Anima 2B 0.88 / 0.89, Anima-3.8B 0.84 / 0.88, Qwen-Image 0.81 / 0.84, Z-Image 0.64 /
+# 0.64, Flux 0.60 / 0.61, Lumina 2 0.50 / 0.53. From the probe's own noise, the same on every pass of
+# a size (txt2img and img2img at denoising strength 0.3-0.9; a 1.5x Hires pass): Anima 2B 0.85 /
+# 0.93 (Hires), Anima-3.8B 0.83, Qwen-Image 0.81 / 0.86, Z-Image 0.65 / 0.66; Flux and Lumina 2
+# not measured with it. The limit is 0.09 below Qwen-Image and 0.06 above Z-Image.
 FADE_SHARE_LIMIT = 0.72
-# The fade share is measured at this sigma, told this factor of it.
-FADE_PROBE_SIGMA, FADE_PROBE_FACTOR = 0.6, 0.9
+# The fade share is measured at this sigma, told this factor of it, from noise of this seed.
+FADE_PROBE_SIGMA, FADE_PROBE_FACTOR, FADE_PROBE_SEED = 0.6, 0.9, 0
 
 
 def told_fade_share(run, args) -> float:
     """How far a flow model reads its noise level from the told sigma rather than from its input:
     the share of an ideal sigma-reader's fade, ``(1 - sigma) / (1 - f * sigma)``, that its
     denoised image takes when told ``f`` times its sigma with the input unchanged (1: from the
-    sigma alone, 0: from the input alone). ``run(args)`` is one model call (the denoised image);
-    the probe is the call's own image and noise estimate remixed at ``FADE_PROBE_SIGMA``, so it
-    takes three extra model calls, made once per pass.
+    sigma alone, 0: from the input alone). ``run(args)`` is one model call (the denoised image)
+    with the call's conditioning. The probe is the model's own image from pure noise (told sigma 1,
+    as on the first call of a txt2img pass) remixed with that noise at ``FADE_PROBE_SIGMA``, so it
+    takes three extra model calls, made once per pass, and does not depend on the pass's latent.
+    Probed from the call's own image, a pass that starts from an image read lower and the
+    decision followed its denoising strength: Anima 2B 0.70 / 0.71 / 0.76 / 0.91 on img2img at
+    0.3 / 0.45 / 0.6 / 0.9 (as is below 0.6, where +0.1 lost detail, Laplacian 0.98-0.99 of off,
+    and scaled held it, 1.00), Qwen-Image 0.56 / 0.57 / 0.69 at 0.3 / 0.45 / 0.6 and 0.97 at
+    0.75, Anima-3.8B 0.72 at 0.3, Z-Image 0.46. The noise is drawn from its own generator
+    (``FADE_PROBE_SEED``), leaving the sampler's random state alone.
 
     Why it decides whether the input is scaled (``flow_told_sigma``): told a lower sigma alone,
     a model that reads the sigma (Anima 2B 0.83 / 0.87, 3.8B 0.81, measured on its own sampling
@@ -82,9 +87,9 @@ def told_fade_share(run, args) -> float:
     import torch
 
     x, sigma = args["input"], args["timestep"]
-    denoised = run(args).float()
-    s = _rows(sigma, x).float()
-    noise = (x.float() - (1 - s) * denoised) / s.clamp(min=1e-4)
+    generator = torch.Generator().manual_seed(FADE_PROBE_SEED)
+    noise = torch.randn(x.shape, generator=generator).to(device=x.device)
+    denoised = run({**args, "input": noise.to(x), "timestep": torch.ones_like(sigma)}).float()
     probe_sigma = torch.full_like(sigma, FADE_PROBE_SIGMA)
     probe = ((1 - FADE_PROBE_SIGMA) * denoised + FADE_PROBE_SIGMA * noise).to(x)
     true = run({**args, "input": probe, "timestep": probe_sigma}).float().flatten(1)
