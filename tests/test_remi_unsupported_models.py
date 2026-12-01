@@ -113,3 +113,53 @@ def test_a_wan_tensor_without_a_readable_shape_is_not_refused():
     sd["patch_embedding.weight"] = object()  # a quantized tensor whose shape is not exposed
     sd["head.head.weight"] = object()
     loader.refuse_unsupported_layouts(sd, "wan_q.gguf")
+
+
+def _flux_style(width, prefix="", extra=()):
+    keys = ("double_blocks.0.img_attn.qkv.weight", "single_blocks.0.linear1.weight", "img_in.weight", *extra)
+    sd = {prefix + key: torch.zeros(1, 1) for key in keys}
+    sd[prefix + "txt_in.weight"] = torch.zeros(4, width)
+    return sd
+
+
+# key layout and txt_in width of Comfy-Org/LongCat-Image and Comfy-Org/Ovis-Image
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
+@pytest.mark.parametrize(("width", "name"), [(3584, "LongCat-Image"), (2048, "Ovis-Image")])
+def test_flux_style_models_with_another_text_encoder_are_refused_by_name(prefix, width, name):
+    with pytest.raises(loader.UnsupportedModelError, match=f"longcat_x.safetensors: {name} checkpoints are not supported yet"):
+        loader.refuse_unsupported_layouts(_flux_style(width, prefix), "models/longcat_x.safetensors")
+
+
+@pytest.mark.parametrize(
+    "sd",
+    [
+        _flux_style(4096),  # FLUX.1 dev / schnell / Kontext / Fill
+        _flux_style(1),  # an NF4 FLUX.1 file: txt_in packed
+        _flux_style(2048, extra=("distilled_guidance_layer.norms.0.scale",)),  # Chroma-like
+        _flux_style(2048, extra=("double_stream_modulation_img.lin.weight",)),  # FLUX.2-like
+    ],
+)
+def test_flux_layouts_remi_runs_pass(sd):
+    loader.refuse_unsupported_layouts(sd, "flux.safetensors")
+
+
+def test_a_flux_txt_in_without_a_readable_shape_is_not_refused():
+    sd = _flux_style(3584)
+    sd["txt_in.weight"] = object()
+    loader.refuse_unsupported_layouts(sd, "flux_q.gguf")
+
+
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
+def test_chroma_radiance_is_refused_by_name(prefix):
+    # lodestones/Chroma1-Radiance: Chroma's blocks and distilled guidance, nerf_* in place of img_in
+    sd = _flux_style(4096, prefix, extra=("distilled_guidance_layer.norms.0.scale", "nerf_image_embedder.embedder.0.weight", "img_in_patch.weight"))
+    del sd[prefix + "img_in.weight"]
+    with pytest.raises(loader.UnsupportedModelError, match=r"radiance\.safetensors: Chroma1-Radiance checkpoints are not supported yet"):
+        loader.refuse_unsupported_layouts(sd, "radiance.safetensors")
+
+
+def test_an_anima_dit_without_its_llm_adapter_is_refused():
+    # Cosmos-Predict2 2B has Anima's DiT keys and no llm_adapter
+    with pytest.raises(loader.UnsupportedModelError, match=r"cosmos_predict2_2b\.safetensors: no Anima LLM adapter.*Cosmos-Predict2"):
+        loader.refuse_anima_without_adapter({"qwen3_06b.transformer.model.norm.weight": None}, "models/cosmos_predict2_2b.safetensors")
+    loader.refuse_anima_without_adapter({"llm_adapter.embed.weight": None}, "anima.safetensors")

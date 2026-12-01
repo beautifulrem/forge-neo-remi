@@ -14,7 +14,7 @@ from backend import operations
 from backend.args import dynamic_args
 from backend.nn import qwen as qwen_nn
 
-TINY = dict(patch_size=2, in_channels=64, out_channels=16, num_layers=2, attention_head_dim=32, num_attention_heads=2, joint_attention_dim=64, axes_dims_rope=(4, 14, 14), image_model="qwen_image")
+TINY = {"patch_size": 2, "in_channels": 64, "out_channels": 16, "num_layers": 2, "attention_head_dim": 32, "num_attention_heads": 2, "joint_attention_dim": 64, "axes_dims_rope": (4, 14, 14), "image_model": "qwen_image"}
 
 
 @pytest.fixture

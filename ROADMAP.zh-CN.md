@@ -2,14 +2,14 @@
 
 Remi 尚未支持的模型，每组内大致按优先级排列。许可证信息取自模型卡，不构成法律意见：使用权重前请阅读各模型的许可证。
 
-在支持之前，加载列表中的模型会报错并点名该模型；标注“*目前会误识别*”的，会被当作相近的模型家族加载，随后报错或出图不对。这些误识别正在改为明确报错。
+在支持之前，加载列表中的模型会报错。文件结构与 Remi 已支持家族相近的模型会被点名拒绝：LongCat-Image、Ovis-Image 和 Chroma1-Radiance（FLUX.1 / Chroma 结构），Cosmos-Predict2（Anima 的 DiT，但没有 LLM adapter），以及 Wan 2.2 TI2V-5B、VACE、Fun Control 和 Fun Camera（Wan 2.1 / 2.2 结构）。
 
 ## 图片模型
 
 | 模型 | 权重 | 许可证 | 说明 |
 | --- | --- | --- | --- |
 | MiniMax-H3-Image（及 P-Image-OSS） | `MiniMaxAI/MiniMax-H3-Image`、`Comfy-Org/MiniMax-H3-Image` | MiniMax H3 Image Community License（据报有营收和地区限制，请先阅读原文） | 新的约 20B DiT 和 VAE；文本编码器为 Qwen3-VL-32B。同一权重支持文生图和多参考图编辑。 |
-| LongCat-Image、LongCat-Image-Edit / Edit-Turbo | `meituan-longcat/LongCat-Image*`、`Comfy-Org/LongCat-Image` | Apache-2.0 | FLUX 式 DiT，文本编码器 Qwen2.5-VL-7B 和 FLUX VAE 都已在 Remi 中。*目前会误识别*为 FLUX.1。 |
+| LongCat-Image、LongCat-Image-Edit / Edit-Turbo | `meituan-longcat/LongCat-Image*`、`Comfy-Org/LongCat-Image` | Apache-2.0 | FLUX 式 DiT，文本编码器 Qwen2.5-VL-7B 和 FLUX VAE 都已在 Remi 中。 |
 | Qwen-Image-Layered | `Qwen/Qwen-Image-Layered`、`Comfy-Org/Qwen-Image-Layered` | Apache-2.0 | 把图片拆成多个 RGBA 图层；需要分层 VAE 和多图层输出。 |
 | HiDream-I1（Full、Dev、Fast）、HiDream-E1.1 | `HiDream-ai/HiDream-I1-*`、`HiDream-ai/HiDream-E1-1`、`Comfy-Org/HiDream` | MIT | 17B 混合专家 DiT；四个文本编码器（CLIP-L、CLIP-G、T5-XXL、Llama-3.1-8B）。 |
 | Ideogram 4 | `ideogram-ai/ideogram-4-fp8`、`Comfy-Org/Ideogram-4` | 非商用 | 新的 9.3B DiT；Qwen3-VL-8B 文本编码器和 FLUX.2 VAE 已在 Remi 中。 |
@@ -29,17 +29,15 @@ Remi 尚未支持的模型，每组内大致按优先级排列。许可证信息
 | PixArt-Sigma、Sana / Sana-Sprint、AuraFlow、Kolors | 官方仓库 | 各不相同 | 较老或需求较低的模型。 |
 | GLM-Image、Nemotron-Labs-Image 30B-A3B、HunyuanImage 3.0 | 官方仓库 | 各不相同 | 自回归生成器；HunyuanImage 3.0（80B）目前超出本地 WebUI 的承受范围。 |
 
-正在进行：Stable Diffusion 3.5 / SD3、Qwen-Image-Edit-2511（参考图使用时间步 0）、FLUX.1 Fill / Depth / Canny，以及 Anima-3.8B 的 v1 progressive adapter、MXFP8 和 GGUF 文件。
-
 ## 视频模型
 
 视频模型要等前端工作：起始图和控制视频输入、帧率和时长控制，以及视频播放器。
 
 | 模型 | 权重 | 许可证 | 说明 |
 | --- | --- | --- | --- |
-| Wan 2.2 TI2V-5B | `Wan-AI/Wan2.2-TI2V-5B`、`Comfy-Org/Wan_2.2_ComfyUI_Repackaged` | Apache-2.0 | 720p 文生视频和图生视频；Wan 2.2 的 48 通道 VAE 已在 Remi 中（Bria FIBO 在用）。*目前会误识别*为 Wan 14B。 |
+| Wan 2.2 TI2V-5B | `Wan-AI/Wan2.2-TI2V-5B`、`Comfy-Org/Wan_2.2_ComfyUI_Repackaged` | Apache-2.0 | 720p 文生视频和图生视频；Wan 2.2 的 48 通道 VAE 已在 Remi 中（Bria FIBO 在用）。 |
 | Wan 2.1 / 2.2 Fun Control、InP、Camera | `alibaba-pai/Wan2.*-Fun-*`、Comfy-Org 的 Wan 仓库 | Apache-2.0 | 控制视频、重绘和首尾帧输入；Fun Control 目前匹配不到任何 Wan 模型类。 |
-| Wan 2.1 VACE、Wan 2.2 Fun VACE | `Wan-AI/Wan2.1-VACE-*` | Apache-2.0 | VACE 控制模块；*目前会误识别*为普通 Wan 文生视频（VACE 权重被忽略）。 |
+| Wan 2.1 VACE、Wan 2.2 Fun VACE | `Wan-AI/Wan2.1-VACE-*` | Apache-2.0 | VACE 控制模块。 |
 | Wan 2.2 Animate / Wan Animate 2、SCAIL-2 | `Wan-AI/Wan2.2-Animate-14B`、`Comfy-Org/Wan-Animate-2`、`zai-org/SCAIL-2` | Apache-2.0、MIT | 由姿态和面部视频驱动的角色动画。 |
 | Wan 2.2 S2V、Wan-Dancer | `Wan-AI/Wan2.2-S2V-14B`、`Wan-AI/Wan-Dancer-14B` | Apache-2.0 | 音频驱动视频；需要音频编码器和音频输入。 |
 | LTX-2 / 2.3 / 2.5 | `Lightricks/LTX-2*` | LTX-2 Community License | 带音频的视频；新的 DiT、Gemma 文本编码器、视频和音频 VAE。 |

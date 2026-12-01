@@ -12,6 +12,7 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 
 ### Fixed
 
+- **Models Remi does not run yet are refused by name**: LongCat-Image and Ovis-Image (read as FLUX.1 before), Chroma1-Radiance (read as Chroma) and a Cosmos-Predict2 or other Anima DiT without its LLM adapter (which ran with an uninitialized adapter) now stop with an error naming them, like the Wan variants in the [roadmap](ROADMAP.md).
 - **Low VRAM with a LoRA**: a LoRA on a layer streamed from system memory (`--lowvram`, or a model larger than the free VRAM) now merges exactly as on a layer kept in VRAM, so how much of the model fits no longer changes the image (before, the same LoRA gave a slightly different image at every split).
 - **img2img, inpaint and FLUX.1 Fill repeat**: the VAE encodes an image to the mean of its latent distribution (as ComfyUI does) instead of adding noise from an unseeded generator, so the same request with the same seed gives the same image whatever ran before it. Images from these modes differ very slightly from earlier versions.
 

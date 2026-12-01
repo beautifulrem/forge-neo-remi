@@ -1101,6 +1101,18 @@ def process_anima(dit: dict[str, torch.Tensor], enc: dict[str, torch.Tensor], ke
             enc[k] = value
 
 
+def refuse_anima_without_adapter(enc: dict[str, torch.Tensor], path) -> None:
+    """Anima's DiT is Cosmos-Predict2's, so a DiT file without the LLM adapter (in it or in a selected
+    module) is either Cosmos-Predict2 itself (ROADMAP.md) or an Anima DiT saved apart from its adapter;
+    without it the text encoder's adapter would run uninitialized."""
+    if not any(k.startswith("llm_adapter") for k in enc):
+        raise UnsupportedModelError(
+            f"{os.path.basename(os.path.normpath(os.fspath(path)))}: no Anima LLM adapter in this DiT or the selected modules. "
+            "Cosmos-Predict2 checkpoints are not supported yet (see ROADMAP.md); for an Anima DiT saved without its adapter, "
+            "also select its LLM adapter (text_conditioner) file"
+        )
+
+
 def process_pid(state_dict: dict[str, torch.Tensor]):
     pixel_dim = next(v for k, v in state_dict.items() if k.endswith("pixel_embedder.proj.weight")).shape[0]
     marker = ".adaLN_modulation.0."
@@ -1164,11 +1176,29 @@ def _unsupported_wan_variant(sd) -> str | None:
     return None
 
 
+_FLUX_STYLE_TEXT_WIDTHS = {3584: "LongCat-Image", 2048: "Ovis-Image"}  # txt_in input width: Qwen2.5-VL-7B, Ovis 2.5
+
+
+def _unsupported_flux_variant(sd) -> str | None:
+    """FLUX.1-layout DiTs with another text encoder than T5-XXL (ROADMAP.md), told by the width of
+    `txt_in`: the detection reads them as FLUX.1 and pairs them with CLIP-L + T5. FLUX.2 and Chroma
+    have keys of their own; Chroma1-Radiance (pixel space) would be read as Chroma."""
+    prefix = next((key[: -len("double_blocks.0.img_attn.qkv.weight")] for key in sd if key.endswith("double_blocks.0.img_attn.qkv.weight")), None)
+    if prefix is None or prefix + "double_stream_modulation_img.lin.weight" in sd:
+        return None
+    if any(key.startswith(prefix + "nerf_") for key in sd):
+        return "Chroma1-Radiance"  # Chroma's blocks on pixels: nerf_* decoder in place of img_in
+    if any(key.startswith(prefix + "distilled_guidance_layer") for key in sd):
+        return None
+    # only the known widths: a quantized txt_in (NF4, packed) reports another width for FLUX.1 itself
+    return _FLUX_STYLE_TEXT_WIDTHS.get(_tensor_dim(sd.get(prefix + "txt_in.weight"), 1))
+
+
 def refuse_unsupported_layouts(sd, path) -> None:
     for suffix, name in _UNSUPPORTED_LAYOUTS:
         if any(key == suffix or key.endswith("." + suffix) for key in sd):
             raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet")
-    if (name := _unsupported_wan_variant(sd)) is not None:
+    if (name := _unsupported_wan_variant(sd) or _unsupported_flux_variant(sd)) is not None:
         raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet (see ROADMAP.md)")
     refuse_broken_anima_gguf(sd, path)
 
@@ -1380,6 +1410,7 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
         if connector := connector_config(state_dict["transformer"], metadata=metadata):
             guess.unet_config["semantic_connector"] = connector
         process_anima(state_dict["transformer"], state_dict["text_encoder"], keep_in_dit=connector is not None)
+        refuse_anima_without_adapter(state_dict["text_encoder"], path)
     if "Z-Image" in guess.huggingface_repo:  # Remi: Turbo / Base / Omni / Edit share one repo config
         from backend.nn.zimage_variant import detect_zimage_variant
 
