@@ -1242,6 +1242,17 @@ def _unsupported_cosmos_variant(sd) -> str | None:
     return "Cosmos-Predict2" if _tensor_dim(x_embedder, 0) == 5120 or _tensor_dim(x_embedder, 1) == 72 else None
 
 
+def _unsupported_zimage_variant(sd) -> str | None:
+    """Ming-Image 0.1 / 0.2 Design: Z-Image's DiT (3840 wide) without its ``cap_pad_token`` and ``x_pad_token`` (it pads
+    with masked zeros, ``alignment_padding_mode: zero_masked``). Checked on the Hub, 2026-12: every Z-Image DiT carries
+    both tokens (Tongyi-MAI's, Comfy-Org's bf16 / int8 / nvfp4, Nunchaku SVDQ, GGUF, fp8 and fine-tunes); inclusionAI's
+    and Comfy-Org's Ming Design files carry neither. Ming's Layer DiT keeps both, so only its metadata tells it."""
+    prefix = _layout_prefix(sd, "cap_embedder.1.weight")
+    if prefix is None or _tensor_dim(sd[prefix + "cap_embedder.1.weight"], 0) != 3840:
+        return None
+    return None if prefix + "cap_pad_token" in sd or prefix + "x_pad_token" in sd else "Ming-Image"
+
+
 # value of ComfyUI's `config` metadata ({"transformer": {"image_model" / "model_type": ...}}) -> model
 _UNSUPPORTED_CONFIG_MARKERS = {"ming_image": "Ming-Image", "animate2": "Wan Animate 2"}
 
@@ -1299,6 +1310,7 @@ def refuse_unsupported_layouts(sd, path, metadata=None) -> None:
         or _unsupported_qwen_image_variant(sd)
         or _unsupported_lumina_variant(sd)
         or _unsupported_cosmos_variant(sd)
+        or _unsupported_zimage_variant(sd)
         or _unsupported_marked_model(metadata)
         or _unrecognised_layout(sd)
     )
@@ -1367,14 +1379,23 @@ def refuse_unusable_svdq(path, metadata: dict | None, *, flux_engine: bool = Fal
 
 def refuse_unsupported_diffusers_dir(path) -> None:
     """A Diffusers folder no loader claimed: name its pipeline instead of failing to open a directory."""
+    import json
+
+    name = os.path.basename(os.path.normpath(os.fspath(path)))
+    try:  # inclusionAI's Ming-Image folders: no model_index.json, a DiffusionTransformer with Ming's own padding
+        with open(os.path.join(os.fspath(path), "transformer", "config.json"), "r", encoding="utf-8") as stream:
+            transformer = json.load(stream) or {}
+    except (OSError, ValueError):
+        transformer = {}
+    if isinstance(transformer, dict) and "alignment_padding_mode" in transformer:
+        raise UnsupportedModelError(f"{name}: Ming-Image checkpoints are not supported yet (see ROADMAP.md)")
     index = os.path.join(os.fspath(path), "model_index.json")
     if not os.path.isfile(index):
         return
-    import json
 
     with open(index, "r", encoding="utf-8") as stream:
         pipeline = (json.load(stream) or {}).get("_class_name") or "unknown"
-    raise UnsupportedModelError(f"{os.path.basename(os.path.normpath(os.fspath(path)))}: Diffusers pipeline {pipeline} is not supported")
+    raise UnsupportedModelError(f"{name}: Diffusers pipeline {pipeline} is not supported")
 
 
 def _load_unet(path: os.PathLike):
@@ -1418,6 +1439,7 @@ def _load_diffusers_dir(path: os.PathLike):
     from backend.nn.dit_registry import load_diffusers_checkpoint_dir
 
     sd, metadata = load_diffusers_checkpoint_dir(path)
+    refuse_unsupported_layouts(sd, os.path.normpath(os.fspath(path)), metadata)  # a folder of a refused model with a supported one's keys
     sd, metadata = convert_quantization(sd, metadata)
     guess = huggingface_guess.guess(sd)
     if metadata and metadata.get("qwen21_dynamic_shifting") == "false":

@@ -2,7 +2,7 @@
 
 Remi 尚未支持的模型，每组内大致按优先级排列。许可证信息取自模型卡，不构成法律意见：使用权重前请阅读各模型的许可证。
 
-在支持之前，加载列表中的模型会报错。文件结构与 Remi 已支持家族相近的模型会被点名拒绝：LongCat-Image、Ovis-Image 和 Chroma1-Radiance（FLUX.1 / Chroma 结构），Qwen-Image-Layered 和 Mage-Flow（Qwen-Image 结构），NewBie-Image（Lumina 2 结构），Cosmos-Predict2（Anima 的 DiT，但没有 LLM adapter），以及 Wan 2.2 TI2V-5B、VACE、Fun Control、Fun Camera、Animate、S2V 和 Wan-Dancer（Wan 2.1 / 2.2 结构）。Ming-Image 和 Wan Animate 2 的键与 Z-Image、Wan 2.1 I2V 14B 完全相同，因此按文件自带的模型名（ComfyUI 元数据或 GGUF 名称）拒绝；不带这些信息另存的副本仍会按 Z-Image 或 Wan 加载。HiDream-I1 / E1、Ideogram 4、MiniMax-H3、OmniGen2、Boogu-Image、HunyuanImage 2.1、HunyuanVideo、Kandinsky 5、LTX-2、PixArt-Sigma、Sana、AuraFlow 和 FLUX.1 Redux 也会被点名；其余已检查的文件报未点名的 "Failed to recognize model" 错误。
+在支持之前，加载列表中的模型会报错。文件结构与 Remi 已支持家族相近的模型会被点名拒绝：LongCat-Image、Ovis-Image 和 Chroma1-Radiance（FLUX.1 / Chroma 结构），Qwen-Image-Layered 和 Mage-Flow（Qwen-Image 结构），NewBie-Image（Lumina 2 结构），Cosmos-Predict2（Anima 的 DiT，但没有 LLM adapter），以及 Wan 2.2 TI2V-5B、VACE、Fun Control、Fun Camera、Animate、S2V 和 Wan-Dancer（Wan 2.1 / 2.2 结构）。Ming-Image Design 是去掉两个 pad token 的 Z-Image DiT，所有已发布的文件和文件夹都能据此认出；Ming 的 Layer DiT 和 Wan Animate 2 的键和形状与 Z-Image、Wan 2.1 I2V 14B 完全相同，因此按文件自带的模型名（ComfyUI 元数据或 GGUF 名称）拒绝，不带这些信息另存的副本仍会按 Z-Image 或 Wan 加载。HiDream-I1 / E1、Ideogram 4、MiniMax-H3、OmniGen2、Boogu-Image、HunyuanImage 2.1、HunyuanVideo、Kandinsky 5、LTX-2、PixArt-Sigma、Sana、AuraFlow 和 FLUX.1 Redux 也会被点名；其余已检查的文件报未点名的 "Failed to recognize model" 错误。
 
 ## 图片模型
 

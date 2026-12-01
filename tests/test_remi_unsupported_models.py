@@ -269,6 +269,46 @@ def test_the_loader_hands_the_files_metadata_to_the_check(monkeypatch):
         loader.split_state_dict("ming_image_0.2_design_bf16.safetensors")
 
 
+def _zimage_dit(prefix="", pads=("cap_pad_token", "x_pad_token"), width=3840):
+    sd = {prefix + "cap_embedder.1.weight": torch.empty(width, 2560, device="meta"), prefix + "layers.0.adaLN_modulation.0.weight": torch.empty(1, device="meta")}
+    return sd | {prefix + pad: torch.empty(1, width, device="meta") for pad in pads}
+
+
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
+def test_ming_image_design_is_named_without_its_metadata(prefix):
+    # Ming-Image 0.1 / 0.2 Design (inclusionAI's Diffusers files and Comfy-Org's) is Z-Image's DiT without its two pad tokens
+    with pytest.raises(loader.UnsupportedModelError, match=r"ming\.safetensors: Ming-Image checkpoints are not supported yet"):
+        loader.refuse_unsupported_layouts(_zimage_dit(prefix, pads=()), "ming.safetensors")
+
+
+@pytest.mark.parametrize("pads", [("cap_pad_token", "x_pad_token"), ("cap_pad_token",), ("x_pad_token",)])
+def test_z_image_dits_with_a_pad_token_pass(pads):
+    loader.refuse_unsupported_layouts(_zimage_dit(pads=pads), "z_image_turbo_bf16.safetensors")
+    loader.refuse_unsupported_layouts(_zimage_dit(pads=(), width=2304), "lumina_2.safetensors")  # Lumina 2 never had them
+
+
+def _ming_folder(root):
+    (root / "transformer").mkdir(parents=True)
+    (root / "config.json").write_text(json.dumps({"architectures": ["BailingMM2NativeForConditionalGeneration"]}), encoding="utf-8")
+    config = {"_class_name": "DiffusionTransformer", "dim": 3840, "cap_feat_dim": 2560, "alignment_padding_mode": "zero_masked"}
+    (root / "transformer" / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    weights = {"cap_embedder.1.weight": torch.zeros(3840, 2560, dtype=torch.bfloat16), "layers.0.adaLN_modulation.0.weight": torch.zeros(1), "all_x_embedder.2-1.weight": torch.zeros(1)}
+    shard = "diffusion_pytorch_model-00001-of-00001.safetensors"
+    safetensors.torch.save_file(weights, str(root / "transformer" / shard))
+    index = {"metadata": {}, "weight_map": dict.fromkeys(weights, shard)}
+    (root / "transformer" / "diffusion_pytorch_model.safetensors.index.json").write_text(json.dumps(index), encoding="utf-8")
+    return root
+
+
+def test_ming_images_diffusers_folders_are_named(tmp_path):
+    # inclusionAI/Ming-Image-0.2-Design: no model_index.json; the transformer folder alone has Z-Image's keys
+    root = _ming_folder(tmp_path / "Ming-Image-0.2-Design")
+    with pytest.raises(loader.UnsupportedModelError, match=r"Ming-Image-0\.2-Design: Ming-Image checkpoints are not supported yet"):
+        loader.split_state_dict(str(root))
+    with pytest.raises(loader.UnsupportedModelError, match="transformer: Ming-Image checkpoints are not supported yet"):
+        loader.split_state_dict(str(root / "transformer"))
+
+
 @pytest.mark.parametrize(
     "metadata",
     [None, {}, {"config": "not json"}, {"config": json.dumps(["x"])}, {"config": json.dumps({"transformer": {"image_model": "z_image"}})}, {"general.name": "Z-Image-Turbo"}, {"general.name": "Charming Image v2"}, {"format": "pt"}],
