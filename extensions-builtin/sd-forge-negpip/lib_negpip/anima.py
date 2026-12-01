@@ -64,9 +64,16 @@ def patch_anima_negpip(cls: "NegPiP", *, unpatch=False):
     _PATCHED_TARGETS = (weakref.ref(model), weakref.ref(dit))
     _NEGATIVES_SEEN[0] = False
     _hook_get_learned_conditioning(model, False)
-    _hook_dit_forward(dit, False)
+    _hook_dit_forward(dit, False, _text_encoder_adapter(model))
     _hook_forwards(False)
     _hook_compile_conditions(False)
+
+
+def _text_encoder_adapter(model):
+    """The LLM adapter of ``model``'s text encoder (Anima 2B / 2.9B run it there), or None."""
+
+    engine = getattr(model, "text_processing_engine_anima", None)
+    return getattr(getattr(engine, "text_encoder", None), "llm_adapter", None)
 
 
 def patched_engine() -> Optional["AnimaEngine"]:
@@ -187,7 +194,7 @@ def _build_negpip_mask(
     return mask
 
 
-def _hook_dit_forward(dit: "Anima", remove: bool):
+def _hook_dit_forward(dit: "Anima", remove: bool, adapter=None):
     if remove:
         # Remove the instance override instead of pinning the old bound method;
         # the wrapper keeps its own reference to the original forward.
@@ -202,7 +209,7 @@ def _hook_dit_forward(dit: "Anima", remove: bool):
     orig_forward = dit.forward
     # Closure flag, not a function attribute: @wraps copies __dict__.
     forward_detached = [False]
-    k_gain = negpip_k_gain(dit)
+    k_gain = negpip_k_gain(dit, adapter)
 
     @torch.inference_mode()
     @wraps(orig_forward)
@@ -239,33 +246,65 @@ def _hook_dit_forward(dit: "Anima", remove: bool):
 # grows with |weight|; Anima's k_norm takes the size out of K and the hook puts it back, but
 # past 2 it broke the 2B's image ((red:-2.5): a collage), where SDXL's stays whole at -2.5.
 K_FACTOR_CAP = 2.0
-# Anima's depth-expanded models (2.9B, 3.8B: more blocks than the 2B's 28) take a negative
-# token's K factor 4/3 larger: a calibration measured on 3.8B. The K that removes the red of
-# "a girl in a red dress" at (red:-1.5) (red below 0.1 of the image without it, per seed) is
-# 1.25-1.5 on 2B, 1.5-1.75 on 2.9B and 3.8B. The depth is not the cause, the text path is: the
-# heads, head size and key norms are 2B's in every copied block, the context is padded to 512 on
-# all, and on 2.9B zeroing every inserted block (self-attention, cross-attention, MLP, or all)
-# kept its threshold. 2.9B's only other difference from 2B is a retrained LLM adapter (3.8B has
-# a new text encoder and connector); swapping the adapters moved the threshold with them (8
-# seeds, red removed at K 1.25 and at K 1.5: 2B 3 and 8, 2B with 2.9B's adapter 1 and 5, 2.9B
-# with 2B's adapter 2 and 8, 2.9B 0 and 5), and 2.9B with 2B's adapter and its inserted blocks
-# zeroed is 2B, image for image. With 2.9B's adapter the dress is redder without NegPiP (red
-# 1.1-1.3 times 2B's, 3.8B 1.5), so the negative token has more to undo; its share of the
-# cross-attention output does not follow the adapter (2B 0.027, 2.9B 0.026, swapped 0.030 and
-# 0.026). No setting of the model's config tells a retrained text path, so the depth stands in
-# for it: both depth-expanded releases retrain theirs. At 4/3 2.9B's -1.5 gets K 2 (red removed
-# on 4 of 4 seeds, image whole) where about 1.15 would do.
-DEPTH_EXPANDED_K_GAIN = 4.0 / 3.0
+# With the LLM adapter Anima-2.9B retrained (which Anima-3.8B also carries) a negative token's K
+# factor is 4/3 larger: a calibration measured on 3.8B. The K that removes the red of "a girl in
+# a red dress" at (red:-1.5) (red below 0.1 of the image without it, per seed) is 1.25-1.5 on
+# 2B, 1.5-1.75 on 2.9B and 3.8B. The adapter is the cause, not the depth: the heads, head size
+# and key norms are 2B's in every copied block, the context is padded to 512 on all, on 2.9B
+# zeroing every inserted block (self-attention, cross-attention, MLP, or all) kept its
+# threshold, and swapping the adapters moved the threshold with them (8 seeds, red removed at K
+# 1.25 and at K 1.5: 2B 3 and 8, 2B with 2.9B's adapter 1 and 5, 2.9B with 2B's adapter 2 and 8,
+# 2.9B 0 and 5); 2.9B with 2B's adapter and its inserted blocks zeroed is 2B, image for image.
+# With 2.9B's adapter the dress is redder without NegPiP (red 1.1-1.3 times 2B's, 3.8B 1.5), so
+# the negative token has more to undo. At 4/3 2.9B's -1.5 gets K 2 (red removed on 4 of 4
+# seeds, image whole) where about 1.15 would do.
+ADAPTER_K_GAIN = 4.0 / 3.0
+# The adapters, told apart by the sums of eight 128-value runs of the adapter's output bias
+# (``out_proj.bias``): stored at full precision in every public format (bf16 safetensors, int8,
+# MXFP8, GGUF F32, diffusers), and the two differ by 0.0085 of their size. "2B": base-v1.0,
+# aesthetic v1.0 / v1.0b / v1.1, turbo v1.0 / v1.1 (the GGUFs too). "2.9B": Anima-2.9B
+# preview-v1 (safetensors, int8 convrot, diffusers, GGUF) and Anima-3.8B v1 / v1.1 (and its
+# MXFP8), built from 2.9B. The previews' adapters (0.0015-0.012 from 2B's) and any other match
+# neither and fall back to the depth: more blocks than 2B's 28, the gain.
+ADAPTER_SIGNATURES = {
+    "2B": (-0.263279, 0.113285, -0.004784, -0.864815, -0.052200, -0.123852, 0.631580, 0.304996),
+    "2.9B": (-0.265640, 0.116787, -0.006336, -0.872086, -0.053921, -0.124106, 0.631836, 0.309692),
+}
+ADAPTER_MATCH = 0.001  # relative distance of a signature that still names that adapter
+ADAPTER_GAINS = {"2B": 1.0, "2.9B": ADAPTER_K_GAIN}
 REFERENCE_BLOCKS = 28
 
 
-def negpip_k_gain(dit) -> float:
+def adapter_kind(adapter) -> Optional[str]:
+    """Which known LLM adapter ``adapter`` is ("2B", "2.9B"), or None when its output bias cannot
+    be read or matches neither."""
+
+    try:
+        bias = adapter.out_proj.bias.detach().float().cpu().reshape(8, -1)
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return None
+    sums = bias.sum(dim=1)
+    for kind, signature in ADAPTER_SIGNATURES.items():
+        known = torch.tensor(signature)
+        if float((sums - known).norm() / known.norm()) < ADAPTER_MATCH:
+            return kind
+    return None
+
+
+def negpip_k_gain(dit, adapter=None) -> float:
+    """A negative token's K gain: by the LLM adapter in use (the DiT's own on Anima-3.8B,
+    else ``adapter``, the text encoder's), or by the depth when it is not a known one."""
+
+    own = getattr(dit, "llm_adapter", None)
+    kind = adapter_kind(own if own is not None else adapter)
+    if kind is not None:
+        return ADAPTER_GAINS[kind]
     blocks = getattr(dit, "blocks", None)
     try:
         count = len(blocks)
     except TypeError:
         return 1.0
-    return DEPTH_EXPANDED_K_GAIN if count > REFERENCE_BLOCKS else 1.0
+    return ADAPTER_K_GAIN if count > REFERENCE_BLOCKS else 1.0
 
 
 def negative_k_factor(mask: torch.Tensor, gain: float = 1.0) -> torch.Tensor:

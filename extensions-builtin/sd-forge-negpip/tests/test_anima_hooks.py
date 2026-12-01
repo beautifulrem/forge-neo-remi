@@ -321,13 +321,58 @@ def test_negative_k_factor_is_capped_and_scaled_by_the_model_gain():
     torch.testing.assert_close(gained, torch.tensor([1.0, 4.0 / 3.0, 2.0, 2.0, 2.0, 1.0]))
 
 
-def test_depth_expanded_models_take_the_k_gain():
-    def dit(blocks):
-        return SimpleNamespace(blocks=torch.nn.ModuleList(torch.nn.Identity() for _ in range(blocks)))
+def _adapter(kind, drift=0.0, dtype=torch.bfloat16):
+    """An LLM adapter whose output bias has the signature of ``kind`` (each 128-value run summing
+    to it), moved ``drift`` of its size off it."""
+    torch.manual_seed(0)
+    runs = torch.tensor(negpip_anima.ADAPTER_SIGNATURES[kind]) * (1 + drift)
+    noise = torch.randn(8, 128) * 0.01
+    bias = (noise - noise.mean(dim=1, keepdim=True) + (runs / 128)[:, None]).reshape(-1)
+    return SimpleNamespace(out_proj=SimpleNamespace(bias=torch.nn.Parameter(bias.to(dtype), requires_grad=False)))
 
-    assert negpip_anima.negpip_k_gain(dit(28)) == 1.0  # Anima 2B
-    assert negpip_anima.negpip_k_gain(dit(36)) == pytest.approx(4.0 / 3.0)  # depth-expanded
+
+def _dit(blocks, own_adapter=None):
+    return SimpleNamespace(blocks=torch.nn.ModuleList(torch.nn.Identity() for _ in range(blocks)), llm_adapter=own_adapter)
+
+
+def test_the_k_gain_follows_the_llm_adapter_not_the_depth():
+    """Swapping the adapters between 2B and 2.9B moved the K threshold with the adapter; the depth
+    left it (zeroing 2.9B's inserted blocks kept it)."""
+    gain = negpip_anima.ADAPTER_K_GAIN
+    assert gain == pytest.approx(4.0 / 3.0)
+    assert negpip_anima.negpip_k_gain(_dit(28), _adapter("2B")) == 1.0  # Anima 2B
+    assert negpip_anima.negpip_k_gain(_dit(40), _adapter("2.9B")) == pytest.approx(gain)  # Anima-2.9B
+    assert negpip_anima.negpip_k_gain(_dit(28), _adapter("2.9B")) == pytest.approx(gain)  # 2B, 2.9B's adapter
+    assert negpip_anima.negpip_k_gain(_dit(40), _adapter("2B")) == 1.0  # 2.9B, 2B's adapter
+    # Anima-3.8B runs the DiT's own copy of the adapter (2.9B's), whatever the text encoder holds
+    assert negpip_anima.negpip_k_gain(_dit(52, _adapter("2.9B")), None) == pytest.approx(gain)
+    assert negpip_anima.negpip_k_gain(_dit(52, _adapter("2.9B")), _adapter("2B")) == pytest.approx(gain)
+
+
+def test_an_adapter_is_named_at_any_stored_precision_and_only_near_its_signature():
+    for dtype in (torch.bfloat16, torch.float16, torch.float32):
+        assert negpip_anima.adapter_kind(_adapter("2B", dtype=dtype)) == "2B"
+        assert negpip_anima.adapter_kind(_adapter("2.9B", dtype=dtype)) == "2.9B"
+    # anima-preview3's adapter sits 0.0015 from 2B's, 2.9B's 0.0085: neither is named
+    assert negpip_anima.adapter_kind(_adapter("2B", drift=0.0015)) is None
+    assert negpip_anima.adapter_kind(None) is None
+    assert negpip_anima.adapter_kind(SimpleNamespace(out_proj=SimpleNamespace(bias=None))) is None
+
+
+def test_an_unknown_adapter_falls_back_to_the_depth():
+    gain = negpip_anima.ADAPTER_K_GAIN
+    unknown = _adapter("2B", drift=0.01)
+    assert negpip_anima.negpip_k_gain(_dit(28), unknown) == 1.0
+    assert negpip_anima.negpip_k_gain(_dit(40), unknown) == pytest.approx(gain)
+    assert negpip_anima.negpip_k_gain(_dit(36)) == pytest.approx(gain)  # no adapter to read
     assert negpip_anima.negpip_k_gain(SimpleNamespace()) == 1.0
+
+
+def test_the_hook_reads_the_adapter_of_the_engine_text_encoder():
+    adapter = _adapter("2.9B")
+    engine = SimpleNamespace(text_processing_engine_anima=SimpleNamespace(text_encoder=SimpleNamespace(llm_adapter=adapter)))
+    assert negpip_anima._text_encoder_adapter(engine) is adapter
+    assert negpip_anima._text_encoder_adapter(SimpleNamespace()) is None
 
 
 def test_cross_attention_hook_caps_k_and_applies_the_gain(class_hook):
