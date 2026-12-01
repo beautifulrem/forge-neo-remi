@@ -1577,6 +1577,72 @@
        ]
       },
       {
+       "type": "choice",
+       "name": "qwen_edit_ref_timestep",
+       "label": "[Qwen-Image-Edit] Reference Timestep",
+       "default": "Auto",
+       "choices": [
+        {
+         "value": "Auto",
+         "label": "Auto"
+        },
+        {
+         "value": "Noisy (2509)",
+         "label": "Noisy (2509)"
+        },
+        {
+         "value": "Zero (2511)",
+         "label": "Zero (2511)"
+        }
+       ],
+       "style": "dropdown",
+       "allow_custom": false,
+       "notes": [
+        "the timestep the reference images are embedded at ; Auto = Zero for Qwen-Image-Edit-2511 (detected by its marker key or 2511 in the file name), Noisy otherwise",
+        "set Zero for a 2511 merge detected as Noisy"
+       ]
+      },
+      {
+       "type": "choice",
+       "name": "qwen_edit_prompt_format",
+       "label": "[Qwen-Image-Edit] Prompt Format",
+       "default": "Auto",
+       "choices": [
+        {
+         "value": "Auto",
+         "label": "Auto"
+        },
+        {
+         "value": "Picture N (2509, 2511)",
+         "label": "Picture N (2509, 2511)"
+        },
+        {
+         "value": "Single image (Qwen-Image-Edit)",
+         "label": "Single image (Qwen-Image-Edit)"
+        }
+       ],
+       "style": "dropdown",
+       "allow_custom": false,
+       "notes": [
+        "how the reference images are labelled in the prompt ; Auto = Single image for the first Qwen-Image-Edit (detected by its file name) given one image, Picture N otherwise",
+        "Picture N is QwenImageEditPlusPipeline's \"Picture 1: ...\" format"
+       ]
+      },
+      {
+       "type": "slider",
+       "name": "qwen_shift",
+       "label": "[Qwen-Image] Shift",
+       "default": 1.15,
+       "minimum": 0.05,
+       "maximum": 3.0,
+       "step": 0.01,
+       "integer": false,
+       "infotext": "Qwen shift",
+       "notes": [
+        "μ of the flow schedule of Qwen-Image and Qwen-Image-Edit (as ComfyUI's model sampling: the sigmas shifted by e^μ) ; 1.15 by default (e^1.15 ≈ 3.16, about ModelSamplingAuraFlow's shift 3 and the Lightning LoRAs' schedule, μ = ln 3 ≈ 1.10)"
+       ]
+      },
+      {
        "type": "toggle",
        "name": "anima_do_reference",
        "label": "[Anima] Enable Reference",
@@ -4473,6 +4539,14 @@
          "label": "qwen21_t2i_width"
         },
         {
+         "value": "qwen_edit_prompt_format",
+         "label": "qwen_edit_prompt_format"
+        },
+        {
+         "value": "qwen_edit_ref_timestep",
+         "label": "qwen_edit_ref_timestep"
+        },
+        {
          "value": "qwen_i2i_batch_size",
          "label": "qwen_i2i_batch_size"
         },
@@ -4499,6 +4573,10 @@
         {
          "value": "qwen_i2i_width",
          "label": "qwen_i2i_width"
+        },
+        {
+         "value": "qwen_shift",
+         "label": "qwen_shift"
         },
         {
          "value": "qwen_t2i_batch_size",
@@ -5027,6 +5105,10 @@
         {
          "value": "svdq_num_blocks_on_gpu",
          "label": "svdq_num_blocks_on_gpu"
+        },
+        {
+         "value": "svdq_repeatable",
+         "label": "svdq_repeatable"
         },
         {
          "value": "svdq_use_pin_memory",
@@ -5666,6 +5748,10 @@
          "label": "SD3 SLG End"
         },
         {
+         "value": "Qwen shift",
+         "label": "Qwen shift"
+        },
+        {
          "value": "Krea2 ref boost",
          "label": "Krea2 ref boost"
         },
@@ -6177,6 +6263,31 @@
        "default": true,
        "notes": [
         "recommended if the VRAM is less than 16 GB"
+       ]
+      },
+      {
+       "type": "choice",
+       "name": "svdq_repeatable",
+       "label": "Repeatable results",
+       "default": "Auto",
+       "choices": [
+        {
+         "value": "Auto",
+         "label": "Auto"
+        },
+        {
+         "value": "On",
+         "label": "On"
+        },
+        {
+         "value": "Off",
+         "label": "Off"
+        }
+       ],
+       "style": "radio",
+       "allow_custom": false,
+       "notes": [
+        "the same seed gives the same image; Nunchaku's kernels otherwise sum the low-rank branch in a different order every run; Auto: Qwen-Image and Z-Image repeat, Flux repeats on Nunchaku's Python transformer where that is faster (CPU Offload with Use Pinned Memory) and keeps its C++ engine elsewhere; On: Flux always repeats, 12 to 30% slower per step elsewhere; the infotext names the engine"
        ]
       },
       {
@@ -15928,6 +16039,9 @@
   "reference_max_side": 1024,
   "klein_do_reference": true,
   "qwen21_do_reference": true,
+  "qwen_edit_ref_timestep": "Auto",
+  "qwen_edit_prompt_format": "Auto",
+  "qwen_shift": 1.15,
   "anima_do_reference": false,
   "krea2_do_reference": false,
   "krea2_ref_boost": 1.0,
@@ -16077,6 +16191,7 @@
   "restore_config_state_file": "",
   "sd_checkpoint_hash": "",
   "svdq_cpu_offload": true,
+  "svdq_repeatable": "Auto",
   "svdq_cache_threshold": 0.0,
   "svdq_attention": "nunchaku-fp16",
   "svdq_use_pin_memory": false,
@@ -16569,6 +16684,9 @@
   "reference_max_side": 1024,
   "klein_do_reference": true,
   "qwen21_do_reference": true,
+  "qwen_edit_ref_timestep": "Auto",
+  "qwen_edit_prompt_format": "Auto",
+  "qwen_shift": 1.15,
   "anima_do_reference": false,
   "krea2_do_reference": false,
   "krea2_ref_boost": 1.0,
@@ -16718,6 +16836,7 @@
   "restore_config_state_file": "",
   "sd_checkpoint_hash": "",
   "svdq_cpu_offload": true,
+  "svdq_repeatable": "Auto",
   "svdq_cache_threshold": 0.0,
   "svdq_attention": "nunchaku-fp16",
   "svdq_use_pin_memory": false,
