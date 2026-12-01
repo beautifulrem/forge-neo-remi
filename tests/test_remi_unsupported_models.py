@@ -163,3 +163,142 @@ def test_an_anima_dit_without_its_llm_adapter_is_refused():
     with pytest.raises(loader.UnsupportedModelError, match=r"cosmos_predict2_2b\.safetensors: no Anima LLM adapter.*Cosmos-Predict2"):
         loader.refuse_anima_without_adapter({"qwen3_06b.transformer.model.norm.weight": None}, "models/cosmos_predict2_2b.safetensors")
     loader.refuse_anima_without_adapter({"llm_adapter.embed.weight": None}, "anima.safetensors")
+
+
+# The rest of ROADMAP.md's models, checked against the headers of their released files (keys and shapes
+# as in Comfy-Org's repackages unless noted).
+
+
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
+@pytest.mark.parametrize(
+    ("extra", "name"),
+    [
+        (("pose_patch_embedding.weight", "face_adapter.fuser_blocks.0.linear2.weight", "motion_encoder.dec.direction.weight"), "Wan Animate"),  # wan2.2_animate_14B
+        (("audio_injector.injector.0.q.weight", "casual_audio_encoder.weights", "frame_packer.proj.weight"), "Wan S2V"),  # wan2.2_s2v_14B
+        (("music_injector.injector.0.q.weight", "music_encoder.0.linear1.weight", "patch_embedding_global.weight"), "Wan-Dancer"),  # Wan-AI/Wan-Dancer-14B
+    ],
+)
+def test_wan_animate_s2v_and_dancer_are_refused_by_name(prefix, extra, name):
+    with pytest.raises(loader.UnsupportedModelError, match=f"wan_x.safetensors: {name} checkpoints are not supported yet"):
+        loader.refuse_unsupported_layouts(_wan(in_dim=36, i2v=True, prefix=prefix, extra=extra), "wan_x.safetensors")
+
+
+def _qwen_image(txt_width=3584, in_channels=64, prefix="", extra=()):
+    sd = {prefix + key: torch.empty(1, device="meta") for key in ("transformer_blocks.0.img_mod.1.weight", "transformer_blocks.0.attn.to_q.weight", *extra)}
+    sd[prefix + "img_in.weight"] = torch.empty(3072, in_channels, device="meta")
+    sd[prefix + "txt_in.weight"] = torch.empty(3072, txt_width, device="meta")
+    sd[prefix + "txt_norm.weight"] = torch.empty(txt_width, device="meta")
+    return sd
+
+
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
+@pytest.mark.parametrize(
+    ("sd_kwargs", "name"),
+    [
+        ({"extra": ("time_text_embed.addition_t_embedding.weight",)}, "Qwen-Image-Layered"),
+        ({"txt_width": 2560, "in_channels": 128}, "Mage-Flow"),  # Qwen3-VL-4B text input, FLUX.2 latents
+    ],
+)
+def test_qwen_image_layout_models_are_refused_by_name(prefix, sd_kwargs, name):
+    with pytest.raises(loader.UnsupportedModelError, match=f"qwen_x.safetensors: {name} checkpoints are not supported yet"):
+        loader.refuse_unsupported_layouts(_qwen_image(prefix=prefix, **sd_kwargs), "qwen_x.safetensors")
+
+
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
+def test_qwen_image_and_its_edits_pass(prefix):
+    loader.refuse_unsupported_layouts(_qwen_image(prefix=prefix), "qwen_image.safetensors")
+    loader.refuse_unsupported_layouts(_qwen_image(prefix=prefix, extra=("__index_timestep_zero__",)), "qwen_image_edit_2511.safetensors")
+    # a txt_norm in a FLUX.1-layout file is not Qwen-Image's
+    flux = _flux_style(4096, prefix)
+    flux[prefix + "txt_norm.weight"] = torch.empty(2560, device="meta")
+    loader.refuse_unsupported_layouts(flux, "flux.safetensors")
+
+
+def _lumina(cap_width=2304, extra=()):
+    keys = ("cap_embedder.0.weight", "noise_refiner.0.attention.k_norm.weight", "layers.0.attention.qkv.weight", *extra)
+    sd = {"model.diffusion_model." + key: torch.empty(1, device="meta") for key in keys}
+    sd["model.diffusion_model.cap_embedder.1.weight"] = torch.empty(2304, cap_width, device="meta")
+    return sd
+
+
+def test_newbie_image_is_refused_by_name():
+    # NewBie-AI/NewBie-image-Exp0.1: Lumina 2's DiT with Gemma-3-4B (2560) captions and a pooled Jina CLIP projection
+    with pytest.raises(loader.UnsupportedModelError, match="NewBie-Image checkpoints are not supported yet"):
+        loader.refuse_unsupported_layouts(_lumina(2560, extra=("clip_text_pooled_proj.0.weight", "time_text_embed.1.weight")), "newbie.safetensors")
+    loader.refuse_unsupported_layouts(_lumina(), "neta_lumina.safetensors")  # Lumina 2 / Neta Lumina / NetaYume
+
+
+def _cosmos(width=2048, inputs=68, adapter=False):
+    sd = {"net.blocks.0.mlp.layer1.weight": torch.empty(1, device="meta"), "net.x_embedder.proj.1.weight": torch.empty(width, inputs, device="meta")}
+    if adapter:
+        sd["net.llm_adapter.embed.weight"] = torch.empty(1, device="meta")
+    return sd
+
+
+@pytest.mark.parametrize(("width", "inputs"), [(5120, 68), (2048, 72)])  # Cosmos-Predict2 14B Text2Image, 2B Video2World
+def test_cosmos_predict2_files_the_anima_detection_asserted_on_are_named(width, inputs):
+    with pytest.raises(loader.UnsupportedModelError, match="Cosmos-Predict2 checkpoints are not supported yet"):
+        loader.refuse_unsupported_layouts(_cosmos(width, inputs), "cosmos_predict2_14B_t2i.safetensors")
+
+
+def test_anima_layouts_pass_the_cosmos_check():
+    loader.refuse_unsupported_layouts(_cosmos(adapter=True), "anima.safetensors")
+    loader.refuse_unsupported_layouts(_cosmos(5120, 72, adapter=True), "anima_odd.safetensors")  # an adapter makes it Anima's
+    loader.refuse_unsupported_layouts(_cosmos(), "anima_dit_only.safetensors")  # refused later for its missing adapter, with that reason
+    loader.refuse_unsupported_layouts(_cosmos(1, 1), "anima_packed.safetensors")  # a packed (quantized) patch embedding
+
+
+@pytest.mark.parametrize(
+    ("metadata", "name"),
+    [
+        ({"config": json.dumps({"transformer": {"image_model": "ming_image"}})}, "Ming-Image"),  # Comfy-Org/Ming-Image, Abiray's GGUF
+        ({"general.architecture": "lumina2", "general.name": "Ming-Image-0.2-Design"}, "Ming-Image"),  # realrebelai's GGUF
+        ({"config": json.dumps({"transformer": {"model_type": "animate2"}})}, "Wan Animate 2"),  # Comfy-Org/Wan-Animate-2
+    ],
+)
+def test_models_with_a_supported_familys_exact_keys_are_named_by_their_metadata(metadata, name):
+    # Ming-Image is Z-Image's DiT key for key, Wan Animate 2 Wan 2.1 I2V 14B's
+    with pytest.raises(loader.UnsupportedModelError, match=f"{name} checkpoints are not supported yet"):
+        loader.refuse_unsupported_layouts({"cap_embedder.1.weight": None}, "model.safetensors", metadata)
+
+
+def test_the_loader_hands_the_files_metadata_to_the_check(monkeypatch):
+    metadata = {"config": json.dumps({"transformer": {"image_model": "ming_image"}})}
+    monkeypatch.setattr(loader, "load_torch_file", lambda *args, **kwargs: ({"cap_embedder.1.weight": torch.empty(3840, 2560, device="meta")}, metadata))
+    with pytest.raises(loader.UnsupportedModelError, match=r"ming_image_0\.2_design_bf16\.safetensors: Ming-Image checkpoints are not supported yet"):
+        loader.split_state_dict("ming_image_0.2_design_bf16.safetensors")
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [None, {}, {"config": "not json"}, {"config": json.dumps(["x"])}, {"config": json.dumps({"transformer": {"image_model": "z_image"}})}, {"general.name": "Z-Image-Turbo"}, {"general.name": "Charming Image v2"}, {"format": "pt"}],
+)
+def test_other_metadata_passes(metadata):
+    loader.refuse_unsupported_layouts({"cap_embedder.1.weight": None}, "z_image.safetensors", metadata)
+
+
+@pytest.mark.parametrize(
+    ("keys", "name"),
+    [
+        (("p_embedder.pooled_embedder.linear_1.weight", "double_stream_blocks.0.block.ff_i.gate.weight"), "HiDream-I1 / HiDream-E1"),
+        (("llm_cond_proj.weight", "embed_image_indicator.weight"), "Ideogram 4"),
+        (("adaln_t_table", "video_patch_proj.weight"), "MiniMax-H3"),
+        (("double_stream_layers.0.img_attn_norm.weight", "ref_image_patch_embedder.weight"), "Boogu-Image"),
+        (("ref_image_patch_embedder.weight", "ref_image_refiner.0.attn.to_q.weight"), "OmniGen2"),
+        (("txt_in.input_embedder.weight", "byt5_in.fc1.weight"), "HunyuanImage 2.1 / HunyuanVideo"),
+        (("pooled_text_embeddings.in_layer.weight", "visual_transformer_blocks.0.cross_attention.to_key.weight"), "Kandinsky 5"),
+        (("audio_adaln_single.linear.weight", "adaln_single.linear.weight"), "LTX-2"),
+        (("caption_norm.weight", "adaln_single.linear.weight"), "Sana"),
+        (("adaln_single.linear.weight", "caption_projection.linear_1.weight"), "PixArt-Sigma"),
+        (("model.cond_seq_linear.weight", "model.register_tokens"), "AuraFlow"),
+        (("redux_up.weight", "redux_down.weight"), "FLUX.1 Redux"),
+    ],
+)
+def test_layouts_no_detection_matched_are_named(keys, name):
+    with pytest.raises(loader.UnsupportedModelError, match=f"x.safetensors: {name} checkpoints are not supported yet"):
+        loader.refuse_unsupported_layouts(dict.fromkeys(keys), "x.safetensors")
+
+
+def test_a_key_is_matched_as_a_whole_path():
+    # Z-Image's cap_embedder ends in "p_embedder", LTX-2's audio_adaln_single in "adaln_single"
+    loader.refuse_unsupported_layouts(dict.fromkeys(("cap_embedder.pooled_embedder.linear_1.weight", "audio_caption_norm.weight")), "x.safetensors")

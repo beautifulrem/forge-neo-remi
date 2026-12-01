@@ -1167,7 +1167,8 @@ def _tensor_dim(tensor, axis: int) -> int | None:
 def _unsupported_wan_variant(sd) -> str | None:
     """The Wan variants the Wan 2.1 / 2.2 detection would read as plain text- or image-to-video
     (ROADMAP.md): VACE and Fun Camera by their extra blocks, the 5B family by its 48-channel
-    latent, Fun Control by an input that is neither text- (16) nor image-to-video (36)."""
+    latent, Fun Control by an input that is neither text- (16) nor image-to-video (36); Animate,
+    S2V and Wan-Dancer by their pose / face, audio and music encoders."""
     prefix = next((key[: -len("head.modulation")] for key in sd if key.endswith("head.modulation")), None)
     if prefix is None:
         return None
@@ -1175,6 +1176,9 @@ def _unsupported_wan_variant(sd) -> str | None:
         return "Wan VACE"
     if any(key.startswith(prefix + "control_adapter.") for key in sd):
         return "Wan Fun Camera"
+    for marker, name in (("pose_patch_embedding.", "Wan Animate"), ("audio_injector.", "Wan S2V"), ("music_injector.", "Wan-Dancer")):
+        if any(key.startswith(prefix + marker) for key in sd):
+            return name
     head = _tensor_dim(sd.get(prefix + "head.head.weight"), 0)
     if head is not None and head // 4 == 48:
         return "Wan 2.2 TI2V-5B"
@@ -1202,11 +1206,103 @@ def _unsupported_flux_variant(sd) -> str | None:
     return _FLUX_STYLE_TEXT_WIDTHS.get(_tensor_dim(sd.get(prefix + "txt_in.weight"), 1))
 
 
-def refuse_unsupported_layouts(sd, path) -> None:
+def _layout_prefix(sd, suffix: str) -> str | None:
+    """The key prefix under which ``suffix`` is a whole key path (``model.diffusion_model.``, ``net.`` or none)."""
+    return next((key[: -len(suffix)] for key in sd if key == suffix or key.endswith("." + suffix)), None)
+
+
+_QWEN_IMAGE_STYLE_TEXT_WIDTHS = {2560: "Mage-Flow"}  # txt_norm width: Qwen3-VL-4B (Qwen-Image's Qwen2.5-VL-7B: 3584)
+
+
+def _unsupported_qwen_image_variant(sd) -> str | None:
+    """Qwen-Image-layout DiTs the detection reads as Qwen-Image (ROADMAP.md): Qwen-Image-Layered by its
+    extra timestep embedding, Mage-Flow by the width of its text input (the 1-D ``txt_norm``, never packed)."""
+    prefix = _layout_prefix(sd, "txt_norm.weight")
+    if prefix is None or prefix + "img_in.weight" not in sd or any(key.startswith(prefix + "double_blocks.") for key in sd):
+        return None
+    if prefix + "time_text_embed.addition_t_embedding.weight" in sd:
+        return "Qwen-Image-Layered"
+    return _QWEN_IMAGE_STYLE_TEXT_WIDTHS.get(_tensor_dim(sd.get(prefix + "txt_norm.weight"), 0))
+
+
+def _unsupported_lumina_variant(sd) -> str | None:
+    """NewBie-Image: the Lumina 2 DiT the detection reads as Neta Lumina, plus a pooled Jina CLIP projection (ROADMAP.md)."""
+    prefix = _layout_prefix(sd, "cap_embedder.1.weight")
+    return "NewBie-Image" if prefix is not None and any(key.startswith(prefix + "clip_text_pooled_proj.") for key in sd) else None
+
+
+def _unsupported_cosmos_variant(sd) -> str | None:
+    """Cosmos-Predict2 files the Anima detection stopped on with a bare assertion, by their patch embedding
+    (Anima: 2048 wide, 68 inputs): the 14B (5120 wide) and Video2World (72 inputs: a conditioning channel).
+    The 2B Text2Image is refused later for its missing LLM adapter (refuse_anima_without_adapter)."""
+    prefix = _layout_prefix(sd, "blocks.0.mlp.layer1.weight")
+    if prefix is None or any(key.startswith(prefix + "llm_adapter.") for key in sd):
+        return None
+    x_embedder = sd.get(prefix + "x_embedder.proj.1.weight")
+    return "Cosmos-Predict2" if _tensor_dim(x_embedder, 0) == 5120 or _tensor_dim(x_embedder, 1) == 72 else None
+
+
+# value of ComfyUI's `config` metadata ({"transformer": {"image_model" / "model_type": ...}}) -> model
+_UNSUPPORTED_CONFIG_MARKERS = {"ming_image": "Ming-Image", "animate2": "Wan Animate 2"}
+
+
+def _unsupported_marked_model(metadata) -> str | None:
+    """Models whose weights match a family Remi runs key for key (Ming-Image: a Z-Image DiT in the Diffusers
+    layout; Wan Animate 2: Wan 2.1 I2V 14B), told by what the file says it is: ComfyUI's ``config``
+    metadata or a GGUF's ``general.name``. A copy saved without either still loads as that family."""
+    if not isinstance(metadata, dict):
+        return None
+    import json
+
+    try:
+        config = json.loads(metadata.get("config") or "{}")
+    except (TypeError, ValueError):
+        config = {}
+    transformer = config.get("transformer") if isinstance(config, dict) else None
+    if isinstance(transformer, dict):
+        for key in ("image_model", "model_type"):
+            if (name := _UNSUPPORTED_CONFIG_MARKERS.get(str(transformer.get(key)))) is not None:
+                return name
+    return "Ming-Image" if re.search(r"(?<![a-z0-9])ming[-_ ]?image", str(metadata.get("general.name") or ""), re.IGNORECASE) else None
+
+
+# (key path, model): layouts no detection matches (they failed with "Failed to recognize model..."), named
+# instead (ROADMAP.md); drop a row when its model is supported. A row goes before any whose key it shares (Boogu-Image
+# extends OmniGen2's keys; LTX-2 and Sana have PixArt's adaln_single).
+_UNRECOGNISED_LAYOUTS: tuple[tuple[str, str], ...] = (
+    ("p_embedder.pooled_embedder.linear_1.weight", "HiDream-I1 / HiDream-E1"),
+    ("llm_cond_proj.weight", "Ideogram 4"),
+    ("adaln_t_table", "MiniMax-H3"),
+    ("double_stream_layers.0.img_attn_norm.weight", "Boogu-Image"),
+    ("ref_image_patch_embedder.weight", "OmniGen2"),
+    ("txt_in.input_embedder.weight", "HunyuanImage 2.1 / HunyuanVideo"),
+    ("pooled_text_embeddings.in_layer.weight", "Kandinsky 5"),
+    ("audio_adaln_single.linear.weight", "LTX-2"),
+    ("caption_norm.weight", "Sana"),
+    ("adaln_single.linear.weight", "PixArt-Sigma"),
+    ("cond_seq_linear.weight", "AuraFlow"),
+    ("redux_down.weight", "FLUX.1 Redux"),
+)
+
+
+def _unrecognised_layout(sd) -> str | None:
+    return next((name for suffix, name in _UNRECOGNISED_LAYOUTS if _layout_prefix(sd, suffix) is not None), None)
+
+
+def refuse_unsupported_layouts(sd, path, metadata=None) -> None:
     for suffix, name in _UNSUPPORTED_LAYOUTS:
         if any(key == suffix or key.endswith("." + suffix) for key in sd):
             raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet")
-    if (name := _unsupported_wan_variant(sd) or _unsupported_flux_variant(sd)) is not None:
+    name = (
+        _unsupported_wan_variant(sd)
+        or _unsupported_flux_variant(sd)
+        or _unsupported_qwen_image_variant(sd)
+        or _unsupported_lumina_variant(sd)
+        or _unsupported_cosmos_variant(sd)
+        or _unsupported_marked_model(metadata)
+        or _unrecognised_layout(sd)
+    )
+    if name is not None:
         raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet (see ROADMAP.md)")
     refuse_broken_anima_gguf(sd, path)
 
@@ -1285,7 +1381,7 @@ def _load_unet(path: os.PathLike):
     import huggingface_guess
 
     sd, metadata = load_torch_file(path, return_metadata=True)
-    refuse_unsupported_layouts(sd, path)
+    refuse_unsupported_layouts(sd, path, metadata)
     sd, metadata = convert_quantization(sd, metadata)
     sd = preprocess_state_dict(sd)
     guess = huggingface_guess.guess(sd)
@@ -1297,7 +1393,7 @@ def _load_diffuser(path: os.PathLike):
     import huggingface_guess
 
     sd, metadata = load_torch_file(path, return_metadata=True)
-    refuse_unsupported_layouts(sd, path)
+    refuse_unsupported_layouts(sd, path, metadata)
     sd, metadata = convert_quantization(sd, metadata)
     if (sd := convert_diffusers_mmdit(sd, "")) is None:
         raise ModuleNotFoundError("Failed to recognize model...")
