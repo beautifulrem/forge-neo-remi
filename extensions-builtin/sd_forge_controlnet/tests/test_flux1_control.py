@@ -122,5 +122,5 @@ def test_a_canny_unit_with_model_none_runs_its_preprocessor_into_the_flux_patche
 
     sd15 = SimpleNamespace(is_sdxl=False)
     p.sd_model = sd15
-    with pytest.raises(AssertionError, match="not selected any control model"):
+    with pytest.raises(ValueError, match="select a ControlNet model"):
         script.process_unit_after_click_generate(p, unit, cn.ControlNetCachedParameters())

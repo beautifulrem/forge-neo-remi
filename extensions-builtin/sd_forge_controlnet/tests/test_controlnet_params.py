@@ -1612,7 +1612,7 @@ def test_a_unit_that_cannot_run_is_skipped_with_a_job_warning(cn, registry, monk
     def run(*models):
         units = [ControlNetUnit(enabled=True, module="canny", model=model, threshold_a=100, threshold_b=200, processor_res=64) for model in models]
         monkeypatch.setattr(script, "get_enabled_units", lambda args: units)
-        p = P(extra_generation_params={}, comments={}, width=64, height=64, batch_size=1, seed=1, all_seeds=[1], extra_result_images=[], outpath_samples="")
+        p = P(sd_model=SimpleNamespace(is_sdxl=False), extra_generation_params={}, comments={}, width=64, height=64, batch_size=1, seed=1, all_seeds=[1], extra_result_images=[], outpath_samples="")
         script.process(p)
         return p
 
