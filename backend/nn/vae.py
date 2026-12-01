@@ -305,8 +305,11 @@ class IntegratedAutoencoderKL(nn.Module, ProcessLatent, ConfigMixin):
         if self.quant_conv is not None:
             z = self.quant_conv(z)
 
+        # Remi: the mean, as ComfyUI's DiagonalGaussianRegularizer(sample=False). sample() added noise
+        # drawn from the unseeded global RNG, so one img2img / inpaint / FLUX.1 Fill request gave another
+        # image depending on what ran before it in the process (FLUX.1 Fill: mean 0.24-0.34 per pixel)
         posterior = DiagonalGaussianDistribution(z)
-        return posterior.sample()
+        return posterior.mode()
 
     def decode(self, z):
         if self.post_quant_conv is not None:

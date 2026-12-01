@@ -169,6 +169,8 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 
 无命令行参数时可用环境变量 `REMI_WORKER_PROCESS=1`、`REMI_WORKER_GPUS=0,1`、`REMI_WORKER_MLX=1`。在 Apple Silicon 上，`REMI_MPS_DEQUANT_CACHE_MB` 设置反量化权重缓存上限（MiB，`0` 关闭；默认取剩余统一内存扣除推理预留与 512 MiB 后的 1/4，上限 2 GiB）。
 
+**低显存与可复现的图像。** `--lowvram` 会把扩散模型尽量放进显存，其余部分在每一步从内存流式传入；`--reserve-vram GB` 预留相应显存不用。能放进多少不会改变图像：流式传入的层与常驻显存的层计算结果完全相同，LoRA 也一样。但 `--lowvram` 会把文本编码器（CLIP、T5）移到 CPU 上运行，条件向量会略有不同，因此与不加该参数时的图像略有差异；加上 `--text-enc-device cuda:0` 让文本编码器留在 GPU 上后，只能部分装入显存的模型与完全装入时生成的图像相同。
+
 **已变更的参数。** 移除的 Gradio 参数会直接拒绝启动：请将 `--gradio-auth` / `--gradio-auth-path` 换为 `--auth` / `--auth-file`，删除 `--gradio-debug`、`--gradio-allowed-path` 与 `--no-gradio-queue`。`--share` 仅输出警告（请改用 `--listen`、反向代理或 `--ngrok`）。`--use-textbox-seed`、`--ui-config-file`（不再读取 `ui-config.json`）、`--api-log`、`--ngrok-region` 与 `--add-stop-route` 不再起作用。`--theme light|dark|system` 设置初始浏览器主题（URL `?__theme=light` 优先）。`--agent-scheduler-sqlite-file` 指定旧 Agent Scheduler 数据库路径。安装 attention 后端前请参考上游[额外安装说明](https://github.com/Haoming02/sd-webui-forge-classic/wiki/Extra-Installations)。
 
 ## 数据存储位置
