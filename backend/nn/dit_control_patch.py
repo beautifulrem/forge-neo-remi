@@ -1238,13 +1238,22 @@ class ZImageFunVXPatch(DiTControlPatch):
     the control tokens are embedded and refined (2.x: their hints are added after each base
     refiner block); on entry to ``layers[0]`` the refined control tokens replace the image tokens
     of the joint ``[caption, image]`` stream and the ``control_layers`` chain gives the hints added
-    after the base layers at ``control_layers_places``."""
+    after the base layers at ``control_layers_places``.
+
+    One unit is VideoX-Fun's pipeline: its control stream is ``[caption, control]`` and its hints
+    cover the caption tokens too. VideoX-Fun has no second unit; when two or more units run in the
+    same DiT call, each runs its ``control_layers`` on the image tokens only and adds its hints there,
+    as ComfyUI combines Z-Image units. Every unit's caption hint is about 3.4 times its per-token
+    image hint, so stacking them pushed the captions and cast the picture's colours."""
+
+    _UNITS_ATTR = "_zimage_vx_units"
 
     def __init__(self, control_model: ZImageFunVXControlNet, control_latent: torch.Tensor, *, strength: float = 1.0, mask: torch.Tensor | None = None, masked_latent: torch.Tensor | None = None, target_layers: list[int] | None = None, active: Callable[[], bool] | None = None) -> None:
         self.control_model = control_model
         self.control_latent = control_latent
         self.masked_latent = masked_latent
         self._ctrl: torch.Tensor | None = None
+        self._ready = False  # this DiT call embedded control tokens (counted by every unit on the DiT)
         self._refiner_hints: list[torch.Tensor] = []
         self._place_index = {place: i for i, place in enumerate(control_model.control_layers)}
         super().__init__(family="zimage", target_layers=list(control_model.control_layers) if target_layers is None else list(target_layers), strength=strength, control_context_scale=control_model.control_context_scale, mask=mask, active=active)
@@ -1257,6 +1266,9 @@ class ZImageFunVXPatch(DiTControlPatch):
 
     def attach(self, dit: nn.Module) -> None:
         super().attach(dit)
+        units = dit.__dict__.setdefault(self._UNITS_ATTR, [])
+        if self not in units:
+            units.append(self)
         refiner = dit.noise_refiner
         self._handles.append(refiner[0].register_forward_pre_hook(self._pre_refiner0, with_kwargs=True))
         if self.control_model.refiner_gated:
@@ -1267,7 +1279,7 @@ class ZImageFunVXPatch(DiTControlPatch):
         return self.strength != 0.0 and (self.active is None or self.active())
 
     def _pre_refiner0(self, _module, args: tuple, kwargs: dict):
-        self._ctrl, self._refiner_hints = None, []
+        self._ctrl, self._refiner_hints, self._ready = None, [], False
         if not self._on():
             return None
         # NextDiT.noise_refiner block: (x_tok, mask, freqs_cis_img, t, transformer_options=...)
@@ -1289,9 +1301,14 @@ class ZImageFunVXPatch(DiTControlPatch):
             ctrl = ctrl.repeat(b // ctrl.shape[0], 1, 1)
         c, hints = self.control_model.refine(ctrl, x_tok, freqs, t)
         scale = self.strength * self.control_context_scale
-        self._ctrl = c
+        self._ctrl, self._ready = c, True
         self._refiner_hints = [h * scale for h in hints]
         return None
+
+    def _joint_units(self) -> int:
+        """Units on this DiT that take part in the current call: on (strength, step window) and with
+        control tokens embedded. Every unit's refiner pre-hook runs before any ``layers[0]`` hook."""
+        return sum(1 for u in getattr(self._dit, "__dict__", {}).get(self._UNITS_ATTR, ()) if u._ready)
 
     def _make_refiner_hook(self, i: int):
         def _hook(_module, args: tuple, kwargs: dict, output: torch.Tensor) -> torch.Tensor:
@@ -1313,17 +1330,26 @@ class ZImageFunVXPatch(DiTControlPatch):
         n = ctrl.shape[1]
         if not isinstance(cap_len, int) or cap_len + n > x.shape[1]:
             cap_len = x.shape[1] - n
-        c = x.clone()
-        c[:, cap_len : cap_len + n] = ctrl.to(device=c.device, dtype=c.dtype)
-        hints = self.control_model.layer_hints(c, x, x_mask, freqs, adaln)
+        if self._joint_units() > 1:
+            # ComfyUI's combination: the control layers on the image tokens, hints added there only
+            img = slice(cap_len, cap_len + n)
+            hints = self.control_model.layer_hints(ctrl, x[:, img], None, freqs[:, img], adaln)
+            pad = (0, 0, cap_len, x.shape[1] - cap_len - n)
+            hints = [torch.nn.functional.pad(h, pad) for h in hints]
+        else:
+            c = x.clone()
+            c[:, cap_len : cap_len + n] = ctrl.to(device=c.device, dtype=c.dtype)
+            hints = self.control_model.layer_hints(c, x, x_mask, freqs, adaln)
         return {place: hints[self._place_index[place]] for place in self.target_layers if place in self._place_index}
 
     def _apply_hint_to_output(self, output: torch.Tensor, hint: torch.Tensor) -> torch.Tensor:
         return output + hint.to(device=output.device, dtype=output.dtype)
 
     def detach(self) -> None:
+        if self._dit is not None and self in (units := self._dit.__dict__.get(self._UNITS_ATTR, [])):
+            units.remove(self)
         super().detach()
-        self._ctrl, self._refiner_hints = None, []
+        self._ctrl, self._refiner_hints, self._ready = None, [], False
 
 
 # endregion
