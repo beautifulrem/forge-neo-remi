@@ -15,8 +15,16 @@ from remi.testing import processing_script_classes, webui_state
 
 @pytest.fixture(scope="module")
 def slg():
+    import importlib
+    import sys
+
     from backend.sampling import sampling_function
-    from modules.processing_scripts import slg
+
+    # an earlier suite may have imported the script and then fired the script_unloaded callbacks, whose
+    # revert() took the patch off while the module stayed cached: import it afresh, as a Reload UI does
+    if (earlier := sys.modules.pop("modules.processing_scripts.slg", None)) is not None:
+        earlier.revert()
+    slg = importlib.import_module("modules.processing_scripts.slg")
 
     yield slg
     # importing the script patched the sampling function, as at startup; leave
