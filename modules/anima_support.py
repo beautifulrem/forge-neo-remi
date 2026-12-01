@@ -117,6 +117,10 @@ NEGPIP_MASK_KEY = "negpip_mask"  # base prompt mask, set by NegPiP's DiT hook
 # "no negative weights here". Kept apart so the base mask cannot leak onto it.
 NEGPIP_CONTEXT_MASK_KEY = "negpip_context_mask"
 NEGPIP_EXTRA_PROMPTS = "negpip_extra_prompts"
+# Set in the transformer_options of a model call made to measure the model, not to sample
+# (Detail Daemon's fade-share probe): features that collect from the model's forwards
+# (FreeFuse's masks) skip it.
+PROBE_CALL_KEY = "probe_call"
 
 
 def register_negpip_prompts(process, source: str, prompts) -> None:

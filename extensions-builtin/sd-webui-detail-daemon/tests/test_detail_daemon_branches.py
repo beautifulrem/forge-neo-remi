@@ -458,3 +458,73 @@ def test_flow_modes_scale_their_rows_in_the_model_calls(dd, sampling, batched):
         for row, branch in zip(inputs, rows, strict=True):
             want = x[0] * (1 - told) / (1 - FLOW_SIGMA) if branch == COND or mode == "both" else x[0]
             torch.testing.assert_close(row, want)
+
+
+def _freefuse_runtime():
+    """FreeFuse's runtime, loaded from its extension's own path as its tests do."""
+    import sys
+    from pathlib import Path
+
+    path = str(Path(__file__).parents[2] / "sd_forge_anima_freefuse")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    from lib_anima_freefuse import runtime
+
+    return runtime
+
+
+def _freefuse_collect(dd, with_daemon):
+    """One model call at FreeFuse's collect step (0) through its collect-block cross-attention,
+    with Detail Daemon measuring the fade share on it or not; the mask samples FreeFuse took."""
+    runtime = _freefuse_runtime()
+    state = runtime.AnimaFreeFuseState(
+        adapters=[runtime.AdapterSpec("A", "cat", "cat")], token_positions={"A": [0]}, background_positions=[1],
+        collect_step=0, collect_block=0, top_k_ratio=0.25, temperature=1.0, bg_scale=1.0, balance_iterations=1,
+        feather=0, routing_strength=1.0, routing_end=1.0, bias_scale=0.0, positive_bias=0.0, bias_blocks=set(),
+    )  # fmt: skip
+    state.grid_height = state.grid_width = 4
+    state.begin_collect()
+    torch.manual_seed(3)
+    context = torch.randn(2, 3, 1, 4)
+
+    class CrossAttention(torch.nn.Module):
+        def compute_attention(self, q, k, v, transformer_options=None, mask=None):
+            return v.mean(dim=1, keepdim=True).expand_as(q)
+
+        def forward(self, x, context=None, rope_emb=None, transformer_options=None):
+            q = x.unsqueeze(2)
+            return self.compute_attention(q, context, context, transformer_options=transformer_options).squeeze(2)
+
+    module = CrossAttention()
+    cross = runtime._make_cross_attention_forward(module.forward, module, state, 0)
+    run, args = _toy_call(_sigma_reader)
+    args = {**args, "input": args["input"][:, :, :4, :4], "c": {"transformer_options": {"cond_or_uncond": [COND, UNCOND]}}}
+
+    def model_function(inp, ts, transformer_options=None, **_):
+        cross(inp.flatten(2).transpose(1, 2), context=context, transformer_options=transformer_options)
+        return run({"input": inp, "timestep": ts})
+
+    if with_daemon:
+        p = _job(1, 7.0, "const")
+        script = _script(dd, d1_active=True, d1_mode="cond", d1_amount=0.5)
+        script.process(p, *script.args)
+        try:
+            script.process_before_every_sampling(p, *script.args)
+            script.branch_scale = {COND: 1.0, UNCOND: 1.0}
+            p.sd_model.forge_objects.unet.model_options["model_function_wrapper"](model_function, args)
+            assert getattr(script, "fade_share", None) is not None  # it measured on this call
+        finally:
+            script.cleanup(p)
+    else:
+        model_function(args["input"], args["timestep"], **args["c"])
+    return state.background_samples, state.similarity_samples["A"]
+
+
+def test_freefuse_collects_its_masks_from_the_real_call_alone(dd):
+    """Detail Daemon's fade-share probe runs three extra forwards on the first model call of a
+    pass, inside the module patches of the wrappers around it: FreeFuse's collect pass (collect
+    step 0) takes its mask samples from the sampler's call alone, as without the daemon."""
+    background, samples = _freefuse_collect(dd, with_daemon=True)
+    alone_background, alone_samples = _freefuse_collect(dd, with_daemon=False)
+    assert len(background) == len(samples) == 1
+    assert torch.equal(background[0], alone_background[0]) and torch.equal(samples[0], alone_samples[0])

@@ -20,7 +20,7 @@ from backend.patcher.lora import merge_lora_to_weight
 from modules_forge.packages.comfy.weight_adapter import LoRAAdapter
 from modules import spectrum_force
 from modules.anima_lora_support import install_add_patches_hook
-from modules.anima_support import NEGPIP_CONTEXT_MASK_KEY, branch_rows, call_model_wrapper, clamp, generated_token_frames, pad_to_sequence, to_float
+from modules.anima_support import NEGPIP_CONTEXT_MASK_KEY, PROBE_CALL_KEY, branch_rows, call_model_wrapper, clamp, generated_token_frames, pad_to_sequence, to_float
 from modules.forward_override import cached_overrides, forward_overrides
 from .masks import fit_mask_batch, generate_masks
 
@@ -584,7 +584,9 @@ def _make_cross_attention_forward(
         def attention(q, k, v, transformer_options=None, mask=None):
             options = transformer_options or {}
             if NEGPIP_CONTEXT_MASK_KEY not in options:
-                if collect:
+                # A call made to measure the model (Detail Daemon's fade-share probe) is not
+                # one of the collect step's forwards
+                if collect and PROBE_CALL_KEY not in options:
                     state.collect_similarity(x, q, k, options)
                 bias = state.attention_bias(q, _token_keys(k).shape[1], options) if bias_block else None
                 if bias is not None:

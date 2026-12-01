@@ -127,6 +127,17 @@ def branch_timesteps(timestep, cond_or_uncond, scales):
     return timestep if factors is None else timestep * factors
 
 
+def probe_call_args(args):
+    """``args`` of a model call marked as a measurement (``PROBE_CALL_KEY`` in its
+    ``transformer_options``): features that collect from the model's forwards skip it."""
+
+    from modules.anima_support import PROBE_CALL_KEY
+
+    c = dict(args.get("c") or {})
+    c["transformer_options"] = {**(c.get("transformer_options") or {}), PROBE_CALL_KEY: "detail_daemon"}
+    return {**args, "c": c}
+
+
 def branch_sigma_wrapper(previous, scales, flow=lambda: False, measure=None):
     """A ``model_function_wrapper`` that runs each model call with its cond / uncond rows' sigmas
     scaled by ``scales()`` (``{COND: factor, UNCOND: factor}``, read per call), then delegates to
@@ -134,13 +145,15 @@ def branch_sigma_wrapper(previous, scales, flow=lambda: False, measure=None):
     also get their input scaled (``flow_told_sigma``; ``told_fade_share``). ``measure(run, args)``
     sees every call first, with ``run`` a call of the model itself: its probe calls bypass the
     wrappers in ``previous``, which keep per-call state (Anima Guidance records the sigmas of its
-    zero-init steps, Spectrum counts a new sigma as a step)."""
+    zero-init steps, Spectrum counts a new sigma as a step), and are marked (``probe_call_args``)
+    for the module patches of the wrappers around this one (FreeFuse collects its masks from the
+    forwards of its collect step and skips them)."""
 
     from modules.anima_support import call_model_wrapper, inherit_wrapper_flags
 
     def wrapper(model_function, args):
         if measure is not None:
-            measure(lambda a: call_model_wrapper(None, model_function, a), args)
+            measure(lambda a: call_model_wrapper(None, model_function, probe_call_args(a)), args)
         current = scales()
         if any(factor != 1.0 for factor in current.values()):
             timestep = args["timestep"]
