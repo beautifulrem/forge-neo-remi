@@ -37,13 +37,36 @@ def is_flow_model(sd_model) -> bool:
     return getattr(predictor, "prediction_type", None) == "const"
 
 
-# A flow model gets its input scaled with the told sigma when its fade share is above this.
-# Calibrated, not derived: on the first call of a txt2img pass, probed from the sampler's noise (two
-# seeds each), Anima 2B 0.88 / 0.89, Anima-3.8B 0.84 / 0.88, Qwen-Image 0.81 / 0.84, Z-Image 0.64 /
-# 0.64, Flux 0.60 / 0.61, Lumina 2 0.50 / 0.53. From the probe's own noise, the same on every pass of
-# a size (txt2img and img2img at denoising strength 0.3-0.9; a 1.5x Hires pass): Anima 2B 0.85 /
-# 0.93 (Hires), Anima-3.8B 0.83, Qwen-Image 0.81 / 0.86, Z-Image 0.65 / 0.66; Flux and Lumina 2
-# not measured with it. The limit is 0.09 below Qwen-Image and 0.06 above Z-Image.
+# Whether a flow family gets its input scaled with the told sigma (``flow_told_sigma``), by the
+# engine of the pass's model: measured with Detail Daemon at +-0.1 forced to each mode on txt2img,
+# img2img at denoising strength 0.3-0.9 and a 1.5x Hires pass (Laplacian of off). Anima (2B, 3.8B
+# v1.1): scaled +0.1 / -0.1 1.03-1.07 / 0.85-0.95 txt2img, 1.01-1.06 / 0.92-0.98 Hires, 0.98-1.00
+# / 1.00 img2img; the told sigma alone 0.85-0.99 at +0.1 (washed out). Qwen-Image (fp8): 0.99-1.01
+# either way; scaled holds its tone at larger amounts. Z-Image Turbo: told 1.00-1.07 / 0.94-1.00,
+# scaled 1.00-1.01. FLUX.1 dev (fp8): told 1.00-1.04 / 0.99-1.00, scaled 0.99-1.01; FLUX.1 schnell
+# (4 steps) 0.98-1.00 either way. Lumina 2: told 1.00-1.09 / 0.88-1.00, scaled 1.00-1.02.
+FLOW_FAMILY_SCALED = {"Anima": True, "QwenImage": True, "ZImage": False, "Flux": False, "Lumina2": False}
+
+
+def flow_family_scaled(sd_model):
+    """Whether ``sd_model``'s flow family gets its input scaled (``FLOW_FAMILY_SCALED``, by the
+    engine's class), or None for a family not measured, which the first call of each pass
+    measures (``told_fade_share``)."""
+
+    return FLOW_FAMILY_SCALED.get(type(sd_model).__name__)
+
+
+# A flow model of an unlisted family gets its input scaled when its fade share is above this.
+# Calibrated, not derived, and not reliable: on the first call of a txt2img pass, probed from the
+# sampler's noise (two seeds each), Anima 2B 0.88 / 0.89, Anima-3.8B 0.84 / 0.88, Qwen-Image 0.81 /
+# 0.84, Z-Image 0.64 / 0.64, Flux 0.60 / 0.61, Lumina 2 0.50 / 0.53. From the probe's own noise
+# (seed 0; seeds 1-3 in brackets), the same on txt2img and img2img at denoising strength 0.3-0.9,
+# then a 1.5x Hires pass: Anima 2B 0.85 / 0.93, Anima-3.8B 0.83, Qwen-Image 0.81 / 0.86, Z-Image
+# 0.65 (0.65-0.67) / 0.66 on a photo prompt but 0.73 (0.72-0.76) / 0.74 on a portrait one (scaled,
+# where the daemon did nothing: 1.00), FLUX.1 dev 0.62 (0.64-0.66) / 0.79 (0.60-0.72; scaled on
+# that Hires pass), schnell 0.42 (0.30-0.38) / 0.54 (0.39-0.68), Lumina 2 0.56 (0.52-0.57) / 0.50
+# (0.41-0.68). The told families reach 0.79 and the scaled ones start at 0.81, so no limit
+# separates them with margin; the measured families are listed instead.
 FADE_SHARE_LIMIT = 0.72
 # The fade share is measured at this sigma, told this factor of it, from noise of this seed.
 FADE_PROBE_SIGMA, FADE_PROBE_FACTOR, FADE_PROBE_SEED = 0.6, 0.9, 0
@@ -56,7 +79,8 @@ def told_fade_share(run, args) -> float:
     sigma alone, 0: from the input alone). ``run(args)`` is one model call (the denoised image)
     with the call's conditioning. The probe is the model's own image from pure noise (told sigma 1,
     as on the first call of a txt2img pass) remixed with that noise at ``FADE_PROBE_SIGMA``, so it
-    takes three extra model calls, made once per pass, and does not depend on the pass's latent.
+    takes three extra model calls, made once per pass on a model of a family not listed in
+    ``FLOW_FAMILY_SCALED``, and does not depend on the pass's latent.
     Probed from the call's own image, a pass that starts from an image read lower and the
     decision followed its denoising strength: Anima 2B 0.70 / 0.71 / 0.76 / 0.91 on img2img at
     0.3 / 0.45 / 0.6 / 0.9 (as is below 0.6, where +0.1 lost detail, Laplacian 0.98-0.99 of off,
@@ -416,14 +440,19 @@ class Script(scripts.Script):
         self.is_hires_pass = True
 
     def process_before_every_sampling(self, p, *args, **kwargs):
-        # The pass's model (a Hires. fix checkpoint may differ): a flow model's first call of the
-        # pass measures whether it gets its input scaled (told_fade_share); until then, and on
+        # The pass's model (a Hires. fix checkpoint may differ): a flow model gets its input scaled
+        # as its family is listed (flow_family_scaled); a flow model of an unlisted family measures
+        # it on the first call of the pass (told_fade_share), with the told sigma alone until then;
         # other models, the told sigma alone
         self.flow = False
         if not hasattr(self, 'callback_added'):
             return
         active = [daemon for daemon in self.daemon_data if daemon['hires'] == self.is_hires_pass]
-        self.flow_model = self.flow_pending = bool(active) and is_flow_model(getattr(p, "sd_model", None))
+        model = getattr(p, "sd_model", None)
+        self.flow_model = bool(active) and is_flow_model(model)
+        family = flow_family_scaled(model) if self.flow_model else None
+        self.flow = bool(family)
+        self.flow_pending = self.flow_model and family is None
         # `cond` / `uncond` (and every mode on a flow model) scale the sigma of their branch's rows
         # in each model call
         if not self.flow_model and all(daemon['mode'] == "both" for daemon in active):

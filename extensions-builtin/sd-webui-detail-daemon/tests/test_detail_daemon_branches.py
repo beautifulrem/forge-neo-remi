@@ -365,20 +365,64 @@ def test_a_pass_from_an_image_measures_the_fade_share_of_its_txt2img_pass(dd, fl
     assert share == pytest.approx(dd.told_fade_share(txt2img_run, txt2img_args), abs=1e-6)
 
 
-# told_fade_share measured on GPU: on the first call of a txt2img pass from the sampler's noise (two
-# seeds each), then from the probe's own noise on every pass (txt2img and img2img at denoising
-# strength 0.3-0.9, then a 1.5x Hires pass). Flux and Lumina 2 were not measured with the probe's
-# noise.
-SIGMA_READERS = {"Anima 2B": (0.880, 0.890, 0.849, 0.928), "Anima-3.8B": (0.838, 0.878, 0.828), "Qwen-Image": (0.81, 0.84, 0.808, 0.864)}
-INPUT_READERS = {"Lumina 2": (0.497, 0.528), "Flux": (0.601, 0.613), "Z-Image": (0.638, 0.641, 0.651, 0.655)}
+# told_fade_share measured on GPU by engine: on the first call of a txt2img pass from the sampler's
+# noise (two seeds), then from the probe's own noise (seeds 0-3) on txt2img, img2img at denoising
+# strength 0.3-0.9 and a 1.5x Hires pass, on a photo prompt and (Anima, Z-Image) a portrait one;
+# with the mode a forced comparison of Detail Daemon at +-0.1 gave each.
+MEASURED_SHARES = {
+    "Anima": (True, (0.880, 0.890, 0.849, 0.928, 0.838, 0.878, 0.828)),
+    "QwenImage": (True, (0.81, 0.84, 0.808, 0.864)),
+    "ZImage": (False, (0.638, 0.641, 0.651, 0.649, 0.668, 0.655, 0.734, 0.722, 0.757, 0.740, 0.726)),
+    "Flux": (False, (0.601, 0.613, 0.615, 0.639, 0.658, 0.787, 0.603, 0.719, 0.420, 0.295, 0.540, 0.394, 0.678)),
+    "Lumina2": (False, (0.497, 0.528, 0.557, 0.523, 0.571, 0.500, 0.406, 0.678)),
+}
 
 
-def test_the_fade_share_limit_sits_in_the_measured_gap_with_margin(dd):
-    """Every measured share is on its side of FADE_SHARE_LIMIT by at least 0.05, more than the
-    seed-to-seed spread (up to 0.04); a limit of 0.65 left Z-Image's first txt2img share (0.64)
-    0.01 below it."""
-    assert min(min(v) for v in SIGMA_READERS.values()) - dd.FADE_SHARE_LIMIT >= 0.05
-    assert dd.FADE_SHARE_LIMIT - max(max(v) for v in INPUT_READERS.values()) >= 0.05
+def test_the_measured_flow_families_are_listed_with_their_measured_mode(dd):
+    """No fade-share limit separates the measured families with margin (Z-Image read 0.76 on a
+    portrait prompt, FLUX.1 dev 0.79 on a Hires pass, Qwen-Image 0.81), so each is listed with the
+    mode the forced comparison gave it; the probe is left to families not measured."""
+    assert {family: scaled for family, (scaled, _) in MEASURED_SHARES.items()} == dd.FLOW_FAMILY_SCALED
+    told = max(max(shares) for scaled, shares in MEASURED_SHARES.values() if not scaled)
+    scaled = min(min(shares) for scaled, shares in MEASURED_SHARES.values() if scaled)
+    assert scaled - told < 0.03
+
+
+def _family_model(family, prediction_type="const"):
+    forge_objects = type("ForgeObjects", (), {"unet": Unet(prediction_type=prediction_type)})()
+    return type(family, (), {"forge_objects": forge_objects})()
+
+
+@pytest.mark.parametrize(("family", "reader", "scaled"), [("ZImage", _input_reader, False), ("Flux", _sigma_reader, False), ("Anima", _input_reader, True), ("QwenImage", _sigma_reader, True)])
+def test_a_listed_flow_family_takes_its_mode_whatever_its_probe_would_read(dd, family, reader, scaled):
+    """A listed family (FLOW_FAMILY_SCALED) gets its measured mode from the first call of every
+    pass, without the probe's three calls, even where the probe would read the other side (Z-Image
+    0.73 on a portrait prompt, scaled, where the daemon did nothing)."""
+
+    p = _job(1, 7.0, "const")
+    p.sd_model = _family_model(family)
+    script = _script(dd, d1_active=True, d1_mode="both", d1_amount=0.5)
+    script.process(p, *script.args)
+    run, args = _toy_call(reader)
+    seen = []
+
+    def model_function(inp, ts, **_):
+        seen.append(ts)
+        return run({"input": inp, "timestep": ts})
+
+    try:
+        for calls in (1, 2):  # txt2img, then a Hires pass
+            script.process_before_every_sampling(p, *script.args)
+            wrapper = p.sd_model.forge_objects.unet.model_options["model_function_wrapper"]
+            wrapper(model_function, args)
+            assert len(seen) == calls and script.flow is scaled
+    finally:
+        script.cleanup(p)
+
+
+def test_an_unlisted_flow_family_measures_its_mode(dd):
+    assert dd.flow_family_scaled(_family_model("Chroma")) is None
+    assert dd.flow_family_scaled(_job(1, 7.0, "const").sd_model) is None
 
 
 def test_the_first_model_call_of_a_pass_measures_once_and_decides(dd):
