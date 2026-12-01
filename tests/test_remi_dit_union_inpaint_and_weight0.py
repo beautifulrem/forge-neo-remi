@@ -296,14 +296,15 @@ def test_a_union_unit_keeps_room_for_its_hints_while_sampling(monkeypatch):
 
 def test_usage_docs_give_the_union_weights_the_reference_runs_support():
     """Z-Image 2.1 pose at 1.0 and two units at 0.75 each draw the maps' colours into the picture in VideoX-Fun's own
-    pipeline too (same noise, same model output): usage.md and its translation give the weights that hold."""
+    pipeline too (on Remi's noise the same images; on its own noise 3 of 24 T-pose runs), and a body-only skeleton
+    does from 0.9 (a full dw_openpose map held at 0.95 on four seeds of four): usage.md and its translation say so."""
 
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "docs" / "remi-webui"
     en = (root / "usage.md").read_text(encoding="utf-8")
     zh = (root / "usage.zh-CN.md").read_text(encoding="utf-8")
-    for needle in ("about 0.9 to 0.95", "about 0.5 each", "**High res only**", "below denoise 1"):
+    for needle in ("full `dw_openpose` map (hands and face included) at a weight of about 0.9 to 0.95", "body-only skeleton seldom holds", "about 0.5 each", "**High res only**", "below denoise 1"):
         assert needle in en, needle
-    for needle in ("约 0.9 到 0.95", "每个用约 0.5", "**仅高分辨率**", "重绘幅度低于 1"):
+    for needle in ("完整的 `dw_openpose` 图（含手与脸），权重约 0.9 到 0.95", "只有躯干的骨架在任何权重下都很少能保持姿态", "每个用约 0.5", "**仅高分辨率**", "重绘幅度低于 1"):
         assert needle in zh, needle
