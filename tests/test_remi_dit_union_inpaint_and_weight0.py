@@ -24,7 +24,7 @@ def test_plain_image_with_mask_keeps_control_and_greys_the_masked_image():
     mask[..., :2, :] = 1.0
     control, out_mask, masked = union_inpaint_inputs(cond, mask)
     assert control is cond and out_mask is mask
-    assert masked[:, :, :3, :].eq(0.5).all() and masked[:, :, 5:, :].eq(0.2).all()  # bilinear edge between
+    assert masked[:, :, :4, :].eq(0.5).all() and masked[:, :, 4:, :].eq(0.2).all()  # bilinear, cut at 0.5
     assert union_inpaint_inputs(cond, None) == (cond, None, None)
 
 

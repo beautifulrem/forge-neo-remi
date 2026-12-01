@@ -188,6 +188,24 @@ def active_control_family() -> str:
 # region Zero-gated control blocks & Fun ControlNet-Union modules
 
 
+def _latent_mask(keep: torch.Tensor, h: int, w: int) -> torch.Tensor:
+    """The Fun-Union mask channel (``keep``: 1 where the image is kept) at latent size, as VideoX-Fun's
+    control pipelines build it (``pipeline_qwenimage21_control.py`` / ``pipeline_z_image_control.py``):
+    a pixel is regenerated from an inpaint mask of 0.5 up, then ``nearest``. Bilinear (used before)
+    marked a latent column the mask edge splits as kept while the masked image there was already grey,
+    a mismatched input at every edge off the 8 px grid."""
+
+    m = keep
+    if m.ndim == 2:
+        m = m.unsqueeze(0).unsqueeze(0)
+    elif m.ndim == 3:
+        m = m.unsqueeze(1)
+    m = (m.float() > 0.5).float()  # inpaint mask 0.5 (keep 0.5) is regenerated, as union_inpaint_inputs greys it
+    if m.shape[-2:] != (h, w):
+        m = F.interpolate(m, size=(h, w), mode="nearest")
+    return m
+
+
 class ZeroGatedControlBlock(nn.Module):
     """Wraps a DiT block with optional zero-initialized ``before_proj`` (block 0)
     and zero-initialized ``after_proj`` residual output gate."""
@@ -428,13 +446,7 @@ class Qwen21FunControlNet(nn.Module):
             if mask is None:
                 m = torch.zeros((b, 1, h, w), device=control_latent.device, dtype=control_latent.dtype)
             else:
-                m = mask
-                if m.ndim == 2:
-                    m = m.unsqueeze(0).unsqueeze(0)
-                elif m.ndim == 3:
-                    m = m.unsqueeze(1)
-                if m.shape[-2:] != (h, w):
-                    m = F.interpolate(m.float(), size=(h, w), mode="bilinear", align_corners=False)
+                m = _latent_mask(mask, h, w)
                 if m.shape[0] != b:
                     m = m[:1].expand(b, -1, -1, -1)
                 m = m.to(device=control_latent.device, dtype=control_latent.dtype)
@@ -748,13 +760,7 @@ class ZImageFunControlNet(nn.Module):
             if mask is None:
                 m = torch.zeros((b, 1, h, w), device=ctrl.device, dtype=ctrl.dtype)
             else:
-                m = mask
-                if m.ndim == 2:
-                    m = m.unsqueeze(0).unsqueeze(0)
-                elif m.ndim == 3:
-                    m = m.unsqueeze(1)
-                if m.shape[-2:] != (h, w):
-                    m = F.interpolate(m.float(), size=(h, w), mode="bilinear", align_corners=False)
+                m = _latent_mask(mask, h, w)
                 if m.shape[0] != b:
                     m = m[:1].expand(b, -1, -1, -1)
                 m = m.to(device=ctrl.device, dtype=ctrl.dtype)
@@ -1382,7 +1388,9 @@ def union_inpaint_inputs(cond: torch.Tensor, mask: torch.Tensor | None, pure: bo
         m = m.unsqueeze(1)
     if m.shape[-2:] != cond.shape[-2:]:
         m = F.interpolate(m, size=cond.shape[-2:], mode="bilinear", align_corners=False)
-    m = m[:, :1].to(device=cond.device, dtype=cond.dtype)
+    # cut at 0.5 as VideoX-Fun does (``init_image * (mask < 0.5)``): a soft edge here would grey pixels
+    # the mask channel (``_latent_mask``, also cut at 0.5) marks as kept
+    m = (m[:, :1] >= 0.5).to(device=cond.device, dtype=cond.dtype)
     return (None if pure else cond), mask, cond * (1.0 - m) + 0.5 * m
 
 
