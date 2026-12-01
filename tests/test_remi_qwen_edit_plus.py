@@ -47,9 +47,12 @@ def _calculate_dimensions(target_area, ratio):  # diffusers pipeline_qwenimage_e
 
 
 @pytest.fixture(scope="module")
-def processor():
+def processor(tmp_path_factory):
     transformers = pytest.importorskip("transformers")
-    tokenizer = transformers.Qwen2Tokenizer.from_pretrained(str(TOKENIZER))
+    from backend.huggingface import prepare_tokenizer_dir
+
+    # vocab.json / merges.txt ship as .xz archives (gitignored when unpacked): a clean checkout has none
+    tokenizer = transformers.Qwen2Tokenizer.from_pretrained(prepare_tokenizer_dir(TOKENIZER, tmp_path_factory.mktemp("qwen-image-tokenizer")))
     return transformers.Qwen2VLImageProcessorFast(**PREPROCESSOR), tokenizer
 
 
