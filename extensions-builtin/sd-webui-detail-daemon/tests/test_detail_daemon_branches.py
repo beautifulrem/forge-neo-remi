@@ -223,10 +223,14 @@ class FlowOracle(StubModel):
         return x - t.reshape(-1, 1, 1, 1) * (self.noise - self.x0)
 
 
-def _flow_sample(dd, sampling, mode, prediction_type="const", amount=0.5, anima=True):
+def _flow_sample(dd, sampling, mode, prediction_type="const", amount=0.5, share=1.0):
+    """One step of a flow model (FlowOracle) at FLOW_SIGMA; the first model call's fade share
+    (told_fade_share) is ``share``."""
     script = _script(dd, d1_active=True, d1_mode=mode, d1_amount=amount)
-    p = _job(1, 7.0, prediction_type, anima)
+    p = _job(1, 7.0, prediction_type)
     script.process(p, *script.args)
+    measure = dd.told_fade_share
+    dd.told_fade_share = lambda run, args: share
     try:
         script.process_before_every_sampling(p, *script.args)
         torch.manual_seed(0)
@@ -245,14 +249,15 @@ def _flow_sample(dd, sampling, mode, prediction_type="const", amount=0.5, anima=
         a, b = torch.linalg.lstsq(basis, denoised.flatten().double().unsqueeze(1)).solution.flatten().tolist()
         return model, params, x, sigma, a, b
     finally:
+        dd.told_fade_share = measure
         script.cleanup(p)
 
 
 @pytest.mark.parametrize("mode", ["both", "cond", "uncond"])
-def test_flow_models_keep_the_image_level_and_get_noise_left_as_detail(dd, sampling, batched, mode):
-    """Positive amounts leave noise in the denoised image (the detail) and keep the image at its
-    level. Before, the told sigma alone also faded the image on a flow model (Anima: + washed out,
-    - burnt in), the opposite of an SD model."""
+def test_a_sigma_reading_flow_model_keeps_the_image_level_and_gets_noise_left_as_detail(dd, sampling, batched, mode):
+    """A flow model that reads its noise level from the told sigma (fade share 1, Anima) gets its
+    input scaled: positive amounts leave noise in the denoised image (the detail) and keep the
+    image at its level. The told sigma alone faded it (Anima: + washed out, - burnt in)."""
     *_, a, b = _flow_sample(dd, sampling, mode, amount=0.5)
     assert a == pytest.approx(1.0, abs=1e-5)
     assert b > 1e-3
@@ -262,19 +267,172 @@ def test_flow_models_keep_the_image_level_and_get_noise_left_as_detail(dd, sampl
 
 
 @pytest.mark.parametrize("mode", ["both", "cond", "uncond"])
-def test_other_flow_models_keep_the_told_sigma_alone(dd, sampling, batched, mode):
-    """Lumina 2 (rectified flow, not Anima) got + as more detail from the told sigma alone; the
-    scaled input took the daemon's effect away there, so only Anima's input is scaled."""
-    model, params, x, _sigma, *_ = _flow_sample(dd, sampling, mode, anima=False)
-    assert params.x is x
+def test_an_input_reading_flow_model_keeps_the_told_sigma_alone(dd, sampling, batched, mode):
+    """A flow model that reads its noise from its input (fade share below FADE_SHARE_LIMIT: Lumina
+    2, Flux, Z-Image) is told the sigma alone, which leaves it the noise as detail;
+    scaled, its input looked as noisy to it as before and the daemon did nothing."""
+    model, params, x, sigma, *_ = _flow_sample(dd, sampling, mode, share=dd.FADE_SHARE_LIMIT - 0.01)
+    assert params.x is x and torch.equal(params.sigma, sigma)
     assert all(torch.equal(row, x[0]) for row in torch.cat(model.inputs))
     branch = UNCOND if mode == "uncond" else COND
-    assert model.sigmas(branch) != pytest.approx([FLOW_SIGMA])  # the told sigma, as on an SD model
-    if mode == "both":
-        assert model.sigmas(COND) == model.sigmas(UNCOND) == pytest.approx(params.sigma.tolist())
-    assert dd.scales_flow_input(_job(1, 7.0, "const", anima=False).sd_model) is False
-    assert dd.scales_flow_input(_job(1, 7.0, "const", anima=True).sd_model) is True
-    assert dd.scales_flow_input(_job(1, 7.0, "epsilon", anima=True).sd_model) is False
+    assert model.sigmas(branch)[0] != pytest.approx(FLOW_SIGMA)  # the told sigma, as on an SD model
+    *_, a, b = _flow_sample(dd, sampling, mode, share=dd.FADE_SHARE_LIMIT + 0.01)
+    assert a == pytest.approx(1.0, abs=1e-5) and b > 1e-3
+    assert dd.is_flow_model(_job(1, 7.0, "const").sd_model) is True
+    assert dd.is_flow_model(_job(1, 7.0, "epsilon").sd_model) is False
+    assert dd.is_flow_model(_job(1, 7.0, "v_prediction").sd_model) is False
+    assert dd.is_flow_model(None) is False
+
+
+VAR = 0.7  # the toy SD model's data variance
+SIGNAL = 2  # the toy images live in the first SIGNAL channels; the noise fills all of them
+
+
+def _per_row(values, like):
+    return values.reshape(-1, *([1] * (like.ndim - 1))).to(like)
+
+
+def _signal(x):
+    return torch.cat([x[:, :SIGNAL], torch.zeros_like(x[:, SIGNAL:])], dim=1)
+
+
+def _sigma_reader(x, sigma):
+    """A flow model that knows where images live and takes its noise level from the told sigma:
+    the signal part of its input, at the told sigma's signal level ``1 - sigma`` (Anima)."""
+    return _signal(x) / _per_row(1 - sigma, x).clamp(min=1e-3)
+
+
+def _input_reader(x, sigma):
+    """The same model, reading its noise level from its input (the noise outside the image's
+    channels) instead of the told sigma (Lumina 2, Z-Image)."""
+    seen = x[:, SIGNAL:].flatten(1).pow(2).mean(1).sqrt().clamp(max=0.999)
+    return _sigma_reader(x, seen)
+
+
+def _toy_call(reader, flow_sigma=0.5, seed=1):
+    torch.manual_seed(seed)
+    x0, noise = _signal(torch.randn(2, 4, 32, 32)), torch.randn(2, 4, 32, 32)
+    sigma = torch.full((2,), flow_sigma)
+    x = (1 - flow_sigma) * x0 + flow_sigma * noise
+    return lambda args: reader(args["input"], args["timestep"]), {"input": x, "timestep": sigma, "c": {}, "cond_or_uncond": [COND, UNCOND]}
+
+
+@pytest.mark.parametrize("flow_sigma", [0.3, 0.6, 0.92, 1.0])
+def test_the_fade_share_tells_a_sigma_reader_from_an_input_reader(dd, flow_sigma):
+    """told_fade_share on two models that differ only in where they read their noise level, from
+    the sampler's own sigma: about 1 for the sigma reader, about 0 for the input reader, on either
+    side of FADE_SHARE_LIMIT with margin (measured on a txt2img pass: Anima 0.84-0.89, Lumina 2,
+    Flux and Z-Image 0.50-0.64)."""
+
+    run, args = _toy_call(_sigma_reader, flow_sigma)
+    calls = []
+    share = dd.told_fade_share(lambda a: calls.append(a) or run(a), args)
+    assert share > dd.FADE_SHARE_LIMIT + 0.2 and len(calls) == 3
+    run, args = _toy_call(_input_reader, flow_sigma)
+    assert dd.told_fade_share(run, args) < dd.FADE_SHARE_LIMIT - 0.4
+
+
+# told_fade_share measured on GPU (two seeds each): on the first call of a txt2img pass, and on
+# each model's own sampling path at sigma 0.5-0.7 (what a pass starting from an image is expected
+# to probe; no img2img or Hires pass was measured).
+SIGMA_READERS = {"Anima 2B": (0.880, 0.890, 0.81, 0.90), "Anima-3.8B": (0.838, 0.878, 0.78, 0.81)}
+INPUT_READERS = {"Lumina 2": (0.497, 0.528, 0.44, 0.53), "Flux": (0.601, 0.613, 0.28, 0.34), "Z-Image": (0.638, 0.641, 0.12, 0.12)}
+
+
+def test_the_fade_share_limit_sits_in_the_measured_gap_with_margin(dd):
+    """Every measured share is on its side of FADE_SHARE_LIMIT by at least 0.05, more than the
+    seed-to-seed spread (up to 0.04); at 0.65 Z-Image's first-call share was 0.01 below it."""
+    assert min(min(v) for v in SIGMA_READERS.values()) - dd.FADE_SHARE_LIMIT >= 0.05
+    assert dd.FADE_SHARE_LIMIT - max(max(v) for v in INPUT_READERS.values()) >= 0.05
+
+
+def test_the_first_model_call_of_a_pass_measures_once_and_decides(dd):
+    p = _job(1, 7.0, "const")
+    script = _script(dd, d1_active=True, d1_mode="cond", d1_amount=0.5)
+    script.process(p, *script.args)
+    try:
+        script.process_before_every_sampling(p, *script.args)
+        wrapper = p.sd_model.forge_objects.unet.model_options["model_function_wrapper"]
+        script.branch_scale = {COND: 0.8, UNCOND: 1.0}
+        run, args = _toy_call(_sigma_reader)
+        seen = []
+
+        def model_function(inp, ts, **_):
+            seen.append(ts.clone())
+            return run({"input": inp, "timestep": ts})
+
+        wrapper(model_function, args)
+        assert len(seen) == 4 and script.flow is True  # three probe calls, then the call itself
+        wrapper(model_function, args)
+        assert len(seen) == 5
+        script.process_before_every_sampling(p, *script.args)  # the next pass measures again
+        wrapper = p.sd_model.forge_objects.unet.model_options["model_function_wrapper"]
+        run, args = _toy_call(_input_reader)
+        wrapper(model_function, args)
+        assert len(seen) == 9 and script.flow is False
+    finally:
+        script.cleanup(p)
+
+
+def test_the_probe_calls_bypass_the_wrappers_it_replaced(dd):
+    """A wrapper installed before the daemon's (Anima Guidance's zero-init steps, Spectrum's step
+    count) sees each model call once, not the measurement's three probe calls at other sigmas."""
+    p = _job(1, 7.0, "const")
+    outer = []
+
+    def previous(model_function, args):
+        outer.append(float(args["timestep"][0]))
+        return model_function(args["input"], args["timestep"], **args["c"])
+
+    p.sd_model.forge_objects.unet.set_model_unet_function_wrapper(previous)
+    script = _script(dd, d1_active=True, d1_mode="cond", d1_amount=0.5)
+    script.process(p, *script.args)
+    try:
+        script.process_before_every_sampling(p, *script.args)
+        wrapper = p.sd_model.forge_objects.unet.model_options["model_function_wrapper"]
+        script.branch_scale = {COND: 0.8, UNCOND: 1.0}
+        run, args = _toy_call(_sigma_reader)
+        seen = []
+
+        def model_function(inp, ts, **_):
+            seen.append(ts.clone())
+            return run({"input": inp, "timestep": ts})
+
+        wrapper(model_function, args)
+        assert len(seen) == 4 and script.flow is True
+        assert len(outer) == 1  # the call itself, not the probes at sigma 0.6 / 0.54
+    finally:
+        script.cleanup(p)
+
+
+def _sd_denoiser(y, sigma_ve):
+    """The best denoiser of Gaussian data under VE noise: ``y = x0 + sigma * noise``."""
+    return y * (VAR / (VAR + _per_row(sigma_ve, y) ** 2))
+
+
+def _flow_from_sd(x, sigma):
+    """The SD model as a rectified flow: ``x = (1 - sigma) * x0 + sigma * noise`` is ``(1 - sigma)``
+    times the SD latent at ``sigma / (1 - sigma)``, and the model sees it unscaled."""
+    return _sd_denoiser(x / _per_row(1 - sigma, x), sigma / (1 - sigma))
+
+
+@pytest.mark.parametrize("factor", [0.8, 1.25])
+def test_the_scaled_input_gives_a_flow_model_what_the_daemon_gives_an_sd_model(dd, factor):
+    """What scaling the input does: told ``factor`` times its noise-to-signal ratio, an SD model
+    denoises ``x0 + sigma * noise`` as if it had ``factor * sigma`` of noise; through the wrapper
+    the flow model built from it gives that same image. The told sigma alone gives another one."""
+
+    torch.manual_seed(1)
+    sigma_ve = torch.tensor([1.5])
+    y = torch.randn(1, 4, 8, 8) * VAR**0.5 + sigma_ve.reshape(-1, 1, 1, 1) * torch.randn(1, 4, 8, 8)
+    sd_daemon = _sd_denoiser(y, factor * sigma_ve)
+    sigma = sigma_ve / (1 + sigma_ve)  # the flow sigma of that noise-to-signal ratio
+    x = y * (1 - sigma)
+    wrapper = dd.branch_sigma_wrapper(None, lambda: {COND: factor, UNCOND: factor}, lambda: True)
+    denoised = wrapper(lambda inp, ts, **_: _flow_from_sd(inp, ts), {"input": x, "timestep": sigma, "c": {}, "cond_or_uncond": [COND]})
+    torch.testing.assert_close(denoised, sd_daemon)  # the flow x0 is the SD x0: both are the image
+    told_alone = _flow_from_sd(x, sigma * factor)
+    assert (told_alone - sd_daemon).abs().max() > 1e-2
 
 
 def test_the_old_told_sigma_alone_faded_the_image_of_a_flow_model(dd, sampling, batched):
@@ -283,20 +441,20 @@ def test_the_old_told_sigma_alone_faded_the_image_of_a_flow_model(dd, sampling, 
     assert a < 0.95 and b > 0  # the image faded
 
 
-def test_flow_both_scales_the_input_into_a_new_tensor_and_branch_modes_scale_their_rows_only(dd, sampling, batched):
-    model, params, x, sigma, *_ = _flow_sample(dd, sampling, "both")
-    assert params.x is not x and params.sigma is not sigma and torch.equal(sigma, torch.full((1,), FLOW_SIGMA))
-    scale = (params.x / x).mean()
-    torch.testing.assert_close(params.x, x * scale)
-    assert float(scale) > 1 and float(params.sigma) < FLOW_SIGMA
-    assert model.sigmas(COND) == model.sigmas(UNCOND) == pytest.approx([float(params.sigma)])
-
-    model, params, x, sigma, *_ = _flow_sample(dd, sampling, "cond")
-    assert params.x is x and params.sigma.tolist() == pytest.approx([FLOW_SIGMA])  # the wrapper scales the rows
-    told = model.sigmas(COND)[0]
-    assert told < FLOW_SIGMA and model.sigmas(UNCOND) == pytest.approx([FLOW_SIGMA])
-    inputs = torch.cat(model.inputs)
-    rows = [branch for call in model.calls for branch, _ in call]
-    for row, branch in zip(inputs, rows, strict=True):
-        want = x[0] * (1 - told) / (1 - FLOW_SIGMA) if branch == COND else x[0]
-        torch.testing.assert_close(row, want)
+def test_flow_modes_scale_their_rows_in_the_model_calls(dd, sampling, batched):
+    """On a flow model every mode tells its rows in the model call, after the call has measured
+    the fade share; ``both`` leaves the sampler's sigma and latent alone there."""
+    for mode in ("both", "cond"):
+        model, params, x, _sigma, *_ = _flow_sample(dd, sampling, mode)
+        assert params.x is x and params.sigma.tolist() == pytest.approx([FLOW_SIGMA])
+        told = model.sigmas(COND)[-1]
+        assert told < FLOW_SIGMA
+        if mode == "both":
+            assert model.sigmas(UNCOND)[-1] == pytest.approx(told)
+        else:
+            assert model.sigmas(UNCOND)[-1] == pytest.approx(FLOW_SIGMA)
+        inputs = torch.cat(model.inputs)
+        rows = [branch for call in model.calls for branch, _ in call]
+        for row, branch in zip(inputs, rows, strict=True):
+            want = x[0] * (1 - told) / (1 - FLOW_SIGMA) if branch == COND or mode == "both" else x[0]
+            torch.testing.assert_close(row, want)

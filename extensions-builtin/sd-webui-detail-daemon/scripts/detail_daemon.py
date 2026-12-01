@@ -18,8 +18,8 @@ def flow_told_sigma(sigma, factor):
     as detail. On an eps / v model (SD) the model's input is scaled for the told sigma, so only the
     noise is understated. A rectified-flow (``const``) latent is ``(1 - sigma) * x0 + sigma * noise``
     and its input is not scaled: a lower told sigma also tells the model the image is brighter than
-    the latent shows. Anima reads it so: it takes the image as faded, and the denoised image keeps
-    ``sigma - told`` less of it (+ washed the image out and flattened it, - burnt it in). Here the
+    the latent shows (Anima takes the image as faded and washes it out; models that read the noise
+    from the latent leave it in; ``told_fade_share``). Here the
     factor scales the noise-to-signal ratio ``sigma / (1 - sigma)`` (SD's sigma) and the input is
     scaled to the told sigma's signal level, so the model sees what an SD model does: the image as
     it is, with ``factor`` times its noise. ``factor`` below zero is zero (told: no noise left)."""
@@ -29,32 +29,70 @@ def flow_told_sigma(sigma, factor):
     return factor * sigma * scale, scale
 
 
-def scales_flow_input(sd_model) -> bool:
-    """Whether ``sd_model`` gets its input scaled with the told sigma (``flow_told_sigma``): Anima.
+def is_flow_model(sd_model) -> bool:
+    """Whether ``sd_model`` is a rectified-flow (``const``) model, whose input is not scaled for
+    the sigma it is told (``flow_told_sigma``)."""
 
-    Measured on the real weights: with the told sigma alone, Anima 2B's + took detail away and
-    washed the image out, and - added detail and burnt it in; scaled, + adds detail and - smooths,
-    at the image's own tone. Anima-3.8B's - burnt the image in and its + faded it (+-0.2, cond
-    +-0.25); scaled, both keep its tone.
-
-    The other flow models read the told sigma alone the right way round (+-0.1, Laplacian
-    detail, off -> + / -): Lumina 2 19.1 -> 20.8 / 16.8, Flux 23.2 -> 24.0 / 23.0, Z-Image 11.6 ->
-    12.0 / 11.3, Qwen-Image 6.24 unchanged (its tone fades a little at +); Anima 2B 32.2 -> 27.9 /
-    36.5, washed out and burnt in. Scaled, the daemon did next to
-    nothing on Lumina 2, Z-Image and Qwen-Image and turned slightly the wrong way on Flux, so they
-    keep the told sigma alone.
-
-    It is the model, not the setup: Lumina 2 at Anima's CFG with Anima's prompt still gets more
-    detail at + (13.2 -> 15.6) and Anima 2B with Lumina's photo prompt still loses it (25.1 ->
-    19.1), both at Shift 3, Euler / Simple. Why Anima reads a lowered sigma as a faded image is not
-    known: the x0 every model predicts at a lowered sigma (same input) is fainter, by about as
-    much on all of them, so no measured property of the model separates Anima and the rule names
-    it."""
-
-    if not getattr(sd_model, "is_anima_engine", False):
-        return False
     predictor = getattr(getattr(getattr(getattr(sd_model, "forge_objects", None), "unet", None), "model", None), "predictor", None)
     return getattr(predictor, "prediction_type", None) == "const"
+
+
+# A flow model gets its input scaled with the told sigma when its fade share is above this.
+# Calibrated, not derived: told_fade_share on the first call of a txt2img pass (two seeds each)
+# gave Anima 2B 0.88 / 0.89, Anima-3.8B 0.84 / 0.88, Qwen-Image 0.81 / 0.84, Z-Image 0.64 / 0.64,
+# Flux 0.60 / 0.61, Lumina 2 0.50 / 0.53. A pass that starts from an image (img2img, Hires; not
+# measured) probes a sharp image, expected to read as each model's own sampling path at sigma
+# 0.5-0.7: Anima 0.78-0.90, Qwen-Image 0.54-0.61, Lumina 2 0.44-0.53, Flux 0.28-0.34, Z-Image
+# 0.12. The limit sits in the gap of both (0.64 to 0.78). Qwen-Image falls on either side (scaled
+# on a txt2img pass, likely told on a pass from an image); neither changes its detail at the
+# daemon's amounts.
+FADE_SHARE_LIMIT = 0.72
+# The fade share is measured at this sigma, told this factor of it.
+FADE_PROBE_SIGMA, FADE_PROBE_FACTOR = 0.6, 0.9
+
+
+def told_fade_share(run, args) -> float:
+    """How far a flow model reads its noise level from the told sigma rather than from its input:
+    the share of an ideal sigma-reader's fade, ``(1 - sigma) / (1 - f * sigma)``, that its
+    denoised image takes when told ``f`` times its sigma with the input unchanged (1: from the
+    sigma alone, 0: from the input alone). ``run(args)`` is one model call (the denoised image);
+    the probe is the call's own image and noise estimate remixed at ``FADE_PROBE_SIGMA``, so it
+    takes three extra model calls, made once per pass.
+
+    Why it decides whether the input is scaled (``flow_told_sigma``): told a lower sigma alone,
+    a model that reads the sigma (Anima 2B 0.83 / 0.87, 3.8B 0.81, measured on its own sampling
+    path at f 0.9, sigma 0.3-0.8) takes the image as faded and washes it out: Detail Daemon at
+    +0.1 lost detail (Laplacian 0.88 of off) and -0.1 burnt it in (1.10); with the input scaled
+    to the told sigma, +0.1 adds detail (1.03) and -0.1 smooths (0.95), as on SD. On Anima-3.8B
+    the told sigma alone recomposed the scene at +0.1 (a washed-out window) and burnt a red streak
+    in at -0.1; scaled, 1.07 / 0.85. A model that reads its noise from the input (Lumina 2 0.45 /
+    0.47, Flux about 0.35, Z-Image 0.23) leaves the noise it is not told about in the image as
+    detail: Lumina at +0.1 1.09 (grass and rock texture) and -0.1 0.88, Z-Image 1.03 / 0.97;
+    scaled, the input looks as noisy to it as before and the daemon did nothing (Lumina 1.00 /
+    1.00, Z-Image 1.00 / 1.00), on Flux it turned slightly the wrong way (0.98 / 1.01). Qwen-Image
+    (0.56 on its path) keeps its detail either way (1.00); told alone its tone drifts at larger
+    amounts (mean 108 to 121 at f 1.25), scaled it holds (107). Pushed far (f 0.8-0.9 over sigma
+    0.75-0.95) the told sigma alone breaks the input readers too, the
+    leftover noise turning to speckle and debris; the daemon's own amounts stay below that. The
+    other measured differences do not decide it: every flow wrapper here hands the model its
+    latent unscaled, and the timestep each model reads (sigma on Anima, ``1 - sigma`` on Lumina 2,
+    ``1000 * (1 - sigma)`` on Z-Image, ``1000 * sigma`` on Flux and Qwen-Image) does not order the
+    models as the share does (Lumina 2 and Anima both read a 0-1 value)."""
+
+    import torch
+
+    x, sigma = args["input"], args["timestep"]
+    denoised = run(args).float()
+    s = _rows(sigma, x).float()
+    noise = (x.float() - (1 - s) * denoised) / s.clamp(min=1e-4)
+    probe_sigma = torch.full_like(sigma, FADE_PROBE_SIGMA)
+    probe = ((1 - FADE_PROBE_SIGMA) * denoised + FADE_PROBE_SIGMA * noise).to(x)
+    true = run({**args, "input": probe, "timestep": probe_sigma}).float().flatten(1)
+    told = run({**args, "input": probe, "timestep": probe_sigma * FADE_PROBE_FACTOR}).float().flatten(1)
+    true, told = true - true.mean(1, keepdim=True), told - told.mean(1, keepdim=True)
+    kept = float(((told * true).sum(1) / (true * true).sum(1).clamp(min=1e-12)).mean())
+    ideal = (1 - FADE_PROBE_SIGMA) / (1 - FADE_PROBE_FACTOR * FADE_PROBE_SIGMA)
+    return (1 - kept) / (1 - ideal)
 
 
 def _rows(values, like):
@@ -89,15 +127,20 @@ def branch_timesteps(timestep, cond_or_uncond, scales):
     return timestep if factors is None else timestep * factors
 
 
-def branch_sigma_wrapper(previous, scales, flow=lambda: False):
+def branch_sigma_wrapper(previous, scales, flow=lambda: False, measure=None):
     """A ``model_function_wrapper`` that runs each model call with its cond / uncond rows' sigmas
     scaled by ``scales()`` (``{COND: factor, UNCOND: factor}``, read per call), then delegates to
     the wrapper it replaces (``previous``), or to the model. ``flow()``: the model's rows
-    also get their input scaled (``flow_told_sigma``; ``scales_flow_input``)."""
+    also get their input scaled (``flow_told_sigma``; ``told_fade_share``). ``measure(run, args)``
+    sees every call first, with ``run`` a call of the model itself: its probe calls bypass the
+    wrappers in ``previous``, which keep per-call state (Anima Guidance records the sigmas of its
+    zero-init steps, Spectrum counts a new sigma as a step)."""
 
     from modules.anima_support import call_model_wrapper, inherit_wrapper_flags
 
     def wrapper(model_function, args):
+        if measure is not None:
+            measure(lambda a: call_model_wrapper(None, model_function, a), args)
         current = scales()
         if any(factor != 1.0 for factor in current.values()):
             timestep = args["timestep"]
@@ -341,7 +384,7 @@ class Script(scripts.Script):
         if not hasattr(self, 'callback_added'):
             on_cfg_denoiser(self.denoiser_callback)
             self.callback_added = True
-        self.flow = scales_flow_input(getattr(p, "sd_model", None))
+        self.flow = self.flow_model = self.flow_pending = False
         self.cfg_scale = p.cfg_scale
         # The host samples the Hires. fix pass with its own CFG (sd_samplers_cfg_denoiser)
         self.hr_cfg = getattr(p, "hr_cfg", p.cfg_scale)
@@ -355,14 +398,30 @@ class Script(scripts.Script):
         self.is_hires_pass = True
 
     def process_before_every_sampling(self, p, *args, **kwargs):
-        # The pass's model (a Hires. fix checkpoint may differ): Anima gets its input scaled
-        self.flow = scales_flow_input(getattr(p, "sd_model", None))
-        # `cond` / `uncond` scale the sigma of their branch's rows in each model call
-        if not hasattr(self, 'callback_added') or all(daemon['mode'] == "both" for daemon in self.daemon_data):
+        # The pass's model (a Hires. fix checkpoint may differ): a flow model's first call of the
+        # pass measures whether it gets its input scaled (told_fade_share); until then, and on
+        # other models, the told sigma alone
+        self.flow = False
+        if not hasattr(self, 'callback_added'):
+            return
+        active = [daemon for daemon in self.daemon_data if daemon['hires'] == self.is_hires_pass]
+        self.flow_model = self.flow_pending = bool(active) and is_flow_model(getattr(p, "sd_model", None))
+        # `cond` / `uncond` (and every mode on a flow model) scale the sigma of their branch's rows
+        # in each model call
+        if not self.flow_model and all(daemon['mode'] == "both" for daemon in active):
             return
         unet = p.sd_model.forge_objects.unet.clone()
-        unet.set_model_unet_function_wrapper(branch_sigma_wrapper(unet.model_options.get("model_function_wrapper"), lambda: self.branch_scale, lambda: self.flow))
+        unet.set_model_unet_function_wrapper(branch_sigma_wrapper(unet.model_options.get("model_function_wrapper"), lambda: self.branch_scale, lambda: self.flow, self._measure_flow))
         p.sd_model.forge_objects.unet = unet
+
+    def _measure_flow(self, run, args):
+        if not getattr(self, "flow_pending", False):
+            return
+        self.flow_pending = False
+        self.fade_share = told_fade_share(run, args)
+        self.flow = self.fade_share > FADE_SHARE_LIMIT
+        if shared.opts.data.get("detail_daemon_verbose", False):
+            tqdm.write(f'\033[32mDetail Daemon:\033[0m fade share {self.fade_share:.3f}: input {"scaled" if self.flow else "as is"}')
 
     def _remove_callback(self):
         self.branch_scale = {COND: 1.0, UNCOND: 1.0}
@@ -405,10 +464,11 @@ class Script(scripts.Script):
                 branch_scale[UNCOND] *= 1 + multiplier
             else:
                 cfg_scale = self.hr_cfg if self.is_hires_pass else self.cfg_scale
-                if getattr(self, "flow", False):
-                    # a new tensor: params.x may be the sampler's own latent
-                    params.sigma, scale = flow_told_sigma(params.sigma, 1 - multiplier * cfg_scale)
-                    params.x = params.x * _rows(scale, params.x)
+                if getattr(self, "flow_model", False):
+                    # a flow model's rows are told in its calls (branch_sigma_wrapper), where its
+                    # first call has measured whether its input is scaled (told_fade_share)
+                    branch_scale[COND] *= 1 - multiplier * cfg_scale
+                    branch_scale[UNCOND] *= 1 - multiplier * cfg_scale
                 else:
                     params.sigma *= 1 - multiplier * cfg_scale
 
