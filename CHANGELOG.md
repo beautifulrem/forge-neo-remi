@@ -40,6 +40,10 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 - **Low VRAM with a LoRA**: a LoRA on a layer streamed from system memory (`--lowvram`, or a model larger than the free VRAM) now merges exactly as on a layer kept in VRAM, so how much of the model fits no longer changes the image (before, the same LoRA gave a slightly different image at every split).
 - **img2img, inpaint and FLUX.1 Fill repeat**: the VAE encodes an image to the mean of its latent distribution (as ComfyUI does) instead of adding noise from an unseeded generator, so the same request with the same seed gives the same image whatever ran before it. Images from these modes differ very slightly from earlier versions.
 
+### Removed
+
+- **Install dependencies**: fresh installs no longer pull in the unused `audioop-lts` backport. The standalone legacy Gradio recorder keeps its own pin.
+
 ## 0.0.1 (alpha) - 2026-12-01
 
 The first formal release of Forge Neo Remi, based on Forge Neo 2.33. Until now Remi was only available as the head of the `remi` branch; from this release on, the `stable` branch follows the latest release and the `remi` branch is the development channel.
