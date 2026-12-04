@@ -444,7 +444,7 @@ def test_priority_then_order_decide_what_runs_next(server):
     third = submit(server, "third")["job_id"]
     assert [job.id for job in server.services.store.queued()] == [urgent, first, second, third]
 
-    assert server.client.post("/api/v2/queue/reorder", json={"order": [third, first]}).status_code == 200
+    assert server.client.post("/api/v2/queue/reorder", json={"order": [urgent, third, third, "missing", first]}).status_code == 200
     assert [item["id"] for item in server.client.get("/api/v2/queue/items").json()] == [urgent, third, second, first]
 
     server.client.patch(f"/api/v2/jobs/{second}", json={"priority": 9})

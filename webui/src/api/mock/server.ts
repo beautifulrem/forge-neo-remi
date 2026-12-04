@@ -756,11 +756,11 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     /^\/queue\/reorder$/,
     (_m, body) => {
       const order = (body as { order?: string[] }).order ?? []
-      const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : -1)
-      const listed = queue.filter((q) => rank(q.job.id) !== -1).sort((a, b) => rank(a.job.id) - rank(b.job.id))
-      let next = 0
-      for (const [index, entry] of queue.entries()) if (rank(entry.job.id) !== -1) queue[index] = listed[next++]!
+      const rank = new Map([...new Set(order)].map((id, index) => [id, index]))
       queue.sort((a, b) => b.job.priority - a.job.priority)
+      const listed = queue.filter(({ job }) => rank.has(job.id)).sort((a, b) => b.job.priority - a.job.priority || rank.get(a.job.id)! - rank.get(b.job.id)!)
+      let next = 0
+      for (const [index, entry] of queue.entries()) if (rank.has(entry.job.id)) queue[index] = listed[next++]!
       broadcast({ type: "queue.changed", ...queueStatus() })
       return queueStatus()
     },

@@ -377,20 +377,22 @@ class JobStore:
             return self._db.execute("UPDATE jobs SET forever = 0 WHERE forever = 1").rowcount
 
     def reorder(self, ids: list[str]) -> None:
-        """Put the listed queued jobs in this order, at the place of the
-        earliest of them; the other queued jobs keep their positions."""
+        """Reorder selected queued jobs within the slots they already occupy in each priority."""
 
         ids = list(dict.fromkeys(ids))[:MAX_REORDER]
+        if not ids:
+            return
         with self._lock, transaction(self._db):
-            rows = self._db.execute(f"SELECT id, position FROM jobs WHERE status = ? AND id IN ({','.join('?' * len(ids))})", (QUEUED, *ids)).fetchall() if ids else []
-            positions = sorted(position for _id, position in rows)
-            known = {job_id for job_id, _position in rows}
-            ordered = [job_id for job_id in dict.fromkeys(ids) if job_id in known]
-            if ordered:
-                self._db.executemany(
-                    "UPDATE jobs SET position = ? WHERE id = ?",
-                    [(position, job_id) for job_id, position in zip(ordered, positions, strict=True)],
-                )
+            rows = self._db.execute(f"SELECT id, priority, position FROM jobs WHERE status = ? AND id IN ({','.join('?' * len(ids))}) ORDER BY position DESC", (QUEUED, *ids))
+            priorities: dict[str, int] = {}
+            positions: dict[int, list[float]] = {}
+            for job_id, priority, position in rows:
+                priorities[job_id] = priority
+                positions.setdefault(priority, []).append(position)
+            self._db.executemany(
+                "UPDATE jobs SET position = ? WHERE id = ?",
+                [(positions[priorities[job_id]].pop(), job_id) for job_id in ids if job_id in priorities],
+            )
 
     def move(self, job_id: str, *, after: str | None = None, before: str | None = None, priority: int | None = None) -> bool:
         """Move a queued job right after the queued job ``after`` (else right
