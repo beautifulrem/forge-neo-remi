@@ -1066,12 +1066,13 @@ def test_a_failed_rollback_does_not_hide_the_error_that_caused_it(tmp_path):
         db.close()
 
 
-@pytest.mark.parametrize("which", ["recipes", "prompt_tools", "chains"])
-def test_a_store_whose_commit_failed_takes_the_next_transaction(tmp_path, which):
+@pytest.mark.parametrize("which", ["recipes", "prompt_tools", "chains", "files", "gallery"])
+def test_a_store_whose_commit_failed_takes_the_next_transaction(tmp_path, which, request):
     """The stores' multi-row writes: a COMMIT that fails must not leave the
     shared connection inside the transaction (every later BEGIN would fail)."""
 
     from remi.jobs.chains import ChainStore, StageSpec
+    from remi.library import GalleryIndex
     from remi.prompt_tools.store import PromptToolsStore
     from remi.recipes import RecipeStore
 
@@ -1081,18 +1082,30 @@ def test_a_store_whose_commit_failed_takes_the_next_transaction(tmp_path, which)
     elif which == "prompt_tools":
         store = PromptToolsStore(tmp_path / "prompt-tools.db")
         write = lambda: store.set_meta("k", "v")  # noqa: E731
-    else:
+    elif which == "chains":
         store = ChainStore(tmp_path / "chains.db")
         write = lambda: store.create_chain([StageSpec(kind="generate")])  # noqa: E731
+    elif which == "files":
+        store = FileStore(tmp_path / "files")
+        write = lambda: store.add_upload_bytes(png(), "cat.png")  # noqa: E731
+    else:
+        files = FileStore(tmp_path / "files")
+        request.addfinalizer(files.close)
+        store = GalleryIndex(files, folders=list)
+        board_id = store.create_board("references")["id"]
+
+        def write():
+            assert store.delete_board(board_id)
+    real = store._db
     try:
-        real = store._db
         store._db = _FailingConnection(real, "COMMIT")
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlite3.OperationalError, match="COMMIT"):
             write()
         store._db = real
         assert not real.in_transaction
         write()
     finally:
+        store._db = real
         store.close()
 
 

@@ -413,7 +413,7 @@ class FileStore:
         from now on). ``created_before``: only if still that old (a prune;
         a re-upload refreshes the time)."""
 
-        with self._transaction():
+        with self._lock, transaction(self._db):
             row = self._db.execute("SELECT path, kind, created FROM files WHERE id = ?", (file_id,)).fetchone()
             if row is None or (created_before is not None and row[2] >= created_before):
                 return False
@@ -483,7 +483,7 @@ class FileStore:
             target = self.uploads_dir / sha[:2] / f"{sha}{sniffed.ext}"
             moved_to_target = False
             try:
-                with self._transaction():  # one record per content and name, even for concurrent uploads
+                with self._lock, transaction(self._db):  # one record per content and name, even for concurrent uploads
                     existing = self._upload_by_sha(sha, name)
                     if existing is not None:
                         return self._touch(existing)  # a re-upload: not old enough to prune
@@ -672,7 +672,7 @@ class FileStore:
         # The lookup and the insert in one write transaction: a job saving one spelling of a
         # file while the folder scan (or the worker process, with a store of its own) indexes
         # another each found nothing and inserted a row of its own
-        with self._transaction():
+        with self._lock, transaction(self._db):
             self._db.executemany("DELETE FROM removed WHERE path = ?", [(removed,) for removed in stale])
             existing = self._output_at(path)
             if existing is not None and _overwritten(existing, job_id):
@@ -689,21 +689,6 @@ class FileStore:
                     if existing is None:
                         return self._insert(dataclasses.replace(record, id=secrets.token_urlsafe(16)))
             return self._claim(existing, job_id, tab, infotext, width, height, created) if job_id and existing.job_id is None else existing
-
-    @contextlib.contextmanager
-    def _transaction(self) -> Iterator[None]:
-        """A write transaction under the lock: no other connection (the worker
-        process's store, the gallery) writes between its reads and its writes."""
-
-        with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                yield
-            except BaseException:
-                if self._db.in_transaction:
-                    self._db.execute("ROLLBACK")
-                raise
-            self._db.execute("COMMIT")
 
     def _forget_row(self, record: FileRecord) -> None:
         """Drop an output's record (and its gallery row and thumbnails), keeping the file."""

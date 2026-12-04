@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import contextlib
 import copy
 import json
 import math
@@ -27,12 +26,12 @@ import threading
 import time
 import weakref
 import zipfile
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from remi.files import ID_RE, FileRecord, FileStore, close_db, connect, like_terms, path_inside
+from remi.files import ID_RE, FileRecord, FileStore, close_db, connect, like_terms, path_inside, transaction
 from remi.image_meta import clip_infotext
 from remi.ui.errors import ParamError, ValidationError
 from remi.ui.sentence import Sentence
@@ -305,20 +304,6 @@ class GalleryIndex:
             self._finalizer.detach()
             close_db(self._db)
 
-    @contextlib.contextmanager
-    def _transaction(self) -> Iterator[None]:
-        """Writes that land together or not at all (the connection autocommits otherwise)."""
-
-        with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                yield
-            except BaseException:
-                if self._db.in_transaction:  # some errors (a full disk) roll back on their own
-                    self._db.execute("ROLLBACK")
-                raise
-            self._db.execute("COMMIT")
-
     # region Index
 
     def sync(self, batch: int = 2000, *, force: bool = False) -> int:
@@ -372,7 +357,7 @@ class GalleryIndex:
                 return
         restored = [(file_id,) for file_id, path in rows if os.path.isfile(path)]
         if restored:
-            with self._transaction():
+            with self._lock, transaction(self._db):
                 self._db.executemany("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ?", restored)
             if len(restored) == len(rows):
                 self._has_missing = False
@@ -427,7 +412,7 @@ class GalleryIndex:
     def prune_meta(self) -> None:
         """Remove orphaned gallery metadata, board items, and lineage rows."""
 
-        with self._transaction():
+        with self._lock, transaction(self._db):
             self._db.execute("DELETE FROM gallery_meta WHERE file_id NOT IN (SELECT id FROM files WHERE kind = 'output')")
             self._db.execute("DELETE FROM board_items WHERE file_id NOT IN (SELECT id FROM files WHERE kind = 'output')")
             self._db.execute("DELETE FROM asset_lineage WHERE child_id NOT IN (SELECT id FROM files) OR parent_id NOT IN (SELECT id FROM files)")
@@ -437,7 +422,7 @@ class GalleryIndex:
         destroying stars, board memberships, lineage, or thumbnails."""
 
         now = time.time()
-        with self._transaction():
+        with self._lock, transaction(self._db):
             self._db.executemany(
                 "UPDATE gallery_meta SET missing_since = COALESCE(missing_since, ?) WHERE file_id = ?",
                 [(now, file_id) for file_id in ids],
@@ -462,7 +447,7 @@ class GalleryIndex:
             elif os.path.isdir(os.path.dirname(path)):
                 vanished.append(file_id)
         if restored:
-            with self._transaction():
+            with self._lock, transaction(self._db):
                 self._db.executemany("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ?", [(fid,) for fid in restored])
         if vanished:
             self._forget(vanished)
@@ -474,7 +459,7 @@ class GalleryIndex:
         folder scan finds them again should they come back. The rows go in
         one transaction: none is left pointing at a file row that is gone."""
 
-        with self._transaction():
+        with self._lock, transaction(self._db):
             self._db.executemany("DELETE FROM files WHERE id = ? AND kind = 'output'", [(file_id,) for file_id in ids])
             self._db.executemany("DELETE FROM gallery_meta WHERE file_id = ?", [(file_id,) for file_id in ids])
             self._db.executemany("DELETE FROM board_items WHERE file_id = ?", [(file_id,) for file_id in ids])
@@ -855,7 +840,7 @@ class GalleryIndex:
         return board
 
     def delete_board(self, board_id: str) -> bool:
-        with self._transaction():
+        with self._lock, transaction(self._db):
             self._db.execute("DELETE FROM board_items WHERE board_id = ?", (board_id,))
             return self._db.execute("DELETE FROM boards WHERE id = ?", (board_id,)).rowcount > 0
 
@@ -863,7 +848,7 @@ class GalleryIndex:
         unique_ids = list(dict.fromkeys(fid for fid in file_ids if isinstance(fid, str) and fid))[:MAX_ZIP_FILES]
         now = time.time()
         added = 0
-        with self._transaction():
+        with self._lock, transaction(self._db):
             if self.get_board(board_id) is None:
                 raise BoardError(f"no board {board_id!r}", status=404)
             if not unique_ids:
@@ -893,7 +878,7 @@ class GalleryIndex:
     def remove_from_board(self, board_id: str, file_ids: Iterable[str]) -> int:
         unique_ids = list(dict.fromkeys(fid for fid in file_ids if isinstance(fid, str) and fid))[:MAX_ZIP_FILES]
         now = time.time()
-        with self._transaction():
+        with self._lock, transaction(self._db):
             if self.get_board(board_id) is None:
                 raise BoardError(f"no board {board_id!r}", status=404)
             if not unique_ids:
