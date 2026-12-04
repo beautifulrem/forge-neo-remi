@@ -687,12 +687,22 @@ def count_agent_scheduler(path: str) -> int:
         return 0
 
 
+def _load_prompt_queue_items(path: str) -> list[Any]:
+    with open(path, encoding="utf-8") as file:
+        queue = json.load(file)
+    if not isinstance(queue, dict):
+        raise ValueError("expected a JSON object")
+    items = queue.get("items", [])
+    if not isinstance(items, list):
+        raise ValueError("expected 'items' to be an array")
+    return items
+
+
 def count_prompt_queue(path: str) -> int:
     try:
-        with open(path, encoding="utf-8") as file:
-            items = json.load(file).get("items", [])
+        items = _load_prompt_queue_items(path)
         return sum(1 for item in items if isinstance(item, dict) and item.get("status") in ("pending", "running"))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError):
         return 0
 
 
@@ -946,9 +956,8 @@ class Importer:
         if not path or not os.path.isfile(path):
             raise ImportFailed("no Prompt Queue file was found")
         try:
-            with open(path, encoding="utf-8") as file:
-                items = json.load(file).get("items", [])
-        except (OSError, ValueError, AttributeError) as error:
+            items = _load_prompt_queue_items(path)
+        except (OSError, ValueError) as error:
             raise ImportFailed(f"cannot read the queue file: {_error_text(error)}", 422) from error
         report = ImportReport(PROMPT_QUEUE, path)
         items = [item for item in items if isinstance(item, dict)]

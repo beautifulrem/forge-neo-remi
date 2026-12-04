@@ -252,7 +252,7 @@ venv/bin/python -m remi.data_version restore 20261201-120000-0.0.1-to-0.0.2
 | Prompt All-in-One / TagComplete / 括号检查 | 内置提示词工具栏（首次自动导入历史/收藏，见 [README](../../extensions-builtin/sd-webui-prompt-all-in-one-neo/README.md)）与内置标签补全（见 [README](../../extensions-builtin/sd-webui-tagcomplete-neo/README.md)） |
 | `/file=` 与旧扩展 REST API | `/api/v2/files/{id}`、`/api/v2/jobs`、`/api/v2/queue/*`、`/api/v2/prompt-tools`（旧路由返回 `410 Gone`） |
 
-- **导入旧队列：** 打开 **队列 → ⋯ → 从 Agent Scheduler 或 Prompt Queue 导入…**（只读可重入；读取 `extension-data/agent-scheduler/task_scheduler.sqlite3` 或 `--agent-scheduler-sqlite-file` 与 `extension-data/sd-webui-prompt-queue/queue.json`）。
+- **导入旧队列：** 打开 **队列 → ⋯ → 从 Agent Scheduler 或 Prompt Queue 导入…**（只读可重入；读取 `extension-data/agent-scheduler/task_scheduler.sqlite3` 或 `--agent-scheduler-sqlite-file` 与 `extension-data/sd-webui-prompt-queue/queue.json`）。如果 Prompt Queue 文件含有 `items` 字段，该字段必须为 JSON 数组。
 - **第三方扩展：** 无界面的纯处理脚本和 `/sdapi/v1` 客户端（加 `--api`）通常可直接运行；声明 Gradio `ui()` 或导入 Gradio 的扩展会被禁用并列于控制台和 `GET /api/v2/app`（`not_ported`），移植见 [extension-guide.md](extension-guide.md)。
 
 ## 内置扩展

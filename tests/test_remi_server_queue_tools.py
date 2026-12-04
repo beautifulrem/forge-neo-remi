@@ -487,6 +487,22 @@ def test_prompt_queue_pending_prompts_are_queued_with_defaults(server, monkeypat
     assert server.client.post("/api/v2/queue/import/prompt-queue").json()["skipped"] == 4
 
 
+@pytest.mark.parametrize("items", [None, {}], ids=["null", "object"])
+def test_prompt_queue_with_non_array_items_does_not_break_import_sources(server, monkeypatch, tmp_path, items):
+    path = tmp_path / "queue.json"
+    path.write_text(json.dumps({"items": items}), encoding="utf-8")
+    monkeypatch.setattr(importers, "prompt_queue_paths", lambda: [str(path)])
+
+    response = server.client.get("/api/v2/queue/import")
+    assert response.status_code == 200
+    source = next(source for source in response.json() if source["id"] == "prompt-queue")
+    assert source["available"] is True and source["count"] == 0
+
+    response = server.client.post("/api/v2/queue/import/prompt-queue")
+    assert response.status_code == 422
+    assert "expected 'items' to be an array" in response.json()["detail"]
+
+
 # endregion
 
 

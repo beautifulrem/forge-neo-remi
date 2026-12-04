@@ -252,7 +252,7 @@ Models, `config.json`, `styles.csv`, `output/`, and infotext carry over unchange
 | Prompt All-in-One / TagComplete / Bracket checker | Built-in prompt tools bar (auto-imports history/favorites; [README](../../extensions-builtin/sd-webui-prompt-all-in-one-neo/README.md)) & built-in tag completion ([README](../../extensions-builtin/sd-webui-tagcomplete-neo/README.md)) |
 | `/file=` & legacy extension REST APIs | `/api/v2/files/{id}`, `/api/v2/jobs`, `/api/v2/queue/*`, `/api/v2/prompt-tools` (legacy routes return `410 Gone`) |
 
-- **Queue import:** Open **Queue → ⋯ → Import from Agent Scheduler or Prompt Queue…** (read-only, idempotent; reads `extension-data/agent-scheduler/task_scheduler.sqlite3` or `--agent-scheduler-sqlite-file` and `extension-data/sd-webui-prompt-queue/queue.json`).
+- **Queue import:** Open **Queue → ⋯ → Import from Agent Scheduler or Prompt Queue…** (read-only, idempotent; reads `extension-data/agent-scheduler/task_scheduler.sqlite3` or `--agent-scheduler-sqlite-file` and `extension-data/sd-webui-prompt-queue/queue.json`). If a Prompt Queue file has an `items` field, it must be a JSON array.
 - **Third-party extensions:** Processing-only scripts and `/sdapi/v1` clients keep working (`--api`). Gradio `ui()` scripts or Gradio imports are disabled and reported in console & `GET /api/v2/app` (`not_ported`); see [extension-guide.md](extension-guide.md).
 
 ## Built-in Extensions
