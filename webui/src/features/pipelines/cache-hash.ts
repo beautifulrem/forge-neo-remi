@@ -75,7 +75,7 @@ export const STARTER_PIPELINES: { id: string; name: string; stages: StageSpec[] 
 ]
 
 /** Stable canonical JSON serializer (sorted object keys) for deterministic hashing. */
-export function canonicalJson(value: unknown): string {
+function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`
   const entries = Object.entries(value as Record<string, unknown>)
@@ -84,8 +84,8 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`
 }
 
-/** Fast deterministic FNV-1a 64-bit hex digest (browser-safe, synchronous). */
-export function fnvHash(input: string): string {
+/** Fast deterministic 16-digit hex digest (browser-safe, synchronous). */
+function fnvHash(input: string): string {
   let h1 = 0x811c9dc5
   let h2 = 0x01000193
   for (let i = 0; i < input.length; i++) {
@@ -122,87 +122,50 @@ export function computeStageHashes(stages: readonly StageSpec[], modelFingerprin
   return hashes
 }
 
-export type PlannedStageCache = ChainPreviewStage & {
+type PlannedStageCache = {
   decision: "cached" | "execute" | "skipped"
+  cached_outputs: string[]
 }
 
-/**
- * Plans per-stage cache reuse against an optional previous run or cached hash
- * index (hash -> outputs/prompt). Any mismatch at stage `i` forces stage `i`
- * and every enabled stage after it to `"execute"`.
- */
+/** Estimates cache reuse from the previous run until the server's plan arrives. */
 export function planPipelineCache(
   stages: readonly StageSpec[],
   options: {
     previousRun?: JobChain | null
-    knownCache?: ReadonlyMap<string, { outputs: string[]; prompt?: string | null }>
     serverPreview?: readonly ChainPreviewStage[] | null
-    modelFingerprint?: string
   } = {},
 ): PlannedStageCache[] {
-  const hashes = computeStageHashes(stages, options.modelFingerprint)
-  const prevByHash = new Map<string, { outputs: string[]; prompt?: string | null }>()
+  const hashes = computeStageHashes(stages)
+  const prevByHash = new Map<string, string[]>()
 
   if (options.previousRun) {
-    // Re-hash previous run stages with the same client hash function so hashes align
-    // even if backend uses sha256 while local edits recompute via fnvHash.
-    const prevClientHashes = computeStageHashes(options.previousRun.stages, options.modelFingerprint)
-    options.previousRun.stages.forEach((run, idx) => {
-      if (run.status !== "completed" && run.status !== "cached") return
-      const entry = { outputs: run.output_file_ids ?? [], prompt: run.output_prompt ?? null }
-      if (run.stage_hash) prevByHash.set(run.stage_hash, entry)
-      const clientHash = prevClientHashes[idx]
-      if (clientHash) prevByHash.set(clientHash, entry)
+    // Re-hash the previous run with the same client function, not the server's SHA-256.
+    const prevHashes = computeStageHashes(options.previousRun.stages)
+    options.previousRun.stages.forEach((run, index) => {
+      if (run.status === "completed" || run.status === "cached") {
+        prevByHash.set(prevHashes[index]!, run.output_file_ids ?? [])
+      }
     })
-  }
-  if (options.knownCache) {
-    for (const [k, v] of options.knownCache) prevByHash.set(k, v)
   }
 
   let upstreamInvalidated = false
   return stages.map((stage, index) => {
-    const enabled = stage.enabled !== false
+    if (stage.enabled === false) return { decision: "skipped", cached_outputs: [] }
+
     const serverStage = options.serverPreview?.[index]
-    const stage_hash = serverStage?.stage_hash || hashes[index]!
-    const name = stage.name || STAGE_META[stage.kind].label
+    // The server can account for random seeds, the loaded model and deleted outputs.
+    const outputs = serverStage
+      ? (serverStage.kind === stage.kind && serverStage.cache_hit ? serverStage.cached_outputs : undefined)
+      : prevByHash.get(hashes[index]!)
+    const cached = !upstreamInvalidated && outputs !== undefined
+    if (!cached) upstreamInvalidated = true
 
-    if (!enabled) {
-      return {
-        index,
-        kind: stage.kind,
-        name,
-        enabled: false,
-        stage_hash,
-        cache_hit: false,
-        cached_outputs: [],
-        cached_prompt: null,
-        decision: "skipped",
-      }
-    }
-
-    const hitFromServer = Boolean(serverStage && serverStage.kind === stage.kind && serverStage.cache_hit)
-    // The server's plan decides; the local estimate only fills in until it arrives
-    // (it cannot see random seeds, the loaded model or deleted outputs).
-    const localHit = serverStage ? undefined : (prevByHash.get(hashes[index]!) ?? prevByHash.get(stage_hash))
-    const cache_hit = !upstreamInvalidated && (hitFromServer || Boolean(localHit))
-    if (!cache_hit) upstreamInvalidated = true
-
-    return {
-      index,
-      kind: stage.kind,
-      name,
-      enabled: true,
-      stage_hash,
-      cache_hit,
-      cached_outputs: hitFromServer ? serverStage!.cached_outputs : (localHit?.outputs ?? []),
-      cached_prompt: hitFromServer ? (serverStage!.cached_prompt ?? null) : (localHit?.prompt ?? null),
-      decision: cache_hit ? "cached" : "execute",
-    }
+    return { decision: cached ? "cached" : "execute", cached_outputs: outputs ?? [] }
   })
 }
 
 /** First enabled stage index that will execute (0-based), or `null` if every enabled stage hits cache. */
 export function firstExecuteStage(plan: readonly PlannedStageCache[]): number | null {
-  const found = plan.find((stage) => stage.decision === "execute")
-  return found ? found.index : null
+  const index = plan.findIndex((stage) => stage.decision === "execute")
+  return index < 0 ? null : index
 }

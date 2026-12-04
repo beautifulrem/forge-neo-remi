@@ -7,7 +7,7 @@ import { i18n } from "@/i18n"
 import zhCN from "@/locales/zh-CN.json"
 import { getFormStore } from "@/ui/form-store"
 import { tabOwners } from "@/ui/tab"
-import { computeStageHashes, defaultStage, firstExecuteStage, planPipelineCache } from "./cache-hash"
+import { defaultStage, firstExecuteStage, planPipelineCache } from "./cache-hash"
 import { usePipelineDraft } from "./draft-store"
 import { PipelineBuilder } from "./PipelineBuilder"
 import type { ChainStatus, JobChain, StageSpec } from "./types"
@@ -30,7 +30,6 @@ function emit(event: { type: string } & Record<string, unknown>) {
 const initialDraft = usePipelineDraft.getState()
 
 function completedRun(stages: StageSpec[]): JobChain {
-  const hashes = computeStageHashes(stages)
   const now = "2026-11-22T12:00:00Z"
   return {
     id: "chain-prev",
@@ -42,7 +41,7 @@ function completedRun(stages: StageSpec[]): JobChain {
       ...spec,
       index,
       status: spec.enabled === false ? "skipped" : "completed",
-      stage_hash: hashes[index]!,
+      stage_hash: `server-hash-${index}`,
       cached: false,
       output_file_ids: [`file-stage-${index}`],
       output_prompt: spec.kind === "prompt_upsample" ? "upsampled" : null,
