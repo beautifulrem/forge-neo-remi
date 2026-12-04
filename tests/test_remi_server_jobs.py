@@ -528,11 +528,11 @@ def test_a_cursor_beyond_sqlite_integers_reads_the_first_page(tmp_path):
     files.close()
 
 
-def test_history_search_finds_non_ascii_words_in_the_parameters(tmp_path):
+def test_history_search_finds_non_ascii_words_and_escaped_literals_in_the_parameters(tmp_path):
     store = JobStore(tmp_path / "jobs.db")
-    job = store.add("txt2img", {"prompt": "cat", "negative_prompt": "低品質, lowres"}, {}, summary="cat", meta={"name": "猫の絵"})
+    job = store.add("txt2img", {"prompt": "cat", "negative_prompt": "低品質, lowres"}, {}, summary="cat", meta={"name": "猫の絵", "path": r"a\_b"})
     store.add("txt2img", {"prompt": "dog"}, {}, summary="dog")
-    for query in ("低品質", "lowres", "猫の絵", '"cat"'):
+    for query in ("低品質", "lowres", "猫の絵", '"cat"', r"a\_b"):
         jobs, _cursor, total = store.history(query=query)
         assert [item.id for item in jobs] == [job.id] and total == 1, query
     store.close()

@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from remi.files import ID_RE, FileRecord, FileStore, close_db, connect, path_inside
+from remi.files import ID_RE, FileRecord, FileStore, close_db, connect, like_terms, path_inside
 from remi.image_meta import clip_infotext
 from remi.ui.errors import ParamError, ValidationError
 from remi.ui.sentence import Sentence
@@ -40,7 +40,6 @@ from remi.ui.sentence import Sentence
 Sort = Literal["newest", "oldest", "name", "largest"]
 SORTS: tuple[Sort, ...] = ("newest", "oldest", "name", "largest")
 CATEGORIES = ("txt2img", "img2img", "extras", "grids", "saved", "other")
-MAX_QUERY_TERMS = 8
 MAX_ZIP_FILES = 2000
 EXPORT_MAX_AGE = 3600.0
 MAX_SCAN_ROUNDS = 10
@@ -224,11 +223,6 @@ def folder_name(directory: str, roots: FolderRoots) -> str:
             return f"{name}/{below.replace(os.sep, '/')}" if below else name
     parts = _parts(directory)
     return "…/" + "/".join(parts[-2:]) if parts else "…"
-
-
-def _like(query: str | None) -> list[str]:
-    terms = [term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for term in (query or "").split() if term]
-    return [f"%{term}%" for term in terms[:MAX_QUERY_TERMS]]
 
 
 @dataclass(frozen=True)
@@ -550,7 +544,7 @@ class GalleryIndex:
                 clauses.append("(substr(f.path, 1, ?) = ? AND instr(substr(f.path, ?), ?) = 0)")  # exact (LIKE ignores case)
                 args += [len(prefix), prefix, len(prefix) + 1, os.sep]
             where.append(f"({' OR '.join(clauses)})" if clauses else "0")
-        for pattern in _like(q.query):
+        for pattern in like_terms(q.query):
             where.append("(f.infotext LIKE ? ESCAPE '\\' OR f.name LIKE ? ESCAPE '\\' OR g.model LIKE ? ESCAPE '\\')")
             args += [pattern] * 3
         return where, args

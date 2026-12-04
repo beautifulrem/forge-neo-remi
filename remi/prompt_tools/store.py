@@ -7,7 +7,6 @@ from __future__ import annotations
 import calendar
 import json
 import os
-import re
 import sqlite3
 import threading
 import time
@@ -18,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from remi.files import close_db, connect, decode_offset, encode_cursor, readonly_uri, transaction
+from remi.files import close_db, connect, decode_offset, encode_cursor, like_terms, readonly_uri, transaction
 from remi.ui.errors import ParamError, Refused, ValidationError
 from remi.ui.sentence import Sentence
 
@@ -88,11 +87,6 @@ class StoreError(Refused):
 
 def _new_id() -> str:
     return uuid.uuid4().hex[:16]
-
-
-def _like_terms(query: str | None) -> list[str]:
-    terms = [term for term in (query or "").lower().split() if term]
-    return ["%" + re.sub(r"([%_\\])", r"\\\1", term) + "%" for term in terms][:8]
 
 
 def _clean_text(text: str, param: str) -> str:
@@ -282,7 +276,7 @@ class PromptToolsStore:
             where.append("tab = ?")
             params.append(tab)
         haystack = {"prompt": "prompt || ' ' || name", "negative": "negative || ' ' || name"}.get(field or "", "prompt || ' ' || negative || ' ' || name")
-        for term in _like_terms(query):
+        for term in like_terms(query.lower() if query else None):
             where.append(f"py_lower({haystack}) LIKE ? ESCAPE '\\'")
             params.append(term)
         clause = f"WHERE {' AND '.join(where)}" if where else ""
@@ -404,7 +398,7 @@ class PromptToolsStore:
         if wanted:
             where.append(f"kind IN ({','.join('?' * len(wanted))})")
             params.extend(wanted)
-        for term in _like_terms(query):
+        for term in like_terms(query.lower() if query else None):
             where.append("py_lower(text || ' ' || name) LIKE ? ESCAPE '\\'")
             params.append(term)
         return (f"WHERE {' AND '.join(where)}" if where else ""), params

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from remi.files import close_db, connect, decode_cursor, encode_cursor, transaction
+from remi.files import close_db, connect, decode_cursor, encode_cursor, like_terms, transaction
 from remi.jobs.texts import NOT_REPLAYABLE, SERVER_STOPPED
 
 QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, INTERRUPTED = "queued", "running", "completed", "failed", "cancelled", "interrupted"
@@ -184,7 +184,6 @@ _ADDED_COLUMNS = {
 
 _COLUMNS = "id, seq, tab, core, scripts, layout_hash, schema_version, priority, position, status, created, started, finished, outputs, infotext, error, errors, summary, forever, user, retry_of, starred, replayable, meta"
 _QUEUE_ORDER = "priority DESC, position, seq"
-MAX_QUERY_TERMS = 8
 
 
 def _job(row: tuple) -> Job:
@@ -204,13 +203,6 @@ def _json_text(query: str | None) -> str:
     (non-ASCII as ``\\uXXXX``), the form it has in the stored parameters."""
 
     return " ".join(json.dumps(term)[1:-1] for term in (query or "").split())
-
-
-def like_terms(query: str | None) -> list[str]:
-    """``LIKE`` patterns (escaped with ``\\``) for the words of ``query``."""
-
-    terms = [term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for term in (query or "").split() if term]
-    return [f"%{term}%" for term in terms[:MAX_QUERY_TERMS]]
 
 
 class JobStore:

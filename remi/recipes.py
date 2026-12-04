@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from remi.files import FileStore, close_db, connect, transaction
+from remi.files import FileStore, close_db, connect, like_pattern, transaction
 from remi.ui.sentence import Sentence
 
 log = logging.getLogger(__name__)
@@ -264,19 +264,16 @@ class RecipeStore:
             where.append("tab = ?")
             args.append(tab)
         if tag and tag.strip().isascii():
-            escaped = tag.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             where.append("tags LIKE ? ESCAPE '\\'")
-            args.append(f"%{escaped}%")
+            args.append(like_pattern(tag.strip()))
         if capability and capability.strip().isascii():
-            escaped = capability.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             where.append("capabilities LIKE ? ESCAPE '\\'")
-            args.append(f"%{escaped}%")
+            args.append(like_pattern(capability.strip()))
         if query:
             for term in query.split():
                 if term.strip() and term.isascii():
-                    escaped = term.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                     where.append("(name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR model_family LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR capabilities LIKE ? ESCAPE '\\')")
-                    args.extend([f"%{escaped}%"] * 5)
+                    args.extend([like_pattern(term)] * 5)
         with self._lock:
             rows = self._db.execute(
                 f"SELECT {_COLUMNS} FROM recipes WHERE {' AND '.join(where)} ORDER BY updated DESC, name ASC",

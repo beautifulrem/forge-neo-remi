@@ -170,8 +170,17 @@ def _in_sqlite_range(part: str) -> bool:
         return not (digits.isascii() and digits.isdigit())
 
 
-def _like_terms(query: str | None) -> list[str]:
-    return [term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for term in (query or "").split() if term][:8]
+def like_pattern(text: str) -> str:
+    """Match literal text anywhere in a SQLite LIKE expression using backslash as ESCAPE."""
+
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def like_terms(query: str | None) -> list[str]:
+    """Literal substring patterns for the first eight whitespace-separated terms."""
+
+    return [like_pattern(term) for term in (query or "").split()[:8]]
 
 
 _SCHEMA = """
@@ -764,9 +773,9 @@ class FileStore:
         if tab:
             where.append("tab = ?")
             args.append(tab)
-        for term in _like_terms(query):
+        for pattern in like_terms(query):
             where.append("(infotext LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')")
-            args += [f"%{term}%", f"%{term}%"]
+            args += [pattern, pattern]
         filters = " AND ".join(where)
         page_where, page_args = filters, list(args)
         position = decode_cursor(cursor, 2)
