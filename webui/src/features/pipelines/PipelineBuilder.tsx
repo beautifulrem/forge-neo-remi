@@ -140,8 +140,7 @@ export function PipelineBuilder() {
     storeChainRun(chain)
     setActiveRunId(chain.id)
   }
-  const [serverPreview, setServerPreview] = useState<{ sig: string; stages: ChainPreviewStage[] } | null>(null)
-  const [previewError, setPreviewError] = useState<unknown>(null)
+  const [preview, setPreview] = useState<{ key: string; stages: ChainPreviewStage[] } | { key: string; error: unknown } | null>(null)
   const [previewNonce, setPreviewNonce] = useState(0)
   const [saveOpen, setSaveOpen] = useState(false)
   // focused through the popover (`initialFocus`), not `autoFocus`, which made it the place to give the focus back to
@@ -169,23 +168,16 @@ export function PipelineBuilder() {
   }, [])
 
   // Debounced server cache preview whenever stages or the latest completed run change.
-  const stagesSignature = useMemo(() => JSON.stringify(stages), [stages])
-  const previewKey = `${stagesSignature}:${activeRunId ?? ""}:${activeRun?.updated_at ?? ""}`
+  const previewKey = useMemo(() => JSON.stringify([stages, activeRunId, activeRun?.updated_at, previewNonce]), [stages, activeRunId, activeRun?.updated_at, previewNonce])
   useEffect(() => {
     const controller = new AbortController()
     const timer = setTimeout(() => {
       void api.chains.preview({ stages, ...(activeRunId ? { chain_id: activeRunId } : {}) }, controller.signal).then(
         (res) => {
-          if (!controller.signal.aborted) {
-            setPreviewError(null)
-            setServerPreview(res?.stages ? { sig: stagesSignature, stages: res.stages } : null)
-          }
+          if (!controller.signal.aborted) setPreview(res?.stages ? { key: previewKey, stages: res.stages } : null)
         },
         (error: unknown) => {
-          if (!controller.signal.aborted) {
-            setServerPreview(null)
-            setPreviewError(error)
-          }
+          if (!controller.signal.aborted) setPreview({ key: previewKey, error })
         },
       )
     }, 250)
@@ -194,9 +186,11 @@ export function PipelineBuilder() {
       controller.abort()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewKey, previewNonce])
+  }, [previewKey])
 
-  const activeServerPreview = serverPreview?.sig === stagesSignature ? serverPreview.stages : null
+  const currentPreview = preview?.key === previewKey ? preview : null
+  const activeServerPreview = currentPreview && "stages" in currentPreview ? currentPreview.stages : null
+  const previewError = currentPreview && "error" in currentPreview ? currentPreview.error : null
   const plan = useMemo(
     () => planPipelineCache(stages, { previousRun: activeRun, serverPreview: activeServerPreview }),
     [stages, activeRun, activeServerPreview],
@@ -524,16 +518,7 @@ export function PipelineBuilder() {
         />
       ) : null}
 
-      {previewError ? (
-        <LoadFailed
-          error={previewError}
-          onRetry={() => {
-            setPreviewError(null)
-            setPreviewNonce((n) => n + 1)
-          }}
-          className="py-1"
-        />
-      ) : null}
+      {previewError ? <LoadFailed error={previewError} onRetry={() => setPreviewNonce((n) => n + 1)} className="py-1" /> : null}
 
       {/* Connected linear stage track */}
       <ol ref={trackRef} className="grid grid-cols-1 gap-x-4 gap-y-5 lg:grid-cols-2 xl:flex xl:items-stretch xl:gap-0">

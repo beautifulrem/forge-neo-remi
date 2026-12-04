@@ -186,6 +186,42 @@ describe("PipelineBuilder UI", () => {
     expect(screen.queryByText("Reused from cached output")).not.toBeInTheDocument()
   })
 
+  it("never shows another run's cache preview while loading the selected run's plan", async () => {
+    const stages = initialDraft.stages
+    const first = { ...completedRun(stages), id: "first-preview", stages: [] }
+    const second = { ...first, id: "second-preview" }
+    let finishSecond!: (response: Response) => void
+    const pendingSecond = new Promise<Response>((resolve) => {
+      finishSecond = resolve
+    })
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input as Request
+      if (request.url.endsWith("/chains/preview")) {
+        const body = (await request.json()) as { chain_id: string }
+        if (body.chain_id === second.id) return pendingSecond
+        return Response.json({ stages: stages.map(({ kind }) => ({ kind, cache_hit: true, cached_outputs: [] })) })
+      }
+      if (request.url.endsWith(`/chains/${first.id}`)) return Response.json(first)
+      if (request.url.endsWith(`/chains/${second.id}`)) return Response.json(second)
+      return Response.json({ items: [], total: 0 })
+    })
+    usePipelineDraft.setState({ activeRunId: first.id })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PipelineBuilder />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(screen.getAllByText("Reused from cached output")).toHaveLength(stages.length))
+
+    act(() => usePipelineDraft.setState({ activeRunId: second.id }))
+    try {
+      expect(screen.queryByText("Reused from cached output")).toBeNull()
+      expect(screen.getAllByText("Will execute")).toHaveLength(stages.length)
+    } finally {
+      finishSecond(Response.json({ stages: stages.map(({ kind }) => ({ kind, cache_hit: false, cached_outputs: [] })) }))
+    }
+  })
+
   it("keeps the pipeline being built across a remount (switching Queue tabs)", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify([]), { status: 200 }))
     const view = (
@@ -395,10 +431,12 @@ describe("PipelineBuilder UI", () => {
 
   it("surfaces activeRunQuery and /chains/preview errors instead of swallowing them", async () => {
     let failPreview = true
+    let previewRequests = 0
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : (input as Request).url
       if (url.includes("/chains/chain-err")) return Response.json({ detail: "run lookup failed" }, { status: 400 })
       if (url.includes("/chains/preview")) {
+        previewRequests += 1
         return failPreview ? Response.json({ detail: "preview rejected" }, { status: 422 }) : Response.json({ stages: [] })
       }
       if (url.includes("/chains")) return Response.json({ items: [], total: 0 })
@@ -416,6 +454,7 @@ describe("PipelineBuilder UI", () => {
 
     failPreview = false
     fireEvent.click(within(previewMsg.closest('[role="alert"]') as HTMLElement).getByRole("button", { name: "Retry" }))
+    await waitFor(() => expect(previewRequests).toBeGreaterThan(1))
     await waitFor(() => expect(screen.queryByText("The server rejected the request.")).toBeNull())
   })
 

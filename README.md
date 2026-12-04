@@ -23,7 +23,7 @@ Forge Neo Remi is a downstream branch of [Forge Neo](https://github.com/Haoming0
 ## Features
 
 - **Web interface**: light and dark themes, a phone layout, keyboard shortcuts and a command palette, and English / 简体中文 switching without a reload. Panels appear only for the models that support them, and **Workflow Advice** suggests settings for the loaded model.
-- **Queue and pipelines**: reorder, pause, edit, and duplicate jobs; search the job history. **Recipes** save reusable parameter sets, and **Linear Pipelines** chain prompt upsampling, generation, refinement, and finishing into one job.
+- **Queue and pipelines**: reorder, pause, edit, and duplicate jobs; search the job history. **Recipes** save reusable parameter sets, and **Linear Pipelines** chain prompt upsampling, generation, refinement, and finishing into one job. Open a run to see its own cache preview.
 - **Gallery and editing**: search and filter outputs, sort them into **Boards**, trace how an image was made (**lineage**), and compare two images side by side with a parameter diff. The img2img editor has layers, masks, and selections, and shows results in place on the canvas.
 - **Prompt tools**: tag completion, history and favorites, a **Prompt Upsampler**, and a **JSON Builder** for layout-aware models (MOSS-Image, FLUX.3, Bria Fibo 2.0).
 - **Anima**: 2B, 2.9B, and 3.8B checkpoints, LoRA and ControlNet-LLLite reuse across model sizes, dedicated samplers and guidance methods, and **Anima Remi Presets** that switch off conflicting options before sampling ([details](docs/remi-webui/usage.md#anima-integration)).
