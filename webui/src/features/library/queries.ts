@@ -3,7 +3,7 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
-import type { GalleryItem } from "@/api/types"
+import type { GalleryItem, GalleryQuery } from "@/api/types"
 import { navigate } from "@/app/router"
 import { downloadFile } from "@/features/gallery/files"
 import type { ResultItem } from "@/features/gallery/session-store"
@@ -11,11 +11,10 @@ import { t } from "@/i18n"
 import { applyRemoved, applyStars, batches, galleryKeys, MAX_BATCH, PAGE_SIZE, refreshFacets, refreshGallery } from "./cache"
 import { errorText } from "@/features/errors/error-text"
 import { refreshBoards } from "./boards-api"
-import type { ExtendedGalleryQuery } from "./filters"
 
 export { galleryKeys }
 
-export const galleryListQuery = (query: ExtendedGalleryQuery) =>
+export const galleryListQuery = (query: GalleryQuery) =>
   infiniteQueryOptions({
     queryKey: galleryKeys.list(query),
     queryFn: ({ pageParam, signal }) =>

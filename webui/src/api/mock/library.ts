@@ -64,20 +64,18 @@ export function findLibraryItem(id: string): GalleryItem | undefined {
 let libraryVersion = 0
 let lastFiltered: { key: string; version: number; items: GalleryItem[] } | null = null
 
-type MockGalleryQuery = GalleryQuery & { board_id?: string }
-
 /**
  * The query's items, cached: a page of a large mock library (VITE_MOCK_GALLERY_SIZE) must not
  * filter and sort every image on the page's main thread, as no real server does.
  */
-function filteredCached(query: MockGalleryQuery): GalleryItem[] {
+function filteredCached(query: GalleryQuery): GalleryItem[] {
   const version = libraryVersion + mockBoardsVersion() * 100_000
   const key = JSON.stringify(query)
   if (lastFiltered?.key !== key || lastFiltered.version !== version) lastFiltered = { key, version, items: filtered(query) }
   return lastFiltered.items
 }
 
-function filtered(query: MockGalleryQuery): GalleryItem[] {
+function filtered(query: GalleryQuery): GalleryItem[] {
   const terms = (query.q ?? "").toLowerCase().split(/\s+/).filter(Boolean)
   const since = query.since ? Date.parse(query.since) : null
   const until = query.until ? Date.parse(query.until) : null
@@ -106,7 +104,7 @@ function filtered(query: MockGalleryQuery): GalleryItem[] {
   return items.sort(by)
 }
 
-function queryOf(url: URL): MockGalleryQuery {
+function queryOf(url: URL): GalleryQuery {
   const get = (key: string) => url.searchParams.get(key) ?? undefined
   const starred = get("starred")
   return {

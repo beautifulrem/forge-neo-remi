@@ -26,8 +26,6 @@ export type GalleryFilters = {
   sort: GallerySort
 }
 
-export type ExtendedGalleryQuery = GalleryQuery & { board_id?: string | null }
-
 export type GalleryView = Omit<GalleryFilters, "boardId" | "folder"> & {
   boardId: string | null
   folder: string | null
@@ -89,8 +87,8 @@ export function localDayStart(date: string | null, days = 0): string | null {
 }
 
 /** The `GET /gallery` query for the filters (empty ones left out; `to` is inclusive). */
-export function galleryQuery(filters: GalleryFilters): ExtendedGalleryQuery {
-  const query: ExtendedGalleryQuery = { sort: filters.sort }
+export function galleryQuery(filters: GalleryFilters): GalleryQuery {
+  const query: GalleryQuery = { sort: filters.sort }
   const q = filters.q.trim()
   if (q) query.q = q
   if (filters.category) query.category = filters.category
