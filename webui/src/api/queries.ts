@@ -29,6 +29,7 @@ export const keys = {
   page: (id: string) => ["page", id] as const,
   jobs: ["jobs"] as const,
   queueItems: ["queue", "items"] as const,
+  queueStatus: ["queue", "status"] as const,
   outputs: (q = "") => ["outputs", q] as const,
   networks: (kind: string, q = "") => ["networks", kind, q] as const,
   options: ["options"] as const,
@@ -52,6 +53,9 @@ export const pageSchemaQuery = (id: string) =>
 
 /** Queued jobs in run order (priorities and the user's reordering applied). */
 export const queueItemsQuery = queryOptions({ queryKey: keys.queueItems, queryFn: ({ signal }) => api.queue.items(signal), staleTime: 5_000 })
+
+/** Queue state, also updated directly from `queue.changed` snapshots. */
+export const queueStatusQuery = queryOptions({ queryKey: keys.queueStatus, queryFn: ({ signal }) => api.queue.status(signal), staleTime: 5_000 })
 
 export const modelsQuery = queryOptions({ queryKey: keys.models, queryFn: ({ signal }) => api.models(signal) })
 

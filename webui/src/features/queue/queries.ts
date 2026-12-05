@@ -18,14 +18,11 @@ export const HISTORY_STATUSES: Record<HistoryFilter, string> = {
   stopped: "cancelled,interrupted",
 }
 
-export const queueKeys = {
-  status: ["queue", "status"] as const,
+const queueKeys = {
   sources: ["queue", "import-sources"] as const,
   /** Under `keys.jobs`, so job events refresh it. */
   history: (query: JobsQuery) => [...keys.jobs, "history", query] as const,
 }
-
-export const queueStatusQuery = queryOptions({ queryKey: queueKeys.status, queryFn: ({ signal }) => api.queue.status(signal), staleTime: 5_000 })
 
 export const historyQuery = (query: JobsQuery) =>
   infiniteQueryOptions({
@@ -41,7 +38,7 @@ export const importSourcesQuery = queryOptions({ queryKey: queueKeys.sources, qu
 export function refreshQueue() {
   void queryClient.invalidateQueries({ queryKey: keys.jobs })
   void queryClient.invalidateQueries({ queryKey: keys.queueItems })
-  void queryClient.invalidateQueries({ queryKey: queueKeys.status })
+  void queryClient.invalidateQueries({ queryKey: keys.queueStatus })
 }
 
 /** A job that cannot run as it is (imported with arguments that do not map), refused with 409. */

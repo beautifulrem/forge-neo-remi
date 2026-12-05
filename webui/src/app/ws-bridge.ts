@@ -5,7 +5,7 @@ import { flushPaintBatch } from "@/api/paint-batch"
 import { createProgressGate } from "@/api/progress-gate"
 import { useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
-import type { JobChain, StageStatus } from "@/api/types"
+import type { JobChain, QueueStatus, StageStatus } from "@/api/types"
 import { onPreviewFrame, onWsEvent, useWs } from "@/api/ws"
 import { jobErrorText, serverText } from "@/features/errors/error-text"
 import { onNewOutputs, onOutputsChanged } from "@/features/library/cache"
@@ -87,6 +87,11 @@ export function useWsBridge() {
         // Also sent right after a (re)connect: drops the progress of a job that ended while the socket was down.
         settle()
         if (e.running !== undefined) progress.syncRunning(e.running)
+        queryClient.setQueryData<QueueStatus>(keys.queueStatus, (prev) => ({
+          size: e.size ?? prev?.size ?? 0,
+          paused: e.paused ?? prev?.paused ?? false,
+          running: e.running ?? null,
+        }))
         void queryClient.invalidateQueries({ queryKey: keys.jobs })
         void queryClient.invalidateQueries({ queryKey: keys.queueItems })
       }),

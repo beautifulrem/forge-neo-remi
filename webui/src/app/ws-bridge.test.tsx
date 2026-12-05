@@ -2,7 +2,7 @@ import { renderHook } from "@testing-library/react"
 import { toast } from "sonner"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useProgress } from "@/api/progress"
-import { queryClient } from "@/api/queries"
+import { keys, queryClient } from "@/api/queries"
 import { useWs } from "@/api/ws"
 import { storeChainRun } from "@/features/pipelines/api"
 import type { JobChain } from "@/features/pipelines/types"
@@ -122,12 +122,15 @@ describe("ws-bridge", () => {
     vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue()
     const { hook, send } = await connected()
     send({ type: "job.progress", job_id: "j1", seq: 1, step: 3, steps: 8 })
-    send({ type: "queue.changed", size: 0, running: "j1" })
+    send({ type: "queue.changed", size: 2, paused: true, running: "j1" })
     expect(useProgress.getState().running?.jobId).toBe("j1")
+    expect(queryClient.getQueryData(keys.queueStatus)).toEqual({ size: 2, paused: true, running: "j1" })
     // After a reconnect the snapshot says nothing runs any more.
     send({ type: "hello", features: [] })
-    send({ type: "queue.changed", size: 0, paused: false, running: null })
+    send({ type: "queue.changed", running: null })
     expect(useProgress.getState().running).toBeNull()
+    expect(queryClient.getQueryData(keys.queueStatus)).toEqual({ size: 2, paused: true, running: null })
+    queryClient.removeQueries({ queryKey: keys.queueStatus })
     hook.unmount()
   })
 
