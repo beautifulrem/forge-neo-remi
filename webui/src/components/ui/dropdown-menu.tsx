@@ -4,155 +4,47 @@
  * Dropdown menu with shadcn's API whose implementation (Base UI Menu,
  * `dropdown-menu-impl.tsx`) loads on demand: the trigger is rendered here, a
  * button announced as a menu button, and the menu code is fetched when the
- * pointer enters it, it gets focus or the menu opens. Pages show menu buttons
- * in their first view (result actions, "More actions") but open them only
- * later, so their first load does not carry the menu
- * (docs/remi-webui/frontend.md, "Performance").
- *
- * The popup is anchored to the trigger and returns focus to it on close
- * (unless a dialog one of its items opened has taken it, `final-focus.ts`);
- * menu parts (items, separators, ...) render inside the content, after the
- * implementation has loaded.
+ * pointer enters it, it gets focus or the menu opens (docs/remi-webui/frontend.md,
+ * "Performance"). Menu parts render inside the content once loaded.
  */
-import { mergeProps } from "@base-ui/react/merge-props"
 import * as React from "react"
 import { cn } from "cn"
-import { lazyModule, loadForUse, prefetch } from "@/lib/lazy-module"
+import { lazyModule } from "@/lib/lazy-module"
 import type * as Impl from "./dropdown-menu-impl"
-import { finalFocus, pressedOn, useMergedRef } from "./final-focus"
+import { createLazyPopup } from "./lazy-popup"
 
 type Module = typeof Impl
 
 /** The menu implementation, fetched on intent (again after a failed fetch). */
 const implementation = lazyModule<Module>(() => import("./dropdown-menu-impl"))
 
-function useImplementation(): Module | null {
-  return implementation.useModule()
-}
-
-type RootProps = React.ComponentProps<Module["DropdownMenu"]>
-type ChangeDetails = Parameters<NonNullable<RootProps["onOpenChange"]>>[1]
-
-type MenuState = {
-  open: boolean
-  setOpen: (open: boolean, details?: ChangeDetails) => void
-  /** The trigger's press: opens or closes (not again right after the same press closed the menu). */
-  toggle: () => void
-  root: Omit<RootProps, "open" | "defaultOpen" | "onOpenChange" | "children">
-  /** The trigger element: the popup's anchor and where focus returns. */
-  anchor: HTMLElement | null
-  setAnchor: (element: HTMLElement | null) => void
-  triggerId: string
-  popupId: string
-}
-
-const MenuContext = React.createContext<MenuState | null>(null)
-
-function useMenu(part: string): MenuState {
-  const menu = React.useContext(MenuContext)
-  if (!menu) throw new Error(`<${part}> must be inside <DropdownMenu>`)
-  return menu
-}
-
-function DropdownMenu({ open: openProp, defaultOpen = false, onOpenChange, children, ...root }: RootProps) {
-  const [ownOpen, setOwnOpen] = React.useState(defaultOpen)
-  const open = openProp ?? ownOpen
-  const [anchor, setAnchor] = React.useState<HTMLElement | null>(null)
-  // when a press on the trigger (an outside press for the open popup) last closed the menu: the
-  // click that follows must not open it again
-  const closedAt = React.useRef(-Infinity)
-  const triggerId = React.useId()
-  const popupId = React.useId()
-  const setOpen = (next: boolean, details?: ChangeDetails) => {
-    if (!next && details?.reason === "outside-press" && pressedOn(anchor, details.event)) closedAt.current = performance.now()
-    if (openProp === undefined) setOwnOpen(next)
-    onOpenChange?.(next, details as ChangeDetails)
-  }
-  const toggle = () => {
-    if (!open && performance.now() - closedAt.current < 400) return
-    setOpen(!open)
-  }
-  // a menu whose code could not load closes again: the next press asks for it again
-  const loadFailed = React.useEffectEvent(() => setOpen(false))
-  React.useEffect(() => {
-    if (open) loadForUse(implementation, loadFailed)
-  }, [open])
-  return <MenuContext value={{ open, setOpen, toggle, root, anchor, setAnchor, triggerId, popupId }}>{children as React.ReactNode}</MenuContext>
-}
-
-type TriggerProps = React.ComponentProps<Module["DropdownMenuTrigger"]>
-
-function DropdownMenuTrigger({
-  render,
-  children,
-  ref,
-  className,
-  style,
-  // Base UI trigger options without meaning here (the menu opens on press)
-  nativeButton: _nativeButton,
-  openOnHover: _openOnHover,
-  delay: _delay,
-  closeDelay: _closeDelay,
-  handle: _handle,
-  payload: _payload,
-  ...props
-}: TriggerProps) {
-  const menu = useMenu("DropdownMenuTrigger")
-  const state = { open: menu.open, disabled: Boolean(props.disabled) } as never
-  const elementRef = React.isValidElement(render) ? (render.props as { ref?: React.Ref<HTMLElement> }).ref : undefined
-  const setRef = useMergedRef<HTMLElement>(menu.setAnchor, ref as React.Ref<HTMLElement> | undefined, elementRef)
-  const own = {
-    id: menu.triggerId,
-    type: "button" as const,
-    "data-slot": "dropdown-menu-trigger",
-    "aria-haspopup": "menu" as const,
-    "aria-expanded": menu.open,
-    "aria-controls": menu.open ? menu.popupId : undefined,
-    "data-popup-open": menu.open ? "" : undefined,
-    className: typeof className === "function" ? className(state) : className,
-    style: typeof style === "function" ? style(state) : style,
-    // intent: fetch the menu before the press
-    onPointerEnter: () => prefetch(implementation),
-    onFocus: () => prefetch(implementation),
-    onClick: (event: React.MouseEvent) => {
-      if (!event.defaultPrevented && !props.disabled) menu.toggle()
-    },
-    onKeyDown: (event: React.KeyboardEvent) => {
-      if (menu.open || props.disabled || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return
-      event.preventDefault()
-      menu.setOpen(true)
-    },
-    children,
-  }
-  const merged = { ...mergeProps<"button">(own, props as React.ComponentProps<"button">), ref: setRef }
-  if (typeof render === "function") return render(merged as never, state)
-  if (React.isValidElement(render)) {
-    const element = render as React.ReactElement<Record<string, unknown>>
-    return React.cloneElement(element, { ...mergeProps<"button">(merged, element.props as React.ComponentProps<"button">), ref: setRef })
-  }
-  return <button {...merged} />
-}
-
-type ContentProps = React.ComponentProps<Module["DropdownMenuContent"]>
-
-function DropdownMenuContent(props: ContentProps) {
-  const menu = useMenu("DropdownMenuContent")
-  const implementation = useImplementation()
-  if (!implementation) return null
-  const { DropdownMenu: Root, DropdownMenuContent: Content } = implementation
-  return (
-    <Root {...menu.root} open={menu.open} onOpenChange={menu.setOpen}>
-      <Content id={menu.popupId} anchor={menu.anchor} finalFocus={finalFocus(menu.anchor, menu.popupId)} {...props} />
-    </Root>
-  )
-}
+const {
+  Root: DropdownMenu,
+  Trigger: DropdownMenuTrigger,
+  Content: DropdownMenuContent,
+} = createLazyPopup<
+  Module,
+  React.ComponentProps<Module["DropdownMenu"]>,
+  React.ComponentProps<Module["DropdownMenuTrigger"]>,
+  React.ComponentProps<Module["DropdownMenuContent"]>
+>({
+  name: "DropdownMenu",
+  triggerName: "DropdownMenuTrigger",
+  contentName: "DropdownMenuContent",
+  triggerSlot: "dropdown-menu-trigger",
+  hasPopup: "menu",
+  withTriggerId: true,
+  openOnArrowKey: true,
+  implementation,
+  pick: (module) => ({ Root: module.DropdownMenu, Content: module.DropdownMenuContent }),
+})
 
 /** A menu part that renders the implementation's (it only renders inside an open menu). */
 function deferred<K extends keyof Module>(name: K): Module[K] {
   function Part(props: Record<string, unknown>) {
-    const implementation = useImplementation()
-    if (!implementation) return null
-    const Component = implementation[name] as unknown as React.ComponentType<Record<string, unknown>>
+    const module = implementation.useModule()
+    if (!module) return null
+    const Component = module[name] as unknown as React.ComponentType<Record<string, unknown>>
     return <Component {...props} />
   }
   Part.displayName = name
