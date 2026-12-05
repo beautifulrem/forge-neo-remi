@@ -270,12 +270,10 @@ export type MlxStatus = Schemas["MlxEnvironmentModel"]
 export type WorkersResponse = Schemas["WorkersResponse"]
 export type WorkerRestartResponse = Schemas["WorkerRestartResponse"]
 
-export type ExtensionManifest = Schemas["ExtensionManifestModel"]
 export type ExtensionErrorEntry = Schemas["ExtensionErrorEntry"]
 export type DisabledScriptInfo = Schemas["DisabledScriptInfo"]
 export type ManifestErrorDetail = Schemas["ManifestErrorDetail"]
 export type ExtensionDiagnosticItem = Schemas["ExtensionDiagnosticItem"]
-export type DiagnosticsSummary = Schemas["ExtensionDiagnosticsSummary"]
 export type ExtensionDiagnosticsResponse = Schemas["ExtensionDiagnosticsResponse"]
 
 // ---------------------------------------------------------------- Prompt Tools (PUP)
