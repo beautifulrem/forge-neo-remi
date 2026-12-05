@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from remi.files import FileStore, close_db, connect, decode_cursor, encode_cursor, transaction
+from remi.files import FileStore, close_db, connect, decode_created_cursor, encode_cursor, transaction
 from remi.jobs import texts
 from remi.jobs.queue import JobError, JobQueue, Submission
 from remi.jobs.store import CANCELLED, CHAIN_SCHEMA, COMPLETED, FAILED, INTERRUPTED, Job, JobStore
@@ -493,17 +493,11 @@ class ChainStore:
         filters = " AND ".join(where)
         page_where = filters
         page_args = list(args)
-        pos = decode_cursor(cursor, 2)
-        if pos is not None:
-            try:
-                created_val = float(pos[0])
-                cid = pos[1]
-            except ValueError:
-                pass
-            else:
-                if math.isfinite(created_val):
-                    page_where += " AND (created < ? OR (created = ? AND id < ?))"
-                    page_args.extend([created_val, created_val, cid])
+        position = decode_created_cursor(cursor, str)
+        if position is not None:
+            created, cid = position
+            page_where += " AND (created < ? OR (created = ? AND id < ?))"
+            page_args.extend([created, created, cid])
         limit = min(max(int(limit), 1), 200)
         with self._lock:
             total = self._db.execute(f"SELECT COUNT(*) FROM chains WHERE {filters}", args).fetchone()[0]

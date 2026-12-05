@@ -26,7 +26,7 @@ import weakref
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from PIL import Image, PngImagePlugin
 
@@ -148,6 +148,22 @@ def decode_cursor(cursor: str | None, count: int) -> list[str] | None:
     if len(parts) != count or any(not _in_sqlite_range(part) for part in parts):
         return None
     return parts
+
+
+_CursorKey = TypeVar("_CursorKey", int, str)
+
+
+def decode_created_cursor(cursor: str | None, key_type: type[_CursorKey]) -> tuple[float, _CursorKey] | None:
+    """Read a creation timestamp plus its numeric or text sort tie-breaker."""
+
+    parts = decode_cursor(cursor, 2)
+    if parts is None:
+        return None
+    try:
+        created, key = float(parts[0]), key_type(parts[1])
+    except ValueError:
+        return None
+    return (created, key) if math.isfinite(created) else None
 
 
 def decode_offset(cursor: str | None) -> int:
@@ -763,16 +779,11 @@ class FileStore:
             args += [pattern, pattern]
         filters = " AND ".join(where)
         page_where, page_args = filters, list(args)
-        position = decode_cursor(cursor, 2)
+        position = decode_created_cursor(cursor, int)
         if position is not None:
-            try:
-                created, rowid = float(position[0]), int(position[1])
-            except ValueError:
-                position = None
-            else:
-                if math.isfinite(created) and -(2**63) <= rowid < 2**63:
-                    page_where += " AND (created < ? OR (created = ? AND rowid < ?))"
-                    page_args += [created, created, rowid]
+            created, rowid = position
+            page_where += " AND (created < ? OR (created = ? AND rowid < ?))"
+            page_args += [created, created, rowid]
         limit = min(max(int(limit), 1), 200)
         with self._lock:
             total = self._db.execute(f"SELECT COUNT(*) FROM files WHERE {filters}", args).fetchone()[0]

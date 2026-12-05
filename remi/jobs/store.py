@@ -15,7 +15,6 @@ such a job is never run or retried as it is).
 from __future__ import annotations
 
 import json
-import math
 import secrets
 import threading
 import time
@@ -24,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from remi.files import close_db, connect, decode_cursor, encode_cursor, like_terms, transaction
+from remi.files import close_db, connect, decode_created_cursor, encode_cursor, like_terms, transaction
 from remi.jobs.texts import NOT_REPLAYABLE, SERVER_STOPPED
 
 QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, INTERRUPTED = "queued", "running", "completed", "failed", "cancelled", "interrupted"
@@ -489,16 +488,11 @@ class JobStore:
         # index for tab) SQLite would sort every matching row, JSON included
         page = filters.replace("status IN (", "+status IN (", 1)
         page_args = list(args)
-        position = decode_cursor(cursor, 2)
+        position = decode_created_cursor(cursor, int)
         if position is not None:
-            try:
-                created, seq = float(position[0]), int(position[1])
-            except ValueError:
-                pass
-            else:
-                if math.isfinite(created) and -(2**63) <= seq < 2**63:
-                    page += " AND (created < ? OR (created = ? AND seq < ?))"
-                    page_args += [created, created, seq]
+            created, seq = position
+            page += " AND (created < ? OR (created = ? AND seq < ?))"
+            page_args += [created, created, seq]
         limit = min(max(int(limit), 1), 200)
         with self._lock:
             total = self._db.execute(f"SELECT COUNT(*) FROM jobs WHERE {filters}", args).fetchone()[0]
