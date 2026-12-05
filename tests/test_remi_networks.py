@@ -504,6 +504,30 @@ def test_placeholders_are_computed_in_the_background(lora):
     assert (lora.services.files.root / "networks" / "placeholders.json").is_file()
 
 
+def test_failed_placeholder_flush_can_be_retried(tmp_path, monkeypatch):
+    path = tmp_path / "placeholders.json"
+    cache = module.PlaceholderCache(path)
+    monkeypatch.setattr(module, "placeholder_data_uri", lambda _path: "placeholder")
+    cache._process("first", "first.png")
+    cache.flush()
+    cache._process("second", "second.png")
+
+    def fail_replace(*_args):
+        raise OSError("disk write failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.os, "replace", fail_replace)
+        cache.flush()
+    assert json.loads(path.read_text(encoding="utf8")) == {"first": ["placeholder", "first.png"]}
+
+    cache.flush()
+    assert json.loads(path.read_text(encoding="utf8")) == {
+        "first": ["placeholder", "first.png"],
+        "second": ["placeholder", "second.png"],
+    }
+    assert list(tmp_path.iterdir()) == [path]
+
+
 def test_set_preview_from_an_output_and_refresh(lora, lora_root):
     record = lora.services.files.save_output_image(Image.new("RGB", (1600, 800), (0, 128, 0)), "a forest\nSteps: 4")
     item = lora.client.put("/api/v2/networks/lora/plain/preview", json={"file_id": record.id}).json()

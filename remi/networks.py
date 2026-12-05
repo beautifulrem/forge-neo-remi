@@ -846,6 +846,7 @@ class PlaceholderCache:
         self._data: dict[str, tuple[str, str]] = {}
         """file id → (data URI or "" when unreadable, source path)"""
         self._lock = threading.Lock()
+        self._flush_lock = threading.Lock()
         self._queue: queue.Queue[tuple[str, str]] = queue.Queue()
         self._pending: set[str] = set()
         self._thread: threading.Thread | None = None
@@ -943,18 +944,20 @@ class PlaceholderCache:
     def flush(self) -> None:
         if self.path is None:
             return
-        with self._lock:
-            if not self._dirty:
-                return
-            text = json.dumps({key: list(value) for key, value in self._data.items()})
-            self._dirty = 0
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            temp = self.path.with_suffix(".tmp")
-            temp.write_text(text, encoding="utf8")
-            os.replace(temp, self.path)
-        except OSError:
-            log.exception("saving network placeholders")
+        with self._flush_lock:
+            with self._lock:
+                if not self._dirty:
+                    return
+                text = json.dumps({key: list(value) for key, value in self._data.items()})
+                self._dirty = 0
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with replacing(self.path) as file:
+                    file.write(text.encode("utf8"))
+            except OSError:
+                with self._lock:
+                    self._dirty += 1  # retry without counting the same entries toward every batch
+                log.exception("saving network placeholders")
 
 
 _indexes: weakref.WeakSet[NetworkIndex] = weakref.WeakSet()
