@@ -8,6 +8,7 @@ conflict and capability checks.
 
 from __future__ import annotations
 
+import builtins
 import json
 import logging
 import math
@@ -254,7 +255,7 @@ class RecipeStore:
         tab: str | None = None,
         tag: str | None = None,
         capability: str | None = None,
-    ) -> list[Recipe]:
+    ) -> builtins.list[Recipe]:
         where = ["1=1"]
         args: list[Any] = []
         if model_family:
@@ -409,7 +410,7 @@ class RecipeStore:
         with self._lock, transaction(self._db):
             return self._import_entries(items, overwrite=overwrite)
 
-    def _import_entries(self, items: list[Any], *, overwrite: bool) -> dict[str, Any]:
+    def _import_entries(self, items: builtins.list[Any], *, overwrite: bool) -> dict[str, Any]:
         added = updated = skipped = 0
         imported: list[Recipe] = []
         for entry in items:

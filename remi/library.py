@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import builtins
 import copy
 import json
 import math
@@ -249,7 +250,7 @@ class GalleryQuery:
 
 
 class GalleryIndex:
-    def __init__(self, files: FileStore, *, folders: Callable[[], list[tuple[str, str]]] = output_folders) -> None:
+    def __init__(self, files: FileStore, *, folders: Callable[[], builtins.list[tuple[str, str]]] = output_folders) -> None:
         self._files_ref: weakref.ref[FileStore] = weakref.ref(files)
         self.folders = folders
         self._lock = threading.RLock()
@@ -398,7 +399,7 @@ class GalleryIndex:
             self._missing = (now, version, result)
         return result
 
-    def _available(self) -> tuple[list[str], list[Any]]:
+    def _available(self) -> tuple[builtins.list[str], builtins.list[Any]]:
         """SQL conditions leaving out the outputs under :meth:`_missing_roots`."""
 
         where: list[str] = []
@@ -417,7 +418,7 @@ class GalleryIndex:
             self._db.execute("DELETE FROM board_items WHERE file_id NOT IN (SELECT id FROM files WHERE kind = 'output')")
             self._db.execute("DELETE FROM asset_lineage WHERE child_id NOT IN (SELECT id FROM files) OR parent_id NOT IN (SELECT id FROM files)")
 
-    def _mark_missing(self, ids: list[str]) -> None:
+    def _mark_missing(self, ids: builtins.list[str]) -> None:
         """Hide temporarily vanished outputs from gallery queries without
         destroying stars, board memberships, lineage, or thumbnails."""
 
@@ -453,7 +454,7 @@ class GalleryIndex:
             self._forget(vanished)
         return len(vanished)
 
-    def _forget(self, ids: list[str]) -> None:
+    def _forget(self, ids: builtins.list[str]) -> None:
         """Drop the index rows (and thumbnails) of deleted files; unlike
         :meth:`FileStore.delete`, the paths are not marked removed, so the
         folder scan finds them again should they come back. The rows go in
@@ -471,7 +472,7 @@ class GalleryIndex:
 
     # region Queries
 
-    def _folder_roots(self, folders: list[tuple[str, str]] | None = None) -> FolderRoots:
+    def _folder_roots(self, folders: builtins.list[tuple[str, str]] | None = None) -> FolderRoots:
         """:func:`folder_roots` of the output folders, trusted for :data:`MISSING_DIRS_TTL` seconds
         (a changed output folder setting renames the folders within that time)."""
 
@@ -483,7 +484,7 @@ class GalleryIndex:
         self._roots = (now, roots)
         return roots
 
-    def _folder_dirs(self, roots: FolderRoots) -> dict[str, list[str]]:
+    def _folder_dirs(self, roots: FolderRoots) -> dict[str, builtins.list[str]]:
         """Folder name → the output directories of that name, kept until the outputs change."""
 
         with self._lock:
@@ -498,7 +499,7 @@ class GalleryIndex:
             self._folder_names = (key, names)
         return names
 
-    def _filters(self, q: GalleryQuery) -> tuple[list[str], list[Any]]:
+    def _filters(self, q: GalleryQuery) -> tuple[builtins.list[str], builtins.list[Any]]:
         available, available_args = self._available()
         where, args = ["f.kind = 'output'", "g.missing_since IS NULL", *available], list(available_args)
         if q.category:
@@ -534,7 +535,7 @@ class GalleryIndex:
             args += [pattern] * 3
         return where, args
 
-    def list(self, q: GalleryQuery = GalleryQuery(), *, cursor: str | None = None, limit: int = 100) -> tuple[list[GalleryItem], str | None, int | None]:
+    def list(self, q: GalleryQuery = GalleryQuery(), *, cursor: str | None = None, limit: int = 100) -> tuple[builtins.list[GalleryItem], str | None, int | None]:
         """A page: ``(items, next_cursor, total)``; ``total`` only for the
         first page (no ``cursor``). Outputs whose file cannot be found are
         left out (see the module docstring)."""
@@ -608,7 +609,7 @@ class GalleryIndex:
         next_cursor = _cursor(*last) if more and last is not None else None
         return items, next_cursor, total
 
-    def _count(self, where: list[str], args: list[Any]) -> int:
+    def _count(self, where: builtins.list[str], args: builtins.list[Any]) -> int:
         with self._lock:
             return self._db.execute(f"SELECT COUNT(*) FROM files f JOIN gallery_meta g ON g.file_id = f.id WHERE {' AND '.join(where)}", args).fetchone()[0]
 
@@ -674,7 +675,7 @@ class GalleryIndex:
             rows = self._db.execute("SELECT file_id FROM gallery_meta WHERE starred = 1 UNION SELECT file_id FROM board_items").fetchall()
         return {file_id for (file_id,) in rows}
 
-    def set_starred(self, ids: list[str], starred: bool) -> int:
+    def set_starred(self, ids: builtins.list[str], starred: bool) -> int:
         self.sync()
         ids = list(dict.fromkeys(ids))[:MAX_ZIP_FILES]
         if not ids:
@@ -682,7 +683,7 @@ class GalleryIndex:
         with self._lock:
             return self._db.execute(f"UPDATE gallery_meta SET starred = ? WHERE file_id IN ({','.join('?' * len(ids))})", (int(starred), *ids)).rowcount
 
-    def delete(self, ids: list[str], *, delete_files: bool = False) -> int:
+    def delete(self, ids: builtins.list[str], *, delete_files: bool = False) -> int:
         """Remove outputs from the gallery (and from disk with ``delete_files``)."""
 
         removed = 0
@@ -721,7 +722,7 @@ class GalleryIndex:
                     Path(path).unlink(missing_ok=True)
         return removed
 
-    def export_zip(self, ids: list[str], exports_dir: Path | None = None) -> tuple[Path, int]:
+    def export_zip(self, ids: builtins.list[str], exports_dir: Path | None = None) -> tuple[Path, int]:
         """Pack the outputs ``ids`` (originals, as stored) into a new zip
         under ``exports/``; files gone from disk are skipped. Exports older
         than an hour are removed first (and by the hourly housekeeping)."""
@@ -768,7 +769,7 @@ class GalleryIndex:
             "updated": float(updated),
         }
 
-    def list_boards(self) -> list[dict[str, Any]]:
+    def list_boards(self) -> builtins.list[dict[str, Any]]:
         self.sync()
         with self._lock:
             rows = self._db.execute(
@@ -984,7 +985,7 @@ class GalleryIndex:
             "exists": bool(path and os.path.isfile(path)),
         }
 
-    def _edges(self, ids: list[str], *, up: bool) -> dict[str, list[tuple]]:
+    def _edges(self, ids: builtins.list[str], *, up: bool) -> dict[str, builtins.list[tuple]]:
         """The edges of ``ids`` in one query per chunk: ``{id: [(other id,
         relation, job_id, chain_id, stage_index, *other's file columns)]}``,
         each list oldest first. ``up``: their parents, else their children."""
@@ -1023,7 +1024,7 @@ class GalleryIndex:
         up: bool,
         job_store: Any,
         iso: Callable[[float | None], str | None] | None,
-    ) -> tuple[list[dict[str, Any]], list[tuple]]:
+    ) -> tuple[builtins.list[dict[str, Any]], builtins.list[tuple]]:
         """The ancestors (``up``) or descendants of ``file_id``, breadth first,
         one level at a time, and ``file_id``'s own edges. Going up, a file
         without edges whose job was never indexed (it finished before
