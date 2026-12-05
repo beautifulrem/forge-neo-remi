@@ -36,7 +36,7 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, Protocol
@@ -311,7 +311,7 @@ def _replace(temp: str, target: str, *, attempts: int = 20) -> None:
             time.sleep(0.025 * (attempt + 1))
 
 @contextlib.contextmanager
-def replacing(target: str | os.PathLike) -> Iterator[IO[bytes]]:
+def replacing(target: str | os.PathLike) -> Generator[IO[bytes], None, None]:
     """A file to write that replaces ``target`` whole once it is written: a
     reader never sees half of it, a failed write leaves the old one, and two
     writers at once each write a temporary file of their own."""

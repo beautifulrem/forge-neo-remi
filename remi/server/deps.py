@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import ipaddress
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from datetime import UTC, datetime
 from typing import Annotated, Any, TypeVar
 
@@ -55,7 +55,7 @@ def deep_json_response(data: dict[str, Any], *, status_code: int = 200) -> Any:
 
 
 @contextlib.contextmanager
-def gpu_slot(services: Services) -> Iterator[None]:
+def gpu_slot(services: Services) -> Generator[None, None, None]:
     """One of the :data:`~remi.server.services.GPU_REQUESTS` slots of the
     requests that wait for the GPU in a worker thread; 503 when none is free."""
 

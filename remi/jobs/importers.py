@@ -43,7 +43,7 @@ import pickle
 import sqlite3
 import threading
 import zlib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -660,7 +660,7 @@ def find_source(source: str) -> str | None:
 
 
 @contextmanager
-def _connect_readonly(path: str) -> Iterator[sqlite3.Connection]:
+def _connect_readonly(path: str) -> Generator[sqlite3.Connection, None, None]:
     """A read-only connection, closed on exit (sqlite3's own context manager
     only ends the transaction and leaves the connection open)."""
 

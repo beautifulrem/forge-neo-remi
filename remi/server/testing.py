@@ -12,7 +12,7 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -136,7 +136,7 @@ def server_app(
     realtime: bool = False,
     base_url: str = BASE_URL,
     lock: Any = None,
-) -> Iterator[SimpleNamespace]:
+) -> Generator[SimpleNamespace, None, None]:
     """A running app on fresh services under ``root`` (the WebUI itself must
     be set up, e.g. with ``remi.testing.webui_state``)."""
 

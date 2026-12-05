@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -36,7 +36,7 @@ class JobContext:
 
 
 @contextmanager
-def job_state(job: JobContext) -> Iterator[None]:
+def job_state(job: JobContext) -> Generator[None, None, None]:
     """``shared.state`` and the progress registry around one job: a fresh state (so an
     interrupt or skip of the previous job does not leak into this one), the
     task marked current while it runs, and the flags cleared afterwards.

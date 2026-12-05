@@ -23,7 +23,7 @@ import sqlite3
 import threading
 import time
 import weakref
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
@@ -275,7 +275,7 @@ def readonly_uri(path: str | os.PathLike) -> str:
 
 
 @contextlib.contextmanager
-def transaction(db: Any, begin: str = "BEGIN IMMEDIATE") -> Iterator[None]:
+def transaction(db: Any, begin: str = "BEGIN IMMEDIATE") -> Generator[None, None, None]:
     """``begin`` … ``COMMIT`` around the block (the caller holds the
     connection's lock). An error in the block rolls back and is raised as it
     was, even when the rollback fails too; a ``COMMIT`` that fails (a full

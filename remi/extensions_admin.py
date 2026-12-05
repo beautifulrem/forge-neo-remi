@@ -44,7 +44,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -369,7 +369,7 @@ _repo_locks_guard = threading.Lock()
 
 
 @contextlib.contextmanager
-def repo_lock(path: str | os.PathLike) -> Iterator[None]:
+def repo_lock(path: str | os.PathLike) -> Generator[None, None, None]:
     """One git operation per repository at a time (a check never races an update)."""
 
     key = os.path.realpath(path)

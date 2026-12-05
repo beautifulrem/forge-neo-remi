@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -71,7 +71,7 @@ def _extension_in(error: BaseException | None) -> str | None:
 
 
 @contextlib.contextmanager
-def script_errors(sink: list[dict[str, Any]]) -> Iterator[None]:
+def script_errors(sink: list[dict[str, Any]]) -> Generator[None, None, None]:
     """Collects what ``modules.errors.report`` reports meanwhile (a script
     hook that raised; the run goes on without it) as job warnings: notes
     ``{"message", "values"}`` with an English catalog key. Extensions →
@@ -435,7 +435,7 @@ class JobQueue:
         return stopped
 
     @contextlib.contextmanager
-    def hold(self) -> Iterator[None]:
+    def hold(self) -> Generator[None, None, None]:
         """No job starts inside this block (UI reload); waits for the
         running one to finish first."""
 
@@ -688,7 +688,7 @@ class JobQueue:
         self._changed()
 
     @contextlib.contextmanager
-    def interruptible(self) -> Iterator[Callable[[], bool]]:
+    def interruptible(self) -> Generator[Callable[[], bool], None, None]:
         """Around GPU work that is no job but that Interrupt stops (a local prompt upsampler):
         the caller holds :attr:`lock`, so :meth:`interrupt_all` flips the state for it. As a
         job's ``shared.state.begin()`` and end do, an interrupt left from before is cleared first

@@ -8,7 +8,7 @@ import logging
 import math
 import re
 import secrets
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from http import HTTPStatus
 from pathlib import Path
@@ -384,7 +384,7 @@ def create_app(
     hub = Hub(version=version(), snapshot=lambda: snapshot_events(services))
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         hub.bind(asyncio.get_running_loop())
         unsubscribe = services.bus.subscribe(hub)
         if start_services:
