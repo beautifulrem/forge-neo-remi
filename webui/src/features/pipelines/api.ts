@@ -5,14 +5,13 @@
 import { queryOptions } from "@tanstack/react-query"
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
-import { queryClient } from "@/api/queries"
+import { keys, queryClient } from "@/api/queries"
 import type { ChainListResponse, ChainTemplate, JobChain } from "./types"
 
-export const chainKeys = {
-  all: ["chains"] as const,
-  list: ["chains", "list"] as const,
-  templates: ["chains", "templates"] as const,
-  run: (id: string) => ["chains", "run", id] as const,
+const chainKeys = {
+  list: [...keys.chains, "list"] as const,
+  templates: [...keys.chains, "templates"] as const,
+  run: (id: string) => [...keys.chains, "run", id] as const,
 }
 
 /** Refetches the run list and templates (a run in view is kept current by `chain.updated`). */
@@ -42,7 +41,7 @@ export function storeChainRun(chain: JobChain) {
   queryClient.setQueryData(runKey, chain)
 }
 
-export async function listChains(signal?: AbortSignal): Promise<ChainListResponse> {
+async function listChains(signal?: AbortSignal): Promise<ChainListResponse> {
   try {
     const data = await api.chains.list({ limit: 25 }, signal)
     return {
@@ -56,7 +55,7 @@ export async function listChains(signal?: AbortSignal): Promise<ChainListRespons
   }
 }
 
-export async function listChainTemplates(signal?: AbortSignal): Promise<ChainTemplate[]> {
+async function listChainTemplates(signal?: AbortSignal): Promise<ChainTemplate[]> {
   try {
     const data = await api.chains.templates(signal)
     return Array.isArray(data?.items) ? data.items : []

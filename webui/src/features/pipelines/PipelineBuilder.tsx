@@ -26,10 +26,8 @@ import { type ComponentProps, Fragment, useEffect, useMemo, useRef, useState } f
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
-import { queryClient } from "@/api/queries"
-import { onWsEvent } from "@/api/ws"
-import { LoadFailed } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
+import { LoadFailed } from "@/components/LoadFailed"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -51,14 +49,7 @@ import { PUP_MODE_LABELS, type PupMode } from "@/features/prompt-editor/pup"
 import { captureTabOverrides } from "@/features/recipes/capture"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
-import {
-  chainKeys,
-  chainRunQuery,
-  chainsQuery,
-  chainTemplatesQuery,
-  refreshChains,
-  storeChainRun,
-} from "./api"
+import { chainRunQuery, chainsQuery, chainTemplatesQuery, refreshChains, storeChainRun } from "./api"
 import { defaultStage, firstExecuteStage, planPipelineCache, STAGE_KINDS, STAGE_META, STARTER_PIPELINES } from "./cache-hash"
 import { keepStageKey, stageKey, usePipelineDraft } from "./draft-store"
 import type { ChainPreviewStage, ChainStatus, ChainTemplate, JobChain, StageKind, StageSpec } from "./types"
@@ -150,22 +141,6 @@ export function PipelineBuilder() {
   const chains = useQuery(chainsQuery)
   const chainsFailure = useLoadFailure(chains)
   const templates = useQuery(chainTemplatesQuery)
-
-  // `chain.updated` carries the whole chain: the run in the builder follows it, the recent runs list refetches.
-  useEffect(() => {
-    const offChain = onWsEvent("chain.updated", (event) => {
-      const { type: _type, chain_id: chainId, ...rest } = event
-      const chain = rest as Partial<JobChain>
-      if (typeof chain.id === "string" && Array.isArray(chain.stages)) storeChainRun(chain as JobChain)
-      else void queryClient.invalidateQueries({ queryKey: chainKeys.run(chainId) })
-      void queryClient.invalidateQueries({ queryKey: chainKeys.list })
-    })
-    const offJob = onWsEvent("job.completed", () => void queryClient.invalidateQueries({ queryKey: chainKeys.list }))
-    return () => {
-      offChain()
-      offJob()
-    }
-  }, [])
 
   // Debounced server cache preview whenever stages or the latest completed run change.
   const previewKey = useMemo(() => JSON.stringify([stages, activeRunId, activeRun?.updated_at, previewNonce]), [stages, activeRunId, activeRun?.updated_at, previewNonce])

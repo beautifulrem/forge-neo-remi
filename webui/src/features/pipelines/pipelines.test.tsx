@@ -1,31 +1,18 @@
 import { QueryClientProvider } from "@tanstack/react-query"
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { tabSchema } from "@/api/mock/fixtures"
 import { queryClient } from "@/api/queries"
+import { useWsBridge } from "@/app/ws-bridge"
 import { i18n } from "@/i18n"
 import zhCN from "@/locales/zh-CN.json"
+import { FakeSocket } from "@/test/fake-socket"
 import { getFormStore } from "@/ui/form-store"
 import { tabOwners } from "@/ui/tab"
 import { defaultStage, firstExecuteStage, planPipelineCache } from "./cache-hash"
 import { usePipelineDraft } from "./draft-store"
 import { PipelineBuilder } from "./PipelineBuilder"
 import type { ChainStatus, JobChain, StageSpec } from "./types"
-
-const ws = vi.hoisted(() => ({ handlers: new Map<string, Set<(event: unknown) => void>>() }))
-vi.mock("@/api/ws", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/ws")>()),
-  onWsEvent: (type: string, handler: (event: unknown) => void) => {
-    const set = ws.handlers.get(type) ?? new Set()
-    ws.handlers.set(type, set)
-    set.add(handler)
-    return () => set.delete(handler)
-  },
-}))
-
-function emit(event: { type: string } & Record<string, unknown>) {
-  for (const handler of ws.handlers.get(event.type) ?? []) handler(event)
-}
 
 const initialDraft = usePipelineDraft.getState()
 
@@ -88,6 +75,7 @@ describe("pipeline stage hashing & cache-hit planner", () => {
 describe("PipelineBuilder UI", () => {
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     queryClient.clear()
     usePipelineDraft.setState(initialDraft, true)
   })
@@ -164,6 +152,12 @@ describe("PipelineBuilder UI", () => {
       if (created && url.includes(`/chains/${created.id}`)) return new Response(JSON.stringify(created), { status: 200 })
       return new Response("{}", { status: 200 })
     })
+    FakeSocket.instances = []
+    vi.stubGlobal("WebSocket", FakeSocket)
+    renderHook(() => useWsBridge())
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBe(1))
+    const socket = FakeSocket.instances[0]!
+    socket.open()
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -177,7 +171,7 @@ describe("PipelineBuilder UI", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Cancel pipeline" })).toBeInTheDocument())
 
     // the run finishes on the server: the builder hears it and offers to run again
-    emit({ type: "chain.updated", chain_id: created!.id, ...withStatus(created!, "completed", "completed") })
+    act(() => socket.receive(JSON.stringify({ type: "chain.updated", chain_id: created!.id, ...withStatus(created!, "completed", "completed") })))
     await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel pipeline" })).not.toBeInTheDocument())
     await waitFor(() => expect(previews.at(-1)!.chain_id).toBe(created!.id))
 
