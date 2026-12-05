@@ -278,7 +278,6 @@ export async function fetchCompareDiff(
   b: { id?: string; infotext?: string | null },
   signal?: AbortSignal,
 ): Promise<CompareDiffResult> {
-  const local = diffInfotext(a.infotext, b.infotext)
   try {
     const server = await api.gallery.compare(
       {
@@ -294,11 +293,10 @@ export async function fetchCompareDiff(
       const fallbackAll = diffInfotext(server.infotext_a ?? a.infotext, server.infotext_b ?? b.infotext).all_core
       return { ...server, all_core: fallbackAll }
     }
-    return local
   } catch (err) {
     if (signal?.aborted || isAbort(err) || (err instanceof Error && err.name === "AbortError")) throw err
-    return local
   }
+  return diffInfotext(a.infotext, b.infotext)
 }
 
 /** Converts an `AdoptPatch` (`{core, scripts}`) into `PasteEntry[]` for `deliver()`. */

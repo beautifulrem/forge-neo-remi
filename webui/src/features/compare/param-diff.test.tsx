@@ -110,6 +110,31 @@ describe("structured parameter diff math", () => {
     vi.restoreAllMocks()
   })
 
+  it("uses the server diff and its infotext for unchanged core rows", async () => {
+    const prompt = { a: "server prompt", b: "server prompt", added: [], removed: [], unchanged: ["server prompt"] }
+    const server = {
+      infotext_a: "server prompt\nSteps: 40, Sampler: Euler, Seed: 8",
+      infotext_b: "server prompt\nSteps: 40, Sampler: Euler, Seed: 9",
+      identical: false,
+      prompt_diff: prompt,
+      negative_diff: { a: "", b: "", added: [], removed: [], unchanged: [] },
+      core_diffs: [{ key: "Seed", a: 8, b: 9, kind: "changed" as const }],
+      lora_diffs: [],
+      extension_diffs: [],
+      adopt_a_patch: { core: { seed: 8 }, scripts: {} },
+      adopt_b_patch: { core: { seed: 9 }, scripts: {} },
+    }
+    const compare = vi.spyOn(api.gallery, "compare").mockResolvedValueOnce(server)
+    try {
+      const diff = await fetchCompareDiff({ id: "a1", infotext: INFO_A }, { id: "b1", infotext: INFO_B })
+      expect(diff.core_diffs).toEqual(server.core_diffs)
+      expect(diff.adopt_b_patch).toEqual(server.adopt_b_patch)
+      expect(diff.all_core).toContainEqual({ key: "Steps", a: "40", b: "40", changed: false })
+    } finally {
+      compare.mockRestore()
+    }
+  })
+
   it("rethrows AbortError from fetchCompareDiff instead of falling back to local diff", async () => {
     const controller = new AbortController()
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
