@@ -7,7 +7,7 @@
     python3 tools/release.py title [--version 0.0.2]    # the GitHub release title
     python3 tools/release.py nightly-version [--ref SHA] # 0.0.2-nightly.5: the Nightly of a commit
     python3 tools/release.py nightly-notes [--ref SHA]  # the GitHub notes of that Nightly
-    gh release list --json tagName,isPrerelease,createdAt | python3 tools/release.py nightly-prune --keep 20
+    python3 tools/release.py nightly-prune --keep-tag TAG  # older Nightly tags, from a GitHub release JSON array
 
 Standard library only, and remi/ is read as text: the release workflows run it with the
 runner's Python, without the WebUI's requirements.
@@ -36,7 +36,6 @@ RELEASE_TAG_GLOB = "v[0-9]*.[0-9]*.[0-9]*"
 HEADING_RE = re.compile(r"^## (?P<title>.+?)\s*$", re.M)
 SECTION_TITLE_RE = re.compile(r"^(?P<version>\d+\.\d+\.\d+)(?: \((?P<stage>[a-z]+)\))? - (?P<date>\d{4}-\d{2}-\d{2})$")
 UNRELEASED = "Unreleased"
-NIGHTLY_KEEP = 20
 NOTES_COMMITS = 200
 GROUPS = (("feat", "Added"), ("fix", "Fixed"), ("perf", "Performance"), ("docs", "Documentation"), ("test", "Tests"), ("", "Other changes"))
 
@@ -178,9 +177,7 @@ def nightly_version_of(ref: str) -> str:
     version, _stage = read_version(git("show", f"{ref}:remi/ui/version.py"))
     tag = last_release_tag(ref)
     count = int(git("rev-list", "--count", f"{tag}..{ref}" if tag else ref))
-    if count == 0:
-        raise ReleaseError(f"{ref} is the release {tag}: it has no Nightly")
-    return nightly_version(version, tag, count)
+    return nightly_version(version, tag if count else None, count)
 
 
 def commits(since: str | None, ref: str = "HEAD", limit: int | None = None) -> list[tuple[str, str]]:
@@ -221,7 +218,7 @@ def nightly_notes(nightly: str, stage: str, ref: str, last_tag: str | None, unre
     since = f"since {last_tag}" if last_tag else "so far"
     compare = f"{REPOSITORY}/compare/{last_tag}...{sha}" if last_tag else f"{REPOSITORY}/commits/{sha}"
     parts = [
-        f"**Nightly** prerelease {label(nightly, stage)}, built from `{sha[:9]}` on the `remi` branch after its checks passed. Nightlies follow every push and are not tested like a release: for everyday use, take the latest release (the `stable` branch).",
+        f"**Nightly** prerelease {label(nightly, stage)}, built from `{sha[:9]}` on the `remi` branch after its checks passed. Only the current Nightly is kept; it is not tested like a formal release: for everyday use, take the latest release (the `stable` branch).",
         f"Try it: `git fetch origin --tags && git switch --detach v{nightly}`; back to stable: `git switch stable`. Remi saves a snapshot of `remi-data/` before a new version first opens it (`python -m remi.data_version list`).",
     ]
     if unreleased:
@@ -230,13 +227,9 @@ def nightly_notes(nightly: str, stage: str, ref: str, last_tag: str | None, unre
     return "\n\n".join(parts) + "\n"
 
 
-def nightlies_to_prune(releases: list[dict], keep: int = NIGHTLY_KEEP) -> list[str]:
-    """The Nightly tags past the newest ``keep`` (by creation time), from ``gh release list --json``.
-    Formal releases, other prereleases and tags of another shape are never touched."""
-
-    nightlies = [entry for entry in releases if entry.get("isPrerelease") and NIGHTLY_TAG_RE.match(str(entry.get("tagName", "")))]
-    nightlies.sort(key=lambda entry: str(entry.get("createdAt", "")), reverse=True)
-    return [entry["tagName"] for entry in nightlies[keep:]]
+def nightlies_to_prune(releases: list[dict], keep_tag: str) -> list[str]:
+    """Older Nightly releases or drafts, excluding the specific replacement tag."""
+    return [entry["tag_name"] for entry in releases if entry.get("prerelease") and (tag := entry.get("tag_name", "")) != keep_tag and NIGHTLY_TAG_RE.fullmatch(tag)]
 
 
 # endregion
@@ -257,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(name).add_argument("--version", default=None)
     for name in ("nightly-version", "nightly-notes", "nightly-title"):
         sub.add_parser(name).add_argument("--ref", default="HEAD")
-    sub.add_parser("nightly-prune").add_argument("--keep", type=int, default=NIGHTLY_KEEP)
+    sub.add_parser("nightly-prune").add_argument("--keep-tag", required=True)
     args = parser.parse_args(argv)
 
     try:
@@ -298,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
             unreleased = next((body for title, body in sections(text) if title == UNRELEASED), "")
             print(nightly_notes(nightly, read_version(git("show", f"{args.ref}:remi/ui/version.py"))[1], args.ref, last_release_tag(args.ref), unreleased), end="")
         elif args.command == "nightly-prune":
-            for tag in nightlies_to_prune(json.load(sys.stdin), args.keep):
+            for tag in nightlies_to_prune(json.load(sys.stdin), args.keep_tag):
                 print(tag)
     except ReleaseError as error:
         print(f"error: {error}", file=sys.stderr)

@@ -113,14 +113,16 @@ def test_a_nightly_leads_to_the_next_release():
 
 
 def test_only_old_nightlies_are_pruned():
-    entries = [{"tagName": f"v0.0.2-nightly.{n}", "isPrerelease": True, "createdAt": f"2026-12-{n:02d}T00:00:00Z"} for n in range(1, 6)]
-    entries += [
-        {"tagName": "v0.0.1", "isPrerelease": False, "createdAt": "2026-11-01T00:00:00Z"},
-        {"tagName": "v0.0.1-rc.1", "isPrerelease": True, "createdAt": "2026-10-01T00:00:00Z"},  # not a Nightly
-        {"tagName": "v0.0.2-nightly.0", "isPrerelease": False, "createdAt": "2026-10-01T00:00:00Z"},  # promoted by hand
+    # flat GitHub REST release entries: every Nightly but the replacement goes, drafts included
+    entries = [
+        {"tag_name": "v0.0.2-nightly.1", "prerelease": True},
+        {"tag_name": "v0.0.2-nightly.2", "prerelease": True},  # the replacement being published
+        {"tag_name": "v0.0.2-nightly.3", "prerelease": True, "draft": True},
+        {"tag_name": "v0.0.2-nightly.0", "prerelease": False},  # promoted by hand
+        {"tag_name": "v0.0.1-rc.1", "prerelease": True},  # not a Nightly
+        {"tag_name": "v0.0.1", "prerelease": False},
     ]
-    assert tool.nightlies_to_prune(entries, keep=2) == ["v0.0.2-nightly.3", "v0.0.2-nightly.2", "v0.0.2-nightly.1"]
-    assert tool.nightlies_to_prune(entries, keep=20) == []
+    assert tool.nightlies_to_prune(entries, "v0.0.2-nightly.2") == ["v0.0.2-nightly.1", "v0.0.2-nightly.3"]
 
 
 def test_grouped_commits_follow_conventional_prefixes():
@@ -144,6 +146,17 @@ def repo(tmp_path: Path) -> Path:
     _git(tmp_path, "add", "f")
     _git(tmp_path, "commit", "-q", "-m", "first")
     return tmp_path
+
+
+def test_a_release_commit_gets_nightly_zero(repo: Path, monkeypatch):
+    # HEAD on the release tag: the Nightly is vX.Y.Z-nightly.0, not the next patch's
+    (repo / "remi" / "ui").mkdir(parents=True)
+    (repo / "remi" / "ui" / "version.py").write_text('REMI_VERSION = "0.0.1"\n')
+    _git(repo, "add", "remi")
+    _git(repo, "commit", "-qm", "version")
+    _git(repo, "tag", "v0.0.1")
+    monkeypatch.setattr(tool, "ROOT", repo)
+    assert tool.nightly_version_of("HEAD") == "0.0.1-nightly.0"
 
 
 def test_the_running_build_names_its_channel(repo: Path, tmp_path_factory):
@@ -200,10 +213,14 @@ def test_nightly_workflow_publishes_prereleases_only():
     workflow = _workflow("nightly.yml")
     trigger = _on(workflow)["workflow_run"]
     assert trigger == {"workflows": ["check"], "types": ["completed"], "branches": ["remi"]}
+    assert "concurrency" not in workflow  # the rolling group is the job's, not the workflow's
     job = workflow["jobs"]["nightly"]
-    assert "conclusion == 'success'" in job["if"] and "event == 'push'" in job["if"]
+    assert job["concurrency"] == {"group": "remi-nightly", "queue": "max", "cancel-in-progress": False}
+    assert "refs/heads/remi" in job["if"] and "conclusion == 'success'" in job["if"] and "event == 'push'" in job["if"]
+    assert job["permissions"] == {"contents": "write", "actions": "read"}
     text = (ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
-    assert "--prerelease --latest=false" in text and "nightly-prune --keep 20" in text
+    assert "--target" in text and "nightly-prune --keep-tag" in text and "--draft=false" in text and "--latest=false" in text
+    assert text.index('gh release edit "$tag"') < text.index('gh release delete "$old_tag"')
 
 
 def test_check_workflow_runs_every_job_when_called():

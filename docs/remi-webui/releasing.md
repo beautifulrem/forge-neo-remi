@@ -15,10 +15,10 @@ How Remi is versioned, which channels users follow, and how a release or a Night
 | Channel | Where | Published by |
 | --- | --- | --- |
 | Stable | `stable` branch, release `vX.Y.Z` (GitHub's latest release) | `.github/workflows/release.yml`, on a pushed release tag, after every job of `check.yml` and `windows.yml` passed on the tagged commit |
-| Nightly | prerelease `vX.Y.Z-nightly.N` | `.github/workflows/nightly.yml`, after `check.yml` passed on a push to `remi`; the newest 20 are kept |
+| Nightly | prerelease `vX.Y.Z-nightly.N` | `.github/workflows/nightly.yml`, after `check.yml` passes on the `remi` tip; the new Nightly replaces all older Nightlies and their tags |
 | Development | `remi` branch | every merge |
 
-A Nightly's version is the release it leads to: `REMI_VERSION` while that version is unreleased, else the next patch (after `v0.0.1`: `0.0.2-nightly.N`), and `N` counts the commits since the last release. Several commits pushed at once get one Nightly, for the commit `check.yml` ran on. A release commit gets no Nightly. Nightlies are never marked as the latest release, so `GET /repos/.../releases/latest` and the README badge always name the formal release.
+A Nightly's version is the release it leads to: `REMI_VERSION` while that version is unreleased, else the next patch (after `v0.0.1`: `0.0.2-nightly.N`), and `N` counts the commits since the last release. Several commits pushed at once get one Nightly, for the commit `check.yml` ran on. A release commit gets `vX.Y.Z-nightly.0`. Nightlies are never marked as the latest release, so `GET /repos/.../releases/latest` and the README badge always name the formal release.
 
 `stable` only moves forward, by fast-forward to the next release tag; the workflow refuses to move it otherwise.
 
@@ -101,7 +101,7 @@ Mention it under **Upgrade notes** in the changelog: users who roll back past it
 2. Fix it on `remi` (a revert is fine) and publish the next patch release (`0.0.3`); `stable` moves forward to it and users get the fix with `git pull`.
 3. If a user's data was migrated by the bad release, the changelog's **Upgrade notes** tell them which snapshot to restore.
 
-Nightlies need none of this: the next push publishes the next one.
+Nightlies need none of this: the next tip to pass its push checks replaces the current one. For recovery on a tip with a successful push check, rerun `nightly.yml` on `remi`.
 
 ## Tests
 

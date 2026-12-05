@@ -1,10 +1,14 @@
 # Changelog
 
-Remi's releases, newest first. Formal releases are tagged `vX.Y.Z`, published on the [Releases page](https://github.com/beautifulrem/forge-neo-remi/releases) and followed by the `stable` branch; while the stage in brackets reads *alpha*, expect changes between versions. Every push to `remi` that passes the checks is also published as a **Nightly** prerelease (`vX.Y.Z-nightly.N`), which is never marked as the latest release. Updating, switching channel and rolling back: [usage guide](docs/remi-webui/usage.md#updating-and-rolling-back). How releases are made: [releasing.md](docs/remi-webui/releasing.md).
+Remi's releases, newest first. Formal releases are tagged `vX.Y.Z`, published on the [Releases page](https://github.com/beautifulrem/forge-neo-remi/releases) and followed by the `stable` branch; while the stage in brackets reads *alpha*, expect changes between versions. The `remi` tip is published as a single **Nightly** prerelease (`vX.Y.Z-nightly.N`) after its push checks pass. Nightly is never marked as the latest release. Updating, switching channel and rolling back: [usage guide](docs/remi-webui/usage.md#updating-and-rolling-back). How releases are made: [releasing.md](docs/remi-webui/releasing.md).
 
 Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixed, Removed; **Upgrade notes** for anything a user must do: a changed launch option, a data migration, a model to download again).
 
 ## Unreleased
+
+### Changed
+
+- **Nightly**: each new prerelease replaces the previous Nightly after it is published. Formal releases are unchanged.
 
 ### Added
 

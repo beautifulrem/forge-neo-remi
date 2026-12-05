@@ -62,7 +62,7 @@ cd forge-neo-remi
 
 **Windows**: clone the repository the same way, then run `webui-user.bat`.
 
-The `stable` branch is the latest [release](https://github.com/beautifulrem/forge-neo-remi/releases) (the 0.0.x *alpha* series; changes are listed in the [CHANGELOG](CHANGELOG.md)); update it with `git pull`. **Nightly** prereleases are built from every push to `remi` that passes the checks, and the `remi` branch itself is the development line. Before a new version first opens your data, Remi saves a snapshot of `remi-data/`, so you can roll back. See [Updating and Rolling Back](docs/remi-webui/usage.md#updating-and-rolling-back).
+The `stable` branch is the latest [release](https://github.com/beautifulrem/forge-neo-remi/releases) (the 0.0.x *alpha* series; changes are listed in the [CHANGELOG](CHANGELOG.md)); update it with `git pull`. Only the current **Nightly** prerelease is kept. It follows the tip of `remi` after its push checks pass; `remi` itself is the development line. Before a new version first opens your data, Remi saves a snapshot of `remi-data/`, so you can roll back. See [Updating and Rolling Back](docs/remi-webui/usage.md#updating-and-rolling-back).
 
 Backup listings and rotation skip unreadable or malformed snapshot manifests without deleting those folders.
 

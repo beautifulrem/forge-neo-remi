@@ -2,9 +2,9 @@
 
 Releases are tagged ``v<version>`` on the ``remi`` branch and published by
 ``.github/workflows/release.yml``, which moves the ``stable`` branch to the tag.
-Every push to ``remi`` that passes the checks is published as a Nightly
-prerelease, ``v<next version>-nightly.<n>`` (``.github/workflows/nightly.yml``),
-which GitHub never marks as the latest release (docs/remi-webui/releasing.md).
+The checked ``remi`` tip is published as the only Nightly prerelease,
+``v<version>-nightly.<n>`` (``.github/workflows/nightly.yml``). GitHub never
+marks it as the latest release (docs/remi-webui/releasing.md).
 
 An installation on a release tag is on the stable channel, one on a Nightly tag
 on the nightly channel, and any other commit (the ``remi`` branch between

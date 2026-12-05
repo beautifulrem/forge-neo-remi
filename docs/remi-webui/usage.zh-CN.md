@@ -195,7 +195,7 @@ Remi 通过三个渠道发布，检出哪个分支或标签就使用哪个渠道
 | 渠道 | 检出 | 说明 |
 | --- | --- | --- |
 | **稳定版**（推荐） | `stable` 分支 | 最新的正式版（`vX.Y.Z`，见 [Releases](https://github.com/beautifulrem/forge-neo-remi/releases) 和 [CHANGELOG](../../CHANGELOG.md)）。每个正式版都通过包括 Windows 在内的全部检查后，`stable` 才会前进。阶段标为 *alpha* 期间，版本之间仍可能有较大变化。 |
-| **Nightly** | 标签 `vX.Y.Z-nightly.N` | 每次推送到 `remi` 且检查通过后自动构建的预发布版（不会成为 GitHub 的 Latest release，保留最新 20 个），用于在正式版之前试用修复。 |
+| **Nightly** | 标签 `vX.Y.Z-nightly.N` | `remi` 分支顶端提交通过检查后发布的预发布版（只保留最新一个，不会成为 GitHub 的 Latest release），用于在正式版之前试用修复。 |
 | **开发版** | `remi` 分支 | 每个提交合入后即可用。 |
 
 ```bash

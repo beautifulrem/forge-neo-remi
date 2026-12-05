@@ -62,7 +62,7 @@ cd forge-neo-remi
 
 **Windows**：同样克隆仓库，然后运行 `webui-user.bat`。
 
-`stable` 分支是最新的[正式版](https://github.com/beautifulrem/forge-neo-remi/releases)（0.0.x *alpha* 系列，变更见 [CHANGELOG](CHANGELOG.md)），用 `git pull` 更新。每次推送到 `remi` 且检查通过后会自动构建 **Nightly** 预发布版，`remi` 分支本身是开发线。新版本第一次打开你的数据之前，Remi 会先保存 `remi-data/` 的快照，以便回滚。详见[更新与回滚](docs/remi-webui/usage.zh-CN.md#更新与回滚)。
+`stable` 分支是最新的[正式版](https://github.com/beautifulrem/forge-neo-remi/releases)（0.0.x *alpha* 系列，变更见 [CHANGELOG](CHANGELOG.md)），用 `git pull` 更新。**Nightly** 预发布版同一时间只保留最新一个，跟随检查通过的 `remi` 顶端提交；`remi` 分支本身是开发线。新版本第一次打开你的数据之前，Remi 会先保存 `remi-data/` 的快照，以便回滚。详见[更新与回滚](docs/remi-webui/usage.zh-CN.md#更新与回滚)。
 
 列出备份和轮换备份时会跳过无法读取或格式错误的快照清单，不会删除这些目录。
 

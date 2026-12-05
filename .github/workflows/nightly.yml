@@ -1,7 +1,5 @@
-# Nightly prereleases (docs/remi-webui/releasing.md): every push to remi whose check.yml run passed is
-# published as a GitHub prerelease, tag vX.Y.Z-nightly.N (the version it leads to, N commits after the
-# last release), never marked as the latest release. The newest 20 Nightlies are kept; older ones
-# are deleted with their tags. Formal releases are release.yml's.
+# Keep one public Nightly for the remi tip after its push checks pass.
+# Formal releases are published separately by release.yml.
 name: nightly
 
 on:
@@ -14,19 +12,21 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  # one run per commit (a newer push does not cancel the Nightly of an older one)
-  group: nightly-${{ github.event.workflow_run.head_sha || github.sha }}
-  cancel-in-progress: false
-
 jobs:
   nightly:
     name: Publish the Nightly prerelease
-    # a push to remi whose checks passed (not a pull request's run, not a release's)
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'remi') }}
+    # a push to remi whose checks passed (not a pull request's run, not a release's), or a maintainer
+    # rerunning it by hand on remi for a commit whose push check already succeeded (recovery)
+    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/remi') || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'remi') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+    concurrency:
+      # one rolling Nightly: queued runs wait for the tip check rather than cancel or be skipped
+      group: remi-nightly
+      queue: max
+      cancel-in-progress: false
     env:
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       GH_TOKEN: ${{ github.token }}
@@ -37,24 +37,61 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Publish
+      - name: Publish the rolling Nightly
+        shell: bash
         run: |
-          git merge-base --is-ancestor "$SHA" origin/remi || { echo "::error::$SHA is not on the remi branch"; exit 1; }
-          # a release commit has its release; a commit already published keeps its Nightly
-          if git tag --points-at "$SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then echo "$SHA is a release"; exit 0; fi
-          if git tag --points-at "$SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$'; then echo "$SHA already has a Nightly"; exit 0; fi
-          version="$(python3 tools/release.py nightly-version --ref "$SHA")"
-          tag="v$version"
-          title="$(python3 tools/release.py nightly-title --ref "$SHA")"
-          python3 tools/release.py nightly-notes --ref "$SHA" > "$RUNNER_TEMP/notes.md"
-          # the release creates the tag on the commit (--target); --latest=false keeps the formal
-          # release as GitHub's latest
-          gh release create "$tag" --target "$SHA" --prerelease --latest=false --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
-          echo "published $tag ($SHA)"
+          require_tip() {
+            local tip
+            tip="$(git ls-remote --exit-code origin refs/heads/remi)"
+            if [[ "${tip%%$'\t'*}" != "$SHA" ]]; then
+              echo "Skipping $SHA: it is no longer the remi tip"
+              exit 0
+            fi
+          }
+          require_tip
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            checks="$(gh run list --workflow check.yml --branch remi --commit "$SHA" --event push --status success --limit 1 --json conclusion --jq 'length')"
+            if [[ "$checks" != 1 ]]; then
+              echo "::error::No successful push check for $SHA"
+              exit 1
+            fi
+          fi
 
-      - name: Keep the newest Nightlies
-        run: |
-          gh release list --limit 200 --json tagName,isPrerelease,createdAt > "$RUNNER_TEMP/releases.json"
-          python3 tools/release.py nightly-prune --keep 20 < "$RUNNER_TEMP/releases.json" | while read -r tag; do
-            gh release delete "$tag" --cleanup-tag --yes || echo "::warning::could not delete $tag"
-          done
+          tag="v$(python3 tools/release.py nightly-version --ref "$SHA")"
+          tag_sha="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" || true)"
+          if [[ -n "$tag_sha" && "$tag_sha" != "$SHA" ]]; then
+            echo "::error::$tag is already on $tag_sha, not $SHA"
+            exit 1
+          fi
+          releases="$RUNNER_TEMP/nightly-releases.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add // []' > "$releases"
+          existing="$(jq -c --arg tag "$tag" '.[] | select(.tag_name == $tag)' "$releases")"
+          publish=false
+          if [[ -z "$existing" ]]; then
+            title="$(python3 tools/release.py nightly-title --ref "$SHA")"
+            python3 tools/release.py nightly-notes --ref "$SHA" > "$RUNNER_TEMP/notes.md"
+            gh release create "$tag" --draft --target "$SHA" --prerelease --latest=false --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
+            publish=true
+          elif [[ "$(jq -r '.prerelease' <<< "$existing")" != true ]]; then
+            echo "::error::$tag is not a Nightly prerelease"
+            exit 1
+          elif [[ "$(jq -r '.draft' <<< "$existing")" == true ]]; then
+            publish=true
+          elif [[ "$tag_sha" != "$SHA" ]]; then
+            echo "::error::Unable to verify the commit of published Nightly $tag"
+            exit 1
+          fi
+
+          # Publish successfully before deleting any previous Nightly.
+          require_tip
+          if [[ "$publish" == true ]]; then
+            gh release edit "$tag" --target "$SHA" --draft=false --prerelease --latest=false
+          fi
+          python3 tools/release.py nightly-prune --keep-tag "$tag" < "$releases" > "$RUNNER_TEMP/old-nightlies.txt"
+          while IFS= read -r old_tag; do
+            if git show-ref --verify --quiet "refs/tags/$old_tag"; then
+              gh release delete "$old_tag" --cleanup-tag --yes
+            else
+              gh release delete "$old_tag" --yes
+            fi
+          done < "$RUNNER_TEMP/old-nightlies.txt"

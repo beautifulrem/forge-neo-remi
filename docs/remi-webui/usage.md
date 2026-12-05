@@ -195,7 +195,7 @@ Remi is published on three channels. Pick one by the branch or tag you check out
 | Channel | Check out | What it is |
 | --- | --- | --- |
 | **Stable** (recommended) | the `stable` branch | The latest formal release (`vX.Y.Z`, [Releases](https://github.com/beautifulrem/forge-neo-remi/releases), [CHANGELOG](../../CHANGELOG.md)). Releases pass every check, including Windows, before `stable` moves. While the stage reads *alpha*, expect changes between versions. |
-| **Nightly** | a tag `vX.Y.Z-nightly.N` | A prerelease built from every push to `remi` that passed the checks (never GitHub's latest release; the newest 20 are kept). For trying fixes before a release. |
+| **Nightly** | a tag `vX.Y.Z-nightly.N` | A prerelease of the `remi` tip after its push checks pass. Only the current Nightly is kept, and it is never GitHub's latest release. For trying fixes before a release. |
 | **Development** | the `remi` branch | Every commit as it lands. |
 
 ```bash
