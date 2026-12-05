@@ -52,6 +52,48 @@ def _ref(owner: str, name: str) -> str:
     return name if owner == "core" else f"{owner}.{name}"
 
 
+def _current_value(layouts: Mapping[str, Any], values: Mapping[str, Mapping[str, Any]], ctx: Context, owner: str, name: str) -> Any:
+    node = layouts[owner].by_name[name]
+    owner_values = values.get(owner) or {}
+    if isinstance(owner_values, Mapping) and name in owner_values:
+        try:
+            return node.coerce(owner_values[name], ctx)
+        except ParamError:  # a draft value the form will reject anyway
+            pass
+    return node.resolve_default(ctx)
+
+
+def _format_conflict_patch(
+    tab: str,
+    values: Mapping[str, Mapping[str, Any]],
+    state: Mapping[tuple[str, str], Any],
+    enabled: Mapping[tuple[str, str], bool],
+    choices: Mapping[tuple[str, str], Any],
+    messages: list[str],
+) -> Patch:
+    from remi.core.capabilities import derive_advice
+
+    patch: Patch = {}
+    for ref, resolved_value in state.items():
+        entry: dict[str, Any] = {"value": resolved_value}
+        if ref in enabled:
+            entry["enabled"] = enabled[ref]
+        if ref in choices:
+            entry["choices"] = [{"value": choice, "label": choice} for choice in choices[ref]]
+        patch[_ref(*ref)] = entry
+    if messages:
+        # the notes are the runtime's rule texts (modules/anima_feature_conflicts.py): a parameter of a catalog message
+        patch["__toast__"] = {"level": "warning", "message": catalog_message("Compatibility: {{notes}}", notes="; ".join(messages))}
+
+    effective_values: dict[str, dict[str, Any]] = {
+        owner: dict(owner_values) for owner, owner_values in values.items() if isinstance(owner_values, Mapping)
+    }
+    for (owner, name), resolved_value in state.items():
+        effective_values.setdefault(owner, {})[name] = resolved_value
+    patch["__advice__"] = derive_advice(tab, effective_values)
+    return patch
+
+
 def conflict_patch(tab: str, values: Mapping[str, Mapping[str, Any]], selected: str | None = None, *, ctx: Context | None = None, layouts: Mapping[str, Any] | None = None) -> Patch:
     """The patch locking conflicting controls for the current ``values``
     (``{"core": {...}, script_id: {...}}``; missing params read as their
@@ -75,16 +117,6 @@ def conflict_patch(tab: str, values: Mapping[str, Mapping[str, Any]], selected: 
     groups = {group: members for group, members in groups.items() if len(members) >= 2}
     member_refs = {ref for members in groups.values() for ref in members.values()}
 
-    def current(owner: str, name: str) -> Any:
-        node = layouts[owner].by_name[name]
-        owner_values = values.get(owner) or {}
-        if isinstance(owner_values, Mapping) and name in owner_values:
-            try:
-                return node.coerce(owner_values[name], ctx)
-            except ParamError:  # a draft value the form will reject anyway
-                pass
-        return node.resolve_default(ctx)
-
     selected_ref = tuple(selected.split(".", 1)) if isinstance(selected, str) and "." in selected else None
     selected_role = next((role for role, ref in roles.items() if ref == selected_ref), None)
 
@@ -102,13 +134,13 @@ def conflict_patch(tab: str, values: Mapping[str, Mapping[str, Any]], selected: 
         for group, members in groups.items():
             names = exclusive_group_order(group, members)
             chosen = next((name for name in names if members[name] == selected_ref), None)
-            wanted = tuple(members[name] not in switched_off and bool(current(*members[name])) for name in names)
+            wanted = tuple(members[name] not in switched_off and bool(_current_value(layouts, values, ctx, *members[name])) for name in names)
             resolved = resolve_exclusive_features(names, wanted, selected=chosen)
             for name, on, editable in zip(names, resolved.enabled, resolved.interactive, strict=True):
                 state[members[name]] = on
                 lock(members[name], editable)
 
-        role_values = {role: state[ref] if ref in state else current(*ref) for role, ref in roles.items()}
+        role_values = {role: state[ref] if ref in state else _current_value(layouts, values, ctx, *ref) for role, ref in roles.items()}
         locks = resolve_conflict_locks(role_values, selected=selected_role)
         for role, resolved_value in locks.values.items():
             state[roles[role]] = resolved_value
@@ -122,24 +154,4 @@ def conflict_patch(tab: str, values: Mapping[str, Mapping[str, Any]], selected: 
             break
         switched_off |= newly_off
 
-    patch: Patch = {}
-    for ref, resolved_value in state.items():
-        entry: dict[str, Any] = {"value": resolved_value}
-        if ref in enabled:
-            entry["enabled"] = enabled[ref]
-        if ref in choices:
-            entry["choices"] = [{"value": choice, "label": choice} for choice in choices[ref]]
-        patch[_ref(*ref)] = entry
-    if messages:
-        # the notes are the runtime's rule texts (modules/anima_feature_conflicts.py): a parameter of a catalog message
-        patch["__toast__"] = {"level": "warning", "message": catalog_message("Compatibility: {{notes}}", notes="; ".join(messages))}
-
-    from remi.core.capabilities import derive_advice
-
-    effective_values: dict[str, dict[str, Any]] = {
-        owner: dict(owner_values) for owner, owner_values in values.items() if isinstance(owner_values, Mapping)
-    }
-    for (owner, name), resolved_value in state.items():
-        effective_values.setdefault(owner, {})[name] = resolved_value
-    patch["__advice__"] = derive_advice(tab, effective_values)
-    return patch
+    return _format_conflict_patch(tab, values, state, enabled, choices, messages)
