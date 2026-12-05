@@ -133,8 +133,10 @@ def build_mflux_command(envelope: JobEnvelope, output_path: Path, *, quantize: i
 
     core = envelope.core or {}
     scripts = envelope.scripts or {}
-    sampler = scripts.get("sampler") if isinstance(scripts.get("sampler"), dict) else {}
-    seed_cfg = scripts.get("seed") if isinstance(scripts.get("seed"), dict) else {}
+    raw_sampler = scripts.get("sampler")
+    sampler = raw_sampler if isinstance(raw_sampler, dict) else {}
+    raw_seed = scripts.get("seed")
+    seed_cfg = raw_seed if isinstance(raw_seed, dict) else {}
 
     prompt = str(core.get("prompt") or "")
     width = int(core.get("width") or 1024)

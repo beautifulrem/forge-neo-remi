@@ -211,7 +211,7 @@ def _set_option(name: str, value: Any) -> None:
 
     shared = sys.modules.get("modules.shared")
     opts = getattr(shared, "opts", None)
-    if opts is None:
+    if shared is None or opts is None:
         return
     try:
         opts.set(name, value)

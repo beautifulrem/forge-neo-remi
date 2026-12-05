@@ -295,5 +295,6 @@ def _start_waiter() -> None:
                     _waiter = None
                     return
 
-    _waiter = threading.Thread(target=wait, name="remi-model-selection", daemon=True)
-    _waiter.start()
+    worker = threading.Thread(target=wait, name="remi-model-selection", daemon=True)
+    _waiter = worker
+    worker.start()

@@ -15,6 +15,7 @@ from remi.server import models as m
 from remi.server.deps import ServicesDep, UserDep, behind_generation, deep_json_response, is_local_client, not_found, opts, publish_options_changed
 from remi.server.runtime import BUILTIN_TABS
 from remi.setting_values import setting
+from remi.ui.types import TabSchema
 
 log = logging.getLogger(__name__)
 
@@ -188,7 +189,7 @@ def bootstrap(request: Request, services: ServicesDep, user: UserDep) -> dict[st
 
 
 @router.get("/schema/{tab}", response_model=m.TabSchema, response_model_exclude_unset=True, summary="A generation tab's core form and scripts (schema-format.md §4)")
-def schema(tab: m.FormTab) -> dict[str, Any]:
+def schema(tab: m.FormTab) -> TabSchema:
     from remi.core.tabs import tab_schema
 
     return tab_schema(tab)
@@ -538,7 +539,7 @@ def token_count(text: str, steps: int, styles: list[str], *, positive: bool = Tr
         return {"tokens": None, "max_length": None}
     from backend.text_processing.parsing import strip_emphasis
 
-    prompts = [strip_emphasis(prompt) for _, prompt in reduce(lambda a, b: a + b, schedules)]
+    prompts = [strip_emphasis(str(prompt)) for _, prompt in reduce(lambda a, b: a + b, schedules)]
     tokens, max_length = max((lengths(prompt) for prompt in prompts), key=lambda item: item[0])
     return {"tokens": int(tokens), "max_length": int(max_length)}
 

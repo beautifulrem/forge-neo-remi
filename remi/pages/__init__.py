@@ -375,7 +375,7 @@ class Page:
             else:
                 task._finish("completed", result=result)
             finally:
-                if held:
+                if held and lock is not None:
                     lock.release()
 
         threading.Thread(target=run, name=f"remi-page-{self.id}-{name}", daemon=True).start()

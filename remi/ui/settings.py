@@ -151,7 +151,7 @@ def _setting_extras(info) -> dict:
     # ``notes`` are plain text (translated); links found in a note join ``links``
     notes: list[str] = []
     html_blocks = list(getattr(info, "html_blocks", ()))
-    links = list(getattr(info, "links", ()))
+    links: list[tuple[str, str]] = list(getattr(info, "links", ()))
     for note in getattr(info, "notes", ()):
         text, found = plain_note(str(note))
         if text:

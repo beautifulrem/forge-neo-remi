@@ -341,7 +341,7 @@ class FileStore:
     @property
     def max_upload_bytes(self) -> int:
         limit = self._max_upload
-        return int(limit() if callable(limit) else limit)
+        return int(limit if isinstance(limit, int) else limit())
 
     @max_upload_bytes.setter
     def max_upload_bytes(self, value: int | Callable[[], int]) -> None:

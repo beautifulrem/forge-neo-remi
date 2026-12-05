@@ -152,9 +152,8 @@ class NetworkEntry:
         return self.relpath.rpartition("/")[0]
 
     def read_metadata(self) -> dict[str, Any]:
-        source = self.metadata
-        if callable(source):
-            source = source()
+        raw = self.metadata
+        source: Mapping[str, Any] | None = raw if isinstance(raw, Mapping) else raw() if callable(raw) else None
         if not source and self.on_disk and self.filename.lower().endswith(".safetensors"):
             source = read_safetensors_metadata(self.filename)
         # a value nested deeper than MAX_NESTING (upstream's reader decodes an object's text, which sd_forge_lora and the
@@ -165,7 +164,7 @@ class NetworkEntry:
 
 
 def _resolve(source: PromptSource, user: Mapping[str, Any]) -> str | None:
-    value = source(user) if callable(source) else source
+    value = source if isinstance(source, str) else source(user) if callable(source) else None
     return value or None
 
 
