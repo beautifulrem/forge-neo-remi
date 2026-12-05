@@ -12,6 +12,7 @@ are deferred inside callables) so standalone extension tests import cleanly.
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import os
 import re
@@ -1270,94 +1271,20 @@ def _is_krea2_state_dict(sd: dict[str, torch.Tensor]) -> bool:
     return "txtfusion.projector.weight" in sd or "first.weight" in sd
 
 
-def _is_anima_dir(path: os.PathLike | str) -> bool:
-    from backend.nn.anima_diffusers import is_anima_diffusers_dir
+def _lazy(module: str, *attrs: str) -> Callable[..., Any]:
+    """Return a callable that defers importing ``module`` until invocation.
 
-    return is_anima_diffusers_dir(path)
+    When multiple ``attrs`` are given, each predicate is called in order until
+    one returns a truthy result.
+    """
 
+    def _call(*args: Any, **kwargs: Any) -> Any:
+        mod = importlib.import_module(module)
+        if len(attrs) == 1:
+            return getattr(mod, attrs[0])(*args, **kwargs)
+        return any(getattr(mod, attr)(*args, **kwargs) for attr in attrs)
 
-def _anima_primary_file(path: os.PathLike | str) -> str | None:
-    from backend.nn.anima_diffusers import anima_diffusers_primary_file
-
-    return anima_diffusers_primary_file(path)
-
-
-def _load_anima_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    from backend.nn.anima_diffusers import load_anima_diffusers_dir
-
-    return load_anima_diffusers_dir(path)
-
-
-def _is_anima_single_file(sd: dict[str, torch.Tensor]) -> bool:
-    from backend.nn.anima_diffusers import is_diffusers_anima_transformer
-
-    return is_diffusers_anima_transformer(sd)
-
-
-def _convert_anima_single_file(sd: dict[str, torch.Tensor], output_prefix: str) -> dict[str, torch.Tensor]:
-    from backend.nn.anima_diffusers import convert_diffusers_anima_transformer
-
-    return convert_diffusers_anima_transformer(sd, output_prefix=output_prefix)
-
-
-def _is_anima_engine(model) -> bool:
-    from modules.anima_support import is_anima_engine
-
-    return is_anima_engine(model)
-
-
-def _is_moss_dir(path: os.PathLike | str) -> bool:
-    from backend.nn.moss_diffusers import (
-        is_moss_diffusers_dir,
-        is_sharded_moss_transformer_dir,
-    )
-
-    return is_moss_diffusers_dir(path) or is_sharded_moss_transformer_dir(path)
-
-
-def _moss_primary_file(path: os.PathLike | str) -> str | None:
-    from backend.nn.moss_diffusers import moss_diffusers_primary_file
-
-    return moss_diffusers_primary_file(path)
-
-
-def _load_moss_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    from backend.nn.moss_diffusers import load_moss_diffusers_dir
-
-    return load_moss_diffusers_dir(path)
-
-
-def _is_krea2_dir(path: os.PathLike | str) -> bool:
-    from backend.nn.krea_diffusers import (
-        is_krea2_diffusers_dir,
-        is_sharded_krea2_transformer_dir,
-    )
-
-    return is_krea2_diffusers_dir(path) or is_sharded_krea2_transformer_dir(path)
-
-
-def _krea2_primary_file(path: os.PathLike | str) -> str | None:
-    from backend.nn.krea_diffusers import krea2_diffusers_primary_file
-
-    return krea2_diffusers_primary_file(path)
-
-
-def _load_krea2_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    from backend.nn.krea_diffusers import load_krea2_diffusers_dir
-
-    return load_krea2_diffusers_dir(path)
-
-
-def _is_krea2_single_file(sd: dict[str, torch.Tensor]) -> bool:
-    from backend.nn.krea_diffusers import is_diffusers_krea2_transformer
-
-    return is_diffusers_krea2_transformer(sd)
-
-
-def _convert_krea2_single_file(sd: dict[str, torch.Tensor], output_prefix: str) -> dict[str, torch.Tensor]:
-    from backend.nn.krea_diffusers import convert_diffusers_krea2_transformer
-
-    return convert_diffusers_krea2_transformer(sd, output_prefix=output_prefix)
+    return _call
 
 
 register_dit_capability(
@@ -1383,14 +1310,14 @@ register_dit_capability(
         fp8_full_precision_matmul_filter=lambda k: k.endswith("mlp.layer2.weight") or ".adaln_modulation_" in k,
         int8_convrot_filter=lambda k: k.endswith(_ANIMA_INT8_LINEAR_SUFFIXES),
         diffusers_arch="anima/diffusers",
-        is_diffusers_dir=_is_anima_dir,
-        diffusers_primary_file=_anima_primary_file,
-        load_diffusers_dir=_load_anima_dir,
-        is_diffusers_single_file=_is_anima_single_file,
-        convert_diffusers_single_file=_convert_anima_single_file,
+        is_diffusers_dir=_lazy("backend.nn.anima_diffusers", "is_anima_diffusers_dir"),
+        diffusers_primary_file=_lazy("backend.nn.anima_diffusers", "anima_diffusers_primary_file"),
+        load_diffusers_dir=_lazy("backend.nn.anima_diffusers", "load_anima_diffusers_dir"),
+        is_diffusers_single_file=_lazy("backend.nn.anima_diffusers", "is_diffusers_anima_transformer"),
+        convert_diffusers_single_file=_lazy("backend.nn.anima_diffusers", "convert_diffusers_anima_transformer"),
         block_attr="blocks",
         compile_preset="Anima per-block",
-        matches_engine=_is_anima_engine,
+        matches_engine=_lazy("modules.anima_support", "is_anima_engine"),
         non_matching_engine_reason="Anima per-block ignored: non-Anima model",
         spectrum_required_attrs=("final_layer", "t_embedder", "t_embedding_norm", "unpatchify"),
         spectrum_capture_attr="final_layer",
@@ -1428,9 +1355,9 @@ register_dit_capability(
         fp8_rowwise=True,
         int8_convrot_filter=lambda k: k.endswith(_MOSS_INT8_LINEAR_SUFFIXES),
         diffusers_arch="moss-image/diffusers",
-        is_diffusers_dir=_is_moss_dir,
-        diffusers_primary_file=_moss_primary_file,
-        load_diffusers_dir=_load_moss_dir,
+        is_diffusers_dir=_lazy("backend.nn.moss_diffusers", "is_moss_diffusers_dir", "is_sharded_moss_transformer_dir"),
+        diffusers_primary_file=_lazy("backend.nn.moss_diffusers", "moss_diffusers_primary_file"),
+        load_diffusers_dir=_lazy("backend.nn.moss_diffusers", "load_moss_diffusers_dir"),
         block_attr="layers",
         compile_preset="MOSS-Image per-block",
         matches_engine=lambda model: bool(getattr(model, "is_moss_engine", False)),
@@ -1471,11 +1398,11 @@ register_dit_capability(
         fp8_rowwise=True,
         int8_convrot_filter=lambda k: k.startswith("blocks.") and k.endswith(_KREA2_INT8_LINEAR_SUFFIXES),
         diffusers_arch="krea-2/diffusers",
-        is_diffusers_dir=_is_krea2_dir,
-        diffusers_primary_file=_krea2_primary_file,
-        load_diffusers_dir=_load_krea2_dir,
-        is_diffusers_single_file=_is_krea2_single_file,
-        convert_diffusers_single_file=_convert_krea2_single_file,
+        is_diffusers_dir=_lazy("backend.nn.krea_diffusers", "is_krea2_diffusers_dir", "is_sharded_krea2_transformer_dir"),
+        diffusers_primary_file=_lazy("backend.nn.krea_diffusers", "krea2_diffusers_primary_file"),
+        load_diffusers_dir=_lazy("backend.nn.krea_diffusers", "load_krea2_diffusers_dir"),
+        is_diffusers_single_file=_lazy("backend.nn.krea_diffusers", "is_diffusers_krea2_transformer"),
+        convert_diffusers_single_file=_lazy("backend.nn.krea_diffusers", "convert_diffusers_krea2_transformer"),
         block_attr="blocks",
         compile_preset="Krea-2 per-block",
         matches_engine=lambda model: bool(getattr(model, "is_krea2_engine", False)),
@@ -1505,36 +1432,6 @@ def _is_flux3_state_dict(sd: dict[str, torch.Tensor]) -> bool:
     return "single_stream_modulations.txt.lin.weight" in sd or "content_mode_blocks.image.0.attn_out.weight" in sd
 
 
-def _is_flux3_dir(path: os.PathLike | str) -> bool:
-    from backend.nn.flux3_diffusers import is_flux3_checkpoint_dir
-
-    return is_flux3_checkpoint_dir(path)
-
-
-def _flux3_primary_file(path: os.PathLike | str) -> str | None:
-    from backend.nn.flux3_diffusers import flux3_diffusers_primary_file
-
-    return flux3_diffusers_primary_file(path)
-
-
-def _load_flux3_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    from backend.nn.flux3_diffusers import load_flux3_diffusers_dir
-
-    return load_flux3_diffusers_dir(path)
-
-
-def _is_flux3_single_file(sd: dict[str, torch.Tensor]) -> bool:
-    from backend.nn.flux3_diffusers import is_diffusers_flux3_transformer
-
-    return is_diffusers_flux3_transformer(sd)
-
-
-def _convert_flux3_single_file(sd: dict[str, torch.Tensor], output_prefix: str) -> dict[str, torch.Tensor]:
-    from backend.nn.flux3_diffusers import convert_diffusers_flux3_transformer
-
-    return convert_diffusers_flux3_transformer(sd, output_prefix=output_prefix)
-
-
 register_dit_capability(
     DiTCapability(
         name="flux3",
@@ -1549,11 +1446,11 @@ register_dit_capability(
         fp8_rowwise=True,
         int8_convrot_filter=lambda k: k.startswith(_FLUX3_BLOCK_PREFIXES) and k.endswith(_FLUX3_INT8_LINEAR_SUFFIXES),
         diffusers_arch="flux-3/diffusers",
-        is_diffusers_dir=_is_flux3_dir,
-        diffusers_primary_file=_flux3_primary_file,
-        load_diffusers_dir=_load_flux3_dir,
-        is_diffusers_single_file=_is_flux3_single_file,
-        convert_diffusers_single_file=_convert_flux3_single_file,
+        is_diffusers_dir=_lazy("backend.nn.flux3_diffusers", "is_flux3_checkpoint_dir"),
+        diffusers_primary_file=_lazy("backend.nn.flux3_diffusers", "flux3_diffusers_primary_file"),
+        load_diffusers_dir=_lazy("backend.nn.flux3_diffusers", "load_flux3_diffusers_dir"),
+        is_diffusers_single_file=_lazy("backend.nn.flux3_diffusers", "is_diffusers_flux3_transformer"),
+        convert_diffusers_single_file=_lazy("backend.nn.flux3_diffusers", "convert_diffusers_flux3_transformer"),
         block_attr="single_blocks",
         compile_preset="FLUX.3 per-block",
         matches_engine=lambda model: bool(getattr(model, "is_flux3_engine", False)),
@@ -1591,24 +1488,6 @@ def _is_qwen21_state_dict(sd: dict[str, torch.Tensor]) -> bool:
     return "txt_in.text_norm.weight" in sd and "modulation.1.weight" in sd
 
 
-def _is_qwen21_dir(path: os.PathLike | str) -> bool:
-    from backend.nn.qwen21_diffusers import is_qwen21_checkpoint_dir
-
-    return is_qwen21_checkpoint_dir(path)
-
-
-def _qwen21_primary_file(path: os.PathLike | str) -> str | None:
-    from backend.nn.qwen21_diffusers import qwen21_diffusers_primary_file
-
-    return qwen21_diffusers_primary_file(path)
-
-
-def _load_qwen21_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    from backend.nn.qwen21_diffusers import load_qwen21_diffusers_dir
-
-    return load_qwen21_diffusers_dir(path)
-
-
 register_dit_capability(
     DiTCapability(
         name="qwen21",
@@ -1629,9 +1508,9 @@ register_dit_capability(
         fp8_rowwise=True,
         int8_convrot_filter=lambda k: k.startswith("transformer_blocks.") and k.endswith(_QWEN21_INT8_LINEAR_SUFFIXES),
         diffusers_arch="qwen-image-2.1/diffusers",
-        is_diffusers_dir=_is_qwen21_dir,
-        diffusers_primary_file=_qwen21_primary_file,
-        load_diffusers_dir=_load_qwen21_dir,
+        is_diffusers_dir=_lazy("backend.nn.qwen21_diffusers", "is_qwen21_checkpoint_dir"),
+        diffusers_primary_file=_lazy("backend.nn.qwen21_diffusers", "qwen21_diffusers_primary_file"),
+        load_diffusers_dir=_lazy("backend.nn.qwen21_diffusers", "load_qwen21_diffusers_dir"),
         block_attr="transformer_blocks",
         compile_preset="Qwen-2.1 per-block",
         matches_engine=lambda model: bool(getattr(model, "is_qwen21_engine", False)),
@@ -1653,24 +1532,6 @@ register_dit_capability(
 )
 
 
-def _is_qwen_image_dir(path: os.PathLike | str) -> bool:
-    from backend.nn.qwen_image_diffusers import is_qwen_image_checkpoint_dir
-
-    return is_qwen_image_checkpoint_dir(path)
-
-
-def _qwen_image_primary_file(path: os.PathLike | str) -> str | None:
-    from backend.nn.qwen_image_diffusers import qwen_image_diffusers_primary_file
-
-    return qwen_image_diffusers_primary_file(path)
-
-
-def _load_qwen_image_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    from backend.nn.qwen_image_diffusers import load_qwen_image_diffusers_dir
-
-    return load_qwen_image_diffusers_dir(path)
-
-
 register_dit_capability(
     DiTCapability(
         name="qwen_image_diffusers",
@@ -1680,41 +1541,11 @@ register_dit_capability(
         model_type_name="QwenImageTransformer2DModel (Diffusers layout)",
         engine_label="Qwen-Image",
         diffusers_arch="qwen-image/diffusers",
-        is_diffusers_dir=_is_qwen_image_dir,
-        diffusers_primary_file=_qwen_image_primary_file,
-        load_diffusers_dir=_load_qwen_image_dir,
+        is_diffusers_dir=_lazy("backend.nn.qwen_image_diffusers", "is_qwen_image_checkpoint_dir"),
+        diffusers_primary_file=_lazy("backend.nn.qwen_image_diffusers", "qwen_image_diffusers_primary_file"),
+        load_diffusers_dir=_lazy("backend.nn.qwen_image_diffusers", "load_qwen_image_diffusers_dir"),
     )
 )
-
-
-def _is_flux2_dir(path: os.PathLike | str) -> bool:
-    from backend.nn.flux2_diffusers import is_flux2_checkpoint_dir
-
-    return is_flux2_checkpoint_dir(path)
-
-
-def _flux2_primary_file(path: os.PathLike | str) -> str | None:
-    from backend.nn.flux2_diffusers import flux2_diffusers_primary_file
-
-    return flux2_diffusers_primary_file(path)
-
-
-def _load_flux2_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    from backend.nn.flux2_diffusers import load_flux2_diffusers_dir
-
-    return load_flux2_diffusers_dir(path)
-
-
-def _is_flux2_single_file(sd: dict[str, torch.Tensor]) -> bool:
-    from backend.nn.flux2_diffusers import is_diffusers_flux2_transformer
-
-    return is_diffusers_flux2_transformer(sd)
-
-
-def _convert_flux2_single_file(sd: dict[str, torch.Tensor], output_prefix: str) -> dict[str, torch.Tensor]:
-    from backend.nn.flux2_diffusers import convert_diffusers_flux2_transformer
-
-    return convert_diffusers_flux2_transformer(sd, output_prefix=output_prefix)
 
 
 register_dit_capability(
@@ -1726,11 +1557,11 @@ register_dit_capability(
         model_type_name="Flux2Transformer2DModel (Diffusers layout)",
         engine_label="FLUX.2",
         diffusers_arch="flux-2/diffusers",
-        is_diffusers_dir=_is_flux2_dir,
-        diffusers_primary_file=_flux2_primary_file,
-        load_diffusers_dir=_load_flux2_dir,
-        is_diffusers_single_file=_is_flux2_single_file,
-        convert_diffusers_single_file=_convert_flux2_single_file,
+        is_diffusers_dir=_lazy("backend.nn.flux2_diffusers", "is_flux2_checkpoint_dir"),
+        diffusers_primary_file=_lazy("backend.nn.flux2_diffusers", "flux2_diffusers_primary_file"),
+        load_diffusers_dir=_lazy("backend.nn.flux2_diffusers", "load_flux2_diffusers_dir"),
+        is_diffusers_single_file=_lazy("backend.nn.flux2_diffusers", "is_diffusers_flux2_transformer"),
+        convert_diffusers_single_file=_lazy("backend.nn.flux2_diffusers", "convert_diffusers_flux2_transformer"),
         capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
         preset_arch="klein",
         max_references=4,
