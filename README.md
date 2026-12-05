@@ -64,6 +64,8 @@ cd forge-neo-remi
 
 The `stable` branch is the latest [release](https://github.com/beautifulrem/forge-neo-remi/releases) (the 0.0.x *alpha* series; changes are listed in the [CHANGELOG](CHANGELOG.md)); update it with `git pull`. **Nightly** prereleases are built from every push to `remi` that passes the checks, and the `remi` branch itself is the development line. Before a new version first opens your data, Remi saves a snapshot of `remi-data/`, so you can roll back. See [Updating and Rolling Back](docs/remi-webui/usage.md#updating-and-rolling-back).
 
+Backup listings and rotation skip unreadable or malformed snapshot manifests without deleting those folders.
+
 The first launch creates a virtual environment, installs the Python dependencies, builds the web interface, and serves it at `http://127.0.0.1:7860/`. Put checkpoints, VAEs, and text encoders under `models/` (or point Remi at an existing installation with `--forge-ref-a1111-home`), then pick them in the model bar at the top of the page.
 
 For a first Anima image, open **Anima Remi Presets** and apply **Official Base/Aesthetic — Safe (Recommended)**, or **Official Turbo** for Turbo checkpoints.

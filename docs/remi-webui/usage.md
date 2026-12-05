@@ -212,7 +212,7 @@ git switch stable
 git switch remi && git pull
 ```
 
-**Data snapshots.** `remi-data/remi-version.json` records which Remi last opened the data. When another version starts on it (an update, a channel switch, a rollback), Remi first copies `jobs.db`, `files.db`, `recipes.db`, `prompt-tools.db` and `config.json` into `remi-data/backups/<time>-<from>-to-<to>/` (the newest three are kept), then migrates the data if the new version needs to. Outputs, models and extensions are not copied. A Remi older than the data's layout stops with a message instead of writing into it (`REMI_ALLOW_NEWER_DATA=1` starts it anyway).
+**Data snapshots.** `remi-data/remi-version.json` records which Remi last opened the data. When another version starts on it (an update, a channel switch, a rollback), Remi first copies `jobs.db`, `files.db`, `recipes.db`, `prompt-tools.db` and `config.json` into `remi-data/backups/<time>-<from>-to-<to>/` (the newest three are kept), then migrates the data if the new version needs to. Outputs, models and extensions are not copied. A Remi older than the data's layout stops with a message instead of writing into it (`REMI_ALLOW_NEWER_DATA=1` starts it anyway). Backup listings and rotation skip unreadable or malformed manifests and leave those folders on disk.
 
 **Rolling back.** Stop Remi, check out the previous release, put back the snapshot taken when you updated, and start again:
 

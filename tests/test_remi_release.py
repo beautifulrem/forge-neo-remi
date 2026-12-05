@@ -290,6 +290,33 @@ def test_snapshots_are_capped(tmp_path: Path):
     assert [name.rsplit("-to-", 1)[1].split("-")[0] for name in names] == ["0.0.3", "0.0.4", "0.0.5"]
 
 
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        None,
+        {"from_version": "0.0.0", "to_version": "0.0.1", "files": [], "created_ns": "invalid"},
+        {"from_version": "0.0.0", "to_version": "0.0.1", "files": [], "created_ns": float("inf")},
+        {"from_version": "0.0.0", "to_version": "0.0.1", "files": [1]},
+        {"files": []},
+    ],
+)
+def test_malformed_manifest_does_not_block_upgrade_or_listing(tmp_path: Path, capsys, manifest):
+    root = tmp_path / "remi-data"
+    broken = root / data_version.BACKUPS / "broken"
+    broken.mkdir(parents=True)
+    path = broken / data_version.MANIFEST
+    text = json.dumps(manifest)
+    path.write_text(text, encoding="utf-8")
+    _database(root / "jobs.db")
+
+    taken = data_version.prepare(root, version="0.0.1")
+    assert taken is not None
+    assert data_version.main(["--data-dir", str(tmp_path), "list"]) == 0
+    out = capsys.readouterr().out
+    assert taken.name in out and broken.name not in out
+    assert path.read_text(encoding="utf-8") == text
+
+
 def test_restore_puts_a_snapshot_back(tmp_path: Path):
     root = tmp_path / "remi-data"
     root.mkdir()

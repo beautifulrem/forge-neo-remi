@@ -212,7 +212,7 @@ git switch stable
 git switch remi && git pull
 ```
 
-**数据快照。** `remi-data/remi-version.json` 记录上一次打开数据的 Remi 版本。另一个版本启动时（更新、切换渠道、回滚），Remi 会先把 `jobs.db`、`files.db`、`recipes.db`、`prompt-tools.db` 和 `config.json` 复制到 `remi-data/backups/<时间>-<原版本>-to-<新版本>/`（保留最新三个），再按需迁移数据。输出图片、模型和扩展不会被复制。比数据布局更旧的 Remi 会给出提示并停止，而不是写入数据（设置 `REMI_ALLOW_NEWER_DATA=1` 可强制启动）。
+**数据快照。** `remi-data/remi-version.json` 记录上一次打开数据的 Remi 版本。另一个版本启动时（更新、切换渠道、回滚），Remi 会先把 `jobs.db`、`files.db`、`recipes.db`、`prompt-tools.db` 和 `config.json` 复制到 `remi-data/backups/<时间>-<原版本>-to-<新版本>/`（保留最新三个），再按需迁移数据。输出图片、模型和扩展不会被复制。比数据布局更旧的 Remi 会给出提示并停止，而不是写入数据（设置 `REMI_ALLOW_NEWER_DATA=1` 可强制启动）。列出备份和轮换备份时会跳过无法读取或格式错误的清单，并保留相应目录。
 
 **回滚。** 停止 Remi，检出上一个正式版，恢复更新时保存的快照，然后重新启动：
 

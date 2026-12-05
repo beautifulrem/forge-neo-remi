@@ -131,16 +131,26 @@ def snapshot(root: Path, settings_file: Path | None, *, from_stamp: Stamp | None
 
 
 def snapshots(root: Path) -> list[tuple[Path, dict]]:
-    """The snapshots, oldest first, with their manifests."""
+    """The snapshots with readable manifests, oldest first."""
 
-    found = []
+    found: list[tuple[int, Path, dict]] = []
     for directory in (root / BACKUPS).glob("*"):
         try:
-            found.append((directory, json.loads((directory / MANIFEST).read_text(encoding="utf-8"))))
-        except (OSError, ValueError):
+            manifest = json.loads((directory / MANIFEST).read_text(encoding="utf-8"))
+            if not isinstance(manifest, dict):
+                continue
+            if not all(isinstance(manifest.get(key), str) for key in ("from_version", "to_version")):
+                continue
+            files = manifest.get("files")
+            if not isinstance(files, list) or not all(isinstance(name, str) for name in files):
+                continue
+            created_ns = int(manifest.get("created_ns") or 0)
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
             continue
+        found.append((created_ns, directory, manifest))
     # by creation (names taken within one second do not sort by version)
-    return sorted(found, key=lambda item: (int(item[1].get("created_ns") or 0), item[0].name))
+    found.sort(key=lambda item: (item[0], item[1].name))
+    return [(directory, manifest) for _, directory, manifest in found]
 
 
 def prune(root: Path, keep: int = KEEP) -> list[Path]:

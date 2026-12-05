@@ -64,6 +64,8 @@ cd forge-neo-remi
 
 `stable` 分支是最新的[正式版](https://github.com/beautifulrem/forge-neo-remi/releases)（0.0.x *alpha* 系列，变更见 [CHANGELOG](CHANGELOG.md)），用 `git pull` 更新。每次推送到 `remi` 且检查通过后会自动构建 **Nightly** 预发布版，`remi` 分支本身是开发线。新版本第一次打开你的数据之前，Remi 会先保存 `remi-data/` 的快照，以便回滚。详见[更新与回滚](docs/remi-webui/usage.zh-CN.md#更新与回滚)。
 
+列出备份和轮换备份时会跳过无法读取或格式错误的快照清单，不会删除这些目录。
+
 首次启动会创建虚拟环境、安装 Python 依赖、构建网页界面，并在 `http://127.0.0.1:7860/` 提供服务。把 checkpoint、VAE 和文本编码器放到 `models/` 下（也可以用 `--forge-ref-a1111-home` 指向已有的安装），然后在页面顶部的模型栏中选择。
 
 第一次生成 Anima 图像时，打开 **Anima Remi 预设**并应用 **Official Base/Aesthetic — Safe (Recommended)**；Turbo checkpoint 则用 **Official Turbo**。
