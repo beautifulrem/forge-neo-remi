@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import math
 import sys
+from collections.abc import Mapping
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -84,6 +85,23 @@ def nested_deeper(value: Any, limit: int = MAX_NESTING) -> bool:
             return True
         pending.extend((child, depth + 1) for child in children)
     return False
+
+
+def first_non_finite(value: Any, path: str, *, mapping_type: type[Mapping] = Mapping) -> tuple[str, float] | None:
+    """The path and value of the first NaN or infinity, in JSON traversal order."""
+
+    pending: list[tuple[Any, str]] = [(value, path)]
+    while pending:
+        item, cur = pending.pop()
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                return cur, item
+        elif isinstance(item, mapping_type):
+            pending.extend((child, f"{cur}.{key}") for key, child in reversed(list(item.items())))
+        elif isinstance(item, (list, tuple)):
+            n = len(item)
+            pending.extend((child, f"{cur}[{n - 1 - index}]") for index, child in enumerate(reversed(item)))
+    return None
 
 
 def frozen_reason(opts: Any, key: str, cmd_opts: Any) -> str | None:

@@ -24,7 +24,6 @@ import contextlib
 import hashlib
 import json
 import logging
-import math
 import os
 import re
 import secrets
@@ -43,6 +42,7 @@ from remi.jobs import texts
 from remi.jobs.queue import JobError, JobQueue, Submission
 from remi.jobs.store import CANCELLED, CHAIN_SCHEMA, COMPLETED, FAILED, INTERRUPTED, Job, JobStore
 from remi.realtime import EventBus
+from remi.setting_values import first_non_finite
 from remi.ui.sentence import Sentence
 
 log = logging.getLogger(__name__)
@@ -191,27 +191,16 @@ class CachedStageOutput:
     created: float  # stored, or last reused by a pipeline
 
 
-def _check_finite(value: Any, path: str) -> None:
-    pending: list[tuple[Any, str]] = [(value, path)]
-    while pending:
-        item, cur = pending.pop()
-        if isinstance(item, float):
-            if not math.isfinite(item):
-                raise ChainError(Sentence("{{path}} must not contain NaN or Infinity", path=cur), status=422)
-        elif isinstance(item, Mapping):
-            pending.extend((child, f"{cur}.{key}") for key, child in reversed(list(item.items())))
-        elif isinstance(item, (list, tuple)):
-            n = len(item)
-            pending.extend((child, f"{cur}[{n - 1 - index}]") for index, child in enumerate(reversed(item)))
-
-
 def check_stages_finite(stages: Sequence[StageSpec]) -> None:
     """Refuse NaN and Infinity in what a chain or template stores (JSON has
     neither: the stored stage would no longer read back as it was sent)."""
 
     for index, spec in enumerate(stages):
         for part in ("core", "scripts", "config"):
-            _check_finite(getattr(spec, part), f"stages[{index}].{part}")
+            invalid = first_non_finite(getattr(spec, part), f"stages[{index}].{part}")
+            if invalid is not None:
+                cur, _ = invalid
+                raise ChainError(Sentence("{{path}} must not contain NaN or Infinity", path=cur), status=422)
 
 
 def _random_seed(value: Any) -> bool:

@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any, ClassVar, TypeAlias
 
+from remi.setting_values import first_non_finite
 from remi.ui import conditions
 from remi.ui.context import Context
 from remi.ui.errors import ParamError, SchemaError
@@ -94,17 +95,10 @@ def _as_int(value: int | float) -> int:
 def check_finite_json(value: Any, path: str = "value") -> Any:
     """``value`` when it holds no NaN/Infinity anywhere (JSON numbers only)."""
 
-    pending: list[tuple[Any, str]] = [(value, path)]
-    while pending:
-        item, cur = pending.pop()
-        if isinstance(item, float):
-            if not math.isfinite(item):
-                raise ParamError(Sentence("{{path}} must be a finite number, got {{value}}", path=cur, value=repr(item)))
-        elif isinstance(item, Mapping):
-            pending.extend((child, f"{cur}.{key}") for key, child in reversed(list(item.items())))
-        elif isinstance(item, (list, tuple)):
-            n = len(item)
-            pending.extend((child, f"{cur}[{n - 1 - index}]") for index, child in enumerate(reversed(item)))
+    invalid = first_non_finite(value, path)
+    if invalid is not None:
+        cur, item = invalid
+        raise ParamError(Sentence("{{path}} must be a finite number, got {{value}}", path=cur, value=repr(item)))
     return value
 
 

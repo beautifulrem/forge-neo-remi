@@ -7,10 +7,11 @@ documented in schema-format.md and typed loosely here (``dict[str, Any]``).
 
 from __future__ import annotations
 
-import math
 from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from remi.setting_values import first_non_finite
 
 FormTab = Literal["txt2img", "img2img", "extras"]
 JobStatus = Literal["queued", "running", "completed", "failed", "cancelled", "interrupted"]
@@ -20,17 +21,10 @@ T = TypeVar("T")
 def reject_non_finite(value: Any, path: str = "body") -> None:
     """Raise ``ValueError`` if ``value`` contains NaN or Infinity anywhere (iterative)."""
 
-    pending: list[tuple[Any, str]] = [(value, path)]
-    while pending:
-        item, cur = pending.pop()
-        if isinstance(item, float):
-            if not math.isfinite(item):
-                raise ValueError(f"{cur} must not contain NaN or Infinity")
-        elif isinstance(item, dict):
-            pending.extend((child, f"{cur}.{key}") for key, child in reversed(list(item.items())))
-        elif isinstance(item, (list, tuple)):
-            n = len(item)
-            pending.extend((child, f"{cur}[{n - 1 - index}]") for index, child in enumerate(reversed(item)))
+    invalid = first_non_finite(value, path, mapping_type=dict)
+    if invalid is not None:
+        cur, _ = invalid
+        raise ValueError(f"{cur} must not contain NaN or Infinity")
 
 
 class Model(BaseModel):
