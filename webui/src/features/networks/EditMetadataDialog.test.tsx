@@ -1,5 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query"
-import { act, fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { toast } from "sonner"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
@@ -74,6 +75,28 @@ describe("edit metadata dialog", () => {
   afterEach(() => {
     vi.restoreAllMocks()
     queryClient.clear()
+  })
+
+  it("reports when the browser cannot copy a generated prompt", async () => {
+    vi.spyOn(api.networks, "meta").mockResolvedValue({ ...meta("ink"), dataset_tags: [{ tag: "ink", count: 10 }] })
+    const error = vi.spyOn(toast, "error").mockReturnValue(0)
+    const success = vi.spyOn(toast, "success").mockReturnValue(0)
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined })
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <EditMetadataDialog item={item("ink")} kind={kind} open onOpenChange={() => {}} />
+        </QueryClientProvider>,
+      )
+      fireEvent.click(await screen.findByRole("button", { name: "Generate" }))
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }))
+      await waitFor(() => expect(error).toHaveBeenCalledWith("Could not copy to the clipboard"))
+      expect(success).not.toHaveBeenCalled()
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard)
+      else Reflect.deleteProperty(navigator, "clipboard")
+    }
   })
 
   it("does not close the next item's editor when an earlier save answers late", async () => {

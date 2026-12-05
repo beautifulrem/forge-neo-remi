@@ -17,6 +17,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { copyText } from "@/features/gallery/files"
 import { formatBytes } from "@/features/model-bar/model-options"
 import { useArchLabel } from "./labels"
 import { Preview } from "./NetworkCard"
@@ -27,12 +28,8 @@ import { LoadFailed } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
 
 async function copy(text: string, what: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.success(what)
-  } catch {
-    toast.error(translate("Could not copy to the clipboard"))
-  }
+  if (await copyText(text)) toast.success(what)
+  else toast.error(translate("Could not copy to the clipboard"))
 }
 
 type Training = Record<string, unknown>

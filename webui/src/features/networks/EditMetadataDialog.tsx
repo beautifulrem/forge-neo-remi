@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input"
 import { NumberField } from "@/components/ui/number-field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
+import { copyText } from "@/features/gallery/files"
 import { fileName, PRESET_LABELS } from "@/features/model-bar/model-options"
 import { useArchLabel } from "./labels"
 import { metaQuery, networkKeys } from "./queries"
@@ -216,7 +217,7 @@ function Editor({ meta, kind, onDone }: { meta: NetworkMeta; kind: NetworkKind; 
                 variant="ghost"
                 size="xs"
                 disabled={!random}
-                onClick={() => void navigator.clipboard.writeText(random).then(() => toast.success(t("Copied")))}
+                onClick={() => void copyText(random).then((ok) => (ok ? toast.success(t("Copied")) : toast.error(t("Could not copy to the clipboard"))))}
               >
                 <Copy aria-hidden />
                 {t("Copy")}

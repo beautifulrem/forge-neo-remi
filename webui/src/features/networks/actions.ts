@@ -10,6 +10,7 @@ import { clientOption, useClientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
 import { bootstrapQuery, keys, queryClient } from "@/api/queries"
 import type { Bootstrap, NetworkItem, NetworkKind } from "@/api/types"
+import { copyText } from "@/features/gallery/files"
 import { checkpointLabel, fileName, MODEL_OPTION_KEYS, writeModules } from "@/features/model-bar/model-options"
 import { t } from "@/i18n"
 import { isInPrompt } from "./prompt-insert"
@@ -124,12 +125,8 @@ export function useActiveTest(kind: Pick<NetworkKind, "action" | "negative"> | u
 }
 
 export async function copyPath(item: NetworkItem) {
-  try {
-    await navigator.clipboard.writeText(item.path)
-    toast.success(t("Path copied"), { description: item.path })
-  } catch {
-    toast.error(t("Could not copy to the clipboard"))
-  }
+  if (await copyText(item.path)) toast.success(t("Path copied"), { description: item.path })
+  else toast.error(t("Could not copy to the clipboard"))
 }
 
 export async function openFolder(item: NetworkItem) {
