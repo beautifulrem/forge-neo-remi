@@ -213,32 +213,19 @@ export function diffInfotext(infotextA: string | null | undefined, infotextB: st
   const adoptBRaw: Record<string, string> = {}
 
   for (const key of allKeys) {
-    const va = mapA.get(key) ?? null
-    const vb = mapB.get(key) ?? null
-    const extGroup = extensionGroupOf(key)
-    const changed = va !== vb
-    if (extGroup) {
-      if (changed) {
-        extension_diffs.push({ group: extGroup, key, a: va, b: vb, kind: diffKind(va, vb) })
-        if (va !== null) adoptARaw[key] = va
-        if (vb !== null) adoptBRaw[key] = vb
-      }
-    } else if (CORE_PARAM_KEYS.has(key) || !key.includes(" ")) {
-      all_core.push({ key, a: va, b: vb, changed })
-      if (changed) {
-        core_diffs.push({ key, a: va, b: vb, kind: diffKind(va, vb) })
-        if (va !== null) adoptARaw[key] = va
-        if (vb !== null) adoptBRaw[key] = vb
-      }
-    } else {
-      // Multi-word non-core parameter: group under its first word as an extension parameter.
-      const group = key.split(" ")[0] ?? "Extension"
-      if (changed) {
-        extension_diffs.push({ group, key, a: va, b: vb, kind: diffKind(va, vb) })
-        if (va !== null) adoptARaw[key] = va
-        if (vb !== null) adoptBRaw[key] = vb
-      }
-    }
+    const a = mapA.get(key) ?? null
+    const b = mapB.get(key) ?? null
+    const changed = a !== b
+    const prefix = extensionGroupOf(key)
+    const core = !prefix && (CORE_PARAM_KEYS.has(key) || !key.includes(" "))
+    if (core) all_core.push({ key, a, b, changed })
+    if (!changed) continue
+
+    const row = { key, a, b, kind: diffKind(a, b) }
+    if (core) core_diffs.push(row)
+    else extension_diffs.push({ group: prefix ?? key.split(" ")[0] ?? "Extension", ...row })
+    if (a !== null) adoptARaw[key] = a
+    if (b !== null) adoptBRaw[key] = b
   }
 
   const identical =

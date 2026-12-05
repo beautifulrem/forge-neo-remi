@@ -55,6 +55,8 @@ describe("structured parameter diff math", () => {
     expect(diff.extension_diffs).toEqual([
       { group: "ADetailer", key: "ADetailer confidence", a: "0.3", b: "0.5", kind: "changed" },
     ])
+    expect(diff.adopt_a_patch.raw_params).toEqual({ Steps: "28", Sampler: "Euler a", "CFG scale": "5", Seed: "1001", "ADetailer confidence": "0.3" })
+    expect(diff.adopt_b_patch.raw_params).toEqual({ Steps: "32", Sampler: "ER SDE", "CFG scale": "4", Seed: "2002", "ADetailer confidence": "0.5" })
     expect(totalDiffCount(diff)).toBe(10)
   })
 
