@@ -1,7 +1,8 @@
 import { InfiniteQueryObserver } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
-import type { GalleryItem, GalleryQuery } from "@/api/types"
+import type { GalleryItem, GalleryQuery, Page } from "@/api/types"
 import { boardKeys } from "./boards-api"
 import { batches, galleryKeys, MAX_BATCH, onNewOutputs, onOutputsChanged } from "./cache"
 import { downloadZip, galleryListQuery, removeOutputs, starOutputs } from "./queries"
@@ -114,6 +115,46 @@ describe("gallery cache sync", () => {
     expect(data.pages.map((page) => page.items.map((entry) => entry.id))).toEqual([["new1", "new2", "old1", "old2"], ["old3"]])
     expect(data.pages[0]!.total).toBe(5)
     unsubscribe()
+  })
+
+  it("does not roll back the gallery total when an older refresh finishes last", async () => {
+    const query: GalleryQuery = { sort: "newest" }
+    seed(query, [[item("old")]], 1)
+    const observer = new InfiniteQueryObserver(queryClient, galleryListQuery(query))
+    const unsubscribe = observer.subscribe(() => {})
+    let finishOlder!: (page: Page<GalleryItem>) => void
+    const olderPage = new Promise<Page<GalleryItem>>((resolve) => {
+      finishOlder = resolve
+    })
+    vi.spyOn(api.gallery, "list")
+      .mockReturnValueOnce(olderPage)
+      .mockResolvedValueOnce({ items: [item("latest"), item("new"), item("old")], next_cursor: null, total: 3 })
+    try {
+      const olderRefresh = onNewOutputs()
+      await onNewOutputs()
+      finishOlder({ items: [item("new"), item("old")], next_cursor: null, total: 2 })
+      await olderRefresh
+      expect(cached(query).pages[0]!.items.map(({ id }) => id)).toEqual(["latest", "new", "old"])
+      expect(cached(query).pages[0]!.total).toBe(3)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it("does not merge a pending refresh into a recreated query", async () => {
+    const query: GalleryQuery = { sort: "newest" }
+    seed(query, [[item("old")]], 1)
+    const observer = new InfiniteQueryObserver(queryClient, galleryListQuery(query))
+    const unsubscribe = observer.subscribe(() => {})
+    let finish!: (page: Page<GalleryItem>) => void
+    vi.spyOn(api.gallery, "list").mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const refresh = onNewOutputs()
+    unsubscribe()
+    queryClient.removeQueries({ queryKey: galleryKeys.list(query), exact: true })
+    seed(query, [[item("current")]], 1)
+    finish({ items: [item("obsolete"), item("old")], next_cursor: null, total: 2 })
+    await refresh
+    expect(cached(query).pages[0]!.items).toEqual([item("current")])
   })
 
   it("drops lists that are not on screen (they start over at their first page)", async () => {

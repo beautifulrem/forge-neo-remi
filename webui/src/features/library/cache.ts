@@ -37,12 +37,15 @@ export const galleryKeys = {
 }
 
 type ListData = InfiniteData<Page<GalleryItem>, string | null>
+type ListQuery = Query<ListData, Error, ListData, readonly unknown[]>
+const appliedRefreshes = new WeakMap<ListQuery, number>()
+let nextRefresh = 0
 
-function lists(): Query<ListData, Error, ListData, readonly unknown[]>[] {
-  return queryClient.getQueryCache().findAll({ queryKey: galleryKeys.lists }) as Query<ListData, Error, ListData, readonly unknown[]>[]
+function lists(): ListQuery[] {
+  return queryClient.getQueryCache().findAll({ queryKey: galleryKeys.lists }) as ListQuery[]
 }
 
-const queryOf = (query: Query<ListData, Error, ListData, readonly unknown[]>) => (query.queryKey[2] ?? {}) as GalleryQuery
+const queryOf = (query: ListQuery) => (query.queryKey[2] ?? {}) as GalleryQuery
 
 /** Splits ids into requests the server accepts. */
 export function batches<T>(items: readonly T[], size = MAX_BATCH): T[][] {
@@ -108,6 +111,7 @@ export function refreshGallery() {
 /** New outputs were made: bring them into the lists without refetching every page. */
 export async function onNewOutputs() {
   refreshFacets()
+  const refresh = ++nextRefresh
   await Promise.all(
     lists().map(async (query) => {
       const data = query.state.data
@@ -126,6 +130,9 @@ export async function onNewOutputs() {
       } catch {
         return // the next change or visit catches up
       }
+      // Ignore replies for an evicted list or ones that arrive after a newer refresh was applied.
+      if (queryClient.getQueryCache().get(query.queryHash) !== query || (appliedRefreshes.get(query) ?? 0) > refresh) return
+      appliedRefreshes.set(query, refresh)
       queryClient.setQueryData<ListData>(query.queryKey, (current) => {
         if (!current) return current
         const known = new Set(current.pages.flatMap((page) => page.items.map((item) => item.id)))
