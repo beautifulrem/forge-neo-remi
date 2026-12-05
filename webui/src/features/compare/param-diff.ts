@@ -135,11 +135,10 @@ export function diffPromptTokens(aText: string, bText: string): TokenDiff {
     }
   }
 
-  const aUsed = new Map(matchedInB)
   const added: string[] = []
   for (const tok of bTokens) {
-    const used = aUsed.get(tok) ?? 0
-    if (used > 0) aUsed.set(tok, used - 1)
+    const used = matchedInB.get(tok) ?? 0
+    if (used > 0) matchedInB.set(tok, used - 1)
     else added.push(tok)
   }
 

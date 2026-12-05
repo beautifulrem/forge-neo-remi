@@ -33,6 +33,13 @@ describe("structured parameter diff math", () => {
     expect(diff.added).toEqual(["blue scarf", "lantern"])
   })
 
+  it("preserves each side's order when prompts repeat a token", () => {
+    const diff = diffPromptTokens("rose, snow, rose, sun, snow", "snow, rose, moon, rose, rose, stars")
+    expect(diff.unchanged).toEqual(["rose", "snow", "rose"])
+    expect(diff.removed).toEqual(["sun", "snow"])
+    expect(diff.added).toEqual(["moon", "rose", "stars"])
+  })
+
   it("extracts exact differences across prompts, core params, LoRAs and extensions", () => {
     const diff = diffInfotext(INFO_A, INFO_B)
     expect(diff.identical).toBe(false)
