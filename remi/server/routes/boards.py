@@ -10,13 +10,13 @@ from pydantic import Field
 from remi.image_meta import MAX_INFOTEXT_CHARS
 from remi.library import BoardError, board_json, compare_outputs, gallery_for
 from remi.server import models as m
-from remi.server.deps import ServicesDep, iso
+from remi.server.deps import Responses, ServicesDep, iso
 
 router = APIRouter()
 
-ERRORS = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail}}
+ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail}}
 # a board name that is blank or too long is a refused value on `name`
-NAME_ERRORS = {**ERRORS, 422: {"model": m.ValidationErrorBody}}
+NAME_ERRORS: Responses = {**ERRORS, 422: {"model": m.ValidationErrorBody}}
 
 
 # region Models

@@ -12,11 +12,11 @@ from remi.jobs import Job, Submission
 from remi.jobs.store import RUNNING
 from remi.realtime import JobRef, progress_snapshot
 from remi.server import models as m
-from remi.server.deps import ServicesDep, UserDep, deep_json_response, iso
+from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, iso
 
 router = APIRouter()
 
-ERRORS = {404: {"model": m.Detail}, 409: {"model": m.Detail}}
+ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}}
 
 
 def job_json(job: Job, *, detail: bool = False, running: JobRef | None = None, progress: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:

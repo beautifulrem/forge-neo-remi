@@ -15,12 +15,12 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import Field, model_validator
 
 from remi.server import models as m
-from remi.server.deps import ServicesDep, UserDep, deep_json_response
+from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response
 from remi.server.routes.jobs import job_json
 
 router = APIRouter()
 
-ERRORS = {404: {"model": m.Detail}, 409: {"model": m.Detail}}
+ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}}
 ImportSource = Literal["agent-scheduler", "prompt-queue"]
 
 

@@ -14,18 +14,18 @@ from remi import prompt_tools as pt
 from remi.jobs import JobError
 from remi.prompt_tools.translate import GenerationInterrupted
 from remi.server import models as m
-from remi.server.deps import ServicesDep, behind_generation
+from remi.server.deps import Responses, ServicesDep, behind_generation
 from remi.ui import ParamError, Sentence, ValidationError
 from remi.ui.errors import Refused
 
 router = APIRouter(prefix="/prompt-tools")
 
-ERRORS = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail}}
+ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail}}
 # a prompt tool that refuses a value lists it, as a form does (owner null: a field of the request)
-TOOL_ERRORS = {**ERRORS, 413: {"model": m.Detail}, 422: {"model": m.ValidationErrorBody}, 502: {"model": m.Detail}}
+TOOL_ERRORS: Responses = {**ERRORS, 413: {"model": m.Detail}, 422: {"model": m.ValidationErrorBody}, 502: {"model": m.Detail}}
 # a value the store refuses is listed under its request field (a collection name that is blank or
 # too long, a favorite with nothing in it); its other refusals are sentences (pt.StoreError)
-VALUE_ERRORS = {**ERRORS, 422: {"model": m.ValidationErrorBody}}
+VALUE_ERRORS: Responses = {**ERRORS, 422: {"model": m.ValidationErrorBody}}
 
 CompletionMode = Literal["tag", "lora", "embedding", "chant", "network", "wildcard", "wildcard-value"]
 CompletionType = Literal["tag", "extra", "lora", "embedding", "chant", "wildcard", "wildcard-value"]

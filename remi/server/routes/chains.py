@@ -16,13 +16,13 @@ from pydantic import Field
 
 from remi.jobs.chains import StageSpec, chain_json, check_stages_finite, template_json
 from remi.server import models as m
-from remi.server.deps import ServicesDep, UserDep, deep_json_response, iso
+from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, iso
 from remi.ui.errors import Refused
 from remi.ui.sentence import Sentence
 
 router = APIRouter(prefix="/chains")
 
-ERRORS = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail | m.ValidationErrorBody}}
+ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail | m.ValidationErrorBody}}
 
 
 class _RecentChains:

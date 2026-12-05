@@ -13,6 +13,7 @@ from fastapi import Depends, HTTPException, Request
 from remi.server.services import Services
 
 T = TypeVar("T")
+Responses = dict[int | str, dict[str, Any]]
 
 
 def get_services(request: Request) -> Services:

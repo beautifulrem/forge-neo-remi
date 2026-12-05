@@ -13,7 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from remi.networks import NetworkError, SidecarUnreadable
 from remi.server import models as m
 from remi.server import network_models as nm
-from remi.server.deps import ServicesDep, not_found, require_local_folders
+from remi.server.deps import Responses, ServicesDep, not_found, require_local_folders
 from remi.ui.errors import ParamError, Refused
 from remi.ui.sentence import Sentence
 
@@ -21,8 +21,8 @@ log = logging.getLogger(__name__)
 
 router = APIRouter()
 
-ERRORS: dict[int | str, dict[str, Any]] = {404: {"model": m.Detail}}
-WRITE_ERRORS: dict[int | str, dict[str, Any]] = {**ERRORS, 409: {"model": m.Detail, "description": "the item has no model file to write next to"}}
+ERRORS: Responses = {404: {"model": m.Detail}}
+WRITE_ERRORS: Responses = {**ERRORS, 409: {"model": m.Detail, "description": "the item has no model file to write next to"}}
 
 Folder = Annotated[str | None, Query(description="only items in this folder (relative path) and its subfolders")]
 Archs = Annotated[list[str] | None, Query(description="architecture names (``unknown``: items without one); any of them")]

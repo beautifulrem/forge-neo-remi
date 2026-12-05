@@ -26,6 +26,7 @@ from fastapi.routing import APIRoute
 
 from remi import extensions_admin as admin
 from remi.server import models as m
+from remi.server.deps import Responses
 
 
 class AdminRoute(APIRoute):
@@ -46,8 +47,8 @@ class AdminRoute(APIRoute):
 
 router = APIRouter(route_class=AdminRoute)
 
-ERRORS: dict[int | str, dict[str, Any]] = {403: {"model": m.AdminErrorBody}, 404: {"model": m.AdminErrorBody}, 422: {"model": m.AdminErrorBody}}
-GIT_ERRORS: dict[int | str, dict[str, Any]] = {**ERRORS, 502: {"model": m.AdminErrorBody}}
+ERRORS: Responses = {403: {"model": m.AdminErrorBody}, 404: {"model": m.AdminErrorBody}, 422: {"model": m.AdminErrorBody}}
+GIT_ERRORS: Responses = {**ERRORS, 502: {"model": m.AdminErrorBody}}
 
 
 # region Installed

@@ -9,12 +9,12 @@ from pydantic import Field, model_validator
 
 from remi.recipes import RECIPE_EXPORT_VERSION, RecipeError, apply_recipe, recipe_json, recipes_for
 from remi.server import models as m
-from remi.server.deps import ServicesDep, deep_json_response, iso
+from remi.server.deps import Responses, ServicesDep, deep_json_response, iso
 from remi.ui.sentence import Sentence
 
 router = APIRouter(prefix="/recipes")
 
-ERRORS = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail}}
+ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail}}
 
 
 class RecipeItem(m.Model):
