@@ -232,13 +232,9 @@ class Services:
 
             gallery = gallery_for(self.files)
             gallery.prune_exports()
-            prune_missing = getattr(gallery, "prune_missing", None)
-            if callable(prune_missing):
-                days = _positive(option("remi_upload_retention_days", 7), 7)
-                prune_missing(days * 86400)
-            prune_meta = getattr(gallery, "prune_meta", None)
-            if callable(prune_meta):
-                prune_meta()
+            days = _positive(option("remi_upload_retention_days", 7), 7)
+            gallery.prune_missing(days * 86400)
+            gallery.prune_meta()
         except Exception:
             log.exception("pruning gallery exports")
         try:

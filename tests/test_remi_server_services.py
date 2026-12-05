@@ -106,12 +106,23 @@ def _housekeeping_setup(services, monkeypatch, *, retention=7, prune_uploads=Non
         "prune_uploads": prune_uploads or Recorder(2),
         "prune_unsaved": prune_unsaved or Recorder(1),
         "prune_exports": prune_exports or Recorder(0),
+        "prune_missing": Recorder(0),
+        "prune_meta": Recorder(None),
         "scan_outputs": scan or Recorder(4),
     }
     monkeypatch.setattr(services.files, "prune_uploads", recorders["prune_uploads"])
     monkeypatch.setattr(services.files, "prune_unsaved", recorders["prune_unsaved"])
     monkeypatch.setattr(services.files, "scan_outputs", recorders["scan_outputs"])
-    monkeypatch.setattr(remi.library, "gallery_for", lambda files: SimpleNamespace(prune_exports=recorders["prune_exports"], kept_ids=lambda: {"starred-file"}))
+    monkeypatch.setattr(
+        remi.library,
+        "gallery_for",
+        lambda files: SimpleNamespace(
+            prune_exports=recorders["prune_exports"],
+            prune_missing=recorders["prune_missing"],
+            prune_meta=recorders["prune_meta"],
+            kept_ids=lambda: {"starred-file"},
+        ),
+    )
     return recorders
 
 
@@ -130,6 +141,8 @@ def test_housekeeping_prunes_with_the_retention_setting_and_indexes_outputs(serv
     assert args == (0.5 * 86400,) and kwargs == {"keep": services.store.referenced_strings()}
     assert recorders["prune_unsaved"].calls == [((0.5 * 86400,), {"keep": services.store.referenced_strings() | {"starred-file", "starred-job-output"}})]
     assert recorders["prune_exports"].calls == [((), {})]
+    assert recorders["prune_missing"].calls == [((0.5 * 86400,), {})]
+    assert recorders["prune_meta"].calls == [((), {})]
     assert recorders["scan_outputs"].calls == [((["/outputs/txt2img"],), {})]
     messages = [record.getMessage() for record in caplog.records]
     assert messages == ["Removed 2 old upload(s)", "Removed 1 old unsaved output(s)", "Indexed 4 output image(s)"]
