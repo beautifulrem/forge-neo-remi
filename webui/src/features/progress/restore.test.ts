@@ -466,4 +466,30 @@ describe("HTTP polling fallback when WebSocket is unhealthy", () => {
     expect(useProgress.getState().running?.jobId).toBe("job-race")
     expect(useProgress.getState().running?.step).toBe(4)
   })
+
+  it.each(["open", "reconnecting"] as const)("ignores a pre-reconnect queue snapshot with the socket now %s", async (status) => {
+    vi.useFakeTimers()
+    const ws = await socket()
+    vi.spyOn(api.jobs, "create").mockResolvedValue(created("local-job"))
+    serverJobs({ "local-job": job("local-job", "queued") })
+    let resolveQueue!: (value: { size: number; paused: boolean; running: string | null }) => void
+    const queue = vi.spyOn(api.queue, "status").mockReturnValue(new Promise((resolve) => (resolveQueue = resolve)))
+
+    dispatchRun("txt2img", { type: "generate" })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["local-job"]))
+    ws.drop()
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS)
+    expect(queue).toHaveBeenCalledTimes(1)
+
+    const replacement = FakeSocket.instances[1]!
+    replacement.open()
+    // The app bridge can show a job submitted from another client, not owned by a form here.
+    useProgress.getState().progress({ job_id: "other-job", seq: 2, step: 4, steps: 10 })
+    if (status === "reconnecting") replacement.drop()
+    expect(useWs.getState().status).toBe(status)
+
+    resolveQueue({ size: 0, paused: false, running: null })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useProgress.getState().running).toMatchObject({ jobId: "other-job", step: 4 })
+  })
 })

@@ -148,6 +148,7 @@ export async function resyncRuns(tabs: readonly GenerateTab[] = GENERATE_FORMS):
 let wired = false
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let polling = false
+let socketEpoch = 0
 let cleanups: (() => void)[] = []
 
 function isWsUnhealthy(status: WsStatus): boolean {
@@ -172,9 +173,11 @@ async function runPoll() {
   if (!wired || polling) return
   if (!hasActiveRuns() || !isWsUnhealthy(useWs.getState().status)) return
   polling = true
+  const epoch = socketEpoch
   try {
     const [queue] = await Promise.all([api.queue.status().catch(() => null), resyncRuns()])
-    if (queue) {
+    // A live connection that opened during the poll may already have newer progress.
+    if (queue && epoch === socketEpoch) {
       const runningId = useProgress.getState().running?.jobId
       const activeInForm = runningId !== undefined && GENERATE_FORMS.some((tab) => useRuns.getState().runs[tab].running === runningId)
       if (!activeInForm) useProgress.getState().syncRunning(queue.running ?? null)
@@ -213,7 +216,10 @@ export function wireRunSync() {
     useWs.subscribe((s, prev) => {
       if (s.status === prev.status) return
       if (isWsUnhealthy(s.status)) schedulePoll()
-      else if (s.status === "open") stopPolling()
+      else if (s.status === "open") {
+        socketEpoch++
+        stopPolling()
+      }
     }),
     useRuns.subscribe(() => {
       if (hasActiveRuns()) schedulePoll()
