@@ -142,6 +142,14 @@ def test_non_finite_numbers_in_metadata_are_left_out():
     assert nm.parse_json('{"a": -Infinity, "b": [1.5, 1e999]}') == {"a": None, "b": [1.5, None]}
 
 
+def test_out_of_range_integers_in_metadata_are_left_out():
+    huge = 10**400
+    info = nm.training_info({"ss_network_dim": huge, "ss_steps": "10", "ss_dataset_dirs": json.dumps({"a": {"img_count": huge}, "b": {"img_count": 3}})})
+    assert "dim" not in info
+    assert info["steps"] == 10 and info["dataset_size"] == 3
+    assert nm.preferred_weight({"preferred weight": huge}) is None
+
+
 def test_metadata_with_non_finite_numbers_is_served(lora, lora_root):
     metadata = {"ss_tag_frequency": '{"a": {"x": Infinity, "z": 2}}', "ss_bucket_info": '{"buckets": {"0": {"resolution": [512, 512], "count": 1e999}}}'}
     safetensors(lora_root / "odd.safetensors", metadata)
@@ -363,12 +371,13 @@ def test_sidecars_other_tools_wrote_are_read_and_stay_editable(lora, lora_root):
     assert response.status_code == 422 and response.json()["errors"] == [{"owner": None, "param": "user_metadata", "message": "user metadata is too large"}]
 
 
-def test_a_refused_metadata_edit_names_its_field_and_reason(lora):
+@pytest.mark.parametrize("weight", [1e6, 10**400], ids=["out-of-range", "float-overflow"])
+def test_a_refused_metadata_edit_names_its_field_and_reason(lora, weight):
     """A value the metadata editor sends that the server refuses ("preferred weight" out of
     range, a note too long) answered free English text, which the UI could only say as "The
     server rejected the request.": it is a refused value on `user_metadata` with its sentence."""
 
-    response = lora.client.patch("/api/v2/networks/lora/watercolor/meta", json={"user_metadata": {"preferred weight": 1e6}})
+    response = lora.client.patch("/api/v2/networks/lora/watercolor/meta", json={"user_metadata": {"preferred weight": weight}})
     assert response.status_code == 422
     [error] = response.json()["errors"]
     assert error["param"] == "user_metadata" and error["template"] == "{{key}} must be a number between {{minimum}} and {{maximum}}"

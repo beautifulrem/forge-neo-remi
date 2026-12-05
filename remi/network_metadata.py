@@ -64,8 +64,11 @@ def preferred_modules(user: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(os.path.basename(str(name).replace("\\", "/")) for name in value if isinstance(name, str) and name.strip() and name != "Built in"))[:PREFERRED_MODULES_LIMIT]
 
 
-def _finite(text: str) -> float | None:
-    number = float(text)
+def _number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
     return number if math.isfinite(number) else None
 
 
@@ -74,7 +77,7 @@ def loads(text: str | bytes) -> Any:
     (``1e999``) read as None: model files and sidecars are anyone's, and
     no answer of the API can hold those (nor can ``int()`` take them)."""
 
-    return json.loads(text, parse_constant=lambda _name: None, parse_float=_finite)
+    return json.loads(text, parse_constant=lambda _name: None, parse_float=_number)
 
 
 def parse_json(value: Any) -> Any:
@@ -128,14 +131,6 @@ def build_tags(metadata: Mapping[str, Any]) -> list[tuple[str, int]]:
         tags = words
 
     return sorted(tags.items(), key=lambda item: (-item[1], item[0]))
-
-
-def _number(value: Any) -> float | None:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
 
 
 def _text(value: Any) -> str | None:
@@ -336,10 +331,10 @@ def normalize_user_metadata(values: Mapping[str, Any]) -> dict[str, Any]:
                 raise ParamError(Sentence("{{key}} is too long", key=repr(key)), param="user_metadata")
             out[key] = value
         elif key == "preferred weight":
-            number = value if isinstance(value, (int, float)) and not isinstance(value, bool) else _number(value) if isinstance(value, str) and value.strip() else None
-            if number is None or not math.isfinite(number) or not -PREFERRED_WEIGHT_LIMIT <= number <= PREFERRED_WEIGHT_LIMIT:
+            number = _number(value) if isinstance(value, (int, float, str)) and not isinstance(value, bool) else None
+            if number is None or not -PREFERRED_WEIGHT_LIMIT <= number <= PREFERRED_WEIGHT_LIMIT:
                 raise ParamError(Sentence("{{key}} must be a number between {{minimum}} and {{maximum}}", key=repr(key), minimum=-PREFERRED_WEIGHT_LIMIT, maximum=PREFERRED_WEIGHT_LIMIT), param="user_metadata")
-            out[key] = float(number)
+            out[key] = number
         elif key == "sd version":
             if value not in SD_VERSIONS:
                 raise ParamError(Sentence("{{key}} must be one of {{choices}}", key=repr(key), choices=", ".join(SD_VERSIONS)), param="user_metadata")

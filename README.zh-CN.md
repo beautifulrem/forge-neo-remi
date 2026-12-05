@@ -25,7 +25,7 @@ Forge Neo Remi 是 [Forge Neo](https://github.com/Haoming02/sd-webui-forge-class
 - **网页界面**：浅色和深色主题、手机布局、键盘快捷键和命令面板，English / 简体中文切换无需刷新。面板只在当前模型支持时出现，**工作流建议**会针对已加载的模型推荐设置。
 - **队列与管线**：任务可以重新排序、暂停、编辑和复制，历史记录可搜索。**Recipes（配方）**保存可复用的参数组合，**线性管线**把提示词扩写、生成、精修和后处理串成一个任务。打开某次运行即可查看该次运行的缓存预览。可从队列菜单导入旧队列。WebSocket 重连后，实时任务进度不会被旧的轮询结果清除。
 - **图库与编辑**：搜索和筛选输出，归入**看板（Boards）**，追溯一张图的生成来源（**血缘**），并排比较两张图及其参数差异。图生图编辑器支持图层、蒙版和选区，结果直接显示在画布上。按最新排序时，新输出会自动显示。
-- **提示词工具**：标签补全、历史和收藏、**提示词扩写（PUP）**，以及面向布局类模型（MOSS-Image、FLUX.3、Bria Fibo 2.0）的 **JSON Builder**。浏览器无法复制生成的提示词时，模型网络编辑器会提示。
+- **提示词工具**：标签补全、历史和收藏、**提示词扩写（PUP）**，以及面向布局类模型（MOSS-Image、FLUX.3、Bria Fibo 2.0）的 **JSON Builder**。浏览器无法复制生成的提示词时，模型网络编辑器会提示。模型摘要会忽略超出范围的训练数值。
 - **Anima**：支持 2B、2.9B 和 3.8B checkpoint，LoRA 与 ControlNet-LLLite 可跨模型尺寸复用，提供专用采样器和引导方法；**Anima Remi 预设**会在采样前关闭互相冲突的选项（[详情](docs/remi-webui/usage.zh-CN.md#anima-集成)）。
 - **Apple Silicon**：在 MPS 上运行，并为统一内存限制反量化权重缓存的大小。
 - **扩展与 API**：带版本号的扩展 API（`remi.ui` v1），包括 manifest、诊断页面和测试工具；有文档的 REST 和 WebSocket API（`/api/v2`）；以及 ADetailer、ControlNet、Detail Daemon、Anima 工具等[内置扩展](docs/remi-webui/usage.zh-CN.md#内置扩展)。
