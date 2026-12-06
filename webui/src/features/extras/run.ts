@@ -4,21 +4,17 @@
  * this session's results with the source image each one came from (for the
  * before / after comparison).
  */
-import { toast } from "sonner"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 import { api } from "@/api/endpoints"
-import { ApiError, fieldMessages, validationErrors } from "@/api/http"
+import { ApiError, fieldMessages } from "@/api/http"
 import { useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
 import type { Job, JobOutput, TabSchema } from "@/api/types"
 import { onWsEvent } from "@/api/ws"
-import { errorText, toastInvalid } from "@/features/errors/error-text"
+import { submitTabJob } from "@/features/progress/submit-job"
 import { t } from "@/i18n"
-import { getFormStore } from "@/ui/form-store"
-import { flushPendingWrites } from "@/ui/pending-writes"
 import type { RefusedValue } from "@/ui/schema"
-import { jobRequest, missingInputs } from "@/ui/tab"
 import { bestEffortStorage, isRecord, isText, keepEntries, mergeTyped } from "@/lib/persist"
 import { sessionIsOwn } from "@/lib/tab-identity"
 
@@ -112,33 +108,15 @@ export async function runExtras(): Promise<void> {
   const schema = queryClient.getQueryData<TabSchema>(keys.schema("extras"))
   const state = useExtrasRuns.getState()
   if (!schema || state.submitting) return
-  const store = getFormStore("extras")
   // submitting from the press: a second one while an upload lands queues nothing more
   useExtrasRuns.setState({ submitting: true })
   try {
-    // a source image still uploading goes into the job, instead of "an image is required"
-    await flushPendingWrites("extras")
-    const body = jobRequest(store, schema)
-    const missing = missingInputs(schema, body)
-    if (missing.length > 0) {
-      store.getState().setErrors(missing)
-      toastInvalid(missing, store.getState().index)
-      return
-    }
-    const created = await api.jobs.create(body)
-    store.getState().clearErrors()
-    const ids = created.job_ids?.length ? created.job_ids : [created.job_id]
-    const source = singleSource(body.core)
-    useExtrasRuns.setState((s) => ({ jobs: [...s.jobs, ...ids], sources: { ...s.sources, ...Object.fromEntries(ids.map((id) => [id, source])) } }))
-    for (const id of ids) useProgress.getState().track(id, "extras")
-  } catch (error) {
-    const errors = validationErrors(error)
-    if (errors) {
-      store.getState().setErrors(errors)
-      toastInvalid(errors, store.getState().index)
-    } else {
-      toast.error(t("Could not queue the job"), { description: errorText(error) })
-    }
+    await submitTabJob("extras", schema, {
+      onCreated: ({ body, jobIds }) => {
+        const source = singleSource(body.core)
+        useExtrasRuns.setState((s) => ({ jobs: [...s.jobs, ...jobIds], sources: { ...s.sources, ...Object.fromEntries(jobIds.map((id) => [id, source])) } }))
+      },
+    })
   } finally {
     useExtrasRuns.setState({ submitting: false })
   }

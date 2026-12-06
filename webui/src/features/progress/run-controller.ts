@@ -5,24 +5,18 @@
  * with "Generate forever" and the runs left of "Generate several times", so
  * a reload picks them up again and goes on (`restoreRuns`).
  */
-import { toast } from "sonner"
 import { create } from "zustand"
 import { clientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
-import { idempotencyKey, validationErrors } from "@/api/http"
-import { useProgress } from "@/api/progress"
+import { idempotencyKey } from "@/api/http"
 import { keys, queryClient } from "@/api/queries"
 import type { FormTab, TabSchema } from "@/api/types"
 import { onWsEvent } from "@/api/ws"
-import { t } from "@/i18n"
-import { getFormStore } from "@/ui/form-store"
-import { flushPendingWrites } from "@/ui/pending-writes"
-import { jobRequest, missingInputs } from "@/ui/tab"
-import { errorText, toastInvalid } from "@/features/errors/error-text"
 import { notifyResults } from "./effects"
 import { answerLoopQueries } from "./loop-owner"
 import { noteUpscale } from "@/features/gallery/session-store"
 import { IDLE, type JobOutcome, reduce, type RunEffect, type RunEvent, type RunState, type UpscaleSource } from "./run-machine"
+import { submitTabJob } from "./submit-job"
 
 export type GenerateTab = Extract<FormTab, "txt2img" | "img2img">
 export const GENERATE_FORMS: readonly GenerateTab[] = ["txt2img", "img2img"]
@@ -111,44 +105,27 @@ function perform(tab: GenerateTab, effect: RunEffect) {
 
 /** Queues the form's job; `key` is its `Idempotency-Key` (a double click sends one key twice: one job). */
 async function submit(tab: GenerateTab, key: string, upscale?: UpscaleSource) {
-  const store = getFormStore(tab)
   const schema = queryClient.getQueryData<TabSchema>(keys.schema(tab))
   if (!schema) {
     dispatchRun(tab, { type: "rejected", key })
     return
   }
-  try {
-    // Canvas layers still uploading after the last stroke go out first.
-    await flushPendingWrites(tab)
-    const request = jobRequest(store, schema)
-    const missing = missingInputs(schema, request)
-    if (missing.length > 0) {
-      // the server would reject it: mark the fields without sending a request that must fail
-      store.getState().setErrors(missing)
-      toastInvalid(missing, store.getState().index)
-      dispatchRun(tab, { type: "rejected", key })
-      return
-    }
-    const created = await api.jobs.create(upscale ? { ...request, upscale_from: upscale.fileId } : request, key)
-    store.getState().clearErrors()
-    const jobIds = created.job_ids?.length ? created.job_ids : [created.job_id]
-    if (upscale) {
-      const placement = { source: upscale.key, insert: clientOption("hires_button_gallery_insert"), selectNew: clientOption("hires_insert_index") }
-      for (const jobId of jobIds) noteUpscale(jobId, placement)
-    }
-    for (const jobId of jobIds) useProgress.getState().track(jobId, tab)
-    dispatchRun(tab, { type: "submitted", jobIds, key })
-    for (const jobId of jobIds) replayEarly(tab, jobId)
-  } catch (error) {
-    const errors = validationErrors(error)
-    if (errors) {
-      store.getState().setErrors(errors)
-      toastInvalid(errors, store.getState().index)
-    } else {
-      toast.error(t("Could not queue the job"), { description: errorText(error) })
-    }
+  const submitted = await submitTabJob(tab, schema, {
+    key,
+    extra: upscale ? { upscale_from: upscale.fileId } : undefined,
+    onCreated: upscale
+      ? ({ jobIds }) => {
+          const placement = { source: upscale.key, insert: clientOption("hires_button_gallery_insert"), selectNew: clientOption("hires_insert_index") }
+          for (const jobId of jobIds) noteUpscale(jobId, placement)
+        }
+      : undefined,
+  })
+  if (!submitted) {
     dispatchRun(tab, { type: "rejected", key })
+    return
   }
+  dispatchRun(tab, { type: "submitted", jobIds: submitted.jobIds, key })
+  for (const jobId of submitted.jobIds) replayEarly(tab, jobId)
 }
 
 /**
