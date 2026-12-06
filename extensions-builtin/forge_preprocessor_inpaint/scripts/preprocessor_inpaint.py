@@ -11,8 +11,6 @@ import einops
 import numpy as np
 import torch
 import torch.nn.functional as F
-import yaml
-from omegaconf import OmegaConf
 
 from modules.modelloader import load_file_from_url
 from modules_forge.shared import add_supported_preprocessor, preprocessor_dir
@@ -147,17 +145,9 @@ class PreprocessorInpaintLama(PreprocessorInpaintOnly):
         remote_model_path = "https://huggingface.co/lllyasviel/Annotators/resolve/main/ControlNetLama.pth"
         model_path = load_file_from_url(remote_model_path, model_dir=preprocessor_dir)
 
-        config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lama_config.yaml")
-        with open(config_path, "r") as f:
-            cfg = yaml.safe_load(f)
-
-        cfg = OmegaConf.create(cfg)
-        cfg.training_model.predict_only = True
-        cfg.visualizer.kind = "noop"
-
         from lama import load_checkpoint
 
-        model = load_checkpoint(cfg, os.path.abspath(model_path), map_location="cpu", strict=False)
+        model = load_checkpoint(os.path.abspath(model_path), map_location="cpu", strict=False)
 
         self.setup_model_patcher(model)
 
