@@ -33,11 +33,15 @@ export function useGamepadNavigation(enabled: boolean, repeatMs: number, onStep:
     if (!enabled || typeof navigator.getGamepads !== "function") return
     let frame = 0
     let last: number | null = null
+    let lastDirection: -1 | 0 | 1 = 0
     const poll = (now: number) => {
       const direction = padDirection(navigator.getGamepads())
-      if (direction === 0) last = null
-      else if (last === null || now - last >= repeatMs) {
+      if (direction === 0) {
+        last = null
+        lastDirection = 0
+      } else if (last === null || direction !== lastDirection || now - last >= repeatMs) {
         last = now
+        lastDirection = direction
         step.current(direction)
       }
       frame = requestAnimationFrame(poll)
