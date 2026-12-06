@@ -32,20 +32,7 @@ export type ListParams = {
   order: SortOrder
 }
 
-/**
- * Options the server reads when it answers (the preset for "compatible" and
- * the mismatch badges, the LoRA prompt's weight and name, hidden folders).
- */
-export const NETWORK_OPTION_KEYS: ReadonlySet<string> = new Set([
-  "forge_preset",
-  "extra_networks_default_multiplier",
-  "lora_preferred_name",
-  "extra_networks_hidden_models",
-  "extra_networks_show_hidden_directories",
-])
-
-/** Whether an `options.changed` event (keys unknown: anything) makes the network lists stale. */
-export const networksFollowOptions = (keys: readonly string[] | undefined) => !keys || keys.some((key) => NETWORK_OPTION_KEYS.has(key))
+export { NETWORK_OPTION_KEYS, networksFollowOptions } from "./option-keys"
 
 function toQuery(params: Partial<ListParams>): NetworkQuery {
   const query: NetworkQuery = {}

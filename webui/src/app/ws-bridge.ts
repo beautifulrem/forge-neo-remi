@@ -8,12 +8,31 @@ import { keys, queryClient } from "@/api/queries"
 import type { JobChain, QueueStatus, StageStatus } from "@/api/types"
 import { onPreviewFrame, onWsEvent, useWs } from "@/api/ws"
 import { jobErrorText, serverText } from "@/features/errors/error-text"
-import { onNewOutputs, onOutputsChanged } from "@/features/library/cache"
-import { networksFollowOptions } from "@/features/networks/queries"
+import { networksFollowOptions } from "@/features/networks/option-keys"
 import { reloadServerCatalog, t } from "@/i18n"
 import { noteText } from "@/features/queue/notes"
-import type { TabSchema } from "@/ui/schema"
-import { schemaIndex } from "@/ui/tab"
+import type { Node, TabSchema } from "@/ui/schema"
+
+/** Looks up one input's label in a tab schema without pulling `ui/tab` + `ui/form-index` into the shell. */
+function findNodeLabel(node: Node | null | undefined, param: string): string | undefined {
+  if (!node) return undefined
+  if ("name" in node && node.name === param) return node.label ?? undefined
+  if (node.type === "section" && node.enable?.name === param) return node.enable.label ?? undefined
+  if ("children" in node) {
+    for (const child of node.children) {
+      const found = findNodeLabel(child, param)
+      if (found !== undefined) return found
+    }
+  }
+  return undefined
+}
+
+function schemaParamLabel(schema: TabSchema): (owner: string, param: string) => string | undefined {
+  return (owner, param) => {
+    const layout = owner === schema.core.owner ? schema.core.layout : schema.scripts.find((s) => s.id === owner)?.layout
+    return findNodeLabel(layout, param)
+  }
+}
 
 /** `model.loading` stages that end a load (besides the `model.loaded` event). */
 const TERMINAL_STAGES = new Set(["done", "loaded", "error", "failed"])
@@ -65,9 +84,9 @@ export function useWsBridge() {
         void queryClient.invalidateQueries({ queryKey: keys.workers })
         void queryClient.invalidateQueries({ queryKey: ["outputs"] })
         // The gallery merges the new outputs in (refetching every loaded page would be slow).
-        if (e.outputs?.length) void onNewOutputs()
+        if (e.outputs?.length) void import("@/features/library/cache").then((m) => m.onNewOutputs())
       }),
-      onWsEvent("outputs.changed", (e) => void onOutputsChanged(e.ids)),
+      onWsEvent("outputs.changed", (e) => void import("@/features/library/cache").then((m) => m.onOutputsChanged(e.ids))),
       onWsEvent("job.failed", (e) => {
         settle()
         const mine = e.job_id in useProgress.getState().owned
@@ -80,7 +99,7 @@ export function useWsBridge() {
         if (mine && !stopped) {
           // the form the job came from (loaded: this client queued it) names the refused values' fields
           const schema = e.tab ? queryClient.getQueryData<TabSchema>(keys.schema(e.tab)) : undefined
-          toast.error(t("Generation failed"), { description: e.error ? jobErrorText(e.error, e.errors, undefined, schema ? schemaIndex(schema) : undefined) : undefined })
+          toast.error(t("Generation failed"), { description: e.error ? jobErrorText(e.error, e.errors, undefined, schema ? schemaParamLabel(schema) : undefined) : undefined })
         }
       }),
       onWsEvent("queue.changed", (e) => {

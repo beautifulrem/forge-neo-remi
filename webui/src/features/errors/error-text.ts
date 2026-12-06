@@ -147,9 +147,16 @@ export function toastInvalid(errors: readonly ValidationError[], index?: FormInd
  * steps: must be at most 150, got 200"); the message alone when the entry names no field or the
  * form does not show it (a script no longer loaded).
  */
-function fieldMessage(error: RefusedValue, index: FormIndex | undefined, language: string): string {
+export type LabelLookup = Pick<FormIndex, "inputs"> | ((owner: string, param: string) => string | undefined)
+
+function fieldMessage(error: RefusedValue, index: LabelLookup | undefined, language: string): string {
   const message = validationMessage(error, language)
-  const label = error.owner !== undefined && error.param !== undefined ? index?.inputs.get(error.owner)?.get(error.param)?.label : undefined
+  const label =
+    error.owner !== undefined && error.param !== undefined
+      ? typeof index === "function"
+        ? index(error.owner, error.param)
+        : index?.inputs.get(error.owner)?.get(error.param)?.label
+      : undefined
   return label ? t("{{field}}: {{message}}", { field: t(label, { lng: language }), message, lng: language }) : message
 }
 
@@ -169,7 +176,7 @@ export function serverText(text: string, language = i18n.language): string {
  * error text (`serverText`). A value can be refused only then: a style deleted, an image removed
  * or a model gone while the job waited.
  */
-export function jobErrorText(error: string, errors: unknown, language = i18n.language, index?: FormIndex): string {
+export function jobErrorText(error: string, errors: unknown, language = i18n.language, index?: LabelLookup): string {
   const messages = fieldMessages(errors)
   return messages.length > 0 ? [...new Set(messages.map((message) => fieldMessage(message, index, language)))].join(" · ") : serverText(error, language)
 }

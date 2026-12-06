@@ -5,49 +5,15 @@
  * form's `prompt` / `negative_prompt` values, so the editors (which put
  * external changes into their history) can undo them with Ctrl+Z.
  */
-import { useEffect } from "react"
-import { create, useStore } from "zustand"
+import { useStore } from "zustand"
 import type { NetworkItem } from "@/api/types"
 import { getFormStore } from "@/ui/form-store"
+import { useFocusedPrompt, useTrackPromptFocus } from "./prompt-focus"
 import { isInPrompt, togglePromptText } from "./prompt-insert"
 import { type PromptTarget, useNetworksUi } from "./store"
 
+export { useFocusedPrompt, useTrackPromptFocus }
 export const PROMPT_PARAMS: Record<PromptTarget, string> = { positive: "prompt", negative: "negative_prompt" }
-
-type FocusState = { kind: PromptTarget }
-
-/** The kind of the prompt editor focused last. */
-export const useFocusedPrompt = create<FocusState>()(() => ({ kind: "positive" }))
-
-async function editorKind(editor: HTMLElement): Promise<PromptTarget> {
-  const [{ EditorView }, { promptKind }] = await Promise.all([import("@codemirror/view"), import("@/features/prompt-editor/facets")])
-  const view = EditorView.findFromDOM(editor)
-  return view?.state.facet(promptKind) ?? "positive"
-}
-
-function onFocusIn(event: FocusEvent) {
-  const target = event.target
-  if (!(target instanceof Element)) return
-  const editor = target.closest<HTMLElement>(".cm-editor")
-  if (!editor?.closest('[data-slot="prompt-editor"]')) return
-  void editorKind(editor).then((kind) => {
-    useFocusedPrompt.setState({ kind })
-    // focusing a prompt hands the choice back to the focus
-    useNetworksUi.getState().setTarget(null)
-  })
-}
-
-let listeners = 0
-
-/** Follows prompt-editor focus while mounted (any number of callers). */
-export function useTrackPromptFocus() {
-  useEffect(() => {
-    if (listeners++ === 0) document.addEventListener("focusin", onFocusIn)
-    return () => {
-      if (--listeners === 0) document.removeEventListener("focusin", onFocusIn)
-    }
-  }, [])
-}
 
 /** The prompt a card without negative text goes to. */
 export function usePromptTarget(): PromptTarget {

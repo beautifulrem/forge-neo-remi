@@ -7,14 +7,20 @@
  *   (`registerPromptDecorator`);
  * - fresh data when settings, models, networks or the history change.
  */
+import { createElement, Suspense } from "react"
 import { queryClient } from "@/api/queries"
 import { onWsEvent } from "@/api/ws"
 import { registerCompletionSource } from "@/features/prompt-editor/completion-registry"
-import { registerPromptDecorator } from "@/features/prompt-editor/decorators"
+import { type PromptDecoratorProps, registerPromptDecorator } from "@/features/prompt-editor/decorators"
 import { lazyModule } from "@/lib/lazy-module"
-import { notifyLoadFailed } from "@/lib/retryable-lazy"
-import { PromptToolsDecorator } from "./PromptToolsDecorator"
-import { toolKeys } from "./queries"
+import { notifyLoadFailed, retryableLazy } from "@/lib/retryable-lazy"
+
+const PROMPT_TOOLS_CONFIG_KEY = ["prompt-tools", "config"] as const
+const LazyPromptToolsDecorator = retryableLazy(() => import("./PromptToolsDecorator").then((m) => ({ default: m.PromptToolsDecorator })))
+
+function PromptToolsBoundary(props: PromptDecoratorProps) {
+  return createElement(Suspense, { fallback: props.children }, createElement(LazyPromptToolsDecorator, props))
+}
 
 // the completion engine, fetched at the first completion (again after a failed fetch: offline)
 const engine = lazyModule(() => import("./completion/source"))
@@ -43,14 +49,14 @@ registerCompletionSource(
   },
   { priority: 10 },
 )
-registerPromptDecorator("prompt-tools", PromptToolsDecorator)
+registerPromptDecorator("prompt-tools", PromptToolsBoundary)
 
 onWsEvent("options.changed", () => {
   forgetCompletions()
-  void queryClient.invalidateQueries({ queryKey: toolKeys.config })
+  void queryClient.invalidateQueries({ queryKey: PROMPT_TOOLS_CONFIG_KEY })
   void queryClient.invalidateQueries({ queryKey: ["prompt-tools", "lookup"] })
 })
-onWsEvent("model.loaded", () => void queryClient.invalidateQueries({ queryKey: toolKeys.config }))
+onWsEvent("model.loaded", () => void queryClient.invalidateQueries({ queryKey: PROMPT_TOOLS_CONFIG_KEY }))
 onWsEvent("networks.changed", forgetCompletions)
 // the server records the prompts of a queued job a moment later
 onWsEvent("job.queued", () => {
