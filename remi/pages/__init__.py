@@ -257,7 +257,9 @@ class Page:
         """The page's layout tree (``None`` for a ``widget`` page)."""
 
         source = self._params_source
-        return source() if callable(source) else source
+        if source is None:
+            return None
+        return source if isinstance(source, ui.Node) else source()
 
     def layout(self) -> ui.ScriptLayout:
         """The validated layout (unique names, known references, send targets)."""
@@ -443,7 +445,7 @@ class Page:
             raise SchemaError(f"page {self.id!r}: actions {clash} clash with the page's own")
         members = {}
         for index, (name, spec) in enumerate(specs.items()):
-            bound = spec.func if isinstance(source, types.ModuleType) else spec.func.__get__(source, type(source))
+            bound = spec.func if isinstance(source, types.ModuleType) else types.MethodType(spec.func, source)
             members[f"_remi_action_{index}"] = _forward(name, spec, bound)
         self.__class__ = type(f"{type(self).__name__}[{self.id}]", (type(self),), members)
 

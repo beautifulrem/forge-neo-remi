@@ -21,9 +21,10 @@ from __future__ import annotations
 import inspect
 import logging
 import threading
+import types
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from remi.ui.errors import ParamError, Refused, SchemaError, ValidationError
 from remi.ui.sentence import Sentence
@@ -108,9 +109,7 @@ def actions_of(owner: Any) -> dict[str, ActionSpec]:
     return found
 
 
-def call_action(owner: Any, name: str, ctx: ActionContext, values: Mapping[str, Any] | None) -> Patch:
-    """Run ``owner``'s action ``name``; returns the validated patch."""
-
+def _prepare_action(owner: Any, name: str, ctx: ActionContext, values: Mapping[str, Any] | None) -> tuple[ActionSpec, Callable[..., Any], dict[str, Any]]:
     spec = actions_of(owner).get(name)
     if spec is None:
         raise KeyError(f"no action {name!r}")
@@ -118,8 +117,15 @@ def call_action(owner: Any, name: str, ctx: ActionContext, values: Mapping[str, 
         values = {}
     if not isinstance(values, Mapping):
         raise ValidationError([ParamError(Sentence("expected an object of named values, got {{type}}", type=type(values).__name__), owner=ctx.owner or None)])
-    bound = spec.func if inspect.ismodule(owner) else spec.func.__get__(owner, type(owner))
-    return check_patch(bound(ctx, dict(values)) or {})
+    bound = spec.func if inspect.ismodule(owner) else types.MethodType(spec.func, owner)
+    return spec, bound, dict(values)
+
+
+def call_action(owner: Any, name: str, ctx: ActionContext, values: Mapping[str, Any] | None) -> Patch:
+    """Run ``owner``'s action ``name``; returns the validated patch."""
+
+    _spec, bound, payload = _prepare_action(owner, name, ctx, values)
+    return check_patch(bound(ctx, payload) or {})
 
 
 def _answered(error: BaseException) -> bool:
@@ -145,6 +151,18 @@ def _answered(error: BaseException) -> bool:
     return 400 <= status < 500
 
 
+def _handle_action_error(error: BaseException, diag_owner: str, name: str, *, return_toast: bool, exc_info: bool = False) -> Patch:
+    from remi.ui.manifest import diagnostics
+
+    if isinstance(error, ValidationError) or _answered(error) or not isinstance(error, Exception):
+        raise error
+    log.warning("isolated action %s.%s failed: %s", diag_owner, name, error, exc_info=exc_info)
+    diagnostics.record_action_error(diag_owner, name, f"{type(error).__name__}: {error}", timed_out=False)
+    if not return_toast:
+        raise error
+    return toast(message("Action {{name}} failed: {{error}}", name=name, error=str(error)), level="error")
+
+
 def call_action_isolated(
     owner: Any,
     name: str,
@@ -167,34 +185,18 @@ def call_action_isolated(
 
     from remi.ui.manifest import diagnostics
 
-    spec = actions_of(owner).get(name)
-    if spec is None:
-        raise KeyError(f"no action {name!r}")
-    if values is None:
-        values = {}
-    if not isinstance(values, Mapping):
-        raise ValidationError([ParamError(Sentence("expected an object of named values, got {{type}}", type=type(values).__name__), owner=ctx.owner or None)])
-
+    spec, bound, payload = _prepare_action(owner, name, ctx, values)
     effective_timeout = timeout if timeout is not None else spec.timeout
     diag_owner = extension or ctx.owner or type(owner).__name__
-    bound = spec.func if inspect.ismodule(owner) else spec.func.__get__(owner, type(owner))
 
     def _run() -> Patch:
-        return check_patch(bound(ctx, dict(values)) or {})
+        return check_patch(bound(ctx, payload) or {})
 
     if effective_timeout is None or effective_timeout <= 0:
         try:
             return _run()
-        except ValidationError:
-            raise
-        except Exception as error:
-            if _answered(error):
-                raise
-            log.warning("isolated action %s.%s failed: %s", diag_owner, name, error, exc_info=True)
-            diagnostics.record_action_error(diag_owner, name, f"{type(error).__name__}: {error}", timed_out=False)
-            if not return_toast:
-                raise
-            return toast(message("Action {{name}} failed: {{error}}", name=name, error=str(error)), level="error")
+        except BaseException as error:
+            return _handle_action_error(error, diag_owner, name, return_toast=return_toast, exc_info=True)
 
     result_box: dict[str, Any] = {}
     done = threading.Event()
@@ -219,13 +221,7 @@ def call_action_isolated(
 
     error = result_box.get("error")
     if error is not None:
-        if isinstance(error, ValidationError) or _answered(error):
-            raise error
-        log.warning("isolated action %s.%s failed: %s", diag_owner, name, error)
-        diagnostics.record_action_error(diag_owner, name, f"{type(error).__name__}: {error}", timed_out=False)
-        if not return_toast:
-            raise error
-        return toast(message("Action {{name}} failed: {{error}}", name=name, error=str(error)), level="error")
+        return _handle_action_error(error, diag_owner, name, return_toast=return_toast)
     return result_box["patch"]
 
 
@@ -237,7 +233,7 @@ def update(**props: Any) -> PatchEntry:
         raise SchemaError(f"unknown patch keys {sorted(unknown)}")
     if "choices" in props:
         props["choices"] = normalize_choices(props["choices"])
-    return props
+    return cast(PatchEntry, props)
 
 
 def message(text: str, **params: Any) -> dict:

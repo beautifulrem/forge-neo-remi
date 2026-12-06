@@ -160,7 +160,7 @@ def server_app(
     # as it does for a file webui_state left behind (remi.testing.settings_file_left_behind)
     from remi.testing import settings_file_left_behind
 
-    shared = sys.modules.get("modules.shared")
+    shared: Any = sys.modules.get("modules.shared")
     settings_file = None
     if shared is not None and (shared.config_filename == shared.cmd_opts.ui_settings_file or settings_file_left_behind(shared.config_filename)):
         settings_file, shared.config_filename = shared.config_filename, str(Path(root) / "config.json")
@@ -169,5 +169,5 @@ def server_app(
             yield SimpleNamespace(client=client, app=app, services=services, state=state, executor=executor)
     finally:
         services.close()
-        if settings_file is not None:
+        if settings_file is not None and shared is not None:
             shared.config_filename = settings_file

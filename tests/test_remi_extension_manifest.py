@@ -470,6 +470,8 @@ def test_semver_manifest_and_actions_edge_cases(tmp_path):
         def timed_err(self, ctx, values):
             if values.get("val_err"):
                 raise ui.ValidationError([ui.ParamError("bad", param="k")])
+            if values.get("base_err"):
+                raise SystemExit(2)
             raise RuntimeError("boom in thread")
 
         @ui.action("timed_ok", timeout=1.0)
@@ -505,6 +507,8 @@ def test_semver_manifest_and_actions_edge_cases(tmp_path):
     assert ui.call_action_isolated(owner, "timed_ok", ctx, {})["ok"]["value"] is True
     with pytest.raises(ui.ValidationError):
         ui.call_action_isolated(owner, "timed_err", ctx, {"val_err": True})
+    with pytest.raises(SystemExit):
+        ui.call_action_isolated(owner, "timed_err", ctx, {"base_err": True})
     assert ui.call_action_isolated(owner, "timed_err", ctx, {})["__toast__"]["level"] == "error"
     with pytest.raises(RuntimeError):
         ui.call_action_isolated(owner, "timed_err", ctx, {}, return_toast=False)

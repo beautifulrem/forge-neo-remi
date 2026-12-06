@@ -78,7 +78,7 @@ def script_errors(sink: list[dict[str, Any]]) -> Generator[None, None, None]:
     Diagnostics counts a hook that raised as the extension's hook error, and
     another report from the extension's code as its hook warning."""
 
-    errors = sys.modules.get("modules.errors")
+    errors: Any = sys.modules.get("modules.errors")
     if errors is None:
         yield
         return
