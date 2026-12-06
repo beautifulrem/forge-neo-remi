@@ -23,6 +23,7 @@ from remi.setting_values import setting
 
 if TYPE_CHECKING:
     from modules.scripts import ScriptRunner
+    from remi.ui.types import RequiredInput
 
 TABS = ("txt2img", "img2img", "extras")
 
@@ -77,7 +78,7 @@ def _style_names() -> list[str]:
 def _upscaler_names() -> list[str]:
     from modules import shared
 
-    return [*shared.latent_upscale_modes, *[x.name for x in shared.sd_upscalers]]
+    return [*shared.latent_upscale_modes, *[x.name for x in shared.sd_upscalers if isinstance(x.name, str)]]
 
 
 def _hr_checkpoints() -> list[str]:
@@ -154,7 +155,7 @@ def _paste_inpaint_default(key: str, default):
     content`` other than original): absent from an inpaint infotext, it was
     the default, not whatever the form holds."""
 
-    def paste(params: dict):
+    def paste(params: Mapping[str, Any]):
         if key in params:
             return params[key]
         return default if any(name in params for name in INPAINT_KEYS) else None
@@ -162,7 +163,7 @@ def _paste_inpaint_default(key: str, default):
     return paste
 
 
-def _paste_inpaint_area(params: dict):
+def _paste_inpaint_area(params: Mapping[str, Any]):
     """``Inpaint area``; an inpaint infotext without it ran on the whole
     picture: "Only masked" always wrote the key, and before it was written for
     "Whole picture" too, its absence was the only trace of that choice."""
@@ -614,7 +615,7 @@ _FFMPEG_PROTOCOL = re.compile(r"[A-Za-z0-9+.\-]*:|subfile,")
 _DRIVE_LETTER = re.compile(r"[A-Za-z]:[\\/]")
 
 
-def required_inputs(tab: str) -> list[dict[str, Any]]:
+def required_inputs(tab: str) -> list[RequiredInput]:
     """``core.required`` of the tab schema: ``[{"param", "message", "when"}]``. A server path
     input hidden by ``--hide-ui-dir-config`` gives the reason it is refused, not "required"
     for a field the user cannot see."""

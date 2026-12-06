@@ -189,7 +189,7 @@ class Input(Node):
         enabled_if: conditions.Condition | None = None,
         inactive_if: conditions.Condition | None = None,
         infotext: str | None = None,
-        paste: Callable[[dict], Any] | None = None,
+        paste: Callable[[Mapping[str, Any]], Any] | None = None,
         preset: str | tuple[str, Any] | None = None,
         exclusive: tuple[str, str] | None = None,
         on_change: str | None = None,
@@ -1038,11 +1038,13 @@ class Tabs(Container):
     value is the selected tab's ``value``."""
 
     type = "tabs"
+    items: tuple[Tab, ...]
 
     def __init__(self, *tabs, bind: str | None = None, visible_if=None, enabled_if=None):
         super().__init__(*tabs, visible_if=visible_if, enabled_if=enabled_if)
         if not all(isinstance(tab, Tab) for tab in self.items):
             raise SchemaError("Tabs only contains Tab nodes")
+        self.items = tuple(tab for tab in self.items if isinstance(tab, Tab))
         if bind is not None and any(tab.value is None for tab in self.items):
             raise SchemaError(f"Tabs bound to {bind!r} need a value on every Tab")
         self.bind = bind

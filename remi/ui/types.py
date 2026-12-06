@@ -6,9 +6,10 @@ them names and keys for type checkers.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Literal, NotRequired, TypeAlias, TypedDict
 
-Condition: TypeAlias = bool | dict[str, Any]
+Condition: TypeAlias = bool | Mapping[str, Any]
 ChoiceValue: TypeAlias = str | int | float
 
 

@@ -19,8 +19,9 @@ Pure Python: imported by ``modules`` code that must not pull in torch.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import cache
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 # (old depth, new depth) -> {inserted position: source block}, from the published manifests
 INSERTIONS: Final[dict[tuple[int, int], dict[int, int]]] = {
@@ -146,7 +147,7 @@ def trained_depth(trained_blocks, *, declared: int | None = None) -> tuple[int, 
     return depth, needed != depth
 
 
-def declared_depth(metadata: dict | None) -> int | None:
+def declared_depth(metadata: Mapping[str, Any] | None) -> int | None:
     """An Anima depth written into a file's safetensors metadata, if any.
 
     Looks at the fields expansion tools and trainers write: ``new_block_count``

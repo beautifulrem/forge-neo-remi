@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, overload
 
 from remi.ui.errors import SchemaError
 
@@ -20,7 +20,7 @@ _COMPARE = ("eq", "ne", "in", *_ORDER)
 _MISSING = object()  # a reference to a param that does not exist
 
 
-def param(name: str, **operator: Any) -> dict:
+def param(name: str, **operator: Any) -> dict[str, Any]:
     """A leaf: ``param("mode", in_=["a", "b"])``, ``param("enable")`` (truthy),
     ``param("cfg_scale", gt=1)``. ``in_`` stands for the ``in`` keyword."""
 
@@ -29,15 +29,15 @@ def param(name: str, **operator: Any) -> dict:
     return check({"param": name, **operator})
 
 
-def all_of(*conditions: Condition) -> dict:
+def all_of(*conditions: Condition) -> dict[str, Any]:
     return check({"all": list(conditions)})
 
 
-def any_of(*conditions: Condition) -> dict:
+def any_of(*conditions: Condition) -> dict[str, Any]:
     return check({"any": list(conditions)})
 
 
-def not_(condition: Condition) -> dict:
+def not_(condition: Condition) -> dict[str, Any]:
     return check({"not": condition})
 
 
@@ -50,6 +50,18 @@ def _check_finite(value: Any, operator: str) -> None:
     elif isinstance(value, (list, tuple)):
         for item in value:
             _check_finite(item, operator)
+
+
+@overload
+def check(condition: bool) -> bool: ...
+
+
+@overload
+def check(condition: Mapping[str, Any]) -> dict[str, Any]: ...
+
+
+@overload
+def check(condition: Any) -> Condition: ...
 
 
 def check(condition: Any) -> Condition:

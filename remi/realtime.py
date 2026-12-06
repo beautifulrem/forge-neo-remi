@@ -192,9 +192,9 @@ class ProgressMonitor(_Loop):
     (the preview encoder calls it just before a frame goes out, so a step's
     progress and preview reach the hub together, see :class:`PreviewEncoder`)."""
 
-    def __init__(self, bus: EventBus, current_job: CurrentJob, *, interval: float = 0.2, state: Callable[[], Any] = _shared_state, on_tick: Callable[[], None] | None = None) -> None:
+    def __init__(self, bus: EventBus, current_job: CurrentJob, *, interval: float = 0.2, state: Callable[[], Any] | None = None, on_tick: Callable[[], None] | None = None) -> None:
         super().__init__("remi-progress")
-        self.bus, self.current_job, self.interval, self.state, self.on_tick = bus, current_job, interval, state, on_tick
+        self.bus, self.current_job, self.interval, self.state, self.on_tick = bus, current_job, interval, _shared_state if state is None else state, on_tick
         self._lock = threading.Lock()
         """held while the progress is compared and published (by this thread or :meth:`publish_now`)"""
         self._last: Any = None
@@ -320,9 +320,9 @@ class PreviewEncoder(_Loop):
     thread and wait for it to be scheduled; with the progress polled
     separately a served step cost two of them, a step nobody watches one."""
 
-    def __init__(self, bus: EventBus, current_job: CurrentJob, *, state: Callable[[], Any] = _shared_state, opts: Callable[[], Any] = _shared_opts, before_frame: Callable[[], None] | None = None) -> None:
+    def __init__(self, bus: EventBus, current_job: CurrentJob, *, state: Callable[[], Any] | None = None, opts: Callable[[], Any] = _shared_opts, before_frame: Callable[[], None] | None = None) -> None:
         super().__init__("remi-preview")
-        self.bus, self.current_job, self.state, self.opts, self.before_frame = bus, current_job, state, opts, before_frame
+        self.bus, self.current_job, self.state, self.opts, self.before_frame = bus, current_job, _shared_state if state is None else state, opts, before_frame
         self._wake = threading.Event()
         self._listening: list[Callable[[], None]] | None = None
         self._lock = threading.Lock()

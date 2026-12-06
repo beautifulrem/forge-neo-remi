@@ -35,7 +35,7 @@ def processing_script_classes(names=PROCESSING_SCRIPTS) -> list:
     for name in names:
         module = importlib.import_module(f"modules.processing_scripts.{name}")
         for value in vars(module).values():
-            if isinstance(value, type) and issubclass(value, scripts.Script) and value.__module__ == module.__name__:
+            if isinstance(value, type) and issubclass(value, scripts.Script) and value.__module__ == module.__name__ and module.__file__ is not None:
                 classes.append(scripts.ScriptClassData(value, module.__file__, str(Path(module.__file__).parents[2]), module))
     return classes
 

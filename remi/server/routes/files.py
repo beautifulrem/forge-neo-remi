@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
@@ -40,7 +40,7 @@ class BodyTooLarge(MultiPartException):
         super().__init__("the body is too large")
 
 
-async def limited(stream: AsyncIterator[bytes], limit: int) -> AsyncIterator[bytes]:
+async def limited(stream: AsyncIterator[bytes], limit: int) -> AsyncGenerator[bytes, None]:
     """``stream``, raising :class:`BodyTooLarge` past ``limit`` bytes (also
     for chunked bodies, which have no ``Content-Length``)."""
 

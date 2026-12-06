@@ -144,11 +144,12 @@ def _from_processed(processed: Any, said: Iterable[Any] = ()) -> JobResult:
     pairs = [(_as_image(image), role) for image, role in pairs if image is not None]
     images = [image for image, _ in pairs]
     infotexts = [text for text in getattr(processed, "infotexts", None) or [] if isinstance(text, str)]
-    info = infotexts[0] if infotexts else getattr(processed, "info", None)
-    texts = [infotexts[index] if index < len(infotexts) else (_image_infotext(image) or info) for index, image in enumerate(images)]
+    raw_info = infotexts[0] if infotexts else getattr(processed, "info", None)
+    info = raw_info if isinstance(raw_info, str) else None
+    texts = [infotexts[index] if index < len(infotexts) else (_image_infotext(image) or info or "") for index, image in enumerate(images)]
     video = getattr(processed, "video_path", None)
     files = [video] if isinstance(video, str) and video else []
-    return JobResult(images=images, infotexts=texts, info=info if isinstance(info, str) else None, files=files, roles=[role for _, role in pairs], warnings=comment_notes([*said, *_lines(getattr(processed, "comments", None))]))
+    return JobResult(images=images, infotexts=texts, info=info, files=files, roles=[role for _, role in pairs], warnings=comment_notes([*said, *_lines(getattr(processed, "comments", None))]))
 
 
 def _lines(comments: Any) -> list[Any]:

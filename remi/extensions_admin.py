@@ -807,7 +807,7 @@ def host_is_public(host: str | None) -> bool:
         return False
     try:
         infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-        addresses = {info[4][0].split("%", 1)[0] for info in infos}
+        addresses = {str(info[4][0]).split("%", 1)[0] for info in infos}
         return _addresses_are_public(addresses)
     except (OSError, UnicodeError, ValueError):
         return False
@@ -836,7 +836,7 @@ def _create_public_connection(
 
     host, port = address
     infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
-    addresses = [info[4][0].split("%", 1)[0] for info in infos]
+    addresses = [str(info[4][0]).split("%", 1)[0] for info in infos]
     try:
         is_public = _addresses_are_public(addresses)
     except ValueError:

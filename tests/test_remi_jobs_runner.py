@@ -177,6 +177,8 @@ def test_extra_images_are_converted_and_get_the_infotext_of_their_position():
 
 def test_processed_without_infotexts_uses_its_info_string_only():
     assert runner._from_processed(SimpleNamespace(images=[image_with_infotext(None)], info="the info")).infotexts == ["the info"]
+    non_str = runner._from_processed(SimpleNamespace(images=[image_with_infotext(None)], info={"not": "a string"}))
+    assert non_str.info is None and non_str.infotexts == [""]
     result = runner._from_processed(SimpleNamespace(images=[], info={"not": "a string"}))
     assert result.info is None and result.images == [] and result.infotexts == []
     assert runner._from_processed(None) == runner.JobResult()

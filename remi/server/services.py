@@ -160,10 +160,9 @@ class Services:
             if moved:
                 log.info("Settled %d pipeline(s) left running by the last shutdown", moved)
         if self.realtime:
-            state = {"state": self.state} if self.state is not None else {}
-            monitor = ProgressMonitor(self.bus, self.queue.current_ref, on_tick=self.queue.poll, **state)
+            monitor = ProgressMonitor(self.bus, self.queue.current_ref, state=self.state, on_tick=self.queue.poll)
             # a step's progress goes out with its preview: one wake-up of the hub per step
-            self._threads = [monitor, PreviewEncoder(self.bus, self.queue.current_ref, before_frame=monitor.publish_now, **state)]
+            self._threads = [monitor, PreviewEncoder(self.bus, self.queue.current_ref, state=self.state, before_frame=monitor.publish_now)]
             for thread in self._threads:
                 thread.start()
         if self.housekeeping_enabled:

@@ -1029,7 +1029,7 @@ class JobQueue:
             from backend.memory_management import is_oom
         except Exception:  # no backend (tests)
             is_oom = None
-        if is_oom is not None and is_oom(error):
+        if is_oom is not None and isinstance(error, Exception) and is_oom(error):
             try:
                 from modules import sd_models
 
