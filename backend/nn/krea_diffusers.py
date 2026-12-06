@@ -19,15 +19,18 @@ import torch
 
 from backend.nn.anima_diffusers import (
     _DIFFUSERS_INDEX_FILES,
-    _load_component_sd,
     _read_json,
     convert_diffusers_wan_vae,
     diffusers_primary_file,
     is_diffusers_wan_vae,
     is_pipeline_diffusers_dir,
     is_sharded_transformer_dir,
+    load_diffusers_component_dir,
+    load_diffusers_transformer_dir,
+    load_diffusers_vae_dir,
     normalize_qwen_vl_key,
 )
+from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip_diffusers_prefix
 
 _BLOCK_KEY_MAP: tuple[tuple[str, str], ...] = (
     ("attn.to_q.", "attn.wq."),
@@ -58,13 +61,6 @@ _TOP_KEY_MAP: tuple[tuple[str, str], ...] = (
     ("final_layer.scale_shift_table", "last.modulation.lin"),
     ("final_layer.linear.", "last.linear."),
 )
-
-
-def _strip_diffusers_prefix(key: str) -> str:
-    for prefix in ("model.diffusion_model.", "diffusion_model.", "transformer."):
-        if key.startswith(prefix):
-            return key[len(prefix) :]
-    return key
 
 
 def is_diffusers_krea2_transformer(state_dict: dict) -> bool:
@@ -163,14 +159,7 @@ def load_krea2_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
     standalone sharded transformer folder into Forge's unified checkpoint state dict."""
 
     root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    is_pipeline_dir = os.path.isdir(transformer_dir)
-    if not is_pipeline_dir:
-        transformer_dir = root
-
-    raw_transformer, metadata = _load_component_sd(transformer_dir)
-    if not raw_transformer:
-        raise FileNotFoundError(f"Krea 2 Diffusers directory has no transformer weights: {transformer_dir}")
+    raw_transformer, metadata, is_pipeline_dir, _dir = load_diffusers_transformer_dir(root, "Krea 2")
 
     if is_diffusers_krea2_transformer(raw_transformer):
         sd = convert_diffusers_krea2_transformer(raw_transformer, output_prefix="model.diffusion_model.")
@@ -191,22 +180,7 @@ def load_krea2_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
             metadata["krea2_is_distilled"] = str(bool(index["is_distilled"])).lower()
             break
 
-    te_dir = os.path.join(root, "text_encoder")
-    if os.path.isdir(te_dir):
-        te_sd, _ = _load_component_sd(te_dir)
-        if te_sd:
-            for key, value in te_sd.items():
-                sd[f"text_encoders.qwen3vl_4b.transformer.{normalize_qwen3vl_key(key)}"] = value
-        del te_sd
-
-    vae_dir = os.path.join(root, "vae")
-    if os.path.isdir(vae_dir):
-        vae_sd, _ = _load_component_sd(vae_dir)
-        if vae_sd:
-            if is_diffusers_wan_vae(vae_sd):
-                vae_sd = convert_diffusers_wan_vae(vae_sd)
-            for key, value in vae_sd.items():
-                sd[f"vae.{key}"] = value
-        del vae_sd
+    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen3vl_4b.transformer.", sd, normalize=normalize_qwen3vl_key)
+    load_diffusers_vae_dir(root, sd, convert=lambda v: convert_diffusers_wan_vae(v) if is_diffusers_wan_vae(v) else v)
 
     return sd, metadata

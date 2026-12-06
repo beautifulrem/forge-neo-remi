@@ -53,11 +53,7 @@ _DIFFUSERS_PIPELINE = "StableDiffusion3Pipeline"
 _DIFFUSERS_TRANSFORMER = "SD3Transformer2DModel"
 
 
-def _strip_prefix(key: str) -> str:
-    for prefix in ("model.diffusion_model.", "diffusion_model.", "transformer."):
-        if key.startswith(prefix):
-            return key[len(prefix) :]
-    return key
+from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip_prefix
 
 
 # region Layout detection
@@ -299,18 +295,10 @@ def load_sd3_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torc
     plus CLIP-L, CLIP-G, T5-XXL and the VAE when the folder has them (each may still be replaced
     by an additional module)."""
 
-    from backend.nn.anima_diffusers import _load_component_sd, _read_json
-    from modules_forge.packages.huggingface_guess.diffusers_convert import convert_vae_state_dict
+    from backend.nn.anima_diffusers import _read_json, load_diffusers_component_dir, load_diffusers_transformer_dir, load_diffusers_vae_dir
 
     root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    is_pipeline = os.path.isdir(transformer_dir)
-    if not is_pipeline:
-        transformer_dir = root
-
-    raw, metadata = _load_component_sd(transformer_dir)
-    if not raw:
-        raise FileNotFoundError(f"SD3 Diffusers directory has no transformer weights: {transformer_dir}")
+    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "SD3")
     sd = convert_diffusers_sd3_transformer(raw, output_prefix="model.diffusion_model.")
     del raw
 
@@ -322,21 +310,8 @@ def load_sd3_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torc
         return sd, metadata
 
     for component, prefix in (("text_encoder", "text_encoders.clip_l.transformer."), ("text_encoder_2", "text_encoders.clip_g.transformer."), ("text_encoder_3", "text_encoders.t5xxl.transformer.")):
-        component_dir = os.path.join(root, component)
-        if os.path.isdir(component_dir):
-            te_sd, _ = _load_component_sd(component_dir)
-            for key, value in te_sd.items():
-                sd[prefix + key] = value
-            del te_sd
-
-    vae_dir = os.path.join(root, "vae")
-    if os.path.isdir(vae_dir):
-        vae_sd, _ = _load_component_sd(vae_dir)
-        if "decoder.up_blocks.0.resnets.0.norm1.weight" in vae_sd:
-            vae_sd = convert_vae_state_dict(vae_sd)
-        for key, value in vae_sd.items():
-            sd[f"first_stage_model.{key}"] = value
-        del vae_sd
+        load_diffusers_component_dir(root, component, prefix, sd)
+    load_diffusers_vae_dir(root, sd, prefix="first_stage_model.", convert_sd_vae=True)
 
     return sd, metadata
 

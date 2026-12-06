@@ -22,11 +22,13 @@ import torch
 from backend.nn.anima_diffusers import (
     _DIFFUSERS_INDEX_FILES,
     _dir_primary_safetensors,
-    _load_component_sd,
     _read_json,
     convert_diffusers_wan_vae,
     diffusers_primary_file,
     is_diffusers_wan_vae,
+    load_diffusers_component_dir,
+    load_diffusers_transformer_dir,
+    load_diffusers_vae_dir,
 )
 
 TRANSFORMER_CLASS = "QwenImageTransformer2DModel"
@@ -86,14 +88,7 @@ def load_qwen_image_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[st
     """Load a Qwen-Image(-Edit) Diffusers folder or standalone transformer folder into the ComfyUI layout."""
 
     root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    is_pipeline = os.path.isdir(transformer_dir)
-    if not is_pipeline:
-        transformer_dir = root
-
-    raw, metadata = _load_component_sd(transformer_dir)
-    if not raw:
-        raise FileNotFoundError(f"Qwen-Image Diffusers directory has no transformer weights: {transformer_dir}")
+    raw, metadata, is_pipeline, transformer_dir = load_diffusers_transformer_dir(root, "Qwen-Image")
     sd: dict[str, torch.Tensor] = {(k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v for k, v in raw.items()}
     del raw
     cfg = _read_json(os.path.join(transformer_dir, "config.json")) or {}
@@ -104,20 +99,7 @@ def load_qwen_image_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[st
     if not is_pipeline:
         return sd, metadata
 
-    te_dir = os.path.join(root, "text_encoder")
-    if os.path.isdir(te_dir):
-        te_sd, _ = _load_component_sd(te_dir)
-        for key, value in te_sd.items():
-            sd[f"text_encoders.qwen25_7b.{key}"] = value
-        del te_sd
-
-    vae_dir = os.path.join(root, "vae")
-    if os.path.isdir(vae_dir):
-        vae_sd, _ = _load_component_sd(vae_dir)
-        if is_diffusers_wan_vae(vae_sd):
-            vae_sd = convert_diffusers_wan_vae(vae_sd)
-        for key, value in vae_sd.items():
-            sd[f"vae.{key}"] = value
-        del vae_sd
+    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen25_7b.", sd)
+    load_diffusers_vae_dir(root, sd, convert=lambda v: convert_diffusers_wan_vae(v) if is_diffusers_wan_vae(v) else v)
 
     return sd, metadata

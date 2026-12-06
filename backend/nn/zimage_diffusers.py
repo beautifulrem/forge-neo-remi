@@ -22,11 +22,14 @@ from collections.abc import Mapping
 import torch
 
 from backend.nn.anima_diffusers import (
-    _load_component_sd,
     diffusers_primary_file,
     is_pipeline_diffusers_dir,
     is_sharded_transformer_dir,
+    load_diffusers_component_dir,
+    load_diffusers_transformer_dir,
+    load_diffusers_vae_dir,
 )
+from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip_prefix
 
 DIFFUSERS_CLASS = "ZImageTransformer2DModel"
 DIFFUSERS_PIPELINE_CLASSES = ("ZImagePipeline", "ZImageTurboPipeline", "ZImageOmniPipeline", "ZImageEditPipeline")
@@ -52,13 +55,6 @@ ZIMAGE_INT8_LINEAR_SUFFIXES: tuple[str, ...] = (
     ".feed_forward.w3.weight",
 )
 
-
-
-def _strip_prefix(key: str) -> str:
-    for prefix in ("model.diffusion_model.", "diffusion_model.", "transformer."):
-        if key.startswith(prefix):
-            return key[len(prefix) :]
-    return key
 
 
 def is_zimage_state_dict(state_dict: Mapping[str, torch.Tensor]) -> bool:
@@ -172,14 +168,7 @@ def load_zimage_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, t
     transformer directory into Forge's unified checkpoint state dict."""
 
     root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    is_pipeline = os.path.isdir(transformer_dir)
-    if not is_pipeline:
-        transformer_dir = root
-
-    raw, metadata = _load_component_sd(transformer_dir)
-    if not raw:
-        raise FileNotFoundError(f"Z-Image Diffusers directory has no transformer weights: {transformer_dir}")
+    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "Z-Image")
 
     if is_diffusers_zimage_transformer(raw):
         sd = convert_diffusers_zimage_transformer(raw, output_prefix="model.diffusion_model.")
@@ -199,26 +188,8 @@ def load_zimage_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, t
     if dirs := siglip_dirs(root):
         metadata["zimage_siglip_dir"], metadata["zimage_siglip_processor_dir"] = dirs
 
-    te_dir = os.path.join(root, "text_encoder")
-    if os.path.isdir(te_dir):
-        te_sd, _ = _load_component_sd(te_dir)
-        for key, value in te_sd.items():
-            norm_k = key if key.startswith("model.") else f"model.{key}"
-            sd[f"text_encoders.qwen3_4b.transformer.{norm_k}"] = value
-        del te_sd
-
-    vae_dir = os.path.join(root, "vae")
-    if os.path.isdir(vae_dir):
-        vae_sd, _ = _load_component_sd(vae_dir)
-        if "decoder.up_blocks.0.resnets.0.norm1.weight" in vae_sd:
-            from modules_forge.packages.huggingface_guess.diffusers_convert import (
-                convert_vae_state_dict,
-            )
-
-            vae_sd = convert_vae_state_dict(vae_sd)
-        for key, value in vae_sd.items():
-            sd[f"vae.{key}"] = value
-        del vae_sd
+    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen3_4b.transformer.", sd, normalize=lambda k: k if k.startswith("model.") else f"model.{k}")
+    load_diffusers_vae_dir(root, sd, convert_sd_vae=True)
 
     return sd, metadata
 

@@ -25,11 +25,13 @@ import torch
 from backend.nn.anima_diffusers import (
     _DIFFUSERS_INDEX_FILES,
     _WAN_RESNET_MAP,
-    _load_component_sd,
     _read_json,
     diffusers_primary_file,
     is_pipeline_diffusers_dir,
     is_sharded_transformer_dir,
+    load_diffusers_component_dir,
+    load_diffusers_transformer_dir,
+    load_diffusers_vae_dir,
 )
 
 DIFFUSERS_CLASS = "QwenImage21Transformer2DModel"
@@ -191,15 +193,7 @@ def load_qwen21_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, t
     from backend.nn.krea_diffusers import normalize_qwen3vl_key
 
     root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    is_pipeline = os.path.isdir(transformer_dir)
-    if not is_pipeline:
-        transformer_dir = root
-
-    raw, metadata = _load_component_sd(transformer_dir)
-    if not raw:
-        raise FileNotFoundError(f"Qwen-Image-2.1 Diffusers directory has no transformer weights: {transformer_dir}")
-
+    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "Qwen-Image-2.1")
     sd: dict[str, torch.Tensor] = {
         (k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v
         for k, v in raw.items()
@@ -220,22 +214,8 @@ def load_qwen21_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, t
     if sched_cfg and "use_dynamic_shifting" in sched_cfg:
         metadata["qwen21_dynamic_shifting"] = str(bool(sched_cfg["use_dynamic_shifting"])).lower()
 
-    te_dir = os.path.join(root, "text_encoder")
-    if os.path.isdir(te_dir):
-        te_sd, _ = _load_component_sd(te_dir)
-        for key, value in te_sd.items():
-            sd[f"text_encoders.qwen3vl_8b.transformer.{normalize_qwen3vl_key(key)}"] = value
-        del te_sd
-
-    vae_dir = os.path.join(root, "vae")
-    if os.path.isdir(vae_dir):
-        vae_sd, _ = _load_component_sd(vae_dir)
-        if vae_sd:
-            if is_diffusers_qwen21_vae(vae_sd):
-                vae_sd = convert_diffusers_qwen21_vae(vae_sd)
-            for key, value in vae_sd.items():
-                sd[f"vae.{key}"] = value
-        del vae_sd
+    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen3vl_8b.transformer.", sd, normalize=normalize_qwen3vl_key)
+    load_diffusers_vae_dir(root, sd, convert=lambda v: convert_diffusers_qwen21_vae(v) if is_diffusers_qwen21_vae(v) else v)
 
     return sd, metadata
 

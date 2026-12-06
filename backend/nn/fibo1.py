@@ -433,11 +433,7 @@ def detect_fibo1_variant(path: os.PathLike | str | None = None, metadata: Mappin
 # region Layout detection & loading
 
 
-def _strip_prefix(key: str) -> str:
-    for prefix in ("model.diffusion_model.", "diffusion_model.", "transformer."):
-        if key.startswith(prefix):
-            return key[len(prefix) :]
-    return key
+from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip_prefix
 
 
 def is_fibo1_state_dict(state_dict: Mapping[str, object]) -> bool:
@@ -510,19 +506,12 @@ def load_fibo1_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
     """A ``briaai/FIBO`` Diffusers folder (or its ``transformer`` folder alone): the transformer,
     plus SmolLM3-3B and the Wan 2.2 VAE (converted to the native layout) when present."""
 
-    from backend.nn.anima_diffusers import _load_component_sd
+    from backend.nn.anima_diffusers import load_diffusers_component_dir, load_diffusers_transformer_dir, load_diffusers_vae_dir
     from backend.nn.fibo import FIBO_COMMERCIAL_USE, FIBO_LICENSE, FIBO_LICENSE_NOTICE
     from backend.nn.qwen21_diffusers import convert_diffusers_qwen21_vae, is_diffusers_qwen21_vae
 
     root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    is_pipeline = os.path.isdir(transformer_dir)
-    if not is_pipeline:
-        transformer_dir = root
-
-    raw, metadata = _load_component_sd(transformer_dir)
-    if not raw:
-        raise FileNotFoundError(f"Bria FIBO Diffusers directory has no transformer weights: {transformer_dir}")
+    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "Bria FIBO")
     sd: dict[str, torch.Tensor] = {f"model.diffusion_model.{_strip_prefix(k)}": v for k, v in raw.items()}
     del raw
 
@@ -538,21 +527,8 @@ def load_fibo1_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
     if not is_pipeline:
         return sd, metadata
 
-    te_dir = os.path.join(root, "text_encoder")
-    if os.path.isdir(te_dir):
-        te_sd, _ = _load_component_sd(te_dir)
-        for key, value in te_sd.items():
-            sd[f"text_encoders.smollm3_3b.transformer.{key}"] = value
-        del te_sd
-
-    vae_dir = os.path.join(root, "vae")
-    if os.path.isdir(vae_dir):
-        vae_sd, _ = _load_component_sd(vae_dir)
-        if is_diffusers_qwen21_vae(vae_sd):
-            vae_sd = convert_diffusers_qwen21_vae(vae_sd)
-        for key, value in vae_sd.items():
-            sd[f"vae.{key}"] = value
-        del vae_sd
+    load_diffusers_component_dir(root, "text_encoder", "text_encoders.smollm3_3b.transformer.", sd)
+    load_diffusers_vae_dir(root, sd, convert=lambda v: convert_diffusers_qwen21_vae(v) if is_diffusers_qwen21_vae(v) else v)
 
     return sd, metadata
 
