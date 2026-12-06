@@ -317,6 +317,17 @@ class TagIndex:
     def _best(self, ranks: Iterable[int], want: int) -> list[int]:
         return heapq.nsmallest(want, set(ranks))
 
+    def _match_aliases(self, q: str, want: int, add: Any) -> None:
+        lo = bisect.bisect_left(self._alias_keys, q)
+        hi = bisect.bisect_left(self._alias_keys, q + "\U0010ffff", lo)
+        best: dict[int, str] = {}
+        for alias, rank in self._alias_pairs[lo:hi]:
+            if rank not in best or alias == q:
+                best[rank] = alias
+        for rank in heapq.nsmallest(want, best):
+            alias = best[rank]
+            add(rank, Tier.ALIAS_EXACT if alias == q else Tier.ALIAS_PREFIX, alias)
+
     def matches(self, query: str, limit: int = 10, *, aliases: bool = True, translations: bool = True, fuzzy: bool = True) -> list[TagMatch]:
         """Candidate matches of ``query`` (a typed word, normalised here), best
         tier per tag: up to ``3 * limit`` per tier (room for the usage
@@ -341,33 +352,26 @@ class TagIndex:
         if substring_only:
             for rank in self._names_blob.find(q, want):
                 add(rank, Tier.SUBSTRING)
-        else:
-            exact = self._by_name.get(q)
-            if exact is not None:
-                add(exact, Tier.EXACT)
-            for rank in self._best(_range(self._prefix_keys, self._prefix_ranks, q), want):
-                add(rank, Tier.PREFIX)
-            for rank in self._best(_range(self._word_keys, self._word_ranks, q), want):
-                add(rank, Tier.WORD)
-            if aliases:
-                lo = bisect.bisect_left(self._alias_keys, q)
-                hi = bisect.bisect_left(self._alias_keys, q + "\U0010ffff", lo)
-                best: dict[int, str] = {}
-                for alias, rank in self._alias_pairs[lo:hi]:
-                    if rank not in best or alias == q:
-                        best[rank] = alias
-                for rank in heapq.nsmallest(want, best):
-                    alias = best[rank]
-                    add(rank, Tier.ALIAS_EXACT if alias == q else Tier.ALIAS_PREFIX, alias)
-            if translations and self.translations:
-                for rank in self._translation_blob.find(raw.strip().lower(), want):
-                    add(rank, Tier.TRANSLATION)
-            if len(found) < limit and len(q) >= 3:
-                for rank in self._names_blob.find(q, want):
-                    add(rank, Tier.SUBSTRING)
-            if fuzzy and len(found) < limit and len(q) >= 3 and q.isascii() and (blob := self._fuzzy_blobs.get(q[0])) is not None:
-                for rank in blob.search(abbreviation_pattern(q), want):
-                    add(rank, Tier.FUZZY)
+            return list(found.values())
+
+        exact = self._by_name.get(q)
+        if exact is not None:
+            add(exact, Tier.EXACT)
+        for rank in self._best(_range(self._prefix_keys, self._prefix_ranks, q), want):
+            add(rank, Tier.PREFIX)
+        for rank in self._best(_range(self._word_keys, self._word_ranks, q), want):
+            add(rank, Tier.WORD)
+        if aliases:
+            self._match_aliases(q, want, add)
+        if translations and self.translations:
+            for rank in self._translation_blob.find(raw.strip().lower(), want):
+                add(rank, Tier.TRANSLATION)
+        if len(found) < limit and len(q) >= 3:
+            for rank in self._names_blob.find(q, want):
+                add(rank, Tier.SUBSTRING)
+        if fuzzy and len(found) < limit and len(q) >= 3 and q.isascii() and (blob := self._fuzzy_blobs.get(q[0])) is not None:
+            for rank in blob.search(abbreviation_pattern(q), want):
+                add(rank, Tier.FUZZY)
         return list(found.values())
 
     def extra_matches(self, query: str, *, aliases: bool = True) -> list[TagMatch]:

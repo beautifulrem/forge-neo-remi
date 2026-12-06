@@ -428,6 +428,32 @@ class PromptTools:
         keep = {id(item) for item in promoted[:cap]}
         return sorted(items, key=lambda item: -usage_bias(item["uses"] or 0, config) if id(item) in keep else 0.0)
 
+    def _complete_wildcard_values(self, query: str, wildcard: str | None, limit: int) -> list[dict[str, Any]]:
+        found = _wildcards.find(wildcard or "")
+        if found is None or not opt.option("tac_useWildcards"):
+            return []
+        values = wildcard_values(found)
+        if opt.option("tac_sortWildcardResults"):
+            values = sorted(values, key=str.lower)
+        q = query.strip().lower()
+        return [{"type": "wildcard-value", "text": value, "meta": found.name} for value in values if q in value.lower()][: max(limit, 100)]
+
+    def _complete_network_entries(self, mode: str, query: str, negative: bool, limit: int) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        if mode in ("lora", "network") and opt.option("tac_useLoras"):
+            items.extend(self._complete_networks("lora", query, limit))
+        if mode in ("embedding", "network") and opt.option("tac_useEmbeddings"):
+            items.extend(self._complete_networks("embeddings", query, limit))
+        if mode in ("chant", "network"):
+            path = _tag_path(opt.option("tac_chantFile"))
+            if path:
+                items.extend({"type": "chant", "text": chant.content, "label": chant.name, "category": chant.color, "meta": chant.terms or None} for chant in _chants.search(path, query, limit))
+        by_type: dict[str, list[dict[str, Any]]] = {}
+        for item in items:
+            by_type.setdefault(item["type"], []).append(item)
+        ordered = [item for item_type, group in by_type.items() for item in self._by_usage(group, item_type, negative, "label" if item_type in ("lora", "chant") else "text")]
+        return ordered[: limit * 3 if mode == "network" else limit]
+
     def complete(self, mode: str, query: str = "", *, negative: bool = False, limit: int | None = None, wildcard: str | None = None) -> list[dict[str, Any]]:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
@@ -443,28 +469,8 @@ class PromptTools:
             items = [{"type": "wildcard", "text": item.name, "meta": "YAML" if item.path is None else None} for item in _wildcards.search(query, max(limit, 50))]
             return self._by_usage(items, "wildcard", negative)[: max(limit, 50)]
         if mode == "wildcard-value":
-            found = _wildcards.find(wildcard or "")
-            if found is None or not opt.option("tac_useWildcards"):
-                return []
-            values = wildcard_values(found)
-            if opt.option("tac_sortWildcardResults"):
-                values = sorted(values, key=str.lower)
-            q = query.strip().lower()
-            return [{"type": "wildcard-value", "text": value, "meta": found.name} for value in values if q in value.lower()][: max(limit, 100)]
-        items: list[dict[str, Any]] = []
-        if mode in ("lora", "network") and opt.option("tac_useLoras"):
-            items.extend(self._complete_networks("lora", query, limit))
-        if mode in ("embedding", "network") and opt.option("tac_useEmbeddings"):
-            items.extend(self._complete_networks("embeddings", query, limit))
-        if mode in ("chant", "network"):
-            path = _tag_path(opt.option("tac_chantFile"))
-            if path:
-                items.extend({"type": "chant", "text": chant.content, "label": chant.name, "category": chant.color, "meta": chant.terms or None} for chant in _chants.search(path, query, limit))
-        by_type: dict[str, list[dict[str, Any]]] = {}
-        for item in items:
-            by_type.setdefault(item["type"], []).append(item)
-        ordered = [item for type, group in by_type.items() for item in self._by_usage(group, type, negative, "label" if type in ("lora", "chant") else "text")]
-        return ordered[: limit * 3 if mode == "network" else limit]
+            return self._complete_wildcard_values(query, wildcard, limit)
+        return self._complete_network_entries(mode, query, negative, limit)
 
     def _complete_tags(self, query: str, negative: bool, limit: int) -> list[dict[str, Any]]:
         index = tag_index()

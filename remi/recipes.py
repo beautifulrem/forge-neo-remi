@@ -247,6 +247,30 @@ class RecipeStore:
             row = self._db.execute(f"SELECT {_COLUMNS} FROM recipes WHERE name = ?", (name.strip(),)).fetchone()
         return _row_to_recipe(row) if row is not None else None
 
+    @staticmethod
+    def _filter_recipes(
+        recipes: builtins.list[Recipe],
+        *,
+        query: str | None,
+        tag: str | None,
+        capability: str | None,
+    ) -> builtins.list[Recipe]:
+        if tag:
+            wanted_tag = tag.strip().lower()
+            recipes = [r for r in recipes if any(t.lower() == wanted_tag for t in r.tags)]
+        if capability:
+            wanted_cap = capability.strip().lower()
+            recipes = [r for r in recipes if any(c.lower() == wanted_cap for c in r.capabilities)]
+        if query:
+            terms = [term.lower() for term in query.split() if term.strip()]
+            if terms:
+                recipes = [
+                    r
+                    for r in recipes
+                    if all(term in " ".join([r.name, r.description, r.model_family or "", *r.tags, *r.capabilities]).lower() for term in terms)
+                ]
+        return recipes
+
     def list(
         self,
         *,
@@ -280,23 +304,7 @@ class RecipeStore:
                 f"SELECT {_COLUMNS} FROM recipes WHERE {' AND '.join(where)} ORDER BY updated DESC, name ASC",
                 args,
             ).fetchall()
-        recipes = [_row_to_recipe(row) for row in rows]
-        if tag:
-            wanted_tag = tag.strip().lower()
-            recipes = [r for r in recipes if any(t.lower() == wanted_tag for t in r.tags)]
-        if capability:
-            wanted_cap = capability.strip().lower()
-            recipes = [r for r in recipes if any(c.lower() == wanted_cap for c in r.capabilities)]
-        if query:
-            terms = [term.lower() for term in query.split() if term.strip()]
-            if terms:
-                filtered: list[Recipe] = []
-                for recipe in recipes:
-                    haystack = " ".join([recipe.name, recipe.description, recipe.model_family or "", *recipe.tags, *recipe.capabilities]).lower()
-                    if all(term in haystack for term in terms):
-                        filtered.append(recipe)
-                recipes = filtered
-        return recipes
+        return self._filter_recipes([_row_to_recipe(row) for row in rows], query=query, tag=tag, capability=capability)
 
     def create(
         self,

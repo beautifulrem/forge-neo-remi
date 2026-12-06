@@ -358,6 +358,23 @@ def _encode_pil_to_data_uri(img: Image.Image, num_references: int) -> tuple[str,
     return f"data:{mime};base64,{b64}", resized
 
 
+def _open_and_encode_reference(source: Any, idx: int, num_refs: int, *, error_param: str) -> tuple[str, Image.Image]:
+    # before load(): the header is read, the pixels are not (X/Y/Z plot turns Pillow's own
+    # decompression-bomb limit off for the whole process)
+    from remi.files import MAX_UPLOAD_PIXELS
+
+    try:
+        with Image.open(source) as opened:
+            if opened.width * opened.height > MAX_UPLOAD_PIXELS:
+                raise TranslationError(Sentence("reference_images[{{index}}] is too large ({{width}}×{{height}})", index=idx, width=opened.width, height=opened.height), 413)
+            opened.load()
+            return _encode_pil_to_data_uri(opened, num_refs)
+    except Image.DecompressionBombError as error:
+        raise TranslationError(Sentence("the image has too many pixels to read"), 413) from error
+    except (UnidentifiedImageError, OSError) as error:
+        raise TranslationError(Sentence("cannot read the image"), 422, param=error_param) from error
+
+
 def prepare_reference_images(
     reference_images: Sequence[str | os.PathLike[str] | bytes | Any] | None,
     *,
@@ -377,68 +394,40 @@ def prepare_reference_images(
     num_refs = len(items)
     data_uris: list[str] = []
     pil_images: list[Image.Image] = []
-
-    def checked(opened: Image.Image, idx: int) -> Image.Image:
-        # before load(): the header is read, the pixels are not (X/Y/Z plot turns Pillow's own
-        # decompression-bomb limit off for the whole process)
-        from remi.files import MAX_UPLOAD_PIXELS
-
-        if opened.width * opened.height > MAX_UPLOAD_PIXELS:
-            raise TranslationError(Sentence("reference_images[{{index}}] is too large ({{width}}×{{height}})", index=idx, width=opened.width, height=opened.height), 413)
-        opened.load()
-        return opened
-
     try:
         for idx, item in enumerate(items):
             if isinstance(item, Image.Image):
                 uri, resized = _encode_pil_to_data_uri(item, num_refs)
-                data_uris.append(uri)
-                pil_images.append(resized)
             elif isinstance(item, (bytes, bytearray)):
-                try:
-                    with Image.open(io.BytesIO(bytes(item))) as opened:
-                        uri, resized = _encode_pil_to_data_uri(checked(opened, idx), num_refs)
-                except Image.DecompressionBombError as error:
-                    raise TranslationError(Sentence("the image has too many pixels to read"), 413) from error
-                except (UnidentifiedImageError, OSError) as error:
-                    raise TranslationError(Sentence("cannot read the image"), 422, param="reference_images") from error
-                data_uris.append(uri)
-                pil_images.append(resized)
+                uri, resized = _open_and_encode_reference(io.BytesIO(bytes(item)), idx, num_refs, error_param="reference_images")
             elif isinstance(item, (str, os.PathLike)):
                 text = os.fspath(item)
                 if text.startswith("data:image/"):
-                    if ";base64," in text:
-                        raw_b64 = text.split(";base64,", 1)[1]
-                        try:
-                            raw_bytes = base64.b64decode(raw_b64)
-                            with Image.open(io.BytesIO(raw_bytes)) as opened:
-                                uri, resized = _encode_pil_to_data_uri(checked(opened, idx), num_refs)
-                            data_uris.append(uri)
-                            pil_images.append(resized)
-                        except TranslationError:
-                            raise
-                        except Image.DecompressionBombError as error:
-                            raise TranslationError(Sentence("the image has too many pixels to read"), 413) from error
-                        except Exception:
-                            data_uris.append(text)
-                    else:
+                    if ";base64," not in text:
                         data_uris.append(text)
+                        continue
+                    try:
+                        raw_bytes = base64.b64decode(text.split(";base64,", 1)[1])
+                        uri, resized = _open_and_encode_reference(io.BytesIO(raw_bytes), idx, num_refs, error_param="reference_images")
+                    except TranslationError as err:
+                        if err.status == 413:
+                            raise
+                        data_uris.append(text)
+                        continue
+                    except Exception:
+                        data_uris.append(text)
+                        continue
                 elif text.startswith(("http://", "https://")):
                     data_uris.append(text)
+                    continue
                 elif os.path.isfile(text):
-                    try:
-                        with Image.open(text) as opened:
-                            uri, resized = _encode_pil_to_data_uri(checked(opened, idx), num_refs)
-                    except Image.DecompressionBombError as error:
-                        raise TranslationError(Sentence("the image has too many pixels to read"), 413) from error
-                    except (UnidentifiedImageError, OSError) as error:
-                        raise TranslationError(Sentence("cannot read the image"), 422, param="reference_file_ids") from error
-                    data_uris.append(uri)
-                    pil_images.append(resized)
+                    uri, resized = _open_and_encode_reference(text, idx, num_refs, error_param="reference_file_ids")
                 else:
                     raise TranslationError(Sentence("reference_images[{{index}}] file not found: {{path}}", index=idx, path=text), 422, param="reference_images")
             else:
                 raise TranslationError(Sentence("unsupported reference image type at index {{index}}: {{type}}", index=idx, type=type(item).__name__), 422, param="reference_images")
+            data_uris.append(uri)
+            pil_images.append(resized)
     except BaseException:
         for pil_img in pil_images:
             with contextlib.suppress(Exception):
