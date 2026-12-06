@@ -6,7 +6,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query"
 import { formatShortcut } from "@/app/commands"
 import { ArrowUp, Check, Download, FolderInput, FolderPlus, ListPlus, Pencil, Plus, Trash2, Upload, X } from "@/components/icons"
-import { type ReactNode, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -27,7 +27,7 @@ import { useDebouncedValue } from "@/features/prompt-editor/use-debounced-value"
 import { type Collection, type Favorite, type FavoriteKind, type FavoritesExport, promptToolsApi } from "../api"
 import { toolKeys } from "../queries"
 import { appendText, type PanelProps } from "./helpers"
-import { PanelHeader, SearchBox } from "./panel"
+import { PanelAction as Action, PanelHeader, SearchBox } from "./panel"
 import { LoadFailed } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
 import { failureText } from "@/features/errors/error-text"
@@ -43,14 +43,6 @@ const PAGE_SIZE = 100
 /** The `collection` query of a filter (`undefined`: all, `""`: unsorted). */
 function collectionQuery(filter: Filter): string | undefined {
   return filter === ALL ? undefined : filter === UNSORTED ? "" : filter
-}
-
-function Action({ label, onClick, children, disabled }: { label: string; onClick: () => void; children: ReactNode; disabled?: boolean }) {
-  return (
-    <Button variant="ghost" size="icon-xs" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
-      {children}
-    </Button>
-  )
 }
 
 function NameForm({ initial, label, onSave, onCancel }: { initial: string; label: string; onSave: (name: string) => void; onCancel: () => void }) {

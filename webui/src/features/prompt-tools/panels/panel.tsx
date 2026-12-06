@@ -2,8 +2,17 @@
 import { Search, X } from "@/components/icons"
 import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
+import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { cn } from "@/lib/utils"
+
+export function PanelAction({ label, onClick, children, disabled }: { label: string; onClick: () => void; children: ReactNode; disabled?: boolean }) {
+  return (
+    <Button variant="ghost" size="icon-xs" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+      {children}
+    </Button>
+  )
+}
 
 export function PanelHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (

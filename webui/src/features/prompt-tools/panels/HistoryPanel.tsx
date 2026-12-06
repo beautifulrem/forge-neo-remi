@@ -7,7 +7,7 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query"
 import { formatShortcut } from "@/app/commands"
 import { alreadyGone } from "@/api/http"
 import { Check, ListPlus, Pencil, Star, Trash2 } from "@/components/icons"
-import { type ReactNode, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -20,18 +20,10 @@ import { useNow } from "@/lib/use-now"
 import { type HistoryItem, promptToolsApi } from "../api"
 import { toolKeys } from "../queries"
 import { appendText, type PanelProps, timeAgo } from "./helpers"
-import { PanelHeader, SearchBox } from "./panel"
+import { PanelAction as Action, PanelHeader, SearchBox } from "./panel"
 import { LoadFailed } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
 import { failureText } from "@/features/errors/error-text"
-
-function Action({ label, onClick, children, disabled }: { label: string; onClick: () => void; children: ReactNode; disabled?: boolean }) {
-  return (
-    <Button variant="ghost" size="icon-xs" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
-      {children}
-    </Button>
-  )
-}
 
 /** A failed action's toast: what failed (`title`, translated) and the server's reason. */
 function failed(title: string, error: unknown) {
