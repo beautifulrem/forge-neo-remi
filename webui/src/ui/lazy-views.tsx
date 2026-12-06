@@ -130,14 +130,6 @@ export const TabsView = deferred(
   (node: TabsNode) => <TabsPlaceholder node={node} />,
 )
 export const GalleryView = deferred(() => import("./layout/Outputs").then((m) => m.GalleryView), "h-40 w-full rounded-lg")
-export const MarkdownView = deferred(
-  () => import("./RichText").then((m) => ({ default: ({ node }: { node: { text: string } }) => <m.Markdown text={node.text} /> }).default),
-  "h-5 w-48 rounded-sm",
-)
-export const SafeHtmlView = deferred(
-  () => import("./RichText").then((m) => ({ default: ({ node }: { node: { text: string } }) => <m.SafeHtml html={node.text} /> }).default),
-  "h-5 w-48 rounded-sm",
-)
 // An output that has nothing yet: its label over the "No output yet" line, each a line of the same
 // text size (as tall in either density), or nothing at all without a label
 export const OutputView = deferred(

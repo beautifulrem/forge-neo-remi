@@ -1,7 +1,7 @@
 /** Lazy-loaded body of Generate's Recipes picker popover. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { Loader2, Search } from "@/components/icons"
-import { type RefObject, useDeferredValue, useState } from "react"
+import { type RefObject, useDeferredValue, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { FormTab } from "@/api/types"
 import { useLoadFailure } from "@/api/load-failure"
@@ -18,6 +18,9 @@ import { useApplyRecipe } from "./use-apply-recipe"
 
 export function RecipePickerList({ tab, onApplied, searchRef }: { tab: FormTab; onApplied: () => void; searchRef: RefObject<HTMLInputElement | null> }) {
   const { t } = useTranslation()
+  useEffect(() => {
+    searchRef.current?.focus()
+  }, [searchRef])
   const [search, setSearch] = useState("")
   const q = useDeferredValue(search.trim())
   const list = useQuery({ ...recipesQuery(q ? { q } : {}), placeholderData: keepPreviousData })

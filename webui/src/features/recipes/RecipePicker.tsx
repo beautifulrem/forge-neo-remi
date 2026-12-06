@@ -14,7 +14,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { retryableLazy } from "@/lib/retryable-lazy"
 import { cn } from "@/lib/utils"
 
-const RecipePickerList = retryableLazy(() => import("./RecipePickerList").then((m) => ({ default: m.RecipePickerList })))
+const loadRecipePickerList = () => import("./RecipePickerList").then((m) => ({ default: m.RecipePickerList }))
+const RecipePickerList = retryableLazy(loadRecipePickerList)
 
 export function RecipePicker({ tab, className }: { tab: FormTab; className?: string }) {
   const { t } = useTranslation()
@@ -23,7 +24,18 @@ export function RecipePicker({ tab, className }: { tab: FormTab; className?: str
   const searchRef = useRef<HTMLInputElement>(null)
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="ghost" size="sm" className={cn("gap-1.5 text-muted-foreground", className)} title={t("Apply a recipe")} />}>
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn("gap-1.5 text-muted-foreground", className)}
+            title={t("Apply a recipe")}
+            onPointerEnter={() => void loadRecipePickerList().catch(() => {})}
+            onFocus={() => void loadRecipePickerList().catch(() => {})}
+          />
+        }
+      >
         <BookOpen aria-hidden />
         {t("Recipes")}
         <ChevronDown className="size-3.5 opacity-70" aria-hidden />
