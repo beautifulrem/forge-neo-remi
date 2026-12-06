@@ -8,9 +8,7 @@ from __future__ import annotations
 import contextlib
 import csv
 import os
-import platform
 import shutil
-import subprocess
 import zipfile
 from dataclasses import dataclass, field
 from typing import Any
@@ -259,19 +257,11 @@ def output_folder(kind: str) -> str:
 
 
 def open_folder(path: str) -> None:
-    """Open ``path`` in the file manager of the machine running the WebUI
-    (also behind ``util.open_folder``)."""
+    """Open ``path`` in the file manager of the machine running the WebUI."""
 
-    if not os.path.isdir(path):
-        raise GalleryError("the folder does not exist yet (it is created when an image is saved)", 404)
-    path = os.path.normpath(path)
-    system = platform.system()
-    if system == "Windows":
-        os.startfile(path)  # type: ignore[attr-defined]
-    elif system == "Darwin":
-        # `open` launches a folder that is a bundle (Some.app): only reveal those
-        subprocess.Popen(["open", "-R", path] if os.path.splitext(path.rstrip("/"))[1] else ["open", path])
-    elif "microsoft-standard-WSL2" in platform.uname().release:
-        subprocess.Popen(["explorer.exe", subprocess.check_output(["wslpath", "-w", path], text=True).strip()])
-    else:
-        subprocess.Popen(["xdg-open", path])
+    from remi import desktop
+
+    try:
+        desktop.open_folder(path)
+    except FileNotFoundError as error:
+        raise GalleryError(str(error), 404) from error

@@ -175,20 +175,24 @@ def test_open_folder_refuses_a_missing_folder(tmp_path):
     ],
 )
 def test_open_folder_uses_the_platforms_file_manager(tmp_path, monkeypatch, system, release, expected):
+    from remi import desktop
+
     calls = []
-    monkeypatch.setattr(gallery.platform, "system", lambda: system)
-    monkeypatch.setattr(gallery.platform, "uname", lambda: SimpleNamespace(release=release))
-    monkeypatch.setattr(gallery.subprocess, "Popen", calls.append)
-    monkeypatch.setattr(gallery.subprocess, "check_output", lambda command, text: "C:\\out\n" if command[0] == "wslpath" else pytest.fail(command))
+    monkeypatch.setattr(desktop.platform, "system", lambda: system)
+    monkeypatch.setattr(desktop.platform, "uname", lambda: SimpleNamespace(release=release))
+    monkeypatch.setattr(desktop.subprocess, "Popen", calls.append)
+    monkeypatch.setattr(desktop.subprocess, "check_output", lambda command, text: "C:\\out\n" if command[0] == "wslpath" else pytest.fail(command))
     gallery.open_folder(str(tmp_path) + "/")
     target = [str(tmp_path)] if expected == ["xdg-open"] else []
     assert calls == [expected + target]
 
 
 def test_open_folder_on_windows_starts_the_folder(tmp_path, monkeypatch):
+    from remi import desktop
+
     started = []
-    monkeypatch.setattr(gallery.platform, "system", lambda: "Windows")
-    monkeypatch.setattr(gallery.os, "startfile", started.append, raising=False)
+    monkeypatch.setattr(desktop.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(desktop.os, "startfile", started.append, raising=False)
     gallery.open_folder(str(tmp_path))
     assert started == [str(tmp_path)]
 

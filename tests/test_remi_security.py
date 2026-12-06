@@ -624,13 +624,14 @@ def test_folder_actions_are_for_a_browser_on_the_webui_machine(webui, tmp_path, 
 
 
 def test_macos_bundles_are_revealed_not_launched(monkeypatch, tmp_path):
+    from remi import desktop
     from remi.server import gallery
 
     bundle = tmp_path / "Calculator.app"
     bundle.mkdir()
     calls = []
-    monkeypatch.setattr(gallery.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(gallery.subprocess, "Popen", calls.append)
+    monkeypatch.setattr(desktop.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(desktop.subprocess, "Popen", calls.append)
     gallery.open_folder(str(bundle))
     gallery.open_folder(str(tmp_path))
     assert calls == [["open", "-R", str(bundle)], ["open", str(tmp_path)]]

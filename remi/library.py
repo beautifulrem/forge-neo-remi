@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from remi.compare import compare_outputs, diff_parameters, parse_infotext_fields
+from remi.desktop import reveal as reveal
 from remi.files import ID_RE, FileRecord, FileStore, close_db, connect, like_terms, path_inside, transaction
 from remi.ui.errors import ParamError, ValidationError
 from remi.ui.sentence import Sentence
@@ -1194,27 +1195,6 @@ def item_json(item: GalleryItem, iso: Callable[[float | None], str | None]) -> d
         "folder": item.folder,
         "infotext": record.infotext,
     }
-
-
-def reveal(path: str) -> None:
-    """Show ``path`` in the file manager of the machine running the WebUI
-    (selected where the platform can)."""
-
-    import platform
-    import subprocess
-
-    if not os.path.isfile(path):
-        raise FileNotFoundError(path)
-    system = platform.system()
-    if system == "Windows":
-        subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
-    elif system == "Darwin":
-        subprocess.Popen(["open", "-R", path])
-    elif "microsoft-standard-WSL2" in platform.uname().release:
-        windows = subprocess.check_output(["wslpath", "-w", path], text=True).strip()
-        subprocess.Popen(["explorer.exe", "/select,", windows])
-    else:
-        subprocess.Popen(["xdg-open", os.path.dirname(path)])
 
 
 def board_json(board: dict[str, Any], iso: Callable[[float | None], str | None]) -> dict[str, Any]:

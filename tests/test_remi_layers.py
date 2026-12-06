@@ -16,7 +16,6 @@ CLIENT_CODE = ("extensions-builtin", "scripts", "modules/processing_scripts", "r
 # WebUI glue in modules/ that is part of the server, each with its reason
 SERVER_GLUE = {
     "modules/extension_route_guard.py": "the A1111 extension route guard the server installs (bind address, local-client and login checks)",
-    "modules/util.py": "A1111's util.open_folder, delegating to the server's checked open-folder",
 }
 
 # `app.state.services`, and `getattr(app.state, "services")` with or without a default

@@ -150,14 +150,13 @@ def topological_sort(dependencies):
 
 def open_folder(path):
     """Open a folder in the file manager of the machine running the WebUI
-    (A1111 extensions call this; ``remi.server.gallery.open_folder``)."""
+    (A1111 extensions call this; delegates to ``remi.desktop.open_folder``)."""
 
-    from remi.server.gallery import GalleryError
-    from remi.server.gallery import open_folder as open_path
+    from remi import desktop
 
     try:
-        open_path(path)
-    except GalleryError as error:
+        desktop.open_folder(path)
+    except FileNotFoundError as error:
         print(f'Cannot open "{path}": {error}')
 
 
