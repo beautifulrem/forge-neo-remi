@@ -44,7 +44,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -940,8 +940,9 @@ def index_entries(data: dict[str, Any]) -> dict[str, Any]:
     """The index normalised: entries with ``installed`` marked, and the tag
     descriptions (``installed`` added)."""
 
-    names = {ext.name for ext in all_extensions()}
-    remotes = {normalize_git_url(ext.remote) for ext in all_extensions() if ext.remote}
+    installed = all_extensions()
+    names = {ext.name for ext in installed}
+    remotes = {normalize_git_url(ext.remote) for ext in installed if ext.remote}
     tags = {str(key): _text(value) for key, value in (data.get("tags") or {}).items()} if isinstance(data.get("tags"), dict) else {}
     items = []
     for order, entry in enumerate(data["extensions"]):
@@ -1093,10 +1094,9 @@ def _load_states() -> dict[str, dict[str, Any]]:
     config_states.list_config_states()
     states = {os.path.basename(state["filepath"]): state for state in _read_states(_states_dir())}
     legacy = _legacy_states_dir()
-    if legacy is None:
-        return dict(sorted(states.items(), key=lambda item: item[1]["created_at"], reverse=True))
-    for state in _read_states(legacy):
-        states.setdefault(os.path.basename(state["filepath"]), state)
+    if legacy is not None:
+        for state in _read_states(legacy):
+            states.setdefault(os.path.basename(state["filepath"]), state)
     return dict(sorted(states.items(), key=lambda item: item[1]["created_at"], reverse=True))
 
 
@@ -1106,14 +1106,16 @@ def _is_legacy(state: dict[str, Any]) -> bool:
 
 
 def state_summary(state: dict[str, Any]) -> dict[str, Any]:
-    webui = state.get("webui") if isinstance(state.get("webui"), dict) else {}
-    extensions = state.get("extensions") if isinstance(state.get("extensions"), dict) else {}
+    raw_webui = state.get("webui")
+    webui = raw_webui if isinstance(raw_webui, dict) else {}
+    raw_extensions = state.get("extensions")
+    extensions = raw_extensions if isinstance(raw_extensions, dict) else {}
     return {
         "id": os.path.basename(state.get("filepath", "")),
         "name": str(state.get("name") or "Config"),
         "created_at": iso(state.get("created_at")),
-        "webui_commit": (webui or {}).get("commit_hash"),
-        "extensions": len(extensions or {}),
+        "webui_commit": webui.get("commit_hash"),
+        "extensions": len(extensions),
     }
 
 
@@ -1175,7 +1177,7 @@ def config_state_detail(state_id: str) -> dict[str, Any]:
             rows.append({"name": name, "builtin": False, "saved": None, "current": _current_entry(ext)})
     return {
         **state_summary(state),
-        "webui": {"saved": _repo_entry(saved_webui or {}), "current": _repo_entry(current_webui)},
+        "webui": {"saved": _repo_entry(saved_webui), "current": _repo_entry(current_webui)},
         "items": rows,
     }
 
@@ -1317,6 +1319,80 @@ def record_startup_load_times(extensions_list: Iterable[Any] | None = None) -> d
     return times
 
 
+def _format_recent_error(entry: Mapping[str, Any]) -> dict[str, Any]:
+    timestamp = entry.get("timestamp")
+    return {
+        "kind": str(entry.get("kind") or "error"),
+        "message": str(entry.get("message") or ""),
+        "timestamp": iso(timestamp) if isinstance(timestamp, (int, float)) else (timestamp if isinstance(timestamp, str) else None),
+    }
+
+
+def _extension_diagnostic_item(
+    ext: Any,
+    *,
+    recorded: Mapping[str, Any],
+    startup_times: Mapping[str, float],
+    disabled_map: Mapping[str, list[dict[str, Any]]],
+    widgets: frozenset[str] | None,
+    capabilities: frozenset[str] | None,
+) -> tuple[dict[str, Any], bool]:
+    from remi.ui.manifest import ManifestValidationResult, load_manifest
+    from remi.ui.sentence import sentence_fields
+
+    name = str(ext.name)
+    enabled = bool(getattr(ext, "enabled", True))
+    builtin = bool(getattr(ext, "is_builtin", False))
+    path = getattr(ext, "path", "") or ""
+    mres = load_manifest(path, known_widgets=widgets, known_capabilities=capabilities) if path and os.path.isdir(path) else ManifestValidationResult(None, "missing", (), (), True)
+
+    rec = recorded.get(name)
+    if rec is not None:
+        load_time_ms = rec.load_time_ms if rec.load_time_ms is not None else startup_times.get(name)
+        hook_warnings, hook_errors = rec.hook_warnings, rec.hook_errors
+        action_errors, action_timeouts = rec.action_errors, rec.action_timeouts
+        last_error = rec.last_error
+        last_error_at = iso(rec.last_error_at) if rec.last_error_at else None
+        recent_errors = [_format_recent_error(entry) for entry in rec.recent_errors]
+    else:
+        load_time_ms = startup_times.get(name)
+        hook_warnings = hook_errors = action_errors = action_timeouts = 0
+        last_error = last_error_at = None
+        recent_errors = []
+
+    disabled_scripts = disabled_map.get(name, [])
+    if not enabled:
+        health = "disabled"
+    elif mres.status in ("invalid", "incompatible") or hook_errors > 0 or action_errors > 0 or action_timeouts > 0:
+        health = "error"
+    elif hook_warnings > 0 or disabled_scripts or mres.warnings:
+        health = "degraded"
+    else:
+        health = "healthy"
+
+    item = {
+        "name": name,
+        "enabled": enabled,
+        "builtin": builtin,
+        "health": health,
+        "load_time_ms": load_time_ms,
+        "hook_warnings": hook_warnings,
+        "hook_errors": hook_errors,
+        "action_errors": action_errors,
+        "action_timeouts": action_timeouts,
+        "last_error": last_error,
+        "last_error_at": last_error_at,
+        "recent_errors": recent_errors,
+        "manifest_status": mres.status,
+        "manifest": mres.manifest.to_dict() if mres.manifest is not None else None,
+        "manifest_errors": list(mres.errors),
+        "manifest_error_details": [{"message": str(error), **sentence_fields(error)} for error in mres.errors],
+        "manifest_warnings": list(mres.warnings),
+        "disabled_scripts": disabled_scripts,
+    }
+    return item, mres.manifest is not None
+
+
 def diagnostics_report(
     *,
     extensions_list: Iterable[Any] | None = None,
@@ -1327,10 +1403,8 @@ def diagnostics_report(
     A manifest's required widgets and capabilities are checked against
     ``known_widgets`` / ``known_capabilities`` when given."""
 
-    from remi.ui.manifest import ManifestValidationResult, load_manifest
     from remi.ui.manifest import diagnostics as collector
     from remi.ui.schema import SCHEMA_VERSION
-    from remi.ui.sentence import sentence_fields
     from remi.ui.version import REMI_API_VERSION
 
     exts = list(extensions_list) if extensions_list is not None else all_extensions()
@@ -1346,71 +1420,20 @@ def diagnostics_report(
 
     items: list[dict[str, Any]] = []
     summary = {"total": 0, "healthy": 0, "degraded": 0, "error": 0, "disabled": 0, "with_manifest": 0}
-
     for ext in exts:
-        name = str(ext.name)
-        enabled = bool(getattr(ext, "enabled", True))
-        builtin = bool(getattr(ext, "is_builtin", False))
-        path = getattr(ext, "path", "") or ""
-        if not path or not os.path.isdir(path):
-            mres = ManifestValidationResult(None, "missing", (), (), True)
-        else:
-            mres = load_manifest(path, known_widgets=widgets, known_capabilities=capabilities)
-
-        rec = recorded.get(name)
-        load_time_ms = rec.load_time_ms if rec and rec.load_time_ms is not None else startup_times.get(name)
-        hook_warnings = rec.hook_warnings if rec else 0
-        hook_errors = rec.hook_errors if rec else 0
-        action_errors = rec.action_errors if rec else 0
-        action_timeouts = rec.action_timeouts if rec else 0
-        last_error = rec.last_error if rec else None
-        last_error_at = iso(rec.last_error_at) if rec and rec.last_error_at else None
-        recent_errors = [
-            {
-                "kind": str(entry.get("kind") or "error"),
-                "message": str(entry.get("message") or ""),
-                "timestamp": iso(entry["timestamp"]) if isinstance(entry.get("timestamp"), (int, float)) else (entry.get("timestamp") if isinstance(entry.get("timestamp"), str) else None),
-            }
-            for entry in (rec.recent_errors if rec else ())
-        ]
-        disabled_scripts = disabled_map.get(name, [])
-
-        if not enabled:
-            health = "disabled"
-        elif mres.status in ("invalid", "incompatible") or hook_errors > 0 or action_errors > 0 or action_timeouts > 0:
-            health = "error"
-        elif hook_warnings > 0 or disabled_scripts or mres.warnings:
-            health = "degraded"
-        else:
-            health = "healthy"
-
-        summary["total"] += 1
-        summary[health] += 1
-        if mres.manifest is not None:
-            summary["with_manifest"] += 1
-
-        items.append(
-            {
-                "name": name,
-                "enabled": enabled,
-                "builtin": builtin,
-                "health": health,
-                "load_time_ms": load_time_ms,
-                "hook_warnings": hook_warnings,
-                "hook_errors": hook_errors,
-                "action_errors": action_errors,
-                "action_timeouts": action_timeouts,
-                "last_error": last_error,
-                "last_error_at": last_error_at,
-                "recent_errors": recent_errors,
-                "manifest_status": mres.status,
-                "manifest": mres.manifest.to_dict() if mres.manifest is not None else None,
-                "manifest_errors": list(mres.errors),
-                "manifest_error_details": [{"message": str(error), **sentence_fields(error)} for error in mres.errors],
-                "manifest_warnings": list(mres.warnings),
-                "disabled_scripts": disabled_scripts,
-            }
+        item, has_manifest = _extension_diagnostic_item(
+            ext,
+            recorded=recorded,
+            startup_times=startup_times,
+            disabled_map=disabled_map,
+            widgets=widgets,
+            capabilities=capabilities,
         )
+        summary["total"] += 1
+        summary[item["health"]] += 1
+        if has_manifest:
+            summary["with_manifest"] += 1
+        items.append(item)
 
     return {
         "api_version": REMI_API_VERSION,
