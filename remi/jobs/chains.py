@@ -20,12 +20,8 @@ new chain does not.
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import os
-import re
 import secrets
-import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -63,214 +59,30 @@ from remi.jobs.chain_store import (
 from remi.jobs.chain_store import (
     STAGE_HASH_VERSION as STAGE_HASH_VERSION,
 )
+from remi.jobs.fingerprint import (
+    _default_model_fingerprint as _default_model_fingerprint,
+)
+from remi.jobs.fingerprint import (
+    _file_identity as _file_identity,
+)
+from remi.jobs.fingerprint import (
+    _prompt_lora_identities as _prompt_lora_identities,
+)
+from remi.jobs.fingerprint import (
+    _resolve_lora_identity as _resolve_lora_identity,
+)
+from remi.jobs.fingerprint import (
+    _resolve_module_path as _resolve_module_path,
+)
+from remi.jobs.fingerprint import (
+    _resolve_vae_identity as _resolve_vae_identity,
+)
 from remi.jobs.queue import JobQueue, Submission
 from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, Job
 from remi.realtime import EventBus
 from remi.ui.sentence import Sentence
 
 log = logging.getLogger(__name__)
-
-_LORA_TAG_RE = re.compile(r"<(?:lora|lyco):([^:<>]+)(?::[^<>]*)?>", re.IGNORECASE)
-
-
-def _file_identity(path: Any) -> str:
-    try:
-        target = os.fspath(path)
-        stat = os.stat(target)
-    except (OSError, TypeError, ValueError):
-        return ""
-    if os.path.isdir(target):
-        digest = hashlib.sha256()
-        entries: list[tuple[str, int, int]] = []
-        try:
-            for root, dirs, files in os.walk(target):
-                dirs.sort()
-                for name in sorted(files):
-                    full = os.path.join(root, name)
-                    try:
-                        fst = os.stat(full, follow_symlinks=False)
-                    except OSError:
-                        continue
-                    rel = os.path.relpath(full, target).replace("\\", "/")
-                    entries.append((rel, fst.st_size, fst.st_mtime_ns))
-        except OSError:
-            return f"{stat.st_size}:{stat.st_mtime_ns}"
-        for rel, size, mtime_ns in entries:
-            digest.update(f"{rel}\0{size}\0{mtime_ns}\n".encode("utf-8", "surrogateescape"))
-        return f"dir:{digest.hexdigest()[:24]}"
-    return f"{stat.st_size}:{stat.st_mtime_ns}"
-
-
-def _find_in_dirs(name: str, search_dirs: Sequence[Any], *, allow_dirs: bool = False) -> str | None:
-    base = os.path.basename(name)
-    for root_dir in search_dirs:
-        if not root_dir or not os.path.isdir(root_dir):
-            continue
-        direct = os.path.join(root_dir, name)
-        if os.path.exists(direct):
-            return direct
-        for cur, dirs, files in os.walk(root_dir):
-            if base in files or (allow_dirs and base in dirs):
-                return os.path.join(cur, base)
-    return None
-
-
-def _resolve_module_path(entry: Any) -> str | None:
-    if not isinstance(entry, (str, os.PathLike)):
-        return None
-    text = os.fspath(entry).strip()
-    if not text:
-        return None
-    if os.path.exists(text):
-        return text
-    main_entry = sys.modules.get("modules_forge.main_entry")
-    if main_entry is not None:
-        module_list = getattr(main_entry, "module_list", None) or {}
-        for key in (text, os.path.basename(text)):
-            candidate = module_list.get(key)
-            if candidate and os.path.exists(candidate):
-                return os.fspath(candidate)
-    try:
-        from modules import paths, shared
-
-        cmd_opts = getattr(shared, "cmd_opts", None)
-        search_dirs = [
-            os.path.join(paths.models_path, "VAE"),
-            os.path.join(paths.models_path, "text_encoder"),
-            *(getattr(cmd_opts, "vae_dirs", None) or ()),
-            *(getattr(cmd_opts, "text_encoder_dirs", None) or ()),
-        ]
-        return _find_in_dirs(text, search_dirs, allow_dirs=True)
-    except Exception:
-        return None
-
-
-def _resolve_vae_identity(vae_name: str) -> str:
-    if not vae_name or vae_name in ("None", "Automatic"):
-        return ""
-    if os.path.exists(vae_name):
-        return _file_identity(vae_name)
-    sd_vae = sys.modules.get("modules.sd_vae")
-    if sd_vae is not None:
-        vae_dict = getattr(sd_vae, "vae_dict", None) or {}
-        candidate = vae_dict.get(vae_name) or vae_dict.get(os.path.basename(vae_name))
-        if candidate and os.path.exists(candidate):
-            return _file_identity(candidate)
-    try:
-        from modules import paths, shared
-
-        search_dirs = [
-            os.path.join(paths.models_path, "VAE"),
-            *(getattr(getattr(shared, "cmd_opts", None), "vae_dirs", None) or ()),
-        ]
-        found = _find_in_dirs(vae_name, search_dirs)
-        if found is not None:
-            return _file_identity(found)
-    except Exception:
-        pass
-    return ""
-
-
-def _resolve_lora_identity(name: str) -> str:
-    clean = name.strip()
-    if not clean or clean == "None":
-        return ""
-    if os.path.exists(clean):
-        return _file_identity(clean)
-    networks_mod = sys.modules.get("networks")
-    if networks_mod is not None:
-        for attr in ("available_networks", "available_network_aliases"):
-            mapping = getattr(networks_mod, attr, None) or {}
-            entry = mapping.get(clean) or mapping.get(os.path.splitext(clean)[0])
-            filename = getattr(entry, "filename", None) if entry is not None else None
-            if filename and os.path.exists(filename):
-                return _file_identity(filename)
-    try:
-        from modules import paths, shared
-
-        cmd_opts = getattr(shared, "cmd_opts", None)
-        lora_dirs = [
-            getattr(cmd_opts, "lora_dir", None),
-            getattr(cmd_opts, "lyco_dir_backcompat", None),
-            os.path.join(paths.models_path, "Lora"),
-        ]
-        stem = os.path.splitext(os.path.basename(clean))[0]
-        for root_dir in lora_dirs:
-            if not root_dir or not os.path.isdir(root_dir):
-                continue
-            for cur, _dirs, files in os.walk(root_dir):
-                for fname in files:
-                    if fname == clean or os.path.splitext(fname)[0] == stem:
-                        return _file_identity(os.path.join(cur, fname))
-    except Exception:
-        pass
-    return ""
-
-
-def _prompt_lora_identities(*texts: str | None) -> str:
-    names: set[str] = set()
-    for text in texts:
-        if isinstance(text, str) and text:
-            for match in _LORA_TAG_RE.finditer(text):
-                name = match.group(1).strip()
-                if name:
-                    names.add(name)
-    if not names:
-        return ""
-    resolved = [f"{name}@{_resolve_lora_identity(name)}" for name in sorted(names)]
-    return ",".join(resolved)
-
-
-def _default_model_fingerprint() -> str:
-    """What the loaded model and the settings that change every image amount to.
-
-    The checkpoint, VAE, additional modules (including sharded HF directories),
-    and active global LoRA go in by name and file identity, so a file replaced
-    under the same name does not reuse old outputs."""
-
-    try:
-        from remi.setting_values import setting
-
-        checkpoint = str(setting("sd_model_checkpoint", "") or "")
-        identity = ""
-        try:
-            from modules import sd_models
-
-            info = sd_models.get_closet_checkpoint_match(checkpoint) if checkpoint else None
-            if info is not None:
-                checkpoint = str(getattr(info, "name", None) or checkpoint)
-                identity = _file_identity(getattr(info, "filename", None))
-        except Exception:
-            pass
-        modules = setting("forge_additional_modules", []) or []
-        module_parts: list[str] = []
-        for mod in modules:
-            resolved = _resolve_module_path(mod)
-            module_parts.append(f"{mod}@{_file_identity(resolved or mod)}")
-        vae = str(setting("sd_vae", "") or "")
-        vae_id = _resolve_vae_identity(vae)
-        sd_lora = str(setting("sd_lora", "") or "")
-        lora_id = _resolve_lora_identity(sd_lora) if sd_lora and sd_lora != "None" else ""
-        parts = [
-            checkpoint,
-            identity,
-            setting("forge_preset", "") or "",
-            setting("forge_unet_storage_dtype", "") or "",
-            f"{vae}@{vae_id}" if vae else "",
-            ",".join(sorted(module_parts)),
-            f"{sd_lora}@{lora_id}" if sd_lora and sd_lora != "None" else "",
-            setting("CLIP_stop_at_last_layers") or "",
-            setting("emphasis") or "",
-            setting("eta_noise_seed_delta") or "",
-            setting("randn_source") or "",
-            setting("s_min_uncond") or "",
-            setting("upcast_sampling") or "",
-            setting("extra_networks_default_multiplier") or "",
-        ]
-        return "|".join(str(p) for p in parts)
-    except Exception:
-        return ""
-
 
 UpsamplerFunc = Callable[[StageRun, str | None, Sequence[str]], str]
 

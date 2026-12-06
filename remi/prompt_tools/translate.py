@@ -141,23 +141,48 @@ def _libretranslate(config: ProviderConfig, texts: Sequence[str], target: str, p
     return [str(item) for item in translated]
 
 
+def _openai_chat(
+    config: ProviderConfig,
+    messages: list[dict[str, Any]],
+    *,
+    temperature: float,
+    max_tokens: int | None = None,
+    post: Post = _http_post,
+) -> Any:
+    """POST a chat completion request to an OpenAI-compatible endpoint and
+    return ``choices[0].message.content``."""
+
+    headers = {"Content-Type": "application/json"}
+    if config.key.strip():
+        headers["Authorization"] = f"Bearer {config.key.strip()}"
+    body: dict[str, Any] = {
+        "model": config.model.strip(),
+        "temperature": float(temperature),
+        "messages": messages,
+    }
+    if max_tokens is not None and int(max_tokens) > 0:
+        body["max_tokens"] = int(max_tokens)
+    base = config.url.rstrip("/")
+    url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+    data = post(url, headers, body)
+    try:
+        return data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as error:
+        raise TranslationError(Sentence("unexpected chat completion answer")) from error
+
+
 def _openai(config: ProviderConfig, texts: Sequence[str], target: str, post: Post) -> list[str]:
     instructions = (
         f"Translate each item of the JSON array into {language_name(target)}. The items are Stable Diffusion prompt tags or phrases: "
         "keep them short, keep booru tag conventions, keep any text that is already in the target language unchanged, "
         "and answer with only a JSON array of strings of the same length and order."
     )
-    headers = {"Content-Type": "application/json"}
-    if config.key.strip():
-        headers["Authorization"] = f"Bearer {config.key.strip()}"
-    body = {"model": config.model.strip(), "temperature": 0, "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": json.dumps(list(texts), ensure_ascii=False)}]}
-    base = config.url.rstrip("/")
-    url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
-    data = post(url, headers, body)
-    try:
-        content = data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as error:
-        raise TranslationError(Sentence("unexpected chat completion answer")) from error
+    content = _openai_chat(
+        config,
+        [{"role": "system", "content": instructions}, {"role": "user", "content": json.dumps(list(texts), ensure_ascii=False)}],
+        temperature=0,
+        post=post,
+    )
     # the first "[" through the last "]" (what re.search(r"\[.*\]", DOTALL) found, in linear time)
     text = str(content)
     start, end = text.find("["), text.rfind("]")
@@ -258,22 +283,13 @@ def generate_prompt(
                 parts.append({"type": "image_url", "image_url": {"url": image_url.strip()}})
         if len(parts) > 1:
             user_content = parts
-    headers = {"Content-Type": "application/json"}
-    if config.key.strip():
-        headers["Authorization"] = f"Bearer {config.key.strip()}"
-    body: dict[str, Any] = {
-        "model": config.model.strip(),
-        "temperature": float(temperature),
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
-    }
-    if max_tokens is not None and int(max_tokens) > 0:
-        body["max_tokens"] = int(max_tokens)
-    base = config.url.rstrip("/")
-    data = post(base if base.endswith("/chat/completions") else f"{base}/chat/completions", headers, body)
-    try:
-        content = data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as error:
-        raise TranslationError(Sentence("unexpected chat completion answer")) from error
+    content = _openai_chat(
+        config,
+        [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
+        temperature=temperature,
+        max_tokens=max_tokens,
+        post=post,
+    )
     if isinstance(content, list):
         content = "".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
     prompt = _clean_prompt(str(content or ""), preserve_newlines=preserve_newlines)
