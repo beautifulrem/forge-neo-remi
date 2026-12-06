@@ -19,7 +19,6 @@ from lib_stage_scheduler.options import (
     CURVE_SMOOTH,
     PART_ALLOW,
     PART_BAN,
-    PRESET_CHARACTER_ALLOW,
     PRESET_PARTS,
     STAGE_CHARACTER,
     STAGE_CHOICES,
@@ -162,15 +161,6 @@ def _primary_template_part(config: dict, fallback_stage=STAGE_CHARACTER) -> dict
     return _normalize_template_part(part) or part
 
 
-def _template_preset_value(config: dict) -> str:
-    parts = _template_parts(config)
-    if len(parts) == 1:
-        preset_name = _part_preset_name(parts[0])
-        if preset_name:
-            return preset_name
-    return _part_preset_name(_primary_template_part(config)) or PRESET_CHARACTER_ALLOW
-
-
 def _parts_from_presets(presets) -> tuple[list[dict], str | None]:
     selected = [str(item).strip() for item in (presets or []) if str(item).strip()]
     if not selected:
@@ -190,16 +180,6 @@ def _parts_from_presets(presets) -> tuple[list[dict], str | None]:
         parts.append(part)
 
     return parts, None
-
-
-def _presets_from_template(name: str) -> list[str]:
-    config = _template_config(name)
-    parts = _template_parts(config)
-    presets = [_part_preset_name(part) for part in parts]
-    presets = [preset for preset in presets if preset]
-    if presets:
-        return presets
-    return [_template_preset_value(config)]
 
 
 def _template_stage_from_name(name: str, fallback=STAGE_CHARACTER) -> str:

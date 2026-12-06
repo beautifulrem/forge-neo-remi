@@ -148,14 +148,6 @@ def branch_factors(timestep, cond_or_uncond, scales):
     return factors.repeat_interleave(timestep.shape[0] // chunks)
 
 
-def branch_timesteps(timestep, cond_or_uncond, scales):
-    """``timestep`` (one sigma per row of a model call) with each branch's rows scaled by its factor
-    in ``scales`` (see ``branch_factors``)."""
-
-    factors = branch_factors(timestep, cond_or_uncond, scales)
-    return timestep if factors is None else timestep * factors
-
-
 def probe_call_args(args):
     """``args`` of a model call marked as a measurement (``PROBE_CALL_KEY`` in its
     ``transformer_options``): features that collect from the model's forwards skip it."""
