@@ -1,25 +1,9 @@
 import os
-from collections import namedtuple
 
 import torch
 
 from backend.utils import load_torch_file
 from modules import devices, errors, hashes, sd_models, shared  # noqa
-
-TextualInversionTemplate = namedtuple("TextualInversionTemplate", ["name", "path"])
-textual_inversion_templates = {}
-
-
-def list_textual_inversion_templates():
-    textual_inversion_templates.clear()
-
-    for root, _, fns in os.walk(shared.cmd_opts.textual_inversion_templates_dir):
-        for fn in fns:
-            path = os.path.join(root, fn)
-
-            textual_inversion_templates[fn] = TextualInversionTemplate(fn, path)
-
-    return textual_inversion_templates
 
 
 class Embedding:
@@ -36,9 +20,6 @@ class Embedding:
         self.filename = None
         self.hash = None
         self.shorthash = None
-
-    def save(self, *args, **kwargs):
-        raise NotImplementedError()
 
     def checksum(self):
         if self.cached_checksum is not None:
@@ -192,34 +173,6 @@ class EmbeddingDatabase:
                 return embedding, len(ids)
 
         return None, None
-
-
-def create_embedding(name, num_vectors_per_token, overwrite_old, init_text="*"):
-    cond_model = shared.sd_model.cond_stage_model
-
-    with devices.autocast():
-        cond_model([""])  # will send cond model to GPU if lowvram/medvram is active
-
-    # cond_model expects at least some text, so we provide '*' as backup.
-    embedded = cond_model.encode_embedding_init_text(init_text or "*", num_vectors_per_token)
-    vec = torch.zeros((num_vectors_per_token, embedded.shape[1]), device=devices.device)
-
-    # Only copy if we provided an init_text, otherwise keep vectors as zeros
-    if init_text:
-        for i in range(num_vectors_per_token):
-            vec[i] = embedded[i * int(embedded.shape[0]) // num_vectors_per_token]
-
-    # Remove illegal characters from name.
-    name = "".join(x for x in name if (x.isalnum() or x in "._- "))
-    fn = os.path.join(shared.cmd_opts.embeddings_dir, f"{name}.pt")
-    if not overwrite_old:
-        assert not os.path.exists(fn), f"file {fn} already exists"
-
-    embedding = Embedding(vec, name)
-    embedding.step = 0
-    embedding.save(fn)
-
-    return fn
 
 
 def create_embedding_from_data(data, name, filename="unknown embedding file", filepath=None):

@@ -188,17 +188,6 @@ def confirm_modules_or_none(p: StableDiffusionProcessing, xs: list[str]):
             raise RuntimeError(f'Unknown Module: "{x}"')
 
 
-def confirm_range(min_val: float, max_val: float, axis_label: str):
-    """Generates a AxisOption.confirm() function that checks all values are within the specified range."""
-
-    def confirm_range_fun(p: StableDiffusionProcessing, xs: list[float]):
-        for x in xs:
-            if not (max_val >= x >= min_val):
-                raise ValueError(f'"{axis_label}" value "{x}" is out of range [{min_val}, {max_val}]')
-
-    return confirm_range_fun
-
-
 def refresh_loading_params_for_xyz_grid():
     """
     Refreshes the loading parameters for the model,
@@ -871,8 +860,6 @@ class Script(scripts.Script):
             z_values = list_to_csv_string(z_values_dropdown)
         zs = process_axis(z_opt, z_values, z_values_dropdown)
 
-        # this could be moved to common code, but unlikely to be ever triggered anywhere else
-        Image.MAX_IMAGE_PIXELS = None  # disable check in Pillow and rely on check below to allow large custom image sizes
         grid_mp = round(len(xs) * len(ys) * len(zs) * p.width * p.height / 1000000)
         assert grid_mp < opts.img_max_size_mp, f"Error: Resulting grid would be too large ({grid_mp} MPixels) (max configured size is {opts.img_max_size_mp} MPixels)"
 
@@ -1010,8 +997,13 @@ class Script(scripts.Script):
 
             return res
 
-        with SharedSettingsStackHelper():
-            processed = draw_xyz_grid(p, xs=xs, ys=ys, zs=zs, x_labels=[x_opt.format_value(p, x_opt, x) for x in xs], y_labels=[y_opt.format_value(p, y_opt, y) for y in ys], z_labels=[z_opt.format_value(p, z_opt, z) for z in zs], cell=cell, draw_legend=draw_legend, include_lone_images=include_lone_images, include_sub_grids=include_sub_grids, first_axes_processed=first_axes_processed, second_axes_processed=second_axes_processed, margin_size=margin_size)
+        prev_max_image_pixels = Image.MAX_IMAGE_PIXELS
+        Image.MAX_IMAGE_PIXELS = None  # rely on the opts.img_max_size_mp check above for large grids
+        try:
+            with SharedSettingsStackHelper():
+                processed = draw_xyz_grid(p, xs=xs, ys=ys, zs=zs, x_labels=[x_opt.format_value(p, x_opt, x) for x in xs], y_labels=[y_opt.format_value(p, y_opt, y) for y in ys], z_labels=[z_opt.format_value(p, z_opt, z) for z in zs], cell=cell, draw_legend=draw_legend, include_lone_images=include_lone_images, include_sub_grids=include_sub_grids, first_axes_processed=first_axes_processed, second_axes_processed=second_axes_processed, margin_size=margin_size)
+        finally:
+            Image.MAX_IMAGE_PIXELS = prev_max_image_pixels
 
         # reset loading params to previous state
         refresh_loading_params_for_xyz_grid()
