@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from remi.ui.errors import ParamError, Refused, SchemaError, ValidationError
+from remi.ui.errors import DomainError, ParamError, SchemaError, ValidationError
 from remi.ui.sentence import Sentence
 from remi.ui.types import Patch, PatchEntry
 
@@ -130,21 +130,16 @@ def call_action(owner: Any, name: str, ctx: ActionContext, values: Mapping[str, 
 
 def _answered(error: BaseException) -> bool:
     """An error Remi answers as the request's fault (a 4xx), not as the
-    extension's: an ``HTTPException``, a rejected upload (``FileError``), a
-    queue operation that cannot be done (``JobError``), another refused
-    operation (``Refused``). A status on any other
-    error is someone else's: an action whose call to a remote service got a 401
-    or a 429 back (``urllib``'s ``HTTPError.status``, an SDK's
-    ``status_code``) has failed."""
+    extension's: an ``HTTPException`` or a :class:`DomainError` (``FileError``,
+    ``JobError``, ``Refused``, ...). A status on any other error is someone
+    else's: an action whose call to a remote service got a 401 or a 429 back
+    (``urllib``'s ``HTTPError.status``, an SDK's ``status_code``) has failed."""
 
     from starlette.exceptions import HTTPException
 
-    from remi.files import FileError
-    from remi.jobs import JobError  # imported here: the job queue imports remi.ui
-
     if isinstance(error, HTTPException):
         status = error.status_code
-    elif isinstance(error, (FileError, JobError, Refused)):
+    elif isinstance(error, DomainError):
         status = error.status
     else:
         return False

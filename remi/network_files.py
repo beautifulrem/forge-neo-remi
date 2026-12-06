@@ -24,7 +24,7 @@ from typing import IO, TYPE_CHECKING, Any
 from remi import network_metadata as nm
 from remi.image_meta import utf8_text
 from remi.setting_values import MAX_NESTING, nested_deeper
-from remi.ui.errors import Refused
+from remi.ui.errors import DomainError, Refused
 from remi.ui.sentence import Sentence
 
 if TYPE_CHECKING:
@@ -38,8 +38,8 @@ PREVIEW_SIZE = 1024
 PLACEHOLDER_SIZE = 16
 
 
-class NetworkError(LookupError):
-    pass
+class NetworkError(DomainError, LookupError):
+    status = 404
 
 
 class NetworkReadOnly(Refused):

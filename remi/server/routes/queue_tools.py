@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
 from pydantic import Field, model_validator
 
@@ -131,7 +131,7 @@ def import_sources() -> list[dict[str, Any]]:
 
 @router.post("/queue/import/{source}", response_model=ImportReport, responses={404: {"model": m.Detail}, 422: {"model": m.Detail}}, summary="Import a replaced extension's queue and history (idempotent)")
 async def import_queue(source: ImportSource, services: ServicesDep, user: UserDep) -> dict[str, Any]:
-    from remi.jobs.importers import Importer, ImportFailed
+    from remi.jobs.importers import Importer
 
     def run() -> dict[str, Any]:
         report = Importer(services.queue, user=user).run(source).json()
@@ -139,7 +139,4 @@ async def import_queue(source: ImportSource, services: ServicesDep, user: UserDe
             report["path"] = None
         return report
 
-    try:
-        return await run_in_threadpool(run)
-    except ImportFailed as error:
-        raise HTTPException(status_code=error.status, detail=str(error)) from error
+    return await run_in_threadpool(run)

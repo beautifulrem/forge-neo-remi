@@ -7,10 +7,10 @@ import os
 import threading
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.concurrency import run_in_threadpool
 
-from remi.networks import NetworkError, SidecarUnreadable
+from remi.networks import SidecarUnreadable
 from remi.server import models as m
 from remi.server import network_models as nm
 from remi.server.deps import Responses, ServicesDep, not_found, require_local_folders
@@ -27,16 +27,6 @@ WRITE_ERRORS: Responses = {**ERRORS, 409: {"model": m.Detail, "description": "th
 Folder = Annotated[str | None, Query(description="only items in this folder (relative path) and its subfolders")]
 Archs = Annotated[list[str] | None, Query(description="architecture names (``unknown``: items without one); any of them")]
 Compatible = Annotated[bool, Query(description="only items for the current UI preset's architecture (or unknown)")]
-
-
-def _guard(call: Any) -> Any:
-    """``call()``, a missing kind or item as 404. An item without a model file
-    (``NetworkReadOnly``, 409) is answered with its sentence by the app."""
-
-    try:
-        return call()
-    except NetworkError as error:
-        raise not_found(str(error)) from error
 
 
 def _archs(values: list[str] | None) -> list[str]:
@@ -78,25 +68,25 @@ def search(
     sort: str = Query("name", pattern="^(name|date|created|size|path|mtime)$", description="``date``: modified, ``created``: added; ``mtime`` is ``date``"),
     order: str = Query("asc", pattern="^(asc|desc)$"),
 ) -> dict[str, Any]:
-    items, next_cursor, total = _guard(lambda: services.networks.search(kind, query=q, cursor=cursor, offset=offset, limit=limit, sort=sort, descending=order == "desc", folder=folder, archs=_archs(arch), compatible=compatible))
+    items, next_cursor, total = services.networks.search(kind, query=q, cursor=cursor, offset=offset, limit=limit, sort=sort, descending=order == "desc", folder=folder, archs=_archs(arch), compatible=compatible)
     return {"items": items, "next_cursor": next_cursor, "total": total}
 
 
 @router.get("/networks/{kind}/facets", response_model=nm.NetworkFacets, responses=ERRORS, summary="Folder tree and architecture counts for the filters")
 def facets(kind: str, services: ServicesDep, folder: Folder = None, arch: Archs = None, compatible: Compatible = False, q: str | None = None) -> dict[str, Any]:
-    return _guard(lambda: services.networks.facets(kind, query=q, folder=folder, archs=_archs(arch), compatible=compatible))
+    return services.networks.facets(kind, query=q, folder=folder, archs=_archs(arch), compatible=compatible)
 
 
 @router.post("/networks/{kind}/refresh", response_model=m.Ok, responses=ERRORS, summary="Re-scan a kind")
 async def refresh(kind: str, services: ServicesDep) -> dict[str, Any]:
-    await run_in_threadpool(_guard, lambda: services.networks.refresh(kind))
+    await run_in_threadpool(services.networks.refresh, kind)
     services.bus.publish("networks.changed", kind=kind)
     return {"ok": True}
 
 
 @router.get("/networks/{kind}/{name:path}/meta", response_model=nm.NetworkMeta, responses=ERRORS, summary="An item with its file metadata, training facts and dataset tags, and user metadata")
 def meta(kind: str, name: str, services: ServicesDep) -> dict[str, Any]:
-    return _guard(lambda: services.networks.meta(kind, name))
+    return services.networks.meta(kind, name)
 
 
 @router.patch(
@@ -109,7 +99,7 @@ def edit_meta(kind: str, name: str, body: nm.UserMetadataPatch, services: Servic
     from remi.ui import ValidationError
 
     try:
-        result = _guard(lambda: services.networks.update_user_metadata(kind, name, body.user_metadata, replace=body.replace))
+        result = services.networks.update_user_metadata(kind, name, body.user_metadata, replace=body.replace)
     except SidecarUnreadable as error:
         log.warning("not editing the metadata of %s/%s: %s", kind, name, error)
         file = os.path.basename(error.path)
@@ -142,20 +132,15 @@ def set_preview(kind: str, name: str, body: nm.PreviewRequest, services: Service
         log.debug("cannot read the preview image: %s", error)  # (the message may name the file)
         raise Refused(Sentence("cannot read the image"), 422) from error
     with image:
-        result = _guard(lambda: services.networks.set_preview(kind, name, image))
+        result = services.networks.set_preview(kind, name, image)
     services.bus.publish("networks.changed", kind=kind)
     return result
 
 
 @router.post("/networks/{kind}/{name:path}/open-folder", response_model=m.Ok, responses={**WRITE_ERRORS, 403: {"model": m.Detail}}, summary="Open the item's folder in the file manager of the WebUI machine")
 def open_folder(kind: str, name: str, services: ServicesDep, request: Request) -> dict[str, Any]:
-    from remi.server.gallery import GalleryError
     from remi.server.gallery import open_folder as open_path
 
     require_local_folders(request)
-    folder = _guard(lambda: services.networks.folder_of(kind, name))
-    try:
-        open_path(folder)
-    except GalleryError as error:
-        raise HTTPException(status_code=error.status, detail=str(error)) from error
+    open_path(services.networks.folder_of(kind, name))
     return {"ok": True}

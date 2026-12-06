@@ -24,6 +24,7 @@ from typing import Any
 
 from remi.files import FileStore
 from remi.sqlite_util import SqliteStore, like_pattern, transaction
+from remi.ui.errors import DomainError
 from remi.ui.sentence import Sentence
 
 log = logging.getLogger(__name__)
@@ -34,15 +35,15 @@ VALID_TABS = ("txt2img", "img2img", "extras")
 MAX_IMPORT_RECIPES = 500
 
 
-class RecipeError(ValueError):
+class RecipeError(DomainError, ValueError):
     """A recipe validation or state error with an HTTP status code. Its
     ``message`` is a :class:`Sentence`: the error body carries its template,
     which the UI translates."""
 
+    status = 422
+
     def __init__(self, message: Sentence, status: int = 422) -> None:
-        super().__init__(message)
-        self.message = message
-        self.status = status
+        super().__init__(message, status)
 
 
 @dataclass

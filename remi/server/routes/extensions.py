@@ -9,43 +9,23 @@ refused with 403 when extension access is disabled (``--listen`` & co.
 without ``--enable-insecure-extension-access``): an extension is arbitrary
 code. Git and file work runs off the event loop.
 
-Errors are ``{"detail", "template", "params"}`` (:class:`AdminRoute`):
+Errors are ``{"detail", "template", "params"}`` (via :class:`~remi.ui.errors.DomainError`):
 ``detail`` is the English message, ``template`` its translatable text with
 ``{{name}}`` placeholders.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine
 from typing import Any
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 
 from remi import extensions_admin as admin
 from remi.server import models as m
 from remi.server.deps import Responses
 
-
-class AdminRoute(APIRoute):
-    """Answers :class:`~remi.extensions_admin.AdminError` with its status and
-    ``{"detail", "template", "params"}``."""
-
-    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        handler = super().get_route_handler()
-
-        async def route(request: Request) -> Response:
-            try:
-                return await handler(request)
-            except admin.AdminError as error:
-                return JSONResponse(status_code=error.status, content=error.to_json())
-
-        return route
-
-
-router = APIRouter(route_class=AdminRoute)
+router = APIRouter()
 
 ERRORS: Responses = {403: {"model": m.AdminErrorBody}, 404: {"model": m.AdminErrorBody}, 422: {"model": m.AdminErrorBody}}
 GIT_ERRORS: Responses = {**ERRORS, 502: {"model": m.AdminErrorBody}}

@@ -51,6 +51,7 @@ from typing import Any
 
 from remi.files import readonly_uri
 from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, QUEUED, Job
+from remi.ui.errors import DomainError
 
 log = logging.getLogger(__name__)
 
@@ -123,12 +124,13 @@ def note(message: str, **values: str | int) -> Note:
     return {"message": message, "values": values}
 
 
-class ImportFailed(ValueError):
+class ImportFailed(DomainError, ValueError):
     """An import that cannot start (no database, unreadable file)."""
 
+    status = 404
+
     def __init__(self, message: str, status: int = 404):
-        super().__init__(message)
-        self.status = status
+        super().__init__(message, status)
 
 
 @dataclass

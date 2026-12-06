@@ -13,7 +13,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 from starlette.responses import FileResponse
 
-from remi.files import FileError, FileRecord
+from remi.files import FileRecord
 from remi.library import gallery_for
 from remi.server import models as m
 from remi.server.deps import ServicesDep, iso, not_found, require_local_folders
@@ -86,10 +86,7 @@ async def upload(request: Request, services: ServicesDep) -> dict[str, Any]:
         def store() -> FileRecord:
             return services.files.add_upload(iter(lambda: file.file.read(1024 * 1024), b""), file.filename)
 
-        try:
-            record = await run_in_threadpool(store)
-        except FileError as error:
-            raise HTTPException(status_code=error.status, detail=str(error)) from error
+        record = await run_in_threadpool(store)
     finally:
         for _key, value in form.multi_items():
             if isinstance(value, UploadFile):
@@ -146,8 +143,6 @@ def get_thumb(file_id: str, services: ServicesDep, w: int | None = Query(None, g
         return Response(status_code=304, headers=headers)
     try:
         path = services.files.thumbnail(record, width)
-    except FileError as error:
-        raise HTTPException(status_code=error.status, detail=str(error)) from error
     except Image.DecompressionBombError as error:
         raise HTTPException(status_code=415, detail="the image has too many pixels to read") from error
     except OSError as error:
@@ -176,27 +171,20 @@ def delete_output(file_id: str, services: ServicesDep, delete_file: bool = False
 
 @router.post("/outputs/save", response_model=m.SaveResult, responses={404: {"model": m.Detail}, 415: {"model": m.Detail}}, summary='Save copies to the "Save" folder (`outdir_save`, log.csv); `zip` also packs them')
 def save_outputs(body: m.SaveRequest, services: ServicesDep) -> dict[str, Any]:
-    from remi.server.gallery import GalleryError
     from remi.server.gallery import save_outputs as save
 
     records = [_output(services, file_id) for file_id in dict.fromkeys(body.ids)]
-    try:
-        result = save(records, make_zip=body.zip)
-    except GalleryError as error:
-        raise HTTPException(status_code=error.status, detail=str(error)) from error
+    result = save(records, make_zip=body.zip)
     archive = services.files.register_path(result.zip_path, kind="export") if result.zip_path else None
     return {"saved": result.saved, "zip": archive.id if archive else None}
 
 
 @router.post("/outputs/open-folder", response_model=m.Ok, responses={403: {"model": m.Detail}, 404: {"model": m.Detail}}, summary="Open an output folder in the file manager of the WebUI machine")
 def open_output_folder(body: m.OpenFolderRequest, request: Request) -> dict[str, Any]:
-    from remi.server.gallery import GalleryError, open_folder, output_folder
+    from remi.server.gallery import open_folder, output_folder
 
     require_local_folders(request)
-    try:
-        open_folder(output_folder(body.folder))
-    except GalleryError as error:
-        raise HTTPException(status_code=error.status, detail=str(error)) from error
+    open_folder(output_folder(body.folder))
     return {"ok": True}
 
 

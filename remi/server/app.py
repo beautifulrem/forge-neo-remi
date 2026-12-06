@@ -26,9 +26,6 @@ from starlette.middleware import Middleware
 from starlette.requests import HTTPConnection
 from starlette.types import Scope
 
-from remi.files import FileError
-from remi.jobs import JobError
-from remi.recipes import RecipeError
 from remi.server.api_docs import add_docs_routes
 from remi.server.auth import BASE_HEADERS, PUBLIC_PATHS, Auth, BaseHeadersMiddleware, SecurityMiddleware, credentials_from_cmd_opts, load_secret, route_path
 from remi.server.limits import PUBLIC_BODY_LIMIT, BodyLimitMiddleware, body_limit
@@ -38,7 +35,7 @@ from remi.server.spa import DIST, RetiredApis, Spa
 from remi.server.ws import Hub
 from remi.setting_values import encodable
 from remi.ui import ParamError, ValidationError
-from remi.ui.errors import Refused, UnusableModel
+from remi.ui.errors import DomainError, UnusableModel
 from remi.ui.sentence import error_fields
 
 log = logging.getLogger(__name__)
@@ -198,10 +195,9 @@ def _validation_error(request: Request, error: ValidationError) -> JSONResponse:
     return ErrorResponse(status_code=422, content=error.to_json())
 
 
-def _refused(request: Request, error: JobError | RecipeError | Refused) -> JSONResponse:
-    """A queue, pipeline, recipe or other operation the server refuses: its
-    sentence in English (``detail``) and its template and values, which the UI
-    translates."""
+def _domain_error(request: Request, error: DomainError) -> JSONResponse:
+    """A domain operation the server refuses: its English ``detail`` plus
+    ``template``/``params`` whenever its message is a translatable ``Sentence``."""
 
     return ErrorResponse(status_code=error.status, content={"detail": str(error), **error_fields(error.message)})
 
@@ -249,10 +245,6 @@ def _listing_request_422s(app: FastAPI) -> Callable[[], dict[str, Any]]:
         return document
 
     return openapi
-
-
-def _file_error(request: Request, error: FileError) -> JSONResponse:
-    return ErrorResponse(status_code=error.status, content={"detail": str(error)})
 
 
 BROKEN_TEXT = "the text has a broken character (an unpaired surrogate)"
@@ -405,7 +397,7 @@ def create_app(
         docs_url=None,
         redoc_url=None,
         default_response_class=TextSafeResponse,
-        exception_handlers={Exception: handle_exception, RequestValidationError: _request_validation_error, ValidationError: _validation_error, JobError: _refused, RecipeError: _refused, Refused: _refused, FileError: _file_error, UnusableModel: _unusable_model},
+        exception_handlers={Exception: handle_exception, RequestValidationError: _request_validation_error, ValidationError: _validation_error, DomainError: _domain_error, UnusableModel: _unusable_model},
         # every route's JSON body, /sdapi's (added below) included
         dependencies=[Depends(refuse_broken_text)],
         # A body without a Content-Type is read as JSON, as Forge Neo's FastAPI reads it: A1111 API

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from remi.ui.sentence import Sentence, sentence_fields
 
 
@@ -47,7 +49,21 @@ class ValidationError(ValueError):
         return cls(flat)
 
 
-class Refused(Exception):
+class DomainError(Exception):
+    """An operation error carrying an HTTP ``status`` code handled uniformly by
+    the server. When ``message`` is a :class:`Sentence`, the JSON error body
+    includes its ``template`` and ``params`` next to the English ``detail``."""
+
+    status = 422
+
+    def __init__(self, message: Any, status: int | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        if status is not None:
+            self.status = status
+
+
+class Refused(DomainError):
     """A request the server refuses for a reason the UI says in its language
     (``status``: 409 when it cannot be done now or to that item, 422 when what
     was sent cannot be used). ``message`` is a :class:`Sentence`: the error
@@ -58,10 +74,7 @@ class Refused(Exception):
     status = 409
 
     def __init__(self, message: Sentence, status: int | None = None) -> None:
-        super().__init__(message)
-        self.message = message
-        if status is not None:
-            self.status = status
+        super().__init__(message, status)
 
 
 class UnusableModel(ValueError):

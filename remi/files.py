@@ -63,6 +63,7 @@ from remi.sqlite_util import (
 from remi.sqlite_util import (
     transaction as transaction,
 )
+from remi.ui.errors import DomainError
 
 log = logging.getLogger(__name__)
 
@@ -77,12 +78,13 @@ IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif", "
 TEXT_EXTENSIONS = (".txt", ".csv", ".json", ".yaml", ".yml", ".cube")  # .cube: 3D LUTs (Post Processing Suite)
 
 
-class FileError(ValueError):
+class FileError(DomainError, ValueError):
     """A rejected upload; ``status`` is the HTTP status to answer with."""
 
+    status = 400
+
     def __init__(self, message: str, status: int = 400):
-        super().__init__(message)
-        self.status = status
+        super().__init__(message, status)
 
 
 @dataclass(frozen=True)

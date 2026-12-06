@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field
 
 from remi.image_meta import MAX_INFOTEXT_CHARS
-from remi.library import BoardError, board_json, compare_outputs, gallery_for
+from remi.library import board_json, compare_outputs, gallery_for
 from remi.server import models as m
 from remi.server.deps import Responses, ServicesDep, iso
 
@@ -145,13 +145,6 @@ class CompareResult(m.Model):
 # endregion
 
 
-def _call(fn: Any) -> Any:
-    try:
-        return fn()
-    except BoardError as error:
-        raise HTTPException(status_code=error.status, detail=str(error)) from error
-
-
 # region Boards routes
 
 
@@ -163,8 +156,7 @@ def list_boards(services: ServicesDep) -> dict[str, Any]:
 
 @router.post("/boards", response_model=BoardItem, status_code=201, responses=NAME_ERRORS, summary="Create a gallery board")
 def create_board(body: BoardCreate, services: ServicesDep) -> dict[str, Any]:
-    index = gallery_for(services.files)
-    board = _call(lambda: index.create_board(body.name, description=body.description, color=body.color))
+    board = gallery_for(services.files).create_board(body.name, description=body.description, color=body.color)
     return board_json(board, iso)
 
 
@@ -178,7 +170,6 @@ def get_board(board_id: str, services: ServicesDep) -> dict[str, Any]:
 
 @router.patch("/boards/{board_id}", response_model=BoardItem, responses=NAME_ERRORS, summary="Rename or update a board")
 def update_board(board_id: str, body: BoardUpdate, services: ServicesDep) -> dict[str, Any]:
-    index = gallery_for(services.files)
     kwargs: dict[str, Any] = {}
     if "name" in body.model_fields_set:
         kwargs["name"] = body.name
@@ -186,7 +177,7 @@ def update_board(board_id: str, body: BoardUpdate, services: ServicesDep) -> dic
         kwargs["description"] = body.description
     if "color" in body.model_fields_set:
         kwargs["color"] = body.color
-    board = _call(lambda: index.update_board(board_id, **kwargs))
+    board = gallery_for(services.files).update_board(board_id, **kwargs)
     return board_json(board, iso)
 
 
@@ -199,22 +190,19 @@ def delete_board(board_id: str, services: ServicesDep) -> Response:
 
 @router.post("/boards/{board_id}/items", response_model=BoardItemsResult, responses=ERRORS, summary="Add gallery outputs to a board")
 def add_board_items(board_id: str, body: BoardItemsRequest, services: ServicesDep) -> dict[str, Any]:
-    index = gallery_for(services.files)
-    count = _call(lambda: index.add_to_board(board_id, body.file_ids))
+    count = gallery_for(services.files).add_to_board(board_id, body.file_ids)
     return {"board_id": board_id, "count": count}
 
 
 @router.post("/boards/{board_id}/items/remove", response_model=BoardItemsResult, responses=ERRORS, summary="Remove gallery outputs from a board")
 def remove_board_items(board_id: str, body: BoardItemsRequest, services: ServicesDep) -> dict[str, Any]:
-    index = gallery_for(services.files)
-    count = _call(lambda: index.remove_from_board(board_id, body.file_ids))
+    count = gallery_for(services.files).remove_from_board(board_id, body.file_ids)
     return {"board_id": board_id, "count": count}
 
 
 @router.delete("/boards/{board_id}/items/{file_id}", status_code=204, responses=ERRORS, summary="Remove one output from a board")
 def remove_single_board_item(board_id: str, file_id: str, services: ServicesDep) -> Response:
-    index = gallery_for(services.files)
-    _call(lambda: index.remove_from_board(board_id, [file_id]))
+    gallery_for(services.files).remove_from_board(board_id, [file_id])
     return Response(status_code=204)
 
 
@@ -236,14 +224,12 @@ def gallery_lineage(file_id: str, services: ServicesDep) -> dict[str, Any]:
 def gallery_compare(body: CompareRequest, services: ServicesDep) -> dict[str, Any]:
     if body.id_a is None and body.infotext_a is None and body.id_b is None and body.infotext_b is None:
         raise HTTPException(status_code=422, detail="provide id_a/id_b or infotext_a/infotext_b")
-    return _call(
-        lambda: compare_outputs(
-            services.files,
-            id_a=body.id_a,
-            id_b=body.id_b,
-            infotext_a=body.infotext_a,
-            infotext_b=body.infotext_b,
-        )
+    return compare_outputs(
+        services.files,
+        id_a=body.id_a,
+        id_b=body.id_b,
+        infotext_a=body.infotext_a,
+        infotext_b=body.infotext_b,
     )
 
 

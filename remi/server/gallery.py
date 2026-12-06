@@ -15,6 +15,7 @@ from typing import Any
 
 from remi.files import FileRecord
 from remi.setting_values import setting
+from remi.ui.errors import DomainError
 
 LOG_FIELDS = ["prompt", "seed", "width", "height", "sampler", "cfgs", "steps", "filename", "negative_prompt", "sd_model_name", "sd_model_hash"]
 
@@ -27,10 +28,11 @@ OUTPUT_FOLDERS = {
 }
 
 
-class GalleryError(ValueError):
+class GalleryError(DomainError, ValueError):
+    status = 400
+
     def __init__(self, message: str, status: int = 400):
-        super().__init__(message)
-        self.status = status
+        super().__init__(message, status)
 
 
 class SavedParams:

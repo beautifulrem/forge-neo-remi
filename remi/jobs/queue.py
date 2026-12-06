@@ -34,6 +34,7 @@ from remi.jobs.runner import Executor, JobResult, run_job, run_on_main_thread
 from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, QUEUED, RUNNING, Job, JobStore
 from remi.jobs.texts import DELETED, END_NOT_SAVED, MODEL_NOT_LOADED, OUT_OF_MEMORY
 from remi.realtime import EventBus, JobRef
+from remi.ui.errors import DomainError
 from remi.ui.sentence import Sentence
 
 log = logging.getLogger(__name__)
@@ -164,15 +165,15 @@ class RecentSubmissions:
             self._answers.popitem(last=False)
 
 
-class JobError(ValueError):
+class JobError(DomainError, ValueError):
     """A queue operation that cannot be done (``status``: HTTP status). Its
     ``message`` is a :class:`Sentence`: the error body carries its template,
     which the UI translates."""
 
+    status = 409
+
     def __init__(self, message: Sentence, status: int = 409):
-        super().__init__(message)
-        self.message = message
-        self.status = status
+        super().__init__(message, status)
 
 
 @dataclass

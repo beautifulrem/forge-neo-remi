@@ -36,7 +36,7 @@ from remi.compare import compare_outputs, diff_parameters, parse_infotext_fields
 from remi.desktop import reveal as reveal
 from remi.files import ID_RE, FileRecord, FileStore, path_inside
 from remi.sqlite_util import SqliteStore, chunks, ensure_columns, like_terms, placeholders, transaction
-from remi.ui.errors import ParamError, ValidationError
+from remi.ui.errors import DomainError, ParamError, ValidationError
 from remi.ui.sentence import Sentence
 
 Sort = Literal["newest", "oldest", "name", "largest"]
@@ -127,12 +127,13 @@ def _board_name(name: str | None) -> str:
     return cleaned
 
 
-class BoardError(ValueError):
+class BoardError(DomainError, ValueError):
     """Board operation error carrying an HTTP status code."""
 
+    status = 422
+
     def __init__(self, message: str, status: int = 422) -> None:
-        super().__init__(message)
-        self.status = status
+        super().__init__(message, status)
 
 _COLUMNS = "f.id, f.kind, f.path, f.name, f.mime, f.size, f.width, f.height, f.created, f.job_id, f.tab, f.infotext"
 

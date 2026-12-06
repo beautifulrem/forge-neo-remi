@@ -49,6 +49,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from remi import net as _net
+from remi.ui.errors import DomainError
 
 # The Forge Neo extension index (upstream e67193d9), maintained by a third party:
 # the Extensions page says so next to the URL.
@@ -94,7 +95,7 @@ def render(template: str, params: dict[str, Any]) -> str:
     return str(Sentence(template, **params))
 
 
-class AdminError(Exception):
+class AdminError(DomainError):
     """A refused or failed operation. ``template`` is English text with
     ``{{name}}`` placeholders (the key clients translate), ``params`` fills
     them, ``str(error)`` is the rendered English message."""
@@ -108,9 +109,7 @@ class AdminError(Exception):
         self.sentence = sentence
         self.template = sentence.template
         self.params = {key: str(value) for key, value in sentence.params.items()}
-        super().__init__(str(sentence))
-        if status is not None:
-            self.status = status
+        super().__init__(sentence, status)
 
     def to_json(self) -> dict[str, Any]:
         return {"detail": str(self), "template": self.template, "params": self.params}
