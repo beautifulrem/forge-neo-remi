@@ -297,6 +297,29 @@ def normalize_choices(choices: Any) -> list[dict]:
     return normalized
 
 
+def _check_special_patch_entry(key: str, entry: Any) -> Any:
+    if key == "__advice__":
+        if not isinstance(entry, list) or not all(isinstance(item, Mapping) for item in entry):
+            raise SchemaError("__advice__ takes a list of objects")
+        return [dict(item) for item in entry]
+    if not isinstance(entry, Mapping):
+        raise SchemaError(f"{key} takes an object")
+    if key == "__toast__":
+        if entry.get("level", "info") not in TOAST_LEVELS:
+            raise SchemaError(f"toast level is one of {TOAST_LEVELS}")
+        if "parts" in entry:
+            parts = entry["parts"]
+            if not isinstance(parts, list) or not all(isinstance(part, str | Mapping) for part in parts):
+                raise SchemaError("toast parts are a list of texts and messages")
+            return {**entry, "parts": [part if isinstance(part, str) else message_of(part) for part in parts]}
+    if key == "__refresh__":
+        keys = entry.get("keys")
+        if not isinstance(keys, list | tuple) or not all(isinstance(k, str) and k for k in keys):
+            raise SchemaError("__refresh__ takes {\"keys\": [name, ...]}")
+        return {"keys": list(keys)}
+    return dict(entry)
+
+
 def check_patch(patch: Mapping[str, Any]) -> Patch:
     """Validate a patch's shape; choices are normalized to ``{value, label}``."""
 
@@ -305,28 +328,7 @@ def check_patch(patch: Mapping[str, Any]) -> Patch:
     result: Patch = {}
     for key, entry in patch.items():
         if key in SPECIAL_KEYS:
-            if key == "__advice__":
-                if not isinstance(entry, list) or not all(isinstance(item, Mapping) for item in entry):
-                    raise SchemaError("__advice__ takes a list of objects")
-                result[key] = [dict(item) for item in entry]
-                continue
-            if not isinstance(entry, Mapping):
-                raise SchemaError(f"{key} takes an object")
-            if key == "__toast__" and entry.get("level", "info") not in TOAST_LEVELS:
-                raise SchemaError(f"toast level is one of {TOAST_LEVELS}")
-            if key == "__toast__" and "parts" in entry:
-                parts = entry["parts"]
-                if not isinstance(parts, list) or not all(isinstance(part, str | Mapping) for part in parts):
-                    raise SchemaError("toast parts are a list of texts and messages")
-                result[key] = {**entry, "parts": [part if isinstance(part, str) else message_of(part) for part in parts]}
-                continue
-            if key == "__refresh__":
-                keys = entry.get("keys")
-                if not isinstance(keys, list | tuple) or not all(isinstance(k, str) and k for k in keys):
-                    raise SchemaError("__refresh__ takes {\"keys\": [name, ...]}")
-                result[key] = {"keys": list(keys)}
-                continue
-            result[key] = dict(entry)
+            result[key] = _check_special_patch_entry(key, entry)
             continue
         if not isinstance(key, str) or key.startswith("__"):
             raise SchemaError(f"unknown patch entry {key!r}")

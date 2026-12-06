@@ -90,12 +90,8 @@ def setting_node(key: str, info, value: Any) -> nodes.Node:
         style = extra.get("style", "dropdown")
         hints = {str(label): str(text) for label, text in (getattr(info, "choice_hints", None) or {}).items()}
         return kind(key, args.get("choices") or [], value, style=style, allow_custom=bool(extra.get("allow_custom")), hints=hints or None, **common)
-    if kind is nodes.Toggle:
-        return nodes.Toggle(key, value, **common)
-    if kind is nodes.Color:
-        return nodes.Color(key, value, **common)
-    if kind is nodes.State:
-        return nodes.State(key, value, **common)
+    if kind in (nodes.Toggle, nodes.Color, nodes.State):
+        return kind(key, value, **common)
     return nodes.Json(key, value, **common)
 
 
@@ -180,6 +176,27 @@ def _setting_extras(info) -> dict:
     return data
 
 
+def _ensure_section_items(
+    section: tuple,
+    info: Any,
+    categories: Any,
+    result_categories: list[dict],
+    by_category: dict[str, dict],
+    by_section: dict[tuple, dict],
+    open_rows: dict[tuple, dict | None],
+) -> list[dict]:
+    category = categories.mapping.get(info.category_id)
+    category_id, category_label = (category.id, category.label) if category is not None else ("extensions", "Extensions")
+    if category_id not in by_category:
+        by_category[category_id] = {"id": category_id, "label": category_label, "sections": []}
+        result_categories.append(by_category[category_id])
+    if section not in by_section:
+        by_section[section] = {"id": section[0], "label": section[1], "items": []}
+        by_category[category_id]["sections"].append(by_section[section])
+        open_rows[section] = None
+    return by_section[section]["items"]
+
+
 def settings_schema(opts, ctx: Context | None = None, *, categories=None, quicksettings: list[str] | None = None, locked: Callable[[str], str | None] | None = None, held: Mapping[str, Any] | None = None) -> dict:
     """The settings page: categories -> sections -> items, plus values.
 
@@ -203,16 +220,7 @@ def settings_schema(opts, ctx: Context | None = None, *, categories=None, quicks
         section = info.section
         if not section or section[0] is None:
             continue
-        category = categories.mapping.get(info.category_id)
-        category_id, category_label = (category.id, category.label) if category is not None else ("extensions", "Extensions")
-        if category_id not in by_category:
-            by_category[category_id] = {"id": category_id, "label": category_label, "sections": []}
-            result_categories.append(by_category[category_id])
-        if section not in by_section:
-            by_section[section] = {"id": section[0], "label": section[1], "items": []}
-            by_category[category_id]["sections"].append(by_section[section])
-            open_rows[section] = None
-        items = by_section[section]["items"]
+        items = _ensure_section_items(section, info, categories, result_categories, by_category, by_section, open_rows)
 
         # the stored value, else the default (also for a value of another kind: the field can set it right)
         value = held[key] if key in held else setting(key, opts=opts)
@@ -223,13 +231,14 @@ def settings_schema(opts, ctx: Context | None = None, *, categories=None, quicks
 
         if isinstance(node, nodes.Row):  # OptionRow markers open and close a row
             if open_rows[section] is None:
-                open_rows[section] = {"type": "row", "children": []}
-                items.append(open_rows[section])
+                row: dict[str, Any] = {"type": "row", "children": []}
+                open_rows[section] = row
+                items.append(row)
             else:
                 open_rows[section] = None
             continue
 
-        data = node.schema(ctx)
+        data: dict[str, Any] = dict(node.schema(ctx))
         if isinstance(node, nodes.Input):
             data["default"] = jsonable(value)
             data.update(_setting_extras(info))
