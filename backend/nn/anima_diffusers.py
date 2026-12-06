@@ -393,6 +393,15 @@ def load_sharded_safetensors(
     return sd, metadata
 
 
+def strip_diffusers_prefix(key: str) -> str:
+    """Strip common checkpoint/Diffusers transformer wrapper prefixes."""
+
+    for prefix in ("model.diffusion_model.", "diffusion_model.", "transformer."):
+        if key.startswith(prefix):
+            return key[len(prefix) :]
+    return key
+
+
 def _load_component_sd(component_dir: str, *, device=None) -> tuple[dict[str, torch.Tensor], dict]:
     from backend.utils import DISABLE_MMAP, load_torch_file
 
@@ -405,6 +414,80 @@ def _load_component_sd(component_dir: str, *, device=None) -> tuple[dict[str, to
     return sd, dict(meta or {})
 
 
+def load_diffusers_transformer_dir(
+    directory: os.PathLike | str,
+    label: str,
+    *,
+    allow_standalone: bool = True,
+) -> tuple[dict[str, torch.Tensor], dict, bool, str]:
+    """Load transformer weights from a Diffusers pipeline folder (or standalone
+    sharded transformer folder when ``allow_standalone`` is true).
+
+    Returns ``(raw_state_dict, metadata, is_pipeline, transformer_dir)``.
+    """
+
+    root = os.fspath(directory)
+    transformer_dir = os.path.join(root, "transformer")
+    is_pipeline = os.path.isdir(transformer_dir)
+    if not is_pipeline and allow_standalone:
+        transformer_dir = root
+    raw, metadata = _load_component_sd(transformer_dir)
+    if not raw:
+        raise FileNotFoundError(f"{label} Diffusers directory has no transformer weights: {transformer_dir}")
+    return raw, metadata, is_pipeline, transformer_dir
+
+
+def load_diffusers_component_dir(
+    root: str,
+    subdir: str,
+    prefix: str,
+    sd: dict[str, torch.Tensor],
+    *,
+    normalize: Callable[[str], str] | None = None,
+) -> None:
+    """Load ``root/subdir`` when present and insert prefixed tensors into ``sd``."""
+
+    component_dir = os.path.join(root, subdir)
+    if not os.path.isdir(component_dir):
+        return
+    comp_sd, _ = _load_component_sd(component_dir)
+    for key, value in comp_sd.items():
+        sd[f"{prefix}{normalize(key) if normalize is not None else key}"] = value
+
+
+def load_diffusers_vae_dir(
+    root: str,
+    sd: dict[str, torch.Tensor],
+    *,
+    prefix: str = "vae.",
+    convert: Callable[[dict[str, torch.Tensor]], dict[str, torch.Tensor]] | None = None,
+    convert_sd_vae: bool = False,
+    unwrap_quant_conv: bool = False,
+) -> None:
+    """Load ``root/vae`` when present, optionally convert, and insert into ``sd``."""
+
+    vae_dir = os.path.join(root, "vae")
+    if not os.path.isdir(vae_dir):
+        return
+    vae_sd, _ = _load_component_sd(vae_dir)
+    if not vae_sd:
+        return
+    if convert is not None:
+        vae_sd = convert(vae_sd)
+    elif convert_sd_vae and "decoder.up_blocks.0.resnets.0.norm1.weight" in vae_sd:
+        from modules_forge.packages.huggingface_guess.diffusers_convert import convert_vae_state_dict
+
+        vae_sd = convert_vae_state_dict(vae_sd)
+    for key, value in vae_sd.items():
+        target = key
+        if unwrap_quant_conv:
+            if target.startswith("decoder.post_quant_conv."):
+                target = "post_quant_conv." + target.removeprefix("decoder.post_quant_conv.")
+            elif target.startswith("encoder.quant_conv."):
+                target = "quant_conv." + target.removeprefix("encoder.quant_conv.")
+        sd[f"{prefix}{target}"] = value
+
+
 def load_anima_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
     """Load an Anima Diffusers folder into Forge's unified checkpoint state dict.
 
@@ -414,10 +497,7 @@ def load_anima_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
     """
 
     root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    raw_transformer, metadata = _load_component_sd(transformer_dir)
-    if not raw_transformer:
-        raise FileNotFoundError(f"Anima Diffusers directory has no transformer weights: {transformer_dir}")
+    raw_transformer, metadata, _is_pipeline, _dir = load_diffusers_transformer_dir(root, "Anima", allow_standalone=False)
 
     if is_diffusers_anima_transformer(raw_transformer):
         sd = convert_diffusers_anima_transformer(raw_transformer, output_prefix="model.diffusion_model.")
@@ -425,13 +505,7 @@ def load_anima_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
         sd = {f"model.diffusion_model.{k}": v for k, v in raw_transformer.items()}
     del raw_transformer
 
-    conditioner_dir = os.path.join(root, "text_conditioner")
-    if os.path.isdir(conditioner_dir):
-        cond_sd, _ = _load_component_sd(conditioner_dir)
-        for key, value in cond_sd.items():
-            target = key if key.startswith("llm_adapter.") else f"llm_adapter.{key}"
-            sd[f"model.diffusion_model.{target}"] = value
-        del cond_sd
+    load_diffusers_component_dir(root, "text_conditioner", "model.diffusion_model.", sd, normalize=lambda k: k if k.startswith("llm_adapter.") else f"llm_adapter.{k}")
 
     te_dir = os.path.join(root, "text_encoder")
     if os.path.isdir(te_dir):
@@ -443,14 +517,6 @@ def load_anima_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
                 sd[f"text_encoders.qwen3_06b.transformer.{target}"] = value
         del te_sd
 
-    vae_dir = os.path.join(root, "vae")
-    if os.path.isdir(vae_dir):
-        vae_sd, _ = _load_component_sd(vae_dir)
-        if vae_sd:
-            if is_diffusers_wan_vae(vae_sd):
-                vae_sd = convert_diffusers_wan_vae(vae_sd)
-            for key, value in vae_sd.items():
-                sd[f"vae.{key}"] = value
-        del vae_sd
+    load_diffusers_vae_dir(root, sd, convert=lambda v: convert_diffusers_wan_vae(v) if is_diffusers_wan_vae(v) else v)
 
     return sd, metadata

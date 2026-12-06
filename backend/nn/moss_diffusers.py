@@ -19,10 +19,12 @@ from collections.abc import Mapping
 import torch
 
 from backend.nn.anima_diffusers import (
-    _load_component_sd,
     diffusers_primary_file,
     is_pipeline_diffusers_dir,
     is_sharded_transformer_dir,
+    load_diffusers_component_dir,
+    load_diffusers_transformer_dir,
+    load_diffusers_vae_dir,
     normalize_qwen_vl_key,
 )
 from backend.nn.dit_registry import (  # noqa: F401 -- backward-compat re-export
@@ -55,43 +57,16 @@ def load_moss_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, tor
     transformer folder into Forge's unified checkpoint state dict."""
 
     root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    is_pipeline_dir = os.path.isdir(transformer_dir)
-    if not is_pipeline_dir:
-        transformer_dir = root
-    raw_transformer, metadata = _load_component_sd(transformer_dir)
-    if not raw_transformer:
-        raise FileNotFoundError(f"MOSS-Image Diffusers directory has no transformer weights: {transformer_dir}")
-
-    sd: dict[str, torch.Tensor] = {}
-    for key, value in raw_transformer.items():
-        target = key if key.startswith("model.diffusion_model.") else f"model.diffusion_model.{key}"
-        sd[target] = value
+    raw_transformer, metadata, is_pipeline_dir, _dir = load_diffusers_transformer_dir(root, "MOSS-Image")
+    sd: dict[str, torch.Tensor] = {
+        (k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v for k, v in raw_transformer.items()
+    }
     del raw_transformer
-
     if not is_pipeline_dir:
         return sd, metadata
 
-    te_dir = os.path.join(root, "text_encoder")
-    if os.path.isdir(te_dir):
-        te_sd, _ = _load_component_sd(te_dir)
-        if te_sd:
-            for key, value in te_sd.items():
-                sd[f"text_encoders.qwen35_9b.transformer.{normalize_qwen35_9b_key(key)}"] = value
-        del te_sd
-
-    vae_dir = os.path.join(root, "vae")
-    if os.path.isdir(vae_dir):
-        vae_sd, _ = _load_component_sd(vae_dir)
-        if vae_sd:
-            for key, value in vae_sd.items():
-                if key.startswith("decoder.post_quant_conv."):
-                    key = "post_quant_conv." + key[len("decoder.post_quant_conv.") :]
-                elif key.startswith("encoder.quant_conv."):
-                    key = "quant_conv." + key[len("encoder.quant_conv.") :]
-                sd[f"vae.{key}"] = value
-        del vae_sd
-
+    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen35_9b.transformer.", sd, normalize=normalize_qwen35_9b_key)
+    load_diffusers_vae_dir(root, sd, unwrap_quant_conv=True)
     return sd, metadata
 
 

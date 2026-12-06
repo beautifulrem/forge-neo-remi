@@ -22,6 +22,8 @@ from backend.nn.anima_diffusers import (
     diffusers_primary_file,
     is_pipeline_diffusers_dir,
     is_sharded_transformer_dir,
+    load_diffusers_transformer_dir,
+    load_diffusers_vae_dir,
     load_sharded_safetensors,
 )
 
@@ -183,14 +185,7 @@ def load_flux2_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
     folder) into Forge's unified checkpoint state dict."""
 
     root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    is_pipeline = os.path.isdir(transformer_dir)
-    if not is_pipeline:
-        transformer_dir = root
-
-    raw, metadata = _load_component_sd(transformer_dir)
-    if not raw:
-        raise FileNotFoundError(f"FLUX.2 Diffusers directory has no transformer weights: {transformer_dir}")
+    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "FLUX.2")
     if is_diffusers_flux2_transformer(raw):
         raw = convert_diffusers_flux2_transformer(raw)
     sd: dict[str, torch.Tensor] = {f"model.diffusion_model.{_strip(k)}": v for k, v in raw.items()}
@@ -201,21 +196,7 @@ def load_flux2_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
     te_dir = os.path.join(root, "text_encoder")
     if os.path.isdir(te_dir):
         sd.update(_load_text_encoder(te_dir))
-
-    vae_dir = os.path.join(root, "vae")
-    if os.path.isdir(vae_dir):
-        vae_sd, _ = _load_component_sd(vae_dir)
-        if "decoder.up_blocks.0.resnets.0.norm1.weight" in vae_sd:
-            from modules_forge.packages.huggingface_guess.diffusers_convert import convert_vae_state_dict
-
-            vae_sd = convert_vae_state_dict(vae_sd)
-        for key, value in vae_sd.items():
-            if key.startswith("decoder.post_quant_conv."):
-                key = "post_quant_conv." + key[len("decoder.post_quant_conv.") :]
-            elif key.startswith("encoder.quant_conv."):
-                key = "quant_conv." + key[len("encoder.quant_conv.") :]
-            sd[f"vae.{key}"] = value
-        del vae_sd
+    load_diffusers_vae_dir(root, sd, convert_sd_vae=True, unwrap_quant_conv=True)
 
     return sd, dict(metadata or {})
 

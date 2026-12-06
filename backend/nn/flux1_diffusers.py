@@ -15,7 +15,14 @@ import os
 
 import torch
 
-from backend.nn.anima_diffusers import _load_component_sd, diffusers_primary_file, is_pipeline_diffusers_dir, is_sharded_transformer_dir
+from backend.nn.anima_diffusers import (
+    diffusers_primary_file,
+    is_pipeline_diffusers_dir,
+    is_sharded_transformer_dir,
+    load_diffusers_component_dir,
+    load_diffusers_transformer_dir,
+    load_diffusers_vae_dir,
+)
 
 DIFFUSERS_CLASS = "FluxTransformer2DModel"
 PIPELINE_CLASS_TOKENS = ("FluxPipeline", "FluxFillPipeline", "FluxControlPipeline", "FluxKontextPipeline")
@@ -60,43 +67,20 @@ def convert_diffusers_flux1_transformer(sd: dict[str, torch.Tensor]) -> dict[str
     return out
 
 
-def _prefixed(component_dir: str, prefix: str) -> dict[str, torch.Tensor]:
-    sd, _ = _load_component_sd(component_dir)
-    return {prefix + k: v for k, v in sd.items()}
-
-
 def load_flux1_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
     """Load a FLUX.1 Diffusers pipeline folder (or a standalone sharded transformer folder) into Forge's
     unified checkpoint state dict: ``model.diffusion_model.*``, ``text_encoders.{clip_l,t5xxl}.transformer.*``
     and ``vae.*``."""
 
     root = os.fspath(directory)
-    transformer_dir = os.path.join(root, "transformer")
-    is_pipeline = os.path.isdir(transformer_dir)
-    if not is_pipeline:
-        transformer_dir = root
-
-    raw, metadata = _load_component_sd(transformer_dir)
-    if not raw:
-        raise FileNotFoundError(f"FLUX.1 Diffusers directory has no transformer weights: {transformer_dir}")
+    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "FLUX.1")
     sd = {f"model.diffusion_model.{k}": v for k, v in convert_diffusers_flux1_transformer(raw).items()}
     del raw
     if not is_pipeline:
         return sd, dict(metadata or {})
 
-    if os.path.isdir(te := os.path.join(root, "text_encoder")):  # CLIPTextModel: text_model.*
-        sd.update(_prefixed(te, "text_encoders.clip_l.transformer."))
-    if os.path.isdir(te := os.path.join(root, "text_encoder_2")):  # T5EncoderModel: shared.*, encoder.*
-        sd.update(_prefixed(te, "text_encoders.t5xxl.transformer."))
-
-    vae_dir = os.path.join(root, "vae")
-    if os.path.isdir(vae_dir):
-        vae_sd, _ = _load_component_sd(vae_dir)
-        if "decoder.up_blocks.0.resnets.0.norm1.weight" in vae_sd:
-            from modules_forge.packages.huggingface_guess.diffusers_convert import convert_vae_state_dict
-
-            vae_sd = convert_vae_state_dict(vae_sd)
-        sd.update({f"vae.{k}": v for k, v in vae_sd.items()})
-        del vae_sd
+    load_diffusers_component_dir(root, "text_encoder", "text_encoders.clip_l.transformer.", sd)  # CLIPTextModel: text_model.*
+    load_diffusers_component_dir(root, "text_encoder_2", "text_encoders.t5xxl.transformer.", sd)  # T5EncoderModel: shared.*, encoder.*
+    load_diffusers_vae_dir(root, sd, convert_sd_vae=True)
 
     return sd, dict(metadata or {})
