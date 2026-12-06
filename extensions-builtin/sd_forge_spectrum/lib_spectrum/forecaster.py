@@ -465,6 +465,157 @@ class SpectrumState:
                     tracker.record_skip()
 
 
+def _build_sea_calibration(
+    sea_cache_dir: str,
+    sea_cache_context: dict,
+    dit,
+    kmodel,
+    feature_cache: bool,
+    steps: int,
+    warmup_steps: int,
+    tail_actual_steps: int,
+    window_size: int,
+    flex_window: float,
+    refresh_ratio: float,
+    sea_beta: float,
+) -> SeaCalibration:
+    return SeaCalibration(
+        cache_dir=sea_cache_dir,
+        # Latent statistics differ per architecture, so calibrations
+        # must not be shared between e.g. SDXL and Anima.
+        context={
+            **dict(sea_cache_context or {}),
+            "model": type(dit if dit is not None else kmodel).__name__,
+            "cache": "feature" if feature_cache else "output",
+        },
+        steps=int(steps),
+        warmup_steps=int(warmup_steps),
+        tail_actual_steps=tail_actual_steps,
+        window_size=float(window_size),
+        flex_window=float(flex_window),
+        refresh_ratio=float(refresh_ratio),
+        sea_beta=float(sea_beta),
+    )
+
+
+def _sync_step_state(state: SpectrumState, input_x, keys, signatures, new_step: bool) -> None:
+    shape_changed = state.input_shape is not None and tuple(input_x.shape[1:]) != state.input_shape
+    previous_signatures = state.conditioning_signature
+    if shape_changed or signatures is None or previous_signatures is None:
+        if shape_changed or signatures != previous_signatures:
+            state.forecasters.clear()
+        state.conditioning_signature = signatures
+    else:
+        # Per branch: the unconditional one may drop out of a step
+        # (CFG 1, a limited CFG range) without invalidating the
+        # conditional forecaster's history.
+        for key, signature in signatures.items():
+            if key in previous_signatures and previous_signatures[key] != signature:
+                state.forecasters.pop(key, None)
+        state.conditioning_signature = {**previous_signatures, **signatures}
+    if new_step:
+        # A branch missing from a step would forecast across the gap.
+        # Judged on the whole previous step: a split step's later
+        # calls bring the other branch.
+        for key in [key for key in state.forecasters if key not in state.step_branches]:
+            del state.forecasters[key]
+        state.step_branches = set(keys)
+        if state.forecasting_ended:
+            # Nothing is forecast again this pass: free the
+            # (full-resolution) history before the tail, VAE decode
+            # and Hires rather than when the next pass starts.
+            state.forecasters.clear()
+    else:
+        state.step_branches.update(keys)
+    state.input_shape = tuple(input_x.shape[1:])
+
+
+def _check_step_compatibility(
+    state: SpectrumState,
+    branches,
+    valid_branches: bool,
+    transformer_options: dict,
+    current_sigma: float,
+    new_step: bool,
+    compat_policy: str,
+    old_wrapper,
+) -> bool:
+    compatible = valid_branches
+    forced = spectrum_force.is_forced(transformer_options.get(spectrum_force.KEY), current_sigma)
+    if new_step:
+        if state.was_forced and not forced:
+            # Forecasters were not updated inside the forced window;
+            # rebuild history instead of extrapolating across it.
+            state.forecasters.clear()
+            state.current_window = state.window_size
+            state.consecutive_cached = 0
+        state.was_forced = forced
+    if forced:
+        compatible = False
+    if compat_policy != "Legacy / fastest":
+        compatible = compatible and _safe_simple_branches(branches)
+        if old_wrapper is not None and not getattr(old_wrapper, "__spectrum_cache_safe__", False):
+            compatible = False
+            if not state.warned_wrapper:
+                logger.warning("Spectrum conservative mode is using actual forwards because an earlier model wrapper is not cache-safe.")
+                state.warned_wrapper = True
+    return compatible
+
+
+def _capture_actual_forward(actual_forward, model_function, args, state: SpectrumState, capture_module, feature_cache: bool, feeds: bool):
+    if feature_cache and feeds:
+        capture_local = capture_module._forge_spectrum_local
+        capture_local.state = state
+        state.captured_feature = None
+        feature = None
+        try:
+            result = actual_forward(model_function, args)
+            feature = state.captured_feature
+        finally:
+            capture_local.state = None
+            state.captured_feature = None
+        return result, feature
+    result = actual_forward(model_function, args)
+    return result, None if feature_cache else result
+
+
+def _record_actual_features(
+    state: SpectrumState,
+    keys,
+    feature,
+    *,
+    degree: int,
+    history_size: int,
+    lam: float,
+    steps: int,
+    weight: float,
+) -> None:
+    if feature is None or feature.shape[0] % len(keys) != 0:
+        return
+    for key, chunk in zip(keys, feature.chunk(len(keys), dim=0)):
+        forecaster = state.forecasters.get(key)
+        if forecaster is None:
+            if state.forecast_mode == "TaylorSeer":
+                forecaster = TaylorSeerForecaster(order=state.taylor_order, history_size=history_size)
+            elif state.forecast_mode == "MagCache":
+                forecaster = MagCacheForecaster(decay=state.magcache_decay)
+            else:
+                forecaster = ChebyshevForecaster(degree, history_size, lam, steps, weight)
+            state.forecasters[key] = forecaster
+        if state.forecast_mode == "MagCache":
+            tracker = state.magcache_trackers.get(key)
+            if tracker is None:
+                tracker = MagCacheTracker(
+                    threshold=state.magcache_threshold,
+                    max_skip=state.magcache_max_skip,
+                    decay=state.magcache_decay,
+                )
+                state.magcache_trackers[key] = tracker
+            prev_feat = forecaster.features[-1] if forecaster.features else None
+            tracker.observe_actual(chunk, prev_feat)
+        forecaster.update(state.step, chunk)
+
+
 class SpectrumNode:
     @staticmethod
     def patch(
@@ -520,25 +671,14 @@ class SpectrumNode:
         # 0.9: 3 tail steps); the epsilon only absorbs float noise (90 x 0.7).
         tail_from_fraction = max(0, int(steps) - int(float(steps) * float(stop_caching_step) + 1e-9))
         tail_actual_steps = max(int(tail_actual_steps), tail_from_fraction)
-        calibration = None
-        if schedule == "SEA (auto-calibrated)":
-            calibration = SeaCalibration(
-                cache_dir=sea_cache_dir,
-                # Latent statistics differ per architecture, so calibrations
-                # must not be shared between e.g. SDXL and Anima.
-                context={
-                    **dict(sea_cache_context or {}),
-                    "model": type(dit if dit is not None else kmodel).__name__,
-                    "cache": "feature" if feature_cache else "output",
-                },
-                steps=int(steps),
-                warmup_steps=int(warmup_steps),
-                tail_actual_steps=tail_actual_steps,
-                window_size=float(window_size),
-                flex_window=float(flex_window),
-                refresh_ratio=float(refresh_ratio),
-                sea_beta=float(sea_beta),
+        calibration = (
+            _build_sea_calibration(
+                sea_cache_dir, sea_cache_context, dit, kmodel, feature_cache,
+                steps, warmup_steps, tail_actual_steps, window_size, flex_window, refresh_ratio, sea_beta,
             )
+            if schedule == "SEA (auto-calibrated)"
+            else None
+        )
         state = SpectrumState(
             steps=steps,
             window_size=window_size,
@@ -601,55 +741,10 @@ class SpectrumNode:
             # first call at a sigma is its step, not a repeated-sigma call.
             branch_step = not new_step and not state.step_branches.intersection(keys)
 
-            shape_changed = state.input_shape is not None and tuple(input_x.shape[1:]) != state.input_shape
-            previous_signatures = state.conditioning_signature
-            if shape_changed or signatures is None or previous_signatures is None:
-                if shape_changed or signatures != previous_signatures:
-                    state.forecasters.clear()
-                state.conditioning_signature = signatures
-            else:
-                # Per branch: the unconditional one may drop out of a step
-                # (CFG 1, a limited CFG range) without invalidating the
-                # conditional forecaster's history.
-                for key, signature in signatures.items():
-                    if key in previous_signatures and previous_signatures[key] != signature:
-                        state.forecasters.pop(key, None)
-                state.conditioning_signature = {**previous_signatures, **signatures}
-            if new_step:
-                # A branch missing from a step would forecast across the gap.
-                # Judged on the whole previous step: a split step's later
-                # calls bring the other branch.
-                for key in [key for key in state.forecasters if key not in state.step_branches]:
-                    del state.forecasters[key]
-                state.step_branches = set(keys)
-                if state.forecasting_ended:
-                    # Nothing is forecast again this pass: free the
-                    # (full-resolution) history before the tail, VAE decode
-                    # and Hires rather than when the next pass starts.
-                    state.forecasters.clear()
-            else:
-                state.step_branches.update(keys)
-            state.input_shape = tuple(input_x.shape[1:])
-
-            compatible = valid_branches
-            forced = spectrum_force.is_forced(transformer_options.get(spectrum_force.KEY), current_sigma)
-            if new_step:
-                if state.was_forced and not forced:
-                    # Forecasters were not updated inside the forced window;
-                    # rebuild history instead of extrapolating across it.
-                    state.forecasters.clear()
-                    state.current_window = state.window_size
-                    state.consecutive_cached = 0
-                state.was_forced = forced
-            if forced:
-                compatible = False
-            if compat_policy != "Legacy / fastest":
-                compatible = compatible and _safe_simple_branches(branches)
-                if old_wrapper is not None and not getattr(old_wrapper, "__spectrum_cache_safe__", False):
-                    compatible = False
-                    if not state.warned_wrapper:
-                        logger.warning("Spectrum conservative mode is using actual forwards because an earlier model wrapper is not cache-safe.")
-                        state.warned_wrapper = True
+            _sync_step_state(state, input_x, keys, signatures, new_step)
+            compatible = _check_step_compatibility(
+                state, branches, valid_branches, transformer_options, current_sigma, new_step, compat_policy, old_wrapper,
+            )
 
             if new_step:
                 state.mode = state.decide(keys) if compatible else "actual"
@@ -675,47 +770,9 @@ class SpectrumNode:
             # feature) on forced / repeated / other calls and from the last
             # cacheable step on.
             feeds = (new_step or branch_step) and compatible and state.feeds_forecasts
-            if feature_cache and feeds:
-                capture_local = capture_module._forge_spectrum_local
-                capture_local.state = state
-                state.captured_feature = None
-                feature = None
-                try:
-                    result = actual_forward(model_function, args)
-                    feature = state.captured_feature
-                finally:
-                    capture_local.state = None
-                    state.captured_feature = None
-            elif feature_cache:
-                result = actual_forward(model_function, args)
-                feature = None
-            else:
-                result = actual_forward(model_function, args)
-                feature = result
-            if feeds and feature is not None and feature.shape[0] % len(keys) == 0:
-                chunks = feature.chunk(len(keys), dim=0)
-                for key, chunk in zip(keys, chunks):
-                    forecaster = state.forecasters.get(key)
-                    if forecaster is None:
-                        if state.forecast_mode == "TaylorSeer":
-                            forecaster = TaylorSeerForecaster(order=state.taylor_order, history_size=history_size)
-                        elif state.forecast_mode == "MagCache":
-                            forecaster = MagCacheForecaster(decay=state.magcache_decay)
-                        else:
-                            forecaster = ChebyshevForecaster(degree, history_size, lam, steps, weight)
-                        state.forecasters[key] = forecaster
-                    if state.forecast_mode == "MagCache":
-                        tracker = state.magcache_trackers.get(key)
-                        if tracker is None:
-                            tracker = MagCacheTracker(
-                                threshold=state.magcache_threshold,
-                                max_skip=state.magcache_max_skip,
-                                decay=state.magcache_decay,
-                            )
-                            state.magcache_trackers[key] = tracker
-                        prev_feat = forecaster.features[-1] if forecaster.features else None
-                        tracker.observe_actual(chunk, prev_feat)
-                    forecaster.update(state.step, chunk)
+            result, feature = _capture_actual_forward(actual_forward, model_function, args, state, capture_module, feature_cache, feeds)
+            if feeds:
+                _record_actual_features(state, keys, feature, degree=degree, history_size=history_size, lam=lam, steps=steps, weight=weight)
             if new_step:
                 state.actual_completed()
             return result
