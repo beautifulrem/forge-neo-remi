@@ -1,6 +1,5 @@
 /** Segmented control: radio-group semantics (arrow keys, one tab stop), pill styling. */
-import { Radio } from "@base-ui/react/radio"
-import { RadioGroup } from "@base-ui/react/radio-group"
+import { RadioGroup, RadioItemBase } from "@/components/ui/radio-group"
 import { cn } from "@/lib/utils"
 
 type SegmentedProps<V extends string | number> = {
@@ -19,6 +18,7 @@ type SegmentedProps<V extends string | number> = {
 }
 
 export function Segmented<V extends string | number>(props: SegmentedProps<V>) {
+  const hasSelected = props.options.some((option) => option.value === props.value)
   return (
     <RadioGroup
       id={props.id}
@@ -31,17 +31,16 @@ export function Segmented<V extends string | number>(props: SegmentedProps<V>) {
       aria-invalid={props["aria-invalid"] || undefined}
       className={cn(
         // equal columns as wide as the longest label (stretched when the group is full width), one row
-        "inline-grid max-w-full auto-cols-fr grid-flow-col items-center gap-0.5 rounded-lg bg-muted p-0.5 data-disabled:opacity-60 dark:on-popover:bg-background",
+        "inline-grid w-auto max-w-full auto-cols-fr grid-flow-col items-center gap-0.5 rounded-lg bg-muted p-0.5 data-disabled:opacity-60 dark:on-popover:bg-background",
         props.className,
       )}
     >
-      {props.options.map((option) => (
-        <Radio.Root
+      {props.options.map((option, index) => (
+        <RadioItemBase
           key={String(option.value)}
           value={option.value}
+          first={!hasSelected && index === 0}
           title={option.hint}
-          nativeButton
-          render={<button type="button" />}
           className={cn(
             "min-w-0 truncate rounded-[calc(var(--radius-lg)-2px)] px-2.5 text-[0.8rem] font-medium text-muted-foreground transition-colors outline-none select-none",
             "hover:text-foreground focus-visible:ring-3 focus-visible:ring-focus-ring data-disabled:pointer-events-none",
@@ -52,7 +51,7 @@ export function Segmented<V extends string | number>(props: SegmentedProps<V>) {
           )}
         >
           {option.label}
-        </Radio.Root>
+        </RadioItemBase>
       ))}
     </RadioGroup>
   )
