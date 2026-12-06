@@ -413,6 +413,24 @@ export function queueStatus() {
   return { size: queue.length, paused, running: running?.id ?? null }
 }
 
+function broadcastQueue() {
+  const status = queueStatus()
+  broadcast({ type: "queue.changed", ...status })
+  return status
+}
+
+function requireJob(id: string | undefined): Job {
+  const job = jobs.find((j) => j.id === id)
+  if (!job) throw new MockHttpError(404, { detail: "Mock: unknown job" })
+  return job
+}
+
+function requireJobRequest(id: string | undefined): JobRequest {
+  const request = requests.get(id ?? "")
+  if (!request) throw new MockHttpError(404, { detail: "Mock: unknown job" })
+  return request
+}
+
 async function runJob(job: Job, request: JobRequest) {
   let cancelled = false
   let skipped = false
@@ -425,7 +443,7 @@ async function runJob(job: Job, request: JobRequest) {
   const batches = request.tab === "extras" ? 1 : Math.max(1, Math.min(100, Number(request.core.batch_count ?? 1)))
   const hue = Math.floor(Math.random() * 360)
   broadcast({ type: "job.started", job_id: job.id, seq: job.seq, steps, job_count: batches })
-  broadcast({ type: "queue.changed", ...queueStatus() })
+  broadcastQueue()
   // a model selected since the last load loads now, before the first step (remi/jobs/queue.py)
   await loadPendingModel()
 
@@ -475,7 +493,7 @@ async function runJob(job: Job, request: JobRequest) {
     job.warnings = missing.length ? [{ message: "{{note}}", values: { note: `LoRA not found or failed to load: ${missing.join(", ")}` } }] : []
     broadcast({ type: "job.completed", job_id: job.id, seq: job.seq, tab: job.tab, status: "completed", outputs, infotext: text, warnings: job.warnings })
   }
-  broadcast({ type: "queue.changed", ...queueStatus() })
+  broadcastQueue()
   startNext()
 }
 
@@ -704,8 +722,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     "GET",
     /^\/jobs\/([^/]+)$/,
     (m) => {
-      const job = jobs.find((j) => j.id === m[1])
-      if (!job) throw new MockHttpError(404, { detail: "Mock: unknown job" })
+      const job = requireJob(m[1])
       const request = requests.get(job.id)
       return { ...job, core: request?.core ?? {}, scripts: request?.scripts ?? {}, layout_hash: "mock", schema_version: 1 }
     },
@@ -718,8 +735,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     /^\/queue\/stop-forever$/,
     () => {
       for (const job of jobs) job.forever = false
-      broadcast({ type: "queue.changed", ...queueStatus() })
-      return queueStatus()
+      return broadcastQueue()
     },
   ],
   // POST /interrupt: stops what runs and generate forever; `clear_queue` cancels the queued jobs too,
@@ -737,8 +753,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         }
       }
       running?.cancel()
-      broadcast({ type: "queue.changed", ...queueStatus() })
-      return queueStatus()
+      return broadcastQueue()
     },
   ],
   [
@@ -746,7 +761,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     /^\/queue\/(pause|resume)$/,
     (m) => {
       paused = m[1] === "pause"
-      broadcast({ type: "queue.changed", ...queueStatus() })
+      broadcastQueue()
       startNext()
       return queueStatus()
     },
@@ -761,8 +776,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       const listed = queue.filter(({ job }) => rank.has(job.id)).sort((a, b) => b.job.priority - a.job.priority || rank.get(a.job.id)! - rank.get(b.job.id)!)
       let next = 0
       for (const [index, entry] of queue.entries()) if (rank.has(entry.job.id)) queue[index] = listed[next++]!
-      broadcast({ type: "queue.changed", ...queueStatus() })
-      return queueStatus()
+      return broadcastQueue()
     },
   ],
   [
@@ -779,39 +793,32 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       const at = anchor !== -1 ? anchor + 1 : below !== -1 ? below : from
       queue.splice(at, 0, entry!)
       queue.sort((a, b) => b.job.priority - a.job.priority)
-      broadcast({ type: "queue.changed", ...queueStatus() })
-      return queueStatus()
+      return broadcastQueue()
     },
   ],
   [
     "PATCH",
     /^\/jobs\/([^/]+)$/,
     (m, body) => {
-      const job = jobs.find((j) => j.id === m[1])
-      if (!job) throw new MockHttpError(404, { detail: "Mock: unknown job" })
+      const job = requireJob(m[1])
       const patch = body as { priority?: number; forever?: boolean }
       if (typeof patch.priority === "number") job.priority = patch.priority
       if (typeof patch.forever === "boolean") job.forever = patch.forever
       queue.sort((a, b) => b.job.priority - a.job.priority)
-      broadcast({ type: "queue.changed", ...queueStatus() })
+      broadcastQueue()
       return job
     },
   ],
   [
     "POST",
-    /^\/jobs\/([^/]+)\/duplicate$/,
-    (m) => {
-      const request = requests.get(m[1] ?? "")
-      if (!request) throw new MockHttpError(404, { detail: "Mock: unknown job" })
-      return enqueueAll({ ...request, repeat: 1 })
-    },
+    /^\/jobs\/([^/]+)\/(duplicate|retry)$/,
+    (m) => enqueueAll({ ...requireJobRequest(m[1]), repeat: 1 }),
   ],
   [
     "PUT",
     /^\/jobs\/([^/]+)\/params$/,
     (m, body) => {
-      const job = jobs.find((j) => j.id === m[1])
-      if (!job) throw new MockHttpError(404, { detail: "Mock: unknown job" })
+      const job = requireJob(m[1])
       if (job.status !== "queued") throw refused(409, "only queued jobs can be edited")
       const { core, scripts } = body as { core: Record<string, unknown>; scripts: Record<string, Record<string, unknown>> }
       const request = { ...requests.get(job.id)!, core, scripts }
@@ -819,7 +826,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       if (errors.length > 0) throw new MockHttpError(422, { errors })
       requests.set(job.id, request)
       job.summary = String(core.prompt ?? "").slice(0, 120)
-      broadcast({ type: "queue.changed", ...queueStatus() })
+      broadcastQueue()
       return { ...job, core, scripts, layout_hash: "mock", schema_version: 1 }
     },
   ],
@@ -830,15 +837,6 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       const { ids } = body as { ids: string[] }
       // No archive in mock mode: the zip download is skipped.
       return { saved: ids.map((id) => `${id}.png`), zip: null }
-    },
-  ],
-  [
-    "POST",
-    /^\/jobs\/([^/]+)\/retry$/,
-    (m) => {
-      const request = requests.get(m[1] ?? "")
-      if (!request) throw new MockHttpError(404, { detail: "Mock: unknown job" })
-      return enqueueAll({ ...request, repeat: 1 })
     },
   ],
   [
@@ -860,7 +858,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       if (index >= 0 && jobs[index]?.status !== "running") jobs.splice(index, 1)
       const queued = queue.findIndex((q) => q.job.id === m[1])
       if (queued >= 0) queue.splice(queued, 1)
-      broadcast({ type: "queue.changed", ...queueStatus() })
+      broadcastQueue()
       return undefined
     },
   ],

@@ -111,50 +111,34 @@ function executeMockStages(
     const hash = hashes[index]!
     const name = spec.name?.trim() || STAGE_META[spec.kind].label
     const tab = spec.tab || STAGE_META[spec.kind].defaultTab || "txt2img"
+    const base = {
+      ...spec,
+      index,
+      name,
+      enabled,
+      tab,
+      core: spec.core ?? {},
+      scripts: spec.scripts ?? {},
+      config: spec.config ?? {},
+      stage_hash: hash,
+      error: null,
+      started_at: now,
+      finished_at: now,
+    }
     if (!enabled) {
-      return {
-        ...spec,
-        index,
-        name,
-        enabled: false,
-        tab,
-        core: spec.core ?? {},
-        scripts: spec.scripts ?? {},
-        config: spec.config ?? {},
-        status: "skipped",
-        stage_hash: hash,
-        cached: false,
-        job_id: null,
-        output_file_ids: [],
-        output_prompt: null,
-        infotext: null,
-        error: null,
-        started_at: now,
-        finished_at: now,
-      }
+      return { ...base, status: "skipped", cached: false, job_id: null, output_file_ids: [], output_prompt: null, infotext: null }
     }
     const mustRun = invalidated || forced.has(index) || (fromStage !== null && index >= fromStage)
     const cachedEntry = !mustRun ? stageCache.get(hash) : undefined
     if (cachedEntry) {
       return {
-        ...spec,
-        index,
-        name,
-        enabled: true,
-        tab,
-        core: spec.core ?? {},
-        scripts: spec.scripts ?? {},
-        config: spec.config ?? {},
+        ...base,
         status: "cached",
-        stage_hash: hash,
         cached: true,
         job_id: null,
         output_file_ids: [...cachedEntry.outputs],
         output_prompt: cachedEntry.prompt,
         infotext: cachedEntry.infotext,
-        error: null,
-        started_at: now,
-        finished_at: now,
       }
     }
     invalidated = true
@@ -170,24 +154,13 @@ function executeMockStages(
         : `${String(spec.core?.prompt ?? "pipeline stage")}\nSteps: ${String(spec.scripts?.sampler?.steps ?? 20)}, Sampler: Euler a, CFG scale: ${String(spec.core?.cfg_scale ?? 5)}, Seed: ${1000 + index}`
     stageCache.set(hash, { outputs, prompt: outputPrompt, infotext })
     return {
-      ...spec,
-      index,
-      name,
-      enabled: true,
-      tab,
-      core: spec.core ?? {},
-      scripts: spec.scripts ?? {},
-      config: spec.config ?? {},
+      ...base,
       status: "completed",
-      stage_hash: hash,
       cached: false,
       job_id: `job-chain-${chainSeq}-${index}`,
       output_file_ids: outputs,
       output_prompt: outputPrompt,
       infotext,
-      error: null,
-      started_at: now,
-      finished_at: now,
     }
   })
 }
