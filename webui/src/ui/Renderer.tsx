@@ -21,9 +21,7 @@ import { Group } from "./layout/Group"
 import { Section } from "./layout/Section"
 import { cellProps } from "./layout/sizing"
 import { Slot } from "./layout/Slot"
-import { Markdown, SafeHtml } from "./RichText"
-// image, file, color and JSON inputs, tabs and outputs load when one first renders
-import { Color, FileInput, GalleryView, ImageInput, ImageListInput, JsonInput, OutputView, TabsView } from "./lazy-views"
+import { MarkdownView, SafeHtmlView, Color, FileInput, GalleryView, ImageInput, ImageListInput, JsonInput, OutputView, TabsView } from "./lazy-views"
 import { type InputNode, type InputType, isInput, type Node } from "./schema"
 
 // oxlint-disable-next-line typescript/no-explicit-any -- each entry receives its own node variant
@@ -83,10 +81,10 @@ function LayoutView({ node }: { node: Exclude<Node, InputNode> }) {
         </div>
       )
     case "markdown":
-      return <Markdown text={t(node.text)} />
+      return <MarkdownView node={{ ...node, text: t(node.text) }} />
     case "html":
       // Catalogs key help markup by its exact text, like Markdown
-      return <SafeHtml html={t(node.text)} />
+      return <SafeHtmlView node={{ ...node, text: t(node.text) }} />
     case "separator":
       // last in its column, the next panel's hairline already divides
       return <Separator className="my-1 last:hidden" />

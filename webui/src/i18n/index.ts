@@ -144,8 +144,17 @@ void i18n.use(initReactI18next).use(cjkSpacing).init({
 })
 
 const loaded = new Set<string>()
+let cjkFontLoaded = false
 /** The newest activateLocale call: an older one that finishes loading later does not switch. */
 let activation = 0
+
+function ensureCjkFont(lng: string) {
+  if (cjkFontLoaded || !/^(?:zh|ja|ko)\b/i.test(lng)) return
+  cjkFontLoaded = true
+  void import("@fontsource-variable/noto-sans-sc/wght.css").catch(() => {
+    cjkFontLoaded = false
+  })
+}
 
 /** The chrome catalog (its own chunk), or null when it could not be fetched. */
 async function loadChrome(locale: string): Promise<Record<string, string> | null> {
@@ -201,6 +210,7 @@ export async function activateLocale(locale: string): Promise<void> {
     if (server) loaded.add(lng)
   }
   if (call !== activation) return // the user picked another language while this one loaded
+  ensureCjkFont(lng)
   await i18n.changeLanguage(lng)
   const direction = textDirection(lng)
   document.documentElement.lang = lng
