@@ -361,6 +361,67 @@ class SubprocessWorker:
         except OSError:
             return False
 
+    @staticmethod
+    def _read_line(lines: queue.Queue[bytes | None], deadline: float | None) -> bytes | None:
+        if deadline is None:
+            return lines.get()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise queue.Empty
+        return lines.get(timeout=remaining)
+
+    def _finish_job(self, status: str) -> None:
+        with self._lock:
+            self._current_job_id = None
+            if self._state == "busy":
+                self._state = "idle"
+            if status == "completed":
+                self._jobs_completed += 1
+            elif status == "failed":
+                self._jobs_failed += 1
+
+    def _parse_payload(self, kind: str, loader: Callable[[dict[str, Any]], Any], payload: dict[str, Any]) -> Any | None:
+        try:
+            return loader(payload)
+        except (ValueError, KeyError, TypeError) as error:
+            log.warning("worker %s ignoring malformed %s payload: %s", self.worker_id, kind, error)
+            return None
+
+    def _handle_message(
+        self,
+        job_id: str,
+        msg: WorkerMessage,
+        on_progress: ProgressCallback | None,
+        on_preview: PreviewCallback | None,
+    ) -> WorkerResult | None:
+        if msg.type == "progress":
+            if on_progress is not None and (progress := self._parse_payload("progress", WorkerProgress.from_dict, msg.payload)) is not None:
+                on_progress(progress)
+            return None
+        if msg.type == "preview":
+            if on_preview is not None and (preview := self._parse_payload("preview", PreviewChunk.from_dict, msg.payload)) is not None:
+                on_preview(preview)
+            return None
+        if msg.type == "capabilities":
+            if (caps := self._parse_payload("capabilities", WorkerCapabilities.from_dict, msg.payload)) is not None:
+                with self._lock:
+                    self._capabilities = caps
+            return None
+        if msg.type == "result":
+            try:
+                result = WorkerResult.from_dict(msg.payload)
+            except (ValueError, KeyError, TypeError) as error:
+                log.warning("worker %s received malformed result payload: %s", self.worker_id, error)
+                self._finish_job("failed")
+                return WorkerResult(job_id=job_id, status="failed", error=f"malformed worker result: {error}")
+            self._finish_job(result.status)
+            return result
+        if msg.type == "error":
+            detail = str(msg.payload.get("error") or "worker error")
+            self._finish_job("failed")
+            return WorkerResult(job_id=job_id, status="failed", error=detail)
+        return None
+
     def execute(
         self,
         envelope: JobEnvelope,
@@ -385,21 +446,10 @@ class SubprocessWorker:
                 proc.stdin.write(encode_message(WorkerMessage("run_job", envelope.to_dict())))
                 proc.stdin.flush()
                 while True:
-                    if deadline is not None:
-                        remaining = deadline - time.monotonic()
-                        try:
-                            if remaining <= 0:
-                                raise queue.Empty
-                            line = lines.get(timeout=remaining)
-                        except queue.Empty:
-                            return self._handle_crash(
-                                envelope.job_id,
-                                proc.poll(),
-                                proc,
-                                detail=f"job timed out after {effective_timeout:g}s",
-                            )
-                    else:
-                        line = lines.get()
+                    try:
+                        line = self._read_line(lines, deadline)
+                    except queue.Empty:
+                        return self._handle_crash(envelope.job_id, proc.poll(), proc, detail=f"job timed out after {effective_timeout:g}s")
                     if line is None:
                         with contextlib.suppress(subprocess.TimeoutExpired):
                             proc.wait(timeout=1.0)
@@ -409,61 +459,11 @@ class SubprocessWorker:
                     except ValueError as error:
                         log.warning("worker %s ignoring non-protocol stdout line: %s", self.worker_id, error)
                         continue
-                    now = time.time()
                     with self._lock:
-                        self._last_heartbeat = now
-                    if msg.type == "progress":
-                        if on_progress is not None:
-                            try:
-                                progress = WorkerProgress.from_dict(msg.payload)
-                            except (ValueError, KeyError, TypeError) as error:
-                                log.warning("worker %s ignoring malformed progress payload: %s", self.worker_id, error)
-                            else:
-                                on_progress(progress)
-                    elif msg.type == "preview":
-                        if on_preview is not None:
-                            try:
-                                preview = PreviewChunk.from_dict(msg.payload)
-                            except (ValueError, KeyError, TypeError) as error:
-                                log.warning("worker %s ignoring malformed preview payload: %s", self.worker_id, error)
-                            else:
-                                on_preview(preview)
-                    elif msg.type == "capabilities":
-                        try:
-                            caps = WorkerCapabilities.from_dict(msg.payload)
-                        except (ValueError, KeyError, TypeError) as error:
-                            log.warning("worker %s ignoring malformed capabilities payload: %s", self.worker_id, error)
-                        else:
-                            with self._lock:
-                                self._capabilities = caps
-                    elif msg.type == "result":
-                        try:
-                            result = WorkerResult.from_dict(msg.payload)
-                        except (ValueError, KeyError, TypeError) as error:
-                            log.warning("worker %s received malformed result payload: %s", self.worker_id, error)
-                            with self._lock:
-                                self._current_job_id = None
-                                if self._state == "busy":
-                                    self._state = "idle"
-                                self._jobs_failed += 1
-                            return WorkerResult(job_id=envelope.job_id, status="failed", error=f"malformed worker result: {error}")
-                        with self._lock:
-                            self._current_job_id = None
-                            if self._state == "busy":
-                                self._state = "idle"
-                            if result.status == "completed":
-                                self._jobs_completed += 1
-                            elif result.status == "failed":
-                                self._jobs_failed += 1
+                        self._last_heartbeat = time.time()
+                    result = self._handle_message(envelope.job_id, msg, on_progress, on_preview)
+                    if result is not None:
                         return result
-                    elif msg.type == "error":
-                        detail = str(msg.payload.get("error") or "worker error")
-                        with self._lock:
-                            self._current_job_id = None
-                            if self._state == "busy":
-                                self._state = "idle"
-                            self._jobs_failed += 1
-                        return WorkerResult(job_id=envelope.job_id, status="failed", error=detail)
             except OSError as error:
                 rc = proc.poll() if proc is not None else -1
                 return self._handle_crash(envelope.job_id, rc, proc, detail=str(error))
