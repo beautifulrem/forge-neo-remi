@@ -215,7 +215,7 @@ def run_real_checkpoint_benchmark(
     *,
     http_json: HttpJsonFn = _http_json,
     percentile_fn: Callable[[list[float], float], float],
-    fidelity_fn: Callable[[Any, Any], dict[str, float]],
+    fidelity_fn: Callable[[Any, Any], dict[str, float | None]],
 ) -> dict[str, Any]:
     """Execute standardized real-checkpoint load, switch, and steady-state runs against a live server."""
     base = cfg.base_url.rstrip("/")
