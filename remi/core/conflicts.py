@@ -94,6 +94,28 @@ def _format_conflict_patch(
     return patch
 
 
+def _resolve_exclusive_groups(
+    groups: Mapping[str, Mapping[str, tuple[str, str]]],
+    layouts: Mapping[str, Any],
+    values: Mapping[str, Mapping[str, Any]],
+    ctx: Context,
+    selected_ref: tuple[str, str] | None,
+    switched_off: set[tuple[str, str]],
+    state: dict[tuple[str, str], Any],
+    lock: Any,
+) -> None:
+    from modules.anima_feature_conflicts import exclusive_group_order, resolve_exclusive_features
+
+    for group, members in groups.items():
+        names = exclusive_group_order(group, members)
+        chosen = next((name for name in names if members[name] == selected_ref), None)
+        wanted = tuple(members[name] not in switched_off and bool(_current_value(layouts, values, ctx, *members[name])) for name in names)
+        resolved = resolve_exclusive_features(names, wanted, selected=chosen)
+        for name, on, editable in zip(names, resolved.enabled, resolved.interactive, strict=True):
+            state[members[name]] = on
+            lock(members[name], editable)
+
+
 def conflict_patch(tab: str, values: Mapping[str, Mapping[str, Any]], selected: str | None = None, *, ctx: Context | None = None, layouts: Mapping[str, Any] | None = None) -> Patch:
     """The patch locking conflicting controls for the current ``values``
     (``{"core": {...}, script_id: {...}}``; missing params read as their
@@ -108,7 +130,7 @@ def conflict_patch(tab: str, values: Mapping[str, Mapping[str, Any]], selected: 
     narrowed ``choices``. Keys are relative to the core owner (core params
     bare, others ``owner.param``)."""
 
-    from modules.anima_feature_conflicts import CONFLICT_ROLES, exclusive_group_order, resolve_conflict_locks, resolve_exclusive_features
+    from modules.anima_feature_conflicts import CONFLICT_ROLES, resolve_conflict_locks
 
     ctx = ctx or Context()
     layouts = layouts if layouts is not None else _layouts(tab)
@@ -117,7 +139,10 @@ def conflict_patch(tab: str, values: Mapping[str, Mapping[str, Any]], selected: 
     groups = {group: members for group, members in groups.items() if len(members) >= 2}
     member_refs = {ref for members in groups.values() for ref in members.values()}
 
-    selected_ref = tuple(selected.split(".", 1)) if isinstance(selected, str) and "." in selected else None
+    selected_ref: tuple[str, str] | None = None
+    if isinstance(selected, str) and "." in selected:
+        sel_owner, sel_param = selected.split(".", 1)
+        selected_ref = (sel_owner, sel_param)
     selected_role = next((role for role, ref in roles.items() if ref == selected_ref), None)
 
     switched_off: set[tuple[str, str]] = set()
@@ -131,14 +156,7 @@ def conflict_patch(tab: str, values: Mapping[str, Mapping[str, Any]], selected: 
     while True:  # ends: switched_off only grows, and is bounded by the members
         state.clear()
         enabled.clear()
-        for group, members in groups.items():
-            names = exclusive_group_order(group, members)
-            chosen = next((name for name in names if members[name] == selected_ref), None)
-            wanted = tuple(members[name] not in switched_off and bool(_current_value(layouts, values, ctx, *members[name])) for name in names)
-            resolved = resolve_exclusive_features(names, wanted, selected=chosen)
-            for name, on, editable in zip(names, resolved.enabled, resolved.interactive, strict=True):
-                state[members[name]] = on
-                lock(members[name], editable)
+        _resolve_exclusive_groups(groups, layouts, values, ctx, selected_ref, switched_off, state, lock)
 
         role_values = {role: state[ref] if ref in state else _current_value(layouts, values, ctx, *ref) for role, ref in roles.items()}
         locks = resolve_conflict_locks(role_values, selected=selected_role)

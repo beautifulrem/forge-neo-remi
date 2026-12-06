@@ -374,6 +374,15 @@ class Toggle(Input):
         return bool(raw)
 
 
+def _validate_slider_bounds(name: str, minimum: float, maximum: float, step: float) -> tuple[float, float, float]:
+    minimum, maximum, step = (_finite(value, f"{name}: {what}") for value, what in ((minimum, "minimum"), (maximum, "maximum"), (step, "step")))
+    if minimum > maximum:
+        raise SchemaError(f"{name}: minimum {minimum} exceeds maximum {maximum}")
+    if step <= 0:
+        raise SchemaError(f"{name}: step must be positive")
+    return minimum, maximum, step
+
+
 class Slider(Input):
     """A bounded number. Integer-valued when the bounds, the step and a
     static default are all ``int`` (``Slider(0.0, 2.0, 1.0, 1.0)`` is a float
@@ -382,11 +391,7 @@ class Slider(Input):
     type = "slider"
 
     def __init__(self, name: str, minimum: float = 0, maximum: float = 100, default: float | None = None, step: float = 1, *, integer: bool | None = None, **common):
-        minimum, maximum, step = (_finite(value, f"{name}: {what}") for value, what in ((minimum, "minimum"), (maximum, "maximum"), (step, "step")))
-        if minimum > maximum:
-            raise SchemaError(f"{name}: minimum {minimum} exceeds maximum {maximum}")
-        if step <= 0:
-            raise SchemaError(f"{name}: step must be positive")
+        minimum, maximum, step = _validate_slider_bounds(name, minimum, maximum, step)
         if default is None:
             default = minimum
         if integer is None:
@@ -892,11 +897,7 @@ class RangeSlider(Custom):
     ``[low, high]`` list."""
 
     def __init__(self, name: str, minimum: float = 0.0, maximum: float = 1.0, default: Sequence[float] | Callable[[], Sequence[float]] | None = None, step: float = 0.01, *, integer: bool | None = None, **common):
-        minimum, maximum, step = (_finite(value, f"{name}: {what}") for value, what in ((minimum, "minimum"), (maximum, "maximum"), (step, "step")))
-        if minimum > maximum:
-            raise SchemaError(f"{name}: minimum {minimum} exceeds maximum {maximum}")
-        if step <= 0:
-            raise SchemaError(f"{name}: step must be positive")
+        minimum, maximum, step = _validate_slider_bounds(name, minimum, maximum, step)
         if default is None:
             default = (minimum, maximum)
         if not callable(default):

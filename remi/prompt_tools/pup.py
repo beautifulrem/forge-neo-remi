@@ -285,16 +285,39 @@ def normalize_aspect_ratio(aspect_ratio: str | tuple[int, int] | list[int] | Non
     return f"{rw}:{rh}"
 
 
+def _is_unit_box(box: Any) -> bool:
+    return (
+        isinstance(box, (list, tuple))
+        and len(box) == 4
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box)
+        and max(float(v) for v in box) <= 1.0
+    )
+
+
+def _normalize_canvas_bbox_row(idx: int, raw: dict[str, Any]) -> dict[str, Any]:
+    row_id = str(raw.get("id") or f"obj_{idx + 1}")
+    desc = str(raw.get("desc") or "")
+    if raw.get("bbox") is not None:
+        valid = flux3_layout.valid_canvas_box(raw["bbox"])
+        if valid is None:
+            raise TranslationError(Sentence("bbox_draft[{{index}}] has invalid canvas box: {{box}}", index=idx, box=repr(raw["bbox"])), 422, param="bbox_draft")
+        return {"id": row_id, "bbox": [round(v) for v in valid], "desc": desc}
+    src_raw, tgt_raw = raw.get("src_bbox"), raw.get("tgt_bbox")
+    src_v = flux3_layout.valid_canvas_box(src_raw) if src_raw is not None else None
+    tgt_v = flux3_layout.valid_canvas_box(tgt_raw) if tgt_raw is not None else None
+    if (src_raw is not None and src_v is None) or (tgt_raw is not None and tgt_v is None):
+        raise TranslationError(Sentence("bbox_draft[{{index}}] has invalid src_bbox/tgt_bbox", index=idx), 422, param="bbox_draft")
+    return {
+        "id": row_id,
+        "from": str(raw.get("from") or ""),
+        "src_bbox": [round(v) for v in src_v] if src_v is not None else None,
+        "tgt_bbox": [round(v) for v in tgt_v] if tgt_v is not None else None,
+        "desc": desc,
+    }
+
+
 def _normalize_bbox_rows(bbox_draft: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Accept either normalized [0, 1] user boxes or [0, 1000] canvas boxes."""
-
-    def _is_unit_box(box: Any) -> bool:
-        return (
-            isinstance(box, (list, tuple))
-            and len(box) == 4
-            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box)
-            and max(float(v) for v in box) <= 1.0
-        )
 
     rows: list[dict[str, Any]] = []
     for idx, raw in enumerate(bbox_draft):
@@ -309,27 +332,7 @@ def _normalize_bbox_rows(bbox_draft: Sequence[dict[str, Any]]) -> list[dict[str,
             except (TypeError, ValueError) as err:  # a box that is not a list of four numbers
                 raise TranslationError(Sentence("bbox_draft[{{index}}] has an invalid box: {{reason}}", index=idx, reason=err), 422, param="bbox_draft") from err
         else:
-            row_id = str(raw.get("id") or f"obj_{idx + 1}")
-            desc = str(raw.get("desc") or "")
-            if raw.get("bbox") is not None:
-                valid = flux3_layout.valid_canvas_box(raw["bbox"])
-                if valid is None:
-                    raise TranslationError(Sentence("bbox_draft[{{index}}] has invalid canvas box: {{box}}", index=idx, box=repr(raw["bbox"])), 422, param="bbox_draft")
-                rows.append({"id": row_id, "bbox": [round(v) for v in valid], "desc": desc})
-            else:
-                src_v = flux3_layout.valid_canvas_box(raw["src_bbox"]) if raw.get("src_bbox") is not None else None
-                tgt_v = flux3_layout.valid_canvas_box(raw["tgt_bbox"]) if raw.get("tgt_bbox") is not None else None
-                if (raw.get("src_bbox") is not None and src_v is None) or (raw.get("tgt_bbox") is not None and tgt_v is None):
-                    raise TranslationError(Sentence("bbox_draft[{{index}}] has invalid src_bbox/tgt_bbox", index=idx), 422, param="bbox_draft")
-                rows.append(
-                    {
-                        "id": row_id,
-                        "from": str(raw.get("from") or ""),
-                        "src_bbox": [round(v) for v in src_v] if src_v is not None else None,
-                        "tgt_bbox": [round(v) for v in tgt_v] if tgt_v is not None else None,
-                        "desc": desc,
-                    }
-                )
+            rows.append(_normalize_canvas_bbox_row(idx, raw))
     return rows
 
 

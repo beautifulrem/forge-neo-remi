@@ -1251,6 +1251,20 @@ def _extract_file_ids_from_value(value: Any, *, files: FileStore | None = None) 
 _REFERENCE_SCRIPT_HINT = ("stitch", "reference", "ref", "control", "ipadapter", "image")
 
 
+def _iter_script_parent_ids(scripts: Any, *, files: FileStore | None) -> Iterable[str]:
+    if not isinstance(scripts, Mapping):
+        return
+    for script_id, values in scripts.items():
+        if not isinstance(values, Mapping):
+            continue
+        sid_lower = str(script_id).lower()
+        is_ref_script = any(hint in sid_lower for hint in _REFERENCE_SCRIPT_HINT)
+        for param_name, param_value in values.items():
+            pname = str(param_name).lower()
+            if is_ref_script or any(tok in pname for tok in ("image", "ref", "stitch", "mask")):
+                yield from _extract_file_ids_from_value(param_value, files=files)
+
+
 def extract_job_parents(job: Any, *, job_store: Any = None, files: FileStore | None = None) -> list[tuple[str, str]]:
     """Extract ``(parent_file_id, relation)`` pairs from a :class:`~remi.jobs.Job`."""
 
@@ -1264,10 +1278,7 @@ def extract_job_parents(job: Any, *, job_store: Any = None, files: FileStore | N
                 seen.add(key)
                 edges.append(key)
 
-    core = getattr(job, "core", None) or {}
-    scripts = getattr(job, "scripts", None) or {}
-    meta = getattr(job, "meta", None) or {}
-
+    core = getattr(job, "core", None)
     if isinstance(core, Mapping):
         for key in ("init_img", "image"):
             add(core.get(key), "init_img")
@@ -1277,30 +1288,21 @@ def extract_job_parents(job: Any, *, job_store: Any = None, files: FileStore | N
             for fid in _extract_file_ids_from_value(core.get(key), files=files):
                 add(fid, "reference")
 
+    meta = getattr(job, "meta", None)
     if isinstance(meta, Mapping):
         add(meta.get("upscale_from"), "upscale_from")
         for fid in _extract_file_ids_from_value(meta.get("upstream_file_ids"), files=files):
             add(fid, "chain_stage")
 
     retry_of = getattr(job, "retry_of", None)
-    if retry_of and job_store is not None:
-        parent_job = job_store.get(retry_of)
-        if parent_job is not None:
-            for out in parent_job.outputs or ():
-                if isinstance(out, Mapping) and out.get("kind", "image") == "image":
-                    add(out.get("id"), "retry_of")
+    parent_job = job_store.get(retry_of) if retry_of and job_store is not None else None
+    if parent_job is not None:
+        for out in parent_job.outputs or ():
+            if isinstance(out, Mapping) and out.get("kind", "image") == "image":
+                add(out.get("id"), "retry_of")
 
-    if isinstance(scripts, Mapping):
-        for script_id, values in scripts.items():
-            if not isinstance(values, Mapping):
-                continue
-            sid_lower = str(script_id).lower()
-            is_ref_script = any(hint in sid_lower for hint in _REFERENCE_SCRIPT_HINT)
-            for param_name, param_value in values.items():
-                pname = str(param_name).lower()
-                if is_ref_script or any(tok in pname for tok in ("image", "ref", "stitch", "mask")):
-                    for fid in _extract_file_ids_from_value(param_value, files=files):
-                        add(fid, "reference")
+    for fid in _iter_script_parent_ids(getattr(job, "scripts", None), files=files):
+        add(fid, "reference")
 
     return edges
 
