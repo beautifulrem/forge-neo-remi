@@ -14,16 +14,7 @@ import { api } from "@/api/endpoints"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { queryClient } from "@/api/queries"
 import { Segmented } from "@/components/Segmented"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { webUrl } from "@/ui/rich-text"
@@ -238,21 +229,16 @@ function UninstallDialog({ ext, onClose }: { ext: ExtensionInfo | null; onClose:
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["extensions"] }),
   })
   return (
-    <AlertDialog open={ext !== null} onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t("Uninstall {{name}}?", { name: ext?.name ?? "" })}</AlertDialogTitle>
-          <AlertDialogDescription>{t("Its folder is deleted, with any files it keeps there. This cannot be undone.")}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={remove.isPending} onClick={() => ext && remove.mutate(ext.name)}>
-            {remove.isPending ? <Loader2 className="animate-spin" aria-hidden /> : null}
-            {t("Uninstall")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDialogView
+      open={ext !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title={t("Uninstall {{name}}?", { name: ext?.name ?? "" })}
+      description={t("Its folder is deleted, with any files it keeps there. This cannot be undone.")}
+      confirmLabel={t("Uninstall")}
+      destructive
+      pending={remove.isPending}
+      onConfirm={() => ext && remove.mutate(ext.name)}
+    />
   )
 }
 

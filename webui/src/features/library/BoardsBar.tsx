@@ -11,12 +11,12 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { FadeStrip } from "@/components/FadeStrip"
+import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
-  AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
@@ -326,20 +326,16 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Delete board “{{name}}”?", { name: deleting?.name ?? "" })}</AlertDialogTitle>
-            <AlertDialogDescription>{t("Images stay in the gallery; only the board grouping is removed.")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={remove.isPending} onClick={() => deleting && remove.mutate(deleting.id)}>
-              {t("Delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialogView
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        title={t("Delete board “{{name}}”?", { name: deleting?.name ?? "" })}
+        description={t("Images stay in the gallery; only the board grouping is removed.")}
+        confirmLabel={t("Delete")}
+        destructive
+        disabled={remove.isPending}
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+      />
     </div>
   )
 }

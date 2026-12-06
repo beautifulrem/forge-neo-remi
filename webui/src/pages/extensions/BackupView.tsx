@@ -12,16 +12,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { webUrl } from "@/ui/rich-text"
@@ -257,40 +248,27 @@ export function BackupView({ access }: { access: boolean }) {
           </div>
         )}
       </div>
-      <AlertDialog open={confirm === "restore"} onOpenChange={(open) => !open && setConfirm(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Restore the extensions of this backup?")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("Every extension is reset to its recorded commit, and those not in the backup are disabled. The UI reloads to apply it.")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction disabled={restore.isPending || current === null} onClick={() => current && restore.mutate(current)}>
-              {restore.isPending ? <Loader2 className="animate-spin" aria-hidden /> : null}
-              {t("Restore extensions")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog open={confirm === "delete"} onOpenChange={(open) => !open && setConfirm(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Delete this backup?")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("“{{name}}” is deleted. This cannot be undone.", { name: detail.data?.name ?? "" })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={remove.isPending || current === null} onClick={() => current && remove.mutate(current)}>
-              {remove.isPending ? <Loader2 className="animate-spin" aria-hidden /> : null}
-              {t("Delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialogView
+        open={confirm === "restore"}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={t("Restore the extensions of this backup?")}
+        description={t("Every extension is reset to its recorded commit, and those not in the backup are disabled. The UI reloads to apply it.")}
+        confirmLabel={t("Restore extensions")}
+        disabled={current === null}
+        pending={restore.isPending}
+        onConfirm={() => current && restore.mutate(current)}
+      />
+      <ConfirmDialogView
+        open={confirm === "delete"}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={t("Delete this backup?")}
+        description={t("“{{name}}” is deleted. This cannot be undone.", { name: detail.data?.name ?? "" })}
+        confirmLabel={t("Delete")}
+        destructive
+        disabled={current === null}
+        pending={remove.isPending}
+        onConfirm={() => current && remove.mutate(current)}
+      />
     </div>
   )
 }

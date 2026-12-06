@@ -12,16 +12,7 @@ import { api } from "@/api/endpoints"
 import { keys, queryClient, stylesQuery } from "@/api/queries"
 import type { PromptStyle } from "@/api/types"
 import { SearchSelect } from "@/components/SearchSelect"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import { LoadFailed } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
 import { Button } from "@/components/ui/button"
@@ -194,26 +185,18 @@ export function StyleEditorDialog({ open, onOpenChange, currentPrompts, initial 
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Delete style “{{name}}”?", { name: draft.name })}</AlertDialogTitle>
-            <AlertDialogDescription>{t("The style is removed from styles.csv.")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                setConfirmDelete(false)
-                remove.mutate()
-              }}
-            >
-              {t("Delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialogView
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t("Delete style “{{name}}”?", { name: draft.name })}
+        description={t("The style is removed from styles.csv.")}
+        confirmLabel={t("Delete")}
+        destructive
+        onConfirm={() => {
+          setConfirmDelete(false)
+          remove.mutate()
+        }}
+      />
     </>
   )
 }
