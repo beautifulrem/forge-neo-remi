@@ -1,7 +1,9 @@
 import os
-from modules import devices
+
 from annotator.annotator_path import models_path
-from .api import make_detectron2_model, semantic_run
+from modules import devices
+
+from .api import PALETTES, make_oneformer_model, semantic_run
 
 
 class OneformerDetector:
@@ -9,17 +11,24 @@ class OneformerDetector:
     configs = {
         "coco": {
             "name": "150_16_swin_l_oneformer_coco_100ep.pth",
-            "config": 'configs/coco/oneformer_swin_large_IN21k_384_bs16_100ep.yaml'
+            "dataset": "coco",
+            "num_labels": 133,
+            "num_queries": 150,
+            "short_edge": 800,
+            "max_size": 1333,
         },
         "ade20k": {
             "name": "250_16_swin_l_oneformer_ade20k_160k.pth",
-            "config": 'configs/ade20k/oneformer_swin_large_IN21k_384_bs16_160k.yaml'
-        }
+            "dataset": "ade20k",
+            "num_labels": 150,
+            "num_queries": 250,
+            "short_edge": 640,
+            "max_size": 2560,
+        },
     }
 
     def __init__(self, config):
         self.model = None
-        self.metadata = None
         self.config = config
         self.device = devices.get_device_for("controlnet")
 
@@ -28,18 +37,28 @@ class OneformerDetector:
         modelpath = os.path.join(self.model_dir, self.config["name"])
         if not os.path.exists(modelpath):
             from modules.modelloader import load_file_from_url
+
             load_file_from_url(remote_model_path, model_dir=self.model_dir)
-        config = os.path.join(os.path.dirname(__file__), self.config["config"])
-        model, self.metadata = make_detectron2_model(config, modelpath)
-        self.model = model
+        self.model = make_oneformer_model(
+            modelpath,
+            num_labels=self.config["num_labels"],
+            num_queries=self.config["num_queries"],
+            device=self.device,
+        )
 
     def unload_model(self):
         if self.model is not None:
-            self.model.model.cpu()
+            self.model.cpu()
 
     def __call__(self, img):
         if self.model is None:
             self.load_model()
-            
-        self.model.model.to(self.device)
-        return semantic_run(img, self.model, self.metadata)
+
+        self.model.to(self.device)
+        return semantic_run(
+            img,
+            self.model,
+            short_edge=self.config["short_edge"],
+            max_size=self.config["max_size"],
+            palette=PALETTES[self.config["dataset"]],
+        )
