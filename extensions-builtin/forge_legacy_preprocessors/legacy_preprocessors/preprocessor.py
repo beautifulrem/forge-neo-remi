@@ -9,27 +9,6 @@ import torch
 from modules import devices
 from modules_forge.utils import HWC3, resize_image_with_pad
 
-model_canny = None
-
-
-def canny(img, res=512, thr_a=100, thr_b=200, **kwargs):
-    l, h = thr_a, thr_b
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_canny
-    if model_canny is None:
-        from annotator.canny import apply_canny
-
-        model_canny = apply_canny
-    result = model_canny(img, l, h)
-    return remove_pad(result), True
-
-
-def scribble_thr(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    result = np.zeros_like(img, dtype=np.uint8)
-    result[np.min(img, axis=2) < 127] = 255
-    return remove_pad(result), True
-
 
 def scribble_xdog(img, res=512, thr_a=32, **kwargs):
     img, remove_pad = resize_image_with_pad(img, res)
@@ -41,26 +20,11 @@ def scribble_xdog(img, res=512, thr_a=32, **kwargs):
     return remove_pad(result), True
 
 
-def tile_resample(img, res=512, thr_a=1.0, **kwargs):
-    img = HWC3(img)
-    if thr_a < 1.1:
-        return img, True
-    H, W, C = img.shape
-    H = int(float(H) / float(thr_a))
-    W = int(float(W) / float(thr_a))
-    img = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
-    return img, True
-
-
 def threshold(img, res=512, thr_a=127, **kwargs):
     img, remove_pad = resize_image_with_pad(img, res)
     result = np.zeros_like(img, dtype=np.uint8)
     result[np.min(img, axis=2) > thr_a] = 255
     return remove_pad(result), True
-
-
-def identity(img, **kwargs):
-    return img, True
 
 
 def invert(img, res=512, **kwargs):
@@ -486,17 +450,6 @@ def unload_zoe_depth():
         model_zoe_depth.unload_model()
 
 
-model_normal_bae = None
-
-
-def normal_bae(img, res=512, **kwargs):
-    pass
-
-
-def unload_normal_bae():
-    pass
-
-
 model_oneformer_coco = None
 
 
@@ -549,24 +502,6 @@ def shuffle(img, res=512, **kwargs):
 
         model_shuffle = ContentShuffleDetector()
     result = model_shuffle(img)
-    return result, True
-
-
-def recolor_luminance(img, res=512, thr_a=1.0, **kwargs):
-    result = cv2.cvtColor(HWC3(img), cv2.COLOR_BGR2LAB)
-    result = result[:, :, 0].astype(np.float32) / 255.0
-    result = result**thr_a
-    result = (result * 255.0).clip(0, 255).astype(np.uint8)
-    result = cv2.cvtColor(result, cv2.COLOR_GRAY2RGB)
-    return result, True
-
-
-def recolor_intensity(img, res=512, thr_a=1.0, **kwargs):
-    result = cv2.cvtColor(HWC3(img), cv2.COLOR_BGR2HSV)
-    result = result[:, :, 2].astype(np.float32) / 255.0
-    result = result**thr_a
-    result = (result * 255.0).clip(0, 255).astype(np.uint8)
-    result = cv2.cvtColor(result, cv2.COLOR_GRAY2RGB)
     return result, True
 
 
