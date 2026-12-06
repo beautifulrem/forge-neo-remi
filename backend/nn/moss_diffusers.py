@@ -26,6 +26,7 @@ from backend.nn.anima_diffusers import (
     load_diffusers_transformer_dir,
     load_diffusers_vae_dir,
     normalize_qwen_vl_key,
+    register_dit_lora_key,
 )
 from backend.nn.dit_registry import (  # noqa: F401 -- backward-compat re-export
     diffusers_checkpoint_info,
@@ -117,32 +118,25 @@ def moss_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
 
     key_map: dict[str, object] = {}
 
-    def register(bare: str, target) -> None:
-        flat = bare.replace(".", "_")
-        for prefix in ("", "diffusion_model.", "transformer.", "base_model.model.", "base_model.model.diffusion_model.", "base_model.model.transformer."):
-            key_map[f"{prefix}{bare}"] = target
-        key_map[f"lora_unet_{flat}"] = target
-        key_map[f"lycoris_{flat}"] = target
-        key_map[f"lora_transformer_{flat}"] = target
-
     for k in sd:
         if not (k.startswith("diffusion_model.") and k.endswith(".weight")):
             continue
         bare = k[len("diffusion_model.") : -len(".weight")]
-        register(bare, k)
+        register_dit_lora_key(key_map, bare, k)
 
         if bare.endswith(".proj.qkv"):
             third = int(sd[k].shape[0]) // 3
             stem = bare[: -len(".qkv")]
             for i, proj in enumerate(("q", "k", "v")):
-                register(f"{stem}.{proj}", (k, (0, i * third, third)))
+                register_dit_lora_key(key_map, f"{stem}.{proj}", (k, (0, i * third, third)))
         elif bare.endswith(".proj.q"):
             k_key = k[: -len(".q.weight")] + ".k.weight"
             v_key = k[: -len(".q.weight")] + ".v.weight"
             if k_key in sd and v_key in sd:
                 qd, kd, vd = int(sd[k].shape[0]), int(sd[k_key].shape[0]), int(sd[v_key].shape[0])
                 stem = bare[: -len(".q")]
-                register(
+                register_dit_lora_key(
+                    key_map,
                     f"{stem}.qkv",
                     SplitTargets(
                         targets=((k, 0, qd), (k_key, qd, kd), (v_key, qd + kd, vd)),
@@ -153,8 +147,8 @@ def moss_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
         elif bare.endswith(".proj.ffn_up_gate"):
             half = int(sd[k].shape[0]) // 2
             stem = bare[: -len(".ffn_up_gate")]
-            register(f"{stem}.ffn_up", (k, (0, 0, half)))
-            register(f"{stem}.ffn_gate", (k, (0, half, half)))
+            register_dit_lora_key(key_map, f"{stem}.ffn_up", (k, (0, 0, half)))
+            register_dit_lora_key(key_map, f"{stem}.ffn_gate", (k, (0, half, half)))
 
     return key_map
 

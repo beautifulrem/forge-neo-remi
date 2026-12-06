@@ -28,6 +28,7 @@ from backend.nn.anima_diffusers import (
     load_diffusers_component_dir,
     load_diffusers_transformer_dir,
     load_diffusers_vae_dir,
+    register_dit_lora_key,
 )
 from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip_prefix
 
@@ -210,36 +211,28 @@ def zimage_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
 
     key_map: dict[str, object] = {}
 
-    def register(bare: str, target) -> None:
-        flat = bare.replace(".", "_")
-        for prefix in ("", "diffusion_model.", "transformer.", "base_model.model.", "base_model.model.diffusion_model.", "base_model.model.transformer."):
-            key_map[f"{prefix}{bare}"] = target
-        key_map[f"lora_unet_{flat}"] = target
-        key_map[f"lycoris_{flat}"] = target
-        key_map[f"lora_transformer_{flat}"] = target
-
     for k in sd:
         if not (k.startswith("diffusion_model.") and k.endswith(".weight")):
             continue
         native = k[len("diffusion_model.") : -len(".weight")]
-        register(native, k)
+        register_dit_lora_key(key_map, native, k)
 
         if native == "x_embedder":
-            register("all_x_embedder.2-1", k)
+            register_dit_lora_key(key_map, "all_x_embedder.2-1", k)
         elif native.startswith("final_layer."):
-            register("all_final_layer.2-1." + native[len("final_layer.") :], k)
+            register_dit_lora_key(key_map, "all_final_layer.2-1." + native[len("final_layer.") :], k)
         elif native.endswith(".attention.out"):
-            register(native[: -len(".out")] + ".to_out.0", k)
+            register_dit_lora_key(key_map, native[: -len(".out")] + ".to_out.0", k)
         elif native.endswith(".attention.q_norm"):
-            register(native[: -len(".q_norm")] + ".norm_q", k)
+            register_dit_lora_key(key_map, native[: -len(".q_norm")] + ".norm_q", k)
         elif native.endswith(".attention.k_norm"):
-            register(native[: -len(".k_norm")] + ".norm_k", k)
+            register_dit_lora_key(key_map, native[: -len(".k_norm")] + ".norm_k", k)
         elif native.endswith(".attention.qkv"):
             # Fused NextDiT checkpoint: map split Diffusers to_q/to_k/to_v LoRAs onto thirds
             third = int(sd[k].shape[0]) // 3
             stem = native[: -len(".qkv")]
             for i, name in enumerate(("to_q", "to_k", "to_v")):
-                register(f"{stem}.{name}", (k, (0, i * third, third)))
+                register_dit_lora_key(key_map, f"{stem}.{name}", (k, (0, i * third, third)))
         elif native.endswith(".attention.to_q"):
             # Split checkpoint: map fused qkv LoRAs via SplitTargets
             k_key = k[: -len(".to_q.weight")] + ".to_k.weight"
@@ -247,7 +240,8 @@ def zimage_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
             if k_key in sd and v_key in sd:
                 qd, kd, vd = int(sd[k].shape[0]), int(sd[k_key].shape[0]), int(sd[v_key].shape[0])
                 stem = native[: -len(".to_q")]
-                register(
+                register_dit_lora_key(
+                    key_map,
                     f"{stem}.qkv",
                     SplitTargets(
                         targets=((k, 0, qd), (k_key, qd, kd), (v_key, qd + kd, vd)),

@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from typing import Any
 
 import safetensors
 import torch
@@ -520,3 +521,27 @@ def load_anima_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
     load_diffusers_vae_dir(root, sd, convert=lambda v: convert_diffusers_wan_vae(v) if is_diffusers_wan_vae(v) else v)
 
     return sd, metadata
+
+
+_DIT_LORA_PREFIXES = ("", "diffusion_model.", "transformer.", "base_model.model.", "base_model.model.diffusion_model.", "base_model.model.transformer.")
+
+
+def register_dit_lora_key(key_map: dict[str, object], bare: str, target: object) -> None:
+    """Register every common DiT LoRA trainer's key aliases for ``bare`` onto ``target``."""
+
+    flat = bare.replace(".", "_")
+    for prefix in _DIT_LORA_PREFIXES:
+        key_map[f"{prefix}{bare}"] = target
+    key_map[f"lora_unet_{flat}"] = target
+    key_map[f"lycoris_{flat}"] = target
+    key_map[f"lora_transformer_{flat}"] = target
+
+
+def dit_lora_key_map(sd: Mapping[str, Any]) -> dict[str, object]:
+    """Map standard ``diffusion_model.*.weight`` tensors across all common DiT LoRA trainers."""
+
+    key_map: dict[str, object] = {}
+    for k in sd:
+        if k.startswith("diffusion_model.") and k.endswith(".weight"):
+            register_dit_lora_key(key_map, k[len("diffusion_model.") : -len(".weight")], k)
+    return key_map

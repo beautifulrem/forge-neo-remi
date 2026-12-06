@@ -32,6 +32,7 @@ from backend.nn.anima_diffusers import (
     load_diffusers_component_dir,
     load_diffusers_transformer_dir,
     load_diffusers_vae_dir,
+    register_dit_lora_key,
 )
 
 DIFFUSERS_CLASS = "QwenImage21Transformer2DModel"
@@ -236,27 +237,19 @@ def qwen21_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
 
     key_map: dict[str, object] = {}
 
-    def register(bare: str, target) -> None:
-        flat = bare.replace(".", "_")
-        for prefix in ("", "diffusion_model.", "transformer.", "base_model.model.", "base_model.model.diffusion_model.", "base_model.model.transformer."):
-            key_map[f"{prefix}{bare}"] = target
-        key_map[f"lora_unet_{flat}"] = target
-        key_map[f"lycoris_{flat}"] = target
-        key_map[f"lora_transformer_{flat}"] = target
-
     for k in sd:
         if not (k.startswith("diffusion_model.") and k.endswith(".weight")):
             continue
         bare = k[len("diffusion_model.") : -len(".weight")]
-        register(bare, k)
+        register_dit_lora_key(key_map, bare, k)
 
         if bare.endswith(".img_mlp.gate_up"):
             # Fused checkpoint: accept both fused ``gate_up`` LoRAs (registered
             # above) and unfused Diffusers ``gate_layer`` / ``proj`` LoRAs.
             half = int(sd[k].shape[0]) // 2
             stem = bare[: -len(".gate_up")]
-            register(f"{stem}.gate_layer", (k, (0, 0, half)))
-            register(f"{stem}.proj", (k, (0, half, half)))
+            register_dit_lora_key(key_map, f"{stem}.gate_layer", (k, (0, 0, half)))
+            register_dit_lora_key(key_map, f"{stem}.proj", (k, (0, half, half)))
         elif bare.endswith(".img_mlp.gate_layer"):
             # Unfused Diffusers / Unsloth checkpoint: accept fused ComfyUI /
             # ai-toolkit ``img_mlp.gate_up`` LoRAs via SplitTargets.
@@ -265,7 +258,8 @@ def qwen21_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
                 g_dim = int(sd[k].shape[0])
                 p_dim = int(sd[proj_key].shape[0])
                 stem = bare[: -len(".gate_layer")]
-                register(
+                register_dit_lora_key(
+                    key_map,
                     f"{stem}.gate_up",
                     SplitTargets(
                         targets=((k, 0, g_dim), (proj_key, g_dim, p_dim)),

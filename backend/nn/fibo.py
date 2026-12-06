@@ -14,6 +14,7 @@ from typing import Any
 
 import torch
 
+from backend.nn.anima_diffusers import dit_lora_key_map
 from backend.nn.fibo2 import (
     DIFFUSERS_CLASS,  # noqa: F401  (re-exported)
     DIFFUSERS_PIPELINE_CLASSES,  # noqa: F401
@@ -138,20 +139,7 @@ load_fibo_diffusers_dir = load_fibo2_diffusers_dir
 
 
 def fibo_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
-    key_map: dict[str, object] = {}
-
-    def register(bare: str, target: str) -> None:
-        flat = bare.replace(".", "_")
-        for prefix in ("", "diffusion_model.", "transformer.", "base_model.model.", "base_model.model.diffusion_model.", "base_model.model.transformer."):
-            key_map[f"{prefix}{bare}"] = target
-        key_map[f"lora_unet_{flat}"] = target
-        key_map[f"lycoris_{flat}"] = target
-        key_map[f"lora_transformer_{flat}"] = target
-
-    for k in sd:
-        if k.startswith("diffusion_model.") and k.endswith(".weight"):
-            register(k[len("diffusion_model.") : -len(".weight")], k)
-    return key_map
+    return dit_lora_key_map(sd)
 
 
 fast_forward_fibo = fast_forward_fibo2

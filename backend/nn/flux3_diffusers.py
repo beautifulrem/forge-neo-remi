@@ -26,6 +26,7 @@ from backend.nn.anima_diffusers import (
     load_diffusers_component_dir,
     load_diffusers_transformer_dir,
     load_diffusers_vae_dir,
+    register_dit_lora_key,
 )
 from backend.nn.anima_diffusers import (
     strip_diffusers_prefix as _strip_prefix,
@@ -173,15 +174,6 @@ def flux3_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
     ``diffusion_model.*`` weights (or slices of a fused ``qkv``)."""
 
     key_map: dict[str, object] = {}
-
-    def register(bare: str, target) -> None:
-        flat = bare.replace(".", "_")
-        for prefix in ("", "diffusion_model.", "transformer.", "base_model.model.", "base_model.model.diffusion_model.", "base_model.model.transformer."):
-            key_map[f"{prefix}{bare}"] = target
-        key_map[f"lora_unet_{flat}"] = target
-        key_map[f"lycoris_{flat}"] = target
-        key_map[f"lora_transformer_{flat}"] = target
-
     native_to_diff_prefix = [(dst, src) for src, dst in _PREFIX]
     native_to_diff_exact = {dst: src for src, dst in _EXACT.items()}
 
@@ -203,16 +195,16 @@ def flux3_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
         if not (k.startswith("diffusion_model.") and k.endswith(".weight")):
             continue
         native = k[len("diffusion_model.") : -len(".weight")]
-        register(native, k)
-        register(diffusers_name(native), k)
+        register_dit_lora_key(key_map, native, k)
+        register_dit_lora_key(key_map, diffusers_name(native), k)
         if native.endswith(".qkv"):  # fused checkpoint: split q/k/v LoRAs address thirds
             third = sd[k].shape[0] // 3
             stem = native[: -len(".qkv")]
             diff_stem = diffusers_name(f"{stem}.attn_out")[: -len("attn.to_out.0")]
             for i, (nat, diff) in enumerate((("q_proj", "attn.to_q"), ("k_proj", "attn.to_k"), ("v_proj", "attn.to_v"))):
                 target = (k, (0, i * third, third))
-                register(f"{stem}.{nat}", target)
-                register(f"{diff_stem}{diff}", target)
+                register_dit_lora_key(key_map, f"{stem}.{nat}", target)
+                register_dit_lora_key(key_map, f"{diff_stem}{diff}", target)
     return key_map
 
 

@@ -22,6 +22,7 @@ import torch
 
 from backend.nn.anima_diffusers import (
     diffusers_primary_file,
+    dit_lora_key_map,
     is_pipeline_diffusers_dir,
     is_sharded_transformer_dir,
     load_diffusers_component_dir,
@@ -122,22 +123,7 @@ def load_ernie_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
 def ernie_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
     """Map ERNIE-Image LoRA keys from all common trainers onto ``diffusion_model.*``."""
 
-    key_map: dict[str, object] = {}
-
-    def register(bare: str, target: str) -> None:
-        flat = bare.replace(".", "_")
-        for prefix in ("", "diffusion_model.", "transformer.", "base_model.model.", "base_model.model.diffusion_model.", "base_model.model.transformer."):
-            key_map[f"{prefix}{bare}"] = target
-        key_map[f"lora_unet_{flat}"] = target
-        key_map[f"lycoris_{flat}"] = target
-        key_map[f"lora_transformer_{flat}"] = target
-
-    for k in sd:
-        if not (k.startswith("diffusion_model.") and k.endswith(".weight")):
-            continue
-        bare = k[len("diffusion_model.") : -len(".weight")]
-        register(bare, k)
-    return key_map
+    return dit_lora_key_map(sd)
 
 
 def fast_forward_ernie(dit, predictor, sigma, input_x, feature):
