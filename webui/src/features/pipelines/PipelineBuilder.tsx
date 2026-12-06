@@ -6,23 +6,8 @@
  * Lazily loaded.
  */
 import { useMutation, useQuery } from "@tanstack/react-query"
-import {
-  ArrowDown,
-  ArrowUp,
-  Ban,
-  CheckCircle2,
-  ChevronRight,
-  ClipboardPaste,
-  History,
-  Pause,
-  Play,
-  Plus,
-  RotateCw,
-  Save,
-  Trash2,
-  XCircle,
-} from "@/components/icons"
-import { type ComponentProps, Fragment, useEffect, useMemo, useRef, useState } from "react"
+import { Ban, ChevronRight, History, Pause, Play, Plus, Save } from "@/components/icons"
+import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
@@ -41,87 +26,27 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Switch } from "@/components/ui/switch"
 import { CATEGORY_LABELS } from "@/features/library/labels"
-import { errorText, failureText, serverText } from "@/features/errors/error-text"
+import { errorText, failureText } from "@/features/errors/error-text"
 import { PUP_MODE_LABELS, type PupMode } from "@/features/prompt-editor/pup"
 import { captureTabOverrides } from "@/features/recipes/capture"
-import { cn } from "@/lib/utils"
-import { panelClass, panelTitleClass } from "@/ui/layout/panel"
 import { chainRunQuery, chainsQuery, chainTemplatesQuery, refreshChains, storeChainRun } from "./api"
 import { defaultStage, firstExecuteStage, planPipelineCache, STAGE_KINDS, STAGE_META, STARTER_PIPELINES } from "./cache-hash"
 import { keepStageKey, stageKey, usePipelineDraft } from "./draft-store"
+import { PipelineStageCard } from "./PipelineStageCard"
+import { RecentPipelineRuns } from "./RecentPipelineRuns"
 import type { ChainPreviewStage, ChainStatus, ChainTemplate, JobChain, StageKind, StageSpec } from "./types"
-
-/** Recent runs' status (English keys, translated at render). */
-const CHAIN_STATUS_LABEL: Record<ChainStatus, string> = {
-  queued: "Queued",
-  running: "Running",
-  paused: "Paused",
-  completed: "Completed",
-  failed: "Failed",
-  cancelled: "Cancelled",
-}
 
 const MAX_STAGES = 4
 const MIN_STAGES = 1
 
-function numOr(value: unknown, fallback: number): number {
-  if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) return fallback
-  const n = Number(value)
-  return Number.isFinite(n) ? n : fallback
-}
-
-/**
- * A number field of a stage card: keeps what is typed (an emptied field is not
- * the default yet) and commits each valid number; leaving it invalid restores
- * the stage's value.
- */
-function StageNumber({ value, onCommit, ...props }: Omit<ComponentProps<typeof Input>, "value" | "onChange" | "type"> & { value: number; onCommit: (value: number) => void }) {
-  const [text, setText] = useState(String(value))
-  const [shown, setShown] = useState(value)
-  if (value !== shown) {
-    // changed elsewhere (a template, a moved stage): show it
-    setShown(value)
-    setText(String(value))
-  }
-  return (
-    <Input
-      {...props}
-      type="number"
-      value={text}
-      onChange={(event) => {
-        const next = event.target.value
-        setText(next)
-        const n = next.trim() === "" ? Number.NaN : Number(next)
-        if (Number.isFinite(n)) {
-          setShown(n)
-          onCommit(n)
-        }
-      }}
-      onBlur={(event) => {
-        const n = text.trim() === "" ? Number.NaN : Number(text)
-        if (!Number.isFinite(n)) setText(String(value))
-        props.onBlur?.(event)
-      }}
-    />
-  )
-}
-
 /** A run still moving (or paused): it can be paused/resumed or cancelled, not started again. */
 const ACTIVE_STATUSES = new Set<ChainStatus>(["queued", "running", "paused"])
-
 const PIPELINE_PUP_MODES = ["auto", "t2i", "i2i", "t2i_bbox", "vgl_json"] as const satisfies readonly PupMode[]
-
-function stepNumber(index: number): string {
-  return String(index + 1).padStart(2, "0")
-}
-
 const STARTER_IDS = new Set(STARTER_PIPELINES.map((starter) => starter.id))
 
 export function PipelineBuilder() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { name: draftName, setName, stages, setStages, activeRunId, setActiveRunId } = usePipelineDraft()
   const name = draftName ?? t(STARTER_PIPELINES[0]!.name)
   const activeRunQuery = useQuery({ ...chainRunQuery(activeRunId ?? ""), enabled: activeRunId !== null })
@@ -174,49 +99,38 @@ export function PipelineBuilder() {
   const executeCount = plan.filter((s) => s.decision === "execute").length
   const firstMod = firstExecuteStage(plan)
 
+  const missingPipeline = { 404: t("The pipeline was deleted meanwhile.") }
+  const onChainSuccess = (chain: JobChain, kind: "success" | "info", message: string) => {
+    followRun(chain)
+    refreshChains()
+    toast[kind](message)
+  }
+
   const run = useMutation({
-    mutationFn: async (fromStage?: number) => {
-      if (activeRun && fromStage !== undefined) {
-        return api.chains.rerun(activeRun.id, { stages, from_stage: fromStage })
-      }
-      return api.chains.create({ name: name.trim() || t("Linear stage pipeline"), stages, run_now: true })
-    },
-    onSuccess: (chain) => {
-      followRun(chain)
-      refreshChains()
-      toast.success(t("Pipeline started"))
-    },
-    onError: (error) => toast.error(t("Could not start pipeline"), { description: errorText(error, { 404: t("The pipeline was deleted meanwhile.") }) }),
+    mutationFn: async (fromStage?: number) =>
+      activeRun && fromStage !== undefined
+        ? api.chains.rerun(activeRun.id, { stages, from_stage: fromStage })
+        : api.chains.create({ name: name.trim() || t("Linear stage pipeline"), stages, run_now: true }),
+    onSuccess: (chain) => onChainSuccess(chain, "success", t("Pipeline started")),
+    onError: (error) => toast.error(t("Could not start pipeline"), { description: errorText(error, missingPipeline) }),
   })
 
   const pause = useMutation({
     mutationFn: (id: string) => api.chains.pause(id),
-    onSuccess: (chain) => {
-      followRun(chain)
-      refreshChains()
-      toast.info(t("Paused"))
-    },
-    onError: (error) => toast.error(t("Action failed"), { description: errorText(error, { 404: t("The pipeline was deleted meanwhile.") }) }),
+    onSuccess: (chain) => onChainSuccess(chain, "info", t("Paused")),
+    onError: (error) => toast.error(t("Action failed"), { description: errorText(error, missingPipeline) }),
   })
 
   const resume = useMutation({
     mutationFn: (id: string) => api.chains.resume(id),
-    onSuccess: (chain) => {
-      followRun(chain)
-      refreshChains()
-      toast.success(t("Pipeline started"))
-    },
-    onError: (error) => toast.error(t("Action failed"), { description: errorText(error, { 404: t("The pipeline was deleted meanwhile.") }) }),
+    onSuccess: (chain) => onChainSuccess(chain, "success", t("Pipeline started")),
+    onError: (error) => toast.error(t("Action failed"), { description: errorText(error, missingPipeline) }),
   })
 
   const cancel = useMutation({
     mutationFn: (id: string) => api.chains.cancel(id),
-    onSuccess: (chain) => {
-      followRun(chain)
-      refreshChains()
-      toast.info(t("Pipeline cancelled"))
-    },
-    onError: (error) => toast.error(t("Could not cancel pipeline"), { description: errorText(error, { 404: t("The pipeline was deleted meanwhile.") }) }),
+    onSuccess: (chain) => onChainSuccess(chain, "info", t("Pipeline cancelled")),
+    onError: (error) => toast.error(t("Could not cancel pipeline"), { description: errorText(error, missingPipeline) }),
   })
 
   const saveTemplate = useMutation({
@@ -353,7 +267,9 @@ export function PipelineBuilder() {
                 <DropdownMenuSeparator key="saved" />
               ) : (
                 <DropdownMenuItem key={tpl.id} onClick={() => loadTemplate(tpl)} title={templateLabel(tpl)}>
-                  <span title={templateLabel(tpl)} className="truncate">{templateLabel(tpl)}</span>
+                  <span title={templateLabel(tpl)} className="truncate">
+                    {templateLabel(tpl)}
+                  </span>
                 </DropdownMenuItem>
               ),
             )}
@@ -363,13 +279,13 @@ export function PipelineBuilder() {
                 {/* its own submenu: a delete button inside a load item could not be reached from the keyboard */}
                 <DropdownMenuSub>
                   {/* text only, like the templates above it: one menu is all text or all iconed */}
-                  <DropdownMenuSubTrigger>
-                    {t("Delete template")}
-                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubTrigger>{t("Delete template")}</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent className="min-w-48">
                     {savedTemplates.map((tpl) => (
                       <DropdownMenuItem key={tpl.id} variant="destructive" disabled={deleteTemplate.isPending} onClick={() => deleteTemplate.mutate(tpl.id)} title={tpl.name}>
-                        <span title={tpl.name} className="truncate">{tpl.name}</span>
+                        <span title={tpl.name} className="truncate">
+                          {tpl.name}
+                        </span>
                       </DropdownMenuItem>
                     ))}
                   </DropdownMenuSubContent>
@@ -503,310 +419,26 @@ export function PipelineBuilder() {
           // or when that stage failed so its error stays visible on the card
           const atIndex = activeRun?.stages[index]
           const runStage = atIndex && atIndex.kind === stage.kind && (planned.decision !== "execute" || atIndex.status === "failed") ? atIndex : undefined
-          const enabled = stage.enabled !== false
-          const core = stage.core ?? {}
-          const sampler = stage.scripts?.sampler ?? {}
 
           return (
             <Fragment key={stageKey(stage)}>
-              <li
-                data-stage-index={index}
-                data-stage-key={stageKey(stage)}
-                data-cache-decision={planned.decision}
-                className={cn(
-                  // an inspector panel, not a card: a hairline above, no box or fill
-                  "flex min-w-0 flex-1 flex-col gap-2 transition-opacity",
-                  panelClass(0),
-                  !enabled && "opacity-55",
-                )}
-              >
-                {/* Stage header */}
-                <div className="flex min-h-7 items-center gap-2">
-                  <span className="shrink-0 font-mono text-[0.6875rem] font-semibold text-muted-foreground tabular-nums">
-                    {stepNumber(index)}
-                  </span>
-                  <span className={cn("min-w-0 flex-1 truncate", panelTitleClass(0))} title={t(STAGE_META[stage.kind].label)}>
-                    {t(STAGE_META[stage.kind].label)}
-                  </span>
-                  <Switch
-                    checked={enabled}
-                    aria-label={t("Stage {{n}}: {{name}}", { n: index + 1, name: t(STAGE_META[stage.kind].label) })}
-                    onCheckedChange={(checked) => updateStage(index, (prev) => ({ ...prev, enabled: checked }))}
-                  />
-                </div>
-
-                {/* Whisper-quiet inline cache/execution status */}
-                <div className="flex items-center justify-between gap-2">
-                  {runStage?.status === "failed" ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-destructive">
-                      <span className="size-1.5 shrink-0 rounded-full bg-destructive" aria-hidden />
-                      {t("Failed")}
-                    </span>
-                  ) : planned.decision === "cached" ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
-                      <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden />
-                      {t("Reused from cached output")}
-                    </span>
-                  ) : planned.decision === "execute" ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
-                      {t("Will execute")}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/45" aria-hidden />
-                      {t("Stage skipped")}
-                    </span>
-                  )}
-
-                  {runStage?.status === "completed" || runStage?.status === "cached" ? (
-                    <CheckCircle2 className="size-3.5 shrink-0 text-success" aria-label={t("Stage completed")} />
-                  ) : runStage?.status === "failed" ? (
-                    <XCircle className="size-3.5 shrink-0 text-destructive" aria-label={t("Failed")} />
-                  ) : null}
-                </div>
-
-                {runStage?.status === "failed" && runStage.error ? (
-                  <p className="text-xs text-destructive [overflow-wrap:anywhere]">{serverText(runStage.error, i18n.language)}</p>
-                ) : null}
-
-                {/* Stage parameters & cached preview */}
-                <div className="flex flex-1 flex-col gap-2.5 text-xs">
-                  {planned.cached_outputs.length > 0 || (runStage?.output_file_ids?.length ?? 0) > 0 ? (
-                    <div className="flex items-center gap-1.5">
-                      {(planned.cached_outputs.length > 0 ? planned.cached_outputs : (runStage?.output_file_ids ?? []))
-                        .slice(0, 3)
-                        .map((fileId) => (
-                          <img
-                            key={fileId}
-                            src={api.thumbUrl(fileId, 96)}
-                            alt=""
-                            className="size-10 rounded-sm bg-checker object-cover ring-1 ring-border"
-                          />
-                        ))}
-                    </div>
-                  ) : null}
-
-                  {stage.kind === "prompt_upsample" ? (
-                    <>
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("Prompt")}</span>
-                        <Input
-                          value={String(core.prompt ?? "")}
-                          disabled={!enabled}
-                          onChange={(event) =>
-                            updateStage(index, (prev) => ({ ...prev, core: { ...prev.core, prompt: event.target.value } }))
-                          }
-                          className="h-7 text-xs"
-                        />
-                      </label>
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("PUP mode")}</span>
-                        <Select
-                          items={pupModeItems}
-                          value={String(stage.config?.mode ?? "auto")}
-                          disabled={!enabled}
-                          onValueChange={(value) =>
-                            value && updateStage(index, (prev) => ({ ...prev, config: { ...prev.config, mode: value } }))
-                          }
-                        >
-                          <SelectTrigger size="sm">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {pupModeItems.map((item) => (
-                              <SelectItem key={item.value} value={item.value}>
-                                {item.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </label>
-                    </>
-                  ) : null}
-
-                  {stage.kind === "generate" ? (
-                    <>
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("Prompt")}</span>
-                        <Input
-                          value={String(core.prompt ?? "")}
-                          disabled={!enabled}
-                          onChange={(event) =>
-                            updateStage(index, (prev) => ({ ...prev, core: { ...prev.core, prompt: event.target.value } }))
-                          }
-                          className="h-7 text-xs"
-                        />
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="flex flex-col gap-1">
-                          <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("Steps")}</span>
-                          <StageNumber
-                            min={1}
-                            max={150}
-                            value={numOr(sampler.steps, 28)}
-                            disabled={!enabled}
-                            onCommit={(value) =>
-                              updateStage(index, (prev) => ({
-                                ...prev,
-                                scripts: { ...prev.scripts, sampler: { ...prev.scripts?.sampler, steps: value } },
-                              }))
-                            }
-                            className="h-7 font-mono text-xs tabular-nums"
-                          />
-                        </label>
-                        <label className="flex flex-col gap-1">
-                          <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("CFG scale")}</span>
-                          <StageNumber
-                            min={1}
-                            max={30}
-                            step={0.5}
-                            value={numOr(core.cfg_scale, 5)}
-                            disabled={!enabled}
-                            onCommit={(value) =>
-                              updateStage(index, (prev) => ({
-                                ...prev,
-                                core: { ...prev.core, cfg_scale: value },
-                              }))
-                            }
-                            className="h-7 font-mono text-xs tabular-nums"
-                          />
-                        </label>
-                      </div>
-                    </>
-                  ) : null}
-
-                  {stage.kind === "refine" ? (
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("Denoising strength")}</span>
-                        <StageNumber
-                          min={0.05}
-                          max={1}
-                          step={0.05}
-                          value={numOr(core.denoising_strength, 0.35)}
-                          disabled={!enabled}
-                          onCommit={(value) =>
-                            updateStage(index, (prev) => ({
-                              ...prev,
-                              core: { ...prev.core, denoising_strength: value },
-                            }))
-                          }
-                          className="h-7 font-mono text-xs tabular-nums"
-                        />
-                      </label>
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("Steps")}</span>
-                        <StageNumber
-                          min={1}
-                          max={150}
-                          value={numOr(sampler.steps, 20)}
-                          disabled={!enabled}
-                          onCommit={(value) =>
-                            updateStage(index, (prev) => ({
-                              ...prev,
-                              scripts: { ...prev.scripts, sampler: { ...prev.scripts?.sampler, steps: value } },
-                            }))
-                          }
-                          className="h-7 font-mono text-xs tabular-nums"
-                        />
-                      </label>
-                    </div>
-                  ) : null}
-
-                  {stage.kind === "finish" ? (
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("Upscale factor")}</span>
-                        <StageNumber
-                          min={1}
-                          max={8}
-                          step={0.5}
-                          value={numOr(core.upscaling_resize, 2)}
-                          disabled={!enabled}
-                          onCommit={(value) =>
-                            updateStage(index, (prev) => ({
-                              ...prev,
-                              core: { ...prev.core, upscaling_resize: value },
-                            }))
-                          }
-                          className="h-7 font-mono text-xs tabular-nums"
-                        />
-                      </label>
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("Upscaler")}</span>
-                        <Input
-                          value={String(core.upscaler_1 ?? "R-ESRGAN 4x+")}
-                          disabled={!enabled}
-                          onChange={(event) =>
-                            updateStage(index, (prev) => ({
-                              ...prev,
-                              core: { ...prev.core, upscaler_1: event.target.value },
-                            }))
-                          }
-                          className="h-7 text-xs"
-                        />
-                      </label>
-                    </div>
-                  ) : null}
-                </div>
-
-                {/* Stage actions */}
-                <div className="mt-auto flex flex-wrap items-center gap-1">
-                  {stage.kind !== "prompt_upsample" ? (
-                    <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground" disabled={!enabled} onClick={() => pullFromForm(index)}>
-                      <ClipboardPaste className="size-3" aria-hidden />
-                      {t("Pull from form")}
-                    </Button>
-                  ) : null}
-                  {activeRun ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                      disabled={!enabled || run.isPending}
-                      onClick={() => run.mutate(index)}
-                    >
-                      <RotateCw className="size-3" aria-hidden />
-                      {t("Re-run from stage {{n}}", { n: index + 1 })}
-                    </Button>
-                  ) : null}
-                  <div className="ml-auto flex shrink-0 items-center gap-0.5">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-                      disabled={index === 0}
-                      data-move="earlier"
-                      aria-label={t("Move {{stage}} earlier", { stage: t(STAGE_META[stage.kind].label) })}
-                      onClick={() => moveStage(index, index - 1)}
-                    >
-                      <ArrowUp className="size-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-                      disabled={index === stages.length - 1}
-                      data-move="later"
-                      aria-label={t("Move {{stage}} later", { stage: t(STAGE_META[stage.kind].label) })}
-                      onClick={() => moveStage(index, index + 1)}
-                    >
-                      <ArrowDown className="size-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      disabled={stages.length <= MIN_STAGES}
-                      aria-label={t("Remove stage")}
-                      className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-                      onClick={() => removeStage(index)}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              </li>
+              <PipelineStageCard
+                stage={stage}
+                index={index}
+                stageCount={stages.length}
+                minStages={MIN_STAGES}
+                planned={planned}
+                runStage={runStage}
+                hasActiveRun={activeRun !== null}
+                runPending={run.isPending}
+                pupModeItems={pupModeItems}
+                onUpdate={(updater) => updateStage(index, updater)}
+                onPullFromForm={() => pullFromForm(index)}
+                onRerunFromStage={() => run.mutate(index)}
+                onMoveEarlier={() => moveStage(index, index - 1)}
+                onMoveLater={() => moveStage(index, index + 1)}
+                onRemove={() => removeStage(index)}
+              />
 
               {/* Horizontal flow connector on desktop, level with the stage headers */}
               {index < stages.length - 1 ? (
@@ -822,81 +454,13 @@ export function PipelineBuilder() {
         })}
       </ol>
 
-      {/* Recent pipeline runs */}
-      <section className={cn("flex flex-col gap-1", panelClass(0))} aria-label={t("Recent pipeline runs")}>
-        <div className="flex min-h-8 items-center justify-between">
-          <h3 className={panelTitleClass(0)}>
-            {t("Recent pipeline runs")}
-            {chains.data ? <span className="ml-2 font-mono text-xs font-normal text-muted-foreground tabular-nums">{chains.data.items.length}</span> : null}
-          </h3>
-        </div>
-        {chainsFailure ? (
-          <LoadFailed error={chainsFailure.error} retrying={chainsFailure.retrying} onRetry={() => void chains.refetch()} className="py-2" />
-        ) : chains.isPending ? (
-          // the list is on its way, not empty
-          <p role="status" className="py-3 text-xs text-muted-foreground">{t("Loading…")}</p>
-        ) : (chains.data?.items.length ?? 0) === 0 ? (
-          <p className="py-3 text-xs text-muted-foreground">{t("No pipeline runs yet")}</p>
-        ) : (
-          <ul className="divide-y divide-border/70">
-            {chains.data!.items.map((chain) => {
-              const reused = chain.stages.filter((s) => s.cached).length
-              const outputs = chain.stages.flatMap((s) => s.output_file_ids ?? []).slice(-4)
-              return (
-                <li key={chain.id} className="flex flex-wrap items-center gap-3 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span title={chain.name} className="truncate text-[0.8rem] font-medium text-foreground">{chain.name}</span>
-                      <span className="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
-                        <span
-                          className={cn(
-                            "size-1.5 rounded-full",
-                            chain.status === "completed" ? "bg-success" : chain.status === "failed" ? "bg-destructive" : "bg-warning",
-                          )}
-                          aria-hidden
-                        />
-                        {t(CHAIN_STATUS_LABEL[chain.status])}
-                      </span>
-                      {reused > 0 ? (
-                        <span className="font-mono text-xs text-success tabular-nums">
-                          · {t("{{reused}}/{{total}} cached", { reused, total: chain.total_stages })}
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      {chain.stages.map((s) => t(STAGE_META[s.kind]?.label ?? s.kind)).join(" → ")}
-                    </p>
-                    {chain.error ? <RunEndReason chain={chain} /> : null}
-                  </div>
-                  {outputs.length > 0 ? (
-                    <div className="flex items-center gap-1">
-                      {outputs.map((id) => (
-                        <img key={id} src={api.thumbUrl(id, 64)} alt="" className="size-9 rounded-sm bg-checker object-cover ring-1 ring-border" />
-                      ))}
-                    </div>
-                  ) : null}
-                  <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={() => loadRun(chain)}>
-                    {t("Load into builder")}
-                  </Button>
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </section>
+      <RecentPipelineRuns
+        items={chains.data?.items}
+        isPending={chains.isPending}
+        failure={chainsFailure}
+        onRetry={() => void chains.refetch()}
+        onLoadRun={loadRun}
+      />
     </div>
   )
-}
-
-/**
- * Why a run failed or stopped, at the stage where it ended. The server keeps the reason in
- * English: its fixed sentences translate, anything else (an unexpected error) shows as it came.
- */
-function RunEndReason({ chain }: { chain: JobChain }) {
-  const { t, i18n } = useTranslation()
-  const stage = chain.stages.find((s) => s.error === chain.error) ?? chain.stages[chain.current_stage]
-  const reason = serverText(chain.error ?? "", i18n.language)
-  // one colon, before the reason: "Stage 2: Upscale: CUDA out of memory" read as two labels
-  const text = stage ? t("Stage {{n}} ({{name}}): {{reason}}", { n: stage.index + 1, name: t(STAGE_META[stage.kind]?.label ?? stage.kind), reason }) : reason
-  return <p className={cn("mt-0.5 text-xs [overflow-wrap:anywhere]", chain.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{text}</p>
 }

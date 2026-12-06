@@ -122,7 +122,7 @@ export function computeStageHashes(stages: readonly StageSpec[], modelFingerprin
   return hashes
 }
 
-type PlannedStageCache = {
+export type PlannedStageCache = {
   decision: "cached" | "execute" | "skipped"
   cached_outputs: string[]
 }
