@@ -729,6 +729,62 @@ def _format_categorised(
             series_str, artist_str, general_str)
 
 
+def _grab_error(msg: str):
+    return (msg, "", "", "", "", "", "", "", "")
+
+
+def _hunt_validation_error(count_filter_enabled: bool, count_targets: List[str]):
+    if not count_filter_enabled:
+        return _grab_error(
+            "[Hunt mode requires the post-count filter to be enabled "
+            "— it uses the filter to decide which posts qualify.]"
+        )
+    if not count_targets:
+        return _grab_error(
+            "[Hunt mode needs at least one target category — tick a "
+            "box under 'Apply count filter to' so it knows what to "
+            "hunt for.]"
+        )
+    return None
+
+
+def _tag_hunt_hit(result, matched_tag: str):
+    consolidated, q, s, c, ser, a, g, info_line, post_url = result
+    return (consolidated, q, s, c, ser, a, g, f"🎯 Hunt hit on tag '{matched_tag}' → " + info_line, post_url)
+
+
+def _finish_grab_post(
+    rating_text: str, meta_tags: List[str], general_tags: List[str],
+    character_tags: List[str], series_tags: List[str], artist_tags: List[str],
+    blacklist_tags: set, blacklist_categories: List[str],
+    info_line: str, post_url: str, *,
+    counts: dict[str, int] | None = None, count_op: str = "≥",
+    count_threshold_low: int = 0, count_threshold_high: int = 0,
+    count_target_categories: list[str] | None = None,
+):
+    count_filter_args = (
+        {"counts": counts, "op": count_op, "low": count_threshold_low, "high": count_threshold_high, "targets": count_target_categories or []}
+        if counts is not None else None
+    )
+    formatted = _format_categorised(
+        rating_text, meta_tags, general_tags, character_tags, series_tags, artist_tags,
+        blacklist_tags, blacklist_categories, count_filter_args,
+    )
+    return (*formatted, info_line, post_url)
+
+
+def _dapi_base_params(source: str, api_key: str, user_id: str, **extra: str) -> Dict[str, str]:
+    params = {"page": "dapi", "s": "post", "q": "index", "json": "1", "api_key": api_key, "user_id": user_id, **extra}
+    if _BOORU_SOURCES[source].get("inline_tag_info"):
+        params["fields"] = "tag_info"
+    return params
+
+
+def _dapi_posts(data: dict) -> list:
+    posts = data.get("post", [])
+    return [posts] if isinstance(posts, dict) else list(posts)
+
+
 def _parse_danbooru_family_post(source: str,
                                 post: dict,
                                 blacklist_tags: set,
@@ -772,7 +828,7 @@ def _parse_danbooru_family_post(source: str,
     if image_url:
         info_line += f"\nImage: {image_url}"
 
-    count_filter_args = None
+    counts = None
     if count_filter_enabled:
         # Look up counts for every booru tag this post has, in one batch.
         wire_tags = []
@@ -781,21 +837,18 @@ def _parse_danbooru_family_post(source: str,
                       "tag_string_meta"):
             wire_tags.extend(t for t in post.get(field, "").split() if t)
         counts = _danbooru_lookup_tag_counts(wire_tags, api_base)
-        count_filter_args = {
-            "counts":  counts,
-            "op":      count_op,
-            "low":     count_threshold_low,
-            "high":    count_threshold_high,
-            "targets": count_target_categories or [],
-        }
 
-    consolidated, q, s, c, ser, a, g = _format_categorised(
+    return _finish_grab_post(
         rating_text, meta_tags, general_tags,
         character_tags, series_tags, artist_tags,
         blacklist_tags, blacklist_categories,
-        count_filter_args,
+        info_line, post_url,
+        counts=counts,
+        count_op=count_op,
+        count_threshold_low=count_threshold_low,
+        count_threshold_high=count_threshold_high,
+        count_target_categories=count_target_categories,
     )
-    return (consolidated, q, s, c, ser, a, g, info_line, post_url)
 
 
 def _resolve_blacklists(blacklist_tag_str: str,
@@ -849,15 +902,8 @@ def grab_danbooru_family(source: str,
 
     # ---- Hunt-mode dispatch ------------------------------------------------
     if hunt_mode:
-        if not count_filter_enabled:
-            return ("[Hunt mode requires the post-count filter to be enabled "
-                    "— it uses the filter to decide which posts qualify.]",
-                    "", "", "", "", "", "", "", "")
-        if not count_targets:
-            return ("[Hunt mode needs at least one target category — tick a "
-                    "box under 'Apply count filter to' so it knows what to "
-                    "hunt for.]",
-                    "", "", "", "", "", "", "", "")
+        if err := _hunt_validation_error(count_filter_enabled, count_targets):
+            return err
         return _hunt_danbooru_family(
             source, rating_tag, search_tags,
             blacklist_tag_str, blacklist_cat_labels,
@@ -875,7 +921,7 @@ def grab_danbooru_family(source: str,
                    f"+ {1 if rating_tag else 0} rating tag = {tag_count}. "
                    f"Try fewer search tags or set rating filter to "
                    f"'All ratings'.]")
-            return (msg, "", "", "", "", "", "", "", "")
+            return _grab_error(msg)
 
     url = f"{api_base.rstrip('/')}/posts/random.json"
     params = {}
@@ -893,13 +939,13 @@ def grab_danbooru_family(source: str,
     except Exception as e:
         msg = f"[error fetching from {source}: {e}]"
         print(f"{EXT_TAG} {msg}")
-        return (msg, "", "", "", "", "", "", "", "")
+        return _grab_error(msg)
 
     # Empty dict or no id field = no matching posts.
     if not post or not post.get("id"):
         msg = (f"[no {source} posts matched that search — try different tags "
                "or a less restrictive rating filter]")
-        return (msg, "", "", "", "", "", "", "", "")
+        return _grab_error(msg)
 
     blacklist_tags, blacklist_cats = _resolve_blacklists(
         blacklist_tag_str, blacklist_cat_labels)
@@ -925,22 +971,20 @@ def grab_danbooru_family_by_id(source: str,
     search (you've already chosen the post). Hunt mode doesn't apply here."""
     pid = (post_id or "").strip()
     if not pid.isdigit():
-        return (f"[invalid {source} post ID: {post_id!r}]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(f"[invalid {source} post ID: {post_id!r}]")
 
     cfg = _BOORU_SOURCES[source]
     url = f"{cfg['api_base'].rstrip('/')}/posts/{pid}.json"
     try:
         r = _http_get(url, headers={"User-Agent": USER_AGENT}, timeout=20)
         if r.status_code == 404:
-            return (f"[{source} post #{pid} not found]",
-                    "", "", "", "", "", "", "", "")
+            return _grab_error(f"[{source} post #{pid} not found]")
         r.raise_for_status()
         post = r.json()
     except Exception as e:
         msg = f"[error fetching {source} post #{pid}: {e}]"
         print(f"{EXT_TAG} {msg}")
-        return (msg, "", "", "", "", "", "", "", "")
+        return _grab_error(msg)
 
     blacklist_tags, blacklist_cats = _resolve_blacklists(
         blacklist_tag_str, blacklist_cat_labels)
@@ -1028,8 +1072,7 @@ def _hunt_danbooru_family(source: str,
         count_op, count_threshold_low, count_threshold_high)
     count_queries = _count_filter_to_danbooru_query(count_op, lo, hi)
     if not count_queries:
-        return (f"[invalid comparator for hunt: {count_op!r}]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(f"[invalid comparator for hunt: {count_op!r}]")
 
     candidate_tag_names: List[str] = []
     tag_url = f"{api_base.rstrip('/')}/tags.json"
@@ -1067,10 +1110,11 @@ def _hunt_danbooru_family(source: str,
                     candidate_tag_names.append(name)
 
     if not candidate_tag_names:
-        return (f"[hunt: no {source} tags in {count_target_labels} "
-                f"satisfy {count_op} {lo}{'..' + str(hi) if count_op in ('between', 'not between') else ''} — "
-                "try a wider range or different category]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(
+            f"[hunt: no {source} tags in {count_target_labels} "
+            f"satisfy {count_op} {lo}{'..' + str(hi) if count_op in ('between', 'not between') else ''} — "
+            "try a wider range or different category]"
+        )
 
     # ---- Pick a candidate and search posts for it -----------------------
     # Shuffle so retries (if the first candidate has no posts matching the
@@ -1094,10 +1138,11 @@ def _hunt_danbooru_family(source: str,
             else:
                 # Even without the rating tag we're over -- caller probably
                 # had too many search tags. Short-circuit with a clear msg.
-                return (f"[hunt: too many tags for {source}'s anonymous "
-                        f"limit of {anon_limit}. Hunt needs one tag slot "
-                        "for the candidate; reduce search tags.]",
-                        "", "", "", "", "", "", "", "")
+                return _grab_error(
+                    f"[hunt: too many tags for {source}'s anonymous "
+                    f"limit of {anon_limit}. Hunt needs one tag slot "
+                    "for the candidate; reduce search tags.]"
+                )
 
         url = f"{api_base.rstrip('/')}/posts/random.json"
         try:
@@ -1128,14 +1173,13 @@ def _hunt_danbooru_family(source: str,
 
         # Re-decorate the info line so the user knows hunt mode produced it
         # and which candidate tag did so.
-        consolidated, q, s, c, ser, a, g, info_line, post_url = result
-        info_line = (f"🎯 Hunt hit on tag '{candidate}' → " + info_line)
-        return (consolidated, q, s, c, ser, a, g, info_line, post_url)
+        return _tag_hunt_hit(result, candidate)
 
-    return (f"[hunt: found {len(candidate_tag_names)} matching tag(s) on "
-            f"{source} but none had a post matching the other filters. "
-            "Try widening rating filter or removing search tag(s).]",
-            "", "", "", "", "", "", "", "")
+    return _grab_error(
+        f"[hunt: found {len(candidate_tag_names)} matching tag(s) on "
+        f"{source} but none had a post matching the other filters. "
+        "Try widening rating filter or removing search tag(s).]"
+    )
 
 
 # ----------------------------------------------------------------------------
@@ -1552,24 +1596,18 @@ def _parse_gelbooru_family_post(source: str,
         elif cat == "metadata":  meta_tags.append(norm)
         else:                    general_tags.append(norm)
 
-    count_filter_args = None
-    if count_filter_enabled:
-        counts = {n: info[1] for n, info in tag_info.items()}
-        count_filter_args = {
-            "counts":  counts,
-            "op":      count_op,
-            "low":     count_threshold_low,
-            "high":    count_threshold_high,
-            "targets": count_target_categories or [],
-        }
-
-    consolidated, q, s, c, ser, a, g = _format_categorised(
+    counts = {n: info[1] for n, info in tag_info.items()} if count_filter_enabled else None
+    return _finish_grab_post(
         rating_text, meta_tags, general_tags,
         character_tags, series_tags, artist_tags,
         blacklist_tags, blacklist_categories,
-        count_filter_args,
+        info_line, post_url,
+        counts=counts,
+        count_op=count_op,
+        count_threshold_low=count_threshold_low,
+        count_threshold_high=count_threshold_high,
+        count_target_categories=count_target_categories,
     )
-    return (consolidated, q, s, c, ser, a, g, info_line, post_url)
 
 
 def _gelbooru_family_creds_check(source: str
@@ -1629,15 +1667,8 @@ def grab_gelbooru_family(source: str,
     search_tags = _parse_search_tags(search_tag)
 
     if hunt_mode:
-        if not count_filter_enabled:
-            return ("[Hunt mode requires the post-count filter to be enabled "
-                    "— it uses the filter to decide which posts qualify.]",
-                    "", "", "", "", "", "", "", "")
-        if not count_targets:
-            return ("[Hunt mode needs at least one target category — tick a "
-                    "box under 'Apply count filter to' so it knows what to "
-                    "hunt for.]",
-                    "", "", "", "", "", "", "", "")
+        if err := _hunt_validation_error(count_filter_enabled, count_targets):
+            return err
         return _hunt_gelbooru_family(
             source, rating_tag, search_tags,
             blacklist_tag_str, blacklist_cat_labels,
@@ -1647,7 +1678,7 @@ def grab_gelbooru_family(source: str,
 
     ok, api_key, user_id, err = _gelbooru_family_creds_check(source)
     if not ok:
-        return (err, "", "", "", "", "", "", "", "")
+        return _grab_error(err)
 
     cfg = _BOORU_SOURCES[source]
     url = cfg["api_base"]
@@ -1655,19 +1686,7 @@ def grab_gelbooru_family(source: str,
     query_tags = list(search_tags)
     if rating_tag:
         query_tags.append(rating_tag)
-    tag_query = " ".join(query_tags)
-
-    base_params = {
-        "page":     "dapi",
-        "s":        "post",
-        "q":        "index",
-        "json":     "1",
-        "tags":     tag_query,
-        "api_key":  api_key,
-        "user_id":  user_id,
-    }
-    if cfg.get("inline_tag_info"):
-        base_params["fields"] = "tag_info"
+    base_params = _dapi_base_params(source, api_key, user_id, tags=" ".join(query_tags))
 
     # ---- Step 1: head probe to confirm the search has any matches at all,
     # and read @attributes.count on Gelbooru (Rule34 doesn't return a real
@@ -1679,15 +1698,12 @@ def grab_gelbooru_family(source: str,
     except Exception as e:
         msg = f"[error fetching from {source} (count): {e}]"
         print(f"{EXT_TAG} {msg}")
-        return (msg, "", "", "", "", "", "", "", "")
+        return _grab_error(msg)
 
-    head_posts = head.get("post", [])
-    if isinstance(head_posts, dict):
-        head_posts = [head_posts]
-    if not head_posts:
+    if not _dapi_posts(head):
         msg = (f"[no {source} posts matched that search — try different tags "
                "or a less restrictive rating filter]")
-        return (msg, "", "", "", "", "", "", "", "")
+        return _grab_error(msg)
 
     # ---- Step 2: pick a random pid and fetch one post there ------------
     # Two strategies depending on whether the source exposes a true match
@@ -1710,13 +1726,10 @@ def grab_gelbooru_family(source: str,
         except Exception as e:
             msg = f"[error fetching from {source} (pid={pid}): {e}]"
             print(f"{EXT_TAG} {msg}")
-            return (msg, "", "", "", "", "", "", "", "")
+            return _grab_error(msg)
         # If the random pid landed past the end of the result set, fall
         # back to pid=0 (the head probe already confirmed at least 1 post).
-        posts_check = data.get("post", [])
-        if isinstance(posts_check, dict):
-            posts_check = [posts_check]
-        if not posts_check:
+        if not _dapi_posts(data):
             data = head
     else:
         count = 0
@@ -1738,14 +1751,11 @@ def grab_gelbooru_family(source: str,
             except Exception as e:
                 msg = f"[error fetching from {source} (pid={pid}): {e}]"
                 print(f"{EXT_TAG} {msg}")
-                return (msg, "", "", "", "", "", "", "", "")
+                return _grab_error(msg)
 
-    posts = data.get("post", [])
-    if isinstance(posts, dict):
-        posts = [posts]
+    posts = _dapi_posts(data)
     if not posts:
-        msg = f"[no posts returned from {source} — try again]"
-        return (msg, "", "", "", "", "", "", "", "")
+        return _grab_error(f"[no posts returned from {source} — try again]")
     post = posts[0]
 
     blacklist_tags, blacklist_cats = _resolve_blacklists(
@@ -1770,39 +1780,24 @@ def grab_gelbooru_family_by_id(source: str,
     """Fetch a specific Gelbooru-family post by ID. Hunt mode N/A here."""
     pid = (post_id or "").strip()
     if not pid.isdigit():
-        return (f"[invalid {source} post ID: {post_id!r}]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(f"[invalid {source} post ID: {post_id!r}]")
 
     ok, api_key, user_id, err = _gelbooru_family_creds_check(source)
     if not ok:
-        return (err, "", "", "", "", "", "", "", "")
+        return _grab_error(err)
 
-    cfg = _BOORU_SOURCES[source]
-    url = cfg["api_base"]
-    params = {
-        "page":     "dapi",
-        "s":        "post",
-        "q":        "index",
-        "json":     "1",
-        "id":       pid,
-        "api_key":  api_key,
-        "user_id":  user_id,
-    }
-    if cfg.get("inline_tag_info"):
-        params["fields"] = "tag_info"
+    url = _BOORU_SOURCES[source]["api_base"]
+    params = _dapi_base_params(source, api_key, user_id, id=pid)
     try:
         data = _gelbooru_request(url, params, source=source)
     except Exception as e:
         msg = f"[error fetching {source} post #{pid}: {e}]"
         print(f"{EXT_TAG} {msg}")
-        return (msg, "", "", "", "", "", "", "", "")
+        return _grab_error(msg)
 
-    posts = data.get("post", [])
-    if isinstance(posts, dict):
-        posts = [posts]
+    posts = _dapi_posts(data)
     if not posts:
-        return (f"[{source} post #{pid} not found]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(f"[{source} post #{pid} not found]")
 
     blacklist_tags, blacklist_cats = _resolve_blacklists(
         blacklist_tag_str, blacklist_cat_labels)
@@ -1890,13 +1885,12 @@ def _hunt_gelbooru_family(source: str,
 
     ok, api_key, user_id, err = _gelbooru_family_creds_check(source)
     if not ok:
-        return (err, "", "", "", "", "", "", "", "")
+        return _grab_error(err)
 
     count_targets = set(_resolve_count_targets(count_target_labels))
     op_fn = _COUNT_OPS.get(count_op)
     if op_fn is None:
-        return (f"[invalid comparator for hunt: {count_op!r}]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(f"[invalid comparator for hunt: {count_op!r}]")
     lo, hi = _normalize_count_op_args(
         count_op, count_threshold_low, count_threshold_high)
     range_text = (f"{count_op} {lo}"
@@ -1911,27 +1905,15 @@ def _hunt_gelbooru_family(source: str,
     query_tags = list(search_tags)
     if rating_tag:
         query_tags.append(rating_tag)
-    base_params = {
-        "page":     "dapi",
-        "s":        "post",
-        "q":        "index",
-        "json":     "1",
-        "tags":     " ".join(query_tags),
-        "api_key":  api_key,
-        "user_id":  user_id,
-    }
-    if inline:
-        base_params["fields"] = "tag_info"
+    base_params = _dapi_base_params(source, api_key, user_id, tags=" ".join(query_tags))
 
     requests_used = 1
     try:
         total = _gelbooru_family_total(source, url, base_params)
     except Exception as e:
-        return (f"[hunt: {source} count query failed: {e}]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(f"[hunt: {source} count query failed: {e}]")
     if total == 0:
-        return (f"[hunt: no {source} posts matched the rating/search filter]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(f"[hunt: no {source} posts matched the rating/search filter]")
 
     if total is None:
         # Unknown total: random pages near the front, page 0 always included
@@ -1968,12 +1950,8 @@ def _hunt_gelbooru_family(source: str,
                 url, {**base_params, "limit": str(_HUNT_PAGE_SIZE), "pid": str(page_no)},
                 source=source)
         except Exception as e:
-            return (f"[hunt: {source} batch fetch failed (pid={page_no}): {e}]",
-                    "", "", "", "", "", "", "", "")
-        posts = data.get("post", [])
-        if isinstance(posts, dict):
-            posts = [posts]
-        posts = [p for p in posts if isinstance(p, dict)]
+            return _grab_error(f"[hunt: {source} batch fetch failed (pid={page_no}): {e}]")
+        posts = [p for p in _dapi_posts(data) if isinstance(p, dict)]
         if not posts:
             if page_no == 0:
                 break       # the first page is empty: nothing matches at all
@@ -2042,24 +2020,26 @@ def _hunt_gelbooru_family(source: str,
             break
 
     if scanned == 0 and not stop_reason:
-        return (f"[hunt: {source} returned no posts for the rating/search filter]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(f"[hunt: {source} returned no posts for the rating/search filter]")
     if inline and scanned and not counted:
-        return (f"[hunt: {source} returned posts without tag post counts "
-                "(fields=tag_info gave none), so the count filter can't be "
-                "checked — use a plain grab instead]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(
+            f"[hunt: {source} returned posts without tag post counts "
+            "(fields=tag_info gave none), so the count filter can't be "
+            "checked — use a plain grab instead]"
+        )
     if not inline and scanned and not tag_info and lookup_errors:
-        return (f"[hunt: {source} tag lookups failed ({lookup_errors[-1]}), so "
-                "no post could be checked]",
-                "", "", "", "", "", "", "", "")
+        return _grab_error(
+            f"[hunt: {source} tag lookups failed ({lookup_errors[-1]}), so "
+            "no post could be checked]"
+        )
     where = f"page(s) {', '.join(str(p) for p in pages_scanned) or '-'}"
     budget = f" Stopped early: {stop_reason}." if stop_reason else ""
-    return (f"[hunt: scanned {scanned} {source} posts ({where}), none had a tag "
-            f"in {count_target_labels} matching {range_text}.{budget} Try "
-            "widening the comparator range, removing the search tag, or "
-            "retrying for different pages.]",
-            "", "", "", "", "", "", "", "")
+    return _grab_error(
+        f"[hunt: scanned {scanned} {source} posts ({where}), none had a tag "
+        f"in {count_target_labels} matching {range_text}.{budget} Try "
+        "widening the comparator range, removing the search tag, or "
+        "retrying for different pages.]"
+    )
 
 
 def _hunt_gelbooru_hit(source, post, matched_tag, tag_info,
@@ -2078,74 +2058,48 @@ def _hunt_gelbooru_hit(source, post, matched_tag, tag_info,
         count_target_categories=count_targets,
         tag_info_override=tag_info,
     )
-    consolidated, q, s, c, ser, a, g, info_line, post_url = result
-    info_line = (f"🎯 Hunt hit on tag '{matched_tag}' → " + info_line)
-    return (consolidated, q, s, c, ser, a, g, info_line, post_url)
+    return _tag_hunt_hit(result, matched_tag)
 
 
-def grab_random(source: str,
-                rating_choice: str,
-                search_tag: str,
-                blacklist_tag_str: str,
-                blacklist_cat_labels: List[str],
-                count_filter_enabled: bool = False,
-                count_op: str = "≥",
-                count_threshold_low: int = 0,
-                count_threshold_high: int = 0,
-                count_target_labels: List[str] = None,
-                hunt_mode: bool = False):
+def _dispatch_by_family(source: str, handlers: dict, *args):
+    cfg = _BOORU_SOURCES.get(source)
+    if not cfg:
+        return _grab_error(f"[unknown source: {source}]")
+    handler = handlers.get(cfg["family"])
+    if handler is None:
+        return _grab_error(f"[unsupported family for {source}]")
+    return handler(source, *args)
+
+
+def grab_random(source: str, rating_choice: str, search_tag: str,
+                blacklist_tag_str: str, blacklist_cat_labels: List[str],
+                count_filter_enabled: bool = False, count_op: str = "≥",
+                count_threshold_low: int = 0, count_threshold_high: int = 0,
+                count_target_labels: List[str] = None, hunt_mode: bool = False):
     """Dispatch to the appropriate family grabber based on the source name.
 
     Hunt mode works on every source: Danbooru-family sources search
     /tags.json server-side, Gelbooru-family sources scan pages of posts
     client-side (see _hunt_gelbooru_family).
     """
-    cfg = _BOORU_SOURCES.get(source)
-    if not cfg:
-        return (f"[unknown source: {source}]", "", "", "", "", "", "", "", "")
-    if cfg["family"] == "danbooru":
-        return grab_danbooru_family(source, rating_choice, search_tag,
-                                    blacklist_tag_str, blacklist_cat_labels,
-                                    count_filter_enabled, count_op,
-                                    count_threshold_low, count_threshold_high,
-                                    count_target_labels, hunt_mode)
-    if cfg["family"] == "gelbooru":
-        return grab_gelbooru_family(source, rating_choice, search_tag,
-                                    blacklist_tag_str, blacklist_cat_labels,
-                                    count_filter_enabled, count_op,
-                                    count_threshold_low, count_threshold_high,
-                                    count_target_labels, hunt_mode)
-    return (f"[unsupported family for {source}]",
-            "", "", "", "", "", "", "", "")
+    return _dispatch_by_family(
+        source, {"danbooru": grab_danbooru_family, "gelbooru": grab_gelbooru_family},
+        rating_choice, search_tag, blacklist_tag_str, blacklist_cat_labels,
+        count_filter_enabled, count_op, count_threshold_low, count_threshold_high,
+        count_target_labels, hunt_mode,
+    )
 
 
-def grab_by_id(source: str,
-               post_id: str,
-               blacklist_tag_str: str,
-               blacklist_cat_labels: List[str],
-               count_filter_enabled: bool = False,
-               count_op: str = "≥",
-               count_threshold_low: int = 0,
-               count_threshold_high: int = 0,
-               count_target_labels: List[str] = None):
+def grab_by_id(source: str, post_id: str, blacklist_tag_str: str,
+               blacklist_cat_labels: List[str], count_filter_enabled: bool = False,
+               count_op: str = "≥", count_threshold_low: int = 0,
+               count_threshold_high: int = 0, count_target_labels: List[str] = None):
     """Dispatch by-id grab; hunt mode never applies here."""
-    cfg = _BOORU_SOURCES.get(source)
-    if not cfg:
-        return (f"[unknown source: {source}]", "", "", "", "", "", "", "", "")
-    if cfg["family"] == "danbooru":
-        return grab_danbooru_family_by_id(source, post_id,
-                                          blacklist_tag_str, blacklist_cat_labels,
-                                          count_filter_enabled, count_op,
-                                          count_threshold_low, count_threshold_high,
-                                          count_target_labels)
-    if cfg["family"] == "gelbooru":
-        return grab_gelbooru_family_by_id(source, post_id,
-                                          blacklist_tag_str, blacklist_cat_labels,
-                                          count_filter_enabled, count_op,
-                                          count_threshold_low, count_threshold_high,
-                                          count_target_labels)
-    return (f"[unsupported family for {source}]",
-            "", "", "", "", "", "", "", "")
+    return _dispatch_by_family(
+        source, {"danbooru": grab_danbooru_family_by_id, "gelbooru": grab_gelbooru_family_by_id},
+        post_id, blacklist_tag_str, blacklist_cat_labels, count_filter_enabled,
+        count_op, count_threshold_low, count_threshold_high, count_target_labels,
+    )
 
 
 # ----------------------------------------------------------------------------
