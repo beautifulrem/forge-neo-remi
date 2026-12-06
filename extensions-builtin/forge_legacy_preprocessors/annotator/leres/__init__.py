@@ -2,9 +2,8 @@ import cv2
 import numpy as np
 import torch
 import os
-from modules import devices, shared
+from modules import devices
 from annotator.annotator_path import models_path
-from torchvision.transforms import transforms
 
 # AdelaiDepth/LeReS imports
 from .leres.depthmap import estimateleres, estimateboost
@@ -12,7 +11,6 @@ from .leres.multi_depth_model_woauxi import RelDepthModel
 from .leres.net_tools import strip_prefix_if_present
 
 # pix2pix/merge net imports
-from .pix2pix.options.test_options import TestOptions
 from .pix2pix.models.pix2pix4depth_model import Pix2Pix4DepthModel
 
 base_model_path = os.path.join(models_path, "leres")
@@ -59,10 +57,7 @@ def apply_leres(input_image, thr_a, thr_b, boost=False):
             from modules.modelloader import load_file_from_url
             load_file_from_url(remote_model_path_pix2pix, model_dir=base_model_path)
 
-        opt = TestOptions().parse()
-        if not torch.cuda.is_available():
-            opt.gpu_ids = []  # cpu mode
-        pix2pixmodel = Pix2Pix4DepthModel(opt)
+        pix2pixmodel = Pix2Pix4DepthModel()
         pix2pixmodel.save_dir = base_model_path
         pix2pixmodel.load_networks('latest')
         pix2pixmodel.eval()

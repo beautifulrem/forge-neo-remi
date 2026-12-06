@@ -1,9 +1,4 @@
-addict
-ftfy
-fvcore
 mediapipe
-onnx
 opencv-python
 svglib
 timm
-yapf
