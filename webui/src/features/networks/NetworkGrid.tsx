@@ -11,6 +11,7 @@ import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } fro
 import { useTranslation } from "react-i18next"
 import type { NetworkItem, NetworkKind } from "@/api/types"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useElementSize } from "@/lib/use-element-width"
 import { cn } from "@/lib/utils"
 import { GAP, gridLayout, moveIndex } from "./grid-layout"
 import { isEditable, type MenuAnchor } from "./items"
@@ -38,19 +39,6 @@ type GridProps = {
   ref?: Ref<GridHandle>
 }
 
-function useSize(element: HTMLElement | null) {
-  const [size, setSize] = useState({ width: 0, height: 0 })
-  useEffect(() => {
-    if (!element) return
-    const update = () => setSize((old) => (old.width === element.clientWidth && old.height === element.clientHeight ? old : { width: element.clientWidth, height: element.clientHeight }))
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [element])
-  return size
-}
-
 const mismatchOf = (item: NetworkItem, kind: NetworkKind | undefined, current: string | null | undefined) =>
   Boolean(item.arch && current && item.arch !== current && (kind?.action === "prompt" || kind?.action === "checkpoint"))
 
@@ -60,7 +48,7 @@ export function NetworkGrid({ items, total, kind, view, size, isActive, currentA
   const { t } = useTranslation()
   const id = useId()
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
-  const { width, height } = useSize(scroller)
+  const { width, height } = useElementSize(scroller)
   // padding (p-2 = 2 × 0.5rem) is outside the cells
   const inner = Math.max(0, width - 16)
   const layout = gridLayout(inner, height, view, size)

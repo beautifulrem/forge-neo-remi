@@ -9,7 +9,7 @@
  * result); it is decoration only, never part of the draft or the prompt.
  */
 import { Eraser, HelpCircle, Image as ImageIcon, ImagePlus, Maximize, ZoomIn, ZoomOut } from "@/components/icons"
-import { type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { selectedItem, useSession } from "@/features/gallery/session-store"
 import { useMediaQuery } from "@/lib/use-media-query"
+import { useElementSize } from "@/lib/use-element-width"
 import { cn } from "@/lib/utils"
 import { errorTextId } from "@/ui/a11y"
 import { type EditableField, type Item, LABEL_NAMES, type Missing, missingMessageId, moveBox, resizeBox } from "./draft"
@@ -29,22 +30,6 @@ const INSET = 16
 const ZOOM_STRIP = 36
 /** A press moves a box once the pointer went this far (in canvas pixels). */
 const DRAG_THRESHOLD = 3
-
-type Size = { width: number; height: number }
-
-function useElementSize(element: HTMLElement | null): Size {
-  const [size, setSize] = useState<Size>({ width: 0, height: 0 })
-  // measured before the first paint: after it, the stage would show at 0 px, then jump to its size
-  useLayoutEffect(() => {
-    if (!element) return
-    const update = () => setSize({ width: element.clientWidth, height: element.clientHeight })
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [element])
-  return size
-}
 
 /** Follows the pointer until it is released, calling `move` with its offset from `start` in client pixels. */
 function track(start: { clientX: number; clientY: number }, move: (dx: number, dy: number) => void, end?: () => void) {

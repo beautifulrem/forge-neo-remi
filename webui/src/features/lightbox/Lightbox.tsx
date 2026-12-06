@@ -13,6 +13,7 @@ import { api } from "@/api/endpoints"
 import type { FormTab } from "@/api/types"
 import { Button } from "@/components/ui/button"
 import { renderModalPopup } from "@/components/ui/modal-inert"
+import { useElementSize } from "@/lib/use-element-width"
 import { cn } from "@/lib/utils"
 import { type BackdropMode, backdropSurface, nextBackdrop } from "@/features/compare/backdrop-modes"
 import { BackdropPicker } from "@/features/compare/BackdropPicker"
@@ -42,19 +43,6 @@ type LightboxProps = {
 
 const ZOOM_STEP = 1.25
 
-function useViewportSize(element: HTMLElement | null): Size {
-  const [size, setSize] = useState<Size>({ width: 0, height: 0 })
-  useEffect(() => {
-    if (!element) return
-    const update = () => setSize({ width: element.clientWidth, height: element.clientHeight })
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [element])
-  return size
-}
-
 export function Lightbox({ open, onOpenChange, items, current, onNavigate, live, tab, aside, upscalable = false }: LightboxProps) {
   const { t } = useTranslation()
   const zoomedByDefault = useClientOption("js_modal_lightbox_initially_zoomed")
@@ -71,7 +59,7 @@ export function Lightbox({ open, onOpenChange, items, current, onNavigate, live,
     stage.current = node
     setViewport(node)
   }, [])
-  const viewportSize = useViewportSize(viewport)
+  const viewportSize = useElementSize(viewport)
   const [natural, setNatural] = useState<Size | null>(null)
   const [view, setView] = useState<ViewState>({ scale: 1, x: 0, y: 0 })
   const [tiled, setTiled] = useState(false)
