@@ -222,6 +222,102 @@ def collect_ui_strings(schema: Any) -> set[str]:
     return found
 
 
+def _check_extension_imports(root: Path, *, check_no_gradio: bool, check_no_server_imports: bool) -> list[str]:
+    errors: list[str] = []
+    for py_file in sorted(root.rglob("*.py")):
+        rel = py_file.relative_to(root).as_posix()
+        if "/tests/" in f"/{rel}" or rel.startswith("tests/"):
+            continue
+        try:
+            source = py_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        try:
+            imports = _extract_imports(source)
+        except SyntaxError as exc:
+            errors.append(f"syntax error in {rel}:{exc.lineno}: {exc.msg}")
+            continue
+        for lineno, mod in imports:
+            top = mod.split(".", 1)[0]
+            if check_no_gradio and top in _BANNED_IMPORT_ROOTS:
+                errors.append(f"banned Gradio import {mod!r} at {rel}:{lineno}")
+            if check_no_server_imports and (mod == "remi.server" or mod.startswith("remi.server.")):
+                errors.append(f"forbidden remi.server import {mod!r} at {rel}:{lineno}")
+    return errors
+
+
+def _check_script_contract(
+    cls: type,
+    tabs: Sequence[str],
+    *,
+    errors: list[str],
+    param_counts: dict[str, int],
+    tabs_checked: list[str],
+    strings: set[str],
+) -> None:
+    from remi import ui
+    from remi.ui.schema import dumps, to_schema
+
+    cls_name = getattr(cls, "__name__", repr(cls))
+    try:
+        instance = cls()
+    except Exception as exc:
+        errors.append(f"script {cls_name}: failed to instantiate: {exc}")
+        return
+    if not callable(getattr(instance, "params", None)):
+        errors.append(f"script {cls_name}: missing params(is_img2img) method")
+        return
+    try:
+        ui.actions_of(instance)
+    except Exception as exc:
+        errors.append(f"script {cls_name}: invalid @ui.action declaration: {exc}")
+    for tab in tabs:
+        is_i2i = tab == "img2img"
+        show = getattr(instance, "show", None)
+        if callable(show):
+            try:
+                if not show(is_i2i):
+                    continue
+            except Exception as exc:
+                errors.append(f"script {cls_name} ({tab}): show() failed: {exc}")
+                continue
+        instance.tabname = tab
+        instance.is_img2img = is_i2i
+        instance.is_txt2img = not is_i2i
+        try:
+            tree = instance.params(is_i2i)
+            layout = ui.ScriptLayout(tree, owner=cls_name.lower(), order=getattr(instance, "param_order", None))
+            exported = to_schema(tree)
+            dumps(exported)
+            strings |= collect_ui_strings(exported)
+            param_counts[f"{cls_name}:{tab}"] = len(layout.inputs)
+            if tab not in tabs_checked:
+                tabs_checked.append(tab)
+        except Exception as exc:
+            errors.append(f"script {cls_name} ({tab}): invalid params() schema: {exc}")
+
+
+def _check_extension_locales(root: Path, locales: Iterable[str], strings: set[str]) -> list[str]:
+    errors: list[str] = []
+    for locale in locales:
+        loc_path = root / "localizations" / f"{locale}.json"
+        if not loc_path.is_file():
+            errors.append(f"locale {locale}: missing {loc_path.relative_to(root).as_posix()}")
+            continue
+        try:
+            catalog = json.loads(loc_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            errors.append(f"locale {locale}: invalid JSON: {exc}")
+            continue
+        if not isinstance(catalog, dict):
+            errors.append(f"locale {locale}: root must be a JSON object")
+            continue
+        missing = sorted(text for text in strings if not isinstance(catalog.get(text), str) or not catalog[text].strip())
+        if missing:
+            errors.append(f"locale {locale}: missing translations for {missing[:10]}" + (f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""))
+    return errors
+
+
 def verify_extension_contract(
     extension_dir: str | Path,
     *,
@@ -246,9 +342,7 @@ def verify_extension_contract(
     5. Optional locale JSON coverage for extracted UI strings.
     """
 
-    from remi import ui
     from remi.ui.manifest import load_manifest
-    from remi.ui.schema import dumps, to_schema
 
     root = Path(extension_dir).resolve()
     errors: list[str] = []
@@ -270,82 +364,13 @@ def verify_extension_contract(
             errors.append("manifest: remi-extension.json is required but missing")
 
     if check_no_gradio or check_no_server_imports:
-        for py_file in sorted(root.rglob("*.py")):
-            rel = py_file.relative_to(root).as_posix()
-            if "/tests/" in f"/{rel}" or rel.startswith("tests/"):
-                continue
-            try:
-                source = py_file.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            try:
-                imports = _extract_imports(source)
-            except SyntaxError as exc:
-                errors.append(f"syntax error in {rel}:{exc.lineno}: {exc.msg}")
-                continue
-            for lineno, mod in imports:
-                top = mod.split(".", 1)[0]
-                if check_no_gradio and top in _BANNED_IMPORT_ROOTS:
-                    errors.append(f"banned Gradio import {mod!r} at {rel}:{lineno}")
-                if check_no_server_imports and (mod == "remi.server" or mod.startswith("remi.server.")):
-                    errors.append(f"forbidden remi.server import {mod!r} at {rel}:{lineno}")
+        errors.extend(_check_extension_imports(root, check_no_gradio=check_no_gradio, check_no_server_imports=check_no_server_imports))
 
     classes = list(script_classes or ())
     for cls in classes:
-        cls_name = getattr(cls, "__name__", repr(cls))
-        try:
-            instance = cls()
-        except Exception as exc:
-            errors.append(f"script {cls_name}: failed to instantiate: {exc}")
-            continue
-        if not callable(getattr(instance, "params", None)):
-            errors.append(f"script {cls_name}: missing params(is_img2img) method")
-            continue
-        try:
-            ui.actions_of(instance)
-        except Exception as exc:
-            errors.append(f"script {cls_name}: invalid @ui.action declaration: {exc}")
-        for tab in tabs:
-            is_i2i = tab == "img2img"
-            show = getattr(instance, "show", None)
-            if callable(show):
-                try:
-                    if not show(is_i2i):
-                        continue
-                except Exception as exc:
-                    errors.append(f"script {cls_name} ({tab}): show() failed: {exc}")
-                    continue
-            instance.tabname = tab
-            instance.is_img2img = is_i2i
-            instance.is_txt2img = not is_i2i
-            try:
-                tree = instance.params(is_i2i)
-                layout = ui.ScriptLayout(tree, owner=cls_name.lower(), order=getattr(instance, "param_order", None))
-                exported = to_schema(tree)
-                dumps(exported)
-                strings |= collect_ui_strings(exported)
-                param_counts[f"{cls_name}:{tab}"] = len(layout.inputs)
-                if tab not in tabs_checked:
-                    tabs_checked.append(tab)
-            except Exception as exc:
-                errors.append(f"script {cls_name} ({tab}): invalid params() schema: {exc}")
+        _check_script_contract(cls, tabs, errors=errors, param_counts=param_counts, tabs_checked=tabs_checked, strings=strings)
 
-    for locale in check_locales:
-        loc_path = root / "localizations" / f"{locale}.json"
-        if not loc_path.is_file():
-            errors.append(f"locale {locale}: missing {loc_path.relative_to(root).as_posix()}")
-            continue
-        try:
-            catalog = json.loads(loc_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            errors.append(f"locale {locale}: invalid JSON: {exc}")
-            continue
-        if not isinstance(catalog, dict):
-            errors.append(f"locale {locale}: root must be a JSON object")
-            continue
-        missing = sorted(text for text in strings if not isinstance(catalog.get(text), str) or not catalog[text].strip())
-        if missing:
-            errors.append(f"locale {locale}: missing translations for {missing[:10]}" + (f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""))
+    errors.extend(_check_extension_locales(root, check_locales, strings))
 
     return ExtensionContractReport(
         ok=not errors,
