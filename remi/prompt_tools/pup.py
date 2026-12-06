@@ -737,6 +737,94 @@ class LocalQwen35PUPRunner:
 # endregion
 
 
+def _resolve_pup_mode(req_mode: str, family: str, *, has_images: bool, has_boxes: bool) -> str:
+    if req_mode != "auto":
+        return req_mode
+    if family == "fibo":
+        return "vgl_json"
+    if has_images and has_boxes:
+        return "i2i_bbox"
+    if has_images:
+        return "i2i"
+    if has_boxes:
+        return "t2i_bbox"
+    return "t2i"
+
+
+def _run_local_pup(
+    local_model_path: str | os.PathLike[str],
+    *,
+    system: str,
+    user_message: str,
+    image_uris: list[str],
+    pil_images: list[Any],
+    temperature: float,
+    max_tokens: int,
+    preserve_newlines: bool,
+    local_runner: Callable[..., str] | None,
+    should_stop: Callable[[], bool] | None,
+    warnings: list[Any],
+) -> str:
+    stop = should_stop or webui_interrupted
+    if local_runner is not None:
+        try:
+            raw_output = local_runner(
+                local_model_path=os.fspath(local_model_path),
+                system=system,
+                user_message=user_message,
+                image_uris=image_uris,
+                pil_images=pil_images,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                should_stop=stop,
+            )
+        finally:
+            LocalQwen35PUPRunner.release_vram()
+        if stop():
+            raise GenerationInterrupted()
+    else:
+        runner = LocalQwen35PUPRunner(local_model_path, max_tokens=max_tokens, temperature=temperature, should_stop=stop)
+        raw_output = runner.generate(system, user_message, image_uris=image_uris, pil_images=pil_images)
+        warnings.extend(runner._warnings)
+    upsampled = _clean_prompt(str(raw_output or ""), preserve_newlines=preserve_newlines)
+    if not upsampled:
+        raise TranslationError(Sentence("local Qwen3.5 PUP answered with an empty prompt"), 502)
+    return upsampled
+
+
+def _postprocess_pup_output(
+    upsampled: str,
+    resolved_mode: str,
+    family: str,
+    locked_rows: list[dict[str, Any]] | None,
+    warnings: list[Any],
+) -> tuple[str, list[dict[str, Any]] | None, dict[str, Any] | None]:
+    layout_rows: list[dict[str, Any]] | None = None
+    vgl_json: dict[str, Any] | None = None
+
+    if resolved_mode in ("t2i_bbox", "i2i_bbox"):
+        if locked_rows:
+            upsampled = flux3_layout.reconcile_boxes(upsampled, locked_rows)
+        _, parsed_rows = flux3_layout.split_caption(upsampled)
+        if parsed_rows is not None:
+            layout_rows = parsed_rows
+            for problem in flux3_layout.layout_problems(upsampled):
+                warnings.append(Sentence("Layout warning: {{problem}}", problem=problem))
+    elif resolved_mode == "vgl_json" or family == "fibo":
+        from backend.nn.fibo import parse_vgl_prompt, validate_vgl_prompt
+
+        parsed_vgl = parse_vgl_prompt(upsampled)
+        if parsed_vgl is not None:
+            vgl_json = parsed_vgl
+            upsampled = json.dumps(parsed_vgl, ensure_ascii=False, indent=2)
+            for issue in validate_vgl_prompt(parsed_vgl):
+                warnings.append(Sentence("VGL warning: {{issue}}", issue=issue))
+        elif resolved_mode == "vgl_json":
+            warnings.append(Sentence("VGL JSON mode expected a JSON object; returning raw text output."))
+
+    return upsampled, layout_rows, vgl_json
+
+
 def upsample_prompt(
     prompt: str,
     *,
@@ -788,20 +876,7 @@ def upsample_prompt(
     locked_rows = _normalize_bbox_rows(bbox_draft) if bbox_draft else None
     image_uris, pil_images, warnings = prepare_reference_images(reference_images)
     try:
-        if req_mode == "auto":
-            if family == "fibo":
-                resolved_mode = "vgl_json"
-            elif image_uris and locked_rows:
-                resolved_mode = "i2i_bbox"
-            elif image_uris:
-                resolved_mode = "i2i"
-            elif locked_rows:
-                resolved_mode = "t2i_bbox"
-            else:
-                resolved_mode = "t2i"
-        else:
-            resolved_mode = req_mode
-
+        resolved_mode = _resolve_pup_mode(req_mode, family, has_images=bool(image_uris), has_boxes=bool(locked_rows))
         system = instructions.strip() or get_pup_system_prompt(family, resolved_mode, negative=negative)
         user_message = _build_user_message(
             original,
@@ -812,36 +887,23 @@ def upsample_prompt(
             num_refs=len(image_uris),
             current=current,
         )
-
-        use_local = bool(local_model_path and str(local_model_path).strip())
         preserve_newlines = resolved_mode in ("t2i_bbox", "i2i_bbox", "vgl_json") or family in ("flux3", "qwen21", "moss", "fibo", "zimage", "ernie")
 
-        if use_local:
+        if local_model_path and str(local_model_path).strip():
             backend: Literal["openai_vlm", "local_qwen35"] = "local_qwen35"
-            stop = should_stop or webui_interrupted
-            if local_runner is not None:
-                try:
-                    raw_output = local_runner(
-                        local_model_path=os.fspath(local_model_path),
-                        system=system,
-                        user_message=user_message,
-                        image_uris=image_uris,
-                        pil_images=pil_images,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        should_stop=stop,
-                    )
-                finally:
-                    LocalQwen35PUPRunner.release_vram()
-                if stop():
-                    raise GenerationInterrupted()
-            else:
-                runner = LocalQwen35PUPRunner(local_model_path, max_tokens=max_tokens, temperature=temperature, should_stop=stop)
-                raw_output = runner.generate(system, user_message, image_uris=image_uris, pil_images=pil_images)
-                warnings.extend(runner._warnings)
-            upsampled = _clean_prompt(str(raw_output or ""), preserve_newlines=preserve_newlines)
-            if not upsampled:
-                raise TranslationError(Sentence("local Qwen3.5 PUP answered with an empty prompt"), 502)
+            upsampled = _run_local_pup(
+                local_model_path,
+                system=system,
+                user_message=user_message,
+                image_uris=image_uris,
+                pil_images=pil_images,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                preserve_newlines=preserve_newlines,
+                local_runner=local_runner,
+                should_stop=should_stop,
+                warnings=warnings,
+            )
         else:
             backend = "openai_vlm"
             if config is None or config.provider != "openai" or not config.enabled:
@@ -869,29 +931,7 @@ def upsample_prompt(
             with contextlib.suppress(Exception):
                 pil_img.close()
 
-    layout_rows: list[dict[str, Any]] | None = None
-    vgl_json: dict[str, Any] | None = None
-
-    if resolved_mode in ("t2i_bbox", "i2i_bbox"):
-        if locked_rows:
-            upsampled = flux3_layout.reconcile_boxes(upsampled, locked_rows)
-        _, parsed_rows = flux3_layout.split_caption(upsampled)
-        if parsed_rows is not None:
-            layout_rows = parsed_rows
-            for problem in flux3_layout.layout_problems(upsampled):
-                warnings.append(Sentence("Layout warning: {{problem}}", problem=problem))
-    elif resolved_mode == "vgl_json" or family == "fibo":
-        from backend.nn.fibo import parse_vgl_prompt, validate_vgl_prompt
-
-        parsed_vgl = parse_vgl_prompt(upsampled)
-        if parsed_vgl is not None:
-            vgl_json = parsed_vgl
-            upsampled = json.dumps(parsed_vgl, ensure_ascii=False, indent=2)
-            for issue in validate_vgl_prompt(parsed_vgl):
-                warnings.append(Sentence("VGL warning: {{issue}}", issue=issue))
-        elif resolved_mode == "vgl_json":
-            warnings.append(Sentence("VGL JSON mode expected a JSON object; returning raw text output."))
-
+    upsampled, layout_rows, vgl_json = _postprocess_pup_output(upsampled, resolved_mode, family, locked_rows, warnings)
     return UpsampleResult(
         prompt=upsampled,
         original_prompt=original,
