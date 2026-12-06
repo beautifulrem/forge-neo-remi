@@ -97,7 +97,8 @@ def test_release_notes_carry_the_section_and_the_rollback_path():
     assert (stage, date, body) == ("alpha", "2026-12-01", "### Added\n\n- everything")
     notes = tool.release_notes("0.0.2", "alpha", "- a fix", "v0.0.1")
     assert notes.startswith("Remi's alpha series")
-    assert "- a fix" in notes and "git clone --branch stable" in notes and "python -m remi.data_version" in notes
+    assert "- a fix" in notes and "python -m remi.data_version" in notes
+    assert "git clone --branch v0.0.2" in notes and "git fetch origin --tags && git switch --detach v0.0.2" in notes
     assert notes.rstrip().endswith("/compare/v0.0.1...v0.0.2")
     assert tool.release_notes("0.0.1", "", "- x", None).rstrip().endswith("/commits/v0.0.1")
 
@@ -193,9 +194,14 @@ def _on(workflow: dict) -> dict:
 
 def test_release_workflow_gates_publishing_on_every_check():
     workflow = _workflow("release.yml")
-    assert _on(workflow)["push"]["tags"] == ["v[0-9]*.[0-9]*.[0-9]*", "!v*-*"]  # Nightly tags never start it
+    trigger = _on(workflow)
+    assert list(trigger) == ["workflow_dispatch"]  # a maintainer publishes by hand; no push, no stable branch
+    tag_input = trigger["workflow_dispatch"]["inputs"]["tag"]
+    assert tag_input["required"] is True and tag_input["type"] == "string"
+    assert workflow["env"]["TAG"] == "${{ inputs.tag }}"
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
+    assert jobs["verify"]["if"] == "github.ref == 'refs/heads/remi'"
     assert jobs["check"]["uses"] == "./.github/workflows/check.yml" and jobs["windows"]["uses"] == "./.github/workflows/windows.yml"
     assert set(jobs["publish"]["needs"]) == {"verify", "check", "windows"}
     assert jobs["publish"]["permissions"] == {"contents": "write"}
@@ -203,6 +209,7 @@ def test_release_workflow_gates_publishing_on_every_check():
     assert all(job.get("permissions", {}).get("contents", "read") == "read" for name, job in jobs.items() if name != "publish")
     text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "tools/release.py check --tag" in text and "--latest" in text and "--force" not in text
+    assert "stable" not in text
     # the called workflows run every job on the given commit
     for name in ("check.yml", "windows.yml"):
         called = _on(_workflow(name))["workflow_call"]["inputs"]["ref"]

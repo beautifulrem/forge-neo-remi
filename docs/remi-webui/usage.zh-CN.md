@@ -79,11 +79,11 @@ Remi 自动识别 2B（28 层）、2.9B（40 层）与 3.8B（52 层）DiT 深�
 ### 安装与运行
 
 ```bash
-git clone --branch stable https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
+git clone --branch v0.0.1 https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
 cd forge-neo-remi
 ```
 
-`stable` 是最新正式版；Nightly 预发布版和开发分支（`remi`）见[更新与回滚](#更新与回滚)。
+请使用[最新正式版](https://github.com/beautifulrem/forge-neo-remi/releases/latest)的标签（上面的 `v0.0.1` 只是示例）；Nightly 预发布版和开发分支（`remi`）见[更新与回滚](#更新与回滚)。
 
 - **Windows：** 运行 `webui-user.bat`（在其中设置 `COMMANDLINE_ARGS`，或写入 Git 忽略的 `webui.settings.bat`；`webui.bat` 在 `webui-user.bat` 之后加载它，其中设置的 `COMMANDLINE_ARGS` 会替换 `webui-user.bat` 里的值）。如需使用 `uv`，先运行 `uv venv venv --python 3.13 --seed`，再在 `COMMANDLINE_ARGS` 添加 `--uv`。
 - **Linux / macOS：** 运行 `./webui.sh`（优先 `python3.13`，否则自动用 `uv`；macOS 从 PyPI 安装原生 `torch`/`torchvision`）。个人配置写在 Git 忽略的 `webui.settings.sh`：
@@ -194,19 +194,19 @@ Remi 通过三个渠道发布，检出哪个分支或标签就使用哪个渠道
 
 | 渠道 | 检出 | 说明 |
 | --- | --- | --- |
-| **稳定版**（推荐） | `stable` 分支 | 最新的正式版（`vX.Y.Z`，见 [Releases](https://github.com/beautifulrem/forge-neo-remi/releases) 和 [CHANGELOG](../../CHANGELOG.md)）。每个正式版都通过包括 Windows 在内的全部检查后，`stable` 才会前进。阶段标为 *alpha* 期间，版本之间仍可能有较大变化。 |
-| **Nightly** | 标签 `vX.Y.Z-nightly.N` | `remi` 分支顶端提交通过检查后发布的预发布版（只保留最新一个，不会成为 GitHub 的 Latest release），用于在正式版之前试用修复。 |
+| **稳定版**（推荐） | 正式版标签 `vX.Y.Z` | 最新的正式版（见 [Releases](https://github.com/beautifulrem/forge-neo-remi/releases/latest) 和 [CHANGELOG](../../CHANGELOG.md)）。每个正式版都在通过包括 Windows 在内的全部检查后才会发布。阶段标为 *alpha* 期间，版本之间仍可能有较大变化。 |
+| **Nightly** | 预发布标签 `vX.Y.Z-nightly.N` | `remi` 分支顶端提交在检查通过后发布的预发布版；同一时间只保留当前一个，且不会成为 GitHub 的 Latest release。用于在正式版之前试用修复。 |
 | **开发版** | `remi` 分支 | 每个提交合入后即可用。 |
 
 ```bash
 # 跟随正式版（已有 remi 检出也可以这样切换）
 git fetch origin --tags
-git switch stable
-git pull                                   # 以后更新
+git switch --detach v0.0.1                   # 换成你想要的正式版标签，见 Releases
+# 以后更新：再次 fetch，然后切换到更新的标签
 
-# 试用 Nightly，然后回到稳定版
-git switch --detach v0.0.2-nightly.5
-git switch stable
+# 试用 Nightly：把 NIGHTLY_TAG 换成 Releases 页上的当前 Nightly 标签
+# git switch --detach NIGHTLY_TAG
+git switch --detach v0.0.1
 
 # 跟随开发版
 git switch remi && git pull
@@ -222,7 +222,7 @@ venv/bin/python -m remi.data_version list          # Windows：venv\Scripts\pyth
 venv/bin/python -m remi.data_version restore 20261201-120000-0.0.1-to-0.0.2
 ```
 
-`restore` 会先把被替换的数据另存为一个快照。WebUI 使用了 `--data-dir`（或 `--ui-settings-file`）时，请同样传给它；`snapshot` 可手动保存快照。数据布局未变化时（发布说明会注明变化），不恢复快照直接回滚也可以。之后回到正式版：`git switch stable`。
+`restore` 会先把被替换的数据另存为一个快照。WebUI 使用了 `--data-dir`（或 `--ui-settings-file`）时，请同样传给它；`snapshot` 可手动保存快照。数据布局未变化时（发布说明会注明变化），不恢复快照直接回滚也可以。之后回到正式版：`git fetch origin --tags`，然后 `git switch --detach` 你想要的正式版标签。
 
 **Docker**：镜像由你的检出构建，按上面的方法切换渠道或版本后重新构建即可（[docker/README.md](../../docker/README.md)）。
 

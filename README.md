@@ -55,14 +55,14 @@ The [usage guide](docs/remi-webui/usage.md#the-remi-webui) describes every page.
 **Linux and macOS**
 
 ```bash
-git clone --branch stable https://github.com/beautifulrem/forge-neo-remi.git
+git clone --branch v0.0.1 https://github.com/beautifulrem/forge-neo-remi.git
 cd forge-neo-remi
 ./webui.sh
 ```
 
 **Windows**: clone the repository the same way, then run `webui-user.bat`.
 
-The `stable` branch is the latest [release](https://github.com/beautifulrem/forge-neo-remi/releases) (the 0.0.x *alpha* series; changes are listed in the [CHANGELOG](CHANGELOG.md)); update it with `git pull`. Only the current **Nightly** prerelease is kept. It follows the tip of `remi` after its push checks pass; `remi` itself is the development line. Before a new version first opens your data, Remi saves a snapshot of `remi-data/`, so you can roll back. See [Updating and Rolling Back](docs/remi-webui/usage.md#updating-and-rolling-back).
+Use the tag of the [latest release](https://github.com/beautifulrem/forge-neo-remi/releases/latest) — `v0.0.1` above is just an example (the 0.0.x *alpha* series; changes are listed in the [CHANGELOG](CHANGELOG.md)); update with `git fetch origin --tags` and `git switch --detach <new tag>`. A single **Nightly** prerelease follows the `remi` tip once its push checks pass, and the `remi` branch itself is the development line. Before a new version first opens your data, Remi saves a snapshot of `remi-data/`, so you can roll back. See [Updating and Rolling Back](docs/remi-webui/usage.md#updating-and-rolling-back).
 
 Backup listings and rotation skip unreadable or malformed snapshot manifests without deleting those folders.
 

@@ -1,15 +1,7 @@
-# A formal release (docs/remi-webui/releasing.md): pushing a tag vX.Y.Z of a commit on remi runs every
-# job of check.yml and windows.yml on that commit, then publishes the GitHub release (its notes are
-# the version's CHANGELOG.md section; GitHub's latest release, not a prerelease) and moves the stable
-# branch to the tag. Nightly prereleases (vX.Y.Z-nightly.N) are nightly.yml's and never start this.
-# Run by hand with a tag to publish it again (its notes, the stable branch) after a failure.
+# Manually publish an existing vX.Y.Z tag on remi after every check and the Windows workflow pass.
 name: release
 
 on:
-  push:
-    tags:
-      - "v[0-9]*.[0-9]*.[0-9]*"
-      - "!v*-*"
   workflow_dispatch:
     inputs:
       tag:
@@ -25,11 +17,13 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  TAG: ${{ inputs.tag }}
 
 jobs:
   verify:
     name: Verify the tag, the version and the changelog
+    # only run by hand from the trusted, current workflow on remi
+    if: github.ref == 'refs/heads/remi'
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
@@ -69,39 +63,29 @@ jobs:
       ref: ${{ needs.verify.outputs.sha }}
 
   publish:
-    name: Publish the release and move stable
+    name: Publish the release
     needs: [verify, check, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # the current workflow's tools/release.py — the tag's own copy may predate it
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.verify.outputs.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
-          persist-credentials: true # to push the stable branch
+          persist-credentials: false
 
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.verify.outputs.sha }}
         run: |
           version="${TAG#v}"
-          title="$(python3 tools/release.py title --version "$version")"
-          python3 tools/release.py notes --version "$version" > "$RUNNER_TEMP/notes.md"
+          title="$(python3 tools/release.py title --version "$version" --ref "$SHA")"
+          python3 tools/release.py notes --version "$version" --ref "$SHA" > "$RUNNER_TEMP/notes.md"
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release edit "$TAG" --title "$title" --notes-file "$RUNNER_TEMP/notes.md" --prerelease=false --draft=false --latest
           else
             gh release create "$TAG" --verify-tag --title "$title" --notes-file "$RUNNER_TEMP/notes.md" --latest
           fi
-
-      - name: Move stable to the release
-        # a fast-forward only: stable never goes back (a bad release is followed by a fixed one,
-        # releasing.md "A bad release"), and a refused push fails the job
-        run: |
-          sha="${{ needs.verify.outputs.sha }}"
-          if git rev-parse --verify --quiet origin/stable > /dev/null; then
-            if [ "$(git rev-parse origin/stable)" = "$sha" ]; then echo "stable is already $TAG"; exit 0; fi
-            git merge-base --is-ancestor origin/stable "$sha" || { echo "::error::stable ($(git rev-parse --short origin/stable)) is not an ancestor of $TAG: it is not moved"; exit 1; }
-          fi
-          git push origin "$sha:refs/heads/stable"
-          echo "stable -> $TAG ($sha)"

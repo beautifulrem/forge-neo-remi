@@ -29,7 +29,7 @@ REMI_RELEASE_STAGE = "alpha"
 """The release series' stage, shown after the version ("0.0.1 (alpha)") and in
 release titles: ``alpha`` while Remi's formal releases are an alpha series,
 later ``beta``, and ``""`` once a series is stable. A release with a stage is
-still a formal release (GitHub's latest release, the ``stable`` branch)."""
+still a formal release (GitHub's latest release)."""
 
 REMI_API_VERSION = "1.0"
 """Current public ``remi.ui`` extension API version. It stays 1.0 while the

@@ -4,7 +4,7 @@ Remi is an independent downstream branch of [Forge Neo](https://github.com/Haomi
 
 ## Reporting bugs
 
-Reproduce on the latest release (the `stable` branch) or the current `remi` branch with third-party extensions disabled, then open an [issue](https://github.com/beautifulrem/forge-neo-remi/issues) with:
+Reproduce on the latest release (its `vX.Y.Z` tag from [Releases](https://github.com/beautifulrem/forge-neo-remi/releases/latest)) or the current `remi` branch with third-party extensions disabled, then open an [issue](https://github.com/beautifulrem/forge-neo-remi/issues) with:
 
 - the version line Remi prints at startup and shows on **Settings → Server and models** (`0.0.1 (alpha), stable 1a2b3c4d5`), or the commit hash (`git rev-parse HEAD`)
 - OS, GPU, Python and PyTorch versions

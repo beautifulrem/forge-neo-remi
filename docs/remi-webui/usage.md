@@ -79,11 +79,11 @@ Remi auto-detects 2B (28 blocks), 2.9B (40), and 3.8B (52) DiT depths. Layer Wei
 ### Install and run
 
 ```bash
-git clone --branch stable https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
+git clone --branch v0.0.1 https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
 cd forge-neo-remi
 ```
 
-`stable` is the latest release; for Nightly prereleases or the development branch (`remi`), see [Updating and Rolling Back](#updating-and-rolling-back).
+Use the tag of the [latest release](https://github.com/beautifulrem/forge-neo-remi/releases/latest) (`v0.0.1` above is an example); for the Nightly prerelease or the development branch (`remi`), see [Updating and Rolling Back](#updating-and-rolling-back).
 
 - **Windows:** Run `webui-user.bat` (set `COMMANDLINE_ARGS` there, or in a git-ignored `webui.settings.bat`, which `webui.bat` loads after `webui-user.bat`, so a `COMMANDLINE_ARGS` set there replaces the one in `webui-user.bat`). For `uv`, run `uv venv venv --python 3.13 --seed` first and add `--uv` to `COMMANDLINE_ARGS`.
 - **Linux / macOS:** Run `./webui.sh` (prefers `python3.13` or uses `uv`; macOS installs native PyPI `torch`/`torchvision`). Customize via git-ignored `webui.settings.sh`:
@@ -194,19 +194,19 @@ Remi is published on three channels. Pick one by the branch or tag you check out
 
 | Channel | Check out | What it is |
 | --- | --- | --- |
-| **Stable** (recommended) | the `stable` branch | The latest formal release (`vX.Y.Z`, [Releases](https://github.com/beautifulrem/forge-neo-remi/releases), [CHANGELOG](../../CHANGELOG.md)). Releases pass every check, including Windows, before `stable` moves. While the stage reads *alpha*, expect changes between versions. |
-| **Nightly** | a tag `vX.Y.Z-nightly.N` | A prerelease of the `remi` tip after its push checks pass. Only the current Nightly is kept, and it is never GitHub's latest release. For trying fixes before a release. |
+| **Stable** (recommended) | a release tag `vX.Y.Z` | The latest formal release ([Releases](https://github.com/beautifulrem/forge-neo-remi/releases/latest), [CHANGELOG](../../CHANGELOG.md)). Releases pass every check, including Windows, before they are published. While the stage reads *alpha*, expect changes between versions. |
+| **Nightly** | a prerelease tag `vX.Y.Z-nightly.N` | A prerelease of the `remi` tip, published after its push checks pass; only the current one is kept and it is never GitHub's latest release. For trying fixes before a release. |
 | **Development** | the `remi` branch | Every commit as it lands. |
 
 ```bash
 # follow releases (from a remi checkout too)
 git fetch origin --tags
-git switch stable
-git pull                                   # later updates
+git switch --detach v0.0.1                   # the tag of the release you want — see Releases
+# later updates: fetch again and switch to the newer tag
 
-# try a Nightly, then go back
-git switch --detach v0.0.2-nightly.5
-git switch stable
+# To try a Nightly, replace NIGHTLY_TAG with the current tag from Releases:
+# git switch --detach NIGHTLY_TAG
+git switch --detach v0.0.1
 
 # follow development
 git switch remi && git pull
@@ -222,7 +222,7 @@ venv/bin/python -m remi.data_version list          # Windows: venv\Scripts\pytho
 venv/bin/python -m remi.data_version restore 20261201-120000-0.0.1-to-0.0.2
 ```
 
-`restore` first saves the data it replaces as another snapshot. Pass `--data-dir` (and `--ui-settings-file`) when the WebUI uses them; `snapshot` takes one by hand. Rolling back without restoring also works while the data layout is unchanged (the release notes say when it changes). To return to releases later: `git switch stable`.
+`restore` first saves the data it replaces as another snapshot. Pass `--data-dir` (and `--ui-settings-file`) when the WebUI uses them; `snapshot` takes one by hand. Rolling back without restoring also works while the data layout is unchanged (the release notes say when it changes). To return to releases later: `git fetch origin --tags` and `git switch --detach` the tag of the release you want.
 
 **Docker**: the image is built from your checkout, so switch channel or version as above, then rebuild ([docker/README.md](../../docker/README.md)).
 

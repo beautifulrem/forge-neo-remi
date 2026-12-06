@@ -207,7 +207,7 @@ def release_notes(version: str, stage: str, body: str, previous: str | None) -> 
     tag = f"v{version}"
     compare = f"{REPOSITORY}/compare/{previous}...{tag}" if previous else f"{REPOSITORY}/commits/{tag}"
     stage_line = f"Remi's {stage} series: formal releases, still early; expect changes between versions.\n\n" if stage else ""
-    return f"{stage_line}{body}\n\n---\n\n**Install or update** (stable channel): `git clone --branch stable {REPOSITORY}.git`, or in an existing checkout `git fetch origin --tags && git switch stable && git pull`. Remi saves a snapshot of `remi-data/` before a new version first opens it.\n\n**Roll back**: `git switch --detach <previous tag>`, then `python -m remi.data_version list` and `restore NAME` with Remi stopped ([details]({REPOSITORY}/blob/remi/docs/remi-webui/usage.md#updating-and-rolling-back)).\n\n**Full changes**: {compare}\n"
+    return f"{stage_line}{body}\n\n---\n\n**Install or update**: `git clone --branch {tag} {REPOSITORY}.git`, or in an existing checkout `git fetch origin --tags && git switch --detach {tag}`. Remi saves a snapshot of `remi-data/` before a new version first opens it.\n\n**Roll back**: `git switch --detach <previous tag>`, then `python -m remi.data_version list` and `restore NAME` with Remi stopped ([details]({REPOSITORY}/blob/remi/docs/remi-webui/usage.md#updating-and-rolling-back)).\n\n**Full changes**: {compare}\n"
 
 
 def nightly_notes(nightly: str, stage: str, ref: str, last_tag: str | None, unreleased: str) -> str:
@@ -218,8 +218,8 @@ def nightly_notes(nightly: str, stage: str, ref: str, last_tag: str | None, unre
     since = f"since {last_tag}" if last_tag else "so far"
     compare = f"{REPOSITORY}/compare/{last_tag}...{sha}" if last_tag else f"{REPOSITORY}/commits/{sha}"
     parts = [
-        f"**Nightly** prerelease {label(nightly, stage)}, built from `{sha[:9]}` on the `remi` branch after its checks passed. Only the current Nightly is kept; it is not tested like a formal release: for everyday use, take the latest release (the `stable` branch).",
-        f"Try it: `git fetch origin --tags && git switch --detach v{nightly}`; back to stable: `git switch stable`. Remi saves a snapshot of `remi-data/` before a new version first opens it (`python -m remi.data_version list`).",
+        f"**Nightly** prerelease {label(nightly, stage)}, built from `{sha[:9]}` on the `remi` branch after its checks passed. Only the current Nightly is kept. For everyday use, pick the [latest formal release]({REPOSITORY}/releases/latest).",
+        f"Try it: `git fetch origin --tags && git switch --detach v{nightly}`. To return to a formal release, check out its `vX.Y.Z` tag. Remi saves a snapshot of `remi-data/` before a new version first opens it (`python -m remi.data_version list`).",
     ]
     if unreleased:
         parts.append(f"## Unreleased changes (CHANGELOG.md)\n\n{unreleased}")
@@ -247,7 +247,9 @@ def main(argv: list[str] | None = None) -> int:
     check_p = sub.add_parser("check")
     check_p.add_argument("--tag", default=None)
     for name in ("notes", "title"):
-        sub.add_parser(name).add_argument("--version", default=None)
+        command = sub.add_parser(name)
+        command.add_argument("--version", default=None)
+        command.add_argument("--ref", help="read the version and changelog from this commit")
     for name in ("nightly-version", "nightly-notes", "nightly-title"):
         sub.add_parser(name).add_argument("--ref", default="HEAD")
     sub.add_parser("nightly-prune").add_argument("--keep-tag", required=True)
@@ -263,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
             version_text, changelog = prepare(VERSION_FILE.read_text(encoding="utf-8"), CHANGELOG.read_text(encoding="utf-8"), args.version, new_stage, args.date)
             VERSION_FILE.write_text(version_text, encoding="utf-8")
             CHANGELOG.write_text(changelog, encoding="utf-8")
-            print(f"Remi {label(args.version, new_stage)} prepared. Review, then:\n  git commit -am 'release: {args.version}'\n  git tag -a v{args.version} -m 'Remi {label(args.version, new_stage)}'\n  git push origin remi v{args.version}")
+            print(f"Remi {label(args.version, new_stage)} prepared. Review, then:\n  git commit -am 'release: {args.version}'\n  git tag -a v{args.version} -m 'Remi {label(args.version, new_stage)}'\n  git push origin remi v{args.version}\n  gh workflow run release.yml --ref remi -f tag=v{args.version}")
         elif args.command == "check":
             problems = check(version, stage, CHANGELOG.read_text(encoding="utf-8"), tag=args.tag)
             for problem in problems:
@@ -272,8 +274,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             print(f"ok: Remi {label(version, stage)}" + (f", tag {args.tag}" if args.tag else ""))
         elif args.command in ("notes", "title"):
-            target = args.version or version
-            section_stage, _date, body = section_for(CHANGELOG.read_text(encoding="utf-8"), target)
+            target = args.version or (read_version(git("show", f"{args.ref}:remi/ui/version.py"))[0] if args.ref else version)
+            changelog = git("show", f"{args.ref}:CHANGELOG.md") if args.ref else CHANGELOG.read_text(encoding="utf-8")
+            section_stage, _date, body = section_for(changelog, target)
             if args.command == "title":
                 print(f"Remi {label(target, section_stage)}")
             else:

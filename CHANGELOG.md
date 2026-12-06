@@ -1,6 +1,6 @@
 # Changelog
 
-Remi's releases, newest first. Formal releases are tagged `vX.Y.Z`, published on the [Releases page](https://github.com/beautifulrem/forge-neo-remi/releases) and followed by the `stable` branch; while the stage in brackets reads *alpha*, expect changes between versions. The `remi` tip is published as a single **Nightly** prerelease (`vX.Y.Z-nightly.N`) after its push checks pass. Nightly is never marked as the latest release. Updating, switching channel and rolling back: [usage guide](docs/remi-webui/usage.md#updating-and-rolling-back). How releases are made: [releasing.md](docs/remi-webui/releasing.md).
+Remi's releases, newest first. Formal releases are tagged `vX.Y.Z` and published on the [Releases page](https://github.com/beautifulrem/forge-neo-remi/releases); while the stage in brackets reads *alpha*, expect changes between versions. The `remi` tip is also published as a single **Nightly** prerelease (`vX.Y.Z-nightly.N`) once its push checks pass, never marked as the latest release. Updating, switching channel and rolling back: [usage guide](docs/remi-webui/usage.md#updating-and-rolling-back). How releases are made: [releasing.md](docs/remi-webui/releasing.md).
 
 Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixed, Removed; **Upgrade notes** for anything a user must do: a changed launch option, a data migration, a model to download again).
 
@@ -53,6 +53,10 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 ### Removed
 
 - **Install dependencies**: fresh installs no longer pull in the unused `audioop-lts` backport. The standalone legacy Gradio recorder keeps its own pin.
+
+### Upgrade notes
+
+- **The `stable` branch is retired**: releases are published as `vX.Y.Z` tags on `remi` instead. An installation tracking `stable` no longer gets updates — run `git fetch origin --tags`, then `git switch --detach <tag>` with the tag of the [latest release](https://github.com/beautifulrem/forge-neo-remi/releases/latest). Later updates repeat the same two commands with the newer tag.
 
 ## 0.0.1 (alpha) - 2026-12-01
 

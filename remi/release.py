@@ -1,10 +1,9 @@
 """Which Remi is running: its release (``REMI_VERSION`` and stage), its update channel and commit.
 
-Releases are tagged ``v<version>`` on the ``remi`` branch and published by
-``.github/workflows/release.yml``, which moves the ``stable`` branch to the tag.
-The checked ``remi`` tip is published as the only Nightly prerelease,
-``v<version>-nightly.<n>`` (``.github/workflows/nightly.yml``). GitHub never
-marks it as the latest release (docs/remi-webui/releasing.md).
+Releases are tagged ``v<version>`` on the ``remi`` branch and published manually
+through ``.github/workflows/release.yml``. The current ``remi`` tip becomes the
+only Nightly prerelease, ``v<next version>-nightly.<n>``, after its push checks
+pass. GitHub never marks Nightly as the latest release (docs/remi-webui/releasing.md).
 
 An installation on a release tag is on the stable channel, one on a Nightly tag
 on the nightly channel, and any other commit (the ``remi`` branch between
