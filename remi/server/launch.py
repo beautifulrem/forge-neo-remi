@@ -292,18 +292,12 @@ def serve(*, webui: bool, startup_timer: Any = None) -> None:
 
         command = _wait_for_command()
         if command in ("stop", RESTART_PROGRAM):
+            from remi.worker.bridge import shutdown_services
+
             print("Restarting..." if command == RESTART_PROGRAM else "Stopping server...")
             server.stop()
-            if not services.queue.stop(timeout=30, interrupt=True):
+            if not shutdown_services(services, timeout=30):
                 print("The running job did not stop in time")
-            close = getattr(services, "close", None)
-            if callable(close):
-                close()
-            else:
-                services.stop()
-                workers = getattr(services, "workers", None)
-                if workers is not None:
-                    workers.shutdown()
             if command == RESTART_PROGRAM:
                 from modules import restart
 

@@ -38,6 +38,7 @@ SECRET_KEY_RE = re.compile(
 # up to the last "@" before the path: a password may hold an unencoded "@", "#" or "?" (an "@" in a
 # query before any "/" is hidden too, the safe side)
 _URL_CREDENTIALS_RE = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)[^\s/]+@")
+_SCP_CREDENTIALS_RE = re.compile(r"(?P<prefix>^|[\s'\"(])(?P<user>[^:@/\s'\"(]+):[^@/\s]+@(?P<host>[^:/\s]+:)")
 
 
 def _is_secret_flag(token: str) -> bool:
@@ -54,9 +55,11 @@ def _is_secret_flag(token: str) -> bool:
 
 
 def url(text: str) -> str:
-    """``https://user:token@host/x`` → ``https://<hidden>@host/x`` (anywhere in ``text``)."""
+    """``https://user:token@host/x`` → ``https://<hidden>@host/x`` and
+    ``user:token@host:path`` → ``user:<hidden>@host:path`` (anywhere in ``text``)."""
 
-    return _URL_CREDENTIALS_RE.sub(lambda match: f"{match['scheme']}{HIDDEN}@", text)
+    redacted = _URL_CREDENTIALS_RE.sub(lambda match: f"{match['scheme']}{HIDDEN}@", text)
+    return _SCP_CREDENTIALS_RE.sub(lambda match: f"{match['prefix']}{match['user']}:{HIDDEN}@{match['host']}", redacted)
 
 
 def argv(args: Iterable[str]) -> list[str]:

@@ -11,10 +11,11 @@ lets a PNG carry about 64 MB of text).
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import struct
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 MAX_VALUE_CHARS = 20_000
@@ -23,6 +24,7 @@ MAX_EXIF_TAGS = 400
 MAX_INFO_ENTRIES = 200
 MAX_TOTAL_CHARS = 1_000_000
 MAX_INFOTEXT_CHARS = 200_000
+MAX_IMAGE_PIXELS = 100_000_000
 
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
@@ -56,18 +58,87 @@ def clip_infotext(text: str, limit: int = MAX_INFOTEXT_CHARS) -> str:
     return text[:limit]
 
 
+def _decode_bytes(value: bytes | bytearray | memoryview) -> tuple[str, bool]:
+    """Decode printable UTF-8 bytes to ``(text, True)``, else ``('<N bytes>', False)``."""
+
+    data = bytes(value)
+    try:
+        decoded = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return f"<{len(data)} bytes>", False
+    if decoded.isprintable() or all(char.isprintable() or char in "\n\r\t" for char in decoded):
+        return decoded, True
+    return f"<{len(data)} bytes>", False
+
+
+def sanitize_pnginfo_scalar(value: Any) -> Any:
+    """Coerce a PNGInfo scalar to a UTF-8-safe, JSON/Pydantic-serializable value."""
+
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        text, _ = _decode_bytes(value)
+        return text
+    if isinstance(value, str):
+        return _SURROGATE.sub("\ufffd", value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    return value
+
+
+def sanitize_pnginfo_items(items: Mapping[Any, Any] | None) -> dict[str, Any]:
+    """Ensure ``items`` from ``read_info_from_image`` holds only UTF-8-safe,
+    JSON/Pydantic-serializable values (never raw non-UTF-8 ``bytes``)."""
+
+    if not isinstance(items, Mapping):
+        return {}
+
+    def _sanitize_key(key: Any) -> str:
+        clean = sanitize_pnginfo_scalar(key)
+        return clean if isinstance(clean, str) else _SURROGATE.sub("\ufffd", str(clean))
+
+    root: dict[str, Any] = {}
+    pending: list[tuple[Any, Any]] = [(items, root)]
+
+    def _child(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            node: Any = {}
+            pending.append((value, node))
+            return node
+        if isinstance(value, (list, tuple)):
+            node = []
+            pending.append((value, node))
+            return node
+        return sanitize_pnginfo_scalar(value)
+
+    while pending:
+        src, dst = pending.pop()
+        if isinstance(src, Mapping):
+            for k, v in src.items():
+                dst[_sanitize_key(k)] = _child(v)
+        else:
+            for v in src:
+                dst.append(_child(v))
+    return root
+
+
+def open_checked_image(source: Any, *, max_pixels: int = MAX_IMAGE_PIXELS) -> Any:
+    """Open ``source`` with Pillow and enforce ``max_pixels`` before decoding
+    pixels, regardless of Pillow's process-wide ``Image.MAX_IMAGE_PIXELS``."""
+
+    from PIL import Image
+
+    image = Image.open(source)
+    if image.width * image.height > max_pixels:
+        image.close()
+        raise Image.DecompressionBombError(f"Image size ({image.width * image.height} pixels) exceeds limit of {max_pixels} pixels")
+    return image
+
+
 def _text(value: Any) -> tuple[str, str]:
     """``(display text, kind)``; kind ``text``, ``binary`` or ``number``."""
 
     if isinstance(value, (bytes, bytearray, memoryview)):
-        data = bytes(value)
-        try:
-            decoded = data.decode("utf-8")
-        except UnicodeDecodeError:
-            return f"<{len(data)} bytes>", "binary"
-        if decoded.isprintable() or all(char.isprintable() or char in "\n\r\t" for char in decoded):
-            return decoded[:MAX_VALUE_CHARS], "text"
-        return f"<{len(data)} bytes>", "binary"
+        decoded, is_text = _decode_bytes(value)
+        return (decoded[:MAX_VALUE_CHARS], "text") if is_text else (decoded, "binary")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return str(value), "number"
     if isinstance(value, tuple) and all(isinstance(item, (int, float)) for item in value):

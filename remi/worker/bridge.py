@@ -15,6 +15,46 @@ from typing import Any
 from remi.realtime import progress_snapshot as state_progress_snapshot
 from remi.worker.protocol import WorkerCapabilities, WorkerProgress
 
+_FALLBACK_FAMILIES = ("anima", "flux3", "qwen21", "moss", "krea2", "zimage", "ernie", "fibo", "sdxl", "sd")
+
+
+def _supported_families() -> tuple[str, ...]:
+    try:
+        from backend.nn.dit_registry import all_dit_capabilities
+
+        names = [cap.name for cap in all_dit_capabilities() if cap.name and not cap.name.endswith("_diffusers")]
+        for extra in _FALLBACK_FAMILIES:
+            if extra not in names:
+                names.append(extra)
+        return tuple(names)
+    except Exception:
+        return _FALLBACK_FAMILIES
+
+
+def shutdown_services(services: Any, *, timeout: float = 30.0, swallow_errors: bool = False) -> bool:
+    """Drain the job queue and close/stop ``services`` (and its worker pool).
+    Returns whether the queue stopped within ``timeout``."""
+
+    def _run(fn: Callable[[], Any], default: Any = None) -> Any:
+        try:
+            return fn()
+        except Exception:
+            if not swallow_errors:
+                raise
+            return default
+
+    queue = getattr(services, "queue", None)
+    stopped_in_time = bool(_run(lambda: queue.stop(timeout=timeout, interrupt=True), False)) if queue is not None else True
+    close = getattr(services, "close", None)
+    if callable(close):
+        _run(close)
+    else:
+        _run(services.stop)
+        workers = getattr(services, "workers", None)
+        if workers is not None:
+            _run(workers.shutdown)
+    return stopped_in_time
+
 
 class RuntimeBridge:
     """Facade between ``remi.server`` routes and the inference runtime."""
@@ -136,10 +176,10 @@ class RuntimeBridge:
             gpu_name=gpu_name,
             vram_total_mb=vram_total_mb,
             vram_free_mb=vram_free_mb,
-            supported_families=("anima", "flux3", "qwen21", "moss", "krea2", "zimage", "ernie", "fibo", "sdxl", "sd"),
+            supported_families=_supported_families(),
             loaded_model=self.loaded_model(),
             quant_formats=("bf16", "fp8", "int8_convrot", "gguf", "nvfp4", "svdquant"),
         )
 
 
-__all__ = ["RuntimeBridge"]
+__all__ = ["RuntimeBridge", "shutdown_services"]

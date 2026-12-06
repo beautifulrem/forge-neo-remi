@@ -144,22 +144,33 @@ def _shared_opts() -> Any:
     return shared.opts
 
 
+def compute_progress(state: Any, *, base: float = 0.0, now: float | None = None) -> tuple[float, float | None]:
+    """Compute ``(progress, eta_seconds)`` from ``state``'s job/step counters."""
+
+    job_count = max(int(state.job_count or 0), 0)
+    job_no = int(state.job_no or 0)
+    steps = int(state.sampling_steps or 0)
+    step = int(state.sampling_step or 0)
+    progress = base
+    if job_count > 0:
+        progress += job_no / job_count
+        if steps > 0:
+            progress += step / steps / job_count
+    progress = max(0.0, min(progress, 1.0))
+    eta: float | None = None
+    if progress > 0 and state.time_start:
+        elapsed = (now if now is not None else time.time()) - state.time_start
+        eta = max(elapsed / progress - elapsed, 0.0)
+    return progress, eta
+
+
 def progress_snapshot(state: Any, now: float | None = None) -> dict[str, Any]:
     """Step, ETA and job counters of ``shared.state`` (as ``/internal/progress``
     computes them; ``job_no`` is 0-based)."""
 
     job_count, job_no = max(int(state.job_count or 0), 0), int(state.job_no or 0)
     steps, step = int(state.sampling_steps or 0), int(state.sampling_step or 0)
-    progress = 0.0
-    if job_count > 0:
-        progress += job_no / job_count
-        if steps > 0:
-            progress += step / steps / job_count
-    progress = min(progress, 1.0)
-    eta = None
-    if progress > 0 and state.time_start:
-        elapsed = (now or time.time()) - state.time_start
-        eta = max(elapsed / progress - elapsed, 0.0)
+    progress, eta = compute_progress(state, now=now)
     return {
         "step": step,
         "steps": steps,

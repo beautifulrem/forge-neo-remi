@@ -38,6 +38,7 @@ from remi.worker.protocol import (
     WorkerProgress,
     WorkerResult,
     WorkerState,
+    _BaseWorker,
     decode_message,
     encode_message,
 )
@@ -116,7 +117,7 @@ def _pipes(proc: Any) -> _Pipes:
         return pipes
 
 
-class SubprocessWorker:
+class SubprocessWorker(_BaseWorker):
     """Supervised out-of-process worker implementing :class:`WorkerProtocol`."""
 
     def __init__(
@@ -133,7 +134,7 @@ class SubprocessWorker:
         startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
         job_timeout: float = DEFAULT_JOB_TIMEOUT,
     ) -> None:
-        self.worker_id = worker_id
+        self._init_worker_state(worker_id, state="stopped")
         self.gpu_id = gpu_id
         self.handler_import = handler_import
         self._custom_command = list(command) if command is not None else None
@@ -144,18 +145,10 @@ class SubprocessWorker:
         self.startup_timeout = float(startup_timeout)
         self.job_timeout = float(job_timeout)
 
-        self._lock = threading.RLock()
         self._exec_lock = threading.RLock()
         """one job at a time; :meth:`restart` takes it to start the new process (re-entered by the crash path)"""
         self._proc: subprocess.Popen[bytes] | None = None
-        self._state: WorkerState = "stopped"
         self._stop_gen: int = 0
-        self._started_at: float = 0.0
-        self._last_heartbeat: float | None = None
-        self._current_job_id: str | None = None
-        self._jobs_completed: int = 0
-        self._jobs_failed: int = 0
-        self._restarts: int = 0
         self._capabilities = WorkerCapabilities(
             backend="forge-pytorch",
             device=f"cuda:{gpu_id}" if gpu_id is not None else "auto",
@@ -333,18 +326,11 @@ class SubprocessWorker:
             state: WorkerState = self._state
             if proc is not None and not alive and state not in ("stopped", "restarting"):
                 state = "error"
-            uptime = (time.time() - self._started_at) if (alive and self._started_at > 0) else 0.0
-            return WorkerHeartbeat(
-                worker_id=self.worker_id,
+            return self._build_heartbeat(
                 pid=proc.pid if alive and proc is not None else None,
                 state=state,
-                uptime_s=uptime,
-                current_job_id=self._current_job_id,
-                jobs_completed=self._jobs_completed,
-                jobs_failed=self._jobs_failed,
-                restarts=self._restarts,
-                last_heartbeat=self._last_heartbeat,
                 capabilities=self._capabilities,
+                alive=alive,
             )
 
     def cancel(self, job_id: str) -> bool:

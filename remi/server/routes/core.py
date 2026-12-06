@@ -371,12 +371,13 @@ def image_info(body: m.ImageInfoRequest, services: ServicesDep) -> dict[str, Any
 
     from modules import images
     from remi.core.infotext import parse_infotext as parse
+    from remi.image_meta import open_checked_image
 
     record = services.files.get(body.file_id)
     if record is None or not record.is_image:
         raise not_found("no such image")
     try:
-        with Image.open(record.path) as image:
+        with open_checked_image(record.path) as image:
             infotext, items = images.read_info_from_image(image)
     except Image.DecompressionBombError as error:
         raise HTTPException(status_code=415, detail="the image has too many pixels to read") from error

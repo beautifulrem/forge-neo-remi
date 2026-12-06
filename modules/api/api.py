@@ -1,9 +1,5 @@
 import base64
 import io
-import math
-import re
-import time
-from collections.abc import Mapping
 from contextlib import closing
 from io import BytesIO
 from secrets import compare_digest
@@ -76,69 +72,6 @@ def validate_sampler_name(name):
         raise HTTPException(status_code=400, detail="Sampler not found")
 
     return name
-
-
-_PNGINFO_SURROGATE_RE = re.compile("[\ud800-\udfff]")
-
-
-def _sanitize_pnginfo_scalar(value: Any) -> Any:
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        data = bytes(value)
-        try:
-            decoded = data.decode("utf-8")
-        except UnicodeDecodeError:
-            return f"<{len(data)} bytes>"
-        if decoded.isprintable() or all(ch.isprintable() or ch in "\n\r\t" for ch in decoded):
-            return decoded
-        return f"<{len(data)} bytes>"
-    if isinstance(value, str):
-        return _PNGINFO_SURROGATE_RE.sub("\ufffd", value)
-    if isinstance(value, float) and not math.isfinite(value):
-        return str(value)
-    return value
-
-
-def _sanitize_pnginfo_items(items: Mapping[Any, Any] | None) -> dict[str, Any]:
-    """Ensure ``items`` from ``read_info_from_image`` holds only UTF-8-safe,
-    JSON/Pydantic-serializable values (never raw non-UTF-8 ``bytes``)."""
-
-    if not isinstance(items, Mapping):
-        return {}
-
-    def _sanitize_key(key: Any) -> str:
-        clean = _sanitize_pnginfo_scalar(key)
-        return clean if isinstance(clean, str) else _PNGINFO_SURROGATE_RE.sub("\ufffd", str(clean))
-
-    placeholder: dict[str, Any] = {}
-    pending: list[tuple[Any, Any]] = [(items, placeholder)]
-    while pending:
-        src, dst = pending.pop()
-        if isinstance(src, Mapping):
-            for k, v in src.items():
-                sk = _sanitize_key(k)
-                if isinstance(v, Mapping):
-                    child: Any = {}
-                    dst[sk] = child
-                    pending.append((v, child))
-                elif isinstance(v, (list, tuple)):
-                    child = []
-                    dst[sk] = child
-                    pending.append((v, child))
-                else:
-                    dst[sk] = _sanitize_pnginfo_scalar(v)
-        else:
-            for v in src:
-                if isinstance(v, Mapping):
-                    child = {}
-                    dst.append(child)
-                    pending.append((v, child))
-                elif isinstance(v, (list, tuple)):
-                    child = []
-                    dst.append(child)
-                    pending.append((v, child))
-                else:
-                    dst.append(_sanitize_pnginfo_scalar(v))
-    return placeholder
 
 
 def _split_scheduler_suffix(name: str) -> tuple[str, str | None]:
@@ -244,10 +177,12 @@ def _checked_image(data: bytes):
     from PIL import Image
 
     from remi.files import MAX_UPLOAD_PIXELS
+    from remi.image_meta import open_checked_image
 
-    image = Image.open(BytesIO(data))  # reads the header only
-    if image.width * image.height > MAX_UPLOAD_PIXELS:
-        raise HTTPException(status_code=413, detail="The image has too many pixels")
+    try:
+        image = open_checked_image(BytesIO(data), max_pixels=MAX_UPLOAD_PIXELS)
+    except Image.DecompressionBombError as error:
+        raise HTTPException(status_code=413, detail="The image has too many pixels") from error
     return images.fix_image(image)  # as images.read
 
 
@@ -755,6 +690,8 @@ class Api:
         return models.ExtrasBatchImagesResponse(images=list(map(encode_pil_to_base64, result[0])), html_info=plaintext_to_html(result[1]))
 
     def pnginfoapi(self, req: models.PNGInfoRequest):
+        from remi.image_meta import sanitize_pnginfo_items, sanitize_pnginfo_scalar, utf8_text
+
         image = decode_base64_to_image(req.image.strip())
         if image is None:
             return models.PNGInfoResponse(info="")
@@ -763,9 +700,9 @@ class Api:
         if geninfo is None:
             geninfo = ""
         elif not isinstance(geninfo, str):
-            geninfo = str(_sanitize_pnginfo_scalar(geninfo))
-        geninfo = _PNGINFO_SURROGATE_RE.sub("\ufffd", geninfo)
-        sanitized_items = _sanitize_pnginfo_items(items)
+            geninfo = str(sanitize_pnginfo_scalar(geninfo))
+        geninfo = utf8_text(geninfo)
+        sanitized_items = sanitize_pnginfo_items(items)
 
         params = infotext_utils.parse_generation_parameters(geninfo)
         script_callbacks.infotext_pasted_callback(geninfo, params)
@@ -773,6 +710,8 @@ class Api:
         return models.PNGInfoResponse(info=geninfo, items=sanitized_items, parameters=params)
 
     def progressapi(self, req: models.ProgressRequest = Depends()):
+        from remi.realtime import compute_progress, snapshot_preview
+
         # copy from check_progress_call of ui.py
         state = _require_state()
 
@@ -780,25 +719,14 @@ class Api:
             return models.ProgressResponse(progress=0, eta_relative=0, state=state.dict(), textinfo=state.textinfo)
 
         # avoid dividing zero
-        progress = 0.01
-
-        if state.job_count > 0:
-            progress += state.job_no / state.job_count
-        if state.sampling_steps > 0 and state.job_count > 0:
-            progress += 1 / state.job_count * state.sampling_step / state.sampling_steps
-
-        progress = max(0.0, min(progress, 1.0))
-
-        time_since_start = (time.time() - state.time_start) if state.time_start is not None else 0.0
-        if progress > 0:
-            eta = time_since_start / progress
-            eta_relative = eta - time_since_start
-        else:
-            eta_relative = 0.0
+        progress, eta = compute_progress(state, base=0.01)
+        eta_relative = eta if eta is not None else 0.0
 
         current_image = None
-        if state.current_image and not req.skip_current_image:
-            current_image = encode_pil_to_base64(state.current_image)
+        if not req.skip_current_image:
+            _, preview, _ = snapshot_preview(state)
+            if preview is not None:
+                current_image = encode_pil_to_base64(preview)
 
         return models.ProgressResponse(progress=progress, eta_relative=eta_relative, state=state.dict(), current_image=current_image, textinfo=state.textinfo, current_task=current_task)
 
@@ -1042,13 +970,10 @@ class Api:
             ext: extensions.Extension
             ext.read_info_from_repo()
             if ext.remote is not None:
-                remote = redact.url(ext.remote)
-                if "://" not in remote:
-                    remote = re.sub(r"^([^:@/\s]+):[^@/\s]+@([^:/\s]+:)", rf"\1:{redact.HIDDEN}@\2", remote)
                 ext_list.append(
                     {
                         "name": ext.name,
-                        "remote": remote,
+                        "remote": redact.url(ext.remote),
                         "branch": ext.branch,
                         "commit_hash": ext.commit_hash,
                         "commit_date": ext.commit_date,
@@ -1077,28 +1002,9 @@ class Api:
         if restart.is_restartable():
             services = getattr(getattr(self.app, "state", None), "services", None)
             if services is not None:
-                queue = getattr(services, "queue", None)
-                if queue is not None:
-                    try:
-                        queue.stop(timeout=30, interrupt=True)
-                    except Exception:
-                        pass
-                if hasattr(services, "close"):
-                    try:
-                        services.close()
-                    except Exception:
-                        pass
-                else:
-                    try:
-                        services.stop()
-                    except Exception:
-                        pass
-                    workers = getattr(services, "workers", None)
-                    if workers is not None:
-                        try:
-                            workers.shutdown()
-                        except Exception:
-                            pass
+                from remi.worker.bridge import shutdown_services
+
+                shutdown_services(services, timeout=30, swallow_errors=True)
             restart.restart_program()
         return Response(status_code=501)
 

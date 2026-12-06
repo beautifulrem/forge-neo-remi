@@ -11,7 +11,6 @@ from __future__ import annotations
 import builtins
 import json
 import logging
-import math
 import secrets
 import sqlite3
 import threading
@@ -117,20 +116,21 @@ def _check_patch(value: dict[str, Any], path: str) -> dict[str, Any]:
     be (checked first, without recursion: about a thousand levels, which the
     JSON parser takes, stopped the recursive check and the response with a 500)."""
 
-    from remi.setting_values import MAX_NESTING, nested_deeper
+    from remi.setting_values import MAX_NESTING, first_non_finite, nested_deeper
 
     if nested_deeper(value, MAX_NESTING):
         raise RecipeError(Sentence("{{path}} is nested deeper than {{maximum}} levels", path=path, maximum=MAX_NESTING))
-    return _check_finite(value, path)
+    invalid = first_non_finite(value, path)
+    if invalid is not None:
+        raise RecipeError(Sentence("{{path}} must not contain NaN or Infinity", path=invalid[0]))
+    return _normalize_patch(value)
 
 
-def _check_finite(value: Any, path: str) -> Any:
-    if isinstance(value, float) and not math.isfinite(value):
-        raise RecipeError(Sentence("{{path}} must not contain NaN or Infinity", path=path))
+def _normalize_patch(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {str(k): _check_finite(v, f"{path}.{k}") for k, v in value.items()}
+        return {str(k): _normalize_patch(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_check_finite(item, f"{path}[{i}]") for i, item in enumerate(value)]
+        return [_normalize_patch(item) for item in value]
     return value
 
 

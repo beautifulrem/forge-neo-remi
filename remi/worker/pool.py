@@ -28,6 +28,7 @@ from remi.worker.protocol import (
     WorkerProtocol,
     WorkerResult,
     WorkerState,
+    _BaseWorker,
 )
 from remi.worker.subprocess_worker import SubprocessWorker
 
@@ -58,7 +59,7 @@ def parse_worker_gpus(spec: str | Sequence[str | int] | None) -> list[str]:
     return ids
 
 
-class InProcessWorker:
+class InProcessWorker(_BaseWorker):
     """Adapter exposing the default in-process Forge worker through :class:`WorkerProtocol`."""
 
     def __init__(
@@ -68,16 +69,9 @@ class InProcessWorker:
         bridge: RuntimeBridge | None = None,
         executor: Callable[[JobEnvelope], WorkerResult] | None = None,
     ) -> None:
-        self.worker_id = worker_id
+        self._init_worker_state(worker_id, state="idle", started_at=time.time())
         self.bridge = bridge or RuntimeBridge()
         self._executor = executor
-        self._lock = threading.RLock()
-        self._started_at = time.time()
-        self._state: WorkerState = "idle"
-        self._current_job_id: str | None = None
-        self._jobs_completed = 0
-        self._jobs_failed = 0
-        self._restarts = 0
 
     def start(self) -> None:
         with self._lock:
@@ -106,19 +100,15 @@ class InProcessWorker:
 
     def status(self) -> WorkerHeartbeat:
         with self._lock:
+            alive = self._state != "stopped"
             busy = self._current_job_id is not None or self.bridge.is_busy()
-            state: WorkerState = "busy" if (busy and self._state != "stopped") else self._state
-            return WorkerHeartbeat(
-                worker_id=self.worker_id,
-                pid=os.getpid() if self._state != "stopped" else None,
+            state: WorkerState = "busy" if (busy and alive) else self._state
+            return self._build_heartbeat(
+                pid=os.getpid() if alive else None,
                 state=state,
-                uptime_s=time.time() - self._started_at if self._state != "stopped" else 0.0,
-                current_job_id=self._current_job_id,
-                jobs_completed=self._jobs_completed,
-                jobs_failed=self._jobs_failed,
-                restarts=self._restarts,
-                last_heartbeat=time.time(),
                 capabilities=self.capabilities(),
+                alive=alive,
+                last_heartbeat=time.time(),
             )
 
     def cancel(self, job_id: str) -> bool:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -340,6 +341,63 @@ class WorkerProtocol(Protocol):
     def cancel(self, job_id: str) -> bool: ...
 
 
+class _BaseWorker:
+    """Shared lock, counter, and heartbeat assembly for :class:`WorkerProtocol`
+    implementations (:class:`InProcessWorker`, :class:`SubprocessWorker`,
+    :class:`MlxSidecarWorker`)."""
+
+    worker_id: str
+    _lock: threading.RLock
+    _state: WorkerState
+    _started_at: float
+    _last_heartbeat: float | None
+    _current_job_id: str | None
+    _jobs_completed: int
+    _jobs_failed: int
+    _restarts: int
+
+    def _init_worker_state(
+        self,
+        worker_id: str,
+        *,
+        state: WorkerState = "stopped",
+        started_at: float = 0.0,
+        last_heartbeat: float | None = None,
+    ) -> None:
+        self.worker_id = worker_id
+        self._lock = threading.RLock()
+        self._state = state
+        self._started_at = started_at
+        self._last_heartbeat = last_heartbeat
+        self._current_job_id = None
+        self._jobs_completed = 0
+        self._jobs_failed = 0
+        self._restarts = 0
+
+    def _build_heartbeat(
+        self,
+        *,
+        pid: int | None,
+        state: WorkerState,
+        capabilities: WorkerCapabilities,
+        alive: bool,
+        last_heartbeat: float | None = None,
+    ) -> WorkerHeartbeat:
+        uptime = (time.time() - self._started_at) if (alive and self._started_at > 0) else 0.0
+        return WorkerHeartbeat(
+            worker_id=self.worker_id,
+            pid=pid,
+            state=state,
+            uptime_s=uptime,
+            current_job_id=self._current_job_id,
+            jobs_completed=self._jobs_completed,
+            jobs_failed=self._jobs_failed,
+            restarts=self._restarts,
+            last_heartbeat=self._last_heartbeat if last_heartbeat is None else last_heartbeat,
+            capabilities=capabilities,
+        )
+
+
 __all__ = [
     "PROTOCOL_VERSION",
     "JobEnvelope",
@@ -355,6 +413,7 @@ __all__ = [
     "WorkerProtocol",
     "WorkerResult",
     "WorkerState",
+    "_BaseWorker",
     "decode_message",
     "encode_message",
 ]

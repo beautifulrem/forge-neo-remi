@@ -30,7 +30,7 @@ from remi.worker.protocol import (
     WorkerHeartbeat,
     WorkerProgress,
     WorkerResult,
-    WorkerState,
+    _BaseWorker,
 )
 
 MLX_SUPPORTED_FAMILIES = ("flux3", "flux", "qwen21", "zimage")
@@ -205,7 +205,7 @@ def _default_mflux_runner(
     return {"infotext": f"{prompt}\nBackend: MLX Sidecar, Model: {envelope.model_checkpoint or 'mflux'}"}
 
 
-class MlxSidecarWorker:
+class MlxSidecarWorker(_BaseWorker):
     """Apple Silicon MLX / ``mflux`` sidecar implementing :class:`WorkerProtocol`."""
 
     def __init__(
@@ -215,19 +215,17 @@ class MlxSidecarWorker:
         env_probe: Callable[[], MlxEnvironment] = detect_mlx_environment,
         runner: MlxRunner | None = None,
     ) -> None:
-        self.worker_id = worker_id
         self._env_probe = env_probe
         self._runner = runner or _default_mflux_runner
-        self._lock = threading.RLock()
         self._env = env_probe()
-        self._state: WorkerState = "idle" if self._env.available else "unavailable"
-        self._started_at: float = time.time() if self._env.available else 0.0
-        self._last_heartbeat: float | None = time.time() if self._env.available else None
-        self._current_job_id: str | None = None
+        now = time.time() if self._env.available else 0.0
+        self._init_worker_state(
+            worker_id,
+            state="idle" if self._env.available else "unavailable",
+            started_at=now,
+            last_heartbeat=now or None,
+        )
         self._cancel_event: threading.Event | None = None
-        self._jobs_completed: int = 0
-        self._jobs_failed: int = 0
-        self._restarts: int = 0
         self._loaded_model: str | None = None
 
     def start(self) -> None:
@@ -273,18 +271,12 @@ class MlxSidecarWorker:
 
     def status(self) -> WorkerHeartbeat:
         with self._lock:
-            uptime = (time.time() - self._started_at) if (self._state in ("idle", "busy") and self._started_at > 0) else 0.0
-            return WorkerHeartbeat(
-                worker_id=self.worker_id,
-                pid=os.getpid() if self._state in ("idle", "busy") else None,
+            alive = self._state in ("idle", "busy")
+            return self._build_heartbeat(
+                pid=os.getpid() if alive else None,
                 state=self._state,
-                uptime_s=uptime,
-                current_job_id=self._current_job_id,
-                jobs_completed=self._jobs_completed,
-                jobs_failed=self._jobs_failed,
-                restarts=self._restarts,
-                last_heartbeat=self._last_heartbeat,
                 capabilities=self.capabilities(),
+                alive=alive,
             )
 
     def cancel(self, job_id: str) -> bool:
