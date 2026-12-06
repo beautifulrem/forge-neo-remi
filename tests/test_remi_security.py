@@ -1165,6 +1165,94 @@ def test_sdapi_url_fetcher_pins_resolved_public_ip_against_dns_rebinding(webui, 
     assert "local resource" in refused.value.detail
 
 
+def test_remi_net_edge_cases(monkeypatch):
+    """Cover remi.net edge paths: IDNA errors, empty/failing connects, pin_dns passthrough, HTTPS opener."""
+    import socket
+    import urllib.request
+
+    from remi import net
+
+    assert net.host_variants("bad..idna") == frozenset({"bad..idna"})
+    assert net.verify_public_url("http://[::1") is False
+
+    monkeypatch.setattr("socket.getaddrinfo", lambda *a, **kw: (_ for _ in ()).throw(OSError("dns down")))
+    assert net.resolve_public_ips("example.com") is None
+
+    # _connect_candidates: fallback after OSError, source_address bind, and empty candidates
+    events: list[tuple] = []
+
+    class _Sock:
+        def __init__(self, *args):
+            self.closed = False
+
+        def settimeout(self, t):
+            events.append(("timeout", t))
+
+        def bind(self, addr):
+            events.append(("bind", addr))
+
+        def connect(self, addr):
+            events.append(("connect", addr))
+            if addr == ("93.184.216.34", 80):
+                raise OSError("refused")
+
+        def close(self):
+            self.closed = True
+            events.append(("close",))
+
+    monkeypatch.setattr("socket.socket", _Sock)
+    s = net._connect_candidates(
+        [
+            (socket.AF_INET, socket.SOCK_STREAM, 0, ("93.184.216.34", 80)),
+            (socket.AF_INET, socket.SOCK_STREAM, 0, ("93.184.216.35", 80)),
+        ],
+        timeout=5.0,
+        default_timeout=None,
+        source_address=("0.0.0.0", 0),
+    )
+    assert isinstance(s, _Sock) and ("bind", ("0.0.0.0", 0)) in events and ("close",) in events
+    with pytest.raises(OSError, match="refused"):
+        net._connect_candidates([(socket.AF_INET, socket.SOCK_STREAM, 0, ("93.184.216.34", 80))], timeout=None, default_timeout=None)
+    with pytest.raises(OSError, match="empty list"):
+        net._connect_candidates([], timeout=None, default_timeout=None)
+
+    # pin_dns(None) is a no-op; unpinned host falls through to original urllib3 create_connection
+    with net.pin_dns(None):
+        pass
+    seen_orig: list[tuple] = []
+    net._ensure_dns_pin_hook()
+    monkeypatch.setattr(net, "_ORIG_CREATE_CONNECTION", lambda addr, **kw: seen_orig.append((addr, kw)) or "orig")
+    assert net._pinned_create_connection(("other.example", 443)) == "orig"
+    assert seen_orig and seen_orig[0][0] == ("other.example", 443)
+
+    # allowed_gai_family skips non-matching family inside pinned connection
+    from urllib3.util import connection as urllib3_connection
+
+    monkeypatch.setattr(urllib3_connection, "allowed_gai_family", lambda: socket.AF_INET)
+    with net.pin_dns((frozenset({"dual.example"}), ("2606:2800:220:1:248:1893:25c8:1946", "93.184.216.35"))):
+        sock = net._pinned_create_connection(("dual.example", 80))
+        assert isinstance(sock, _Sock)
+
+    # create_public_connection with unparseable IP raises default ValueError
+    monkeypatch.setattr("socket.getaddrinfo", lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("not-an-ip", 80))])
+    with pytest.raises(ValueError, match="non-public"):
+        net.create_public_connection(("bad.example", 80))
+
+    # open_public_url exercises HTTPS handler wiring
+    called_https: list[tuple] = []
+
+    fake_resp = SimpleNamespace(code=200, msg="OK", info=dict)
+
+    def fake_do_open(self, http_class, req, **kw):
+        conn = http_class("example.com")
+        called_https.append((http_class.__name__, conn._create_connection))
+        return fake_resp
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "do_open", fake_do_open)
+    assert net.open_public_url(urllib.request.Request("https://example.com/x"), 5, redirect_handler=urllib.request.HTTPRedirectHandler) is fake_resp
+    assert called_https == [("_HTTPS", net.create_public_connection)]
+
+
 def test_session_tokens_have_per_session_nonce_and_independent_revocation(tmp_path):
     """same-second logins yield distinct tokens; revoking one does not revoke the other;
     legacy 3-part tokens remain verifiable and revocation files reload cleanly."""

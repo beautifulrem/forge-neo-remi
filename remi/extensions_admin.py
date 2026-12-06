@@ -25,8 +25,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import http.client
-import ipaddress
 import json
 import logging
 import math
@@ -49,6 +47,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+
+from remi import net as _net
 
 # The Forge Neo extension index (upstream e67193d9), maintained by a third party:
 # the Extensions page says so next to the URL.
@@ -788,42 +788,25 @@ class _IndexCache:
 _index_cache: _IndexCache | None = None
 
 
-def _addresses_are_public(addresses: Iterable[str]) -> bool:
-    seen = False
-    for address in addresses:
-        seen = True
-        ip = ipaddress.ip_address(address)
-        if not (getattr(ip, "ipv4_mapped", None) or ip).is_global:
-            return False
-    return seen
+_NON_PUBLIC_INDEX_MSG = "the index URL must be a public internet address (a local index can be set with WEBUI_EXTENSIONS_INDEX)"
 
 
 def host_is_public(host: str | None) -> bool:
     """Every address ``host`` resolves to (IPv4 and IPv6, mapped IPv4
-    unwrapped) is a global internet address: no loopback, private, link-local
-    or reserved target."""
+    unwrapped) is a global internet address."""
 
-    if not host:
-        return False
-    try:
-        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-        addresses = {str(info[4][0]).split("%", 1)[0] for info in infos}
-        return _addresses_are_public(addresses)
-    except (OSError, UnicodeError, ValueError):
-        return False
+    return _net.host_is_public(host)
 
 
 def check_index_url(url: str, *, public: bool) -> None:
     """An index URL is http(s); with ``public`` (a URL the client named, or
-    a redirect from one) its host must be a public internet address, so the
-    server cannot be made to probe its own network (``WEBUI_EXTENSIONS_INDEX``
-    may name a local index)."""
+    a redirect from one) its host must be a public internet address."""
 
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise AdminError("the index URL must be http(s)://")
     if public and not host_is_public(parsed.hostname):
-        raise AdminError("the index URL must be a public internet address (a local index can be set with WEBUI_EXTENSIONS_INDEX)")
+        raise AdminError(_NON_PUBLIC_INDEX_MSG)
 
 
 def _create_public_connection(
@@ -831,59 +814,7 @@ def _create_public_connection(
     timeout: float = socket._GLOBAL_DEFAULT_TIMEOUT,  # type: ignore[assignment]
     source_address: tuple[str, int] | None = None,
 ) -> socket.socket:
-    """Resolve ``address`` once, reject if any returned IP is non-global, and
-    connect directly to the validated ``sockaddr`` without a second DNS lookup."""
-
-    host, port = address
-    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
-    addresses = [str(info[4][0]).split("%", 1)[0] for info in infos]
-    try:
-        is_public = _addresses_are_public(addresses)
-    except ValueError:
-        is_public = False
-    if not is_public:
-        raise AdminError("the index URL must be a public internet address (a local index can be set with WEBUI_EXTENSIONS_INDEX)")
-
-    last_error: OSError | None = None
-    for family, socktype, proto, _canonname, sockaddr in infos:
-        sock: socket.socket | None = None
-        try:
-            sock = socket.socket(family, socktype, proto)
-            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
-                sock.settimeout(timeout)
-            if source_address:
-                sock.bind(source_address)
-            sock.connect(sockaddr)
-            return sock
-        except OSError as error:
-            last_error = error
-            if sock is not None:
-                sock.close()
-    if last_error is not None:
-        raise last_error
-    raise OSError("getaddrinfo returns an empty list")
-
-
-class _PublicHTTPConnection(http.client.HTTPConnection):
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._create_connection = _create_public_connection  # type: ignore[method-assign]
-
-
-class _PublicHTTPSConnection(http.client.HTTPSConnection):
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._create_connection = _create_public_connection  # type: ignore[method-assign]
-
-
-class _PublicHTTPHandler(urllib.request.HTTPHandler):
-    def http_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(_PublicHTTPConnection, req)
-
-
-class _PublicHTTPSHandler(urllib.request.HTTPSHandler):
-    def https_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(_PublicHTTPSConnection, req, context=self._context)
+    return _net.create_public_connection(address, timeout=timeout, source_address=source_address, on_refuse=lambda: AdminError(_NON_PUBLIC_INDEX_MSG))
 
 
 class _PublicRedirects(urllib.request.HTTPRedirectHandler):
@@ -896,15 +827,9 @@ class _PublicRedirects(urllib.request.HTTPRedirectHandler):
 
 def open_public_url(request: urllib.request.Request, timeout: float) -> Any:
     """``urlopen`` for client-named URLs: every redirect hop is checked with
-    :func:`check_index_url`, and each socket pins the IP resolved and validated
-    at connect time so DNS rebinding cannot reach loopback or private targets."""
+    :func:`check_index_url`, and each socket pins validated public IPs."""
 
-    return urllib.request.build_opener(
-        urllib.request.ProxyHandler({}),
-        _PublicRedirects,
-        _PublicHTTPHandler,
-        _PublicHTTPSHandler,
-    ).open(request, timeout=timeout)
+    return _net.open_public_url(request, timeout, redirect_handler=_PublicRedirects, connect_fn=_create_public_connection)
 
 
 def fetch_index(url: str, *, opener: Callable[..., Any] | None = None, public: bool = True) -> dict[str, Any]:

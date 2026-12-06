@@ -284,30 +284,35 @@ def _resolve_host(host: str):
     }
 
 
-def _image_url_problem(url: str, hosts) -> str:
-    """Why ``url`` may not be fetched ("" when it may): https only, on one
-    of ``hosts`` (or a subdomain), default port, public addresses only."""
+def _image_url_check(url: str, hosts):
+    """Validate ``url`` and return ``("", (host_variants, ips))`` or ``(error, None)``."""
+    from remi.net import addresses_are_public, host_variants
+
     try:
         parsed = urlparse(url)
         port = parsed.port
     except ValueError:
-        return "not a valid URL"
+        return "not a valid URL", None
     host = (parsed.hostname or "").lower().rstrip(".")
     if parsed.scheme != "https" or not host:
-        return "not an https URL"
+        return "not an https URL", None
     if parsed.username or parsed.password or port not in (None, 443):
-        return "unexpected credentials or port in the URL"
+        return "unexpected credentials or port in the URL", None
     if not any(host == allowed or host.endswith("." + allowed) for allowed in hosts):
-        return f"{host} is not an image host of this booru"
+        return f"{host} is not an image host of this booru", None
     try:
         addresses = _resolve_host(host)
     except (OSError, ValueError) as e:
-        return f"cannot resolve {host}: {e}"
-    for address in addresses:
-        mapped = getattr(address, "ipv4_mapped", None)
-        if not (mapped or address).is_global:
-            return f"{host} resolves to a non-public address"
-    return "" if addresses else f"cannot resolve {host}"
+        return f"cannot resolve {host}: {e}", None
+    if not addresses:
+        return f"cannot resolve {host}", None
+    if not addresses_are_public(addresses):
+        return f"{host} resolves to a non-public address", None
+    return "", (host_variants(host), tuple(str(a) for a in addresses))
+
+
+def _image_url_problem(url: str, hosts) -> str:
+    return _image_url_check(url, hosts)[0]
 
 
 def _read_image_body(r, fname):
@@ -352,14 +357,16 @@ def _download_image(url: str, pid_hint: str = "", hosts=()):
     if host:
         headers["Referer"] = f"https://{host}/"
 
+    from remi.net import pin_dns
+
     current = url
     data = None
     try:
         for _hop in range(MAX_IMAGE_REDIRECTS + 1):
-            problem = _image_url_problem(current, hosts)
+            problem, pinned = _image_url_check(current, hosts)
             if problem:
                 return None, None, f"Download refused: {problem}"
-            with requests.get(current, headers=headers, timeout=30, stream=True, allow_redirects=False) as r:
+            with pin_dns(pinned), requests.get(current, headers=headers, timeout=30, stream=True, allow_redirects=False) as r:
                 if r.is_redirect:
                     current = urljoin(current, r.headers.get("Location", ""))
                     continue

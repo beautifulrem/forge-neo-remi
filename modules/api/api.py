@@ -1,13 +1,10 @@
 import base64
 import io
-import ipaddress
 import math
 import re
-import socket
 import time
 from collections.abc import Mapping
-from contextlib import closing, contextmanager
-from contextvars import ContextVar
+from contextlib import closing
 from io import BytesIO
 from secrets import compare_digest
 from threading import Lock
@@ -196,111 +193,13 @@ MAX_URL_IMAGE_BYTES = 64 * 1024 * 1024
 MAX_URL_REDIRECTS = 5
 
 
-_PINNED_DNS: ContextVar[tuple[frozenset[str], tuple[str, ...]] | None] = ContextVar("_remi_sdapi_pinned_dns", default=None)
-_PIN_HOOK_LOCK = Lock()
-_ORIG_CREATE_CONNECTION = None
-_UNSET = object()
-
-
-def _resolve_public_ips(url: str) -> tuple[frozenset[str], tuple[str, ...]] | None:
-    """Resolve ``url``'s hostname once and verify every returned address is public.
-    Returns ``(normalized_hostnames, unique_ips)`` or ``None`` if invalid/non-global."""
-
-    try:
-        host = urlparse(url).hostname
-        if not host:
-            return None
-        raw_ips: list[str] = []
-        seen: set[str] = set()
-        for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM):
-            ip = info[4][0].split("%", 1)[0]
-            ip_addr = ipaddress.ip_address(ip)
-            mapped = getattr(ip_addr, "ipv4_mapped", None)
-            if not (mapped or ip_addr).is_global:
-                return None
-            if ip not in seen:
-                seen.add(ip)
-                raw_ips.append(ip)
-        if not raw_ips:
-            return None
-        norm = host.strip("[]").lower()
-        hosts = {norm}
-        try:
-            hosts.add(norm.encode("idna").decode("ascii").lower())
-        except UnicodeError:
-            pass
-        return frozenset(hosts), tuple(raw_ips)
-    except Exception:
-        return None
-
-
-def _pinned_create_connection(address, timeout=_UNSET, source_address=None, socket_options=None):
-    from urllib3.util import connection as urllib3_connection
-
-    if timeout is _UNSET:
-        timeout = urllib3_connection._DEFAULT_TIMEOUT
-    pinned = _PINNED_DNS.get()
-    host, port = address
-    norm_host = host.strip("[]").lower()
-    if pinned is None or norm_host not in pinned[0]:
-        assert _ORIG_CREATE_CONNECTION is not None
-        return _ORIG_CREATE_CONNECTION(address, timeout=timeout, source_address=source_address, socket_options=socket_options)
-
-    family = urllib3_connection.allowed_gai_family()
-    err = None
-    for ip_str in pinned[1]:
-        ip_obj = ipaddress.ip_address(ip_str)
-        af = socket.AF_INET6 if ip_obj.version == 6 else socket.AF_INET
-        if family != socket.AF_UNSPEC and af != family:
-            continue
-        sa = (ip_str, port, 0, 0) if af == socket.AF_INET6 else (ip_str, port)
-        sock = None
-        try:
-            sock = socket.socket(af, socket.SOCK_STREAM, 0)
-            urllib3_connection._set_socket_options(sock, socket_options)
-            if timeout is not urllib3_connection._DEFAULT_TIMEOUT:
-                sock.settimeout(timeout)
-            if source_address:
-                sock.bind(source_address)
-            sock.connect(sa)
-            return sock
-        except OSError as exc:
-            err = exc
-            if sock is not None:
-                sock.close()
-    if err is not None:
-        raise err
-    raise OSError("getaddrinfo returns an empty list")
-
-
-def _ensure_dns_pin_hook() -> None:
-    from urllib3.util import connection as urllib3_connection
-
-    global _ORIG_CREATE_CONNECTION
-    with _PIN_HOOK_LOCK:
-        if urllib3_connection.create_connection is not _pinned_create_connection:
-            _ORIG_CREATE_CONNECTION = urllib3_connection.create_connection
-            urllib3_connection.create_connection = _pinned_create_connection
-
-
-@contextmanager
-def _pin_dns(pinned: tuple[frozenset[str], tuple[str, ...]] | None):
-    if pinned is None:
-        yield
-        return
-    _ensure_dns_pin_hook()
-    token = _PINNED_DNS.set(pinned)
-    try:
-        yield
-    finally:
-        _PINNED_DNS.reset(token)
-
-
 def verify_url(url):
     """Returns True if the url refers to a global resource: every address
     its host resolves to (IPv4 and IPv6) is public."""
 
-    return _resolve_public_ips(url) is not None
+    from remi.net import verify_public_url
+
+    return verify_public_url(url)
 
 
 def fetch_url_image_bytes(url: str) -> bytes:
@@ -310,19 +209,22 @@ def fetch_url_image_bytes(url: str) -> bytes:
     the socket connection to prevent DNS-rebinding TOCTOU, the body capped
     at ``MAX_URL_IMAGE_BYTES``."""
 
+    from remi.net import pin_dns, resolve_public_ips
+
     headers = {"user-agent": opts.api_useragent} if opts.api_useragent else {}
     current = url
     for _hop in range(MAX_URL_REDIRECTS + 1):
-        if urlparse(current).scheme not in ("http", "https"):
+        parsed = urlparse(current)
+        if parsed.scheme not in ("http", "https"):
             raise HTTPException(status_code=500, detail="Invalid image url")
         pinned = None
         request_kwargs: dict[str, Any] = {"timeout": 30, "headers": headers, "stream": True, "allow_redirects": False}
         if opts.api_forbid_local_requests:
-            pinned = _resolve_public_ips(current)
+            pinned = resolve_public_ips(parsed.hostname)
             if pinned is None:
                 raise HTTPException(status_code=500, detail="Request to local resource not allowed")
             request_kwargs["proxies"] = {"http": "", "https": ""}
-        with _pin_dns(pinned), requests.get(current, **request_kwargs) as response:
+        with pin_dns(pinned), requests.get(current, **request_kwargs) as response:
             if response.is_redirect:
                 current = urljoin(current, response.headers.get("location", ""))
                 continue
