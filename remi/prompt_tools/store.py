@@ -656,6 +656,29 @@ class PromptToolsStore:
             db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('imported:tag_frequency', ?)", (str(time.time()),))
         return added
 
+    def _import_aio_items(self, db: sqlite3.Connection, directory: Path, tab: str, *, negative: bool) -> int:
+        suffix = "_neg" if negative else ""
+        added = 0
+        for item in _read_aio_json_list(directory / f"history.{tab}{suffix}.json"):
+            text = _aio_prompt_text(item)
+            if text is None:
+                continue
+            self._upsert_history(db, "" if negative else text, text if negative else "", tab, _aio_timestamp(item), _aio_name(item))
+            added += 1
+        collection_id: str | None = None
+        kind = "negative" if negative else "prompt"
+        for item in _read_aio_json_list(directory / f"favorite.{tab}{suffix}.json"):
+            text = _aio_prompt_text(item)
+            if text is None:
+                continue
+            if collection_id is None:
+                collection_id = self._collection_id(db, f"Prompt All-in-One · {tab}{' negative' if negative else ''}")
+            if self._has_favorite(db, collection_id, kind, text):
+                continue
+            self._insert_favorite(db, text, kind, _aio_name(item), collection_id, at_end=True)
+            added += 1
+        return added
+
     def import_prompt_all_in_one(self, storage_dir: str | Path) -> int:
         """History and favorites of Prompt All-in-One's JSON storage (once):
         ``history.<tab>[_neg].json`` and ``favorite.<tab>[_neg].json``, with
@@ -667,57 +690,42 @@ class PromptToolsStore:
         directory = Path(storage_dir)
         if not directory.is_dir():
             return 0
-
-        def read(name: str) -> list[Any]:
-            try:
-                data = json.loads((directory / f"{name}.json").read_text(encoding="utf8"))
-            except (OSError, ValueError):
-                return []
-            return data if isinstance(data, list) else []
-
-        def text_of(item: Any) -> str | None:
-            if not isinstance(item, dict) or not isinstance(item.get("prompt"), str):
-                return None
-            text = item["prompt"].strip()
-            return text if text and len(text) <= MAX_TEXT else None
-
-        def when_of(item: dict[str, Any]) -> float:
-            try:
-                value = float(item.get("time") or 0)
-            except (TypeError, ValueError):
-                return time.time()
-            # seconds; a millisecond timestamp is scaled down
-            if value > 1e11:
-                value /= 1000
-            return value if 0 < value < 1e11 else time.time()
-
-        def name_of(item: dict[str, Any]) -> str:
-            return str(item.get("name") or "").strip()[:MAX_NAME]
-
         added = 0
         with self._tx() as db:
             for tab in ("txt2img", "img2img"):
                 for negative in (False, True):
-                    suffix = "_neg" if negative else ""
-                    for item in read(f"history.{tab}{suffix}"):
-                        text = text_of(item)
-                        if text is None:
-                            continue
-                        self._upsert_history(db, "" if negative else text, text if negative else "", tab, when_of(item), name_of(item))
-                        added += 1
-                    collection_id: str | None = None
-                    kind = "negative" if negative else "prompt"
-                    for item in read(f"favorite.{tab}{suffix}"):
-                        text = text_of(item)
-                        if text is None:
-                            continue
-                        if collection_id is None:
-                            collection_id = self._collection_id(db, f"Prompt All-in-One · {tab}{' negative' if negative else ''}")
-                        if self._has_favorite(db, collection_id, kind, text):
-                            continue
-                        self._insert_favorite(db, text, kind, name_of(item), collection_id, at_end=True)
-                        added += 1
+                    added += self._import_aio_items(db, directory, tab, negative=negative)
             db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('imported:prompt_all_in_one', ?)", (str(time.time()),))
         return added
 
     # endregion
+
+
+def _read_aio_json_list(path: Path) -> list[Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _aio_prompt_text(item: Any) -> str | None:
+    if not isinstance(item, dict) or not isinstance(item.get("prompt"), str):
+        return None
+    text = item["prompt"].strip()
+    return text if text and len(text) <= MAX_TEXT else None
+
+
+def _aio_timestamp(item: dict[str, Any]) -> float:
+    try:
+        value = float(item.get("time") or 0)
+    except (TypeError, ValueError):
+        return time.time()
+    # seconds; a millisecond timestamp is scaled down
+    if value > 1e11:
+        value /= 1000
+    return value if 0 < value < 1e11 else time.time()
+
+
+def _aio_name(item: dict[str, Any]) -> str:
+    return str(item.get("name") or "").strip()[:MAX_NAME]

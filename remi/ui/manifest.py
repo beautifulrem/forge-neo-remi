@@ -93,6 +93,57 @@ def _string_tuple(data: Mapping[str, Any], key: str, errors: list[str]) -> tuple
     return tuple(dict.fromkeys(item.strip() for item in raw))
 
 
+def _warn_unknown_required(label: str, required: tuple[str, ...], known: Iterable[str] | None, warnings: list[str]) -> None:
+    if known is None or not required:
+        return
+    available = set(known)
+    missing = [item for item in required if item not in available]
+    if missing:
+        warnings.append(f"unknown required {label}: {', '.join(missing)}")
+
+
+def _parse_manifest_fields(data: Mapping[str, Any], errors: list[str], warnings: list[str]) -> tuple[str, dict[str, Any]]:
+    raw_api = data.get("api_version")
+    if raw_api is None:
+        errors.append("api_version is required")
+        api_req = ""
+    elif not isinstance(raw_api, str) or not raw_api.strip():
+        errors.append("api_version must be a non-empty string")
+        api_req = ""
+    else:
+        api_req = raw_api.strip()
+
+    version = _optional_str(data, "version", errors)
+    if version is not None:
+        try:
+            parse_semver(version)
+        except ValueError:
+            warnings.append(f"version {version!r} is not standard SemVer")
+
+    min_remi_version = _optional_str(data, "min_remi_version", errors)
+    if min_remi_version is not None:
+        try:
+            parse_semver(min_remi_version)
+        except ValueError:
+            errors.append(f"min_remi_version {min_remi_version!r} is not valid SemVer")
+
+    homepage = _optional_str(data, "homepage", errors)
+    if homepage is not None and not homepage.startswith(("https://", "http://")):
+        errors.append("homepage must start with https:// or http://")
+
+    return api_req, {
+        "name": _optional_str(data, "name", errors),
+        "version": version,
+        "min_remi_version": min_remi_version,
+        "requires_capabilities": _string_tuple(data, "requires_capabilities", errors),
+        "requires_widgets": _string_tuple(data, "requires_widgets", errors),
+        "license": _optional_str(data, "license", errors),
+        "homepage": homepage,
+        "description": _optional_str(data, "description", errors),
+        "author": _optional_str(data, "author", errors),
+    }
+
+
 def validate_manifest_dict(
     data: Any,
     *,
@@ -113,70 +164,16 @@ def validate_manifest_dict(
 
     errors: list[str] = []
     warnings: list[str] = []
-
-    raw_api = data.get("api_version")
-    if raw_api is None:
-        errors.append("api_version is required")
-        api_req = ""
-    elif not isinstance(raw_api, str) or not raw_api.strip():
-        errors.append("api_version must be a non-empty string")
-        api_req = ""
-    else:
-        api_req = raw_api.strip()
-
-    name = _optional_str(data, "name", errors)
-    version = _optional_str(data, "version", errors)
-    if version is not None:
-        try:
-            parse_semver(version)
-        except ValueError:
-            warnings.append(f"version {version!r} is not standard SemVer")
-
-    min_remi_version = _optional_str(data, "min_remi_version", errors)
-    if min_remi_version is not None:
-        try:
-            parse_semver(min_remi_version)
-        except ValueError:
-            errors.append(f"min_remi_version {min_remi_version!r} is not valid SemVer")
-
-    requires_capabilities = _string_tuple(data, "requires_capabilities", errors)
-    requires_widgets = _string_tuple(data, "requires_widgets", errors)
-    license_id = _optional_str(data, "license", errors)
-    homepage = _optional_str(data, "homepage", errors)
-    description = _optional_str(data, "description", errors)
-    author = _optional_str(data, "author", errors)
-
-    if homepage is not None and not homepage.startswith(("https://", "http://")):
-        errors.append("homepage must start with https:// or http://")
-
-    if known_widgets is not None and requires_widgets:
-        available = set(known_widgets)
-        missing_widgets = [w for w in requires_widgets if w not in available]
-        if missing_widgets:
-            warnings.append(f"unknown required widgets: {', '.join(missing_widgets)}")
-    if known_capabilities is not None and requires_capabilities:
-        available = set(known_capabilities)
-        missing_capabilities = [c for c in requires_capabilities if c not in available]
-        if missing_capabilities:
-            warnings.append(f"unknown required capabilities: {', '.join(missing_capabilities)}")
+    api_req, fields = _parse_manifest_fields(data, errors, warnings)
+    _warn_unknown_required("widgets", fields["requires_widgets"], known_widgets, warnings)
+    _warn_unknown_required("capabilities", fields["requires_capabilities"], known_capabilities, warnings)
 
     if errors:
         return ManifestValidationResult(None, "invalid", tuple(errors), tuple(warnings), False)
 
     compat = check_api_compatibility(api_req, current=api_version)
-    remi_compat = check_remi_version(min_remi_version, current=remi_version)
-    manifest = ExtensionManifest(
-        name=name,
-        version=version,
-        api_version=api_req,
-        min_remi_version=min_remi_version,
-        requires_capabilities=requires_capabilities,
-        requires_widgets=requires_widgets,
-        license=license_id,
-        homepage=homepage,
-        description=description,
-        author=author,
-    )
+    remi_compat = check_remi_version(fields["min_remi_version"], current=remi_version)
+    manifest = ExtensionManifest(api_version=api_req, **fields)
     incompatible = [result.reason or f"incompatible {name} {result.required!r}" for name, result in (("api_version", compat), ("min_remi_version", remi_compat)) if not result.compatible]
     if incompatible:
         return ManifestValidationResult(manifest, "incompatible", tuple(incompatible), tuple(warnings), False)
