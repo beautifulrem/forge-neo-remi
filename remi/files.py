@@ -625,14 +625,7 @@ class FileStore:
 
     # region Outputs
 
-    def register_output(self, path: str | os.PathLike, *, job_id: str | None = None, tab: str | None = None, infotext: str | None = None, width: int | None = None, height: int | None = None, created: float | None = None) -> FileRecord:
-        """Index a generated file (idempotent per path). Its infotext is kept up
-        to :data:`~remi.image_meta.MAX_INFOTEXT_CHARS` (an image's own text can be any size),
-        with its parameters line."""
-
-        if infotext is not None:
-            infotext = utf8_text(clip_infotext(infotext))
-        raw_path = os.fspath(path)
+    def _resolve_output_path(self, raw_path: str) -> str:
         if os.path.islink(raw_path):
             raise FileError("symbolic links cannot be registered as outputs", 400)
         real = os.path.realpath(raw_path)
@@ -641,11 +634,9 @@ class FileStore:
         real_bases = [os.path.realpath(os.fspath(base)) for base in (self.root, self.outputs_dir, *output_dirs()) if base]
         base_ids: set[tuple[int, int]] = set()
         for base in real_bases:
-            try:
+            with contextlib.suppress(OSError):
                 st = os.stat(base)
-            except OSError:
-                continue
-            base_ids.add((st.st_dev, st.st_ino))
+                base_ids.add((st.st_dev, st.st_ino))
 
         def _inside_real_bases(candidate_real: str) -> bool:
             if any(path_inside(candidate_real, base) is not None for base in real_bases):
@@ -664,12 +655,8 @@ class FileStore:
 
         if not _inside_real_bases(real):
             p_obj = Path(raw_path)
-            if p_obj.is_absolute():
-                cur = os.path.realpath(p_obj.anchor)
-                parts = p_obj.parts[1:]
-            else:
-                cur = os.path.realpath(os.getcwd())
-                parts = p_obj.parts
+            cur = os.path.realpath(p_obj.anchor) if p_obj.is_absolute() else os.path.realpath(os.getcwd())
+            parts = p_obj.parts[1:] if p_obj.is_absolute() else p_obj.parts
             for part in parts:
                 if part == ".":
                     continue
@@ -680,7 +667,16 @@ class FileStore:
                 if os.path.islink(nxt) and _inside_real_bases(cur):
                     raise FileError("symbolic link escapes output directory", 400)
                 cur = os.path.realpath(nxt)
-        path = real
+        return real
+
+    def register_output(self, path: str | os.PathLike, *, job_id: str | None = None, tab: str | None = None, infotext: str | None = None, width: int | None = None, height: int | None = None, created: float | None = None) -> FileRecord:
+        """Index a generated file (idempotent per path). Its infotext is kept up
+        to :data:`~remi.image_meta.MAX_INFOTEXT_CHARS` (an image's own text can be any size),
+        with its parameters line."""
+
+        if infotext is not None:
+            infotext = utf8_text(clip_infotext(infotext))
+        path = self._resolve_output_path(os.fspath(path))
         stale = self._removed_as(path)
         # A first look, so that the file is read (stat, type, size) before the transaction
         existing = self._output_at(path)

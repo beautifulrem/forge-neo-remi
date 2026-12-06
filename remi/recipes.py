@@ -470,6 +470,46 @@ def _reads_as(layout: Any, param: str, draft: Any, value: Any) -> bool:
         return False
 
 
+def _apply_recipe_conflicts(
+    recipe: Recipe,
+    effective_tab: str,
+    merged_core: dict[str, Any],
+    merged_scripts: dict[str, dict[str, Any]],
+    patch: dict[str, Any],
+    warnings: list[Sentence],
+) -> dict[str, Any]:
+    try:
+        from remi.core.conflicts import _layouts, conflict_patch
+
+        layouts = _layouts(effective_tab)
+        derived = conflict_patch(effective_tab, {**merged_scripts, "core": merged_core}, layouts=layouts)
+        if not isinstance(derived, Mapping):
+            return {}
+        conflicts = dict(derived)
+        # The conflict patch is the rules' whole state (every group member, every role,
+        # core params bare). The form writes each patch entry and counts it as applied,
+        # so only a control whose value the rules actually change joins the recipe's
+        # own values; the recipe's values stay as the recipe has them (the form resolves
+        # its conflicts again once they are written).
+        for target, entry in conflicts.items():
+            if target.startswith("__") or not isinstance(entry, Mapping) or "value" not in entry:
+                continue
+            key = target if "." in target else f"core.{target}"
+            if key in patch:
+                continue
+            owner, param = key.split(".", 1)
+            values = merged_core if owner == "core" else merged_scripts.get(owner)
+            if values is None or param not in values or _reads_as(layouts.get(owner), param, values[param], entry["value"]):
+                continue
+            patch[key] = {"value": entry["value"]}
+            values[param] = entry["value"]
+        return conflicts
+    except Exception as err:
+        log.warning("failed to evaluate recipe conflicts for %r on %s", recipe.name, effective_tab, exc_info=True)
+        warnings.append(Sentence("Could not check recipe parameter conflicts: {{error}}", error=f"{type(err).__name__}: {err}"))
+        return {}
+
+
 def apply_recipe(
     recipe: Recipe,
     *,
@@ -488,9 +528,7 @@ def apply_recipe(
     for sid, spatch in recipe.scripts_patch.items():
         merged_scripts.setdefault(sid, {}).update(spatch)
 
-    patch: dict[str, Any] = {}
-    for key, value in recipe.core_patch.items():
-        patch[f"core.{key}"] = {"value": value}
+    patch: dict[str, Any] = {f"core.{key}": {"value": value} for key, value in recipe.core_patch.items()}
     for sid, spatch in recipe.scripts_patch.items():
         for key, value in spatch.items():
             patch[f"{sid}.{key}"] = {"value": value}
@@ -505,35 +543,11 @@ def apply_recipe(
             labels = [CAPABILITY_LABELS.get(cap, cap) for cap in missing]  # catalog names: the UI translates each
             warnings.append(Sentence("Active model lacks required capabilities: {{capabilities}}", capabilities=labels))
 
-    conflicts: dict[str, Any] = {}
-    if check_conflicts and effective_tab in ("txt2img", "img2img"):
-        try:
-            from remi.core.conflicts import _layouts, conflict_patch
-
-            layouts = _layouts(effective_tab)
-            derived = conflict_patch(effective_tab, {**merged_scripts, "core": merged_core}, layouts=layouts)
-            if isinstance(derived, Mapping):
-                conflicts = dict(derived)
-                # The conflict patch is the rules' whole state (every group member, every role,
-                # core params bare). The form writes each patch entry and counts it as applied,
-                # so only a control whose value the rules actually change joins the recipe's
-                # own values; the recipe's values stay as the recipe has them (the form resolves
-                # its conflicts again once they are written).
-                for target, entry in conflicts.items():
-                    if target.startswith("__") or not isinstance(entry, Mapping) or "value" not in entry:
-                        continue
-                    key = target if "." in target else f"core.{target}"
-                    if key in patch:
-                        continue
-                    owner, param = key.split(".", 1)
-                    values = merged_core if owner == "core" else merged_scripts.get(owner)
-                    if values is None or param not in values or _reads_as(layouts.get(owner), param, values[param], entry["value"]):
-                        continue
-                    patch[key] = {"value": entry["value"]}
-                    values[param] = entry["value"]
-        except Exception as err:
-            log.warning("failed to evaluate recipe conflicts for %r on %s", recipe.name, effective_tab, exc_info=True)
-            warnings.append(Sentence("Could not check recipe parameter conflicts: {{error}}", error=f"{type(err).__name__}: {err}"))
+    conflicts = (
+        _apply_recipe_conflicts(recipe, effective_tab, merged_core, merged_scripts, patch, warnings)
+        if check_conflicts and effective_tab in ("txt2img", "img2img")
+        else {}
+    )
 
     return {
         "tab": effective_tab,

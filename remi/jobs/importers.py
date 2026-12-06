@@ -841,9 +841,7 @@ class Importer:
                 report.add(ImportItem(source_id, row.get("name") or source_id, "error", notes=[note("The task could not be imported: {{error}}", error=f"{type(error).__name__}: {_error_text(error)}"[:300])]))
         return self._finish(report)
 
-    def _agent_task(self, row: Mapping[str, Any], key: bytes | None) -> ImportItem:
-        source_id = str(row["id"])
-        params = json.loads(row["params"]) if isinstance(row["params"], str) else {}
+    def _agent_task_values(self, row: Mapping[str, Any], params: Mapping[str, Any], key: bytes | None) -> tuple[str, Mapper, dict[str, Any], dict[str, dict[str, Any]]]:
         args = params.get("args") or {}
         tab = "img2img" if row.get("type") == "img2img" or params.get("is_img2img") else "txt2img"
         mapper = Mapper(tab, self.store_image)
@@ -875,13 +873,21 @@ class Importer:
         from remi.core.tabs import carried_values
 
         core, scripts = carried_values(tab, core, scripts)
+        return tab, mapper, core, scripts
 
+    def _agent_task_outcome(
+        self,
+        row: Mapping[str, Any],
+        tab: str,
+        core: dict[str, Any],
+        scripts: dict[str, dict[str, Any]],
+        mapper: Mapper,
+    ) -> tuple[str, str, list[dict[str, Any]] | None, list[dict[str, Any]], str | None, str | None]:
         status = TASK_STATUS.get(str(row.get("status")), INTERRUPTED)
-        replayable = not mapper.opaque
-        errors = None
+        errors: list[dict[str, Any]] | None = None
         outcome = "history"
         if status == QUEUED:
-            if not replayable:
+            if mapper.opaque:
                 status, outcome = CANCELLED, "refused"
             else:
                 errors = self._check(tab, core, scripts)
@@ -891,9 +897,9 @@ class Importer:
                 else:
                     outcome = "queued"
 
-        created = _timestamp(row.get("created_at"))
-        finished = _timestamp(row.get("updated_at")) if status not in (QUEUED,) else None
-        outputs, infotext, error_text = [], None, None
+        outputs: list[dict[str, Any]] = []
+        infotext: str | None = None
+        error_text: str | None = None
         result = row.get("result")
         if status == COMPLETED and result:
             noted = len(mapper.notes)
@@ -903,7 +909,17 @@ class Importer:
         elif status in (FAILED, INTERRUPTED) and result:
             error_text = str(result)[:2000]
         # "refused" / "invalid" carry no error text: the job's notes (and ``errors``) explain them.
+        return status, outcome, errors, outputs, infotext, error_text
 
+    def _agent_task(self, row: Mapping[str, Any], key: bytes | None) -> ImportItem:
+        source_id = str(row["id"])
+        params = json.loads(row["params"]) if isinstance(row["params"], str) else {}
+        tab, mapper, core, scripts = self._agent_task_values(row, params, key)
+        replayable = not mapper.opaque
+        status, outcome, errors, outputs, infotext, error_text = self._agent_task_outcome(row, tab, core, scripts, mapper)
+
+        created = _timestamp(row.get("created_at"))
+        finished = _timestamp(row.get("updated_at")) if status != QUEUED else None
         meta: dict[str, Any] = {"source": AGENT_SCHEDULER, "source_id": source_id}
         if row.get("name"):
             meta["name"] = str(row["name"])[:200]
