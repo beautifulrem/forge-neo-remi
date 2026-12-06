@@ -27,24 +27,20 @@ Examples:
 from __future__ import annotations
 
 import argparse
-import base64
 import gc
-import io
 import json
+import logging
 import math
 import os
 import platform
-import re
 import statistics
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -59,13 +55,26 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.perf.bench_real import RealBenchConfig, _decode_pil_image, _http_json  # noqa: E402
+from tools.perf.bench_real import run_real_checkpoint_benchmark as _run_real_checkpoint_benchmark  # noqa: E402
+from tools.perf.bench_report import RECORDED_PARITY_DRIFT, _fmt_num, _pct_delta, diagnose_smoke_real_parity_drift, generate_comparison_markdown  # noqa: E402
+
 SCHEMA_VERSION = 1
 DEFAULT_SUITES = ("inference", "model_lifecycle", "quantization", "optimizations", "soak")
 ALL_SUITES = (*DEFAULT_SUITES, "parity_diagnosis")
 ALL_QUANT_FORMATS = ("bf16", "fp8_e4m3", "fp8_rowwise", "int8_convrot", "gguf_q8_0", "svdquant_w4a4", "nvfp4")
 
-# Loopback / direct HTTP without picking up desktop SOCKS/HTTP proxies.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+__all__ = [
+    "RECORDED_PARITY_DRIFT",
+    "RealBenchConfig",
+    "_decode_pil_image",
+    "_fmt_num",
+    "_http_json",
+    "_pct_delta",
+    "diagnose_smoke_real_parity_drift",
+    "generate_comparison_markdown",
+    "run_real_checkpoint_benchmark",
+]
 
 
 # region Helpers & Device Telemetry
@@ -1097,6 +1106,50 @@ def _open_fd_count() -> int:
         return -1
 
 
+def _submit_soak_jobs(queue, num_jobs: int) -> None:
+    from remi.jobs.queue import Submission
+
+    cancel_targets: list[str] = []
+    for idx in range(num_jobs):
+        tab = "img2img" if idx % 5 == 1 else "txt2img"
+        model_name = "model_b" if (idx // 10) % 2 == 1 else "model_a"
+        action = "fail" if (idx > 0 and idx % 25 == 0) else ("interrupt" if (idx > 0 and idx % 20 == 0) else "normal")
+        created = queue.submit(
+            Submission(
+                tab=tab,
+                core={"prompt": f"soak bench job #{idx}", "_bench_model": model_name, "_bench_action": action},
+                scripts={},
+            )
+        )
+        if idx > 5 and idx % 33 == 0:
+            cancel_targets.append(created[0].id)
+
+    for jid in cancel_targets:
+        try:
+            queue.interrupt(jid)
+        except Exception:
+            pass
+
+
+def _wait_soak_settlement(store, device: torch.device, num_jobs: int) -> tuple[list[float], list[float]]:
+    rss_series: list[float] = []
+    dev_series: list[float] = []
+    deadline = time.monotonic() + max(60.0, num_jobs * 1.5)
+    last_done = -1
+    step = max(1, num_jobs // 20)
+    while time.monotonic() < deadline:
+        done = sum(store.count(st) for st in ("completed", "failed", "cancelled", "interrupted"))
+        if done != last_done and (done % step == 0 or done == num_jobs):
+            snap = sample_memory_mb(device)
+            rss_series.append(snap["rss_mb"])
+            dev_series.append(snap["device_allocated_mb"])
+            last_done = done
+        if done >= num_jobs:
+            break
+        time.sleep(0.01)
+    return rss_series, dev_series
+
+
 def run_synthetic_soak_suite(
     device: torch.device,
     *,
@@ -1112,7 +1165,7 @@ def run_synthetic_soak_suite(
     from PIL import Image
 
     from remi.files import FileStore
-    from remi.jobs.queue import JobQueue, Submission
+    from remi.jobs.queue import JobQueue
     from remi.jobs.runner import JobResult
     from remi.jobs.store import JobStore
     from remi.realtime import EventBus
@@ -1123,16 +1176,12 @@ def run_synthetic_soak_suite(
     state = FakeState()
     state.job_count = 1
     state.sampling_steps = 1
-    lock = threading.Lock()
-    rss_series: list[float] = []
-    dev_series: list[float] = []
     fd_start = _open_fd_count()
     mem_start = sample_memory_mb(device)
 
     rng = np.random.default_rng(seed)
     active_model = {"name": "model_a"}
     model_switches = 0
-    executed_count = 0
 
     with tempfile.TemporaryDirectory(prefix="remi-bench-soak-") as tmpdir:
         tmp = Path(tmpdir)
@@ -1142,15 +1191,13 @@ def run_synthetic_soak_suite(
         try:
             store = JobStore(tmp / "jobs.db")
             files = FileStore(tmp)
-            bus = EventBus()
+
             def executor(job, ctx):
-                nonlocal model_switches, executed_count
-                executed_count += 1
+                nonlocal model_switches
                 want_model = job.core.get("_bench_model", "model_a")
                 if want_model != active_model["name"]:
                     active_model["name"] = want_model
                     model_switches += 1
-                    # Simulate a small tensor allocation + release across switch
                     buf = torch.empty((128, 128), device=device, dtype=torch.float32)
                     del buf
 
@@ -1164,24 +1211,21 @@ def run_synthetic_soak_suite(
                     queue.interrupt(job.id)
                     return JobResult(images=[], info="interrupted")
 
-                # Small tensor work on the target device
                 t = torch.randn((64, 64), device=device, dtype=torch.float32)
-                y = (t @ t.T).mean()
-                _ = float(y.item())
-                del t, y
+                _ = float((t @ t.T).mean().item())
+                del t
 
-                arr = rng.integers(0, 255, size=(32, 32, 3), dtype=np.uint8)
-                img = Image.fromarray(arr, mode="RGB")
+                img = Image.fromarray(rng.integers(0, 255, size=(32, 32, 3), dtype=np.uint8), mode="RGB")
                 info = f"{job.core.get('prompt', '')}\nSteps: 4, Model: {active_model['name']}"
                 return JobResult(images=[img], infotexts=[info], info=info)
 
             queue = JobQueue(
                 store,
                 files,
-                bus,
+                EventBus(),
                 executor=executor,
                 dispatch=lambda fn, *a, **kw: fn(*a, **kw),
-                lock=lock,
+                lock=threading.Lock(),
                 validate=lambda tab, core, scripts: None,
                 state=lambda: state,
                 hash_layout=lambda tab: "bench-v1",
@@ -1190,62 +1234,14 @@ def run_synthetic_soak_suite(
                 when_done=lambda action: None,
             )
 
-            import logging
-
             q_logger = logging.getLogger("remi.jobs.queue")
             prev_level = q_logger.level
             q_logger.setLevel(logging.CRITICAL)
             try:
                 t0 = time.perf_counter()
-
-                job_ids: list[str] = []
-                cancel_targets: list[str] = []
-                for idx in range(num_jobs):
-                    tab = "img2img" if idx % 5 == 1 else "txt2img"
-                    model_name = "model_b" if (idx // 10) % 2 == 1 else "model_a"
-                    action = "normal"
-                    if idx > 0 and idx % 25 == 0:
-                        action = "fail"
-                    elif idx > 0 and idx % 20 == 0:
-                        action = "interrupt"
-                    created = queue.submit(
-                        Submission(
-                            tab=tab,
-                            core={
-                                "prompt": f"soak bench job #{idx}",
-                                "_bench_model": model_name,
-                                "_bench_action": action,
-                            },
-                            scripts={},
-                        )
-                    )
-                    jid = created[0].id
-                    job_ids.append(jid)
-                    if idx > 5 and idx % 33 == 0:
-                        cancel_targets.append(jid)
-
-                # Cancel a small subset while queued to exercise cancel cleanup paths
-                for jid in cancel_targets:
-                    try:
-                        queue.interrupt(jid)
-                    except Exception:
-                        pass
+                _submit_soak_jobs(queue, num_jobs)
                 queue.start()
-
-                # Wait for all jobs to settle and sample memory periodically
-                deadline = time.monotonic() + max(60.0, num_jobs * 1.5)
-                last_done = -1
-                while time.monotonic() < deadline:
-                    done = sum(store.count(st) for st in ("completed", "failed", "cancelled", "interrupted"))
-                    if done != last_done and (done % max(1, num_jobs // 20) == 0 or done == num_jobs):
-                        snap = sample_memory_mb(device)
-                        rss_series.append(snap["rss_mb"])
-                        dev_series.append(snap["device_allocated_mb"])
-                        last_done = done
-                    if done >= num_jobs:
-                        break
-                    time.sleep(0.01)
-
+                rss_series, dev_series = _wait_soak_settlement(store, device, num_jobs)
                 elapsed_s = time.perf_counter() - t0
                 status_counts = {st: store.count(st) for st in ("queued", "running", "completed", "failed", "cancelled", "interrupted")}
                 wal_path = tmp / "jobs.db-wal"
@@ -1264,7 +1260,6 @@ def run_synthetic_soak_suite(
     mem_end = sample_memory_mb(device)
     fd_end = _open_fd_count()
 
-    # Compute RSS trend per 100 jobs over the steady window (after first sample)
     steady_rss = rss_series[1:] if len(rss_series) >= 3 else rss_series
     xs = [float(i) * (num_jobs / max(len(steady_rss), 1)) for i in range(len(steady_rss))]
     rss_slope_per_100 = linear_slope(xs, steady_rss) * 100.0
@@ -1296,489 +1291,14 @@ def run_synthetic_soak_suite(
     }
 
 
-# endregion
-
-# region Real-Checkpoint HTTP Benchmark Harness (Remi / Forge Neo / ComfyUI)
-
-
-def _http_json(method: str, url: str, body: Any = None, timeout: float = 600.0) -> Any:
-    data = None if body is None else json.dumps(body).encode("utf-8")
-    headers = {"Content-Type": "application/json"} if data is not None else {}
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
-    try:
-        with _OPENER.open(req, timeout=timeout) as resp:
-            raw = resp.read()
-            ctype = resp.headers.get("content-type", "")
-    except urllib.error.HTTPError as err:
-        detail = err.read()[:1500].decode("utf-8", errors="replace")
-        raise RuntimeError(f"{method} {url}: HTTP {err.code}: {detail}") from None
-    return json.loads(raw) if "json" in ctype else raw
-
-
-def _decode_pil_image(payload: str | bytes):
-    from PIL import Image
-
-    raw = base64.b64decode(payload.split(",", 1)[-1]) if isinstance(payload, str) else payload
-    img = Image.open(io.BytesIO(raw))
-    img.load()
-    return img
-
-
-@dataclass
-class RealBenchConfig:
-    target: str
-    base_url: str
-    checkpoint: str
-    second_checkpoint: str | None = None
-    prompt: str = "masterpiece, best quality, 1girl, silver hair, blue eyes, cherry blossoms"
-    negative_prompt: str = "worst quality, low quality"
-    width: int = 768
-    height: int = 768
-    steps: int = 8
-    cfg_scale: float = 1.0
-    distilled_cfg_scale: float = 3.5
-    sampler: str = "Euler"
-    scheduler: str = "Simple"
-    seed: int = 12345
-    warmup_runs: int = 1
-    runs: int = 3
-    comfy_workflow: Path | None = None
-    reference_image: Path | None = None
-    timeout: float = 900.0
-
-
-def _wait_remi_job(base_url: str, job_id: str, timeout: float) -> dict[str, Any]:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        job = _http_json("GET", f"{base_url}/api/v2/jobs/{job_id}", timeout=30.0)
-        if job.get("status") not in ("queued", "running"):
-            return job
-        time.sleep(0.25)
-    raise TimeoutError(f"Remi job {job_id} timed out after {timeout}s")
-
-
-def _run_remi_once(cfg: RealBenchConfig) -> tuple[float, Any]:
-    base = cfg.base_url.rstrip("/")
-    body = {
-        "tab": "txt2img",
-        "core": {
-            "prompt": cfg.prompt,
-            "negative_prompt": cfg.negative_prompt,
-            "width": cfg.width,
-            "height": cfg.height,
-            "cfg_scale": cfg.cfg_scale,
-            "distilled_cfg_scale": cfg.distilled_cfg_scale,
-            "batch_size": 1,
-            "batch_count": 1,
-        },
-        "scripts": {
-            "sampler": {"sampler_name": cfg.sampler, "scheduler": cfg.scheduler, "steps": cfg.steps},
-            "seed": {"seed": cfg.seed},
-        },
-    }
-    t0 = time.perf_counter()
-    queued = _http_json("POST", f"{base}/api/v2/jobs", body, timeout=60.0)
-    job = _wait_remi_job(base, queued["job_id"], cfg.timeout)
-    elapsed = time.perf_counter() - t0
-    if job.get("status") != "completed" or not job.get("outputs"):
-        raise RuntimeError(f"Remi job failed: {job.get('error') or job.get('status')}")
-    raw = _http_json("GET", f"{base}/api/v2/files/{job['outputs'][0]['id']}", timeout=60.0)
-    return elapsed, _decode_pil_image(raw)
-
-
-def _run_forge_neo_once(cfg: RealBenchConfig) -> tuple[float, Any]:
-    base = cfg.base_url.rstrip("/")
-    body = {
-        "prompt": cfg.prompt,
-        "negative_prompt": cfg.negative_prompt,
-        "width": cfg.width,
-        "height": cfg.height,
-        "steps": cfg.steps,
-        "cfg_scale": cfg.cfg_scale,
-        "distilled_cfg_scale": cfg.distilled_cfg_scale,
-        "sampler_name": cfg.sampler,
-        "scheduler": cfg.scheduler,
-        "seed": cfg.seed,
-        "batch_size": 1,
-        "n_iter": 1,
-    }
-    t0 = time.perf_counter()
-    ans = _http_json("POST", f"{base}/sdapi/v1/txt2img", body, timeout=cfg.timeout)
-    elapsed = time.perf_counter() - t0
-    return elapsed, _decode_pil_image(ans["images"][0])
-
-
-def _run_comfyui_once(cfg: RealBenchConfig) -> tuple[float, Any]:
-    if cfg.comfy_workflow is None or not cfg.comfy_workflow.is_file():
-        raise ValueError("--comfy-workflow must point to a valid ComfyUI API prompt JSON file for target='comfyui'")
-    base = cfg.base_url.rstrip("/")
-    prompt_graph = json.loads(cfg.comfy_workflow.read_text(encoding="utf-8"))
-    t0 = time.perf_counter()
-    queued = _http_json("POST", f"{base}/prompt", {"prompt": prompt_graph}, timeout=60.0)
-    prompt_id = queued["prompt_id"]
-    deadline = time.monotonic() + cfg.timeout
-    history: dict[str, Any] | None = None
-    while time.monotonic() < deadline:
-        res = _http_json("GET", f"{base}/history/{prompt_id}", timeout=30.0)
-        if prompt_id in res:
-            history = res[prompt_id]
-            break
-        time.sleep(0.25)
-    elapsed = time.perf_counter() - t0
-    if history is None:
-        raise TimeoutError(f"ComfyUI prompt {prompt_id} timed out after {cfg.timeout}s")
-    image = None
-    for node_out in (history.get("outputs") or {}).values():
-        images = node_out.get("images") or []
-        if images:
-            meta = images[0]
-            qs = f"filename={meta['filename']}&subfolder={meta.get('subfolder', '')}&type={meta.get('type', 'output')}"
-            raw = _http_json("GET", f"{base}/view?{qs}", timeout=60.0)
-            image = _decode_pil_image(raw)
-            break
-    return elapsed, image
-
-
 def run_real_checkpoint_benchmark(cfg: RealBenchConfig) -> dict[str, Any]:
     """Execute standardized real-checkpoint load, switch, and steady-state runs against a live server."""
-    base = cfg.base_url.rstrip("/")
-    target = cfg.target.lower()
-    suites: dict[str, Any] = {}
-
-    # 1. Cold checkpoint load & optional A<->B switch
-    cold_load_s: float | None = None
-    switch_s: float | None = None
-    if cfg.checkpoint and target in ("remi", "forge-neo"):
-        opt_method, opt_path = ("PATCH", "/api/v2/options") if target == "remi" else ("POST", "/sdapi/v1/options")
-        t0 = time.perf_counter()
-        _http_json(opt_method, f"{base}{opt_path}", {"sd_model_checkpoint": cfg.checkpoint}, timeout=cfg.timeout)
-        cold_load_s = time.perf_counter() - t0
-        if cfg.second_checkpoint:
-            t0 = time.perf_counter()
-            _http_json(opt_method, f"{base}{opt_path}", {"sd_model_checkpoint": cfg.second_checkpoint}, timeout=cfg.timeout)
-            sw1 = time.perf_counter() - t0
-            t0 = time.perf_counter()
-            _http_json(opt_method, f"{base}{opt_path}", {"sd_model_checkpoint": cfg.checkpoint}, timeout=cfg.timeout)
-            sw2 = time.perf_counter() - t0
-            switch_s = (sw1 + sw2) / 2.0
-
-    if cold_load_s is not None:
-        suites["model_lifecycle"] = {
-            "status": "ok",
-            "checkpoint": cfg.checkpoint,
-            "second_checkpoint": cfg.second_checkpoint,
-            "cold_load_s": round(cold_load_s, 3),
-            "switch_s": round(switch_s, 3) if switch_s is not None else None,
-        }
-
-    # 2. Warmup + timed inference runs
-    runner = {"remi": _run_remi_once, "forge-neo": _run_forge_neo_once, "comfyui": _run_comfyui_once}[target]
-    for _ in range(max(0, cfg.warmup_runs)):
-        runner(cfg)
-
-    durations_s: list[float] = []
-    last_img = None
-    for _ in range(max(1, cfg.runs)):
-        dur, img = runner(cfg)
-        durations_s.append(dur)
-        last_img = img
-
-    med_s = statistics.median(durations_s)
-    steady_s = statistics.median(durations_s[1:]) if len(durations_s) > 1 else durations_s[0]
-    it_per_s = cfg.steps / med_s if med_s > 0 else 0.0
-    inf_entry: dict[str, Any] = {
-        "status": "ok",
-        "target": target,
-        "checkpoint": cfg.checkpoint,
-        "resolution": f"{cfg.width}x{cfg.height}",
-        "steps": cfg.steps,
-        "runs": len(durations_s),
-        "first_image_s": round(durations_s[0], 3),
-        "steady_image_s": round(steady_s, 3),
-        "ms_per_step_median": round((med_s / max(1, cfg.steps)) * 1000.0, 2),
-        "ms_per_step_p95": round((percentile(durations_s, 95.0) / max(1, cfg.steps)) * 1000.0, 2),
-        "it_per_s": round(it_per_s, 3),
-    }
-
-    if cfg.reference_image is not None and cfg.reference_image.is_file() and last_img is not None:
-        from PIL import Image
-
-        with Image.open(cfg.reference_image) as ref_img:
-            ref_img.load()
-            inf_entry["fidelity"] = compute_image_fidelity(last_img, ref_img)
-
-    # Query remote server memory stats when exposed
-    if target == "comfyui":
-        try:
-            stats = _http_json("GET", f"{base}/system_stats", timeout=15.0)
-            devs = stats.get("devices") or []
-            if devs:
-                vram_total = devs[0].get("vram_total", 0)
-                vram_free = devs[0].get("vram_free", 0)
-                inf_entry["peak_device_mb"] = round(max(0, vram_total - vram_free) / (1024 * 1024), 1)
-        except Exception:
-            pass
-    elif target in ("remi", "forge-neo"):
-        try:
-            mem_info = _http_json("GET", f"{base}/sdapi/v1/memory", timeout=15.0)
-            ram = mem_info.get("ram") or {}
-            if "used" in ram:
-                inf_entry["peak_rss_mb"] = round(ram["used"] / (1024 * 1024), 1)
-            cuda_m = mem_info.get("cuda") or {}
-            alloc = (cuda_m.get("allocated") or {}).get("peak")
-            if alloc:
-                inf_entry["peak_device_mb"] = round(alloc / (1024 * 1024), 1)
-        except Exception:
-            pass
-
-    suites["inference"] = inf_entry
-    return suites
-
-
-# endregion
-
-# region Static Diagnosis of Historical smoke_real.py Pixel-Parity Drift
-
-RECORDED_PARITY_DRIFT: dict[str, Any] = {"mean_rgb_diff": 8.3677, "max_rgb_diff": 247, "deterministic_between_runs": True}
-"""What the 2026-11-22 upstream sync recorded for ``tools/smoke_real.py`` (Anima Turbo, txt2img against
-``tests/fixtures/parity``): mean 8.3677 / max 247 RGB difference on both ``/sdapi/v1`` and ``/api/v2/jobs``,
-and a pixel difference of 0 between the pre-sync and post-sync runs (the drift predates that sync)."""
-
-
-def diagnose_smoke_real_parity_drift(repo_root: Path = ROOT) -> dict[str, Any]:
-    """Statically inspect the codebase for root causes of the historical ``tools/smoke_real.py``
-    txt2img pixel-parity drift (``RECORDED_PARITY_DRIFT``: measured in the 2026-11-22 upstream sync run).
-    """
-    attention_src = (repo_root / "backend" / "attention.py").read_text(encoding="utf-8", errors="replace")
-    mem_src = (repo_root / "backend" / "memory_management.py").read_text(encoding="utf-8", errors="replace")
-    wan_cache_path = repo_root / "backend" / "nn" / "_wan_cache.py"
-    wan_cache_src = wan_cache_path.read_text(encoding="utf-8", errors="replace") if wan_cache_path.is_file() else ""
-    fixture_path = repo_root / "tests" / "fixtures" / "parity" / "anima_turbo_txt2img_seed12345.json"
-    fixture_meta = json.loads(fixture_path.read_text(encoding="utf-8")) if fixture_path.is_file() else {}
-
-    has_return_in_get_attn_precision = bool(
-        re.search(r"def get_attn_precision\([^)]*\).*?:\s+return\s+memory_management\.force_upcast_attention_dtype\(\)", attention_src, re.DOTALL)
+    return _run_real_checkpoint_benchmark(
+        cfg,
+        http_json=_http_json,
+        percentile_fn=percentile,
+        fidelity_fn=compute_image_fidelity,
     )
-    upcasts_fp16_on_macos = bool(re.search(r"macos_version\s*>=\s*\(14,\s*5\)", mem_src))
-    mps_uses_basic_attention = "elif is_device_mps" not in mem_src and "ENABLE_PYTORCH_ATTENTION = True" in mem_src
-    has_wan_strip_apply = "def strip_apply(" in wan_cache_src and "STRIP_ELEMS" in wan_cache_src
-
-    causes: list[dict[str, str]] = []
-    if has_return_in_get_attn_precision and upcasts_fp16_on_macos:
-        causes.append(
-            {
-                "rank": "primary",
-                "commit": "b59500ed (merged 2026-11-18 in 469627494)",
-                "file": "backend/attention.py:get_attn_precision",
-                "mechanism": (
-                    "Before commit b59500ed, get_attn_precision() lacked a `return` statement and always returned None. "
-                    "On Apple Silicon MPS, ENABLE_PYTORCH_ATTENTION is False by default, so Anima DiT and Qwen3-0.6B run "
-                    "through attention_basic() in float16. On macOS >= 14.5, force_upcast_attention_dtype() maps "
-                    "{float16: float32}. Fixing the missing `return` activated fp16->fp32 upcast in Q@K^T and softmax "
-                    "across all Qwen3-0.6B and 28 Anima DiT attention layers; across 8 Euler flow steps this deterministic "
-                    "precision upgrade shifts pixels (mean ~8.37, max ~247) while staying bitwise deterministic run-to-run."
-                ),
-            }
-        )
-    if has_wan_strip_apply:
-        causes.append(
-            {
-                "rank": "secondary",
-                "commit": "865255e6 (merged 2026-11-18 in 469627494, ComfyUI PR #17270)",
-                "file": "backend/nn/_wan_cache.py:strip_apply + backend/nn/wan_vae.py",
-                "mechanism": (
-                    "WanVAE (qwen_image_vae) switched residual/head convolutions to striped spatial tiling whenever "
-                    "x.numel() > STRIP_ELEMS (2^24 = 16.78M). Decoding 768x768 reaches 1*96*1*768*768 = 56.6M elements, "
-                    "triggering striped Conv3d evaluation whose floating-point reduction order differs slightly (~1-2 LSB) "
-                    "from full-frame evaluation."
-                ),
-            }
-        )
-
-    return {
-        "status": "diagnosed" if causes else "inconclusive",
-        "fixture_baseline": {
-            "file": str(fixture_path.relative_to(repo_root)) if fixture_path.is_file() else None,
-            "resolution": f"{fixture_meta.get('width')}x{fixture_meta.get('height')}" if fixture_meta else None,
-            "steps": fixture_meta.get("steps"),
-            "seed": fixture_meta.get("seed"),
-            "note": fixture_meta.get("note"),
-        },
-        "observed_drift": {
-            "mean_rgb_diff": RECORDED_PARITY_DRIFT["mean_rgb_diff"],
-            "max_rgb_diff": RECORDED_PARITY_DRIFT["max_rgb_diff"],
-            "deterministic_between_runs": RECORDED_PARITY_DRIFT["deterministic_between_runs"],
-        },
-        "static_checks": {
-            "get_attn_precision_returns_upcast": has_return_in_get_attn_precision,
-            "macos_14_5_fp16_upcast_enabled": upcasts_fp16_on_macos,
-            "mps_defaults_to_basic_attention": mps_uses_basic_attention,
-            "wan_vae_striped_tiling_present": has_wan_strip_apply,
-        },
-        "root_causes": causes,
-        "recommended_action": (
-            "Commit b59500ed is an intentional numerical accuracy fix (preventing fp16 attention overflow on macOS >= 14.5). "
-            "Verify on an Apple Silicon host with Anima weights by toggling get_attn_precision(), then refresh "
-            "tests/fixtures/parity/anima_turbo_txt2img_seed12345.png and track perceptual parity (PSNR/SSIM) alongside strict bitwise parity."
-        ),
-    }
-
-
-# endregion
-
-# region Comparison Table Generator (Remi vs Forge Neo vs ComfyUI)
-
-
-def _fmt_num(val: Any, suffix: str = "", digits: int = 2) -> str:
-    if val is None or isinstance(val, bool):
-        return "—"
-    if isinstance(val, (int, float)):
-        return f"{val:.{digits}f}{suffix}"
-    return str(val)
-
-
-def _pct_delta(val: float | None, base: float | None) -> str:
-    if val is None or base is None or base == 0:
-        return "—"
-    pct = ((val - base) / abs(base)) * 100.0
-    sign = "+" if pct >= 0 else ""
-    return f"{sign}{pct:.1f}%"
-
-
-def generate_comparison_markdown(reports: list[dict[str, Any]]) -> str:
-    """Render standardized GitHub-Flavored Markdown comparison tables from 1..N benchmark JSON reports."""
-    if not reports:
-        return "_No benchmark reports provided._\n"
-
-    lines: list[str] = ["# Inference & Memory Benchmark Comparison", ""]
-
-    # 1. Environment & Compatibility Check
-    lines.append("## 1. Environment Summary")
-    lines.append("")
-    lines.append("| System | Mode | Backend / Device | PyTorch | RAM (MB) | Revision |")
-    lines.append("|---|---|---|---|---|---|")
-    backends = set()
-    resolutions = set()
-    for rep in reports:
-        sys_info = rep.get("system") or {}
-        cfg = rep.get("config") or {}
-        label = sys_info.get("system_label", "unknown")
-        mode = rep.get("mode", "unknown")
-        backend = f"{sys_info.get('backend', '?')} ({sys_info.get('device_name', '?')})"
-        backends.add(sys_info.get("backend"))
-        if cfg.get("resolution"):
-            resolutions.add(cfg["resolution"])
-        lines.append(
-            f"| **{label}** | `{mode}` | {backend} | `{sys_info.get('torch_version', '?')}` | "
-            f"{_fmt_num(sys_info.get('ram_total_mb'), '', 0)} | `{sys_info.get('git_revision') or 'n/a'}` |"
-        )
-    lines.append("")
-    if len(backends) > 1 or len(resolutions) > 1:
-        lines.append("> **Note:** Input reports span different hardware backends or resolutions; compare relative ratios carefully.")
-        lines.append("")
-
-    # 2. End-to-End Inference, Memory & Model Lifecycle
-    inf_rows = [(rep.get("system", {}).get("system_label", f"run-{i}"), rep.get("suites") or {}) for i, rep in enumerate(reports)]
-    if any("inference" in suites or "model_lifecycle" in suites for _, suites in inf_rows):
-        lines.append("## 2. Inference, Memory & Model Lifecycle (Remi vs Forge Neo vs ComfyUI)")
-        lines.append("")
-        lines.append("| System | Cold Load (s) | Warm Switch (s) | First Image (s) | Steady Image (s) | Throughput (it/s) | Step p95 (ms) | Peak Device (MB) | Peak RSS (MB) | vs Baseline it/s |")
-        lines.append("|---|---|---|---|---|---|---|---|---|---|")
-        base_ips = None
-        for _, suites in inf_rows:
-            ips = (suites.get("inference") or {}).get("it_per_s")
-            if isinstance(ips, (int, float)) and ips > 0:
-                base_ips = float(ips)
-                break
-        for label, suites in inf_rows:
-            inf = suites.get("inference") or {}
-            life = suites.get("model_lifecycle") or {}
-            ips = inf.get("it_per_s")
-            delta = "baseline" if (base_ips is not None and ips == base_ips) else _pct_delta(ips, base_ips)
-            lines.append(
-                f"| **{label}** | {_fmt_num(life.get('cold_load_s'), '', 3)} | {_fmt_num(life.get('switch_s'), '', 3)} | "
-                f"{_fmt_num(inf.get('first_image_s'), '', 3)} | {_fmt_num(inf.get('steady_image_s'), '', 3)} | "
-                f"{_fmt_num(ips, '', 2)} | {_fmt_num(inf.get('ms_per_step_p95'), '', 2)} | "
-                f"{_fmt_num(inf.get('peak_device_mb'), '', 1)} | {_fmt_num(inf.get('peak_rss_mb'), '', 1)} | {delta} |"
-            )
-        lines.append("")
-
-    # 3. Quantization Matrix (rendered per report containing quantization results)
-    for label, suites in inf_rows:
-        qsuite = suites.get("quantization")
-        if not qsuite or not qsuite.get("formats"):
-            continue
-        lines.append(f"## 3. Quantization Matrix — `{label}`")
-        lines.append("")
-        lines.append("| Format | Status | Storage (MB) | Compression | Median (ms) | Speedup vs BF16 | Rel L2 Error | PSNR (dB) | MPS Cache Hit / Speedup |")
-        lines.append("|---|---|---|---|---|---|---|---|---|")
-        for fmt, row in qsuite["formats"].items():
-            if row.get("status") != "ok":
-                lines.append(f"| `{fmt}` | `{row.get('status')}` | — | — | — | — | — | — | {row.get('reason', '')[:60]} |")
-                continue
-            mps_note = "—"
-            if "mps_cache_hit_rate" in row:
-                mps_note = f"{row['mps_cache_hit_rate'] * 100:.0f}% / {row.get('mps_cache_speedup', 1.0):.2f}x"
-            lines.append(
-                f"| `{fmt}` | ok | {_fmt_num(row.get('storage_mb'), '', 3)} | {_fmt_num(row.get('compression_vs_bf16'), 'x', 2)} | "
-                f"{_fmt_num(row.get('ms_per_step_median'), '', 3)} | {_fmt_num(row.get('speedup_vs_bf16'), 'x', 2)} | "
-                f"{_fmt_num(row.get('rel_l2_error'), '', 5)} | {_fmt_num(row.get('psnr_db'), '', 2)} | {mps_note} |"
-            )
-        lines.append("")
-
-    # 4. Attention & Acceleration Backends
-    for label, suites in inf_rows:
-        osuite = suites.get("optimizations")
-        if not osuite:
-            continue
-        lines.append(f"## 4. Attention & Acceleration Backends — `{label}`")
-        lines.append("")
-        if osuite.get("attention"):
-            lines.append("| Attention Backend | Status | Median (ms) | p95 (ms) | Speedup vs Basic | Max Abs Diff vs FP32 |")
-            lines.append("|---|---|---|---|---|---|")
-            for name, row in osuite["attention"].items():
-                if row.get("status") != "ok":
-                    lines.append(f"| `{name}` | `{row.get('status')}` | — | — | — | {row.get('reason', '')[:60]} |")
-                else:
-                    lines.append(
-                        f"| `{name}` | ok | {_fmt_num(row.get('ms_per_call_median'), '', 3)} | "
-                        f"{_fmt_num(row.get('ms_per_call_p95'), '', 3)} | {_fmt_num(row.get('speedup_vs_basic'), 'x', 2)} | "
-                        f"{_fmt_num(row.get('max_abs_diff'), '', 5)} |"
-                    )
-            lines.append("")
-        if osuite.get("accelerators"):
-            lines.append("| Execution Accelerator | Status | Total (ms) | ms/step | Speedup vs Eager | PSNR (dB) |")
-            lines.append("|---|---|---|---|---|---|")
-            for name, row in osuite["accelerators"].items():
-                if row.get("status") != "ok":
-                    lines.append(f"| `{name}` | `{row.get('status')}` | — | — | — | {row.get('reason', '')[:60]} |")
-                else:
-                    lines.append(
-                        f"| `{name}` | ok | {_fmt_num(row.get('total_ms'), '', 2)} | "
-                        f"{_fmt_num(row.get('ms_per_step'), '', 3)} | {_fmt_num(row.get('speedup_vs_eager'), 'x', 2)} | "
-                        f"{_fmt_num(row.get('psnr_db'), '', 2)} |"
-                    )
-            lines.append("")
-
-    # 5. Queue Soak Test Summary
-    soak_rows = [(label, suites["soak"]) for label, suites in inf_rows if "soak" in suites]
-    if soak_rows:
-        lines.append("## 5. Queue Soak Stability Summary")
-        lines.append("")
-        lines.append("| System | Jobs | Completed / Int / Cancel / Fail | RSS Start → Peak → End (MB) | RSS Slope (MB/100 jobs) | FD Delta | Leak Detected |")
-        lines.append("|---|---|---|---|---|---|---|")
-        for label, soak in soak_rows:
-            sc = soak.get("status_counts") or {}
-            breakdown = f"{sc.get('completed', 0)} / {sc.get('interrupted', 0)} / {sc.get('cancelled', 0)} / {sc.get('failed', 0)}"
-            rss_trip = f"{_fmt_num(soak.get('rss_start_mb'), '', 1)} → {_fmt_num(soak.get('rss_peak_mb'), '', 1)} → {_fmt_num(soak.get('rss_end_mb'), '', 1)}"
-            lines.append(
-                f"| **{label}** | {soak.get('num_jobs', 0)} | {breakdown} | {rss_trip} | "
-                f"{_fmt_num(soak.get('rss_slope_mb_per_100_jobs'), '', 2)} | {soak.get('fd_delta', 0)} | "
-                f"{'YES' if soak.get('leak_detected') else 'NO'} |"
-            )
-        lines.append("")
-
-    return "\n".join(lines)
 
 
 # endregion
