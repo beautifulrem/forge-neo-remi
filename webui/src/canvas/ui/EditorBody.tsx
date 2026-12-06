@@ -4,55 +4,30 @@
  * the view bar, keyboard shortcuts, paste and drop. The inline editor and
  * the maximised one are two bodies over the same document.
  */
-import {
-  Brush,
-  Eraser,
-  Hand,
-  ImageUp,
-  Lasso,
-  Loader2,
-  Maximize2,
-  Minimize2,
-  Minus,
-  PaintBucket,
-  Pipette,
-  Plus,
-  Proportions,
-  Redo2,
-  Scan,
-  SquareDashed,
-  Undo2,
-  X,
-} from "@/components/icons"
+import { Loader2 } from "@/components/icons"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { createStore, useStore } from "zustand"
-import { api } from "@/api/endpoints"
-import { Button } from "@/components/ui/button"
 import { useAppearance } from "@/lib/theme"
-import { useScrollFade } from "@/lib/use-scroll-fade"
-import { useKeyboardHints } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
 import { usePasteTarget } from "@/ui/paste-targets"
 import { fitView, isEmptyRect, nextZoomStep, type Rect, type View, zoomAt } from "../core/geometry"
 import { aspectFrame, inpaintArea, RESIZE_MODES, scaledSize } from "../core/overlays"
 import { parseHex, toHex } from "../core/pixels"
 import { isMac } from "@/lib/platform"
-import { type Command, commandFor, isHovered, isTyping, takesEnter } from "../core/shortcuts"
+import type { Command } from "../core/shortcuts"
 import type { EditorDocument } from "../engine/document"
 import { Interaction, type InteractionContext } from "../engine/interaction"
 import { type Overlays, Renderer } from "../engine/renderer"
 import { type StagedCandidate, useCanvasStaging } from "../state/staging"
 import { type BrushSettings, stepSize, type Tool, useTools } from "../state/tools"
 import type { ImageEditorProps } from "../types"
-import { toolbarKeys } from "./a11y"
-import { Divider, Hint, IconButton, PANEL } from "./controls"
+import { EditorToolbars } from "./EditorToolbars"
 import { EmptyState } from "./EmptyState"
-import { LayersPopover } from "./LayersPopover"
-import { OptionsBar } from "./OptionsBar"
-import { ShortcutsPopover } from "./ShortcutsPopover"
 import { StagingBar } from "./StagingBar"
+import { StagingOverlay } from "./StagingOverlay"
 import { useDocValue, useLayerPending } from "./use-doc"
+import { useEditorHotkeys } from "./use-editor-hotkeys"
 
 type BodyProps = {
   doc: EditorDocument
@@ -83,17 +58,14 @@ type BodyProps = {
 /** How long the resize frame / inpaint previews stay after their setting changed. */
 const FLASH_MS = 2200
 
-const TOOLS: { tool: Tool; label: string; key: string; icon: typeof Brush }[] = [
-  { tool: "brush", label: "Brush", key: "B", icon: Brush },
-  { tool: "eraser", label: "Eraser", key: "E", icon: Eraser },
-  { tool: "fill", label: "Fill", key: "G", icon: PaintBucket },
-  { tool: "rect", label: "Rectangle", key: "M", icon: SquareDashed },
-  { tool: "lasso", label: "Lasso", key: "L", icon: Lasso },
-  { tool: "eyedropper", label: "Eyedropper", key: "I", icon: Pipette },
-  { tool: "hand", label: "Hand", key: "H", icon: Hand },
-]
-
 const CURSORS = { brush: "crosshair", eraser: "crosshair", cross: "crosshair", pick: "crosshair", grab: "grab", grabbing: "grabbing", default: "default" } as const
+
+function syncLayerBox(el: HTMLElement | null, view: View, width: number, height: number) {
+  if (!el) return
+  el.style.transform = `translate(${view.x}px, ${view.y}px)`
+  el.style.width = `${width * view.scale}px`
+  el.style.height = `${height * view.scale}px`
+}
 
 /** A CSS colour (e.g. the theme's oklch primary) as `#rrggbb` for the canvas overlays. */
 function cssToHex(color: string): string | null {
@@ -149,9 +121,6 @@ type ViewOps = {
 /** Whether a tool is offered: the eyedropper only on a sketch layer whose colour the user picks. */
 const offered = (tool: Tool, pickable: boolean) => tool !== "eyedropper" || pickable
 
-/** Popups that portal outside the editor and handle their own keys. */
-const POPUPS = '[data-slot="popover-content"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
-
 export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways, maximized, onMaximize, busy, ready, loadFailed, retrying, onRetry, onFiles, onBlank, onRemove, onAcceptStaged }: BodyProps) {
   const { t } = useTranslation()
   const mod = isMac() ? "⌘" : "Ctrl"
@@ -173,7 +142,6 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   const scale = useStore(viewStore, (s) => s.scale)
   const [dragging, setDragging] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
-  const keyboardHints = useKeyboardHints()
   const [area, setArea] = useState<Rect | null>(null)
 
   const tools = useTools()
@@ -183,9 +151,6 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   const hasImage = useDocValue(doc, (d) => d.hasImage)
   const width = useDocValue(doc, (d) => d.width)
   const height = useDocValue(doc, (d) => d.height)
-  // a narrow editor scrolls the image toolbar: fade the cut edge (it mounts with the image)
-  const imageBarRef = useRef<HTMLDivElement>(null)
-  const imageBarFade = useScrollFade(imageBarRef, hasImage)
   const activeKey = editor.noScribble ? null : (editor.activeLayer ?? null)
   // Undo and redo follow the layer on screen, never a hidden one of another mode.
   const canUndo = useDocValue(doc, (d) => Boolean(activeKey) && d.canUndo(activeKey))
@@ -201,8 +166,8 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   const layerLabel = active ? (active.label ? t(active.label) : kind === "mask" ? t("Mask") : t("Sketch")) : null
   const fixed = { size: editor.fixedSize, opacity: editor.fixedOpacity, softness: editor.fixedSoftness }
 
-  // What the event handlers read (they live as long as the renderer).
-  const snapshot = () => ({ docKey: editor.docKey, activeKey, kind, pickable, fixedColor: editor.fixedColor, fixed, screenBrush, paintable, noUpload: editor.noUpload, onFiles, busy })
+  // What the interaction callbacks read (they live as long as the renderer).
+  const snapshot = () => ({ activeKey, kind, pickable, fixedColor: editor.fixedColor, fixed, screenBrush, paintable })
   const latest = useRef(snapshot())
   useEffect(() => {
     latest.current = snapshot()
@@ -226,18 +191,8 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
     const applyView = (view: View) => {
       viewRef.current = view
       renderer.setView(view)
-      const backdrop = backdropRef.current
-      if (backdrop) {
-        backdrop.style.transform = `translate(${view.x}px, ${view.y}px)`
-        backdrop.style.width = `${doc.width * view.scale}px`
-        backdrop.style.height = `${doc.height * view.scale}px`
-      }
-      const stagingEl = stagingRef.current
-      if (stagingEl) {
-        stagingEl.style.transform = `translate(${view.x}px, ${view.y}px)`
-        stagingEl.style.width = `${doc.width * view.scale}px`
-        stagingEl.style.height = `${doc.height * view.scale}px`
-      }
+      syncLayerBox(backdropRef.current, view, doc.width, doc.height)
+      syncLayerBox(stagingRef.current, view, doc.width, doc.height)
       viewStore.setState({ scale: view.scale })
     }
     const fit = () => {
@@ -440,28 +395,19 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   const frame = showFrame && resizeMode !== null ? aspectFrame({ width, height }, { width: targetWidth, height: targetHeight }, resizeMode) : null
   const shownArea = showArea && area && !isEmptyRect(area) ? area : null
   useEffect(() => {
-    const next = showFrame && resizeMode !== null ? aspectFrame({ width, height }, { width: targetWidth, height: targetHeight }, resizeMode) : null
-    overlaysRef.current = { ...overlaysRef.current, frame: next, area: shownArea }
+    overlaysRef.current = { ...overlaysRef.current, frame, area: shownArea }
     rendererRef.current?.setOverlays(overlaysRef.current)
-  }, [showFrame, width, height, targetWidth, targetHeight, resizeMode, shownArea, hasImage])
+  }, [frame, shownArea, hasImage])
 
   useEffect(() => {
-    const stagingEl = stagingRef.current
-    if (!stagingEl || !stagedCandidate || !hasImage) return
-    const view = viewRef.current
-    stagingEl.style.transform = `translate(${view.x}px, ${view.y}px)`
-    stagingEl.style.width = `${doc.width * view.scale}px`
-    stagingEl.style.height = `${doc.height * view.scale}px`
+    if (!stagedCandidate || !hasImage) return
+    syncLayerBox(stagingRef.current, viewRef.current, doc.width, doc.height)
   }, [doc, hasImage, stagedCandidate])
 
   const acceptStaged = (candidate: StagedCandidate) => {
     preserveViewRef.current = { width: doc.width, height: doc.height }
     onAcceptStaged?.(candidate)
   }
-  const acceptStagedRef = useRef(acceptStaged)
-  useEffect(() => {
-    acceptStagedRef.current = acceptStaged
-  })
 
   // ------------------------------------------------------------ commands and keys
 
@@ -512,105 +458,14 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
         return
     }
   }
-  const runRef = useRef(run)
-  useEffect(() => {
-    runRef.current = run
+  useEditorHotkeys(rootRef, hovered, interactionRef, adjustKey, {
+    docKey: editor.docKey,
+    busy,
+    noUpload: editor.noUpload,
+    onFiles,
+    onCommand: run,
+    onAcceptStaged: acceptStaged,
   })
-
-  useEffect(() => {
-    // The editor takes the keys while the pointer is over it or focus is in it. Pointer
-    // enter alone misses an editor that mounts under a resting pointer (e.g. after "Send
-    // to"), so any pointer move or press inside counts too, and so does :hover.
-    const isActive = () => {
-      const root = rootRef.current
-      return Boolean(root && (hovered.current || isHovered(root) || root.contains(document.activeElement)))
-    }
-    const reset = () => {
-      adjustKey.current = null
-      interactionRef.current?.setSpace(false)
-      interactionRef.current?.setShift(false)
-    }
-    // A key pressed in a popup outside the editor (its Layers popover, portaled to the body) is the
-    // popup's: an arrow on its buttons, Escape that closes it, Space that presses a button. The
-    // dialog of the maximised editor holds the editor: its keys stay the editor's. A popup closing
-    // (Base UI's data-closed while it fades out) still holds the focus but no longer its keys.
-    const inPopupOutside = (target: EventTarget | null) => {
-      const popup = target instanceof Element ? target.closest(POPUPS) : null
-      return popup !== null && !popup.contains(rootRef.current) && !popup.hasAttribute("data-closed")
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !isActive() || isTyping(event.target) || inPopupOutside(event.target)) return
-      if (event.code === "Space") {
-        event.preventDefault()
-        interactionRef.current?.setSpace(true)
-        return
-      }
-      if (event.key === "Shift") interactionRef.current?.setShift(true)
-      const plain = !event.ctrlKey && !event.metaKey && !event.altKey
-      if (plain && (event.code === "KeyW" || event.code === "KeyA" || event.code === "KeyS")) {
-        adjustKey.current = event.code === "KeyW" ? "size" : event.code === "KeyA" ? "opacity" : "softness"
-        return
-      }
-      if (event.repeat && event.key !== "[" && event.key !== "]") return
-      const docKey = latest.current.docKey
-      const activeStaging = useCanvasStaging.getState().sessions[docKey]
-      if (activeStaging && activeStaging.candidates.length > 0 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        if (event.key === "ArrowLeft") {
-          event.preventDefault()
-          useCanvasStaging.getState().prev(docKey)
-          return
-        }
-        if (event.key === "ArrowRight") {
-          event.preventDefault()
-          useCanvasStaging.getState().next(docKey)
-          return
-        }
-        if (event.key === "Enter") {
-          // a focused button (Discard candidate, Remove image…) does its own thing; a busy editor
-          // (loading, uploading) waits, as the bar's disabled Accept does
-          if (takesEnter(event.target) || latest.current.busy) return
-          const picked = activeStaging.candidates[activeStaging.index]
-          if (picked) {
-            event.preventDefault()
-            acceptStagedRef.current(picked)
-          }
-          return
-        }
-        if (event.key === "Escape") {
-          // what the staging bar's "Discard candidate" (Esc) says: this one, not all of them
-          event.preventDefault()
-          useCanvasStaging.getState().discardCurrent(docKey)
-          return
-        }
-      }
-      const command = commandFor(event, isMac())
-      if (!command) return
-      event.preventDefault()
-      runRef.current(command)
-    }
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.code === "Space") interactionRef.current?.setSpace(false)
-      if (event.key === "Shift") interactionRef.current?.setShift(false)
-      if (event.code === "KeyW" || event.code === "KeyA" || event.code === "KeyS") adjustKey.current = null
-    }
-    const onPaste = (event: ClipboardEvent) => {
-      if (latest.current.noUpload || !isActive() || isTyping(event.target)) return
-      const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"))
-      if (files.length === 0) return
-      event.preventDefault()
-      latest.current.onFiles(files)
-    }
-    window.addEventListener("keydown", onKeyDown)
-    window.addEventListener("keyup", onKeyUp)
-    window.addEventListener("blur", reset)
-    window.addEventListener("paste", onPaste)
-    return () => {
-      window.removeEventListener("keydown", onKeyDown)
-      window.removeEventListener("keyup", onKeyUp)
-      window.removeEventListener("blur", reset)
-      window.removeEventListener("paste", onPaste)
-    }
-  }, [])
 
   // ------------------------------------------------------------ render
 
@@ -663,67 +518,7 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
             className="pointer-events-none absolute top-0 left-0 z-0 origin-top-left bg-checker shadow-[0_0_0_1px_var(--border)]"
             style={plainColor ? { background: plainColor } : undefined}
           />
-          {stagedCandidate && staging ? (
-            <div
-              ref={stagingRef}
-              data-testid="canvas-staging-overlay"
-              className="pointer-events-none absolute top-0 left-0 z-[2] origin-top-left overflow-hidden"
-            >
-              <img
-                src={api.fileUrl(stagedCandidate.fileId)}
-                alt={stagedCandidate.label ?? ""}
-                draggable={false}
-                className="size-full object-contain"
-                style={{
-                  opacity: staging.compareOriginal ? 0 : staging.opacity,
-                  clipPath: staging.splitCompare ? `inset(0 0 0 ${(staging.splitPosition * 100).toFixed(1)}%)` : undefined,
-                }}
-              />
-              {staging.splitCompare && !staging.compareOriginal ? (
-                <div
-                  role="slider"
-                  tabIndex={0}
-                  aria-label={t("Split compare")}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(staging.splitPosition * 100)}
-                  onPointerDown={(event) => {
-                    event.stopPropagation()
-                    const box = stagingRef.current?.getBoundingClientRect()
-                    if (!box || box.width === 0) return
-                    const target = event.currentTarget
-                    target.setPointerCapture?.(event.pointerId)
-                    const update = (clientX: number) =>
-                      useCanvasStaging.getState().setSplitPosition(editor.docKey, (clientX - box.left) / box.width)
-                    update(event.clientX)
-                    const onMove = (e: PointerEvent) => update(e.clientX)
-                    const onUp = () => {
-                      window.removeEventListener("pointermove", onMove)
-                      window.removeEventListener("pointerup", onUp)
-                      window.removeEventListener("pointercancel", onUp)
-                    }
-                    window.addEventListener("pointermove", onMove)
-                    window.addEventListener("pointerup", onUp)
-                    window.addEventListener("pointercancel", onUp)
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      const step = event.shiftKey ? 0.1 : 0.02
-                      useCanvasStaging
-                        .getState()
-                        .setSplitPosition(editor.docKey, staging.splitPosition + (event.key === "ArrowRight" ? step : -step))
-                    }
-                  }}
-                  className="pointer-events-auto absolute inset-y-0 w-3 -translate-x-1/2 cursor-ew-resize outline-none focus-visible:ring-3 focus-visible:ring-focus-ring"
-                  style={{ left: `${(staging.splitPosition * 100).toFixed(1)}%` }}
-                >
-                  <span aria-hidden className="mx-auto block h-full w-0.5 bg-white shadow-[0_0_0_1px_rgb(0_0_0/0.35)]" />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+          {stagedCandidate && staging ? <StagingOverlay stagingRef={stagingRef} docKey={editor.docKey} staging={staging} candidate={stagedCandidate} /> : null}
           <div
             ref={cursorRef}
             aria-hidden
@@ -752,143 +547,33 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
       ) : null}
 
       {hasImage ? (
-        <div
-          className={cn(
-            "pointer-events-none absolute inset-0 z-20",
-            !toolbarAlways &&
-              "opacity-0 transition-opacity duration-200 group-focus-within/editor:opacity-100 group-hover/editor:opacity-100 [@media(hover:none)]:opacity-100",
-          )}
-        >
-          {paintable ? (
-            <div
-              role="toolbar"
-              aria-label={t("Tools")}
-              aria-orientation="vertical"
-              onKeyDown={toolbarKeys("vertical")}
-              className={cn(PANEL, "absolute top-2 left-2 flex max-h-[calc(100%-4.5rem)] flex-col items-center gap-0.5 overflow-y-auto p-1 [scrollbar-width:none]")}
-            >
-              {TOOLS.filter((item) => offered(item.tool, pickable)).map(({ tool: value, label, key, icon: Icon }) => (
-                <IconButton key={value} label={t(label)} keys={[key]} pressed={tool === value} onClick={() => setTool(value)} side="right">
-                  <Icon />
-                </IconButton>
-              ))}
-            </div>
-          ) : null}
-
-          {paintable && kind ? (
-            <div className="absolute top-2 right-2 left-14 flex justify-start @2xl:justify-center">
-              <OptionsBar
-                tool={tool}
-                kind={kind}
-                fixedColor={editor.fixedColor}
-                fixedSize={editor.fixedSize}
-                fixedOpacity={editor.fixedOpacity}
-                fixedSoftness={editor.fixedSoftness}
-                canClear={touched}
-                mod={mod}
-                onInvert={() => run({ type: "invert" })}
-                onClear={() => run({ type: "clear" })}
-              />
-            </div>
-          ) : null}
-
-          {editor.error ? (
-            <p role="alert" className={cn(PANEL, "absolute top-14 left-1/2 max-w-[calc(100%-7rem)] -translate-x-1/2 px-3 py-1.5 text-sm text-destructive")}>
-              {t(editor.error)}
-            </p>
-          ) : null}
-
-          {frameLabel || areaLabel ? (
-            <div className="absolute top-14 right-2 flex flex-col items-end gap-1" aria-live="polite">
-              {frameLabel ? <span className={cn(PANEL, "rounded-lg px-2 py-1 text-xs tabular-nums")}>{frameLabel}</span> : null}
-              {areaLabel ? <span className={cn(PANEL, "rounded-lg px-2 py-1 text-xs text-primary tabular-nums")}>{areaLabel}</span> : null}
-            </div>
-          ) : null}
-
-
-          <div className="absolute inset-x-2 bottom-2 flex items-end justify-between gap-2">
-            <div role="toolbar" aria-label={t("History and zoom")} data-toast-obstacle onKeyDown={toolbarKeys("horizontal")} className={cn(PANEL, "flex h-10 shrink-0 items-center gap-0.5 px-1")}>
-              {paintable ? (
-                <>
-                  <IconButton label={t("Undo")} keys={[mod, "Z"]} onClick={() => run({ type: "undo" })} disabled={!canUndo}>
-                    <Undo2 />
-                  </IconButton>
-                  <IconButton label={t("Redo")} keys={[mod, "Y"]} onClick={() => run({ type: "redo" })} disabled={!canRedo}>
-                    <Redo2 />
-                  </IconButton>
-                  <Divider />
-                </>
-              ) : null}
-              <span className="hidden @md:contents">
-                <IconButton label={t("Zoom out")} keys={["−"]} onClick={() => run({ type: "zoom", direction: -1 })}>
-                  <Minus />
-                </IconButton>
-              </span>
-              <Hint label={t("Actual size")} keys={["1"]}>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="w-14 px-1 tabular-nums"
-                  aria-label={t("Zoom {{percent}}%, show at actual size", { percent: Math.round(scale * 100) })}
-                  onClick={() => run({ type: "actual" })}
-                >
-                  {Math.round(scale * 100)}%
-                </Button>
-              </Hint>
-              <span className="hidden @md:contents">
-                <IconButton label={t("Zoom in")} keys={["+"]} onClick={() => run({ type: "zoom", direction: 1 })}>
-                  <Plus />
-                </IconButton>
-              </span>
-              <IconButton label={t("Fit and center")} keys={["R"]} onClick={() => run({ type: "fit" })}>
-                <Scan />
-              </IconButton>
-            </div>
-
-            {/* narrower than both toolbars (about 385 px with a keyboard's shortcuts button), this one scrolls, as the tool options do */}
-            <div data-toast-obstacle className={cn(PANEL, "flex h-10 min-w-0")}>
-              <div
-                ref={imageBarRef}
-                style={imageBarFade}
-                role="toolbar"
-                aria-label={t("Image")}
-                onKeyDown={toolbarKeys("horizontal")}
-                className="flex min-w-0 flex-1 scroll-px-1 items-center gap-0.5 overflow-x-auto rounded-[inherit] px-1 [scrollbar-width:none]"
-              >
-                {pending ? (
-                  <span role="status" className="flex items-center gap-1.5 px-1.5 text-xs text-muted-foreground">
-                    <Loader2 className="size-3 animate-spin" aria-hidden />
-                    <span className="hidden @lg:inline">{t("Saving…")}</span>
-                  </span>
-                ) : null}
-                <span className="hidden px-1.5 text-xs text-muted-foreground tabular-nums @xl:inline">
-                  {width}×{height}
-                </span>
-                {editor.onUseImageSize ? (
-                  <IconButton label={t("Use the image size ({{width}}×{{height}})", { width, height })} onClick={() => editor.onUseImageSize?.({ width, height })}>
-                    <Proportions />
-                  </IconButton>
-                ) : null}
-                <LayersPopover layer={kind && layerLabel ? { kind, label: layerLabel } : null} inpaint={Boolean(inpaint)} onlyMasked={Boolean(inpaint?.onlyMasked)} />
-                {/* by the device, not the width: a narrow editor with a keyboard has keys to list */}
-                {keyboardHints ? <ShortcutsPopover open={helpOpen} onOpenChange={setHelpOpen} /> : null}
-                {editor.noUpload ? null : (
-                  <>
-                    <Divider />
-                    <ReplaceButton onFiles={onFiles} />
-                    <IconButton label={t("Remove image")} onClick={onRemove}>
-                      <X />
-                    </IconButton>
-                  </>
-                )}
-                <Divider />
-                <IconButton label={maximized ? t("Exit full screen") : t("Edit in full screen")} keys={["F"]} onClick={() => onMaximize(!maximized)}>
-                  {maximized ? <Minimize2 /> : <Maximize2 />}
-                </IconButton>
-              </div>
-            </div>
-          </div>
-        </div>
+        <EditorToolbars
+          editor={editor}
+          toolbarAlways={toolbarAlways}
+          paintable={paintable}
+          pickable={pickable}
+          tool={tool}
+          kind={kind}
+          layerLabel={layerLabel}
+          touched={touched}
+          pending={pending}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          scale={scale}
+          width={width}
+          height={height}
+          mod={mod}
+          maximized={maximized}
+          helpOpen={helpOpen}
+          frameLabel={frameLabel}
+          areaLabel={areaLabel}
+          onSelectTool={setTool}
+          onCommand={run}
+          onHelpOpenChange={setHelpOpen}
+          onFiles={onFiles}
+          onRemove={onRemove}
+          onMaximize={onMaximize}
+        />
       ) : null}
 
       {/* A staged candidate waits for a decision: its bar stays in view without hover (the other
@@ -918,28 +603,5 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
         </div>
       ) : null}
     </div>
-  )
-}
-
-function ReplaceButton({ onFiles }: { onFiles: (files: File[]) => void }) {
-  const { t } = useTranslation()
-  const input = useRef<HTMLInputElement>(null)
-  return (
-    <>
-      <IconButton label={t("Replace image")} onClick={() => input.current?.click()}>
-        <ImageUp />
-      </IconButton>
-      <input
-        ref={input}
-        type="file"
-        accept="image/*"
-        hidden
-        onChange={(event) => {
-          const files = Array.from(event.target.files ?? [])
-          event.target.value = ""
-          if (files.length > 0) onFiles(files)
-        }}
-      />
-    </>
   )
 }
