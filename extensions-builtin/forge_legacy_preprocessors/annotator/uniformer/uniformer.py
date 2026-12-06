@@ -13,16 +13,24 @@ import torch.utils.checkpoint as checkpoint
 
 from functools import partial
 from collections import OrderedDict
-from timm.models.layers import DropPath, to_2tuple, trunc_normal_
 
-try:
-    from mmseg.utils import get_root_logger
-    from mmseg.models.builder import BACKBONES
-except ImportError:
-    from annotator.mmpkg.mmseg.utils import get_root_logger
-    from annotator.mmpkg.mmseg.models.builder import BACKBONES
-    
-from annotator.uniformer.mmcv_custom import load_checkpoint
+
+def _to_2tuple(x):
+    return x if isinstance(x, tuple) else (x, x)
+
+
+class DropPath(nn.Module):
+    def __init__(self, drop_prob: float = 0.0):
+        super().__init__()
+        self.drop_prob = drop_prob
+
+    def forward(self, x):
+        if self.drop_prob == 0.0 or not self.training:
+            return x
+        keep_prob = 1.0 - self.drop_prob
+        shape = (x.shape[0],) + (1,) * (x.ndim - 1)
+        random_tensor = x.new_empty(shape).bernoulli_(keep_prob)
+        return x.div(keep_prob) * random_tensor
 
 
 class Mlp(nn.Module):
@@ -224,8 +232,8 @@ class PatchEmbed(nn.Module):
     """
     def __init__(self, img_size=224, patch_size=16, in_chans=3, embed_dim=768):
         super().__init__()
-        img_size = to_2tuple(img_size)
-        patch_size = to_2tuple(patch_size)
+        img_size = _to_2tuple(img_size)
+        patch_size = _to_2tuple(patch_size)
         num_patches = (img_size[1] // patch_size[1]) * (img_size[0] // patch_size[0])
         self.img_size = img_size
         self.patch_size = patch_size
@@ -243,7 +251,6 @@ class PatchEmbed(nn.Module):
         return x
     
 
-@BACKBONES.register_module()   
 class UniFormer(nn.Module):
     """ Vision Transformer
     A PyTorch impl of : `An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale`  -
@@ -282,8 +289,6 @@ class UniFormer(nn.Module):
         self.use_checkpoint = use_checkpoint
         self.checkpoint_num = checkpoint_num
         self.windows = windows
-        print(f'Use Checkpoint: {self.use_checkpoint}')
-        print(f'Checkpoint Number: {self.checkpoint_num}')
         self.num_features = self.embed_dim = embed_dim  # num_features for consistency with other models
         norm_layer = norm_layer or partial(nn.LayerNorm, eps=1e-6) 
         
@@ -312,14 +317,12 @@ class UniFormer(nn.Module):
             for i in range(layers[1])])
         self.norm2 = norm_layer(embed_dim[1])
         if self.windows:
-            print('Use local window for all blocks in stage3')
             self.blocks3 = nn.ModuleList([
             SABlock_Windows(
                 dim=embed_dim[2], num_heads=num_heads[2], window_size=window_size, mlp_ratio=mlp_ratio, qkv_bias=qkv_bias, qk_scale=qk_scale,
                 drop=drop_rate, attn_drop=attn_drop_rate, drop_path=dpr[i+layers[0]+layers[1]], norm_layer=norm_layer)
             for i in range(layers[2])])
         elif hybrid:
-            print('Use hybrid window for blocks in stage3')
             block3 = []
             for i in range(layers[2]):
                 if (i + 1) % 4 == 0:
@@ -332,7 +335,6 @@ class UniFormer(nn.Module):
                     drop=drop_rate, attn_drop=attn_drop_rate, drop_path=dpr[i+layers[0]+layers[1]], norm_layer=norm_layer))
             self.blocks3 = nn.ModuleList(block3)
         else:
-            print('Use global window for all blocks in stage3')
             self.blocks3 = nn.ModuleList([
             SABlock(
                 dim=embed_dim[2], num_heads=num_heads[2], mlp_ratio=mlp_ratio, qkv_bias=qkv_bias, qk_scale=qk_scale,
@@ -357,17 +359,11 @@ class UniFormer(nn.Module):
             self.pre_logits = nn.Identity()
         
         self.apply(self._init_weights)
-        self.init_weights(pretrained=pretrained_path)
-        
-    def init_weights(self, pretrained):
-        if isinstance(pretrained, str):
-            logger = get_root_logger()
-            load_checkpoint(self, pretrained, map_location='cpu', strict=False, logger=logger)
-            print(f'Load pretrained model from {pretrained}')
+
     def _init_weights(self, m):
         if isinstance(m, nn.Linear):
-            trunc_normal_(m.weight, std=.02)
-            if isinstance(m, nn.Linear) and m.bias is not None:
+            nn.init.trunc_normal_(m.weight, std=.02)
+            if m.bias is not None:
                 nn.init.constant_(m.bias, 0)
         elif isinstance(m, nn.LayerNorm):
             nn.init.constant_(m.bias, 0)
