@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { NumberField } from "@/components/ui/number-field"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { downloadJson } from "@/lib/download"
 import { cn } from "@/lib/utils"
 import { getFormStore } from "@/ui/form-store"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
@@ -219,17 +220,7 @@ export function FileSection() {
   const fileInput = useRef<HTMLInputElement>(null)
   const [dialog, setDialog] = useState(false)
 
-  const save = () => {
-    const blob = new Blob([`${JSON.stringify(buildDraft(useBuilder.getState()), null, 2)}\n`], { type: "application/json" })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.href = url
-    link.download = "layout.json"
-    document.body.append(link)
-    link.click()
-    link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
+  const save = () => downloadJson(buildDraft(useBuilder.getState()), "layout.json")
 
   const open = async (file: File) => {
     try {

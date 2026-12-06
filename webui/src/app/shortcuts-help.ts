@@ -1,5 +1,6 @@
 /** Whether the keyboard shortcuts dialog is open, and the "?" key that opens it. */
 import { create } from "zustand"
+import { isTyping } from "@/lib/keyboard"
 import { modalOpen } from "@/lib/modal-open"
 
 export const useShortcutsHelp = create<{ open: boolean; loaded: boolean; setOpen: (open: boolean) => void }>()((set) => ({
@@ -7,10 +8,6 @@ export const useShortcutsHelp = create<{ open: boolean; loaded: boolean; setOpen
   loaded: false,
   setOpen: (open) => set((s) => ({ open, loaded: s.loaded || open })),
 }))
-
-function isTyping(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.closest(".cm-editor") !== null)
-}
 
 /**
  * "?" outside text fields and dialogs opens the dialog. Decided after the

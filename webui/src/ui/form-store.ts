@@ -15,7 +15,7 @@
 import { createStore, type StoreApi } from "zustand/vanilla"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
 import type { ParamPatch } from "@/api/types"
-import { keepEntries } from "@/lib/persist"
+import { isRecord, keepEntries } from "@/lib/persist"
 import { jsonEqual } from "./conditions"
 import { buildIndex, defaultOf, type FormIndex, type OwnerSpec } from "./form-index"
 import { collectLocks, lockedNames, type ParamLock, reportLocked } from "./locks"
@@ -120,8 +120,6 @@ export type FormActions = {
 export type FormStore = StoreApi<FormState & FormActions>
 
 type Persisted = Pick<FormState, "values" | "open" | "tabs">
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
 /** A selected tab as the strips store it: its index, "0", "1", … */
 const isTabIndex = (value: unknown): value is string => typeof value === "string" && /^(0|[1-9]\d*)$/.test(value)

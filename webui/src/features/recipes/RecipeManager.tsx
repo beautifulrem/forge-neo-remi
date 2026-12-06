@@ -30,6 +30,7 @@ import { useApplyRecipe } from "./use-apply-recipe"
 import type { Recipe } from "./types"
 import { LoadFailed } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
+import { downloadJson } from "@/lib/download"
 import { recipeFileName } from "./file-name"
 
 const PRIORITY_FAMILIES = ["anima", "qwen21", "flux3", "moss", "fibo"] as const
@@ -39,14 +40,43 @@ const FAMILIES = [
   ...Object.keys(PRESET_LABELS).filter((id) => !(PRIORITY_FAMILIES as readonly string[]).includes(id)),
 ] as const
 
-function downloadJson(filename: string, data: unknown) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement("a")
-  link.href = url
-  link.download = filename
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+type RecipeFieldsProps = {
+  nameRef: React.RefObject<HTMLInputElement | null>
+  name: string
+  setName: (value: string) => void
+  description: string
+  setDescription: (value: string) => void
+  modelFamily: string
+  setModelFamily: (value: string) => void
+  tagsText: string
+  setTagsText: (value: string) => void
+}
+
+function RecipeFormFields({ nameRef, name, setName, description, setDescription, modelFamily, setModelFamily, tagsText, setTagsText }: RecipeFieldsProps) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <label className="flex flex-col gap-1 text-xs font-medium">
+        {t("Recipe name")}
+        <Input ref={nameRef} value={name} onChange={(event) => setName(event.target.value)} placeholder={t("Recipe name")} className="h-8" required />
+      </label>
+      <label className="flex flex-col gap-1 text-xs font-medium">
+        {t("Description")}
+        <Input value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t("Description")} className="h-8" />
+      </label>
+      {/* one column on a phone: side by side the fields cut their placeholders */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-xs font-medium">
+          {t("Model family")}
+          <Input value={modelFamily} onChange={(event) => setModelFamily(event.target.value)} placeholder="anima / qwen21 / flux3" className="h-8" />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium">
+          {t("Tags (comma-separated)")}
+          <Input value={tagsText} onChange={(event) => setTagsText(event.target.value)} placeholder="turbo, portrait" className="h-8" />
+        </label>
+      </div>
+    </>
+  )
 }
 
 /** The filters in the address, beside the queue's (`#/queue?view=recipes&recipes=turbo&family=Qwen`). */
@@ -151,7 +181,7 @@ export function RecipeManager() {
   const handleExport = async () => {
     try {
       const bundle = filtered ? { version: 1, recipes } : await api.recipes.exportRecipes()
-      downloadJson("remi-recipes.json", bundle)
+      downloadJson(bundle, "remi-recipes.json")
       toast.success(t("Exported {{count}} recipes", { count: bundle.recipes.length }))
     } catch (error) {
       toast.error(t("Could not export the recipes"), { description: errorText(error) })
@@ -356,7 +386,7 @@ export function RecipeManager() {
                       className="size-7 text-muted-foreground hover:text-foreground"
                       aria-label={t("Export this recipe")}
                       title={t("Export this recipe")}
-                      onClick={() => downloadJson(recipeFileName(recipe), { version: 1, recipes: [recipe] })}
+                      onClick={() => downloadJson({ version: 1, recipes: [recipe] }, recipeFileName(recipe))}
                     >
                       <Download className="size-3.5" />
                     </Button>
@@ -425,25 +455,17 @@ export function RecipeManager() {
               )}
             </div>
 
-            <label className="flex flex-col gap-1 text-xs font-medium">
-              {t("Recipe name")}
-              <Input ref={nameRef} value={name} onChange={(event) => setName(event.target.value)} placeholder={t("Recipe name")} className="h-8" required />
-            </label>
-            <label className="flex flex-col gap-1 text-xs font-medium">
-              {t("Description")}
-              <Input value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t("Description")} className="h-8" />
-            </label>
-            {/* one column on a phone: side by side the fields cut their placeholders */}
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="flex flex-col gap-1 text-xs font-medium">
-                {t("Model family")}
-                <Input value={modelFamily} onChange={(event) => setModelFamily(event.target.value)} placeholder="anima / qwen21 / flux3" className="h-8" />
-              </label>
-              <label className="flex flex-col gap-1 text-xs font-medium">
-                {t("Tags (comma-separated)")}
-                <Input value={tagsText} onChange={(event) => setTagsText(event.target.value)} placeholder="turbo, portrait" className="h-8" />
-              </label>
-            </div>
+            <RecipeFormFields
+              nameRef={nameRef}
+              name={name}
+              setName={setName}
+              description={description}
+              setDescription={setDescription}
+              modelFamily={modelFamily}
+              setModelFamily={setModelFamily}
+              tagsText={tagsText}
+              setTagsText={setTagsText}
+            />
 
             <DialogFooter>
               <Button type="button" variant="ghost" size="sm" onClick={() => setCaptureOpen(false)}>
@@ -479,24 +501,17 @@ export function RecipeManager() {
               })
             }}
           >
-            <label className="flex flex-col gap-1 text-xs font-medium">
-              {t("Recipe name")}
-              <Input ref={editNameRef} value={editName} onChange={(event) => setEditName(event.target.value)} placeholder={t("Recipe name")} className="h-8" required />
-            </label>
-            <label className="flex flex-col gap-1 text-xs font-medium">
-              {t("Description")}
-              <Input value={editDescription} onChange={(event) => setEditDescription(event.target.value)} placeholder={t("Description")} className="h-8" />
-            </label>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="flex flex-col gap-1 text-xs font-medium">
-                {t("Model family")}
-                <Input value={editModelFamily} onChange={(event) => setEditModelFamily(event.target.value)} placeholder="anima / qwen21 / flux3" className="h-8" />
-              </label>
-              <label className="flex flex-col gap-1 text-xs font-medium">
-                {t("Tags (comma-separated)")}
-                <Input value={editTagsText} onChange={(event) => setEditTagsText(event.target.value)} placeholder="turbo, portrait" className="h-8" />
-              </label>
-            </div>
+            <RecipeFormFields
+              nameRef={editNameRef}
+              name={editName}
+              setName={setEditName}
+              description={editDescription}
+              setDescription={setEditDescription}
+              modelFamily={editModelFamily}
+              setModelFamily={setEditModelFamily}
+              tagsText={editTagsText}
+              setTagsText={setEditTagsText}
+            />
             <DialogFooter>
               <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(null)}>
                 {t("Cancel")}

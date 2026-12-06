@@ -55,8 +55,6 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsTrigger } from "@/components/ui/tabs"
 import { PRESSED_TINT_CLASS, Toggle } from "@/components/ui/toggle"
-
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { errorText, failureText } from "@/features/errors/error-text"
 import { presetLabel } from "@/features/model-bar/model-options"
 import { useDebouncedValue } from "@/features/prompt-editor/use-debounced-value"
@@ -500,20 +498,28 @@ export function NetworkBrowser({ surface, form, toolbarEnd, tabsEnd, toastOnAppl
         <div className="flex items-center gap-1">
           <SearchBox value={search} onChange={setSearch} inputRef={searchRef} count={list.isPending ? null : total} />
           <SortMenu sort={sort} order={order} onChange={(sort, order) => update(surface, { sort, order })} />
-          <ToggleGroup
-            value={[state.view]}
-            onValueChange={(value) => value[0] && update(surface, { view: value[0] as "grid" | "list" })}
-            size="sm"
-            spacing={0}
-            aria-label={t("View")}
-          >
-            <ToggleGroupItem value="grid" aria-label={t("Grid")} title={t("Grid")}>
+          <div role="group" aria-label={t("View")} className="inline-flex items-center">
+            <Toggle
+              size="sm"
+              className="rounded-r-none px-2"
+              aria-label={t("Grid")}
+              title={t("Grid")}
+              pressed={state.view === "grid"}
+              onPressedChange={(pressed) => pressed && update(surface, { view: "grid" })}
+            >
               <LayoutGrid />
-            </ToggleGroupItem>
-            <ToggleGroupItem value="list" aria-label={t("List")} title={t("List")}>
+            </Toggle>
+            <Toggle
+              size="sm"
+              className="rounded-l-none px-2"
+              aria-label={t("List")}
+              title={t("List")}
+              pressed={state.view === "list"}
+              onPressedChange={(pressed) => pressed && update(surface, { view: "list" })}
+            >
               <List />
-            </ToggleGroupItem>
-          </ToggleGroup>
+            </Toggle>
+          </div>
           {surface === "page" && wide ? (
             <Toggle size="sm" className="px-0" aria-label={t("Folder tree")} title={t("Folder tree")} pressed={state.tree} onPressedChange={(tree) => update(surface, { tree })}>
               <FolderTreeIcon />

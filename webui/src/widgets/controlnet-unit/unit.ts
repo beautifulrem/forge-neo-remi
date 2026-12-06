@@ -6,6 +6,8 @@
  * `contract.json` is the server's export these tests compare against.
  */
 
+import { isRecord } from "@/lib/persist"
+
 export type UnitValue = {
   enabled: boolean
   type_filter: string
@@ -96,10 +98,6 @@ export const DEFAULT_UNIT: UnitValue = {
 
 export function defaultUnit(img2img: boolean): UnitValue {
   return img2img ? { ...DEFAULT_UNIT, upload_independent: false } : { ...DEFAULT_UNIT }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 /** The unit for any stored value: known keys of the right type over the defaults (the server re-checks). */

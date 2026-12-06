@@ -117,14 +117,7 @@ export function shortcutList(mac: boolean): ShortcutHelp[] {
   ]
 }
 
-/** Whether a key event comes from a text field (shortcuts stay out of typing). */
-export function isTyping(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  if (target.isContentEditable) return true
-  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true
-  if (target instanceof HTMLInputElement) return !["button", "checkbox", "radio", "range", "color", "file", "submit", "reset"].includes(target.type)
-  return Boolean(target.closest("[contenteditable=true], .cm-editor"))
-}
+export { isTyping } from "@/lib/keyboard"
 
 /** Controls that act on Enter themselves (buttons, links, menu items, tabs, toggles, fields). */
 const ENTER_CONTROLS =

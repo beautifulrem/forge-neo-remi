@@ -8,6 +8,7 @@ import { keys, queryClient } from "@/api/queries"
 import type { ActionExtra, ActionRequest, ActionResponse, ActionToast, Bootstrap, ParamPatch, ParamValues, TabSchema } from "@/api/types"
 import { errorText } from "@/features/errors/error-text"
 import { i18n, t } from "@/i18n"
+import { isRecord } from "@/lib/persist"
 import { showToast } from "@/lib/toast"
 import { splitRef } from "./conditions"
 import { type FormState, type FormStore, isModified } from "./form-store"
@@ -29,10 +30,6 @@ export type SplitResponse = {
   advice?: AdviceItem[]
   /** Updated active model capability summary (`__capabilities__`). */
   capabilities?: ModelCapabilitySummary
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function parseAdviceList(raw: unknown): AdviceItem[] | undefined {

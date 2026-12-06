@@ -13,6 +13,7 @@ import { FieldError } from "@/ui/Field"
 import { NS } from "./i18n"
 import { MAX_CANVAS, parsePose, type PoseProblem, poseText } from "./pose"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
+import { downloadText } from "@/lib/download"
 import { cn } from "@/lib/utils"
 
 type PosePanelProps = {
@@ -67,16 +68,7 @@ export function PosePanel({ pose, busy, disabled, onApply }: PosePanelProps) {
     apply(source)
   }
 
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }))
-    const link = document.createElement("a")
-    link.href = url
-    link.download = "pose.json"
-    document.body.append(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-  }
+  const download = () => downloadText(text, "pose.json")
 
   return (
     <div role="group" aria-labelledby={`${id}-title`} className={cn("flex flex-col gap-2", panelClass(1))}>

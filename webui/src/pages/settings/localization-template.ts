@@ -7,6 +7,7 @@
  * is none (or the UI is in English).
  */
 import { api } from "@/api/endpoints"
+import { downloadJson } from "@/lib/download"
 import { DEFAULT_LOCALE, i18n } from "@/i18n"
 import type { Node, SettingsSchema } from "@/ui/schema"
 
@@ -65,14 +66,6 @@ export async function downloadLocalizationTemplate(schema: SettingsSchema | null
     return typeof value === "string" ? value : undefined
   }
   const template = buildTemplate(keys, translate)
-  const blob = new Blob([`${JSON.stringify(template, null, 2)}\n`], { type: "application/json" })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement("a")
-  link.href = url
-  link.download = `localization-${language === DEFAULT_LOCALE ? "template" : language}.json`
-  document.body.append(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  downloadJson(template, `localization-${language === DEFAULT_LOCALE ? "template" : language}.json`)
   return Object.keys(template).length
 }

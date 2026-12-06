@@ -7,7 +7,6 @@
 import { Loader2 } from "@/components/icons"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { createStore, useStore } from "zustand"
 import { useAppearance } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 import { usePasteTarget } from "@/ui/paste-targets"
@@ -138,8 +137,7 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   const hovered = useRef(false)
   const adjustKey = useRef<InteractionContext["adjust"]>(null)
   const toolBeforePick = useRef<Tool | null>(null)
-  const [viewStore] = useState(() => createStore<{ scale: number }>(() => ({ scale: 1 })))
-  const scale = useStore(viewStore, (s) => s.scale)
+  const [scale, setScale] = useState(1)
   const [dragging, setDragging] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [area, setArea] = useState<Rect | null>(null)
@@ -193,7 +191,7 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
       renderer.setView(view)
       syncLayerBox(backdropRef.current, view, doc.width, doc.height)
       syncLayerBox(stagingRef.current, view, doc.width, doc.height)
-      viewStore.setState({ scale: view.scale })
+      setScale(view.scale)
     }
     const fit = () => {
       // Room for the floating toolbars around the image.
@@ -320,7 +318,7 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
       interactionRef.current = null
       opsRef.current = null
     }
-  }, [doc, hasImage, viewStore])
+  }, [doc, hasImage])
 
   // ------------------------------------------------------------ layer, style, tint, accent
 

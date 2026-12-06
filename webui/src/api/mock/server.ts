@@ -4,7 +4,7 @@
  * frames as the real server. Generated "images" are served by the dev
  * server's mock plugin (vite.config.ts) as SVG under /api/v2/files/mock-*.
  */
-import { materializeStyles } from "@/features/prompt-editor/styles/apply-styles"
+import { materializeStyles } from "./apply-styles"
 import { encodeFrame, FrameFormat } from "../frames"
 import { buildIndex } from "@/ui/form-index"
 import type { InputNode, ValidationError } from "@/ui/schema"
