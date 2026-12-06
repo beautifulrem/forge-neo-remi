@@ -16,15 +16,13 @@ from __future__ import annotations
 
 import json
 import secrets
-import threading
 import time
-import weakref
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from remi.files import close_db, connect, decode_created_cursor, encode_cursor, like_terms, transaction
 from remi.jobs.texts import NOT_REPLAYABLE, SERVER_STOPPED
+from remi.sqlite_util import SqliteStore, decode_created_cursor, encode_cursor, ensure_columns, like_terms, transaction
 
 QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, INTERRUPTED = "queued", "running", "completed", "failed", "cancelled", "interrupted"
 STATUSES = (QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, INTERRUPTED)
@@ -204,29 +202,15 @@ def _json_text(query: str | None) -> str:
     return " ".join(json.dumps(term)[1:-1] for term in (query or "").split())
 
 
-class JobStore:
+class JobStore(SqliteStore):
     def __init__(self, path: str | Path) -> None:
-        self._lock = threading.RLock()
-        self._db = connect(Path(path))
+        self._open_db(Path(path))
         self._db.executescript(_SCHEMA)
-        self._migrate()
-        self._finalizer = weakref.finalize(self, close_db, self._db)
-
-    def _migrate(self) -> None:
         with self._lock:
-            present = {row[1] for row in self._db.execute("PRAGMA table_info(jobs)").fetchall()}
-            for name, declaration in _ADDED_COLUMNS.items():
-                if name not in present:
-                    self._db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {declaration}")
-
-    def close(self) -> None:
-        with self._lock:
-            self._finalizer.detach()
-            close_db(self._db)
+            ensure_columns(self._db, "jobs", _ADDED_COLUMNS)
 
     def _fetch(self, sql: str, args: tuple | list = ()) -> list[Job]:
-        with self._lock:
-            return [_job(row) for row in self._db.execute(sql, args).fetchall()]
+        return [_job(row) for row in self._all(sql, args)]
 
     def add(self, tab: str, core: dict, scripts: dict, *, priority: int = 0, layout_hash: str = "", schema_version: int = 1, summary: str = "", forever: bool = False, user: str | None = None, retry_of: str | None = None, after: str | None = None, meta: dict | None = None) -> Job:
         """Queue a job at the end, or right after the queued job ``after``

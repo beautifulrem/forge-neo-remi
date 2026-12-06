@@ -7,18 +7,17 @@ import hashlib
 import json
 import secrets
 import sqlite3
-import threading
 import time
-import weakref
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from remi.files import FileStore, close_db, connect, decode_created_cursor, encode_cursor, transaction
+from remi.files import FileStore
 from remi.jobs.queue import JobError
 from remi.jobs.store import CHAIN_SCHEMA, JobStore
 from remi.setting_values import first_non_finite
+from remi.sqlite_util import SqliteStore, decode_created_cursor, encode_cursor, transaction
 from remi.ui.sentence import Sentence
 
 STAGE_KINDS = ("prompt_upsample", "generate", "refine", "finish")
@@ -286,7 +285,7 @@ def template_json(template: ChainTemplate, iso: Callable[[float | None], str | N
     }
 
 
-class ChainStore:
+class ChainStore(SqliteStore):
     """SQLite persistence for :class:`JobChain`, :class:`StageRun`, stage cache and templates.
 
     Accepts either an existing :class:`JobStore` (sharing its connection and lock)
@@ -295,30 +294,11 @@ class ChainStore:
 
     def __init__(self, target: JobStore | str | Path) -> None:
         if isinstance(target, JobStore):
-            self._db = target._db
-            self._lock = target._lock
-            self._owns_db = False
-            self._finalizer = None
+            self._attach_db(target._db, target._lock)
         else:
-            self._lock = threading.RLock()
-            self._db = connect(Path(target))
-            self._owns_db = True
-            self._finalizer = weakref.finalize(self, close_db, self._db)
+            self._open_db(Path(target))
         with self._lock:
             self._db.executescript(CHAIN_SCHEMA)
-
-    def close(self) -> None:
-        if self._owns_db:
-            with self._lock:
-                if self._finalizer is not None:
-                    self._finalizer.detach()
-                close_db(self._db)
-
-    def __enter__(self) -> ChainStore:
-        return self
-
-    def __exit__(self, *_exc: Any) -> None:
-        self.close()
 
     @contextlib.contextmanager
     def _transaction(self) -> Generator[None, None, None]:

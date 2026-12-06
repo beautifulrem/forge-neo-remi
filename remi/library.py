@@ -34,7 +34,8 @@ from typing import Any, Literal
 
 from remi.compare import compare_outputs, diff_parameters, parse_infotext_fields
 from remi.desktop import reveal as reveal
-from remi.files import ID_RE, FileRecord, FileStore, close_db, connect, like_terms, path_inside, transaction
+from remi.files import ID_RE, FileRecord, FileStore, path_inside
+from remi.sqlite_util import SqliteStore, chunks, ensure_columns, like_terms, placeholders, transaction
 from remi.ui.errors import ParamError, ValidationError
 from remi.ui.sentence import Sentence
 
@@ -110,8 +111,6 @@ CREATE INDEX IF NOT EXISTS gallery_meta_starred ON gallery_meta(starred, file_id
 LINEAGE_RELATIONS = ("init_img", "mask", "upscale_from", "retry_of", "reference", "chain_stage")
 MAX_LINEAGE_DEPTH = 8
 MAX_LINEAGE_NODES = 128
-_IN_CHUNK = 500
-"""ids per ``IN (…)`` list (well under SQLite's variable limit)"""
 
 
 MAX_BOARD_NAME = 120
@@ -250,14 +249,12 @@ class GalleryQuery:
     """only outputs directly in the folder of this name (:func:`folder_name`)"""
 
 
-class GalleryIndex:
+class GalleryIndex(SqliteStore):
     def __init__(self, files: FileStore, *, folders: Callable[[], builtins.list[tuple[str, str]]] = output_folders) -> None:
         self._files_ref: weakref.ref[FileStore] = weakref.ref(files)
         self.folders = folders
-        self._lock = threading.RLock()
-        self._db = connect(files.root / "files.db")
+        self._open_db(files.root / "files.db")
         self._ensure_schema()
-        self._finalizer = weakref.finalize(self, close_db, self._db)
         self._synced: int | None = None
         """``PRAGMA data_version`` at the last complete :meth:`sync` (it
         changes when another connection — the file store's — commits)"""
@@ -297,14 +294,7 @@ class GalleryIndex:
             }
             if not (required_tables <= tables and required_indexes <= indexes):
                 self._db.executescript(_SCHEMA)
-            cols = {row[1] for row in self._db.execute("PRAGMA table_info(gallery_meta)").fetchall()}
-            if "missing_since" not in cols:
-                self._db.execute("ALTER TABLE gallery_meta ADD COLUMN missing_since REAL")
-
-    def close(self) -> None:
-        with self._lock:
-            self._finalizer.detach()
-            close_db(self._db)
+            ensure_columns(self._db, "gallery_meta", {"missing_since": "REAL"})
 
     # region Index
 
@@ -681,8 +671,11 @@ class GalleryIndex:
         ids = list(dict.fromkeys(ids))[:MAX_ZIP_FILES]
         if not ids:
             return 0
-        with self._lock:
-            return self._db.execute(f"UPDATE gallery_meta SET starred = ? WHERE file_id IN ({','.join('?' * len(ids))})", (int(starred), *ids)).rowcount
+        updated = 0
+        with self._tx() as db:
+            for chunk in chunks(ids):
+                updated += db.execute(f"UPDATE gallery_meta SET starred = ? WHERE file_id IN ({placeholders(len(chunk))})", (int(starred), *chunk)).rowcount
+        return updated
 
     def delete(self, ids: builtins.list[str], *, delete_files: bool = False) -> int:
         """Remove outputs from the gallery (and from disk with ``delete_files``)."""
@@ -856,12 +849,11 @@ class GalleryIndex:
             if not unique_ids:
                 return 0
             existing: set[str] = set()
-            for start in range(0, len(unique_ids), _IN_CHUNK):
-                chunk = unique_ids[start : start + _IN_CHUNK]
+            for chunk in chunks(unique_ids):
                 existing.update(
                     fid
                     for (fid,) in self._db.execute(
-                        f"SELECT id FROM files WHERE kind = 'output' AND id IN ({','.join('?' * len(chunk))})",
+                        f"SELECT id FROM files WHERE kind = 'output' AND id IN ({placeholders(len(chunk))})",
                         chunk,
                     ).fetchall()
                 )
@@ -885,10 +877,12 @@ class GalleryIndex:
                 raise BoardError(f"no board {board_id!r}", status=404)
             if not unique_ids:
                 return 0
-            removed = self._db.execute(
-                f"DELETE FROM board_items WHERE board_id = ? AND file_id IN ({','.join('?' * len(unique_ids))})",
-                (board_id, *unique_ids),
-            ).rowcount
+            removed = 0
+            for chunk in chunks(unique_ids):
+                removed += self._db.execute(
+                    f"DELETE FROM board_items WHERE board_id = ? AND file_id IN ({placeholders(len(chunk))})",
+                    (board_id, *chunk),
+                ).rowcount
             if removed:
                 self._db.execute("UPDATE boards SET updated = ? WHERE id = ?", (now, board_id))
         return removed
@@ -993,15 +987,13 @@ class GalleryIndex:
 
         mine, other = ("child_id", "parent_id") if up else ("parent_id", "child_id")
         found: dict[str, list[tuple]] = {}
-        for start in range(0, len(ids), _IN_CHUNK):
-            chunk = ids[start : start + _IN_CHUNK]
-            with self._lock:
-                rows = self._db.execute(
-                    f"SELECT a.{mine}, a.{other}, a.relation, a.job_id, a.chain_id, a.stage_index, a.created, {self._NODE_COLUMNS}"
-                    f" FROM asset_lineage a LEFT JOIN files f ON f.id = a.{other} LEFT JOIN gallery_meta g ON g.file_id = a.{other}"
-                    f" WHERE a.{mine} IN ({','.join('?' * len(chunk))})",
-                    chunk,
-                ).fetchall()
+        for chunk in chunks(ids):
+            rows = self._all(
+                f"SELECT a.{mine}, a.{other}, a.relation, a.job_id, a.chain_id, a.stage_index, a.created, {self._NODE_COLUMNS}"
+                f" FROM asset_lineage a LEFT JOIN files f ON f.id = a.{other} LEFT JOIN gallery_meta g ON g.file_id = a.{other}"
+                f" WHERE a.{mine} IN ({placeholders(len(chunk))})",
+                chunk,
+            )
             for row in sorted(rows, key=lambda row: row[6]):
                 found.setdefault(row[0], []).append((*row[1:6], *row[7:]))
         return found
@@ -1095,15 +1087,13 @@ class GalleryIndex:
                     siblings.append(self._node(sibling[0], sibling, relation="same_job", depth=0, iso=iso, edge_job_id=effective_job_id))
         parent_ids = list(dict.fromkeys(edge[0] for edge in own_edges))
         sib_rows: list[tuple] = []
-        for start in range(0, len(parent_ids), _IN_CHUNK):
-            chunk = parent_ids[start : start + _IN_CHUNK]
-            with self._lock:
-                sib_rows += self._db.execute(
-                    f"SELECT DISTINCT a.child_id, a.job_id, a.chain_id, a.stage_index, {self._NODE_COLUMNS}"
-                    " FROM asset_lineage a LEFT JOIN files f ON f.id = a.child_id LEFT JOIN gallery_meta g ON g.file_id = a.child_id"
-                    f" WHERE a.parent_id IN ({','.join('?' * len(chunk))}) AND a.child_id != ?",
-                    (*chunk, file_id),
-                ).fetchall()
+        for chunk in chunks(parent_ids):
+            sib_rows += self._all(
+                f"SELECT DISTINCT a.child_id, a.job_id, a.chain_id, a.stage_index, {self._NODE_COLUMNS}"
+                " FROM asset_lineage a LEFT JOIN files f ON f.id = a.child_id LEFT JOIN gallery_meta g ON g.file_id = a.child_id"
+                f" WHERE a.parent_id IN ({placeholders(len(chunk))}) AND a.child_id != ?",
+                (*chunk, file_id),
+            )
         for sib_id, edge_job_id, chain_id, stage_index, *columns in sib_rows:
             if sib_id not in seen_siblings and len(siblings) < MAX_LINEAGE_NODES:
                 seen_siblings.add(sib_id)

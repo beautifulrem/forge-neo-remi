@@ -22,7 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from remi.files import FileStore, close_db, connect, like_pattern, transaction
+from remi.files import FileStore
+from remi.sqlite_util import SqliteStore, like_pattern, transaction
 from remi.ui.sentence import Sentence
 
 log = logging.getLogger(__name__)
@@ -214,28 +215,15 @@ def _row_to_recipe(row: tuple[Any, ...]) -> Recipe:
     )
 
 
-class RecipeStore:
+class RecipeStore(SqliteStore):
     """SQLite-backed CRUD store for cross-model parameter recipes."""
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
-        self._lock = threading.RLock()
-        self._db = connect(self.path)
+        self._open_db(self.path)
         with self._lock:
             self._db.executescript(_SCHEMA)
             self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
-        self._finalizer = weakref.finalize(self, close_db, self._db)
-
-    def close(self) -> None:
-        with self._lock:
-            self._finalizer.detach()
-            close_db(self._db)
-
-    def __enter__(self) -> RecipeStore:
-        return self
-
-    def __exit__(self, *_exc: Any) -> None:
-        self.close()
 
     def get(self, recipe_id: str) -> Recipe | None:
         with self._lock:

@@ -15,22 +15,54 @@ import contextlib
 import dataclasses
 import hashlib
 import logging
-import math
 import os
 import re
 import secrets
 import sqlite3
-import threading
 import time
-import weakref
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from PIL import Image, PngImagePlugin
 
 from remi.image_meta import clip_infotext, utf8_text
+from remi.sqlite_util import (
+    SqliteStore,
+    chunks,
+    placeholders,
+)
+from remi.sqlite_util import (
+    close_db as close_db,
+)
+from remi.sqlite_util import (
+    connect as connect,
+)
+from remi.sqlite_util import (
+    decode_created_cursor as decode_created_cursor,
+)
+from remi.sqlite_util import (
+    decode_cursor as decode_cursor,
+)
+from remi.sqlite_util import (
+    decode_offset as decode_offset,
+)
+from remi.sqlite_util import (
+    encode_cursor as encode_cursor,
+)
+from remi.sqlite_util import (
+    like_pattern as like_pattern,
+)
+from remi.sqlite_util import (
+    like_terms as like_terms,
+)
+from remi.sqlite_util import (
+    readonly_uri as readonly_uri,
+)
+from remi.sqlite_util import (
+    transaction as transaction,
+)
 
 log = logging.getLogger(__name__)
 
@@ -134,71 +166,6 @@ def clean_name(name: str | None) -> str:
     return base[-200:] or "upload"
 
 
-def encode_cursor(*parts: Any) -> str:
-    return base64.urlsafe_b64encode(":".join(str(part) for part in parts).encode()).decode().rstrip("=")
-
-
-def decode_cursor(cursor: str | None, count: int) -> list[str] | None:
-    if not cursor:
-        return None
-    try:
-        parts = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode().split(":")
-    except (ValueError, UnicodeDecodeError):
-        return None
-    if len(parts) != count or any(not _in_sqlite_range(part) for part in parts):
-        return None
-    return parts
-
-
-_CursorKey = TypeVar("_CursorKey", int, str)
-
-
-def decode_created_cursor(cursor: str | None, key_type: type[_CursorKey]) -> tuple[float, _CursorKey] | None:
-    """Read a creation timestamp plus its numeric or text sort tie-breaker."""
-
-    parts = decode_cursor(cursor, 2)
-    if parts is None:
-        return None
-    try:
-        created, key = float(parts[0]), key_type(parts[1])
-    except ValueError:
-        return None
-    return (created, key) if math.isfinite(created) else None
-
-
-def decode_offset(cursor: str | None) -> int:
-    """The offset of an ``encode_cursor(offset)`` cursor; 0 for none or a
-    malformed one (``"²".isdigit()`` is true, ``int("²")`` raises)."""
-
-    position = decode_cursor(cursor, 1)
-    text = position[0] if position else ""
-    return int(text) if text.isascii() and text.isdigit() else 0
-
-
-def _in_sqlite_range(part: str) -> bool:
-    """False for an integer SQLite cannot bind (a crafted cursor: OverflowError)."""
-
-    try:
-        return -(2**63) <= int(part) < 2**63
-    except ValueError:
-        # not an integer (a name key), unless it is one too long for int() (over 4300 digits)
-        digits = part.strip().lstrip("+-")
-        return not (digits.isascii() and digits.isdigit())
-
-
-def like_pattern(text: str) -> str:
-    """Match literal text anywhere in a SQLite LIKE expression using backslash as ESCAPE."""
-
-    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
-
-
-def like_terms(query: str | None) -> list[str]:
-    """Literal substring patterns for the first eight whitespace-separated terms."""
-
-    return [like_pattern(term) for term in (query or "").split()[:8]]
-
-
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
     id TEXT PRIMARY KEY,
@@ -235,73 +202,7 @@ CREATE INDEX IF NOT EXISTS removed_path_nocase ON removed(path COLLATE NOCASE);
 _COLUMNS = "id, kind, path, name, mime, size, width, height, created, job_id, tab, infotext"
 
 
-def connect(path: Path) -> sqlite3.Connection:
-    """A WAL-mode SQLite connection shared between threads (callers lock)."""
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=30)
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("PRAGMA synchronous=NORMAL")
-    return db
-
-
-def close_db(db: sqlite3.Connection) -> None:
-    """Checkpoint the WAL cleanly (best-effort) and close ``db``."""
-
-    try:
-        if db.in_transaction:
-            with contextlib.suppress(sqlite3.Error):
-                db.execute("ROLLBACK")
-        with contextlib.suppress(sqlite3.Error):
-            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    except sqlite3.ProgrammingError:
-        return
-    finally:
-        with contextlib.suppress(sqlite3.Error):
-            db.close()
-
-
-def readonly_uri(path: str | os.PathLike) -> str:
-    """The ``file:`` URI that opens the SQLite database at ``path`` read-only
-    (``sqlite3.connect(uri, uri=True)``): ``%``, ``?`` and ``#`` in the path
-    are escaped, a Windows drive path becomes ``file:///C:/…`` and a UNC path
-    ``\\\\server\\share\\x.db`` becomes ``file:////server/share/x.db``: SQLite only
-    accepts an empty or ``localhost`` authority, not ``file://server/…``."""
-
-    uri = Path(path).resolve().as_uri()
-    if uri.startswith("file://") and not uri.startswith("file:///"):
-        uri = "file:////" + uri[len("file://") :]
-    return uri + "?mode=ro"
-
-
-@contextlib.contextmanager
-def transaction(db: Any, begin: str = "BEGIN IMMEDIATE") -> Generator[None, None, None]:
-    """``begin`` … ``COMMIT`` around the block (the caller holds the
-    connection's lock). An error in the block rolls back and is raised as it
-    was, even when the rollback fails too; a ``COMMIT`` that fails (a full
-    disk, a busy reader) leaves an open transaction, which is rolled back so
-    the connection takes the next one."""
-
-    db.execute(begin)
-    try:
-        yield
-    except BaseException:
-        if db.in_transaction:
-            try:
-                db.execute("ROLLBACK")
-            except sqlite3.Error:
-                log.warning("rolling back a failed transaction failed too", exc_info=True)
-        raise
-    try:
-        db.execute("COMMIT")
-    except BaseException:
-        if db.in_transaction:
-            with contextlib.suppress(sqlite3.Error):
-                db.execute("ROLLBACK")
-        raise
-
-
-class FileStore:
+class FileStore(SqliteStore):
     """The id → file index plus the upload, output and thumbnail folders
     under ``root``. ``max_upload_bytes`` may be a callable (a live setting).
     ``outputs/`` holds images the save path did not write (saving off); they
@@ -313,10 +214,8 @@ class FileStore:
         self.outputs_dir = self.root / "outputs"
         self.thumbs_dir = self.root / "thumbs"
         self._max_upload = max_upload_bytes
-        self._lock = threading.RLock()
-        self._db = connect(self.root / "files.db")
+        self._open_db(self.root / "files.db")
         self._ensure_schema()
-        self._finalizer = weakref.finalize(self, close_db, self._db)
 
     def _ensure_schema(self) -> None:
         with self._lock:
@@ -347,11 +246,6 @@ class FileStore:
     def max_upload_bytes(self, value: int | Callable[[], int]) -> None:
         self._max_upload = value
 
-    def close(self) -> None:
-        with self._lock:
-            self._finalizer.detach()
-            close_db(self._db)
-
     # region Records
 
     def _record(self, row: tuple | None) -> FileRecord | None:
@@ -381,10 +275,8 @@ class FileStore:
 
         wanted = list(dict.fromkeys(file_id for file_id in file_ids if isinstance(file_id, str) and ID_RE.match(file_id)))
         found: dict[str, FileRecord] = {}
-        for start in range(0, len(wanted), 500):
-            chunk = wanted[start : start + 500]
-            with self._lock:
-                rows = self._db.execute(f"SELECT {_COLUMNS} FROM files WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
+        for chunk in chunks(wanted):
+            rows = self._all(f"SELECT {_COLUMNS} FROM files WHERE id IN ({placeholders(len(chunk))})", chunk)
             for row in rows:
                 record = self._valid_record(FileRecord(*row))
                 if record is not None:

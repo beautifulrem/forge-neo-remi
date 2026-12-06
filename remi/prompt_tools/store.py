@@ -8,16 +8,13 @@ import calendar
 import json
 import os
 import sqlite3
-import threading
 import time
 import uuid
-import weakref
-from collections.abc import Generator, Iterable, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from remi.files import close_db, connect, decode_offset, encode_cursor, like_terms, readonly_uri, transaction
+from remi.sqlite_util import SqliteStore, chunks, decode_offset, encode_cursor, like_terms, placeholders, readonly_uri
 from remi.ui.errors import ParamError, Refused, ValidationError
 from remi.ui.sentence import Sentence
 
@@ -125,11 +122,10 @@ def _collection_name(name: str | None) -> str:
     return name
 
 
-class PromptToolsStore:
+class PromptToolsStore(SqliteStore):
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
-        self._lock = threading.RLock()
-        self._db = connect(self.path)
+        self._open_db(self.path)
         # the searches lower-case the terms in Python; SQLite's lower() folds ASCII letters only
         self._db.create_function("py_lower", 1, lambda text: text.lower() if isinstance(text, str) else text, deterministic=True)
         self._db.row_factory = sqlite3.Row
@@ -137,25 +133,6 @@ class PromptToolsStore:
             self._db.execute("PRAGMA foreign_keys=ON")
             self._db.executescript(_SCHEMA)
             self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
-        self._finalizer = weakref.finalize(self, close_db, self._db)
-
-    def close(self) -> None:
-        with self._lock:
-            self._finalizer.detach()
-            close_db(self._db)
-
-    @contextmanager
-    def _tx(self) -> Generator[sqlite3.Connection, None, None]:
-        with self._lock, transaction(self._db):
-            yield self._db
-
-    def _all(self, sql: str, params: Sequence[Any] = ()) -> list[sqlite3.Row]:
-        with self._lock:
-            return self._db.execute(sql, params).fetchall()
-
-    def _one(self, sql: str, params: Sequence[Any] = ()) -> sqlite3.Row | None:
-        with self._lock:
-            return self._db.execute(sql, params).fetchone()
 
     def meta(self, key: str) -> str | None:
         row = self._one("SELECT value FROM meta WHERE key = ?", (key,))
@@ -205,10 +182,8 @@ class PromptToolsStore:
         column = "uses_neg" if negative else "uses_pos"
         since = time.time() - max_age_days * 86400 if max_age_days > 0 else 0
         found: dict[str, int] = {}
-        for start in range(0, len(names), 500):
-            chunk = names[start : start + 500]
-            marks = ",".join("?" * len(chunk))
-            for row in self._all(f"SELECT name, {column} AS n FROM usage WHERE type = ? AND last_used >= ? AND name IN ({marks})", (type, since, *chunk)):
+        for chunk in chunks(names):
+            for row in self._all(f"SELECT name, {column} AS n FROM usage WHERE type = ? AND last_used >= ? AND name IN ({placeholders(len(chunk))})", (type, since, *chunk)):
                 if row["n"]:
                     found[row["name"]] = int(row["n"])
         return found
@@ -594,10 +569,8 @@ class PromptToolsStore:
     def cached_translations(self, provider: str, target: str, texts: Iterable[str]) -> dict[str, str]:
         texts = list(dict.fromkeys(texts))
         found: dict[str, str] = {}
-        for start in range(0, len(texts), 500):
-            chunk = texts[start : start + 500]
-            marks = ",".join("?" * len(chunk))
-            for row in self._all(f"SELECT text, translation FROM translations WHERE provider = ? AND target = ? AND text IN ({marks})", (provider, target, *chunk)):
+        for chunk in chunks(texts):
+            for row in self._all(f"SELECT text, translation FROM translations WHERE provider = ? AND target = ? AND text IN ({placeholders(len(chunk))})", (provider, target, *chunk)):
                 found[row["text"]] = row["translation"]
         return found
 
