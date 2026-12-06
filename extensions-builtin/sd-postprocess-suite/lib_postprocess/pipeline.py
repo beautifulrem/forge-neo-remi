@@ -299,86 +299,50 @@ def _resolve_file(v):
     return getattr(v, "name", None)
 
 
+def _apply_lut_stage(arr: np.ndarray, v: dict) -> np.ndarray:
+    path = _resolve_file(v["lut_file"])
+    if not path:
+        return arr
+    cached = _load_lut(path)
+    if cached is None:
+        return arr
+    lut, dmin, dmax = cached
+    return E.apply_lut(arr, lut, dmin, dmax, strength=v["strength"])
+
+
+_STAGE_DISPATCH = {
+    "descreen": lambda arr, v: E.descreen(arr, strength=v["strength"], protect=v["protect"], threshold=v["threshold"], notch_radius=int(v["notch_radius"]), mode=v["mode"]),
+    "lens_distortion": lambda arr, v: E.lens_distortion(arr, k=v["k"]),
+    "tone": lambda arr, v: E.tone(arr, exposure=v["exposure"], brightness=v["brightness"], contrast=v["contrast"], gamma=v["gamma"], black=v["black"], white=v["white"], highlights=v["highlights"], shadows=v["shadows"]),
+    "color": lambda arr, v: E.color(arr, saturation=v["saturation"], vibrance=v["vibrance"], hue=v["hue"], temperature=v["temperature"], tint=v["tint"]),
+    "color_balance": lambda arr, v: E.color_balance(arr, sh=(v["sh_r"], v["sh_g"], v["sh_b"]), mid=(v["mid_r"], v["mid_g"], v["mid_b"]), hi=(v["hi_r"], v["hi_g"], v["hi_b"])),
+    "split_tone": lambda arr, v: E.split_tone(arr, shadow_color=hex2rgb(v["shadow_color"]), highlight_color=hex2rgb(v["highlight_color"]), balance=v["balance"], strength=v["strength"]),
+    "lut": _apply_lut_stage,
+    "blur": lambda arr, v: E.blur(arr, radius=v["radius"], kind=v["kind"]),
+    "sharpen": lambda arr, v: E.sharpen(arr, amount=v["amount"], radius=v["radius"], threshold=v["threshold"]),
+    "bloom": lambda arr, v: E.bloom(arr, threshold=v["threshold"], radius=v["radius"], intensity=v["intensity"]),
+    "halation": lambda arr, v: E.halation(arr, threshold=v["threshold"], radius=v["radius"], intensity=v["intensity"], tint=hex2rgb(v["tint"])),
+    "chromatic": lambda arr, v: E.chromatic_aberration(arr, amount=v["amount"], radial=v["radial"]),
+    "vignette": lambda arr, v: E.vignette(arr, amount=v["amount"], radius=v["radius"], feather=v["feather"], roundness=v["roundness"]),
+    "film_grain": lambda arr, v: E.film_grain(arr, intensity=v["intensity"], size=v["size"], colored=v["colored"], shadow_weight=v["shadow_weight"], seed=int(v["seed"])),
+    "noise": lambda arr, v: E.add_noise(arr, intensity=v["intensity"], kind=v["kind"], seed=int(v["seed"])),
+    "scanlines": lambda arr, v: E.scanlines(arr, intensity=v["intensity"], thickness=int(v["thickness"]), gap=int(v["gap"])),
+    "sepia": lambda arr, v: E.sepia(arr, strength=v["strength"]),
+    "duotone": lambda arr, v: E.duotone(arr, dark=hex2rgb(v["dark"]), light=hex2rgb(v["light"]), strength=v["strength"]),
+    "posterize": lambda arr, v: E.posterize(arr, levels=int(v["levels"])),
+    "pixelate": lambda arr, v: E.pixelate(arr, block=int(v["block"])),
+    "edge": lambda arr, v: E.edge_detect(arr, strength=v["strength"], invert=v["invert"]),
+    "sketch": lambda arr, v: E.sketch(arr, strength=v["strength"], radius=v["radius"]),
+    "comic": lambda arr, v: E.comic(arr, levels=int(v["levels"]), edge_strength=v["edge_strength"], edge_threshold=v["edge_threshold"]),
+    "light_leak": lambda arr, v: E.light_leak(arr, color_rgb=hex2rgb(v["color"]), angle=v["angle"], position=v["position"], width=v["width"], intensity=v["intensity"], blend=v["blend"]),
+    "lens_flare": lambda arr, v: E.lens_flare(arr, x=v["x"], y=v["y"], intensity=v["intensity"], color_rgb=hex2rgb(v["color"]), ghosts=int(v["ghosts"])),
+    "jpeg_crush": lambda arr, v: E.jpeg_crush(arr, quality=int(v["quality"])),
+}
+
+
 def apply_stage(effect: str, arr: np.ndarray, v: dict) -> np.ndarray:
-    if effect == "descreen":
-        return E.descreen(arr, strength=v["strength"], protect=v["protect"],
-                          threshold=v["threshold"], notch_radius=int(v["notch_radius"]),
-                          mode=v["mode"])
-    if effect == "lens_distortion":
-        return E.lens_distortion(arr, k=v["k"])
-    if effect == "tone":
-        return E.tone(arr, exposure=v["exposure"], brightness=v["brightness"],
-                     contrast=v["contrast"], gamma=v["gamma"], black=v["black"],
-                     white=v["white"], highlights=v["highlights"], shadows=v["shadows"])
-    if effect == "color":
-        return E.color(arr, saturation=v["saturation"], vibrance=v["vibrance"],
-                      hue=v["hue"], temperature=v["temperature"], tint=v["tint"])
-    if effect == "color_balance":
-        return E.color_balance(arr, sh=(v["sh_r"], v["sh_g"], v["sh_b"]),
-                              mid=(v["mid_r"], v["mid_g"], v["mid_b"]),
-                              hi=(v["hi_r"], v["hi_g"], v["hi_b"]))
-    if effect == "split_tone":
-        return E.split_tone(arr, shadow_color=hex2rgb(v["shadow_color"]),
-                           highlight_color=hex2rgb(v["highlight_color"]),
-                           balance=v["balance"], strength=v["strength"])
-    if effect == "lut":
-        path = _resolve_file(v["lut_file"])
-        if not path:
-            return arr
-        cached = _load_lut(path)
-        if cached is None:
-            return arr
-        lut, dmin, dmax = cached
-        return E.apply_lut(arr, lut, dmin, dmax, strength=v["strength"])
-    if effect == "blur":
-        return E.blur(arr, radius=v["radius"], kind=v["kind"])
-    if effect == "sharpen":
-        return E.sharpen(arr, amount=v["amount"], radius=v["radius"], threshold=v["threshold"])
-    if effect == "bloom":
-        return E.bloom(arr, threshold=v["threshold"], radius=v["radius"], intensity=v["intensity"])
-    if effect == "halation":
-        return E.halation(arr, threshold=v["threshold"], radius=v["radius"],
-                         intensity=v["intensity"], tint=hex2rgb(v["tint"]))
-    if effect == "chromatic":
-        return E.chromatic_aberration(arr, amount=v["amount"], radial=v["radial"])
-    if effect == "vignette":
-        return E.vignette(arr, amount=v["amount"], radius=v["radius"],
-                         feather=v["feather"], roundness=v["roundness"])
-    if effect == "film_grain":
-        return E.film_grain(arr, intensity=v["intensity"], size=v["size"],
-                           colored=v["colored"], shadow_weight=v["shadow_weight"],
-                           seed=int(v["seed"]))
-    if effect == "noise":
-        return E.add_noise(arr, intensity=v["intensity"], kind=v["kind"], seed=int(v["seed"]))
-    if effect == "scanlines":
-        return E.scanlines(arr, intensity=v["intensity"], thickness=int(v["thickness"]),
-                          gap=int(v["gap"]))
-    if effect == "sepia":
-        return E.sepia(arr, strength=v["strength"])
-    if effect == "duotone":
-        return E.duotone(arr, dark=hex2rgb(v["dark"]), light=hex2rgb(v["light"]),
-                        strength=v["strength"])
-    if effect == "posterize":
-        return E.posterize(arr, levels=int(v["levels"]))
-    if effect == "pixelate":
-        return E.pixelate(arr, block=int(v["block"]))
-    if effect == "edge":
-        return E.edge_detect(arr, strength=v["strength"], invert=v["invert"])
-    if effect == "sketch":
-        return E.sketch(arr, strength=v["strength"], radius=v["radius"])
-    if effect == "comic":
-        return E.comic(arr, levels=int(v["levels"]), edge_strength=v["edge_strength"],
-                      edge_threshold=v["edge_threshold"])
-    if effect == "light_leak":
-        return E.light_leak(arr, color_rgb=hex2rgb(v["color"]), angle=v["angle"],
-                           position=v["position"], width=v["width"],
-                           intensity=v["intensity"], blend=v["blend"])
-    if effect == "lens_flare":
-        return E.lens_flare(arr, x=v["x"], y=v["y"], intensity=v["intensity"],
-                           color_rgb=hex2rgb(v["color"]), ghosts=int(v["ghosts"]))
-    if effect == "jpeg_crush":
-        return E.jpeg_crush(arr, quality=int(v["quality"]))
-    return arr
+    fn = _STAGE_DISPATCH.get(effect)
+    return arr if fn is None else fn(arr, v)
 
 
 def unflatten(args: list) -> tuple:

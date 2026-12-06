@@ -206,14 +206,19 @@ def _bilinear(channel, mapx, mapy):
     return top * (1 - wy) + bot * wy
 
 
-def lens_distortion(arr, k=0.0):
-    if k == 0:
-        return arr
-    h, w = arr.shape[:2]
+def _normalized_grid(h: int, w: int):
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
     nx = (xx - cx) / max(cx, 1.0)
     ny = (yy - cy) / max(cy, 1.0)
+    return cx, cy, nx, ny
+
+
+def lens_distortion(arr, k=0.0):
+    if k == 0:
+        return arr
+    h, w = arr.shape[:2]
+    cx, cy, nx, ny = _normalized_grid(h, w)
     r2 = nx * nx + ny * ny
     f = 1.0 + k * r2
     mapx = np.clip(cx + nx * f * cx, 0, w - 1)
@@ -238,10 +243,7 @@ def vignette(arr, amount=0.5, radius=0.8, feather=0.5, roundness=1.0):
     if amount == 0:
         return arr
     h, w = arr.shape[:2]
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
-    nx = (xx - cx) / max(cx, 1.0)
-    ny = (yy - cy) / max(cy, 1.0)
+    _, _, nx, ny = _normalized_grid(h, w)
     # roundness: 1.0 -> circle, lower -> follows aspect ratio
     ar = w / max(h, 1)
     nx = nx * (ar ** (1.0 - roundness))
