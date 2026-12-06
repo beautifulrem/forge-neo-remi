@@ -378,8 +378,10 @@ def collect_structured_advice(p, *, opts=None) -> list[AdviceItem]:
         if cap.structured_advice is not None:
             items.extend(_call_advice_fn(cap.structured_advice, p, opts=opts))
         elif cap.workflow_advice is not None:
-            for msg in _call_advice_fn(cap.workflow_advice, p, opts=opts):
-                items.append(AdviceItem(code=f"{cap.name}.advice", severity="warning", message=msg if isinstance(msg, str) else str(msg)))
+            items.extend(
+                AdviceItem(code=f"{cap.name}.advice", severity="warning", message=msg if isinstance(msg, str) else str(msg))
+                for msg in _call_advice_fn(cap.workflow_advice, p, opts=opts)
+            )
     return items
 
 

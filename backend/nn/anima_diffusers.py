@@ -236,7 +236,7 @@ def _dir_primary_safetensors(directory: str) -> str | None:
         index = _read_json(os.path.join(directory, name))
         weight_map = index.get("weight_map") if index else None
         if isinstance(weight_map, dict) and weight_map:
-            first_shard = sorted(set(weight_map.values()))[0]
+            first_shard = min(weight_map.values())
             candidate = os.path.join(directory, first_shard)
             if os.path.isfile(candidate):
                 return candidate

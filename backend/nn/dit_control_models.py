@@ -40,7 +40,7 @@ def strip_control_prefix(state_dict: Mapping[str, Any]) -> dict[str, Any]:
         return dict(state_dict)
     for prefix in _CONTROL_PREFIXES:
         if any(k.startswith((f"{prefix}control_blocks.", f"{prefix}control_img_in.", f"{prefix}control_all_x_embedder.")) for k in state_dict):
-            return {k[len(prefix) :] if k.startswith(prefix) else k: v for k, v in state_dict.items()}
+            return {k.removeprefix(prefix): v for k, v in state_dict.items()}
     return dict(state_dict)
 
 

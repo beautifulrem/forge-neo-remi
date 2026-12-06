@@ -81,14 +81,16 @@ def validate_vgl_prompt(vgl: Mapping[str, Any]) -> list[str]:
     if not isinstance(vgl, Mapping):
         return [Sentence("The VGL prompt must be a JSON object.")]
 
-    issues: list[str] = []
-    for field in VGL_REQUIRED_FIELDS:
-        if field not in vgl:
-            issues.append(Sentence("The VGL prompt lacks the required field '{{field}}'.", field=field))
-
-    for field in ("short_description", "style_medium"):
-        if field in vgl and (not isinstance(vgl[field], str) or not vgl[field].strip()):
-            issues.append(Sentence("VGL field '{{field}}' must be a non-empty string.", field=field))
+    issues: list[str] = [
+        Sentence("The VGL prompt lacks the required field '{{field}}'.", field=field)
+        for field in VGL_REQUIRED_FIELDS
+        if field not in vgl
+    ]
+    issues.extend(
+        Sentence("VGL field '{{field}}' must be a non-empty string.", field=field)
+        for field in ("short_description", "style_medium")
+        if field in vgl and (not isinstance(vgl[field], str) or not vgl[field].strip())
+    )
 
     if "objects" in vgl:
         objs = vgl["objects"]

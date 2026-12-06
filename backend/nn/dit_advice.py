@@ -79,16 +79,17 @@ def _active_lora_names_from_prompts(prompts: list[str]) -> list[str]:
 def _prompt_and_checkpoint_names(p) -> tuple[str, list[str]]:
     sd_model = getattr(p, "sd_model", None)
     ckpt_name = str(getattr(getattr(sd_model, "sd_checkpoint_info", None), "name", "") or "")
-    texts: list[str] = []
-    for prompt_text in (
-        getattr(p, "prompt", None),
-        getattr(p, "hr_prompt", None),
-        *(getattr(p, "all_prompts", None) or ()),
-        *(getattr(p, "prompts", None) or ()),
-        *(getattr(p, "hr_prompts", None) or ()),
-    ):
-        if isinstance(prompt_text, str) and prompt_text:
-            texts.append(prompt_text)
+    texts = [
+        prompt_text
+        for prompt_text in (
+            getattr(p, "prompt", None),
+            getattr(p, "hr_prompt", None),
+            *(getattr(p, "all_prompts", None) or ()),
+            *(getattr(p, "prompts", None) or ()),
+            *(getattr(p, "hr_prompts", None) or ()),
+        )
+        if isinstance(prompt_text, str) and prompt_text
+    ]
     lora_names = _active_lora_names_from_prompts(texts)
     return ckpt_name, lora_names
 
