@@ -695,18 +695,31 @@ def run_synthetic_quantization_suite(
     bf16_med_ms = statistics.median(bf16_times)
     results: dict[str, Any] = {}
 
-    if "bf16" in formats:
-        results["bf16"] = {
+    def _quant_entry(
+        storage_bytes: int,
+        times: list[float],
+        mem: dict[str, Any],
+        out: torch.Tensor,
+        *,
+        extra: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        med_ms = statistics.median(times)
+        entry: dict[str, Any] = {
             "status": "ok",
-            "storage_mb": round(bf16_storage_bytes / (1024 * 1024), 3),
-            "compression_vs_bf16": 1.0,
-            "ms_per_step_median": round(bf16_med_ms, 4),
-            "ms_per_step_p95": round(percentile(bf16_times, 95.0), 4),
-            "speedup_vs_bf16": 1.0,
-            "peak_device_mb": bf16_mem.get("device_peak_mb", bf16_mem["device_allocated_mb"]),
-            "peak_rss_mb": bf16_mem["rss_mb"],
-            **compute_tensor_fidelity(ref_out, ref_out),
+            **(extra or {}),
+            "storage_mb": round(storage_bytes / (1024 * 1024), 3),
+            "compression_vs_bf16": round(bf16_storage_bytes / max(storage_bytes, 1), 2),
+            "ms_per_step_median": round(med_ms, 4),
+            "ms_per_step_p95": round(percentile(times, 95.0), 4),
+            "speedup_vs_bf16": round(bf16_med_ms / max(med_ms, 1e-6), 3),
+            "peak_device_mb": mem.get("device_peak_mb", mem["device_allocated_mb"]),
+            "peak_rss_mb": mem["rss_mb"],
+            **compute_tensor_fidelity(out, ref_out),
         }
+        return entry
+
+    if "bf16" in formats:
+        results["bf16"] = _quant_entry(bf16_storage_bytes, bf16_times, bf16_mem, ref_out)
 
     # Mixed-precision formats via backend.operations_mixed_precision
     mp_specs = {
@@ -736,20 +749,8 @@ def run_synthetic_quantization_suite(
 
                 _mps_dequant_cache.reset_stats()
                 out, times, mem = _measure_linear_callable(lambda _l=layer: _l(x_dev), device, warmup=warmup, steps=steps)
-                med_ms = statistics.median(times)
                 cache_stats = mps_dequant_cache_stats()
-                entry: dict[str, Any] = {
-                    "status": "ok",
-                    "native_gemm": not full_mm,
-                    "storage_mb": round(storage_bytes / (1024 * 1024), 3),
-                    "compression_vs_bf16": round(bf16_storage_bytes / max(storage_bytes, 1), 2),
-                    "ms_per_step_median": round(med_ms, 4),
-                    "ms_per_step_p95": round(percentile(times, 95.0), 4),
-                    "speedup_vs_bf16": round(bf16_med_ms / max(med_ms, 1e-6), 3),
-                    "peak_device_mb": mem.get("device_peak_mb", mem["device_allocated_mb"]),
-                    "peak_rss_mb": mem["rss_mb"],
-                    **compute_tensor_fidelity(out, ref_out),
-                }
+                entry = _quant_entry(storage_bytes, times, mem, out, extra={"native_gemm": not full_mm})
                 if device.type == "mps":
                     total_lookups = cache_stats["hits"] + cache_stats["misses"]
                     entry["mps_cache_hit_rate"] = round(cache_stats["hits"] / max(total_lookups, 1), 4)
@@ -761,7 +762,7 @@ def run_synthetic_quantization_suite(
                         _, uncached_times, _ = _measure_linear_callable(lambda _l=layer: _l(x_dev), device, warmup=1, steps=max(4, steps // 2))
                         uncached_med = statistics.median(uncached_times)
                         entry["mps_uncached_ms_median"] = round(uncached_med, 4)
-                        entry["mps_cache_speedup"] = round(uncached_med / max(med_ms, 1e-6), 3)
+                        entry["mps_cache_speedup"] = round(uncached_med / max(entry["ms_per_step_median"], 1e-6), 3)
                     finally:
                         if prev_env is None:
                             os.environ.pop("REMI_MPS_DEQUANT_CACHE_MB", None)
@@ -794,19 +795,7 @@ def run_synthetic_quantization_suite(
                     return F.linear(x_dev, w_dq, b_base_dev)
 
                 out, times, mem = _measure_linear_callable(_gguf_run, device, warmup=warmup, steps=steps)
-                med_ms = statistics.median(times)
-                results[fmt] = {
-                    "status": "ok",
-                    "native_gemm": False,
-                    "storage_mb": round(storage_bytes / (1024 * 1024), 3),
-                    "compression_vs_bf16": round(bf16_storage_bytes / max(storage_bytes, 1), 2),
-                    "ms_per_step_median": round(med_ms, 4),
-                    "ms_per_step_p95": round(percentile(times, 95.0), 4),
-                    "speedup_vs_bf16": round(bf16_med_ms / max(med_ms, 1e-6), 3),
-                    "peak_device_mb": mem.get("device_peak_mb", mem["device_allocated_mb"]),
-                    "peak_rss_mb": mem["rss_mb"],
-                    **compute_tensor_fidelity(out, ref_out),
-                }
+                results[fmt] = _quant_entry(storage_bytes, times, mem, out, extra={"native_gemm": False})
                 del q_t
             except Exception as exc:
                 results[fmt] = {"status": "unsupported", "reason": f"{type(exc).__name__}: {exc}"}
@@ -836,20 +825,7 @@ def run_synthetic_quantization_suite(
                     return F.linear(x_dev, w_dq, b_base_dev)
 
                 out, times, mem = _measure_linear_callable(_w4a4_run, device, warmup=warmup, steps=max(4, steps // 2))
-                med_ms = statistics.median(times)
-                results[fmt] = {
-                    "status": "ok",
-                    "native_gemm": False,
-                    "layout": "TensorCoreConvRotW4A4Layout",
-                    "storage_mb": round(storage_bytes / (1024 * 1024), 3),
-                    "compression_vs_bf16": round(bf16_storage_bytes / max(storage_bytes, 1), 2),
-                    "ms_per_step_median": round(med_ms, 4),
-                    "ms_per_step_p95": round(percentile(times, 95.0), 4),
-                    "speedup_vs_bf16": round(bf16_med_ms / max(med_ms, 1e-6), 3),
-                    "peak_device_mb": mem.get("device_peak_mb", mem["device_allocated_mb"]),
-                    "peak_rss_mb": mem["rss_mb"],
-                    **compute_tensor_fidelity(out, ref_out),
-                }
+                results[fmt] = _quant_entry(storage_bytes, times, mem, out, extra={"native_gemm": False, "layout": "TensorCoreConvRotW4A4Layout"})
                 del qdata, scale
             except Exception as exc:
                 results[fmt] = {"status": "unsupported", "reason": f"{type(exc).__name__}: {exc}"}
