@@ -60,11 +60,10 @@ describe("third-party notices", () => {
     expect(cssImportedPackages(css)).toEqual(expect.arrayContaining(["tailwindcss", "tw-animate-css"]))
   })
 
-  // `motion/react` only re-exports framer-motion: no module of `motion` itself reaches the bundle
-  it("lists every runtime dependency, including one whose modules all re-export another package", async () => {
+  it("lists every runtime dependency from package.json", async () => {
     const manifest = JSON.parse(await readFile(path.resolve(import.meta.dirname, "../package.json"), "utf8"))
     const names = runtimeDependencies(manifest)
-    expect(names).toEqual(expect.arrayContaining(["motion", "react", "@base-ui/react"]))
+    expect(names).toEqual(expect.arrayContaining(["react", "@base-ui/react", "zustand"]))
     expect(names).not.toContain("vite")
     expect(runtimeDependencies({ devDependencies: { vite: "8" } })).toEqual([])
   })

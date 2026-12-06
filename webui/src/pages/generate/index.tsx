@@ -4,7 +4,7 @@
  * sticky run controls | stage | history. Tablets: parameters | stage with a
  * history strip. Phones: one column with the run controls stuck to the bottom.
  */
-import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "@/components/icons"
+import { PanelLeftClose, PanelLeftOpen } from "@/components/icons"
 import { Suspense, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useClientOption } from "@/api/app-options"
@@ -166,11 +166,11 @@ function ParamsFallback() {
 function PaneToggle({ collapsed, side, onToggle }: { collapsed: boolean; side: "left" | "right"; onToggle: () => void }) {
   const { t } = useTranslation()
   const label = side === "left" ? (collapsed ? t("Show parameters") : t("Hide parameters")) : collapsed ? t("Show history") : t("Hide history")
-  const Icon = side === "left" ? (collapsed ? PanelLeftOpen : PanelLeftClose) : collapsed ? PanelRightOpen : PanelRightClose
+  const Icon = collapsed ? PanelLeftOpen : PanelLeftClose
   return (
     // an action named for what it does next (Show / Hide), so not a toggle as well
     <Button variant="ghost" size="icon-sm" aria-label={label} title={label} onClick={onToggle}>
-      <Icon />
+      <Icon mirrored={side === "right"} />
     </Button>
   )
 }

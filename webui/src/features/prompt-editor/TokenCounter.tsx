@@ -3,7 +3,6 @@
  * server after typing pauses. Requests are cancelled when superseded and
  * never block typing; the last count stays visible while the next loads.
  */
-import NumberFlow from "@number-flow/react"
 import { useTranslation } from "react-i18next"
 import { useClientOption } from "@/api/app-options"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -43,7 +42,7 @@ export function TokenCounter(props: TokenCounterProps) {
       >
         {known ? (
           <>
-            <NumberFlow value={tokens} className="font-medium text-foreground" />
+            <span className="font-medium text-foreground">{tokens}</span>
             <span>/{max}</span>
           </>
         ) : (

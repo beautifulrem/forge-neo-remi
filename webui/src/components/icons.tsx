@@ -1,30 +1,15 @@
 /**
  * The app's icon set: Phosphor (MIT), under the names the code already used
  * (they started as Lucide's). One place to choose a glyph for a meaning.
- * Plain re-exports, one module per glyph, so each icon lands in the chunk
- * that draws it. The weight and size defaults come from `IconDefaults`
- * (`bold`: Phosphor's regular is too faint at the 14–16 px the UI draws most
- * icons); pass `weight="fill"` for a current selection.
+ * Pure re-exports only (no runtime statements), one module per glyph, so each
+ * icon lands in the chunk that draws it. Global weight/size defaults live in
+ * `IconDefaults` (`bold`: Phosphor's regular is too faint at 14–16 px); only
+ * nav-rail glyphs keep `regular`/`fill` weights (`vite.config.ts`).
  */
-import { SidebarSimpleIcon as SidebarSimple } from "@phosphor-icons/react/dist/csr/SidebarSimple"
-import { IconContext } from "@phosphor-icons/react/dist/lib/context"
 import type { Icon, IconProps } from "@phosphor-icons/react/dist/lib/types"
-import type { ReactNode } from "react"
 
 export type { IconProps }
 export type IconComponent = Icon
-
-const DEFAULTS: IconProps = { weight: "bold", size: 24 }
-
-export function IconDefaults({ children }: { children: ReactNode }) {
-  return <IconContext value={DEFAULTS}>{children}</IconContext>
-}
-
-// The right-hand panel toggles: the left one's glyph, mirrored.
-export function PanelRightClose(props: IconProps) {
-  return <SidebarSimple mirrored {...props} />
-}
-export const PanelRightOpen = PanelRightClose
 
 export { WarningIcon as AlertTriangle } from "@phosphor-icons/react/dist/csr/Warning"
 export { ArchiveIcon as Archive } from "@phosphor-icons/react/dist/csr/Archive"

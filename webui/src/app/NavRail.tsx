@@ -1,6 +1,5 @@
 /** Slim left navigation rail (desktop) and bottom bar (mobile). */
 import { Ellipsis } from "@/components/icons"
-import * as m from "motion/react-m"
 import { Suspense, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -69,10 +68,9 @@ function RailLink({ item, active }: { item: NavItem; active: boolean }) {
         {/* registered on the bar: a flat peg notch on the rail's edge */}
         {/* the current page's tile moves to the page picked */}
         {active ? (
-          <m.span
-            layoutId="rail-current"
+          <span
             aria-hidden
-            className="absolute inset-0 rounded-md bg-rail-active before:absolute before:inset-y-2 before:-left-2 before:w-0.5 before:rounded-r-full before:bg-rail-current"
+            className="absolute inset-0 rounded-md bg-rail-active motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150 before:absolute before:inset-y-2 before:-left-2 before:w-0.5 before:rounded-r-full before:bg-rail-current"
           />
         ) : null}
         <Icon className="relative size-5" weight={active ? "fill" : "regular"} aria-hidden />

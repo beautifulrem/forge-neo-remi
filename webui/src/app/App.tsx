@@ -18,7 +18,7 @@ import { useAppearance, useApplyAppearance } from "@/lib/theme"
 import { type Command, formatShortcut, isPaletteKey, useCommands, useRegisterCommands } from "./commands"
 import { Header } from "./Header"
 import { availableLocales } from "./locales"
-import { MotionRoot } from "./MotionRoot"
+import { IconDefaults } from "@/components/IconDefaults"
 import { BottomBar, NavRail } from "./NavRail"
 import { routeTitle } from "./route-title"
 import { documentTitle } from "./document-title"
@@ -134,7 +134,7 @@ function AppShell() {
 
   return (
     <DirectionProvider direction={direction}>
-      <MotionRoot>
+      <IconDefaults>
       <TooltipProvider delay={400}>
         <a
           href="#main"
@@ -198,7 +198,7 @@ function AppShell() {
         <AppToaster />
         <ServerControlHost />
       </TooltipProvider>
-      </MotionRoot>
+      </IconDefaults>
     </DirectionProvider>
   )
 }

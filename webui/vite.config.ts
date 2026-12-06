@@ -233,25 +233,38 @@ function licenseComments(source: string): string[] {
 }
 
 /**
- * Phosphor ships every icon in six weights; the app draws three (`bold`, `regular`, `fill`; see
- * src/components/icons.tsx). Drop the others from each icon's definitions: about half of every
- * icon's bytes, in the first load as much as anywhere.
+ * Phosphor ships every icon in six weights. Almost every icon in the UI renders in `bold` only
+ * (see `src/components/IconDefaults.tsx`); only the nav-rail and page icons (`src/app/routes.tsx`,
+ * `src/app/icons.ts`, `src/app/NavRail.tsx`) ever switch to `regular`/`fill`. Drop unused weights
+ * per icon def, and mark the pure re-export barrel `src/components/icons.tsx` side-effect-free so
+ * lazy-only icons land in the lazy chunks that draw them instead of `shell`.
  */
-const PHOSPHOR_WEIGHTS = new Set(["bold", "regular", "fill"])
+const PHOSPHOR_BOLD_ONLY = new Set(["bold"])
+const PHOSPHOR_NAV_WEIGHTS = new Set(["bold", "regular", "fill"])
+const PHOSPHOR_NAV_DEFS = new Set([
+  "BookOpen", "BracketsCurly", "CalendarDots", "Camera", "Cards", "ChartLine", "Cpu", "Cube",
+  "Database", "DotsThree", "FileMagnifyingGlass", "Flask", "FrameCorners", "Gauge", "Gear",
+  "GitMerge", "GridNine", "Image", "Images", "ListChecks", "ListNumbers", "MagicWand",
+  "PaintBrush", "Palette", "PuzzlePiece", "Scroll", "SlidersHorizontal", "Stack", "Tag",
+  "TerminalWindow", "Wrench",
+])
 function phosphorWeights(): Plugin {
   const entry = /\n {2}\[\n {4}"(\w+)",/g
   return {
     name: "remi-phosphor-weights",
     enforce: "pre",
     transform(code, id) {
-      if (!/@phosphor-icons[\\/]react[\\/]dist[\\/]defs[\\/]/.test(id)) return null
+      if (/[\\/]src[\\/]components[\\/]icons\.tsx$/.test(id)) return { code, map: null, moduleSideEffects: false }
+      const defMatch = /@phosphor-icons[\\/]react[\\/]dist[\\/]defs[\\/]([^.\\/]+)\./.exec(id)
+      if (!defMatch) return null
+      const allowed = PHOSPHOR_NAV_DEFS.has(defMatch[1]!) ? PHOSPHOR_NAV_WEIGHTS : PHOSPHOR_BOLD_ONLY
       const starts = [...code.matchAll(entry)]
       const end = code.lastIndexOf("\n]);")
       if (starts.length === 0 || end < 0) return null
       const head = code.slice(0, starts[0]!.index)
       const kept = starts
         .map((match, i) => ({ weight: match[1]!, body: code.slice(match.index, i + 1 < starts.length ? starts[i + 1]!.index : end).replace(/,\s*$/, "") }))
-        .filter((part) => PHOSPHOR_WEIGHTS.has(part.weight))
+        .filter((part) => allowed.has(part.weight))
         .map((part) => part.body)
       return { code: `${head}${kept.join(",")}${code.slice(end)}`, map: null }
     },
