@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import safetensors
@@ -544,6 +544,27 @@ def register_dit_lora_key(key_map: dict[str, object], bare: str, target: object)
     key_map[f"lora_unet_{flat}"] = target
     key_map[f"lycoris_{flat}"] = target
     key_map[f"lora_transformer_{flat}"] = target
+
+
+def register_split_dit_lora_key(
+    key_map: dict[str, object],
+    sd: Mapping[str, torch.Tensor],
+    fused_bare: str,
+    part_keys: Sequence[str],
+) -> None:
+    """Map a fused LoRA weight key onto split checkpoint tensors via ``SplitTargets``."""
+
+    if not all(k in sd for k in part_keys):
+        return
+    from modules_forge.packages.comfy.lora import SplitTargets
+
+    offset = 0
+    targets = []
+    for k in part_keys:
+        dim = int(sd[k].shape[0])
+        targets.append((k, offset, dim))
+        offset += dim
+    register_dit_lora_key(key_map, fused_bare, SplitTargets(targets=tuple(targets), slice_dim=0, full_dim=offset))
 
 
 def dit_lora_key_map(sd: Mapping[str, Any]) -> dict[str, object]:

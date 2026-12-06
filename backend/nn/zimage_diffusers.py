@@ -29,6 +29,7 @@ from backend.nn.anima_diffusers import (
     load_diffusers_transformer_dir,
     load_diffusers_vae_dir,
     register_dit_lora_key,
+    register_split_dit_lora_key,
 )
 from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip_prefix
 
@@ -207,8 +208,6 @@ def zimage_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
     and split ``attention.to_q`` / ``to_k`` / ``to_v`` as well as
     ``all_x_embedder.2-1`` / ``all_final_layer.2-1`` aliases."""
 
-    from modules_forge.packages.comfy.lora import SplitTargets
-
     key_map: dict[str, object] = {}
 
     for k in sd:
@@ -235,20 +234,8 @@ def zimage_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
                 register_dit_lora_key(key_map, f"{stem}.{name}", (k, (0, i * third, third)))
         elif native.endswith(".attention.to_q"):
             # Split checkpoint: map fused qkv LoRAs via SplitTargets
-            k_key = k[: -len(".to_q.weight")] + ".to_k.weight"
-            v_key = k[: -len(".to_q.weight")] + ".to_v.weight"
-            if k_key in sd and v_key in sd:
-                qd, kd, vd = int(sd[k].shape[0]), int(sd[k_key].shape[0]), int(sd[v_key].shape[0])
-                stem = native[: -len(".to_q")]
-                register_dit_lora_key(
-                    key_map,
-                    f"{stem}.qkv",
-                    SplitTargets(
-                        targets=((k, 0, qd), (k_key, qd, kd), (v_key, qd + kd, vd)),
-                        slice_dim=0,
-                        full_dim=qd + kd + vd,
-                    ),
-                )
+            prefix = k[: -len(".to_q.weight")]
+            register_split_dit_lora_key(key_map, sd, f"{native[: -len('.to_q')]}.qkv", (k, f"{prefix}.to_k.weight", f"{prefix}.to_v.weight"))
 
     return key_map
 

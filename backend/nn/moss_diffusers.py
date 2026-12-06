@@ -27,6 +27,7 @@ from backend.nn.anima_diffusers import (
     load_diffusers_vae_dir,
     normalize_qwen_vl_key,
     register_dit_lora_key,
+    register_split_dit_lora_key,
 )
 from backend.nn.dit_registry import (  # noqa: F401 -- backward-compat re-export
     diffusers_checkpoint_info,
@@ -114,8 +115,6 @@ def moss_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
       (emitted by some DMD2 / Diffusers trainers).
     """
 
-    from modules_forge.packages.comfy.lora import SplitTargets
-
     key_map: dict[str, object] = {}
 
     for k in sd:
@@ -130,20 +129,8 @@ def moss_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
             for i, proj in enumerate(("q", "k", "v")):
                 register_dit_lora_key(key_map, f"{stem}.{proj}", (k, (0, i * third, third)))
         elif bare.endswith(".proj.q"):
-            k_key = k[: -len(".q.weight")] + ".k.weight"
-            v_key = k[: -len(".q.weight")] + ".v.weight"
-            if k_key in sd and v_key in sd:
-                qd, kd, vd = int(sd[k].shape[0]), int(sd[k_key].shape[0]), int(sd[v_key].shape[0])
-                stem = bare[: -len(".q")]
-                register_dit_lora_key(
-                    key_map,
-                    f"{stem}.qkv",
-                    SplitTargets(
-                        targets=((k, 0, qd), (k_key, qd, kd), (v_key, qd + kd, vd)),
-                        slice_dim=0,
-                        full_dim=qd + kd + vd,
-                    ),
-                )
+            prefix = k[: -len(".q.weight")]
+            register_split_dit_lora_key(key_map, sd, f"{bare[: -len('.q')]}.qkv", (k, f"{prefix}.k.weight", f"{prefix}.v.weight"))
         elif bare.endswith(".proj.ffn_up_gate"):
             half = int(sd[k].shape[0]) // 2
             stem = bare[: -len(".ffn_up_gate")]

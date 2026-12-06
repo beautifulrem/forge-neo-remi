@@ -34,6 +34,7 @@ from backend.nn.anima_diffusers import (
     load_diffusers_transformer_dir,
     load_diffusers_vae_dir,
     register_dit_lora_key,
+    register_split_dit_lora_key,
 )
 
 DIFFUSERS_CLASS = "QwenImage21Transformer2DModel"
@@ -201,8 +202,6 @@ def qwen21_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
     ``diffusion_model.*`` weights — bidirectionally bridging fused
     ``img_mlp.gate_up`` and unfused ``img_mlp.gate_layer`` + ``img_mlp.proj``."""
 
-    from modules_forge.packages.comfy.lora import SplitTargets
-
     key_map: dict[str, object] = {}
 
     for k in sd:
@@ -222,19 +221,7 @@ def qwen21_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
             # Unfused Diffusers / Unsloth checkpoint: accept fused ComfyUI /
             # ai-toolkit ``img_mlp.gate_up`` LoRAs via SplitTargets.
             proj_key = k[: -len(".gate_layer.weight")] + ".proj.weight"
-            if proj_key in sd:
-                g_dim = int(sd[k].shape[0])
-                p_dim = int(sd[proj_key].shape[0])
-                stem = bare[: -len(".gate_layer")]
-                register_dit_lora_key(
-                    key_map,
-                    f"{stem}.gate_up",
-                    SplitTargets(
-                        targets=((k, 0, g_dim), (proj_key, g_dim, p_dim)),
-                        slice_dim=0,
-                        full_dim=g_dim + p_dim,
-                    ),
-                )
+            register_split_dit_lora_key(key_map, sd, f"{bare[: -len('.gate_layer')]}.gate_up", (k, proj_key))
 
     return key_map
 
