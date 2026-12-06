@@ -166,8 +166,6 @@ def active_control_family() -> str:
     if bool(getattr(dynamic_args, "zimage", False)):
         return "zimage"
     try:
-        import sys
-
         sd_models = sys.modules.get("modules.sd_models")
         sd_model = getattr(getattr(sd_models, "model_data", None), "sd_model", None) if sd_models else None
         if sd_model is not None:
@@ -254,7 +252,7 @@ def _control_block_indices(sd: Mapping[str, Any]) -> list[int]:
     return sorted({int(k.split(".")[1]) for k in sd if k.startswith("control_blocks.") and len(k.split(".")) > 2 and k.split(".")[1].isdigit()})
 
 
-def _normalize_control_block_sd(sd: Mapping[str, torch.Tensor], *, nested_block_key: str) -> dict[str, torch.Tensor]:
+def _normalize_control_block_sd(sd: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     """Accept both ``control_blocks.{i}.block.<sub...>`` and flat ``control_blocks.{i}.<sub...>``."""
 
     out: dict[str, torch.Tensor] = {}
@@ -267,13 +265,61 @@ def _normalize_control_block_sd(sd: Mapping[str, torch.Tensor], *, nested_block_
             out[k] = v
             continue
         idx, tail = parts[1], parts[2]
-        if tail.startswith(("before_proj.", "after_proj.", "block.")):
-            out[k] = v
-        elif tail.startswith(nested_block_key):
-            out[f"control_blocks.{idx}.block.{tail}"] = v
-        else:
-            out[f"control_blocks.{idx}.block.{tail}"] = v
+        out[k if tail.startswith(("before_proj.", "after_proj.", "block.")) else f"control_blocks.{idx}.block.{tail}"] = v
     return out
+
+
+def _parse_control_layers(meta: Mapping[str, Any], *, n_ctrl: int, num_base_layers: int) -> list[int]:
+    if "control_layers" in meta:
+        raw = meta["control_layers"]
+        if isinstance(raw, str):
+            return [int(x.strip()) for x in raw.strip("[]").split(",") if x.strip()]
+        return [int(x) for x in raw]
+    step = max(1, num_base_layers // max(1, n_ctrl))
+    return [i * step for i in range(n_ctrl)]
+
+
+def _assemble_inpaint_control(
+    ctrl: torch.Tensor,
+    *,
+    mask: torch.Tensor | None,
+    masked_latent: torch.Tensor | None,
+    patch_size: int | None = None,
+) -> torch.Tensor:
+    b, _c, h, w = ctrl.shape
+    if mask is None:
+        m = torch.zeros((b, 1, h, w), device=ctrl.device, dtype=ctrl.dtype)
+    else:
+        m = _latent_mask(mask, h, w)
+        if m.shape[0] != b:
+            m = m[:1].expand(b, -1, -1, -1)
+        m = m.to(device=ctrl.device, dtype=ctrl.dtype)
+    if masked_latent is None:
+        ml = torch.zeros_like(ctrl)
+    else:
+        ml = pad_to_patch_size(masked_latent, (patch_size, patch_size)) if patch_size is not None else masked_latent
+        if ml.shape[-2:] != (h, w):
+            ml = F.interpolate(ml.float(), size=(h, w), mode="bilinear", align_corners=False)
+        if ml.shape[0] != b:
+            ml = ml[:1].expand(b, -1, -1, -1)
+        ml = ml.to(device=ctrl.device, dtype=ctrl.dtype)
+    return torch.cat([ctrl, m, ml], dim=1)
+
+
+def _target_layers_for_dit(control_layers: list[int], num_dit_layers: int) -> list[int]:
+    if all(0 <= idx < num_dit_layers for idx in control_layers):
+        return list(control_layers)
+    n_ctrl = len(control_layers)
+    step = max(1, num_dit_layers // max(1, n_ctrl))
+    return [min(num_dit_layers - 1, i * step) for i in range(n_ctrl)]
+
+
+def _instantiate_from_normalized_sd(cls, sd: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None):
+    cfg = cls.infer_config(sd, metadata)
+    dtype = next((v.dtype for v in sd.values() if isinstance(v, torch.Tensor) and v.is_floating_point()), torch.float32)
+    model = cls(**cfg, _device=torch.device("meta"), _dtype=dtype)
+    model.load_state_dict(sd, strict=True, assign=True)
+    return model.eval().requires_grad_(False)
 
 
 class Qwen21FunControlNet(nn.Module):
@@ -354,7 +400,7 @@ class Qwen21FunControlNet(nn.Module):
 
     @staticmethod
     def infer_config(state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        sd = _normalize_control_block_sd(strip_control_prefix(state_dict), nested_block_key="attn.")
+        sd = _normalize_control_block_sd(strip_control_prefix(state_dict))
         meta = metadata or {}
 
         img_in_w = sd.get("control_img_in.weight")
@@ -380,16 +426,7 @@ class Qwen21FunControlNet(nn.Module):
             raise ValueError("Qwen21FunControlNet checkpoint contains no control_blocks")
         n_ctrl = len(ctrl_indices)
         num_base_layers = int(meta.get("control_num_base_layers", max(32, n_ctrl * 2) if n_ctrl == 16 else n_ctrl * 2))
-        if "control_layers" in meta:
-            raw_layers = meta["control_layers"]
-            if isinstance(raw_layers, str):
-                control_layers = [int(x.strip()) for x in raw_layers.strip("[]").split(",") if x.strip()]
-            else:
-                control_layers = [int(x) for x in raw_layers]
-        else:
-            # Even layers [0, 2, 4, ..., 30] on 32-layer Qwen-Image-2.1
-            step = max(1, num_base_layers // n_ctrl)
-            control_layers = [i * step for i in range(n_ctrl)]
+        control_layers = _parse_control_layers(meta, n_ctrl=n_ctrl, num_base_layers=num_base_layers)
 
         latent_channels = (control_in_dim - 1) // 2 if control_in_dim % 2 == 1 and control_in_dim > 1 else control_in_dim
         use_before_proj = "control_blocks.0.before_proj.weight" in sd
@@ -417,12 +454,8 @@ class Qwen21FunControlNet(nn.Module):
 
     @classmethod
     def from_state_dict(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> Qwen21FunControlNet:
-        sd = _normalize_control_block_sd(strip_control_prefix(state_dict), nested_block_key="attn.")
-        cfg = cls.infer_config(sd, metadata)
-        dtype = next((v.dtype for v in sd.values() if isinstance(v, torch.Tensor) and v.is_floating_point()), torch.float32)
-        model = cls(**cfg, _device=torch.device("meta"), _dtype=dtype)
-        model.load_state_dict(sd, strict=True, assign=True)
-        return model.eval().requires_grad_(False)
+        sd = _normalize_control_block_sd(strip_control_prefix(state_dict))
+        return _instantiate_from_normalized_sd(cls, sd, metadata)
 
     def build_control_input(
         self,
@@ -437,37 +470,17 @@ class Qwen21FunControlNet(nn.Module):
         ``[control_latent (64), mask (1), masked_latent (64)]``.
         """
 
-        b, c, h, w = control_latent.shape
+        c = control_latent.shape[1]
         if c == self.control_in_dim:
             return control_latent
         if self.control_in_dim == 2 * self.latent_channels + 1:
             if c != self.latent_channels:
                 raise ValueError(f"Expected control_latent with {self.latent_channels} channels, got {c}")
-            if mask is None:
-                m = torch.zeros((b, 1, h, w), device=control_latent.device, dtype=control_latent.dtype)
-            else:
-                m = _latent_mask(mask, h, w)
-                if m.shape[0] != b:
-                    m = m[:1].expand(b, -1, -1, -1)
-                m = m.to(device=control_latent.device, dtype=control_latent.dtype)
-            if masked_latent is None:
-                ml = torch.zeros_like(control_latent)
-            else:
-                ml = masked_latent
-                if ml.shape[-2:] != (h, w):
-                    ml = F.interpolate(ml.float(), size=(h, w), mode="bilinear", align_corners=False)
-                if ml.shape[0] != b:
-                    ml = ml[:1].expand(b, -1, -1, -1)
-                ml = ml.to(device=control_latent.device, dtype=control_latent.dtype)
-            return torch.cat([control_latent, m, ml], dim=1)
+            return _assemble_inpaint_control(control_latent, mask=mask, masked_latent=masked_latent)
         raise ValueError(f"Control latent channels {c} incompatible with control_in_dim={self.control_in_dim}")
 
     def target_layers_for_dit(self, num_dit_layers: int) -> list[int]:
-        if all(0 <= idx < num_dit_layers for idx in self.control_layers):
-            return list(self.control_layers)
-        n_ctrl = len(self.control_layers)
-        step = max(1, num_dit_layers // max(1, n_ctrl))
-        return [min(num_dit_layers - 1, i * step) for i in range(n_ctrl)]
+        return _target_layers_for_dit(self.control_layers, num_dit_layers)
 
     def forward(
         self,
@@ -587,7 +600,7 @@ def normalize_zimage_control_state_dict(state_dict: Mapping[str, torch.Tensor]) 
 
         out[nk] = v
 
-    return _normalize_control_block_sd(out, nested_block_key="attention.")
+    return _normalize_control_block_sd(out)
 
 
 class ZImageFunControlNet(nn.Module):
@@ -701,15 +714,7 @@ class ZImageFunControlNet(nn.Module):
             raise ValueError("ZImageFunControlNet checkpoint contains no control_blocks")
         n_ctrl = len(ctrl_indices)
         num_base_layers = int(meta.get("control_num_base_layers", max(30, n_ctrl * 2) if n_ctrl == 15 else n_ctrl * 2))
-        if "control_layers" in meta:
-            raw_layers = meta["control_layers"]
-            if isinstance(raw_layers, str):
-                control_layers = [int(x.strip()) for x in raw_layers.strip("[]").split(",") if x.strip()]
-            else:
-                control_layers = [int(x) for x in raw_layers]
-        else:
-            step = max(1, num_base_layers // n_ctrl)
-            control_layers = [i * step for i in range(n_ctrl)]
+        control_layers = _parse_control_layers(meta, n_ctrl=n_ctrl, num_base_layers=num_base_layers)
 
         use_before_proj = "control_blocks.0.before_proj.weight" in sd
         use_after_proj = "control_blocks.0.after_proj.weight" in sd
@@ -734,12 +739,7 @@ class ZImageFunControlNet(nn.Module):
 
     @classmethod
     def from_state_dict(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> ZImageFunControlNet:
-        sd = normalize_zimage_control_state_dict(state_dict)
-        cfg = cls.infer_config(sd, metadata)
-        dtype = next((v.dtype for v in sd.values() if isinstance(v, torch.Tensor) and v.is_floating_point()), torch.float32)
-        model = cls(**cfg, _device=torch.device("meta"), _dtype=dtype)
-        model.load_state_dict(sd, strict=True, assign=True)
-        return model.eval().requires_grad_(False)
+        return _instantiate_from_normalized_sd(cls, normalize_zimage_control_state_dict(state_dict), metadata)
 
     def build_control_input(
         self,
@@ -757,34 +757,14 @@ class ZImageFunControlNet(nn.Module):
         if c == per_patch_expected:
             combined = ctrl
         elif per_patch_expected == 2 * self.latent_channels + 1 and c == self.latent_channels:
-            if mask is None:
-                m = torch.zeros((b, 1, h, w), device=ctrl.device, dtype=ctrl.dtype)
-            else:
-                m = _latent_mask(mask, h, w)
-                if m.shape[0] != b:
-                    m = m[:1].expand(b, -1, -1, -1)
-                m = m.to(device=ctrl.device, dtype=ctrl.dtype)
-            if masked_latent is None:
-                ml = torch.zeros_like(ctrl)
-            else:
-                ml = pad_to_patch_size(masked_latent, (p, p))
-                if ml.shape[-2:] != (h, w):
-                    ml = F.interpolate(ml.float(), size=(h, w), mode="bilinear", align_corners=False)
-                if ml.shape[0] != b:
-                    ml = ml[:1].expand(b, -1, -1, -1)
-                ml = ml.to(device=ctrl.device, dtype=ctrl.dtype)
-            combined = torch.cat([ctrl, m, ml], dim=1)
+            combined = _assemble_inpaint_control(ctrl, mask=mask, masked_latent=masked_latent, patch_size=p)
         else:
             raise ValueError(f"Z-Image control channels {c} incompatible with control_in_dim={self.control_in_dim} (patch_size={p})")
 
         return combined.view(b, combined.shape[1], h // p, p, w // p, p).permute(0, 2, 4, 3, 5, 1).flatten(3).flatten(1, 2)
 
     def target_layers_for_dit(self, num_dit_layers: int) -> list[int]:
-        if all(0 <= idx < num_dit_layers for idx in self.control_layers):
-            return list(self.control_layers)
-        n_ctrl = len(self.control_layers)
-        step = max(1, num_dit_layers // max(1, n_ctrl))
-        return [min(num_dit_layers - 1, i * step) for i in range(n_ctrl)]
+        return _target_layers_for_dit(self.control_layers, num_dit_layers)
 
     def forward(
         self,
@@ -907,10 +887,8 @@ class ZImageFunVXControlNet(nn.Module):
         latent_channels = (per_patch - 1) // 2 if per_patch % 2 == 1 and per_patch > 1 else per_patch
         n_ctrl = len({int(k.split(".")[1]) for k in sd if k.startswith("control_layers_blocks.")})
         n_ref = len({int(k.split(".")[1]) for k in sd if k.startswith("control_noise_refiner.")})
-        control_layers = None
-        if "control_layers" in meta:
-            raw = meta["control_layers"]
-            control_layers = [int(x.strip()) for x in raw.strip("[]").split(",") if x.strip()] if isinstance(raw, str) else [int(x) for x in raw]
+        num_base_layers = int(meta.get("control_num_base_layers", 30))
+        control_layers = _parse_control_layers(meta, n_ctrl=n_ctrl, num_base_layers=num_base_layers) if "control_layers" in meta else None
         return {
             "dim": dim,
             "n_heads": n_heads,
@@ -923,19 +901,14 @@ class ZImageFunVXControlNet(nn.Module):
             "n_control_layers": n_ctrl,
             "n_refiner_layers": n_ref,
             "refiner_gated": "control_noise_refiner.0.before_proj.weight" in sd,
-            "num_base_layers": int(meta.get("control_num_base_layers", 30)),
+            "num_base_layers": num_base_layers,
             "control_layers": control_layers,
             "control_context_scale": float(meta.get("control_context_scale", 1.0)),
         }
 
     @classmethod
     def from_state_dict(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> ZImageFunVXControlNet:
-        sd = cls.normalize_state_dict(state_dict)
-        cfg = cls.infer_config(state_dict, metadata)
-        dtype = next((v.dtype for v in sd.values() if isinstance(v, torch.Tensor) and v.is_floating_point()), torch.float32)
-        model = cls(**cfg, _device=torch.device("meta"), _dtype=dtype)
-        model.load_state_dict(sd, strict=True, assign=True)
-        return model.eval().requires_grad_(False)
+        return _instantiate_from_normalized_sd(cls, cls.normalize_state_dict(state_dict), metadata)
 
     def build_control_input(self, control_latent: torch.Tensor, *, mask: torch.Tensor | None = None, masked_latent: torch.Tensor | None = None) -> torch.Tensor:
         # VideoX-Fun's mask channel is 1 where the image is kept (1 - inpaint mask)
@@ -1653,8 +1626,6 @@ class DiTControlNetUnionPatcher:
         if masked_latent is not None:
             masked_latent = masked_latent.to(device=device, dtype=dtype)
 
-        if self._patch is not None:
-            self._patch.detach()
         patch_cls = ZImageFunVXPatch if isinstance(self.control_model, ZImageFunVXControlNet) else FunControlNetUnionPatch
         self._patch = patch_cls(
             self.control_model,
