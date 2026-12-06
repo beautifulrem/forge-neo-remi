@@ -40,7 +40,7 @@ def exposure_warnings(cmd_opts: Any) -> list[str]:
     """Risky combinations of launch flags, printed at startup
     (``docs/remi-webui/security.md``, "Running exposed")."""
 
-    from modules import extension_route_guard as guard
+    from remi.server import guard
 
     warnings: list[str] = []
     exposed = not guard._is_loopback_only(cmd_opts)

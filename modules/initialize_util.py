@@ -4,8 +4,6 @@ import re
 import signal
 import sys
 
-import starlette
-
 from modules.timer import startup_timer
 
 
@@ -162,49 +160,3 @@ def configure_opts_onchange():
     shared.opts.onchange("fibo1_do_reference", clear_references)
     shared.opts.onchange("zimage_do_reference", clear_references)
     startup_timer.record("opts onchange")
-
-
-UNCOMPRESSED_PATHS = ("/api/v2/files/", "/api/v2/thumbs/")
-"""Already compressed media (images, videos): not worth gzipping."""
-
-
-class GZipExceptMedia:
-    """``GZipMiddleware``, except for :data:`UNCOMPRESSED_PATHS`."""
-
-    def __init__(self, app, minimum_size: int = 1000):
-        from starlette.middleware.gzip import GZipMiddleware
-
-        self.app = app
-        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
-
-    async def __call__(self, scope, receive, send):
-        from starlette._utils import get_route_path
-
-        if scope["type"] == "http" and get_route_path(scope).startswith(UNCOMPRESSED_PATHS):
-            await self.app(scope, receive, send)
-        else:
-            await self.gzip(scope, receive, send)
-
-
-def setup_middleware(app):
-    app.user_middleware.insert(0, starlette.middleware.Middleware(GZipExceptMedia, minimum_size=1000))
-    configure_cors_middleware(app)
-    app.build_middleware_stack()  # rebuild middleware stack on-the-fly
-
-
-def configure_cors_middleware(app):
-    from starlette.middleware.cors import CORSMiddleware
-
-    from modules.shared_cmd_options import cmd_opts
-
-    cors_options = {
-        "allow_methods": ["*"],
-        "allow_headers": ["*"],
-        "allow_credentials": True,
-    }
-    if cmd_opts.cors_allow_origins:
-        cors_options["allow_origins"] = cmd_opts.cors_allow_origins.split(",")
-    if cmd_opts.cors_allow_origins_regex:
-        cors_options["allow_origin_regex"] = cmd_opts.cors_allow_origins_regex
-
-    app.user_middleware.insert(0, starlette.middleware.Middleware(CORSMiddleware, **cors_options))

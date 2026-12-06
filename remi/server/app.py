@@ -321,27 +321,49 @@ def snapshot_events(services: Services) -> list[dict[str, Any]]:
     return events
 
 
-def _no_credentials_for_every_origin(app: FastAPI) -> None:
-    """With a wildcard CORS origin (``--cors-allow-origins=*`` or a regex that
-    admits every origin) the CORS middleware sends no ``Allow-Credentials``:
-    with it, Starlette answers a request that carries a cookie with the
-    requesting origin and ``Allow-Credentials: true``, so every web site could
-    read the answers with the user's login. Only origins listed exactly get
-    credentials, and then only without a wildcard next to them. (The stack is
-    built at the first request, from ``user_middleware``.)"""
+UNCOMPRESSED_PATHS = ("/api/v2/files/", "/api/v2/thumbs/")
+"""Already compressed media (images, videos): not worth gzipping."""
+
+
+class GZipExceptMedia:
+    """``GZipMiddleware``, except for :data:`UNCOMPRESSED_PATHS`."""
+
+    def __init__(self, app: Any, minimum_size: int = 1000) -> None:
+        from starlette.middleware.gzip import GZipMiddleware
+
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and route_path(scope).startswith(UNCOMPRESSED_PATHS):
+            await self.app(scope, receive, send)
+        else:
+            await self.gzip(scope, receive, send)
+
+
+def _configure_middleware(app: FastAPI) -> None:
+    """Install GZip, CORS (no ``Allow-Credentials`` on wildcard origins), and
+    outermost security headers in a single middleware stack."""
 
     from starlette.middleware.cors import CORSMiddleware
 
-    from modules import extension_route_guard
     from modules.shared_cmd_options import cmd_opts
+    from remi.server import guard
 
-    if not extension_route_guard.cors_allows_every_origin(cmd_opts):
-        return
-    for middleware in app.user_middleware:
-        if middleware.cls is CORSMiddleware:
-            middleware.kwargs["allow_credentials"] = False
-    if app.middleware_stack is not None:
-        app.middleware_stack = app.build_middleware_stack()
+    app.user_middleware.insert(0, Middleware(GZipExceptMedia, minimum_size=1000))
+    # With a wildcard CORS origin (* or regex admitting every site) never send
+    # Allow-Credentials, or any site could read answers with the user's cookie.
+    cors_options: dict[str, Any] = {
+        "allow_methods": ["*"],
+        "allow_headers": ["*"],
+        "allow_credentials": not guard.cors_allows_every_origin(cmd_opts),
+    }
+    if cmd_opts.cors_allow_origins:
+        cors_options["allow_origins"] = cmd_opts.cors_allow_origins.split(",")
+    if cmd_opts.cors_allow_origins_regex:
+        cors_options["allow_origin_regex"] = cmd_opts.cors_allow_origins_regex
+    app.user_middleware.insert(0, Middleware(CORSMiddleware, **cors_options))
+    app.user_middleware.insert(0, Middleware(BaseHeadersMiddleware))
 
 
 def _cmd_flag(name: str) -> bool:
@@ -446,11 +468,7 @@ def create_app(
 
         spa = Spa(auth, spa_dir, theme=getattr(shared.cmd_opts, "theme", None))
     app.add_middleware(SecurityMiddleware, auth=auth, login_page=spa.login_page if spa is not None else None)
-    from modules import initialize_util
-
-    initialize_util.setup_middleware(app)
-    _no_credentials_for_every_origin(app)
-    app.user_middleware.insert(0, Middleware(BaseHeadersMiddleware))  # outside upstream's CORS (the stack is built on the first request)
+    _configure_middleware(app)
 
     # the fallback of every request no route matched (routes extensions add later still win)
     app.router.default = spa if spa is not None else RetiredApis(app.router.default)  # type: ignore[assignment]

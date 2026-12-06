@@ -373,7 +373,7 @@ def refusal(auth: Auth, scope: Scope, *, cross_site_check: bool = True, require_
     """``(status, reason)`` when the request must be refused. Stores the
     logged-in user in ``scope["state"]["remi_user"]``."""
 
-    from modules import extension_route_guard as guard
+    from remi.server import guard
 
     conn = HTTPConnection(scope)
     # Before the credentials are checked: a refused request is no login attempt (a DNS-rebinding
@@ -400,7 +400,7 @@ def refusal(auth: Auth, scope: Scope, *, cross_site_check: bool = True, require_
 
 
 def _api_auth() -> str | None:
-    from modules import extension_route_guard as guard
+    from remi.server import guard
 
     return getattr(guard._cmd_opts(), "api_auth", None) or None
 
@@ -409,7 +409,7 @@ def api_auth_refusal(conn: HTTPConnection) -> tuple[int, str] | None:
     """``--api-auth`` Basic login (``/sdapi``; the docs without ``--auth``),
     throttled per client like the WebUI login."""
 
-    from modules import extension_route_guard as guard
+    from remi.server import guard
 
     client = client_key(conn)
     if API_AUTH_THROTTLE.throttled(client):
@@ -429,7 +429,7 @@ def sdapi_refusal(auth: Auth, scope: Scope) -> tuple[int, str] | None:
     proxy or tunnel on this machine. ``--api-no-auth-on-localhost`` lets API
     clients on this machine in without it, as with the old WebUI."""
 
-    from modules import extension_route_guard as guard
+    from remi.server import guard
 
     api_auth = _api_auth()
     refused = refusal(auth, scope, require_login=not api_auth and not guard.local_api_client_exempt(HTTPConnection(scope)))
@@ -461,7 +461,7 @@ _INLINE_SCRIPT_RE = re.compile(rb"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", r
 def frame_ancestors() -> str:
     """``'self'`` plus the literal ``--cors-allow-origins`` (they may embed the UI)."""
 
-    from modules import extension_route_guard as guard
+    from remi.server import guard
 
     origins = [origin for origin in guard._cors_origins(guard._cmd_opts()) if re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+", origin)] if guard._cmd_opts() is not None else []
     return " ".join(["'self'", *origins])
@@ -613,7 +613,7 @@ class SecurityMiddleware:
 
 
 def _cross_site(scope: Scope, conn: HTTPConnection) -> bool:
-    from modules import extension_route_guard as guard
+    from remi.server import guard
 
     class _Request:
         method = scope.get("method") if scope["type"] == "http" else None
