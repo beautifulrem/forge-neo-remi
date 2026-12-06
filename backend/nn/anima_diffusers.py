@@ -131,41 +131,50 @@ def _map_wan_resnet(rest: str) -> str:
     return rest
 
 
+def _map_wan_vae_common_key(key: str) -> str | None:
+    """Map shared Diffusers Wan/Qwen21 VAE keys (quant convs, conv_in/out, norm_out, mid_block)."""
+
+    if key.startswith("quant_conv."):
+        return "conv1." + key[len("quant_conv.") :]
+    if key.startswith("post_quant_conv."):
+        return "conv2." + key[len("post_quant_conv.") :]
+    if not key.startswith(("encoder.", "decoder.")):
+        return None
+    side, rest = key.split(".", 1)
+    if rest.startswith("conv_in."):
+        return f"{side}.conv1.{rest[len('conv_in.') :]}"
+    if rest.startswith("norm_out."):
+        return f"{side}.head.0.{rest[len('norm_out.') :]}"
+    if rest.startswith("conv_out."):
+        return f"{side}.head.2.{rest[len('conv_out.') :]}"
+    if rest.startswith("mid_block."):
+        mid = rest[len("mid_block.") :]
+        if mid.startswith("resnets.0."):
+            return f"{side}.middle.0.{_map_wan_resnet(mid[len('resnets.0.') :])}"
+        if mid.startswith("attentions.0."):
+            return f"{side}.middle.1.{mid[len('attentions.0.') :]}"
+        if mid.startswith("resnets.1."):
+            return f"{side}.middle.2.{_map_wan_resnet(mid[len('resnets.1.') :])}"
+    return None
+
+
 def convert_diffusers_wan_vae(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     """Convert Diffusers 3D Wan/QwenImage VAE keys (194 keys) to native ``WanVAE`` keys."""
 
     out: dict[str, torch.Tensor] = {}
     for key, value in state_dict.items():
-        new_key = key
-        if key.startswith("quant_conv."):
-            new_key = "conv1." + key[len("quant_conv.") :]
-        elif key.startswith("post_quant_conv."):
-            new_key = "conv2." + key[len("post_quant_conv.") :]
-        elif key.startswith(("encoder.", "decoder.")):
-            side, rest = key.split(".", 1)
-            if rest.startswith("conv_in."):
-                new_key = f"{side}.conv1.{rest[len('conv_in.') :]}"
-            elif rest.startswith("norm_out."):
-                new_key = f"{side}.head.0.{rest[len('norm_out.') :]}"
-            elif rest.startswith("conv_out."):
-                new_key = f"{side}.head.2.{rest[len('conv_out.') :]}"
-            elif rest.startswith("mid_block."):
-                mid = rest[len("mid_block.") :]
-                if mid.startswith("resnets.0."):
-                    new_key = f"{side}.middle.0.{_map_wan_resnet(mid[len('resnets.0.') :])}"
-                elif mid.startswith("attentions.0."):
-                    new_key = f"{side}.middle.1.{mid[len('attentions.0.') :]}"
-                elif mid.startswith("resnets.1."):
-                    new_key = f"{side}.middle.2.{_map_wan_resnet(mid[len('resnets.1.') :])}"
-            elif side == "encoder" and rest.startswith("down_blocks."):
-                parts = rest.split(".", 2)
-                if len(parts) == 3 and parts[1].isdigit():
-                    new_key = f"encoder.downsamples.{parts[1]}.{_map_wan_resnet(parts[2])}"
-            elif side == "decoder" and rest.startswith("up_blocks."):
-                parts = rest.split(".", 3)
-                if len(parts) == 4 and parts[1].isdigit():
-                    stage = int(parts[1])
-                    kind, tail = parts[2], parts[3]
+        new_key = _map_wan_vae_common_key(key)
+        if new_key is None:
+            new_key = key
+            if key.startswith("encoder.down_blocks."):
+                parts = key.split(".", 3)
+                if len(parts) == 4 and parts[2].isdigit():
+                    new_key = f"encoder.downsamples.{parts[2]}.{_map_wan_resnet(parts[3])}"
+            elif key.startswith("decoder.up_blocks."):
+                parts = key.split(".", 4)
+                if len(parts) == 5 and parts[2].isdigit():
+                    stage = int(parts[2])
+                    kind, tail = parts[3], parts[4]
                     if kind == "resnets" and "." in tail:
                         r_idx, sub = tail.split(".", 1)
                         if r_idx.isdigit():

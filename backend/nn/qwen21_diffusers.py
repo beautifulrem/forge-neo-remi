@@ -24,7 +24,8 @@ import torch
 
 from backend.nn.anima_diffusers import (
     _DIFFUSERS_INDEX_FILES,
-    _WAN_RESNET_MAP,
+    _map_wan_resnet,
+    _map_wan_vae_common_key,
     _read_json,
     diffusers_primary_file,
     is_pipeline_diffusers_dir,
@@ -69,17 +70,16 @@ def is_diffusers_qwen21_vae(state_dict: dict) -> bool:
     )
 
 
-def _map_qwen21_resnet(rest: str) -> str:
-    for src, dst in _WAN_RESNET_MAP:
-        if rest.startswith(src):
-            return dst + rest[len(src) :]
-    return rest
-
-
 def _maybe_unsqueeze_causal_conv(raw_key: str, value: torch.Tensor) -> torch.Tensor:
     if value.ndim == 4 and raw_key.endswith(_CAUSAL_CONV_SUFFIXES):
         return value.unsqueeze(2)
     return value
+
+
+_QWEN21_SIDE_SPEC = {
+    "encoder": ("down_blocks.", "downsamples", "downsampler", 2),
+    "decoder": ("up_blocks.", "upsamples", "upsampler", 3),
+}
 
 
 def convert_diffusers_qwen21_vae(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -88,46 +88,26 @@ def convert_diffusers_qwen21_vae(state_dict: dict[str, torch.Tensor]) -> dict[st
 
     # Count resnet blocks per stage so the trailing downsampler / upsampler
     # lands at the exact Sequential slot regardless of num_res_blocks.
-    enc_resnets: dict[int, int] = {}
-    dec_resnets: dict[int, int] = {}
+    resnets_by_side: dict[str, dict[int, int]] = {"encoder": {}, "decoder": {}}
     for key in state_dict:
-        if key.startswith("encoder.down_blocks.") and ".resnets." in key:
-            parts = key.split(".")
-            if len(parts) >= 5 and parts[2].isdigit() and parts[4].isdigit():
-                stage, r_idx = int(parts[2]), int(parts[4])
-                enc_resnets[stage] = max(enc_resnets.get(stage, 0), r_idx + 1)
-        elif key.startswith("decoder.up_blocks.") and ".resnets." in key:
-            parts = key.split(".")
-            if len(parts) >= 5 and parts[2].isdigit() and parts[4].isdigit():
-                stage, r_idx = int(parts[2]), int(parts[4])
-                dec_resnets[stage] = max(dec_resnets.get(stage, 0), r_idx + 1)
+        if ".resnets." not in key:
+            continue
+        parts = key.split(".")
+        if len(parts) >= 5 and parts[0] in _QWEN21_SIDE_SPEC and parts[1] == _QWEN21_SIDE_SPEC[parts[0]][0][:-1] and parts[2].isdigit() and parts[4].isdigit():
+            counts = resnets_by_side[parts[0]]
+            stage, r_idx = int(parts[2]), int(parts[4])
+            counts[stage] = max(counts.get(stage, 0), r_idx + 1)
 
     out: dict[str, torch.Tensor] = {}
     for key, raw_value in state_dict.items():
         value = _maybe_unsqueeze_causal_conv(key, raw_value)
-        new_key = key
-
-        if key.startswith("quant_conv."):
-            new_key = "conv1." + key[len("quant_conv.") :]
-        elif key.startswith("post_quant_conv."):
-            new_key = "conv2." + key[len("post_quant_conv.") :]
-        elif key.startswith(("encoder.", "decoder.")):
-            side, rest = key.split(".", 1)
-            if rest.startswith("conv_in."):
-                new_key = f"{side}.conv1.{rest[len('conv_in.') :]}"
-            elif rest.startswith("norm_out."):
-                new_key = f"{side}.head.0.{rest[len('norm_out.') :]}"
-            elif rest.startswith("conv_out."):
-                new_key = f"{side}.head.2.{rest[len('conv_out.') :]}"
-            elif rest.startswith("mid_block."):
-                mid = rest[len("mid_block.") :]
-                if mid.startswith("resnets.0."):
-                    new_key = f"{side}.middle.0.{_map_qwen21_resnet(mid[len('resnets.0.') :])}"
-                elif mid.startswith("attentions.0."):
-                    new_key = f"{side}.middle.1.{mid[len('attentions.0.') :]}"
-                elif mid.startswith("resnets.1."):
-                    new_key = f"{side}.middle.2.{_map_qwen21_resnet(mid[len('resnets.1.') :])}"
-            elif side == "encoder" and rest.startswith("down_blocks."):
+        new_key = _map_wan_vae_common_key(key)
+        if new_key is None:
+            new_key = key
+            side, _, rest = key.partition(".")
+            spec = _QWEN21_SIDE_SPEC.get(side)
+            if spec is not None and rest.startswith(spec[0]):
+                _blk_prefix, target_attr, sampler_kind, default_slot = spec
                 parts = rest.split(".", 3)
                 if len(parts) == 4 and parts[1].isdigit():
                     stage = int(parts[1])
@@ -135,22 +115,10 @@ def convert_diffusers_qwen21_vae(state_dict: dict[str, torch.Tensor]) -> dict[st
                     if kind == "resnets" and "." in tail:
                         r_idx, sub = tail.split(".", 1)
                         if r_idx.isdigit():
-                            new_key = f"encoder.downsamples.{stage}.downsamples.{r_idx}.{_map_qwen21_resnet(sub)}"
-                    elif kind == "downsampler":
-                        slot = enc_resnets.get(stage, 2)
-                        new_key = f"encoder.downsamples.{stage}.downsamples.{slot}.{tail}"
-            elif side == "decoder" and rest.startswith("up_blocks."):
-                parts = rest.split(".", 3)
-                if len(parts) == 4 and parts[1].isdigit():
-                    stage = int(parts[1])
-                    kind, tail = parts[2], parts[3]
-                    if kind == "resnets" and "." in tail:
-                        r_idx, sub = tail.split(".", 1)
-                        if r_idx.isdigit():
-                            new_key = f"decoder.upsamples.{stage}.upsamples.{r_idx}.{_map_qwen21_resnet(sub)}"
-                    elif kind == "upsampler":
-                        slot = dec_resnets.get(stage, 3)
-                        new_key = f"decoder.upsamples.{stage}.upsamples.{slot}.{tail}"
+                            new_key = f"{side}.{target_attr}.{stage}.{target_attr}.{r_idx}.{_map_wan_resnet(sub)}"
+                    elif kind == sampler_kind:
+                        slot = resnets_by_side[side].get(stage, default_slot)
+                        new_key = f"{side}.{target_attr}.{stage}.{target_attr}.{slot}.{tail}"
 
         out[new_key] = value
     return out
