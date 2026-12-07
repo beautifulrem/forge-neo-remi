@@ -3,7 +3,7 @@
  * loaded. The implementation stays loaded for the rest of a test file: the stand-in tests come
  * first, the focus hand-over has a file of its own (select.focus.test.tsx).
  */
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select"
 
@@ -52,19 +52,12 @@ describe("select (implementation loaded on demand)", { timeout: 30_000 }, () => 
     expect(trigger).toHaveAttribute("data-placeholder")
   })
 
-  it("opens on a press (not replaced under the pointer by the press's focus) and picks an option", async () => {
+  it("opens on a press and picks an option", async () => {
     const onValueChange = vi.fn()
     render(<Choice onValueChange={onValueChange} />)
-    const standIn = screen.getByRole("combobox", { name: "Sampler" })
-    // the press focuses the stand-in first: it stays under the pointer (the click must reach it)
-    fireEvent.pointerDown(standIn, { pointerType: "mouse" })
-    act(() => standIn.focus())
-    await act(() => import("./select-impl"))
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(standIn).toBeInTheDocument()
-    fireEvent.click(standIn)
+    const trigger = screen.getByRole("combobox", { name: "Sampler" })
+    fireEvent.click(trigger)
     const listbox = await screen.findByRole("listbox", {}, slow)
-    // a mouse press on the option (Base UI selects on a click that started on the item)
     const option = within(listbox).getByRole("option", { name: "Euler" })
     fireEvent.pointerDown(option, { pointerType: "mouse" })
     fireEvent.click(option)

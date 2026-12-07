@@ -370,7 +370,7 @@ describe("the invalid edge", () => {
   const EDGE_TOKENS = ["destructive", "foreground", "input", "field", "field-hover", "background", "card", "popover", "canvas"]
 
   it("is drawn by the kit's fields and depends on no accent", () => {
-    for (const file of ["components/ui/input.tsx", "components/ui/textarea.tsx", "components/ui/select-styles.ts", "components/ui/combobox-styles.ts", "components/ui/switch.tsx", "components/ui/checkbox.tsx", "components/ui/number-field.tsx"]) {
+    for (const file of ["components/ui/input.tsx", "components/ui/textarea.tsx", "components/ui/select.tsx", "components/ui/combobox.tsx", "components/ui/switch.tsx", "components/ui/checkbox.tsx", "components/ui/number-field.tsx"]) {
       expect(edges.some((edge) => edge.file === file), file).toBe(true)
     }
     const accentRules = [...css.matchAll(/^([^\n{}]*\[data-accent[^{}]*)\{([^}]*)\}/gm)]

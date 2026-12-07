@@ -1,25 +1,16 @@
-import { X } from "@/components/icons"
 import { useState } from "react"
-import { useTranslation } from "react-i18next"
-import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { COMBOBOX_CHIP_CLASS, COMBOBOX_CHIP_REMOVE_CLASS, COMBOBOX_CHIPS_CLASS, COMBOBOX_CHIPS_INPUT_CLASS } from "@/components/ui/combobox-styles"
-import { cn } from "@/lib/utils"
-import { lazyModule, prefetch, useLazyStandIn } from "@/lib/lazy-module"
 import { ParamField } from "../Field"
 import { useFieldParam } from "../hooks"
 import type { MultiChoiceNode } from "../schema"
-
-import type { ChipsSelectProps, Option, Value } from "./chips-select-shared"
-
-// the chips select's combobox code loads when a field is about to be used (see ChipsField)
-const chipsSelect = lazyModule(() => import("./ChipsSelect"))
+import { type ChipOption, ChipsSelect, type ChipValue } from "./ChipsSelect"
 
 export function MultiChoice({ node }: { node: MultiChoiceNode }) {
-  const field = useFieldParam<Value[]>(node)
+  const field = useFieldParam<ChipValue[]>(node)
   const { id, param, label, fallbackName, disabled, describedBy: ariaDescribedBy, t } = field
+  const [query, setQuery] = useState("")
   const selected = Array.isArray(param.value) ? param.value : []
-  const options: Option[] = (param.override.choices ?? node.choices ?? []).map((c) => ({ value: c.value, label: t(c.label) }))
+  const options: ChipOption[] = (param.override.choices ?? node.choices ?? []).map((c) => ({ value: c.value, label: t(c.label) }))
 
   const control =
     node.style === "checkboxes" ? (
@@ -43,8 +34,7 @@ export function MultiChoice({ node }: { node: MultiChoiceNode }) {
                 onCheckedChange={(on) =>
                   param.setValue(
                     on
-                      ? // Keep the declared choice order.
-                        options.map((o) => o.value).filter((v) => v === option.value || selected.includes(v))
+                      ? options.map((o) => o.value).filter((v) => v === option.value || selected.includes(v))
                       : selected.filter((v) => v !== option.value),
                   )
                 }
@@ -57,7 +47,7 @@ export function MultiChoice({ node }: { node: MultiChoiceNode }) {
         })}
       </div>
     ) : (
-      <ChipsField
+      <ChipsSelect
         id={id}
         options={options}
         selected={selected}
@@ -67,6 +57,8 @@ export function MultiChoice({ node }: { node: MultiChoiceNode }) {
         ariaLabel={label ? undefined : fallbackName}
         ariaDescribedBy={ariaDescribedBy}
         invalid={Boolean(param.error)}
+        query={query}
+        setQuery={setQuery}
       />
     )
 
@@ -74,69 +66,5 @@ export function MultiChoice({ node }: { node: MultiChoiceNode }) {
     <ParamField field={field} labelFor={node.style !== "checkboxes"}>
       {control}
     </ParamField>
-  )
-}
-
-/**
- * The chips select of a dropdown-style multiple choice. Until it is used, a
- * stand-in renders the same chips and search field without the combobox
- * code (`ChipsSelect.tsx`); the pointer entering the field or focus fetches
- * the code, and a press, typing or an opening key puts the real field in the
- * stand-in's place (opened), keyboard focus with the focus: the typed text
- * and the caret carry over. A chip's remove button works in the stand-in too.
- */
-function ChipsField(props: Omit<ChipsSelectProps, "query" | "setQuery">) {
-  const { t } = useTranslation()
-  const { module, key, activation, activate, handlers } = useLazyStandIn(chipsSelect)
-  const [query, setQuery] = useState("")
-  if (module && activation) return <module.ChipsSelect {...props} query={query} setQuery={setQuery} defaultOpen={activation === "open"} standInKey={key} />
-
-  const byValue = new Map(props.options.map((o) => [o.value, o]))
-  const chips: Option[] = props.selected.map((v) => byValue.get(v) ?? { value: v, label: String(v) })
-  return (
-    <div role={chips.length ? "toolbar" : undefined} data-slot="combobox-chips" className={cn(COMBOBOX_CHIPS_CLASS, "w-full")} onPointerEnter={() => prefetch(chipsSelect)}>
-      {chips.map((option) => (
-        <div key={String(option.value)} tabIndex={-1} data-slot="combobox-chip" className={COMBOBOX_CHIP_CLASS}>
-          {option.label}
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            tabIndex={-1}
-            data-slot="combobox-chip-remove"
-            aria-disabled={props.disabled}
-            disabled={props.disabled}
-            className={COMBOBOX_CHIP_REMOVE_CLASS}
-            onClick={() => props.onChange(props.selected.filter((v) => v !== option.value))}
-          >
-            <X className="pointer-events-none" />
-          </Button>
-        </div>
-      ))}
-      <input
-        autoComplete="off"
-        spellCheck={false}
-        autoCorrect="off"
-        autoCapitalize="none"
-        role="combobox"
-        aria-expanded={false}
-        aria-haspopup="listbox"
-        aria-autocomplete="list"
-        id={props.id}
-        data-slot="combobox-chip-input"
-        aria-label={props.ariaLabel}
-        aria-describedby={props.ariaDescribedBy}
-        aria-invalid={props.invalid || undefined}
-        placeholder={chips.length === 0 ? t("Select…") : undefined}
-        disabled={props.disabled}
-        data-disabled={props.disabled ? "" : undefined}
-        className={COMBOBOX_CHIPS_INPUT_CLASS}
-        value={query}
-        {...handlers}
-        onChange={(event) => {
-          setQuery(event.target.value)
-          activate("open")
-        }}
-      />
-    </div>
   )
 }

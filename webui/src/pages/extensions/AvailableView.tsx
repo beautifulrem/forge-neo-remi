@@ -28,7 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
 import { requestServerCommand } from "@/features/server-control/server-control"
 import { cn } from "@/lib/utils"
-import { FIELD_BUTTON_CLASS } from "@/components/ui/select-styles"
+import { FIELD_BUTTON_CLASS } from "@/components/ui/select"
 import {
   adminErrorMessage,
   DEFAULT_HIDDEN_TAGS,

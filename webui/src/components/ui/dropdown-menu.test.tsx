@@ -41,7 +41,7 @@ describe("dropdown menu (implementation loaded on demand)", { timeout: 30_000 },
     expect(onTriggerClick).toHaveBeenCalledTimes(1)
     expect(trigger).toHaveAttribute("aria-expanded", "true")
     expect(trigger).toHaveAttribute("aria-controls", menu.id)
-    expect(onOpenChange).toHaveBeenCalledWith(true, undefined)
+    expect(onOpenChange).toHaveBeenCalledWith(true, expect.anything())
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Reload" }))
     expect(onPick).toHaveBeenCalledWith("reload")
     await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "false"))

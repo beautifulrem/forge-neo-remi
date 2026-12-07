@@ -137,8 +137,10 @@ describe("preview dialog", { timeout: 30_000 }, () => {
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(1000) // the tabs do not fit
     const user = userEvent.setup()
     render(<Harness item={item("ink")} open />)
+    const dialog = await screen.findByRole("dialog", { name: "Preview of ink" })
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
     await user.click(await screen.findByRole("combobox", { name: "Preview source" }))
-    expect(screen.getByRole("option", { name: "This session" })).toBeInTheDocument()
+    expect(await screen.findByRole("option", { name: "This session" })).toBeInTheDocument()
     await user.click(screen.getByRole("option", { name: "Upload" }))
     expect(await screen.findByTestId("preview-upload")).toBeInTheDocument()
   })

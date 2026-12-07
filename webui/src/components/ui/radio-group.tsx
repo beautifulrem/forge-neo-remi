@@ -1,135 +1,49 @@
-/** Native ARIA radio group primitive (roving tabindex, arrow/Home/End navigation, RTL-aware). */
+/** Radio group primitives built on Base UI RadioGroup and Radio. */
 import * as React from "react"
+import { Radio } from "@base-ui/react/radio"
+import { RadioGroup as RadioGroupPrimitive } from "@base-ui/react/radio-group"
 import { cn } from "cn"
-import { setRef } from "./final-focus"
 
 type RadioValue = string | number | null | undefined
 
-type RadioGroupContextValue = {
-  value: RadioValue
-  disabled?: boolean
-  fallbackValue: RadioValue
-  select: (value: RadioValue) => void
-  register: (value: RadioValue, el: HTMLButtonElement | null) => void
-  onKeyDown: (value: RadioValue, event: React.KeyboardEvent<HTMLButtonElement>) => void
-}
-
-const RadioGroupContext = React.createContext<RadioGroupContextValue | null>(null)
-
-export type RadioGroupProps = Omit<React.ComponentProps<"div">, "onChange"> & {
+export type RadioGroupProps = Omit<React.ComponentProps<typeof RadioGroupPrimitive>, "value" | "onValueChange"> & {
   value?: RadioValue
   onValueChange?: (value: unknown) => void
-  disabled?: boolean
 }
 
-function RadioGroup({ value, onValueChange, disabled, className, children, ref, ...props }: RadioGroupProps) {
-  const groupRef = React.useRef<HTMLDivElement | null>(null)
-  const valueByElRef = React.useRef(new WeakMap<HTMLButtonElement, RadioValue>())
-  const [fallbackValue, setFallbackValue] = React.useState<RadioValue>(null)
-
-  const register = (itemValue: RadioValue, el: HTMLButtonElement | null) => {
-    if (el) valueByElRef.current.set(el, itemValue)
-  }
-
-  React.useLayoutEffect(() => {
-    const group = groupRef.current
-    if (!group) return
-    const radios = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'))
-    const hasMatch = radios.some((el) => valueByElRef.current.get(el) === value)
-    const nextFallback = hasMatch ? null : (radios[0] ? (valueByElRef.current.get(radios[0]) ?? null) : null)
-    setFallbackValue((prev) => (prev === nextFallback ? prev : nextFallback))
-  }, [value, disabled, children])
-
-  const select = (next: RadioValue) => {
-    if (disabled || next === value) return
-    onValueChange?.(next)
-  }
-
-  const onKeyDown = (currentValue: RadioValue, event: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (disabled) return
-    const group = groupRef.current
-    if (!group) return
-    const items = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)')).map((el) => ({
-      el,
-      value: valueByElRef.current.get(el),
-    }))
-    const index = items.findIndex((item) => item.value === currentValue)
-    if (index < 0 || items.length === 0) return
-    const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl"
-    let next: number | null = null
-    if (event.key === "ArrowRight") next = (index + (rtl ? -1 : 1) + items.length) % items.length
-    else if (event.key === "ArrowLeft") next = (index + (rtl ? 1 : -1) + items.length) % items.length
-    else if (event.key === "ArrowDown") next = (index + 1) % items.length
-    else if (event.key === "ArrowUp") next = (index - 1 + items.length) % items.length
-    else if (event.key === "Home") next = 0
-    else if (event.key === "End") next = items.length - 1
-    if (next === null) return
-    event.preventDefault()
-    const target = items[next]!
-    target.el.focus()
-    select(target.value)
-  }
-
+function RadioGroup({ value, onValueChange, className, ...props }: RadioGroupProps) {
   return (
-    <RadioGroupContext.Provider value={{ value, disabled, fallbackValue, select, register, onKeyDown }}>
-      <div
-        ref={(node) => {
-          groupRef.current = node
-          setRef(ref, node)
-        }}
-        role="radiogroup"
-        data-slot="radio-group"
-        data-disabled={disabled ? "" : undefined}
-        aria-disabled={disabled || undefined}
-        className={cn("grid w-full gap-2", className)}
-        {...props}
-      >
-        {children}
-      </div>
-    </RadioGroupContext.Provider>
+    <RadioGroupPrimitive
+      data-slot="radio-group"
+      value={value}
+      onValueChange={(next) => onValueChange?.(next)}
+      className={cn("grid w-full gap-2", className)}
+      {...props}
+    />
   )
 }
 
 export type RadioItemProps = Omit<React.ComponentProps<"button">, "value" | "type"> & {
   value: string | number
-  /** True when the item is first in the group (fallback tab stop when no value matches). */
+  /** Accepted for compatibility; Base UI RadioGroup manages roving tabindex automatically. */
   first?: boolean
 }
 
-function RadioItemBase({ value, first, disabled: itemDisabled, onClick, onKeyDown, ref, ...props }: RadioItemProps) {
-  const ctx = React.useContext(RadioGroupContext)
-  const disabled = Boolean(ctx?.disabled || itemDisabled)
-  const checked = ctx?.value === value
-  const tabbable = checked || Boolean(first) || (ctx?.fallbackValue != null && ctx.fallbackValue === value)
+function RadioItemBase({ value, first: _first, className, disabled, children, ...props }: RadioItemProps) {
   return (
-    <button
-      {...props}
-      ref={(el) => {
-        ctx?.register(value, el)
-        setRef(ref, el)
-      }}
-      type="button"
-      role="radio"
-      aria-checked={checked}
-      data-checked={checked ? "" : undefined}
-      data-disabled={disabled ? "" : undefined}
+    <Radio.Root
+      value={value}
       disabled={disabled}
-      tabIndex={tabbable ? 0 : -1}
-      onClick={(event) => {
-        onClick?.(event)
-        if (!event.defaultPrevented && !disabled) ctx?.select(value)
-      }}
-      onKeyDown={(event) => {
-        onKeyDown?.(event)
-        if (!event.defaultPrevented) ctx?.onKeyDown(value, event)
-      }}
-    />
+      nativeButton
+      render={<button type="button" {...props} />}
+      className={className}
+    >
+      {children}
+    </Radio.Root>
   )
 }
 
 function RadioGroupItem({ className, value, ...props }: RadioItemProps) {
-  const ctx = React.useContext(RadioGroupContext)
-  const checked = ctx?.value === value
   return (
     <RadioItemBase
       value={value}
@@ -140,11 +54,9 @@ function RadioGroupItem({ className, value, ...props }: RadioItemProps) {
       )}
       {...props}
     >
-      {checked ? (
-        <span data-slot="radio-group-indicator" className="flex size-4 items-center justify-center">
-          <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary-foreground" />
-        </span>
-      ) : null}
+      <Radio.Indicator data-slot="radio-group-indicator" className="flex size-4 items-center justify-center">
+        <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary-foreground" />
+      </Radio.Indicator>
     </RadioItemBase>
   )
 }

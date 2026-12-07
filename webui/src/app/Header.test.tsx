@@ -1,8 +1,13 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, screen } from "@testing-library/react"
+import type { ReactNode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { useWs } from "@/api/ws"
 import { ConnectionDot, Header } from "./Header"
 import { HeaderSlot } from "./header-slot"
+
+const renderHeader = (ui: ReactNode) =>
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })}>{ui}</QueryClientProvider>)
 
 // The connection's state was a coloured dot alone, its name in a hover tooltip: a touch screen
 // showed no words for it.
@@ -41,7 +46,7 @@ describe("the header on a phone while offline", () => {
   })
 
   it("lets the page title shrink below sm, with its full text as a title, and keeps the controls whole", () => {
-    render(<Header title="Generate" locales={[]} />)
+    renderHeader(<Header title="Generate" locales={[]} />)
     const title = screen.getByRole("heading", { level: 1, name: "Generate" })
     expect(title).toHaveAttribute("title", "Generate")
     expect(title).toHaveClass("min-w-0", "truncate", "sm:shrink-0")
@@ -56,7 +61,7 @@ describe("the header on a phone while offline", () => {
 // the header gives the title's room to them below sm: visually hidden, still the page's heading.
 describe("the header on a phone, on a page with its own tabs", () => {
   it("hides the title visually below sm, keeping it as the page's heading", () => {
-    render(
+    renderHeader(
       <>
         <Header title="Generate" locales={[]} />
         <HeaderSlot>
@@ -82,14 +87,14 @@ describe("the header on a phone, on a page with its own tabs", () => {
   it("lets the word Offline give way to the dot where even the page's tabs leave no room", () => {
     useWs.setState({ status: "closed" })
     try {
-      render(<Header title="Generate" locales={[]} />)
+      renderHeader(<Header title="Generate" locales={[]} />)
       const word = screen.getByText("Offline")
       const box = word.parentElement!
       expect(box).toHaveClass("h-7", "min-w-7", "flex-wrap", "content-start", "overflow-hidden", "shrink-0", "max-sm:shrink")
       // the word and the dot each a line 28 px tall: a wrapped word is below the box, not beside the dot
       expect(word).toHaveClass("h-7")
       expect(box.firstElementChild).toHaveClass("h-7")
-      expect(screen.getByRole("status")).toHaveTextContent("Disconnected")
+      expect(screen.getByText("Disconnected")).toHaveAttribute("role", "status")
       // only on a phone, and only beside a page's tabs, does the row shrink the box (no title to cut first)
       const controls = screen.getAllByRole("button", { name: "Search" })[0]!.parentElement!
       expect(controls).toHaveClass("shrink-0", "max-sm:group-has-data-page-tabs/header:shrink")
@@ -101,7 +106,7 @@ describe("the header on a phone, on a page with its own tabs", () => {
   // At 320 px in English Generate's tabs, the networks button and four 28 px controls (a quick
   // setting pinned) left the appearance menu past the window: the controls sit 4 px apart there.
   it("sets the controls 4 px apart below sm", () => {
-    render(<Header title="Generate" locales={[]} />)
+    renderHeader(<Header title="Generate" locales={[]} />)
     const controls = screen.getAllByRole("button", { name: "Search" })[0]!.parentElement!
     expect(controls).toHaveClass("gap-1.5", "max-sm:gap-1")
   })
@@ -139,7 +144,7 @@ describe("header control ErrorBoundary recovery", () => {
 // tabs a hairline sets it apart, which a page without header controls does not draw.
 describe("the header's Networks button", () => {
   it("is on every page, a hairline after the page's own header controls only", () => {
-    render(<Header title="Gallery" locales={[]} />)
+    renderHeader(<Header title="Gallery" locales={[]} />)
     const header = screen.getByRole("banner")
     expect(screen.getByRole("button", { name: /^Networks/ })).toBeInTheDocument()
     const slot = header.querySelector("[data-header-slot]")!

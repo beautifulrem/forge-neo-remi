@@ -36,20 +36,9 @@ if (!URL.createObjectURL) {
   URL.revokeObjectURL = () => {}
 }
 
-// Dropdown menus, popovers, selects and the history grid load their implementation on first use
-// (components/ui/dropdown-menu.tsx, popover.tsx, select.tsx, components/SearchSelect.tsx,
-// ui/inputs/MultiChoice.tsx, pages/generate/HistoryPane.tsx). Transform them once up front:
-// opening one then still goes through the on-demand load, but a test's `findByRole("menu")` does
-// not also wait for the first transform on a busy machine.
+// Pre-transform the lazy history grid chunk once up front so tests don't wait on first transform.
 beforeAll(async () => {
-  await Promise.all([
-    import("@/components/ui/dropdown-menu-impl"),
-    import("@/components/ui/popover-impl"),
-    import("@/components/ui/select-impl"),
-    import("@/components/SearchSelectImpl"),
-    import("@/ui/inputs/ChipsSelect"),
-    import("@/features/gallery/HistoryGrid"),
-  ])
+  await import("@/features/gallery/HistoryGrid")
 })
 
 afterEach(() => {

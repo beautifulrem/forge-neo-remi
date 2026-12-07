@@ -8,7 +8,7 @@ import { Copy, FolderOpen, ImagePlus, Info, MinusCircle, Pencil, PlusCircle, Pow
 import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { NetworkItem, NetworkKind } from "@/api/types"
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu-impl"
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { POPUP_SURFACE_CLASS } from "@/components/ui/popup-styles"
 import { finalFocus } from "@/components/ui/final-focus"
 import { cn } from "@/lib/utils"

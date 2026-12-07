@@ -207,7 +207,7 @@ describe("button washes", () => {
 describe("letter spacing", () => {
   // Wide tracking is the eyebrow-label look the type rules leave out. A menu's shortcut keys keep
   // shadcn's spacing: a run of key glyphs (⌘⇧K), not words.
-  const SHORTCUTS = new Set(["app/CommandPalette.tsx", "components/ui/dropdown-menu-impl.tsx", "components/ui/dropdown-menu.tsx"])
+  const SHORTCUTS = new Set(["app/CommandPalette.tsx", "components/ui/dropdown-menu.tsx"])
 
   it("never widens text", () => {
     const wide = occurrences(/\btracking-wide(?:r|st)?\b/g).filter(({ file }) => !SHORTCUTS.has(file))
@@ -422,7 +422,7 @@ describe("focus rings", () => {
     // there, a list a stack of boxes. Only a popup keeps it: under forced colours it is the popup's
     // edge, its ring and shadow not being drawn. The focus is drawn by the base layer's outline.
     const bare = occurrences(/(?:^|[\s"'`])outline-hidden(?=[\s"'`]|$)/g).map(({ file }) => file)
-    expect([...new Set(bare)].sort()).toEqual(["components/ui/popover-impl.tsx"])
+    expect([...new Set(bare)].sort()).toEqual(["components/ui/popover.tsx"])
   })
 
   it("give way to the focus ring on an invalid field", () => {

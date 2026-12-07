@@ -36,7 +36,7 @@ describe("popover (implementation loaded on demand)", { timeout: 30_000 }, () =>
     fireEvent.click(trigger)
     const dialog = await screen.findByRole("dialog", { name: "Aspect ratio" }, slow)
     expect(onTriggerClick).toHaveBeenCalledTimes(1)
-    expect(onOpenChange).toHaveBeenCalledWith(true, undefined)
+    expect(onOpenChange).toHaveBeenCalledWith(true, expect.anything())
     expect(trigger).toHaveAttribute("aria-expanded", "true")
     expect(trigger).toHaveAttribute("aria-controls", dialog.id)
     fireEvent.keyDown(dialog, { key: "Escape" })

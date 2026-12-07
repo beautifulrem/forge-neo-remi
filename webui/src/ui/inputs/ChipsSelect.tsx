@@ -1,11 +1,4 @@
-/**
- * The chips select of a multiple choice (Base UI Combobox). `MultiChoice`
- * renders a stand-in of it (the same chips and search field) and loads this
- * module when the pointer enters the field, it gets focus or the user types,
- * so a form's first load does not carry the combobox code
- * (docs/remi-webui/frontend.md, "Performance").
- */
-import { useLayoutEffect } from "react"
+/** Multi-choice chips select built on Base UI Combobox. */
 import { useTranslation } from "react-i18next"
 import {
   Combobox,
@@ -19,22 +12,29 @@ import {
   ComboboxValue,
   useComboboxAnchor,
 } from "@/components/ui/combobox"
-import { standInFocus } from "@/lib/lazy-module"
-import type { ChipsSelectProps, Option } from "./chips-select-shared"
 import { isComposing } from "@/lib/ime"
 
-export function ChipsSelect(props: ChipsSelectProps & { defaultOpen?: boolean; standInKey?: string }) {
+export type ChipValue = string | number
+export type ChipOption = { value: ChipValue; label: string }
+
+export type ChipsSelectProps = {
+  id: string
+  options: ChipOption[]
+  selected: ChipValue[]
+  onChange: (next: ChipValue[]) => void
+  allowCustom: boolean
+  disabled: boolean
+  ariaLabel?: string
+  ariaDescribedBy?: string
+  invalid: boolean
+  query: string
+  setQuery: (query: string) => void
+}
+
+export function ChipsSelect(props: ChipsSelectProps) {
   const { t } = useTranslation()
   const anchor = useComboboxAnchor()
   const { query, setQuery } = props
-  useLayoutEffect(() => {
-    // the stand-in this replaced had the focus: the search field takes it, the caret after the typed text
-    if (!props.standInKey || !standInFocus.take(props.standInKey)) return
-    const input = anchor.current?.querySelector("input")
-    input?.focus()
-    input?.setSelectionRange(input.value.length, input.value.length)
-    // oxlint-disable-next-line react/exhaustive-deps -- once, when the implementation replaces the stand-in
-  }, [])
   const byValue = new Map(props.options.map((o) => [o.value, o]))
   const selectedOptions = props.selected.map((v) => byValue.get(v) ?? { value: v, label: String(v) })
 
@@ -48,10 +48,8 @@ export function ChipsSelect(props: ChipsSelectProps & { defaultOpen?: boolean; s
   }
 
   return (
-    <Combobox<Option, true>
+    <Combobox<ChipOption, true>
       multiple
-      // opened when the stand-in was pressed or typed into (the focus stays in the field: nothing to hand back)
-      defaultOpen={props.defaultOpen}
       items={props.options}
       value={selectedOptions}
       onValueChange={(next) => props.onChange(next.map((o) => o.value))}
@@ -63,7 +61,7 @@ export function ChipsSelect(props: ChipsSelectProps & { defaultOpen?: boolean; s
     >
       <ComboboxChips ref={anchor} className="w-full">
         <ComboboxValue>
-          {(values: Option[]) => (
+          {(values: ChipOption[]) => (
             <>
               {values.map((option) => (
                 <ComboboxChip key={String(option.value)}>{option.label}</ComboboxChip>
@@ -85,7 +83,7 @@ export function ChipsSelect(props: ChipsSelectProps & { defaultOpen?: boolean; s
       <ComboboxContent anchor={anchor}>
         <ComboboxEmpty>{props.allowCustom ? t("Press Enter to add") : t("No matches")}</ComboboxEmpty>
         <ComboboxList>
-          {(option: Option) => (
+          {(option: ChipOption) => (
             <ComboboxItem key={String(option.value)} value={option}>
               {option.label}
             </ComboboxItem>

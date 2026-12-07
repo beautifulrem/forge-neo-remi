@@ -7,7 +7,7 @@ import { useWs, type WsStatus } from "@/api/ws"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { FIELD_BUTTON_CLASS } from "@/components/ui/select-styles"
+import { FIELD_BUTTON_CLASS } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { formatShortcut, useCommands } from "./commands"
 import { useHeaderSlotTarget } from "./header-slot-store"
@@ -15,10 +15,10 @@ import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { renderFailureText } from "@/features/errors/error-text"
 import { NetworksButton } from "@/features/networks/NetworksDrawerHost"
 import { retryFailedLoads, retryableLazy } from "@/lib/retryable-lazy"
+import ModelBar from "@/features/model-bar/ModelBar"
 
-// Menus and the model picker pull in Base UI's menu/combobox; load them after first paint.
+// Menus and quick settings load on demand after first paint.
 const AppearanceMenu = retryableLazy(() => import("./AppearanceMenu"))
-const ModelBar = retryableLazy(() => import("@/features/model-bar/ModelBar"))
 const QuickSettings = retryableLazy(() => import("@/features/quicksettings/QuickSettings"))
 
 const STATUS_LABEL: Record<WsStatus, string> = {
@@ -166,9 +166,7 @@ export function Header({ title, locales }: { title: string; locales: LocaleInfo[
       <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 max-sm:gap-1 max-sm:group-has-data-page-tabs/header:shrink sm:shrink">
         <div className="hidden min-w-0 sm:block">
           <HeaderControlBoundary label={t("Model")}>
-            <Suspense fallback={<div aria-hidden className="h-7 w-[min(22rem,40vw)] rounded-sm bg-field" />}>
-              <ModelBar />
-            </Suspense>
+            <ModelBar />
           </HeaderControlBoundary>
         </div>
         <HeaderControlBoundary label={t("Quick settings")}>

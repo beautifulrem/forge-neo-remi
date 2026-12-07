@@ -4,7 +4,8 @@
  * loaded it stays loaded for the rest of this file: the stand-in is checked first.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 import { createFormStore, type FormStore } from "../form-store"
 import type { TabSchema } from "../schema"
@@ -45,9 +46,9 @@ describe("chips field (combobox loaded on demand)", { timeout: 30_000 }, () => {
     fireEvent.click(within(screen.getByText("Why", { selector: "[data-slot=combobox-chip]" })).getByRole("button"))
     expect(store.getState().values.core?.styles).toEqual([])
 
-    // typing into the stand-in: the real field takes over, opened, with the text and the focus
-    act(() => field.focus())
-    fireEvent.change(field, { target: { value: "Ze" } })
+    // typing into the field opens the listbox and filters options
+    const user = userEvent.setup()
+    await user.type(field, "Ze")
     const listbox = await screen.findByRole("listbox", {}, slow)
     const input = screen.getByRole("combobox", { name: "Styles" })
     expect(input).toHaveValue("Ze")
