@@ -177,20 +177,9 @@ class UPerNetSegmentor(nn.Module):
 
 def init_uniformer_segmentor(checkpoint_path: str, device: torch.device | str) -> UPerNetSegmentor:
     model = UPerNetSegmentor()
-    try:
-        ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-    except Exception:
-        import argparse
-        import collections
-        import pathlib
+    from ..util import safe_torch_load
 
-        safe_types = [collections.OrderedDict, argparse.Namespace, pathlib.PosixPath, pathlib.WindowsPath, np.dtype]
-        for attr in ("_core", "core"):
-            ma = getattr(getattr(np, attr, None), "multiarray", None)
-            if ma is not None and hasattr(ma, "scalar"):
-                safe_types.append(ma.scalar)
-        with torch.serialization.safe_globals(safe_types):
-            ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    ckpt = safe_torch_load(checkpoint_path)
     state_dict = ckpt.get("state_dict", ckpt) if isinstance(ckpt, dict) else ckpt
     filtered = {k: v for k, v in state_dict.items() if not k.startswith("auxiliary_head.")}
     model.load_state_dict(filtered, strict=True)

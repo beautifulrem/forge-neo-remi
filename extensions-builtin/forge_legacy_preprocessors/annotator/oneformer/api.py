@@ -257,20 +257,9 @@ def make_oneformer_model(
         output_auxiliary_logits=False,
     )
     model = OneFormerForUniversalSegmentation(cfg)
-    try:
-        raw = torch.load(ckpt_path, map_location="cpu", weights_only=True)
-    except Exception:
-        import argparse
-        import collections
-        import pathlib
+    from ..util import safe_torch_load
 
-        safe_types = [collections.OrderedDict, argparse.Namespace, pathlib.PosixPath, pathlib.WindowsPath, np.dtype]
-        for attr in ("_core", "core"):
-            ma = getattr(getattr(np, attr, None), "multiarray", None)
-            if ma is not None and hasattr(ma, "scalar"):
-                safe_types.append(ma.scalar)
-        with torch.serialization.safe_globals(safe_types):
-            raw = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    raw = safe_torch_load(ckpt_path)
     raw_sd = raw.get("model", raw) if isinstance(raw, dict) else raw
     model.load_state_dict(remap_oneformer_state_dict(raw_sd), strict=True)
     model.eval()

@@ -1,6 +1,56 @@
 import numpy as np
 import cv2
 import os
+import threading
+
+_SAFE_LOAD_LOCK = threading.Lock()
+
+
+def safe_torch_load(path: str):
+    """Load a PyTorch checkpoint strictly with ``weights_only=True``.
+
+    Retries once with an explicit minimal metadata allowlist (e.g. legacy
+    OneFormer/UniFormer checkpoints containing NumPy scalars or pathlib
+    objects) without ever removing pre-existing entries from PyTorch's
+    process-wide safe globals.
+    """
+    import argparse
+    import codecs
+    import collections
+    import pathlib
+    import pickle
+    import torch
+
+    try:
+        return torch.load(path, map_location="cpu", weights_only=True)
+    except OSError:
+        raise
+    except (pickle.UnpicklingError, RuntimeError):
+        candidates: list = [
+            collections.OrderedDict,
+            argparse.Namespace,
+            pathlib.PosixPath,
+            (pathlib.PosixPath, "pathlib.PosixPath"),
+            pathlib.WindowsPath,
+            (pathlib.WindowsPath, "pathlib.WindowsPath"),
+            np.dtype,
+            codecs.encode,
+        ]
+        multiarray = getattr(getattr(np, "_core", None), "multiarray", None)
+        if multiarray is not None and hasattr(multiarray, "scalar"):
+            candidates.append(multiarray.scalar)
+            candidates.append((multiarray.scalar, "numpy.core.multiarray.scalar"))
+        dtypes_mod = getattr(np, "dtypes", None)
+        if dtypes_mod is not None:
+            for name in ("Float32DType", "Float64DType", "Int32DType", "Int64DType", "UInt8DType", "BoolDType"):
+                dt = getattr(dtypes_mod, name, None)
+                if dt is not None:
+                    candidates.append(dt)
+        with _SAFE_LOAD_LOCK:
+            existing = set(torch.serialization.get_safe_globals())
+            extra = [item for item in candidates if item not in existing]
+            with torch.serialization.safe_globals(extra):
+                return torch.load(path, map_location="cpu", weights_only=True)
 
 
 def load_model(filename: str, remote_url: str, model_dir: str) -> str:

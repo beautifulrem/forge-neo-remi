@@ -1217,3 +1217,47 @@ def test_to_bool_handles_numeric_reals():
     assert to_bool(0.0) is False
     assert to_bool(float("nan"), fallback=True) is True
     assert to_bool(float("inf"), fallback=False) is False
+
+
+def test_safe_torch_load_blocks_rce_and_preserves_global_safe_globals(tmp_path):
+    import argparse
+    import importlib.util
+    import pickle
+
+    import numpy as np
+
+    import backend.utils  # noqa: F401 - registers process-wide np.dtype safe global
+
+    spec = importlib.util.spec_from_file_location(
+        "annotator_util_safe_load_test",
+        ROOT / "extensions-builtin" / "forge_legacy_preprocessors" / "annotator" / "util.py",
+    )
+    assert spec is not None and spec.loader is not None
+    util = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(util)
+
+    assert np.dtype in torch.serialization.get_safe_globals()
+
+    # Missing file propagates FileNotFoundError without entering fallback or stripping safe globals
+    with pytest.raises(FileNotFoundError):
+        util.safe_torch_load(str(tmp_path / "missing.pth"))
+    assert np.dtype in torch.serialization.get_safe_globals()
+
+    # Benign checkpoint with argparse.Namespace + NumPy scalar loads via fallback and preserves np.dtype
+    benign = tmp_path / "benign.pth"
+    torch.save({"meta": argparse.Namespace(step=1), "val": np.float32(1.5), "w": torch.ones(2)}, benign)
+    loaded = util.safe_torch_load(str(benign))
+    assert loaded["meta"].step == 1
+    assert float(loaded["val"]) == pytest.approx(1.5)
+    assert np.dtype in torch.serialization.get_safe_globals()
+
+    # Crafted protocol-2 pickle RCE payload is blocked and safe globals stay intact
+    class _Evil:
+        def __reduce__(self):
+            return (eval, ("1+1",))
+
+    evil = tmp_path / "evil.pth"
+    torch.save({"evil": _Evil()}, evil)
+    with pytest.raises(pickle.UnpicklingError):
+        util.safe_torch_load(str(evil))
+    assert np.dtype in torch.serialization.get_safe_globals()
