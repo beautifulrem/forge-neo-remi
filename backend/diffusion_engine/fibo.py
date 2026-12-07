@@ -91,7 +91,7 @@ class Fibo2(ForgeDiffusionEngine):
     def prepare_references(self, images: list[torch.Tensor], width: int | None, height: int | None) -> list[torch.Tensor]:
         """Sets the reference latents; returns Qwen3-VL's copies of the images."""
         sizes = self.reference_sizes(images, width, height)
-        key = (tuple((tuple(i.shape), float(i.float().sum()), float(i.float().std())) for i in images), tuple(sizes))
+        key = (self._vision_cache_key(images), tuple(sizes))
         if self._reference_cache is None or self._reference_cache[0] != key:
             crops = [crop_to(image[..., :3].float(), *size) for image, size in zip(images, sizes, strict=True)]
             latents = [self._encode_first_stage(crop.movedim(-1, 1).mul(2.0).sub(1.0)).cpu() for crop in crops]

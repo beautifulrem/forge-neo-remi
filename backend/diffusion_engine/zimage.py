@@ -1,5 +1,3 @@
-import hashlib
-
 import torch
 from huggingface_guess import model_list
 from PIL import Image
@@ -108,13 +106,9 @@ class ZImage(ForgeDiffusionEngine):
             dynamic_args.ref_latents.clear()
         return self.text_processing_engine_qwen(prompt)
 
-    @staticmethod
-    def _reference_key(images: list[torch.Tensor]) -> tuple:
-        key = []
-        for img in images:
-            data = img.detach().cpu().contiguous().float()
-            key.append((tuple(img.shape), hashlib.blake2b(data.numpy().tobytes(), digest_size=16).digest()))
-        return (getattr(shared.opts, "reference_max_side", 0), tuple(key))
+    @classmethod
+    def _reference_key(cls, images: list[torch.Tensor]) -> tuple:
+        return (getattr(shared.opts, "reference_max_side", 0), cls._vision_cache_key(images))
 
     @torch.inference_mode()
     def _encode_references(self, images: list[torch.Tensor]) -> tuple[list[torch.Tensor], list[torch.Tensor] | None]:

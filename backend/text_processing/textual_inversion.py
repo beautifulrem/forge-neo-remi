@@ -157,16 +157,16 @@ class EmbeddingDatabase:
             if second_ext.upper() == ".PREVIEW":
                 return
 
-            embed_image = Image.open(path)
-            if hasattr(embed_image, "text") and "sd-ti-embedding" in embed_image.text:
-                data = embedding_from_b64(embed_image.text["sd-ti-embedding"])
-                name = data.get("name", name)
-            else:
-                data = extract_image_data_embed(embed_image)
-                if data:
+            with Image.open(path) as embed_image:
+                if hasattr(embed_image, "text") and "sd-ti-embedding" in embed_image.text:
+                    data = embedding_from_b64(embed_image.text["sd-ti-embedding"])
                     name = data.get("name", name)
                 else:
-                    return
+                    data = extract_image_data_embed(embed_image)
+                    if data:
+                        name = data.get("name", name)
+                    else:
+                        return
         elif ext in [".BIN", ".PT"]:
             # torch >= 2.6 loads weights_only by default; A1111-format embeddings keep
             # their vectors in a ``string_to_param`` ParameterDict (see create_embedding_from_data)

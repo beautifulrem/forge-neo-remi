@@ -564,8 +564,9 @@ class LoadedModel:
                 if freed >= memory_to_free:
                     return False
         self.model.detach(unpatch_weights)
-        self.model_finalizer.detach()
-        self.model_finalizer = None
+        if self.model_finalizer is not None:
+            self.model_finalizer.detach()
+            self.model_finalizer = None
         self.real_model = None
         return True
 
@@ -786,7 +787,7 @@ def cleanup_models_gc(*, target: list["ModelPatcher"] = []):
             continue
         if any(mdl.model is cur.real_model() for mdl in target):
             _del.append(i)
-            break
+            continue
 
         logger.info("Potential memory leak detected with model {}...".format(cur.real_model().__class__.__name__))
         _gc = True
@@ -1488,6 +1489,7 @@ def unload_model(model: "ModelPatcher") -> bool:
 
     if index is not None:
         mdl = current_loaded_models.pop(index)
+        mdl.model_unload()
         del mdl
         return True
 

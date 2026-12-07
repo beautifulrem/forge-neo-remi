@@ -36,6 +36,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from safetensors import safe_open
 
 from backend import memory_management
 from backend.nn.dit_control_models import (
@@ -77,7 +78,6 @@ from backend.nn.dit_control_models import (
 from backend.nn.dit_control_models import (
     strip_control_prefix as strip_control_prefix,
 )
-from backend.utils import load_torch_file
 
 logger = logging.getLogger("ControlNet")
 
@@ -657,8 +657,8 @@ class DiTControlNetUnionPatcher:
         metadata: dict[str, Any] = {}
         if ckpt_path and os.path.isfile(ckpt_path) and str(ckpt_path).lower().endswith((".safetensors", ".sft")):
             try:
-                _, raw_meta = load_torch_file(ckpt_path, return_metadata=True)
-                metadata = dict(raw_meta or {})
+                with safe_open(ckpt_path, framework="pt") as sf:
+                    metadata = dict(sf.metadata() or {})
             except Exception:
                 metadata = {}
         if family == "qwen21":

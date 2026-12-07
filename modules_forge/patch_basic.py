@@ -1,13 +1,17 @@
 import os
 import warnings
+import zipfile
 from functools import wraps
 from pathlib import Path
 
+import safetensors
 import safetensors.torch
 import torch
 from tqdm import tqdm
 
 from modules.errors import display
+
+_CORRUPT_FILE_ERRORS = (safetensors.SafetensorError, zipfile.BadZipFile, EOFError)
 
 
 def build_loaded(module, loader_name):
@@ -24,7 +28,7 @@ def build_loaded(module, loader_name):
             with warnings.catch_warnings():
                 warnings.simplefilter(action="ignore", category=FutureWarning)
                 return original_loader(*args, **kwargs)
-        except Exception as e:
+        except _CORRUPT_FILE_ERRORS as e:
 
             print("\n")
             for path in list(args) + list(kwargs.values()):
