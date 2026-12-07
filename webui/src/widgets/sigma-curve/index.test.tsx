@@ -5,7 +5,7 @@ import { FormProvider, OwnerProvider } from "@/ui/context"
 import { createFormStore, type FormStore } from "@/ui/form-store"
 import type { CustomNode } from "@/ui/schema"
 import { widgetKeys } from "../_lib/i18n"
-import { curvePath, daemonState } from "./curve"
+import { curvePath, daemonState } from "./schedule"
 import SigmaCurve from "./index"
 import zh from "./locales/zh-CN.json"
 

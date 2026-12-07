@@ -1,24 +1,9 @@
-/**
- * `image-list`: an ordered list of uploaded images (e.g. ImageStitch's
- * reference images). Add (drop, paste, browse), select, replace, remove,
- * reorder (drag a thumbnail, Alt+arrow keys or the toolbar), clear, click
- * model-aware slot badges (`<image_1>` / `ref_image_0` / `Image 1`) to insert
- * the slot token at the prompt cursor, and surface `RGBA` alpha badges.
- *
- * Keyboard (list focused): arrows select, Alt+arrows move the selected
- * image, Home / End, Delete or Backspace remove it. The hover remove button
- * on a thumbnail is a mouse shortcut for the same (hidden from assistive tech).
- *
- * Declared as `ui.ImageList(..., widget="image-list")`, so the value keeps the
- * upload semantics (never restored from drafts).
- *
- * props: { columns?: number (default 3), slot_format?: string }   value: string[] (upload ids)
- */
-import { ArrowLeft, ArrowRight, GripVertical, ImageOff, ImagePlus, Loader2, Replace, TextCursorInput, Trash2, X } from "@/components/icons"
+/** `image-list`: ordered list of uploaded reference images with drag/keyboard reorder, slot badges, and RGBA indicators. */
 import { type KeyboardEvent, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { useClientOption } from "@/api/app-options"
+import { ArrowLeft, ArrowRight, GripVertical, ImageOff, ImagePlus, Loader2, Replace, TextCursorInput, Trash2, X } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { insertPromptToken } from "@/features/prompt-editor/active-editor"
 import { cn } from "@/lib/utils"
@@ -29,17 +14,11 @@ import { pendingWrite } from "@/ui/pending-writes"
 import { imageFiles, releaseUpload, useUploader, useUploadInfo } from "@/ui/uploads"
 import type { WidgetProps } from "@/ui/widgets"
 import { registerWidgetCatalogs } from "../_lib/i18n"
-import { moveItem, removeAt, replaceAt, selectionAfterRemove } from "./list"
-import { formatSlotToken, resolveSlotFormat } from "./slot-format"
+import { formatSlotToken, moveItem, removeAt, replaceAt, resolveSlotFormat, selectionAfterRemove } from "./slot-format"
 
 const NS = registerWidgetCatalogs("image-list", import.meta.glob("./locales/*.json", { eager: true, import: "default" }))
-
-type Props = { columns?: number; slot_format?: string }
-
 const EMPTY: string[] = []
-
-const uploadIds = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : EMPTY
+const uploadIds = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : EMPTY)
 
 function Thumb({ id }: { id: string }) {
   const { t: tw } = useTranslation(NS)
@@ -56,11 +35,7 @@ function Thumb({ id }: { id: string }) {
     <>
       <img src={info.url} alt="" draggable={false} onError={() => setFailed(id)} className="size-full object-contain" />
       {info.hasAlpha ? (
-        <span
-          data-slot="rgba-badge"
-          title={tw("Contains transparency (RGBA)")}
-          className="pointer-events-none absolute bottom-1 left-1 rounded-xs border border-capability-badge-border bg-capability-badge-bg/95 px-1 py-px text-[0.625rem] leading-tight font-semibold tracking-tight text-capability-badge"
-        >
+        <span data-slot="rgba-badge" title={tw("Contains transparency (RGBA)")} className="pointer-events-none absolute bottom-1 left-1 rounded-xs border border-capability-badge-border bg-capability-badge-bg/95 px-1 py-px text-[0.625rem] leading-tight font-semibold tracking-tight text-capability-badge">
           RGBA
         </span>
       ) : null}
@@ -68,24 +43,16 @@ function Thumb({ id }: { id: string }) {
   )
 }
 
-export default function ImageListWidget({ value, onChange, props, disabled, id, label, node }: WidgetProps<string[] | null, Props>) {
+export default function ImageListWidget({ value, onChange, props, disabled, id, label, node }: WidgetProps<string[] | null, { columns?: number; slot_format?: string }>) {
   const { t: tw } = useTranslation(NS)
   const { store, formId } = useForm()
   const owner = useOwner()
   const preset = useClientOption("forge_preset")
   const checkpoint = useClientOption("sd_model_checkpoint")
-  const schemaSlotFormat = useFormState((s) => s.capabilities?.reference_slot_format ?? null)
-  const schemaSlotStart = useFormState((s) => s.capabilities?.reference_slot_start ?? null)
-  const slotTemplate = resolveSlotFormat({
-    propFormat: props.slot_format,
-    schemaFormat: schemaSlotFormat,
-    schemaStart: schemaSlotStart,
-    preset,
-    checkpoint,
-    tab: formId,
-  })
+  const schemaFormat = useFormState((s) => s.capabilities?.reference_slot_format ?? null)
+  const schemaStart = useFormState((s) => s.capabilities?.reference_slot_start ?? null)
+  const slotTemplate = resolveSlotFormat({ propFormat: props.slot_format, schemaFormat, schemaStart, preset, checkpoint, tab: formId })
   const ids = uploadIds(value)
-  // After an upload the list may have changed (another upload, a removal): edit the stored list, not this render's
   const latest = () => uploadIds(store.getState().values[owner]?.[node.name])
   const columns = Math.min(Math.max(Math.round(props.columns ?? 3), 1), 8)
   const [selection, setSelection] = useState(-1)
@@ -95,20 +62,19 @@ export default function ImageListWidget({ value, onChange, props, disabled, id, 
   const replaceInput = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const selected = Math.min(selection, ids.length - 1)
-  const optionId = (index: number) => `${id}-image-${index}`
+  const optionId = (i: number) => `${id}-image-${i}`
 
-  const commit = (next: string[], nextSelection: number) => {
+  const commit = (next: string[], nextSel: number) => {
     onChange(next)
-    setSelection(nextSelection)
+    setSelection(nextSel)
   }
 
-  // a submit pressed while images upload waits for them (each upload, with the list edit it makes)
   const add = (files: File[]) =>
     pendingWrite(formId, async () => {
       const uploaded = await upload(imageFiles(files))
       if (uploaded.length === 0) return
       const base = latest()
-      commit([...base, ...uploaded.map((item) => item.id)], base.length + uploaded.length - 1)
+      commit([...base, ...uploaded.map((u) => u.id)], base.length + uploaded.length - 1)
     })
 
   const move = (from: number, to: number) => {
@@ -130,13 +96,9 @@ export default function ImageListWidget({ value, onChange, props, disabled, id, 
       const [uploaded] = await upload(imageFiles(files).slice(0, 1))
       if (!uploaded) return
       const base = latest()
-      // Find the replaced image again: it may have moved, or been removed meanwhile (then the upload is dropped)
-      const index = base[selected] === old ? selected : base.indexOf(old)
-      if (index < 0) {
-        releaseUpload(uploaded.id)
-        return
-      }
-      commit(replaceAt(base, index, uploaded.id), index)
+      const idx = base[selected] === old ? selected : base.indexOf(old)
+      if (idx < 0) return releaseUpload(uploaded.id)
+      commit(replaceAt(base, idx, uploaded.id), idx)
       releaseUpload(old)
     })
   }
@@ -148,27 +110,24 @@ export default function ImageListWidget({ value, onChange, props, disabled, id, 
 
   const insertToken = (index: number) => {
     const token = formatSlotToken(index, slotTemplate)
-    if (insertPromptToken(formId, token, store)) {
-      toast.success(tw("Inserted {{token}} into prompt", { token }))
-    }
+    if (insertPromptToken(formId, token, store)) toast.success(tw("Inserted {{token}} into prompt", { token }))
   }
 
-  const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
     if (disabled || ids.length === 0) return
     const from = selected < 0 ? 0 : selected
     const step: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }
     let target: number | null = null
-    if (event.key in step) target = Math.min(Math.max(from + step[event.key]!, 0), ids.length - 1)
-    else if (event.key === "Home") target = 0
-    else if (event.key === "End") target = ids.length - 1
-    else if ((event.key === "Delete" || event.key === "Backspace") && selected >= 0) {
-      event.preventDefault()
-      remove(selected)
-      return
+    if (e.key in step) target = Math.min(Math.max(from + step[e.key]!, 0), ids.length - 1)
+    else if (e.key === "Home") target = 0
+    else if (e.key === "End") target = ids.length - 1
+    else if ((e.key === "Delete" || e.key === "Backspace") && selected >= 0) {
+      e.preventDefault()
+      return remove(selected)
     }
     if (target === null) return
-    event.preventDefault()
-    if (event.altKey && selected >= 0) move(selected, target)
+    e.preventDefault()
+    if (e.altKey && selected >= 0) move(selected, target)
     else setSelection(target)
   }
 
@@ -185,14 +144,11 @@ export default function ImageListWidget({ value, onChange, props, disabled, id, 
             aria-activedescendant={selected >= 0 ? optionId(selected) : undefined}
             aria-disabled={disabled || undefined}
             onKeyDown={onKeyDown}
-            // Files dropped on the thumbnails are appended, as on the drop zone
-            onDragOver={(event) => {
-              if (dragFrom === null && !disabled && event.dataTransfer.types.includes("Files")) event.preventDefault()
-            }}
-            onDrop={(event) => {
-              if (dragFrom !== null || disabled || event.dataTransfer.files.length === 0) return
-              event.preventDefault()
-              void add(Array.from(event.dataTransfer.files))
+            onDragOver={(e) => dragFrom === null && !disabled && e.dataTransfer.types.includes("Files") && e.preventDefault()}
+            onDrop={(e) => {
+              if (dragFrom !== null || disabled || e.dataTransfer.files.length === 0) return
+              e.preventDefault()
+              void add(Array.from(e.dataTransfer.files))
             }}
             className="grid gap-1.5 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-focus-ring"
             style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
@@ -207,36 +163,12 @@ export default function ImageListWidget({ value, onChange, props, disabled, id, 
                   aria-selected={index === selected}
                   aria-label={tw("Image {{n}}", { n: index + 1 })}
                   draggable={!disabled}
-                  onClick={() => {
-                    if (disabled) return
-                    setSelection(index)
-                    list.current?.focus()
-                  }}
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = "move"
-                    event.dataTransfer.setData("text/plain", String(index))
-                    setDragFrom(index)
-                  }}
-                  onDragEnd={() => {
-                    setDragFrom(null)
-                    setDragOver(null)
-                  }}
-                  onDragOver={(event) => {
-                    if (dragFrom === null) return
-                    event.preventDefault()
-                    event.dataTransfer.dropEffect = "move"
-                    if (dragOver !== index) setDragOver(index)
-                  }}
-                  onDragLeave={() => {
-                    if (dragOver === index) setDragOver(null)
-                  }}
-                  onDrop={(event) => {
-                    if (dragFrom === null) return
-                    event.preventDefault()
-                    move(dragFrom, index)
-                    setDragFrom(null)
-                    setDragOver(null)
-                  }}
+                  onClick={() => { if (!disabled) { setSelection(index); list.current?.focus() } }}
+                  onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(index)); setDragFrom(index) }}
+                  onDragEnd={() => { setDragFrom(null); setDragOver(null) }}
+                  onDragOver={(e) => { if (dragFrom !== null) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragOver !== index) setDragOver(index) } }}
+                  onDragLeave={() => dragOver === index && setDragOver(null)}
+                  onDrop={(e) => { if (dragFrom !== null) { e.preventDefault(); move(dragFrom, index); setDragFrom(null); setDragOver(null) } }}
                   className={cn(
                     "group/thumb relative aspect-square cursor-pointer overflow-hidden rounded-md border-2 border-transparent bg-checker transition-colors",
                     index === selected && "border-primary",
@@ -251,34 +183,15 @@ export default function ImageListWidget({ value, onChange, props, disabled, id, 
                     tabIndex={-1}
                     disabled={disabled}
                     title={tw("Click to insert {{token}} into prompt", { token: slotToken })}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      setSelection(index)
-                      insertToken(index)
-                    }}
+                    onClick={(e) => { e.stopPropagation(); setSelection(index); insertToken(index) }}
                     className="absolute top-1 left-1 max-w-[calc(100%-2.25rem)] truncate rounded-xs border border-border/80 bg-background/90 px-1 py-px font-mono text-[0.625rem] leading-tight font-medium text-foreground tabular-nums transition-colors hover:border-primary/60 hover:bg-primary hover:text-primary-foreground disabled:pointer-events-none"
                   >
                     {slotToken}
                   </button>
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute right-1 bottom-1 rounded-xs bg-background/75 p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/thumb:opacity-100"
-                  >
+                  <span aria-hidden className="pointer-events-none absolute right-1 bottom-1 rounded-xs bg-background/75 p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/thumb:opacity-100">
                     <GripVertical className="size-3" />
                   </span>
-                  <Button
-                    variant="secondary"
-                    size="icon-xs"
-                    tabIndex={-1}
-                    aria-hidden
-                    title={tw("Remove image {{n}}", { n: index + 1 })}
-                    disabled={disabled}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      remove(index)
-                    }}
-                    className="absolute top-1 right-1 opacity-0 group-hover/thumb:opacity-100 [@media(hover:none)]:opacity-100"
-                  >
+                  <Button variant="secondary" size="icon-xs" tabIndex={-1} aria-hidden title={tw("Remove image {{n}}", { n: index + 1 })} disabled={disabled} onClick={(e) => { e.stopPropagation(); remove(index) }} className="absolute top-1 right-1 opacity-0 group-hover/thumb:opacity-100 [@media(hover:none)]:opacity-100">
                     <X />
                   </Button>
                 </li>
@@ -286,54 +199,17 @@ export default function ImageListWidget({ value, onChange, props, disabled, id, 
             })}
           </ul>
           <div role="toolbar" aria-label={tw("Image actions")} className="flex flex-wrap items-center gap-1">
-            <Button variant="outline" size="xs" disabled={disabled || selected < 0} onClick={() => insertToken(selected)}>
-              <TextCursorInput aria-hidden />
-              {tw("Insert token")}
-            </Button>
-            <Button variant="outline" size="xs" disabled={disabled || selected <= 0} onClick={() => move(selected, selected - 1)}>
-              <ArrowLeft aria-hidden />
-              {tw("Move earlier")}
-            </Button>
-            <Button variant="outline" size="xs" disabled={disabled || selected < 0 || selected >= ids.length - 1} onClick={() => move(selected, selected + 1)}>
-              <ArrowRight aria-hidden />
-              {tw("Move later")}
-            </Button>
-            <Button variant="outline" size="xs" disabled={disabled || selected < 0 || busy} onClick={() => replaceInput.current?.click()}>
-              <Replace aria-hidden />
-              {tw("Replace")}
-            </Button>
-            <Button variant="outline" size="xs" disabled={disabled || selected < 0} onClick={() => remove(selected)}>
-              <X aria-hidden />
-              {tw("Remove")}
-            </Button>
-            <Button variant="ghost" size="xs" disabled={disabled} onClick={clear} className="ml-auto text-destructive">
-              <Trash2 aria-hidden />
-              {tw("Clear all")}
-            </Button>
-            <input
-              ref={replaceInput}
-              type="file"
-              accept="image/*"
-              hidden
-              data-testid="replace-input"
-              onChange={(event) => {
-                const files = Array.from(event.target.files ?? [])
-                event.target.value = ""
-                void replace(files)
-              }}
-            />
+            <Button variant="outline" size="xs" disabled={disabled || selected < 0} onClick={() => insertToken(selected)}><TextCursorInput aria-hidden />{tw("Insert token")}</Button>
+            <Button variant="outline" size="xs" disabled={disabled || selected <= 0} onClick={() => move(selected, selected - 1)}><ArrowLeft aria-hidden />{tw("Move earlier")}</Button>
+            <Button variant="outline" size="xs" disabled={disabled || selected < 0 || selected >= ids.length - 1} onClick={() => move(selected, selected + 1)}><ArrowRight aria-hidden />{tw("Move later")}</Button>
+            <Button variant="outline" size="xs" disabled={disabled || selected < 0 || busy} onClick={() => replaceInput.current?.click()}><Replace aria-hidden />{tw("Replace")}</Button>
+            <Button variant="outline" size="xs" disabled={disabled || selected < 0} onClick={() => remove(selected)}><X aria-hidden />{tw("Remove")}</Button>
+            <Button variant="ghost" size="xs" disabled={disabled} onClick={clear} className="ml-auto text-destructive"><Trash2 aria-hidden />{tw("Clear all")}</Button>
+            <input ref={replaceInput} type="file" accept="image/*" hidden data-testid="replace-input" onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ""; void replace(f) }} />
           </div>
         </>
       ) : null}
-      <DropZone
-        id={id}
-        multiple
-        accept="image/*"
-        onFiles={(files) => void add(files)}
-        disabled={disabled}
-        aria-label={tw("Add images")}
-        className={ids.length > 0 ? "py-1" : undefined}
-      >
+      <DropZone id={id} multiple accept="image/*" onFiles={(files) => void add(files)} disabled={disabled} aria-label={tw("Add images")} className={ids.length > 0 ? "py-1" : undefined}>
         <div className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-muted-foreground">
           {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ImagePlus className="size-4" aria-hidden />}
           {busy ? tw("Uploading…") : tw("Drop images, paste, or click to add")}

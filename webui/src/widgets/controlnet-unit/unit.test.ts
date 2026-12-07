@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 import contract from "./contract.json"
-import { parsePose, poseText } from "./pose"
 import {
   applyEdit,
+  parsePose,
+  poseText,
   type Catalog,
   closestEight,
   defaultUnit,

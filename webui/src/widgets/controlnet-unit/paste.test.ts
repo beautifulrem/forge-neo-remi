@@ -3,8 +3,7 @@ import { toast } from "sonner"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { applyPaste } from "@/features/infotext/paste"
 import { createFormStore } from "@/ui/form-store"
-import { watchPastes } from "./paste"
-import { PASTE_MARKER } from "./unit"
+import { PASTE_MARKER, watchPastes } from "./unit"
 
 function unitForm(locked: boolean) {
   const store = createFormStore(`cn-paste-${locked}`, { persistDrafts: false })

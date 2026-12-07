@@ -9,8 +9,7 @@ import { detectAlphaFromBytes, markUploadAlpha } from "@/ui/uploads"
 import { widgetKeys } from "../_lib/i18n"
 import zh from "./locales/zh-CN.json"
 import source from "./index.tsx?raw"
-import { moveItem, removeAt, replaceAt, selectionAfterRemove } from "./list"
-import { formatSlotToken, resolveSlotFormat } from "./slot-format"
+import { formatSlotToken, moveItem, removeAt, replaceAt, resolveSlotFormat, selectionAfterRemove } from "./slot-format"
 
 // Widgets load lazily; give the chunk time on a busy machine
 const LOAD = { timeout: 15_000 }
