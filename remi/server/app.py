@@ -221,27 +221,42 @@ def _auto_title(key: str) -> set[str]:
     return {key, spaced, spaced.title(), spaced.capitalize()}
 
 
-def _strip_auto_titles(node: Any, key: str | None = None) -> None:
-    """Remove Pydantic's redundant auto-generated ``title`` strings while keeping
-    custom titles and all human-written descriptions."""
+def _clean_schema(node: Any, key: str | None = None) -> None:
+    """Remove Pydantic's redundant auto-generated ``title`` strings and collapse
+    verbose nullable ``anyOf: [{type: T}, {type: "null"}]`` to OpenAPI 3.1
+    ``type: [T, "null"]`` while preserving custom titles and all descriptions."""
 
     if isinstance(node, list):
         for item in node:
-            _strip_auto_titles(item)
+            _clean_schema(item)
         return
     if not isinstance(node, dict):
         return
     title = node.get("title")
     if isinstance(title, str) and key is not None and title in _auto_title(key):
         del node["title"]
+    any_of = node.get("anyOf")
+    if isinstance(any_of, list) and len(any_of) == 2 and {"type": "null"} in any_of:
+        other = any_of[0] if any_of[1] == {"type": "null"} else any_of[1]
+        if (
+            isinstance(other, dict)
+            and isinstance(other.get("type"), str)
+            and not ({"$ref", "anyOf", "oneOf", "allOf", "enum", "const", "not"} & other.keys())
+            and not ((other.keys() - {"type"}) & node.keys())
+        ):
+            del node["anyOf"]
+            node["type"] = [other["type"], "null"]
+            for ok, ov in other.items():
+                if ok != "type":
+                    node[ok] = ov
     for prop_key, prop_val in (node.get("properties") or {}).items():
-        _strip_auto_titles(prop_val, prop_key)
+        _clean_schema(prop_val, prop_key)
     for k, val in node.items():
         if k == "properties":
             continue
         if isinstance(val, (dict, list)):
             child_key = val.get("name") if isinstance(val, dict) and isinstance(val.get("name"), str) else None
-            _strip_auto_titles(val, child_key)
+            _clean_schema(val, child_key)
 
 
 def _response_ref_name(status: str, response: dict[str, Any]) -> str:
@@ -263,7 +278,7 @@ def _normalize_openapi(document: dict[str, Any]) -> None:
     and hoist repeated responses into ``components.responses``."""
 
     for schema_name, schema_obj in (document.get("components", {}).get("schemas") or {}).items():
-        _strip_auto_titles(schema_obj, schema_name)
+        _clean_schema(schema_obj, schema_name)
     for path_item in (document.get("paths") or {}).values():
         if not isinstance(path_item, dict):
             continue
@@ -271,8 +286,9 @@ def _normalize_openapi(document: dict[str, Any]) -> None:
             if not isinstance(operation, dict):
                 continue
             operation.pop("operationId", None)
-            _strip_auto_titles(operation.get("parameters"))
-            _strip_auto_titles(operation.get("requestBody"))
+            _clean_schema(operation.get("parameters"))
+            _clean_schema(operation.get("requestBody"))
+            _clean_schema(operation.get("responses"))
 
     counts: dict[tuple[str, str], list[tuple[dict[str, Any], str]]] = {}
     payloads: dict[tuple[str, str], dict[str, Any]] = {}
@@ -288,6 +304,8 @@ def _normalize_openapi(document: dict[str, Any]) -> None:
             for status, resp in responses.items():
                 if not isinstance(resp, dict) or "$ref" in resp:
                     continue
+                if status == "200" and resp.get("content", {}).get("application/json", {}).get("schema", {}).get("type") == "array":
+                    continue
                 canonical = json.dumps(resp, sort_keys=True, separators=(",", ":"))
                 sig = (status, canonical)
                 counts.setdefault(sig, []).append((responses, status))
@@ -295,7 +313,7 @@ def _normalize_openapi(document: dict[str, Any]) -> None:
 
     shared = document.setdefault("components", {}).setdefault("responses", {})
     for (status, canonical), sites in sorted(counts.items(), key=lambda item: (-len(item[1]), item[0])):
-        if len(sites) < 3:
+        if len(sites) < 2:
             continue
         resp = payloads[(status, canonical)]
         base = _response_ref_name(status, resp)

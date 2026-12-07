@@ -369,15 +369,11 @@
             "in": "header",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "If-None-Match"
+              "title": "If-None-Match",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -594,14 +590,7 @@
         "summary": "Settings layout and values (schema-format.md §6)",
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SettingsSchema"
-                }
-              }
-            }
+            "$ref": "#/components/responses/SettingsSchema200"
           }
         }
       },
@@ -620,14 +609,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SettingsSchema"
-                }
-              }
-            }
+            "$ref": "#/components/responses/SettingsSchema200"
           },
           "422": {
             "$ref": "#/components/responses/ValidationErrorBodyOrHTTPValidationError422"
@@ -644,18 +626,14 @@
             "in": "header",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 255
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "a fresh value per submission (a UUID): the same key sent again within 10 minutes queues nothing and answers the first submission's jobs (a double click, a retry after a lost answer)",
-              "title": "Idempotency-Key"
+              "title": "Idempotency-Key",
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 255
             },
             "description": "a fresh value per submission (a UUID): the same key sent again within 10 minutes queues nothing and answers the first submission's jobs (a double click, a retry after a lost answer)"
           }
@@ -687,15 +665,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
+              "title": "Cursor",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -715,16 +689,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "comma-separated statuses",
-              "title": "Status"
+              "title": "Status",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "description": "comma-separated statuses"
           },
@@ -733,17 +703,13 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 500
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "every word must appear in the prompt, infotext or parameters",
-              "title": "Q"
+              "title": "Q",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 500
             },
             "description": "every word must appear in the prompt, infotext or parameters"
           },
@@ -752,15 +718,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Starred"
+              "title": "Starred",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           {
@@ -818,14 +780,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JobDetail"
-                }
-              }
-            }
+            "$ref": "#/components/responses/JobDetail200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -863,14 +818,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Job"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Job200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -928,14 +876,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Job"
-                }
-              }
-            }
+            "$ref": "#/components/responses/Job200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -1213,15 +1154,11 @@
             "in": "header",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "If-None-Match"
+              "title": "If-None-Match",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -1233,7 +1170,7 @@
             }
           },
           "304": {
-            "description": "Not Modified"
+            "$ref": "#/components/responses/Status304"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -1262,17 +1199,13 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "maximum": 4096,
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
+              "title": "W",
+              "type": [
+                "integer",
+                "null"
               ],
-              "title": "W"
+              "maximum": 4096,
+              "minimum": 1
             }
           },
           {
@@ -1280,15 +1213,11 @@
             "in": "header",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "If-None-Match"
+              "title": "If-None-Match",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -1300,7 +1229,7 @@
             }
           },
           "304": {
-            "description": "Not Modified"
+            "$ref": "#/components/responses/Status304"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -1323,15 +1252,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
+              "title": "Cursor",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -1339,15 +1264,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
+              "title": "Q",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -1355,15 +1276,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Tab"
+              "title": "Tab",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -1503,14 +1420,7 @@
         "summary": "Index images in the output folders",
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScanResult"
-                }
-              }
-            }
+            "$ref": "#/components/responses/ScanResult200"
           }
         }
       }
@@ -1564,16 +1474,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "only items in this folder (relative path) and its subfolders",
-              "title": "Folder"
+              "title": "Folder",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "description": "only items in this folder (relative path) and its subfolders"
           },
@@ -1582,19 +1488,15 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "architecture names (``unknown``: items without one); any of them",
-              "title": "Arch"
+              "title": "Arch",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
             },
             "description": "architecture names (``unknown``: items without one); any of them"
           },
@@ -1615,15 +1517,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
+              "title": "Q",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -1631,15 +1529,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
+              "title": "Cursor",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -1647,17 +1541,13 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "start at this match (instead of ``cursor``: clients jump straight to the window they show)",
-              "title": "Offset"
+              "title": "Offset",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
             },
             "description": "start at this match (instead of ``cursor``: clients jump straight to the window they show)"
           },
@@ -1736,16 +1626,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "only items in this folder (relative path) and its subfolders",
-              "title": "Folder"
+              "title": "Folder",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "description": "only items in this folder (relative path) and its subfolders"
           },
@@ -1754,19 +1640,15 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "architecture names (``unknown``: items without one); any of them",
-              "title": "Arch"
+              "title": "Arch",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
             },
             "description": "architecture names (``unknown``: items without one); any of them"
           },
@@ -1787,15 +1669,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
+              "title": "Q",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -1871,14 +1749,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NetworkMeta"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NetworkMeta200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -1922,14 +1793,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NetworkMeta"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NetworkMeta200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -2298,15 +2162,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Url"
+              "title": "Url",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -2911,14 +2771,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JobDetail"
-                }
-              }
-            }
+            "$ref": "#/components/responses/JobDetail200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -3075,15 +2928,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
+              "title": "Cursor",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -3103,17 +2952,13 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 500
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "every word must appear in the infotext, the file name or the model",
-              "title": "Q"
+              "title": "Q",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 500
             },
             "description": "every word must appear in the infotext, the file name or the model"
           },
@@ -3146,16 +2991,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Model",
+              "type": [
+                "string",
+                "null"
               ],
-              "title": "Model"
+              "maxLength": 300
             }
           },
           {
@@ -3163,16 +3004,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "ISO date-time (inclusive)",
-              "title": "Since"
+              "title": "Since",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "description": "ISO date-time (inclusive)"
           },
@@ -3181,16 +3018,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "ISO date-time (exclusive)",
-              "title": "Until"
+              "title": "Until",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "description": "ISO date-time (exclusive)"
           },
@@ -3199,15 +3032,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Starred"
+              "title": "Starred",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           {
@@ -3231,17 +3060,13 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 64
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "only outputs assigned to this board",
-              "title": "Board Id"
+              "title": "Board Id",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 64
             },
             "description": "only outputs assigned to this board"
           },
@@ -3250,17 +3075,13 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 1000
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "only outputs directly in this folder (a `folders` name of /gallery/facets)",
-              "title": "Folder"
+              "title": "Folder",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 1000
             },
             "description": "only outputs directly in this folder (a `folders` name of /gallery/facets)"
           }
@@ -3545,14 +3366,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BoardItem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BoardItem200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -3590,14 +3404,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BoardItem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BoardItem200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -3665,14 +3472,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BoardItemsResult"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BoardItemsResult200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -3712,14 +3512,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BoardItemsResult"
-                }
-              }
-            }
+            "$ref": "#/components/responses/BoardItemsResult200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -3854,16 +3647,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 200
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Q",
+              "type": [
+                "string",
+                "null"
               ],
-              "title": "Q"
+              "maxLength": 200
             }
           },
           {
@@ -3871,16 +3660,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 100
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Model Family",
+              "type": [
+                "string",
+                "null"
               ],
-              "title": "Model Family"
+              "maxLength": 100
             }
           },
           {
@@ -3909,16 +3694,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 100
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Tag",
+              "type": [
+                "string",
+                "null"
               ],
-              "title": "Tag"
+              "maxLength": 100
             }
           },
           {
@@ -3926,16 +3707,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 100
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Capability",
+              "type": [
+                "string",
+                "null"
               ],
-              "title": "Capability"
+              "maxLength": 100
             }
           }
         ],
@@ -4059,14 +3836,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RecipeItem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/RecipeItem200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -4104,14 +3874,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RecipeItem"
-                }
-              }
-            }
+            "$ref": "#/components/responses/RecipeItem200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -4209,15 +3972,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
+              "title": "Status",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -4225,15 +3984,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
+              "title": "Cursor",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -4273,18 +4028,14 @@
             "in": "header",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 255
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "a fresh value per submission (a UUID): the same key sent again within 10 minutes creates nothing and answers the first chain",
-              "title": "Idempotency-Key"
+              "title": "Idempotency-Key",
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 255
             },
             "description": "a fresh value per submission (a UUID): the same key sent again within 10 minutes creates nothing and answers the first chain"
           }
@@ -4823,17 +4574,13 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "maximum": 100,
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Limit",
+              "type": [
+                "integer",
+                "null"
               ],
-              "title": "Limit"
+              "maximum": 100,
+              "minimum": 1
             }
           },
           {
@@ -4841,17 +4588,13 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "mode wildcard-value: the wildcard's name",
-              "title": "Wildcard"
+              "title": "Wildcard",
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 300
             },
             "description": "mode wildcard-value: the wildcard's name"
           }
@@ -5162,16 +4905,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 16
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Locale",
+              "type": [
+                "string",
+                "null"
               ],
-              "title": "Locale"
+              "maxLength": 16
             }
           }
         ],
@@ -5201,16 +4940,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 200
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Q",
+              "type": [
+                "string",
+                "null"
               ],
-              "title": "Q"
+              "maxLength": 200
             }
           },
           {
@@ -5240,16 +4975,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 32
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Tab",
+              "type": [
+                "string",
+                "null"
               ],
-              "title": "Tab"
+              "maxLength": 32
             }
           },
           {
@@ -5257,15 +4988,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
+              "title": "Cursor",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -5598,16 +5325,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 64
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Collection",
+              "type": [
+                "string",
+                "null"
               ],
-              "title": "Collection"
+              "maxLength": 64
             }
           },
           {
@@ -5615,24 +5338,20 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "enum": [
-                      "prompt",
-                      "negative",
-                      "tags"
-                    ],
-                    "type": "string"
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "description": "any of these kinds (repeat the parameter); absent: every kind",
-              "title": "Kind"
+              "title": "Kind",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "enum": [
+                  "prompt",
+                  "negative",
+                  "tags"
+                ],
+                "type": "string"
+              }
             },
             "description": "any of these kinds (repeat the parameter); absent: every kind"
           },
@@ -5641,16 +5360,12 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 200
-                },
-                {
-                  "type": "null"
-                }
+              "title": "Q",
+              "type": [
+                "string",
+                "null"
               ],
-              "title": "Q"
+              "maxLength": 200
             }
           },
           {
@@ -5658,15 +5373,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
+              "title": "Cursor",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           {
@@ -5840,14 +5551,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PromptFavoritesImported"
-                }
-              }
-            }
+            "$ref": "#/components/responses/ScanResult200"
           },
           "404": {
             "$ref": "#/components/responses/Detail404"
@@ -5989,13 +5693,9 @@
       "ActionRequest": {
         "properties": {
           "tab": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "values": {
@@ -6003,27 +5703,19 @@
             "default": {}
           },
           "core": {
-            "anyOf": [
-              {
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "object",
+              "null"
             ]
           },
           "scripts": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "object"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "object"
+            }
           }
         },
         "additionalProperties": true,
@@ -6067,57 +5759,41 @@
             "type": "string"
           },
           "patch": {
-            "anyOf": [
-              {
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "object",
+              "null"
             ]
           },
           "action_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "template": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "params": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "items": {
-                        "type": "string"
-                      },
-                      "type": "array"
-                    }
-                  ]
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
                 },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            }
           }
         },
         "type": "object",
@@ -6190,13 +5866,9 @@
             "type": "boolean"
           },
           "user": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "source_url": {
@@ -6221,15 +5893,11 @@
             "default": ""
           },
           "color": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 32
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 32
           }
         },
         "type": "object",
@@ -6250,13 +5918,9 @@
             "default": ""
           },
           "color": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "item_count": {
@@ -6264,13 +5928,9 @@
             "default": 0
           },
           "cover_file_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "created_at": {
@@ -6322,36 +5982,24 @@
       "BoardUpdate": {
         "properties": {
           "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "description": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 1000
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000
           },
           "color": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 32
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 32
           }
         },
         "type": "object"
@@ -6386,13 +6034,9 @@
             "type": "array"
           },
           "locale": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "options": {
@@ -6462,13 +6106,9 @@
             "default": 0
           },
           "model_fingerprint": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -6488,26 +6128,18 @@
             "minItems": 1
           },
           "model_fingerprint": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Extra salt for the stage hashes, added to the loaded model's fingerprint"
+            "description": "Extra salt for the stage hashes, added to the loaded model's fingerprint",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "chain_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Plan a re-run of this chain: its random-seed stages can reuse their outputs"
+            "description": "Plan a re-run of this chain: its random-seed stages can reuse their outputs",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object",
@@ -6532,31 +6164,23 @@
       "ChainRerunRequest": {
         "properties": {
           "stages": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/StageSpecModel"
-                },
-                "type": "array",
-                "maxItems": 8,
-                "minItems": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/StageSpecModel"
+            },
+            "maxItems": 8,
+            "minItems": 1
           },
           "from_stage": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 8.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 8.0,
+            "minimum": 0.0
           },
           "force_stages": {
             "items": {
@@ -6566,13 +6190,9 @@
             "default": []
           },
           "model_fingerprint": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -6591,15 +6211,11 @@
             "default": ""
           },
           "model_family": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
           },
           "stages": {
             "items": {
@@ -6636,13 +6252,9 @@
             "default": ""
           },
           "model_family": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "stages": {
@@ -6686,46 +6298,30 @@
       "CompareRequest": {
         "properties": {
           "id_a": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "id_b": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "infotext_a": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200000
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200000
           },
           "infotext_b": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200000
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200000
           }
         },
         "type": "object"
@@ -6733,23 +6329,15 @@
       "CompareResult": {
         "properties": {
           "id_a": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "id_b": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "infotext_a": {
@@ -6823,23 +6411,15 @@
             "type": "string"
           },
           "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "webui_commit": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "extensions": {
@@ -6912,23 +6492,15 @@
             "type": "string"
           },
           "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "webui_commit": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "extensions": {
@@ -6995,13 +6567,9 @@
             "type": "string"
           },
           "field": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -7081,37 +6649,29 @@
             "type": "string"
           },
           "template": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "params": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "items": {
-                        "type": "string"
-                      },
-                      "type": "array"
-                    }
-                  ]
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
                 },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            }
           }
         },
         "type": "object",
@@ -7134,23 +6694,15 @@
             "default": ""
           },
           "tab": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -7162,56 +6714,40 @@
             "type": "string"
           },
           "template": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "params": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "items": {
-                        "type": "string"
-                      },
-                      "type": "array"
-                    }
-                  ]
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
                 },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            }
           },
           "owner": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "param": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -7223,19 +6759,15 @@
       "ExtensionCheckRequest": {
         "properties": {
           "names": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array",
-                "maxItems": 500
-              },
-              {
-                "type": "null"
-              }
+            "description": "default: every enabled extension with a remote",
+            "type": [
+              "array",
+              "null"
             ],
-            "description": "default: every enabled extension with a remote"
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500
           }
         },
         "type": "object"
@@ -7261,13 +6793,9 @@
             ]
           },
           "load_time_ms": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "number",
+              "null"
             ]
           },
           "hook_warnings": {
@@ -7287,23 +6815,15 @@
             "default": 0
           },
           "last_error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "last_error_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "recent_errors": {
@@ -7438,13 +6958,9 @@
             "type": "string"
           },
           "timestamp": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -7460,13 +6976,9 @@
             "type": "string"
           },
           "fetched_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "items": {
@@ -7503,89 +7015,57 @@
             "type": "boolean"
           },
           "remote": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the git remote (a browsable URL when it is one, credentials removed)"
+            "description": "the git remote (a browsable URL when it is one, credentials removed)",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "remote_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "https URL of the repository, when known"
+            "description": "https URL of the repository, when known",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "branch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "short commit hash"
+            "description": "short commit hash",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "commit_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "commit_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "link to the commit on its forge (GitHub, GitLab, Codeberg)"
+            "description": "link to the commit on its forge (GitHub, GitLab, Codeberg)",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "commit_date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "after a check: \"latest\", \"new commits\", \"behind HEAD\", \"unknown (remote error)\", ..."
+            "description": "after a check: \"latest\", \"new commits\", \"behind HEAD\", \"unknown (remote error)\", ...",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "can_update": {
             "type": "boolean",
@@ -7607,27 +7087,19 @@
             "minLength": 1
           },
           "branch": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
           },
           "dirname": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100
-              },
-              {
-                "type": "null"
-              }
+            "description": "folder name under extensions/ (default: from the URL)",
+            "type": [
+              "string",
+              "null"
             ],
-            "description": "folder name under extensions/ (default: from the URL)"
+            "maxLength": 100
           }
         },
         "type": "object",
@@ -7668,15 +7140,11 @@
             "default": false
           },
           "disabled_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "why extensions are not loaded: \"all\", \"extra\" (the option) or a command-line flag"
+            "description": "why extensions are not loaded: \"all\", \"extra\" (the option) or a command-line flag",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "index_url": {
             "type": "string",
@@ -7694,36 +7162,24 @@
       "ExtensionManifestModel": {
         "properties": {
           "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "api_version": {
             "type": "string"
           },
           "min_remi_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "requires_capabilities": {
@@ -7741,43 +7197,27 @@
             "default": []
           },
           "license": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "homepage": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "author": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -7815,53 +7255,33 @@
       "ExtensionRepoState": {
         "properties": {
           "remote": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "branch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "commit_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "commit_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "commit_date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "enabled": {
@@ -7890,18 +7310,14 @@
       "ExtensionsPatch": {
         "properties": {
           "disabled": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
+            "description": "names of the extensions to disable (the others are enabled)",
+            "type": [
+              "array",
+              "null"
             ],
-            "description": "names of the extensions to disable (the others are enabled)"
+            "items": {
+              "type": "string"
+            }
           },
           "disable_all": {
             "anyOf": [
@@ -7971,23 +7387,15 @@
             "default": []
           },
           "oldest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "newest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "total": {
@@ -8014,23 +7422,15 @@
             "type": "string"
           },
           "width": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "height": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "size": {
@@ -8043,23 +7443,15 @@
             "type": "string"
           },
           "job_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "tab": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "category": {
@@ -8074,13 +7466,9 @@
             ]
           },
           "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "starred": {
@@ -8088,24 +7476,16 @@
             "default": false
           },
           "folder": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "its folder: the output folder it is in and the path below it, never an absolute path (a `folders` name of /gallery/facets)"
+            "description": "its folder: the output folder it is in and the path below it, never an absolute path (a `folders` name of /gallery/facets)",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "infotext": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -8159,13 +7539,9 @@
             "default": []
           },
           "finished_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -8205,13 +7581,9 @@
       "ImageInfo": {
         "properties": {
           "infotext": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "items": {
@@ -8267,13 +7639,9 @@
             "type": "string"
           },
           "format": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "mode": {
@@ -8289,13 +7657,9 @@
             "type": "integer"
           },
           "infotext": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "params": {
@@ -8350,13 +7714,9 @@
             ]
           },
           "job_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "notes": {
@@ -8384,15 +7744,11 @@
             ]
           },
           "path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the file imported (not under --hide-ui-dir-config)"
+            "description": "the file imported (not under --hide-ui-dir-config)",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "total": {
             "type": "integer"
@@ -8464,15 +7820,11 @@
             "default": 0
           },
           "path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "where it was found (not under --hide-ui-dir-config)"
+            "description": "where it was found (not under --hide-ui-dir-config)",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object",
@@ -8502,33 +7854,21 @@
             "default": []
           },
           "added": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "commit_time": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "stars": {
@@ -8698,23 +8038,15 @@
             "type": "string"
           },
           "started_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "finished_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "progress": {
@@ -8735,36 +8067,24 @@
             "default": []
           },
           "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "errors": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/ErrorItem"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ErrorItem"
+            }
           },
           "summary": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "priority": {
@@ -8776,23 +8096,15 @@
             "default": false
           },
           "retry_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "infotext": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "starred": {
@@ -8805,26 +8117,18 @@
             "default": true
           },
           "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "a name the job was given (imported tasks)"
+            "description": "a name the job was given (imported tasks)",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the importer that brought the job in (\"agent-scheduler\", \"prompt-queue\")"
+            "description": "the importer that brought the job in (\"agent-scheduler\", \"prompt-queue\")",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "notes": {
             "items": {
@@ -8890,33 +8194,21 @@
             "type": "string"
           },
           "started_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "finished_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -8985,23 +8277,15 @@
             "type": "string"
           },
           "started_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "finished_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "progress": {
@@ -9022,36 +8306,24 @@
             "default": []
           },
           "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "errors": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/ErrorItem"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ErrorItem"
+            }
           },
           "summary": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "priority": {
@@ -9063,23 +8335,15 @@
             "default": false
           },
           "retry_of": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "infotext": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "starred": {
@@ -9092,26 +8356,18 @@
             "default": true
           },
           "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "a name the job was given (imported tasks)"
+            "description": "a name the job was given (imported tasks)",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the importer that brought the job in (\"agent-scheduler\", \"prompt-queue\")"
+            "description": "the importer that brought the job in (\"agent-scheduler\", \"prompt-queue\")",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "notes": {
             "items": {
@@ -9182,33 +8438,21 @@
             "default": "image"
           },
           "width": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "height": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "infotext": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "role": {
@@ -9227,15 +8471,11 @@
             "description": "an image that is not one of the batch: the grid, or an extra image (e.g. a ControlNet detected map)"
           },
           "missing": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "true when the file is gone (deleted, moved): there is no thumbnail or image to fetch (history listings only)"
+            "description": "true when the file is gone (deleted, moved): there is no thumbnail or image to fetch (history listings only)",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object",
@@ -9259,25 +8499,17 @@
       "JobPatch": {
         "properties": {
           "priority": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 1000.0,
-                "minimum": -1000.0
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 1000.0,
+            "minimum": -1000.0
           },
           "forever": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "boolean",
+              "null"
             ]
           }
         },
@@ -9292,13 +8524,9 @@
             "type": "integer"
           },
           "eta": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "number",
+              "null"
             ]
           },
           "job_no": {
@@ -9310,23 +8538,15 @@
             "default": 0
           },
           "progress": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "number",
+              "null"
             ]
           },
           "text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -9371,15 +8591,11 @@
             "default": false
           },
           "upscale_from": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "txt2img only: Hires. fix this image (an output or upload id) instead of generating the first pass (A1111's ✨ button). Hires. fix is turned on and the size is the image's; the settings txt2img_upscale_single_batch and txt2img_upscale_same_seed apply"
+            "description": "txt2img only: Hires. fix this image (an output or upload id) instead of generating the first pass (A1111's ✨ button). Hires. fix is turned on and the size is the image's; the settings txt2img_upscale_single_batch and txt2img_upscale_same_seed apply",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object",
@@ -9396,13 +8612,9 @@
             "type": "string"
           },
           "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "description": {
@@ -9410,15 +8622,11 @@
             "default": ""
           },
           "license_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "raw text of the license (fetched by the browser)"
+            "description": "raw text of the license (fetched by the browser)",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object",
@@ -9472,93 +8680,57 @@
             "default": 0
           },
           "job_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "chain_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "stage_index": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "width": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "height": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "tab": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "exists": {
@@ -9575,15 +8747,11 @@
       "LoadedModels": {
         "properties": {
           "checkpoint": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the checkpoint in memory, if any"
+            "description": "the checkpoint in memory, if any",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "items": {
             "items": {
@@ -9604,24 +8772,16 @@
             "description": "the model's class (UNet, VAE, text encoder, ...)"
           },
           "memory_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "memory it holds on its device, in MiB"
+            "description": "memory it holds on its device, in MiB",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "device": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -9722,33 +8882,21 @@
             "type": "boolean"
           },
           "mlx_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "mflux_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "unified_memory_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "supported_families": {
@@ -9759,13 +8907,9 @@
             "default": []
           },
           "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -9781,43 +8925,27 @@
             "type": "string"
           },
           "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "arch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "size": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -9916,23 +9044,15 @@
       "ModelsSummary": {
         "properties": {
           "checkpoint": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "vae": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "text_encoders": {
@@ -9950,23 +9070,15 @@
             "default": []
           },
           "preset": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "unet_dtype": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -9978,39 +9090,27 @@
             "type": "string"
           },
           "after": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the queued job it now follows (same priority group)"
+            "description": "the queued job it now follows (same priority group)",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "before": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the queued job it now precedes, used when `after` is not given or not queued any more"
+            "description": "the queued job it now precedes, used when `after` is not given or not queued any more",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "priority": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 1000.0,
-                "minimum": -1000.0
-              },
-              {
-                "type": "null"
-              }
+            "description": "its new priority (the group of its neighbours)",
+            "type": [
+              "integer",
+              "null"
             ],
-            "description": "its new priority (the group of its neighbours)"
+            "maximum": 1000.0,
+            "minimum": -1000.0
           }
         },
         "type": "object",
@@ -10046,13 +9146,9 @@
             "type": "array"
           },
           "current_arch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -10110,13 +9206,9 @@
             "default": ""
           },
           "preview": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "preview_type": {
@@ -10134,73 +9226,45 @@
             ]
           },
           "placeholder": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "prompt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "negative_prompt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "activation_text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "preferred_weight": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "number",
+              "null"
             ]
           },
           "negative_text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "tags": {
@@ -10225,93 +9289,57 @@
             "default": []
           },
           "hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "alias": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "sd_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "arch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "subtype": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "mtime": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "number",
+              "null"
             ]
           },
           "created": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "number",
+              "null"
             ]
           },
           "size": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "editable": {
@@ -10390,13 +9418,9 @@
             "default": ""
           },
           "preview": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "preview_type": {
@@ -10414,73 +9438,45 @@
             ]
           },
           "placeholder": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "prompt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "negative_prompt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "activation_text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "preferred_weight": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "number",
+              "null"
             ]
           },
           "negative_text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "tags": {
@@ -10505,93 +9501,57 @@
             "default": []
           },
           "hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "alias": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "sd_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "arch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "subtype": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "mtime": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "number",
+              "null"
             ]
           },
           "created": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "number",
+              "null"
             ]
           },
           "size": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "editable": {
@@ -10646,23 +9606,15 @@
             "type": "string"
           },
           "tab": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "extension": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "status": {
@@ -10671,13 +9623,9 @@
             "default": "disabled"
           },
           "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -10728,13 +9676,9 @@
             "default": true
           },
           "message": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -10795,56 +9739,36 @@
             "type": "string"
           },
           "width": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "height": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "infotext": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "created_at": {
             "type": "string"
           },
           "job_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "tab": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -10864,23 +9788,15 @@
             "type": "string"
           },
           "icon": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "widget": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -10902,36 +9818,24 @@
             "type": "string"
           },
           "icon": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "owner": {
             "type": "string"
           },
           "widget": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "layout": {
-            "anyOf": [
-              {
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "object",
+              "null"
             ]
           },
           "defaults": {
@@ -10958,23 +9862,15 @@
             "type": "array"
           },
           "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "total": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -10993,23 +9889,15 @@
             "type": "array"
           },
           "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "total": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -11028,23 +9916,15 @@
             "type": "array"
           },
           "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "total": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -11063,23 +9943,15 @@
             "type": "array"
           },
           "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "total": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -11098,23 +9970,15 @@
             "type": "array"
           },
           "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "total": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -11133,23 +9997,15 @@
             "type": "array"
           },
           "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "total": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -11168,23 +10024,15 @@
             "type": "array"
           },
           "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "total": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -11208,15 +10056,11 @@
             "default": 1
           },
           "key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "keyword of a text chunk"
+            "description": "keyword of a text chunk",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object",
@@ -11240,13 +10084,9 @@
             "type": "array"
           },
           "current": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -11293,62 +10133,42 @@
             "title": "Whether the task has already finished"
           },
           "progress": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The progress with a range of 0 to 1"
+            "description": "The progress with a range of 0 to 1",
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "eta": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "ETA in secs"
+            "title": "ETA in secs",
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "live_preview": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "title": "Live preview image",
-            "description": "Current live preview; a data: uri"
+            "description": "Current live preview; a data: uri",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id_live_preview": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "title": "Live preview image ID",
-            "description": "Send this together with next request to prevent receiving same image"
+            "description": "Send this together with next request to prevent receiving same image",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "textinfo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "title": "Info text",
-            "description": "Info text used by WebUI."
+            "description": "Info text used by WebUI.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object",
@@ -11361,15 +10181,11 @@
       "PromptCollection": {
         "properties": {
           "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "null: the favorites outside any collection"
+            "description": "null: the favorites outside any collection",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
@@ -11419,116 +10235,72 @@
             "description": "what is inserted: tag, LoRA alias, embedding, chant content, wildcard name or value"
           },
           "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "category": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "alias": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the alias the query matched"
+            "description": "the alias the query matched",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "translation": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "meta": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "weight": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "number",
+              "null"
             ]
           },
           "keywords": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "a LoRA's activation text"
+            "description": "a LoRA's activation text",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "preview": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "file id of a preview image"
+            "description": "file id of a preview image",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "uses": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -11544,13 +10316,9 @@
             "type": "string"
           },
           "collection_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "kind": {
@@ -11606,13 +10374,9 @@
             "default": ""
           },
           "collection_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -11624,47 +10388,31 @@
       "PromptFavoritePatch": {
         "properties": {
           "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
           },
           "text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "collection_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "move to this collection (null: none); only when given"
+            "description": "move to this collection (null: none); only when given",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "before": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "move in front of this favorite (null with `collection_id` given: to the end)"
+            "description": "move in front of this favorite (null with `collection_id` given: to the end)",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -11685,17 +10433,6 @@
         "type": "object",
         "required": [
           "favorites"
-        ]
-      },
-      "PromptFavoritesImported": {
-        "properties": {
-          "added": {
-            "type": "integer"
-          }
-        },
-        "type": "object",
-        "required": [
-          "added"
         ]
       },
       "PromptGenerateRequest": {
@@ -11740,13 +10477,9 @@
             "type": "string"
           },
           "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -11908,13 +10641,9 @@
             "type": "string"
           },
           "color": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "tags": {
@@ -11947,33 +10676,21 @@
       "PromptTagInfo": {
         "properties": {
           "category": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "translation": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -12196,15 +10913,11 @@
             "type": "boolean"
           },
           "translation": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the usable provider; null: translation is off"
+            "description": "the usable provider; null: translation is off",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "translation_provider": {
             "type": "string",
@@ -12276,13 +10989,9 @@
           },
           "translations": {
             "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
+              "type": [
+                "string",
+                "null"
               ]
             },
             "type": "array"
@@ -12327,16 +11036,12 @@
             "description": "short prompt or editing instruction to upsample"
           },
           "model_family": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64
-              },
-              {
-                "type": "null"
-              }
+            "description": "target model family (\"flux3\", \"qwen21\", \"moss\", \"fibo\", \"zimage\", \"ernie\", \"anima\", \"auto\")",
+            "type": [
+              "string",
+              "null"
             ],
-            "description": "target model family (\"flux3\", \"qwen21\", \"moss\", \"fibo\", \"zimage\", \"ernie\", \"anima\", \"auto\")"
+            "maxLength": 64
           },
           "reference_file_ids": {
             "items": {
@@ -12357,29 +11062,21 @@
             "default": []
           },
           "aspect_ratio": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 32
-              },
-              {
-                "type": "null"
-              }
+            "description": "target aspect ratio or dimensions, e.g. \"16:9\" or \"1024x1024\"",
+            "type": [
+              "string",
+              "null"
             ],
-            "description": "target aspect ratio or dimensions, e.g. \"16:9\" or \"1024x1024\""
+            "maxLength": 32
           },
           "bbox_draft": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object"
+            }
           },
           "mode": {
             "type": "string",
@@ -12388,15 +11085,11 @@
             "default": "auto"
           },
           "local_model_path": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 1024
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1024
           },
           "current": {
             "type": "string",
@@ -12452,36 +11145,24 @@
             "default": 0
           },
           "aspect_ratio": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "layout_rows": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object"
+            }
           },
           "vgl_json": {
-            "anyOf": [
-              {
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "object",
+              "null"
             ]
           },
           "warnings": {
@@ -12540,13 +11221,9 @@
             "type": "boolean"
           },
           "running": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -12658,15 +11335,11 @@
             "default": ""
           },
           "model_family": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
           },
           "capabilities": {
             "items": {
@@ -12787,13 +11460,9 @@
             "default": ""
           },
           "model_family": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "capabilities": {
@@ -12866,51 +11535,35 @@
       "RecipeUpdate": {
         "properties": {
           "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "minLength": 1
           },
           "description": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2000
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
           },
           "model_family": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
           },
           "capabilities": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           },
           "tab": {
             "anyOf": [
@@ -12928,40 +11581,28 @@
             ]
           },
           "core_patch": {
-            "anyOf": [
-              {
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "object",
+              "null"
             ]
           },
           "scripts_patch": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "object"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "object"
+            }
           },
           "tags": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "type": "object"
@@ -12991,26 +11632,18 @@
             "description": "stable: a release tag; nightly: a Nightly prerelease tag; dev: another commit; unknown: no git checkout"
           },
           "commit": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the short commit hash, when git can tell"
+            "description": "the short commit hash, when git can tell",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "build": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the Nightly's version (0.0.2-nightly.5) on the nightly channel"
+            "description": "the Nightly's version (0.0.2-nightly.5) on the nightly channel",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object",
@@ -13040,53 +11673,33 @@
       "RepoState": {
         "properties": {
           "remote": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "branch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "commit_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "commit_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "commit_date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -13126,13 +11739,9 @@
             "default": {}
           },
           "selected": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -13187,15 +11796,11 @@
             "description": "saved file names, relative to the Save folder"
           },
           "zip": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "file id of the zip archive (download with /files/{id}?download=true)"
+            "description": "file id of the zip archive (download with /files/{id}?download=true)",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object",
@@ -13220,13 +11825,9 @@
             "type": "string"
           },
           "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -13249,26 +11850,18 @@
             "description": "--freeze-settings: PATCH /options refuses every change"
           },
           "model_loaded": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the checkpoint in memory, if any"
+            "description": "the checkpoint in memory, if any",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "model_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "SHA256 of the checkpoint in memory, once it has been hashed (the old footer linked it to a CivitAI search)"
+            "description": "SHA256 of the checkpoint in memory, once it has been hashed (the old footer linked it to a CivitAI search)",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "type": "string",
@@ -13356,13 +11949,9 @@
             "default": []
           },
           "cached_prompt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -13424,13 +12013,9 @@
             ]
           },
           "stage_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "cached": {
@@ -13438,13 +12023,9 @@
             "default": false
           },
           "job_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "output_file_ids": {
@@ -13455,53 +12036,33 @@
             "default": []
           },
           "output_prompt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "infotext": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "started_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "finished_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -13518,13 +12079,9 @@
       "StageSpecModel": {
         "properties": {
           "index": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "kind": {
@@ -13700,53 +12257,37 @@
             "type": "array"
           },
           "conflict_params": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           },
           "advice_params": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           },
           "capabilities": {
-            "anyOf": [
-              {
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "object",
+              "null"
             ]
           },
           "advice": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/AdviceItem"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AdviceItem"
+            }
           }
         },
         "additionalProperties": true,
@@ -13762,23 +12303,15 @@
       "TokenCount": {
         "properties": {
           "tokens": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "max_length": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           }
         },
@@ -13816,37 +12349,29 @@
             "type": "string"
           },
           "template": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "params": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "items": {
-                        "type": "string"
-                      },
-                      "type": "array"
-                    }
-                  ]
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
                 },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            }
           }
         },
         "type": "object",
@@ -13861,23 +12386,15 @@
             "type": "string"
           },
           "width": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "height": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "name": {
@@ -13988,13 +12505,9 @@
             "default": false
           },
           "note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "worker": {
@@ -14012,13 +12525,9 @@
             "type": "string"
           },
           "pid": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "state": {
@@ -14045,43 +12554,27 @@
             "type": "string"
           },
           "gpu_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "vram_total_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "vram_free_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "loaded_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "supported_families": {
@@ -14099,13 +12592,9 @@
             "default": []
           },
           "current_job_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "jobs_completed": {
@@ -14125,13 +12614,9 @@
             "default": 0.0
           },
           "last_heartbeat": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -14169,13 +12654,9 @@
             "default": false
           },
           "note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "workers": {
@@ -14421,6 +12902,89 @@
             }
           }
         }
+      },
+      "BoardItem200": {
+        "description": "Successful Response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/BoardItem"
+            }
+          }
+        }
+      },
+      "BoardItemsResult200": {
+        "description": "Successful Response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/BoardItemsResult"
+            }
+          }
+        }
+      },
+      "Job200": {
+        "description": "Successful Response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Job"
+            }
+          }
+        }
+      },
+      "JobDetail200": {
+        "description": "Successful Response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/JobDetail"
+            }
+          }
+        }
+      },
+      "NetworkMeta200": {
+        "description": "Successful Response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/NetworkMeta"
+            }
+          }
+        }
+      },
+      "RecipeItem200": {
+        "description": "Successful Response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RecipeItem"
+            }
+          }
+        }
+      },
+      "ScanResult200": {
+        "description": "Successful Response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ScanResult"
+            }
+          }
+        }
+      },
+      "SettingsSchema200": {
+        "description": "Successful Response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SettingsSchema"
+            }
+          }
+        }
+      },
+      "Status304": {
+        "description": "Not Modified"
       }
     }
   }

@@ -26,7 +26,6 @@ export const WEBUI_SOURCES = [
   "tsconfig.node.json",
   "src",
   "public",
-  "tools/pnpmfile.cjs",
   "tools/notices.mjs",
   "tools/build-stamp.mjs",
   "tools/shadcn-ui.LICENSE.txt",

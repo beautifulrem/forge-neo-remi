@@ -167,7 +167,6 @@ export type ActionRequest = {
 export type Board = Schemas["BoardItem"]
 export type BoardCreate = Defaulted<Schemas["BoardCreate"], "description">
 export type BoardUpdate = Schemas["BoardUpdate"]
-export type BoardItemsResult = Schemas["BoardItemsResult"]
 
 export type LineageNode = Schemas["LineageNode"]
 export type LineageResponse = Schemas["AssetLineage"]
@@ -261,12 +260,8 @@ export type RecipeApplyResponse = Omit<Schemas["RecipeApplyResult"], "recipe" | 
 export type WorkerInfo = Schemas["WorkerStatusModel"]
 export type MlxStatus = Schemas["MlxEnvironmentModel"]
 export type WorkersResponse = Schemas["WorkersResponse"]
-export type WorkerRestartResponse = Schemas["WorkerRestartResponse"]
 
-export type ExtensionErrorEntry = Schemas["ExtensionErrorEntry"]
-export type DisabledScriptInfo = Schemas["DisabledScriptInfo"]
 export type ExtensionDiagnosticItem = Schemas["ExtensionDiagnosticItem"]
-export type ExtensionDiagnosticsResponse = Schemas["ExtensionDiagnosticsResponse"]
 
 // ---------------------------------------------------------------- Prompt Tools (PUP)
 

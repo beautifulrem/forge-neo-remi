@@ -294,10 +294,6 @@ class PromptFavoritePatch(m.Model):
     before: str | None = Field(None, description="move in front of this favorite (null with `collection_id` given: to the end)")
 
 
-class PromptFavoritesImported(m.Model):
-    added: int
-
-
 class PromptFavoritesExport(m.Model):
     version: int = 1
     favorites: list[dict[str, Any]]
@@ -572,7 +568,7 @@ def export_favorites(tools: ToolsDep, response: Response) -> dict[str, Any]:
     return tools.store.export_favorites()
 
 
-@router.post("/favorites-import", response_model=PromptFavoritesImported, responses={**VALUE_ERRORS, 413: {"model": m.Detail}}, summary="Add the favorites of an export (duplicates are skipped)")
+@router.post("/favorites-import", response_model=m.ScanResult, responses={**VALUE_ERRORS, 413: {"model": m.Detail}}, summary="Add the favorites of an export (duplicates are skipped)")
 def import_favorites(body: PromptFavoritesExport, tools: ToolsDep) -> dict[str, Any]:
     return {"added": tools.store.import_favorites(body.model_dump())}
 
