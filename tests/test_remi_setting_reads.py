@@ -56,8 +56,7 @@ OPTIONS_MEMBERS = {
 
 RAW = {
     # (path, function): why the stored value is read as it is
-    ("remi/server/options.py", "coerce_values"): "compares the posted value with the stored one (an unchanged value outside stale choices is kept)",
-    ("remi/ui/settings.py", "check_api_values"): "skips a posted value equal to the stored one, as upstream's set_config does",
+    ("remi/ui/settings.py", "validate_settings"): "compares posted values with stored ones (unchanged values outside stale choices or equal to stored are kept)",
     ("remi/server/options.py", "apply_values"): "tells a setting that refused the value (its stored value unchanged) from one that took it",
     ("remi/model_selection.py", "_stored"): "a pick equal to the stored value (or the held one) is no change (Options.set and the model manager compare it as stored)",
     ("remi/prompt_tools/options.py", "register_tag_options"): "moves values stored under the tools' earlier names to the current ones",

@@ -198,7 +198,7 @@ def reveal_output(file_id: str, request: Request, services: ServicesDep) -> dict
 
 @router.post("/pnginfo", response_model=ImageMetadata, responses={404: {"model": m.Detail}, 415: {"model": m.Detail}}, summary="All metadata of an uploaded or generated image (PNG Info)")
 async def png_info(body: m.FileIdRequest, services: ServicesDep) -> dict[str, Any]:
-    from remi.image_meta import read_metadata
+    from remi.image_meta import image_read_error, read_metadata
 
     record = services.files.get(body.file_id)
     if record is None:
@@ -207,8 +207,6 @@ async def png_info(body: m.FileIdRequest, services: ServicesDep) -> dict[str, An
         raise HTTPException(status_code=415, detail="not an image")
     try:
         return await run_in_threadpool(read_metadata, record.path, record.name)
-    except Image.DecompressionBombError as error:  # not an OSError
-        raise HTTPException(status_code=415, detail="the image has too many pixels to read") from error
-    except OSError as error:
-        log.debug("cannot read the image: %s", error)  # (the message may name the file)
-        raise HTTPException(status_code=415, detail="cannot read the image") from error
+    except (Image.DecompressionBombError, OSError) as error:
+        log.debug("cannot read the image: %s", error)
+        raise HTTPException(status_code=415, detail=image_read_error(error)) from error

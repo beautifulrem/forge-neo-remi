@@ -1,5 +1,4 @@
 import base64
-import io
 from contextlib import closing
 from io import BytesIO
 from secrets import compare_digest
@@ -8,14 +7,11 @@ from types import UnionType
 from typing import Any, Union, get_args, get_origin
 from urllib.parse import unquote_to_bytes, urljoin, urlparse
 
-import piexif
-import piexif.helper
 import requests
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, Response
 from fastapi.exceptions import HTTPException
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from PIL import PngImagePlugin
 
 import modules.shared as shared
 from modules import errors, images, infotext_utils, postprocessing, restart, script_callbacks, scripts, sd_models, sd_samplers, sd_schedulers, shared_items
@@ -225,34 +221,15 @@ def decode_base64_to_image(encoding):
 
 
 def encode_pil_to_base64(image):
-    with io.BytesIO() as output_bytes:
-        if isinstance(image, str):
-            return image
-        if opts.samples_format.lower() == "png":
-            use_metadata = False
-            metadata = PngImagePlugin.PngInfo()
-            for key, value in image.info.items():
-                if isinstance(key, str) and isinstance(value, str):
-                    metadata.add_text(key, value)
-                    use_metadata = True
-            image.save(output_bytes, format="PNG", pnginfo=(metadata if use_metadata else None), quality=opts.jpeg_quality)
+    if isinstance(image, str):
+        return image
+    from remi.image_meta import encode_image_bytes
 
-        elif opts.samples_format.lower() in ("jpg", "jpeg", "webp"):
-            if image.mode in ("RGBA", "P") and opts.samples_format.lower() in ("jpg", "jpeg"):
-                image = image.convert("RGB")
-            parameters = image.info.get("parameters", None)
-            exif_bytes = piexif.dump({"Exif": {piexif.ExifIFD.UserComment: piexif.helper.UserComment.dump(parameters or "", encoding="unicode")}})
-            if opts.samples_format.lower() in ("jpg", "jpeg"):
-                image.save(output_bytes, format="JPEG", exif=exif_bytes, quality=opts.jpeg_quality)
-            else:
-                image.save(output_bytes, format="WEBP", exif=exif_bytes, quality=opts.jpeg_quality, lossless=opts.webp_lossless)
-
-        else:
-            raise HTTPException(status_code=500, detail="Invalid image format")
-
-        bytes_data = output_bytes.getvalue()
-
-    return base64.b64encode(bytes_data)
+    try:
+        raw = encode_image_bytes(image, opts.samples_format, quality=opts.jpeg_quality, webp_lossless=opts.webp_lossless)
+    except ValueError as error:
+        raise HTTPException(status_code=500, detail="Invalid image format") from error
+    return base64.b64encode(raw)
 
 
 def refuse_deep_settings(values, what: str):
@@ -413,14 +390,9 @@ class Api:
 
     def _read_api_auth(self):
         if shared.cmd_opts.api_auth:
-            self.credentials = {}
-            for auth in shared.cmd_opts.api_auth.split(","):
-                auth = auth.strip()
-                if not auth:
-                    continue
-                user, sep, password = auth.partition(":")
-                if sep and user:
-                    self.credentials[user] = password
+            from remi.server.auth import parse_credentials
+
+            self.credentials = parse_credentials([shared.cmd_opts.api_auth])
 
     def _add_server_stop_routes(self):
         self.add_api_route("/sdapi/v1/server-kill", self.kill_webui, methods=["POST"])
@@ -721,73 +693,26 @@ class Api:
 
     def set_config(self, req: dict[str, Any]):
         from modules.sysinfo import set_config
+        from remi import model_selection
+        from remi.ui import ValidationError
+        from remi.ui.settings import prepare_api_settings
 
-        refuse_deep_settings(req, "settings")  # Remi: the model selection below skips the value check
-        # A setting that does not exist is a client error (422, nothing set),
-        # not a KeyError half-way through (500 and a traceback per request).
-        # Unchanged values are skipped as before: a posted-back GET answer
-        # may hold the settings of a removed extension.
+        refuse_deep_settings(req, "settings")
         unknown = sorted(str(key) for key, value in req.items() if key not in shared.opts.data_labels and value != shared.opts.data.get(key))
         if unknown:
             raise HTTPException(status_code=422, detail=f"unknown settings: {', '.join(unknown)}"[:1000])
-        # Remi: the model selection goes through remi.model_selection, held while a generation runs
-        # (set here it switched the running job's model between its batches)
-        from remi import model_selection
-
-        from remi.setting_values import frozen_reason
-        from remi.ui import ParamError, Sentence, ValidationError
-        from remi.ui.settings import check_api_values
-
-        order = list(req)
-        req = dict(req)
-        picks = {key: req.pop(key) for key in model_selection.MODEL_OPTIONS if key in req}
-        problems: list[ParamError] = []
-        # a frozen one (--freeze-settings*; or the UI preset's copy main_entry writes with it): refused with the rest, named, not
-        # select's AssertionError (a 500 after the other settings were saved)
-        frozen = {key: found for key, value in picks.items() if value is not None and (found := model_selection.frozen_pick(key, value)) is not None}
-        # so is a changed setting a freeze or a hidden component keeps (Options.set's assertion, a 500 after the values before it
-        # were set, or dropped with a 200); a help block and a restrict_api one stay ignored, as Options.set checks those first
-        for key, value in list(req.items()):
-            info = shared.opts.data_labels.get(key)
-            if info is None or info.do_not_save or info.restrict_api or (reason := frozen_reason(shared.opts, key, shared.cmd_opts)) is None:
-                continue
-            if value == shared.opts.data.get(key, info.default):  # no change (one never stored: its default, as GET answers it)
-                del req[key]
-            else:
-                frozen[key] = key, reason
-        problems += [ParamError(reason, owner="settings", param=name) for name, reason in frozen.values()]
-        # posted back unchanged, as the other picks: a stored checkpoint whose file was removed passes, as upstream skips it
-        if "sd_model_checkpoint" not in frozen and (name := picks.get("sd_model_checkpoint")) is not None and name != shared.opts.data.get("sd_model_checkpoint") and (not isinstance(name, str) or name not in sd_models.checkpoint_aliases):
-            problems.append(ParamError(Sentence("unknown checkpoint {{value}}", value=repr(name)), owner="settings", param="sd_model_checkpoint"))  # A1111's exact names
-        for key in ("forge_additional_modules", "forge_unet_storage_dtype"):  # checked as PATCH /api/v2/options checks them
-            if key in frozen:
-                continue
-            value, stored = picks.get(key), shared.opts.data.get(key)
-            if isinstance(value, list) and isinstance(stored, list) and all(isinstance(item, str) for item in value + stored):
-                value, stored = sorted(value), sorted(stored)  # the same modules in another order (modules_change sorts them)
-            if value is not None and value != stored:  # posted back unchanged: as before
-                try:
-                    picks[key] = model_selection.check_value(key, picks[key])  # module file names, as PATCH stores them
-                except ParamError as error:
-                    problems.append(ParamError(error.message, owner="settings", param=key))
-        # Remi: a changed value is checked as the settings page checks it (kind, range, choices); one
-        # of the wrong kind reached upstream readers and broke them until the next start
         try:
-            req = check_api_values(shared.opts, {key: value for key, value in req.items() if key not in frozen})
+            regular, picks = prepare_api_settings(shared.opts, req, shared.cmd_opts, checkpoint_aliases=sd_models.checkpoint_aliases)
         except ValidationError as error:
-            problems += error.errors
-        if problems:  # every refused value, in the order sent
-            problems.sort(key=lambda problem: order.index(problem.param) if problem.param in order else len(order))
-            raise HTTPException(status_code=422, detail=f"invalid settings: {ValidationError(problems)}"[:1000])
-        if shared.cmd_opts.freeze_settings:  # nothing left to change, and Options.save (also a pick's) refuses to save
+            raise HTTPException(status_code=422, detail=f"invalid settings: {error}"[:1000]) from error
+        if shared.cmd_opts.freeze_settings:
             return
-        before = {key: shared.opts.data.get(key) for key in req}
-        set_config(req, is_api=True)  # restrict_api settings (URL fetching) stay out of the API's reach
-        changed = [key for key in req if shared.opts.data.get(key) != before[key]]
+        before = {key: shared.opts.data.get(key) for key in regular}
+        set_config(regular, is_api=True)
+        changed = [key for key in regular if shared.opts.data.get(key) != before[key]]
         for key, value in picks.items():
-            if value is not None and model_selection.select(key, value):  # applied now (and saved) when no generation runs
+            if value is not None and model_selection.select(key, value):
                 changed.append(key)
-        # Remi: announced as PATCH /api/v2/options announces a change, or open pages keep the old values
         if changed and (services := getattr(self.app.state, "services", None)) is not None:
             services.bus.publish("options.changed", keys=sorted(set(changed)))
 

@@ -120,13 +120,18 @@ def _etag(record: FileRecord, extra: str = "") -> str:
     return f'"{record.id}-{int(stat.st_mtime)}-{stat.st_size}{extra}"'
 
 
+def _cached_file(record: FileRecord, if_none_match: str | None, extra: str = "") -> tuple[dict[str, str], Response | None]:
+    etag = _etag(record, extra)
+    headers = {"ETag": etag, "Cache-Control": _cache(record), "X-Content-Type-Options": "nosniff"}
+    return headers, Response(status_code=304, headers=headers) if if_none_match == etag else None
+
+
 @router.get("/files/{file_id}", response_class=FileResponse, responses={200: {"content": {"application/octet-stream": {}}}, 304: {}, 404: {"model": m.Detail}}, summary="A file by id")
 def get_file(file_id: str, services: ServicesDep, download: bool = False, if_none_match: str | None = Header(None)) -> Response:
     record = _record(services, file_id)
-    etag = _etag(record)
-    headers = {"ETag": etag, "Cache-Control": _cache(record), "X-Content-Type-Options": "nosniff"}
-    if if_none_match == etag:
-        return Response(status_code=304, headers=headers)
+    headers, cached = _cached_file(record, if_none_match)
+    if cached is not None:
+        return cached
     media_type = record.mime if record.mime.startswith(("image/", "video/")) else "application/octet-stream"
     disposition = "attachment" if download or media_type == "application/octet-stream" else "inline"
     return FileResponse(record.path, media_type=media_type, filename=record.name, content_disposition_type=disposition, headers=headers)
@@ -137,19 +142,17 @@ def get_thumb(file_id: str, services: ServicesDep, w: int | None = Query(None, g
     from PIL import Image
 
     from remi.files import snap_width
+    from remi.image_meta import image_read_error
 
     record = _record(services, file_id)
     width = snap_width(w)
-    etag = _etag(record, f"-w{width}")
-    headers = {"ETag": etag, "Cache-Control": _cache(record), "X-Content-Type-Options": "nosniff"}
-    if if_none_match == etag:
-        return Response(status_code=304, headers=headers)
+    headers, cached = _cached_file(record, if_none_match, f"-w{width}")
+    if cached is not None:
+        return cached
     try:
         path = services.files.thumbnail(record, width)
-    except Image.DecompressionBombError as error:
-        raise HTTPException(status_code=415, detail="the image has too many pixels to read") from error
-    except OSError as error:
-        raise HTTPException(status_code=415, detail="cannot read the image") from error
+    except (Image.DecompressionBombError, OSError) as error:
+        raise HTTPException(status_code=415, detail=image_read_error(error)) from error
     return FileResponse(path, media_type="image/webp", headers=headers)
 
 

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import base64
-import io
 import random
 import string
 import time
@@ -91,7 +89,7 @@ def progressapi(req: ProgressRequest):
             textinfo = "In queue: {}/{}".format(queue_index + 1, len(sorted_queued))
         return ProgressResponse(active=active, queued=queued, completed=completed, id_live_preview=-1, textinfo=textinfo)
 
-    from remi.realtime import compute_progress, preview_image_lock, snapshot_preview
+    from remi.realtime import compute_progress, encode_preview_data_uri, snapshot_preview
 
     progress, eta = compute_progress(shared.state)
 
@@ -99,33 +97,9 @@ def progressapi(req: ProgressRequest):
     id_live_preview = req.id_live_preview
 
     if shared.opts.live_previews_enable and req.live_preview:
-
         snap_id, image, _ = snapshot_preview(shared.state)
         if snap_id != req.id_live_preview and image is not None:
-            _video: bool = getattr(image, "is_animated", False)
-            _format = "gif" if _video else shared.opts.live_previews_image_format
-            buffered = io.BytesIO()
-
-            if _format == "png":
-                # using optimize for large images takes an enormous amount of time
-                if max(*image.size) <= 256:
-                    save_kwargs = {"optimize": True}
-                else:
-                    save_kwargs = {"optimize": False, "compress_level": 1}
-            elif _format == "gif":
-                save_kwargs = {"save_all": True, "loop": 0}
-            else:
-                image = image.convert("RGB")
-                save_kwargs = {}
-
-            if _video:
-                with preview_image_lock():
-                    image.seek(0)
-                    image.save(buffered, format=_format, **save_kwargs)
-            else:
-                image.save(buffered, format=_format, **save_kwargs)
-            base64_image = base64.b64encode(buffered.getvalue()).decode("ascii")
-            live_preview = f"data:image/{_format};base64,{base64_image}"
+            live_preview = encode_preview_data_uri(image, shared.opts.live_previews_image_format)
             id_live_preview = snap_id
 
     return ProgressResponse(active=active, queued=queued, completed=completed, progress=progress, eta=eta, live_preview=live_preview, id_live_preview=id_live_preview, textinfo=shared.state.textinfo)

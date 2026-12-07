@@ -23,58 +23,23 @@ _LORA_TAG_RE = re.compile(r"<(?:lora|lyco):([^:<>]+):([^<>]+)>", re.IGNORECASE)
 _KV_RE = re.compile(r'(?<![^,:])(\s*+[^\s:,][^:,\n]*?|\s++):\s*+("(?:\\.|[^"\\])*"|\{[^{}]*\}|\[[^\[\]]*\]|[^,\n]*?)(?:,|$)')
 
 _CORE_PARAM_MAP: dict[str, str] = {
-    "Steps": "scripts.sampler.steps",
-    "Sampler": "scripts.sampler.sampler_name",
-    "Schedule type": "scripts.sampler.scheduler",
-    "CFG scale": "core.cfg_scale",
-    "Distilled CFG Scale": "core.distilled_cfg_scale",
-    "Seed": "scripts.seed.seed",
-    "Size": "core.size",
-    "Model": "core.model",
-    "Model hash": "core.model_hash",
-    "Denoising strength": "core.denoising_strength",
-    "Clip skip": "core.clip_skip",
-    "Hires upscale": "core.hr_scale",
-    "Hires steps": "core.hr_second_pass_steps",
-    "Hires upscaler": "core.hr_upscaler",
-    "Hires resize": "core.hr_resize",
-    "Hires CFG Scale": "core.hr_cfg",
-    "RNG": "core.rng",
-    "Module 1": "core.module_1",
-    "Version": "core.version",
+    "Steps": "scripts.sampler.steps", "Sampler": "scripts.sampler.sampler_name", "Schedule type": "scripts.sampler.scheduler",
+    "CFG scale": "core.cfg_scale", "Distilled CFG Scale": "core.distilled_cfg_scale", "Seed": "scripts.seed.seed",
+    "Size": "core.size", "Model": "core.model", "Model hash": "core.model_hash", "Denoising strength": "core.denoising_strength",
+    "Clip skip": "core.clip_skip", "Hires upscale": "core.hr_scale", "Hires steps": "core.hr_second_pass_steps",
+    "Hires upscaler": "core.hr_upscaler", "Hires resize": "core.hr_resize", "Hires CFG Scale": "core.hr_cfg",
+    "RNG": "core.rng", "Module 1": "core.module_1", "Version": "core.version",
 }
-
+_ADOPT_KEYS: dict[str, bool] = {
+    "CFG scale": True, "Distilled CFG Scale": True, "Denoising strength": True, "Hires steps": True,
+    "Hires upscaler": False, "Steps": True, "Sampler": False, "Schedule type": False, "Seed": True,
+}
 _EXT_GROUP_PREFIXES: tuple[tuple[str, str], ...] = (
-    ("ADetailer", "ADetailer"),
-    ("ControlNet", "ControlNet"),
-    ("DAVE", "DAVE"),
-    ("FreeFuse", "FreeFuse"),
-    ("Anima", "Anima"),
-    ("Regional", "Regional"),
-    ("Spectrum", "Spectrum"),
-    ("NAG", "NAG"),
-    ("Lora", "LoRA"),
-    ("TI", "Embeddings"),
-    ("Hires", "Hires"),
-    ("Soft inpainting", "Soft Inpainting"),
-    ("MultiDiffusion", "MultiDiffusion"),
-    ("Detail Daemon", "Detail Daemon"),
+    ("ADetailer", "ADetailer"), ("ControlNet", "ControlNet"), ("DAVE", "DAVE"), ("FreeFuse", "FreeFuse"),
+    ("Anima", "Anima"), ("Regional", "Regional"), ("Spectrum", "Spectrum"), ("NAG", "NAG"),
+    ("Lora", "LoRA"), ("TI", "Embeddings"), ("Hires", "Hires"), ("Soft inpainting", "Soft Inpainting"),
+    ("MultiDiffusion", "MultiDiffusion"), ("Detail Daemon", "Detail Daemon"),
 )
-
-_ADOPT_CORE_FIELDS: dict[str, tuple[str, bool]] = {
-    "CFG scale": ("cfg_scale", True),
-    "Distilled CFG Scale": ("distilled_cfg_scale", True),
-    "Denoising strength": ("denoising_strength", True),
-    "Hires steps": ("hr_second_pass_steps", True),
-    "Hires upscaler": ("hr_upscaler", False),
-}
-
-_ADOPT_SCRIPT_FIELDS: dict[str, tuple[str, str, bool]] = {
-    "Steps": ("sampler", "steps", True),
-    "Sampler": ("sampler", "sampler_name", False),
-    "Schedule type": ("sampler", "scheduler", False),
-    "Seed": ("seed", "seed", True),
-}
 
 
 def _unquote(value: str) -> str:
@@ -263,12 +228,13 @@ def _build_adopt_patch(source: dict[str, Any], other: dict[str, Any]) -> dict[st
         elif key == "Hires upscale":
             core["enable_hr"] = True
             core["hr_scale"] = scalar
-        elif (core_spec := _ADOPT_CORE_FIELDS.get(key)) is not None:
-            field, coerce = core_spec
-            core[field] = scalar if coerce else val
-        elif (script_spec := _ADOPT_SCRIPT_FIELDS.get(key)) is not None:
-            script_id, field, coerce = script_spec
-            scripts.setdefault(script_id, {})[field] = scalar if coerce else val
+        elif (coerce := _ADOPT_KEYS.get(key)) is not None:
+            target = _CORE_PARAM_MAP[key].split(".")
+            adopted = scalar if coerce else val
+            if target[0] == "core":
+                core[target[1]] = adopted
+            else:
+                scripts.setdefault(target[1], {})[target[2]] = adopted
 
     return {"core": core, "scripts": scripts, "raw_params": raw_params}
 

@@ -11,6 +11,7 @@ lets a PNG carry about 64 MB of text).
 
 from __future__ import annotations
 
+import io
 import math
 import os
 import re
@@ -131,6 +132,93 @@ def open_checked_image(source: Any, *, max_pixels: int = MAX_IMAGE_PIXELS) -> An
         image.close()
         raise Image.DecompressionBombError(f"Image size ({image.width * image.height} pixels) exceeds limit of {max_pixels} pixels")
     return image
+
+
+def load_checked_image(source: Any, *, max_pixels: int = MAX_IMAGE_PIXELS, copy: bool = False) -> Any:
+    """Open and fully decode ``source`` under ``max_pixels``, closing the handle on error."""
+
+    image = open_checked_image(source, max_pixels=max_pixels)
+    try:
+        image.load()
+        if copy:
+            copied = image.copy()
+            image.close()
+            return copied
+    except BaseException:
+        image.close()
+        raise
+    return image
+
+
+def image_read_error(error: BaseException) -> str:
+    from PIL import Image
+
+    return "the image has too many pixels to read" if isinstance(error, Image.DecompressionBombError) else "cannot read the image"
+
+
+_NATIVE_MODES = {
+    "jpg": ("L", "RGB", "RGBA", "CMYK", "YCbCr", "I;16"),
+    "jpeg": ("L", "RGB", "RGBA", "CMYK", "YCbCr", "I;16"),
+    "gif": ("1", "L", "P", "RGB", "RGBA"),
+    "png": ("1", "L", "LA", "P", "RGB", "RGBA", "I;16"),
+}
+
+
+def prepare_image_mode(image: Any, extension: str) -> tuple[Any, Any]:
+    """Convert ``image`` when its mode is unsupported by ``extension``; returns ``(ready, converted_or_none)``."""
+
+    ext = extension.lower().lstrip(".")
+    if (ext in ("jpg", "jpeg") and max(image.size) > 65535) or (ext == "webp" and max(image.size) > 16383):
+        ext = "png"
+    if ext in ("webp", "avif", "jxl"):
+        return image, None
+    modes = _NATIVE_MODES.get(ext, _NATIVE_MODES["png"])
+    if image.mode in modes:
+        return image, None
+    target_mode = "RGB" if ext in ("jpg", "jpeg") else ("RGBA" if image.has_transparency_data else "RGB")
+    converted = image.convert(target_mode)
+    return converted, converted
+
+
+def encode_image_bytes(image: Any, fmt: str = "png", *, quality: int = 85, webp_lossless: bool = False, with_metadata: bool = True) -> bytes:
+    """Encode a PIL image to PNG, JPEG, or WebP bytes (preserving PNG/EXIF metadata when requested)."""
+
+    ext = fmt.lower().lstrip(".")
+    if ext not in ("png", "jpg", "jpeg", "webp"):
+        raise ValueError(f"Invalid image format: {fmt}")
+    out = io.BytesIO()
+    if ext == "png":
+        ready, converted = prepare_image_mode(image, "png")
+        try:
+            pnginfo = None
+            if with_metadata and (text_items := [(k, v) for k, v in (getattr(image, "info", None) or {}).items() if isinstance(k, str) and isinstance(v, str)]):
+                from PIL import PngImagePlugin
+
+                pnginfo = PngImagePlugin.PngInfo()
+                for k, v in text_items:
+                    pnginfo.add_text(k, v)
+            ready.save(out, format="PNG", pnginfo=pnginfo, quality=quality)
+        finally:
+            if converted is not None:
+                converted.close()
+    else:
+        target = image.convert("RGB") if ext in ("jpg", "jpeg") and image.mode in ("RGBA", "P") else image
+        try:
+            kwargs: dict[str, Any] = {"quality": quality}
+            if with_metadata:
+                import piexif
+                import piexif.helper
+
+                params = (getattr(image, "info", None) or {}).get("parameters")
+                kwargs["exif"] = piexif.dump({"Exif": {piexif.ExifIFD.UserComment: piexif.helper.UserComment.dump(params or "", encoding="unicode")}})
+            if ext == "webp":
+                target.save(out, format="WEBP", lossless=webp_lossless, **kwargs)
+            else:
+                target.save(out, format="JPEG", **kwargs)
+        finally:
+            if target is not image:
+                target.close()
+    return out.getvalue()
 
 
 def _text(value: Any) -> tuple[str, str]:

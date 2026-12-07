@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from remi.files import FileRecord
+from remi.image_meta import image_read_error, load_checked_image, prepare_image_mode
 from remi.setting_values import setting
 from remi.ui.errors import DomainError
 
@@ -87,29 +88,6 @@ def update_logfile(path: str, fields: list[str]) -> None:
         csv.writer(file).writerows(rows)
 
 
-_PNG_NATIVE_MODES = ("1", "L", "LA", "P", "RGB", "RGBA", "I;16")
-_JPEG_NATIVE_MODES = ("L", "RGB", "RGBA", "CMYK", "YCbCr", "I;16")
-_GIF_NATIVE_MODES = ("1", "L", "P", "RGB", "RGBA")
-
-
-def _prepare_image_for_extension(image: Any, extension: str) -> tuple[Any, Any]:
-    ext = extension.lower().lstrip(".")
-    if (ext in ("jpg", "jpeg") and (image.height > 65535 or image.width > 65535)) or (ext == "webp" and (image.height > 16383 or image.width > 16383)):
-        ext = "png"
-    if ext in ("jpg", "jpeg"):
-        if image.mode not in _JPEG_NATIVE_MODES:
-            converted = image.convert("RGB")
-            return converted, converted
-        return image, None
-    if ext in ("webp", "avif", "jxl"):
-        return image, None
-    native_modes = _GIF_NATIVE_MODES if ext == "gif" else _PNG_NATIVE_MODES
-    if image.mode not in native_modes:
-        converted = image.convert("RGBA" if image.has_transparency_data else "RGB")
-        return converted, converted
-    return image, None
-
-
 def _copy_non_image_output(record: FileRecord, folder: str, result: SaveResult) -> None:
     target = _free_name(folder, record.name)
     try:
@@ -130,17 +108,13 @@ def _save_image_output(record: FileRecord, folder: str, result: SaveResult, rows
     params = infotext_utils.parse_generation_parameters(record.infotext or "", [])
     p = SavedParams(params, record)
     try:
-        with Image.open(record.path) as opened:
-            opened.load()
-            image = opened.copy()
-    except Image.DecompressionBombError as error:
-        raise GalleryError("the image has too many pixels to read", 415) from error
-    except OSError as error:
-        raise GalleryError("cannot read the image", 415) from error
+        image = load_checked_image(record.path, copy=True)
+    except (Image.DecompressionBombError, OSError) as error:
+        raise GalleryError(image_read_error(error), 415) from error
     extension = (setting("samples_format", "png") or "png").strip().lstrip(".") or "png"
     converted = None
     try:
-        image_to_save, converted = _prepare_image_for_extension(image, extension)
+        image_to_save, converted = prepare_image_mode(image, extension)
         fullfn, txt_fullfn = images.save_image(image_to_save, folder, "", seed=p.seed, prompt=p.prompt, extension=extension, info=record.infotext, p=p, save_to_dirs=setting("use_save_to_dirs_for_ui", False))
     except BaseException:
         if converted is not None:

@@ -371,7 +371,7 @@ def image_info(body: m.ImageInfoRequest, services: ServicesDep) -> dict[str, Any
 
     from modules import images
     from remi.core.infotext import parse_infotext as parse
-    from remi.image_meta import open_checked_image
+    from remi.image_meta import image_read_error, open_checked_image
 
     record = services.files.get(body.file_id)
     if record is None or not record.is_image:
@@ -379,11 +379,9 @@ def image_info(body: m.ImageInfoRequest, services: ServicesDep) -> dict[str, Any
     try:
         with open_checked_image(record.path) as image:
             infotext, items = images.read_info_from_image(image)
-    except Image.DecompressionBombError as error:
-        raise HTTPException(status_code=415, detail="the image has too many pixels to read") from error
-    except OSError as error:
+    except (Image.DecompressionBombError, OSError) as error:
         log.debug("cannot read the image: %s", error)
-        raise HTTPException(status_code=415, detail="cannot read the image") from error
+        raise HTTPException(status_code=415, detail=image_read_error(error)) from error
     parsed = parse(infotext, body.tab) if infotext else None
     return {"infotext": infotext, "items": {str(k): str(v) for k, v in items.items() if not isinstance(v, bytes)}, "parsed": parsed}
 

@@ -20,7 +20,6 @@ a server (e.g. a unit test that builds an ``ActionContext`` itself; tests pass
 
 from __future__ import annotations
 
-import io
 from typing import Any
 
 READABLE_KINDS = ("upload", "output")
@@ -90,21 +89,13 @@ class ActionFiles:
 
         from PIL import Image
 
+        from remi.image_meta import encode_image_bytes
+
         if not isinstance(image, Image.Image):
             import numpy as np
 
             image = Image.fromarray(np.ascontiguousarray(np.clip(image, 0, 255).astype(np.uint8)))
-        converted: Image.Image | None = None
-        if image.mode not in ("1", "L", "LA", "P", "RGB", "RGBA", "I;16"):
-            converted = image.convert("RGBA" if image.has_transparency_data else "RGB")
-            image = converted
-        try:
-            buffer = io.BytesIO()
-            image.save(buffer, format="PNG")
-            return self.store_bytes(buffer.getvalue(), name)
-        finally:
-            if converted is not None:
-                converted.close()
+        return self.store_bytes(encode_image_bytes(image, "png", with_metadata=False), name)
 
     def resolve_upload(self, node: Any, file_id: str) -> Any:
         """The ``remi.ui`` upload resolver (``ui.Context(resolve_upload=...)``):

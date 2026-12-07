@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from contextlib import closing
 from typing import TYPE_CHECKING, Any
 
 import modules.scripts
@@ -67,14 +66,12 @@ def prepare_txt2img(core: dict | None, scripts: dict | None = None, job: JobCont
     object. Raises ``remi.ui.ValidationError`` listing every bad value."""
 
     from remi.core import JobContext
+    from remi.core.job import apply_job_extra
     from remi.core.tabs import processing_args
 
     job = job or JobContext()
     core_args, script_args = processing_args("txt2img", core, scripts, job.context())
-    p = txt2img_processing(core_args, script_args, user=job.user)
-    for name, value in job.extra.items():
-        setattr(p, name, value)
-    return p
+    return apply_job_extra(txt2img_processing(core_args, script_args, user=job.user), job)
 
 
 def run_txt2img(core: dict | None, scripts: dict | None = None, job: JobContext | None = None) -> processing.Processed:
@@ -130,17 +127,6 @@ def _seed(value: Any) -> int:
 
 
 def _process(p: processing.StableDiffusionProcessingTxt2Img, job: JobContext) -> processing.Processed:
-    from remi.core.job import job_state
+    from remi.core.job import run_processing
 
-    with job_state(job), closing(p):
-        processed = modules.scripts.scripts_txt2img.run(p, *p.script_args)
-
-        if processed is None:
-            processed = processing.process_images(p)
-
-    shared.total_tqdm.clear()
-
-    if opts.samples_log_stdout:
-        print(processed.js())
-
-    return processed
+    return run_processing(p, modules.scripts.scripts_txt2img, job=job, log_stdout=True)

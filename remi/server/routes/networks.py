@@ -114,22 +114,19 @@ def edit_meta(kind: str, name: str, body: nm.UserMetadataPatch, services: Servic
 def set_preview(kind: str, name: str, body: m.FileIdRequest, services: ServicesDep) -> dict[str, Any]:
     from PIL import Image, UnidentifiedImageError
 
+    from remi.image_meta import load_checked_image
+
     record = services.files.get(body.file_id)
     if record is None or not record.is_image:
         raise not_found("no such image")
     try:
-        image = Image.open(record.path)
-        try:
-            image.load()
-        except BaseException:
-            image.close()  # a truncated file: do not leave it open
-            raise
+        image = load_checked_image(record.path)
     except FileNotFoundError as error:
         raise not_found("no such image") from error
     except (UnidentifiedImageError, Image.DecompressionBombError) as error:
         raise Refused(Sentence("the file is not an image the WebUI can read"), 422) from error
-    except OSError as error:  # truncated or otherwise broken image data
-        log.debug("cannot read the preview image: %s", error)  # (the message may name the file)
+    except OSError as error:
+        log.debug("cannot read the preview image: %s", error)
         raise Refused(Sentence("cannot read the image"), 422) from error
     with image:
         result = services.networks.set_preview(kind, name, image)

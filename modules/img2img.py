@@ -350,25 +350,22 @@ def img2img_processing(core: dict[str, Any], script_args, *, user: str | None = 
 
 
 def run_img2img_processing(p: StableDiffusionProcessingImg2Img, batch: dict[str, Any]) -> Processed:
+    if not batch["is_batch"]:
+        from remi.core.job import run_processing
+
+        return run_processing(p, modules.scripts.scripts_img2img)
     args = p.script_args
     with closing(p):
-        if batch["is_batch"]:
-            common = dict(to_scale=batch["to_scale"], scale_by=batch["scale_by"], use_png_info=batch["batch_use_png_info"], png_info_props=batch["batch_png_info_props"])
-            if batch["batch_source"] == "upload":
-                assert isinstance(batch["batch_upload"], list) and batch["batch_upload"], "no images uploaded for the batch"
-                png_info_dir = batch["batch_png_info_dir"] if not shared.cmd_opts.hide_ui_dir_config else ""
-                processed = process_batch(p, batch["batch_upload"], "", "", args, png_info_dir=png_info_dir, **common)
-            else:  # "from dir"
-                assert not shared.cmd_opts.hide_ui_dir_config, "Launched with --hide-ui-dir-config, batch img2img disabled"
-                processed = process_batch(p, batch["batch_input_dir"], batch["batch_output_dir"], batch["batch_inpaint_mask_dir"], args, png_info_dir=batch["batch_png_info_dir"], **common)
-
-            if processed is None:
-                processed = Processed(p, [], p.seed, "")
-        else:
-            processed = modules.scripts.scripts_img2img.run(p, *args)
-            if processed is None:
-                processed = process_images(p)
-
+        common = dict(to_scale=batch["to_scale"], scale_by=batch["scale_by"], use_png_info=batch["batch_use_png_info"], png_info_props=batch["batch_png_info_props"])
+        if batch["batch_source"] == "upload":
+            assert isinstance(batch["batch_upload"], list) and batch["batch_upload"], "no images uploaded for the batch"
+            png_info_dir = batch["batch_png_info_dir"] if not shared.cmd_opts.hide_ui_dir_config else ""
+            processed = process_batch(p, batch["batch_upload"], "", "", args, png_info_dir=png_info_dir, **common)
+        else:  # "from dir"
+            assert not shared.cmd_opts.hide_ui_dir_config, "Launched with --hide-ui-dir-config, batch img2img disabled"
+            processed = process_batch(p, batch["batch_input_dir"], batch["batch_output_dir"], batch["batch_inpaint_mask_dir"], args, png_info_dir=batch["batch_png_info_dir"], **common)
+        if processed is None:
+            processed = Processed(p, [], p.seed, "")
     shared.total_tqdm.clear()
     return processed
 
@@ -379,14 +376,13 @@ def prepare_img2img(core: dict | None, scripts: dict | None = None, job: JobCont
     processing object. Raises ``remi.ui.ValidationError``."""
 
     from remi.core import JobContext
+    from remi.core.job import apply_job_extra
     from remi.core.tabs import processing_args
 
     job = job or JobContext()
     core_args, script_args = processing_args("img2img", core, scripts, job.context())
     p, batch = img2img_processing(core_args, script_args, user=job.user)
-    for name, value in job.extra.items():
-        setattr(p, name, value)
-    return p, batch
+    return apply_job_extra(p, job), batch
 
 
 def run_img2img(core: dict | None, scripts: dict | None = None, job: JobContext | None = None) -> Processed:

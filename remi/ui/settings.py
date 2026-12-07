@@ -260,62 +260,137 @@ def settings_schema(opts, ctx: Context | None = None, *, categories=None, quicks
     }
 
 
-def check_api_values(opts, values: Mapping[str, Any]) -> dict[str, Any]:
-    """``POST /sdapi/v1/options``: ``values`` with each one that changes a
-    setting checked and coerced as the settings page does (its widget's kind,
-    range and choices), or :class:`ValidationError` listing every refused one
-    (nothing is set then). A value equal to the stored one passes as it is, as
-    upstream's ``set_config`` skips it (a client posting back what GET
-    answered). A setting without a widget that checks it (a ``Json`` node)
-    takes only a list of its default's kinds where the default is a list (of
-    names when it is empty: ``disabled_extensions: 5`` stopped the next
-    start). A value nested deeper than ``MAX_NESTING`` levels is refused,
-    whatever the setting.
+def validate_settings(
+    opts: Any,
+    values: Any,
+    cmd_opts: Any = None,
+    *,
+    mode: str = "webui",
+    unet_dtypes: Any = None,
+    checkpoint_aliases: Mapping[str, Any] = (),  # type: ignore[assignment]
+) -> dict[str, Any]:
+    """Single validation/coercion engine for ``PATCH /api/v2/options`` (``mode="webui"``)
+    and ``POST /sdapi/v1/options`` (``mode="api"`` or ``mode="api_values"``)."""
 
-    Left as upstream had them: a setting set elsewhere (``interactive=False``:
-    ``sd_vae``, whose offered choices are not what a client sends), an
-    extension option the settings page cannot read either, and a
-    ``restrict_api`` one (``Options.set`` ignores it for the API). The route
-    takes out the model selection and refuses unknown settings and frozen
-    ones (``frozen_reason``) itself, before this check. Here rather than in
-    ``remi.server.options``: ``modules/api`` does not import the server."""
+    from remi import model_selection
+    from remi.setting_values import MAX_NESTING, encodable, first_non_finite, fit, frozen_reason, nested_deeper
 
-    from remi.setting_values import MAX_NESTING, fit, nested_deeper
-
-    ctx = Context()
-    result = dict(values)
-    problems: list[ParamError] = []
+    if not isinstance(values, Mapping):
+        raise ValidationError([ParamError("expected an object of setting values", owner="settings")])
+    strict = mode == "webui"
+    ctx, result, problems = Context(), ({} if strict else dict(values)), []
     for key, value in values.items():
         info = opts.data_labels.get(key)
-        if info is None or getattr(info, "restrict_api", False):
+        if not strict and mode == "api" and key in model_selection.MODEL_OPTIONS:
+            if value is None:
+                continue
+            if (found := model_selection.frozen_pick(key, value)) is not None:
+                name, reason = found
+                problems.append(ParamError(reason, owner="settings", param=name))
+                continue
+            stored = opts.data.get(key)
+            if key == "sd_model_checkpoint":
+                if value != stored and (not isinstance(value, str) or value not in checkpoint_aliases):
+                    problems.append(ParamError(Sentence("unknown checkpoint {{value}}", value=repr(value)), owner="settings", param=key))
+            else:
+                cmp_v, cmp_s = (sorted(value), sorted(stored)) if isinstance(value, list) and isinstance(stored, list) and all(isinstance(i, str) for i in value + stored) else (value, stored)
+                if cmp_v != cmp_s:
+                    try:
+                        result[key] = model_selection.check_value(key, value)
+                    except ParamError as error:
+                        problems.append(ParamError(error.message, owner="settings", param=key))
             continue
-        if nested_deeper(value):  # first: even one left unchecked is saved (see MAX_NESTING)
+        if not strict and (info is None or getattr(info, "restrict_api", False)):
+            continue
+        if (strict or (mode == "api" and not info.do_not_save)) and (reason := frozen_reason(opts, key, cmd_opts)) is not None:
+            if not strict and value == opts.data.get(key, info.default):
+                result.pop(key, None)
+            else:
+                problems.append(ParamError(reason, owner="settings", param=key))
+            continue
+        if nested_deeper(value):
             problems.append(ParamError(Sentence("nested deeper than {{limit}} levels", limit=MAX_NESTING), owner="settings", param=key))
             continue
-        if value == opts.data.get(key):
-            continue
-        try:
-            if component_args(info).get("interactive") is False:
+        if not strict:
+            if value == opts.data.get(key):
                 continue
-            node = setting_node(key, info, setting(key, opts=opts))
-        except Exception:  # an extension option the settings page shows as an error: unchecked
+        else:
+            if first_non_finite(value, key) is not None:
+                problems.append(ParamError("non-finite numbers (NaN or Infinity) are not allowed", owner="settings", param=key))
+                continue
+            if not encodable(value):
+                problems.append(ParamError("the text has a broken character (an unpaired surrogate)", owner="settings", param=key))
+                continue
+            if key in model_selection.MODEL_OPTIONS:
+                if model_selection.unchanged(key, value):
+                    result[key] = value
+                    continue
+                try:
+                    checked = model_selection.check_value(key, value, dtypes=unet_dtypes)
+                except ParamError as error:
+                    problems.append(ParamError(error.message, owner="settings", param=key))
+                    continue
+                result[key] = checked
+                if (found := model_selection.frozen_pick(key, checked)) is not None:
+                    name, reason = found
+                    problems.append(ParamError(reason, owner="settings", param=name))
+                continue
+            if key == "forge_preset":
+                from remi.core.presets import check_preset
+
+                try:
+                    result[key] = check_preset(value)
+                except ValidationError as error:
+                    problems.extend(ParamError(p.message, owner="settings", param=key) for p in error.errors)
+                continue
+        current = getattr(opts, key) if strict else setting(key, opts=opts)
+        try:
+            if not strict and component_args(info).get("interactive") is False:
+                continue
+            node = setting_node(key, info, current)
+        except Exception:
+            if strict:
+                problems.append(ParamError("not a setting", owner="settings", param=key))
             continue
-        if not isinstance(node, nodes.Input):  # a help block: nothing to check
+        if not isinstance(node, nodes.Input):
+            if strict:
+                problems.append(ParamError("not a setting", owner="settings", param=key))
             continue
         try:
             coerced = node.coerce(value, ctx)
         except ParamError as error:
-            problems.append(ParamError(error.message, owner="settings", param=key))
+            if strict and value == current:
+                result[key] = value
+            else:
+                problems.append(ParamError(error.message, owner="settings", param=key))
             continue
-        except Exception:  # an extension's choices that fail to build: unchecked, as the page cannot show it either
+        except Exception:
+            if strict:
+                raise
             continue
-        if isinstance(node, nodes.Json) and info.default is not None and fit(info.default, coerced) is info.default and coerced != info.default:
+        if not strict and isinstance(node, nodes.Json) and info.default is not None and fit(info.default, coerced) is info.default and coerced != info.default:
             problems.append(ParamError(Sentence("expected a value like {{default}}", default=repr(info.default)), owner="settings", param=key))
             continue
         result[key] = coerced
     if problems:
         raise ValidationError(problems)
     return result
+
+
+def check_api_values(opts, values: Mapping[str, Any]) -> dict[str, Any]:
+    """``POST /sdapi/v1/options`` value check and coercion for regular settings."""
+
+    return validate_settings(opts, values, mode="api_values")
+
+
+def prepare_api_settings(opts: Any, req: Mapping[str, Any], cmd_opts: Any, *, checkpoint_aliases: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate ``POST /sdapi/v1/options`` payload into ``(regular_updates, model_picks)``."""
+
+    from remi import model_selection
+
+    checked = validate_settings(opts, req, cmd_opts, mode="api", checkpoint_aliases=checkpoint_aliases)
+    picks = {key: checked.pop(key) for key in model_selection.MODEL_OPTIONS if key in checked}
+    return checked, picks
 
 
 def refresh_setting(opts, key: str) -> dict:

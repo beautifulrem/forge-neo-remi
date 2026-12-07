@@ -60,3 +60,39 @@ def job_state(job: JobContext) -> Generator[None, None, None]:
         shared.state.stopping_generation = False
         shared.state.job_count = 0
         shared.state.job = ""
+
+
+def apply_job_extra(p: Any, job: JobContext) -> Any:
+    """Attach caller-provided ``job.extra`` attributes onto processing object ``p``."""
+
+    for name, value in job.extra.items():
+        setattr(p, name, value)
+    return p
+
+
+def run_processing(p: Any, script_runner: Any, *, job: JobContext | None = None, log_stdout: bool = False) -> Any:
+    """Execute ``p`` through ``script_runner`` (falling back to ``process_images``) inside ``closing(p)``."""
+
+    import sys
+    from contextlib import closing
+
+    from modules import processing, shared
+    from remi.setting_values import setting
+
+    def _exec() -> Any:
+        with closing(p):
+            processed = script_runner.run(p, *p.script_args)
+            if processed is None:
+                processed = processing.process_images(p)
+        if shared.total_tqdm is not None:
+            shared.total_tqdm.clear()
+        return processed
+
+    if job is not None:
+        with job_state(job):
+            processed = _exec()
+    else:
+        processed = _exec()
+    if log_stdout and setting("samples_log_stdout", False):
+        sys.stdout.write(f"{processed.js()}\n")
+    return processed

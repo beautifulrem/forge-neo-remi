@@ -309,6 +309,30 @@ def encode_preview(image: Any, fmt: int, quality: int = 80) -> bytes:
     return buffer.getvalue()
 
 
+def encode_preview_data_uri(image: Any, image_format: str) -> str:
+    """Encode a live preview image (or animated GIF) as a ``data:image/...;base64,...`` URI."""
+
+    import base64
+
+    is_video = bool(getattr(image, "is_animated", False))
+    fmt = "gif" if is_video else image_format
+    buffered = io.BytesIO()
+    if fmt == "png":
+        save_kwargs: dict[str, Any] = {"optimize": True} if max(*image.size) <= 256 else {"optimize": False, "compress_level": 1}
+    elif fmt == "gif":
+        save_kwargs = {"save_all": True, "loop": 0}
+    else:
+        image = image.convert("RGB")
+        save_kwargs = {}
+    if is_video:
+        with _PREVIEW_IMAGE_LOCK:
+            image.seek(0)
+            image.save(buffered, format=fmt, **save_kwargs)
+    else:
+        image.save(buffered, format=fmt, **save_kwargs)
+    return f"data:image/{fmt};base64,{base64.b64encode(buffered.getvalue()).decode('ascii')}"
+
+
 class PreviewEncoder(_Loop):
     """Encodes only the newest live preview (``shared.state.current_image``),
     at most ``live_preview_fps`` frames per second, while a job runs.
