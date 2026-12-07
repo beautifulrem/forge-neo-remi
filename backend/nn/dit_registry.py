@@ -25,17 +25,12 @@ from backend.nn.dit_advice import (
     _KREA2_EDIT_RE as _KREA2_EDIT_RE,
 )
 from backend.nn.dit_advice import (
-    _QWEN21_TURBO_RE,
     FLUX3_MAX_REFERENCES,
     QWEN21_MAX_REFERENCES,
     AdviceItem,
     _call_advice_fn,
     _ernie_structured_advice,
-    _evaluate_anima_advice,
-    _evaluate_flux3_advice,
-    _evaluate_krea2_advice,
-    _evaluate_moss_advice,
-    _evaluate_qwen21_advice,
+    _evaluate_form_for_dit,
     _extract_form_state,
     _fibo1_structured_advice,
     _fibo_structured_advice,
@@ -51,6 +46,9 @@ from backend.nn.dit_advice import (
     moss_workflow_advice,
     qwen21_structured_advice,
     qwen21_workflow_advice,
+)
+from backend.nn.dit_advice import (
+    _evaluate_krea2_advice as _evaluate_krea2_advice,
 )
 from backend.nn.dit_advice import (
     _has_transparent_alpha_image as _has_transparent_alpha_image,
@@ -74,7 +72,6 @@ class DiTCapability:
     dit_cls_name: str
     model_type_name: str
     engine_label: str
-    # On-the-fly FP8 / scaled FP8 / INT8-ConvRot quantization
     sensitive_prefixes: tuple[str, ...] = ()
     sensitive_module_types: tuple[str, ...] = ()
     matches_state_dict: Callable[[dict[str, torch.Tensor]], bool] | None = None
@@ -82,25 +79,20 @@ class DiTCapability:
     fp8_rowwise: bool = False
     fp8_full_precision_matmul_filter: Callable[[str], bool] | None = None
     int8_convrot_filter: Callable[[str], bool] | None = None
-    # Diffusers / sharded checkpoint discovery & conversion
     diffusers_arch: str | None = None
     is_diffusers_dir: Callable[[os.PathLike | str], bool] | None = None
     diffusers_primary_file: Callable[[os.PathLike | str], str | None] | None = None
     load_diffusers_dir: Callable[[os.PathLike | str], tuple[dict[str, torch.Tensor], dict]] | None = None
     is_diffusers_single_file: Callable[[dict[str, torch.Tensor]], bool] | None = None
     convert_diffusers_single_file: Callable[[dict[str, torch.Tensor], str], dict[str, torch.Tensor]] | None = None
-    # Per-block torch.compile
     block_attr: str | None = None
     compile_preset: str | None = None
     matches_engine: Callable[[object], bool] | None = None
     non_matching_engine_reason: str | None = None
-    # Spectrum pre-head feature forecasting
     spectrum_required_attrs: tuple[str, ...] = ()
     spectrum_capture_attr: str | None = None
     spectrum_fast_forward: Callable[..., torch.Tensor] | None = None
-    # Non-blocking workflow advice
     workflow_advice: Callable[..., list[str]] | None = None
-    # Full-stack declarative capability metadata (UI visibility, reference slots, execution plan)
     capabilities: frozenset[str] = frozenset()
     preset_arch: str | None = None
     max_references: int = 0
@@ -109,12 +101,17 @@ class DiTCapability:
     supports_control_blocks: bool = False
     attention_backends: tuple[str, ...] = ()
     quant_formats: tuple[str, ...] = ()
-    # Structured advice (runtime + pre-submit form-level)
     structured_advice: Callable[..., list[AdviceItem]] | None = None
     form_advice: Callable[..., list[AdviceItem]] | None = None
 
 
 _REGISTRY: dict[str, DiTCapability] = {}
+_PRESET_TO_DIT = {"krea": "krea2", "krea2": "krea2", "zit": "zimage", "zimage": "zimage"}
+_DIT_TO_PRESET = {"krea2": "krea", "zimage": "zit"}
+
+
+def _find(pred: Callable[[DiTCapability], bool]) -> DiTCapability | None:
+    return next((cap for cap in _REGISTRY.values() if pred(cap)), None)
 
 
 def register_dit_capability(capability: DiTCapability) -> DiTCapability:
@@ -138,96 +135,53 @@ def get_dit_capability(name: str) -> DiTCapability | None:
     return _REGISTRY.get(name)
 
 
-_PRESET_TO_DIT: dict[str, str] = {
-    "krea": "krea2",
-    "krea2": "krea2",
-    "zit": "zimage",
-    "zimage": "zimage",
-}
-_DIT_TO_PRESET: dict[str, str] = {
-    "krea2": "krea",
-    "zimage": "zit",
-}
-
-
 def capability_for_preset(preset: str | None) -> DiTCapability | None:
     """Lookup registered ``DiTCapability`` by ``PresetArch`` name or alias."""
 
-    if not preset:
-        return None
-    key = str(preset).strip().lower()
+    key = str(preset or "").strip().lower()
     if not key:
         return None
-    for cap in _REGISTRY.values():
-        if cap.preset_arch == key or cap.name == key:
-            return cap
-    alias = _PRESET_TO_DIT.get(key)
-    if alias:
-        return _REGISTRY.get(alias)
-    return None
+    return _find(lambda c: c.preset_arch == key or c.name == key) or (_REGISTRY.get(alias) if (alias := _PRESET_TO_DIT.get(key)) else None)
 
 
 def capability_for_dit_cls(cls_name: str) -> DiTCapability | None:
     """Lookup by loader diffusers class name (e.g. ``CosmosTransformer3DModel``)."""
 
-    for cap in _REGISTRY.values():
-        if cap.dit_cls_name == cls_name:
-            return cap
-    return None
+    return _find(lambda c: c.dit_cls_name == cls_name)
 
 
 def capability_for_model(model: nn.Module) -> DiTCapability | None:
     """Lookup by live ``nn.Module`` class name (e.g. ``Anima``, ``MOSSImage``, ``SingleStreamDiT``)."""
 
     cls_name = type(model).__name__
-    for cap in _REGISTRY.values():
-        if cap.model_type_name == cls_name or cap.dit_cls_name == cls_name:
-            return cap
-    return None
+    return _find(lambda c: c.model_type_name == cls_name or c.dit_cls_name == cls_name)
 
 
 def capability_for_state_dict(state_dict: dict[str, torch.Tensor]) -> DiTCapability | None:
     """Identify the registered DiT family matching ``state_dict``."""
 
-    for cap in _REGISTRY.values():
-        if cap.matches_state_dict is not None and cap.matches_state_dict(state_dict):
-            return cap
-    # Fallback for minimal synthetic Anima-like dicts containing only ``blocks.*`` weights.
-    if any(k.startswith("blocks.") for k in state_dict):
-        return _REGISTRY.get("anima")
-    return None
+    found = _find(lambda c: c.matches_state_dict is not None and c.matches_state_dict(state_dict))
+    if found is not None:
+        return found
+    return _REGISTRY.get("anima") if any(k.startswith("blocks.") for k in state_dict) else None
 
 
 def default_sensitive_prefixes() -> tuple[str, ...]:
     """Fallback sensitive prefixes for synthetic/untyped DiT modules (Anima + MOSS)."""
 
-    prefixes: list[str] = []
-    for name in ("anima", "moss"):
-        cap = _REGISTRY.get(name)
-        if cap is not None:
-            for prefix in cap.sensitive_prefixes:
-                if prefix not in prefixes:
-                    prefixes.append(prefix)
-    return tuple(prefixes)
+    return tuple(dict.fromkeys(p for name in ("anima", "moss") if (cap := _REGISTRY.get(name)) is not None for p in cap.sensitive_prefixes))
 
 
 def default_sensitive_module_types() -> tuple[str, ...]:
     """Union of all registered precision-sensitive module class names."""
 
-    names: list[str] = []
-    for cap in _REGISTRY.values():
-        for cls_name in cap.sensitive_module_types:
-            if cls_name not in names:
-                names.append(cls_name)
-    return tuple(names)
+    return tuple(dict.fromkeys(cls_name for cap in _REGISTRY.values() for cls_name in cap.sensitive_module_types))
 
 
 # region Diffusers / sharded checkpoint helpers
 
 
 def _ensure_ext_capabilities() -> None:
-    # Z-Image, ERNIE-Image and the Fibo families register from backend.nn.dit_capabilities_ext; a folder
-    # scan (sd_models.list_models) must not depend on some extension having imported it first
     from backend.nn.model_capabilities import ensure_ext_capabilities_loaded
 
     ensure_ext_capabilities_loaded()
@@ -237,40 +191,36 @@ def is_diffusers_checkpoint_dir(path: os.PathLike | str) -> bool:
     """True for any registered Diffusers or standalone sharded transformer directory."""
 
     _ensure_ext_capabilities()
-    return any(cap.is_diffusers_dir is not None and cap.is_diffusers_dir(path) for cap in _REGISTRY.values())
+    return _find(lambda c: c.is_diffusers_dir is not None and c.is_diffusers_dir(path)) is not None
 
 
 def diffusers_checkpoint_info(path: os.PathLike | str) -> tuple[str | None, str | None]:
     """Return ``(modelspec_architecture, primary_safetensors_file)`` for a checkpoint dir."""
 
     _ensure_ext_capabilities()
-    for cap in _REGISTRY.values():
-        if cap.is_diffusers_dir is not None and cap.is_diffusers_dir(path):
-            primary = cap.diffusers_primary_file(path) if cap.diffusers_primary_file is not None else None
-            return cap.diffusers_arch, primary
-    return None, None
+    cap = _find(lambda c: c.is_diffusers_dir is not None and c.is_diffusers_dir(path))
+    if cap is None:
+        return None, None
+    return cap.diffusers_arch, cap.diffusers_primary_file(path) if cap.diffusers_primary_file is not None else None
 
 
 def load_diffusers_checkpoint_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
     """Load the first registered Diffusers/sharded checkpoint directory matching ``path``."""
 
-    for cap in _REGISTRY.values():
-        if cap.is_diffusers_dir is not None and cap.load_diffusers_dir is not None and cap.is_diffusers_dir(path):
-            return cap.load_diffusers_dir(path)
+    cap = _find(lambda c: c.is_diffusers_dir is not None and c.load_diffusers_dir is not None and c.is_diffusers_dir(path))
+    if cap is not None and cap.load_diffusers_dir is not None:
+        return cap.load_diffusers_dir(path)
     raise FileNotFoundError(f"Unrecognized Diffusers checkpoint directory: {os.fspath(path)}")
 
 
 def convert_registered_diffusers_mmdit(state_dict: dict[str, torch.Tensor], output_prefix: str = "") -> dict[str, torch.Tensor] | None:
     """Convert a standalone single-file Diffusers transformer state dict if a registered DiT matches."""
 
-    for cap in _REGISTRY.values():
-        if cap.is_diffusers_single_file is not None and cap.convert_diffusers_single_file is not None and cap.is_diffusers_single_file(state_dict):
-            return cap.convert_diffusers_single_file(state_dict, output_prefix)
-    return None
+    cap = _find(lambda c: c.is_diffusers_single_file is not None and c.convert_diffusers_single_file is not None and c.is_diffusers_single_file(state_dict))
+    return cap.convert_diffusers_single_file(state_dict, output_prefix) if cap is not None and cap.convert_diffusers_single_file is not None else None
 
 
 # endregion
-
 
 # region Per-block torch.compile helpers
 
@@ -278,11 +228,7 @@ def convert_registered_diffusers_mmdit(state_dict: dict[str, torch.Tensor], outp
 def registered_block_attrs() -> tuple[str, ...]:
     """Unique transformer block ``ModuleList`` attribute names across registered DiTs."""
 
-    attrs: list[str] = []
-    for cap in _REGISTRY.values():
-        if cap.block_attr and cap.block_attr not in attrs:
-            attrs.append(cap.block_attr)
-    return tuple(attrs)
+    return tuple(dict.fromkeys(cap.block_attr for cap in _REGISTRY.values() if cap.block_attr))
 
 
 def per_block_compile_presets() -> tuple[str, ...]:
@@ -294,16 +240,10 @@ def per_block_compile_presets() -> tuple[str, ...]:
 def capability_for_compile_preset(preset: str | None) -> DiTCapability | None:
     """Return the capability owning ``preset`` (e.g. ``"Anima per-block"``), or ``None``."""
 
-    if not preset:
-        return None
-    for cap in _REGISTRY.values():
-        if cap.compile_preset == preset:
-            return cap
-    return None
+    return _find(lambda c: c.compile_preset == preset) if preset else None
 
 
 # endregion
-
 
 # region Spectrum pre-head forecasting helpers
 
@@ -345,10 +285,7 @@ def match_spectrum_capability(dit) -> DiTCapability | None:
 
     if dit is None:
         return None
-    for cap in _REGISTRY.values():
-        if cap.spectrum_required_attrs and cap.spectrum_capture_attr and all(hasattr(dit, attr) for attr in cap.spectrum_required_attrs):
-            return cap
-    return None
+    return _find(lambda c: bool(c.spectrum_required_attrs and c.spectrum_capture_attr and all(hasattr(dit, a) for a in c.spectrum_required_attrs)))
 
 
 def resolve_spectrum_capture_module(target_module):
@@ -358,185 +295,108 @@ def resolve_spectrum_capture_module(target_module):
     cap = match_spectrum_capability(target_module)
     if cap is not None and cap.spectrum_capture_attr:
         return getattr(target_module, cap.spectrum_capture_attr)
-    for cap in _REGISTRY.values():
-        attr = cap.spectrum_capture_attr
-        if attr and hasattr(target_module, attr):
-            return getattr(target_module, attr)
-    return target_module
+    fallback = _find(lambda c: bool(c.spectrum_capture_attr and hasattr(target_module, c.spectrum_capture_attr)))
+    return getattr(target_module, fallback.spectrum_capture_attr) if fallback is not None and fallback.spectrum_capture_attr else target_module
 
 
 # endregion
-
 
 # region Workflow advice dispatch
 
 
 def collect_structured_advice(p, *, opts=None) -> list[AdviceItem]:
-    """Collect structured ``AdviceItem`` hints across all registered DiT capabilities.
-
-    Capabilities providing ``structured_advice`` yield rich items with patches;
-    capabilities providing only legacy ``workflow_advice`` are wrapped cleanly.
-    """
+    """Collect structured ``AdviceItem`` hints across all registered DiT capabilities."""
 
     items: list[AdviceItem] = []
     for cap in _REGISTRY.values():
         if cap.structured_advice is not None:
             items.extend(_call_advice_fn(cap.structured_advice, p, opts=opts))
         elif cap.workflow_advice is not None:
-            items.extend(
-                AdviceItem(code=f"{cap.name}.advice", severity="warning", message=msg if isinstance(msg, str) else str(msg))
-                for msg in _call_advice_fn(cap.workflow_advice, p, opts=opts)
-            )
+            items.extend(AdviceItem(code=f"{cap.name}.advice", severity="warning", message=msg if isinstance(msg, str) else str(msg)) for msg in _call_advice_fn(cap.workflow_advice, p, opts=opts))
     return items
 
 
 def collect_workflow_advice(p, *, opts=None) -> list[str]:
     """Collect non-blocking workflow hints across all registered DiT capabilities."""
 
-    notes: list[str] = []
-    for cap in _REGISTRY.values():
-        fn = cap.workflow_advice
-        if fn is None:
-            continue
-        notes.extend(_call_advice_fn(fn, p, opts=opts))
-    return notes
+    return [note for cap in _REGISTRY.values() if cap.workflow_advice is not None for note in _call_advice_fn(cap.workflow_advice, p, opts=opts)]
 
 
-def derive_model_advice(
-    preset: str | None,
-    tab: str,
-    values: Mapping[str, Any] | None,
-    *,
-    opts: Any = None,
-) -> list[AdviceItem]:
-    """Evaluate pre-submit form-level structured advice for ``preset``, ``tab``,
-    and form ``values`` (``{"core": {...}, "sampler": {...}, ...}``).
-
-    Used by ``/api/v2/rules/derive``, ``core.__conflicts__``, and
-    ``core.__advice__`` to render actionable one-click fix chips before
-    generation starts.
-    """
+def derive_model_advice(preset: str | None, tab: str, values: Mapping[str, Any] | None, *, opts: Any = None) -> list[AdviceItem]:
+    """Evaluate pre-submit form-level structured advice for ``preset``, ``tab``, and form ``values``."""
 
     active_opts = _resolve_opts(opts)
     norm_preset = str(preset or "sd").strip().lower() or "sd"
     cap = capability_for_preset(norm_preset)
     canonical_preset = (cap.preset_arch if cap is not None and cap.preset_arch else None) or _DIT_TO_PRESET.get(norm_preset, norm_preset)
     dit_key = cap.name if cap is not None else _PRESET_TO_DIT.get(canonical_preset, canonical_preset)
-    aliases = tuple(k for k in (norm_preset, dit_key) if k and k != canonical_preset)
-    state = _extract_form_state(canonical_preset, tab, values, active_opts, preset_aliases=aliases)
-
     if cap is not None and cap.form_advice is not None:
         return list(_call_advice_fn(cap.form_advice, canonical_preset, tab, values, opts=active_opts))
-
-    if dit_key == "anima":
-        return _evaluate_anima_advice(
-            ckpt_name=state["ckpt_name"],
-            lora_names=state["lora_names"],
-            prompt=state["prompt"],
-            steps=state["steps"],
-            cfg=state["cfg"],
-            has_refs=state["ref_count"] > 0,
-            has_transparent_init=False,
-            opts=active_opts,
-            vae_is_rgba="rgba" in state["ckpt_name"].lower(),
-        )
-
-    if dit_key == "moss":
-        return _evaluate_moss_advice(
-            ckpt_name=state["ckpt_name"],
-            lora_names=state["lora_names"],
-            steps=state["steps"],
-            cfg=state["cfg"],
-            has_refs=state["ref_count"] > 0,
-            opts=active_opts,
-        )
-
-    if dit_key == "krea2":
-        return _evaluate_krea2_advice(
-            ckpt_name=state["ckpt_name"],
-            lora_names=state["lora_names"],
-            steps=state["steps"],
-            cfg=state["cfg"],
-            has_refs=state["ref_count"] > 0,
-            opts=active_opts,
-        )
-
-    if dit_key == "flux3":
-        lower_ckpt = state["ckpt_name"].lower()
-        distilled: bool | None = None
-        if lower_ckpt:
-            if "base" in lower_ckpt:
-                distilled = False
-            elif any(tok in lower_ckpt for tok in ("distill", "turbo", "klein")):
-                distilled = True
-        return _evaluate_flux3_advice(
-            distilled=distilled,
-            prompt=state["prompt"],
-            steps=state["steps"],
-            cfg=state["cfg"],
-            ref_count=state["ref_count"],
-            opts=active_opts,
-            require_non_empty_prompt_for_short=True,
-        )
-
-    if dit_key == "qwen21":
-        combined = " ".join([state["ckpt_name"], *state["lora_names"]]).strip()
-        is_turbo: bool | None = None
-        if combined:
-            if _QWEN21_TURBO_RE.search(combined):
-                is_turbo = True
-            elif state["ckpt_name"]:
-                is_turbo = False
-        return _evaluate_qwen21_advice(
-            is_turbo=is_turbo,
-            prompt=state["prompt"],
-            steps=state["steps"],
-            cfg=state["cfg"],
-            ref_count=state["ref_count"],
-            opts=active_opts,
-        )
-
-    return []
+    aliases = tuple(k for k in (norm_preset, dit_key) if k and k != canonical_preset)
+    return _evaluate_form_for_dit(dit_key, _extract_form_state(canonical_preset, tab, values, active_opts, preset_aliases=aliases), active_opts)
 
 
 # endregion
 
-
 # region Built-in DiT registrations (lazy imports keep startup & standalone tests fast)
 
-_ANIMA_INT8_LINEAR_SUFFIXES = (
-    "attn.q_proj.weight",
-    "attn.k_proj.weight",
-    "attn.v_proj.weight",
-    "attn.output_proj.weight",
-    "mlp.layer1.weight",
-)
-_MOSS_INT8_LINEAR_SUFFIXES = (
-    ".proj.q.weight",
-    ".proj.k.weight",
-    ".proj.v.weight",
-    ".proj.qkv.weight",
-    ".proj.o.weight",
-    ".proj.ffn_up_gate.weight",
-    ".proj.ffn_down.weight",
-)
-_KREA2_INT8_LINEAR_SUFFIXES = (
-    ".attn.wq.weight",
-    ".attn.wk.weight",
-    ".attn.wv.weight",
-    ".attn.gate.weight",
-    ".attn.wo.weight",
-    ".mlp.gate.weight",
-    ".mlp.up.weight",
-    ".mlp.down.weight",
-)
+_STD_ATTN = ("sdpa", "flash", "sage")
+_DIT_QUANTS = ("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf")
+_ANIMA_INT8 = ("attn.q_proj.weight", "attn.k_proj.weight", "attn.v_proj.weight", "attn.output_proj.weight", "mlp.layer1.weight")
+_MOSS_INT8 = (".proj.q.weight", ".proj.k.weight", ".proj.v.weight", ".proj.qkv.weight", ".proj.o.weight", ".proj.ffn_up_gate.weight", ".proj.ffn_down.weight")
+_KREA2_INT8 = (".attn.wq.weight", ".attn.wk.weight", ".attn.wv.weight", ".attn.gate.weight", ".attn.wo.weight", ".mlp.gate.weight", ".mlp.up.weight", ".mlp.down.weight")
+_FLUX3_PREFIXES = ("content_mode_blocks.", "txt_mode_blocks.", "single_blocks.")
+_FLUX3_INT8 = (".q_proj.weight", ".k_proj.weight", ".v_proj.weight", ".qkv.weight", ".attn_out.weight", ".mlp_in.weight", ".mlp_out.weight")
+_QWEN21_INT8 = (".attn.to_q.weight", ".attn.to_k.weight", ".attn.to_v.weight", ".attn.to_out.0.weight", ".img_mlp.gate_up.weight", ".img_mlp.gate_layer.weight", ".img_mlp.proj.weight", ".img_mlp.out.weight")
+_ZIMAGE_PREFIXES = ("layers.", "noise_refiner.", "context_refiner.")
+_ZIMAGE_INT8 = (".attention.qkv.weight", ".attention.out.weight", ".feed_forward.w1.weight", ".feed_forward.w2.weight", ".feed_forward.w3.weight")
+_ERNIE_INT8 = (".self_attention.to_q.weight", ".self_attention.to_k.weight", ".self_attention.to_v.weight", ".self_attention.to_out.0.weight", ".mlp.gate_proj.weight", ".mlp.up_proj.weight", ".mlp.linear_fc2.weight")
+_FIBO2_PREFIXES = ("layers.", "noise_refiner.", "perceiver.layers.")
+_FIBO2_INT8 = (".attention.qkv.weight", ".attention.out.weight", ".cross_attention.to_q.weight", ".cross_attention.to_kv.weight", ".cross_attention.to_out.weight", ".self_attention.to_q.weight", ".self_attention.to_kv.weight", ".self_attention.to_out.weight", ".feed_forward.w13.weight", ".feed_forward.w2.weight", ".ffn.w13.weight", ".ffn.w2.weight")
+_FIBO1_PREFIXES = ("transformer_blocks.", "single_transformer_blocks.")
+
+
+def _lazy(module: str, *attrs: str) -> Callable[..., Any]:
+    """Return a callable that defers importing ``module`` until invocation."""
+
+    def _call(*args: Any, **kwargs: Any) -> Any:
+        mod = importlib.import_module(module)
+        return getattr(mod, attrs[0])(*args, **kwargs) if len(attrs) == 1 else any(getattr(mod, a)(*args, **kwargs) for a in attrs)
+
+    return _call
+
+
+def _diffusers(module: str, prefix: str, arch: str, *, dir_fns: tuple[str, ...] | None = None, single_mod: str | None = None, single_prefix: str | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "diffusers_arch": arch,
+        "is_diffusers_dir": _lazy(module, *(dir_fns or (f"is_{prefix}_checkpoint_dir",))),
+        "diffusers_primary_file": _lazy(module, f"{prefix}_diffusers_primary_file"),
+        "load_diffusers_dir": _lazy(module, f"load_{prefix}_diffusers_dir"),
+    }
+    if single_prefix is not None:
+        sm = single_mod or module
+        out["is_diffusers_single_file"] = _lazy(sm, f"is_diffusers_{single_prefix}_transformer")
+        out["convert_diffusers_single_file"] = _lazy(sm, f"convert_diffusers_{single_prefix}_transformer")
+    return out
+
+
+def _compile(block_attr: str, preset: str, engine_flag: str, *, cls_name: str | None = None, reason_label: str | None = None) -> dict[str, Any]:
+    return {
+        "block_attr": block_attr,
+        "compile_preset": preset,
+        "matches_engine": (lambda m, f=engine_flag, c=cls_name: bool(getattr(m, f, False) or (c is not None and type(m).__name__ == c))),
+        "non_matching_engine_reason": f"{preset} ignored: non-{reason_label or preset.removesuffix(' per-block')} model",
+    }
+
+
+def _wfilter(prefixes: str | tuple[str, ...], suffixes: str | tuple[str, ...] = ".weight", *, exclude: str | None = None) -> Callable[[str], bool]:
+    if exclude is None:
+        return lambda k, p=prefixes, s=suffixes: k.startswith(p) and k.endswith(s)
+    return lambda k, p=prefixes, s=suffixes, ex=exclude: k.startswith(p) and k.endswith(s) and ex not in k
 
 
 def _is_anima_state_dict(sd: dict[str, torch.Tensor]) -> bool:
-    return "x_embedder.proj.1.weight" in sd or any(
-        k.startswith("blocks.") and (".self_attn." in k or ".mlp.layer1." in k or ".adaln_modulation_" in k)
-        for k in sd
-    )
+    return "x_embedder.proj.1.weight" in sd or any(k.startswith("blocks.") and (".self_attn." in k or ".mlp.layer1." in k or ".adaln_modulation_" in k) for k in sd)
 
 
 def _is_moss_state_dict(sd: dict[str, torch.Tensor]) -> bool:
@@ -547,50 +407,28 @@ def _is_krea2_state_dict(sd: dict[str, torch.Tensor]) -> bool:
     return "txtfusion.projector.weight" in sd or "first.weight" in sd
 
 
-def _lazy(module: str, *attrs: str) -> Callable[..., Any]:
-    """Return a callable that defers importing ``module`` until invocation.
-
-    When multiple ``attrs`` are given, each predicate is called in order until
-    one returns a truthy result.
-    """
-
-    def _call(*args: Any, **kwargs: Any) -> Any:
-        mod = importlib.import_module(module)
-        if len(attrs) == 1:
-            return getattr(mod, attrs[0])(*args, **kwargs)
-        return any(getattr(mod, attr)(*args, **kwargs) for attr in attrs)
-
-    return _call
+def _is_flux3_state_dict(sd: dict[str, torch.Tensor]) -> bool:
+    return "single_stream_modulations.txt.lin.weight" in sd or "content_mode_blocks.image.0.attn_out.weight" in sd
 
 
-register_dit_capability(
+def _is_qwen21_state_dict(sd: dict[str, torch.Tensor]) -> bool:
+    return "txt_in.text_norm.weight" in sd and "modulation.1.weight" in sd
+
+
+for _cap in (
     DiTCapability(
         name="anima",
         dit_cls_name="CosmosTransformer3DModel",
         model_type_name="Anima",
         engine_label="Anima",
-        sensitive_prefixes=(
-            "x_embedder.",
-            "t_embedder.",
-            "t_embedding_norm.",
-            "final_layer.",
-            "blocks.0.",
-            "blocks.1.adaln_modulation_",
-            "llm_adapter.",
-            "anima_v2_connector.",
-        ),
+        sensitive_prefixes=("x_embedder.", "t_embedder.", "t_embedding_norm.", "final_layer.", "blocks.0.", "blocks.1.adaln_modulation_", "llm_adapter.", "anima_v2_connector."),
         sensitive_module_types=("RMSNorm",),
         matches_state_dict=_is_anima_state_dict,
-        block_linear_filter=lambda k: k.startswith("blocks.") and k.endswith(".weight"),
+        block_linear_filter=_wfilter("blocks."),
         fp8_rowwise=False,
         fp8_full_precision_matmul_filter=lambda k: k.endswith("mlp.layer2.weight") or ".adaln_modulation_" in k,
-        int8_convrot_filter=lambda k: k.endswith(_ANIMA_INT8_LINEAR_SUFFIXES),
-        diffusers_arch="anima/diffusers",
-        is_diffusers_dir=_lazy("backend.nn.anima_diffusers", "is_anima_diffusers_dir"),
-        diffusers_primary_file=_lazy("backend.nn.anima_diffusers", "anima_diffusers_primary_file"),
-        load_diffusers_dir=_lazy("backend.nn.anima_diffusers", "load_anima_diffusers_dir"),
-        is_diffusers_single_file=_lazy("backend.nn.anima_diffusers", "is_diffusers_anima_transformer"),
-        convert_diffusers_single_file=_lazy("backend.nn.anima_diffusers", "convert_diffusers_anima_transformer"),
+        int8_convrot_filter=lambda k: k.endswith(_ANIMA_INT8),
+        **_diffusers("backend.nn.anima_diffusers", "anima", "anima/diffusers", dir_fns=("is_anima_diffusers_dir",), single_prefix="anima"),
         block_attr="blocks",
         compile_preset="Anima per-block",
         matches_engine=_lazy("modules.anima_support", "is_anima_engine"),
@@ -601,43 +439,25 @@ register_dit_capability(
         capabilities=frozenset({"anima_hooks", "multi_reference", "rgba_output", "control_blocks", "per_block_compile", "spectrum"}),
         preset_arch="anima",
         max_references=4,
-        reference_slot_format=None,
         supports_rgba=True,
         supports_control_blocks=True,
         attention_backends=("sdpa", "flash", "sage", "masked_sdpa"),
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
+        quant_formats=_DIT_QUANTS,
         structured_advice=anima_structured_advice,
-    )
-)
-
-register_dit_capability(
+    ),
     DiTCapability(
         name="moss",
         dit_cls_name="MOSSImageTransformer",
         model_type_name="MOSSImage",
         engine_label="MOSS-Image",
-        sensitive_prefixes=(
-            "video_embedder.",
-            "text_embedder.",
-            "time_embedding.",
-            "shared_block_modulation.",
-            "final_norm_video.",
-            "final_linear_video.",
-            "video_head_modulation.",
-        ),
+        sensitive_prefixes=("video_embedder.", "text_embedder.", "time_embedding.", "shared_block_modulation.", "final_norm_video.", "final_linear_video.", "video_head_modulation."),
         sensitive_module_types=("RMSNorm", "SimpleModulation", "DoubleSharedModulation"),
         matches_state_dict=_is_moss_state_dict,
         block_linear_filter=lambda k: k.startswith("layers.") and ".proj." in k and k.endswith(".weight"),
         fp8_rowwise=True,
-        int8_convrot_filter=lambda k: k.endswith(_MOSS_INT8_LINEAR_SUFFIXES),
-        diffusers_arch="moss-image/diffusers",
-        is_diffusers_dir=_lazy("backend.nn.moss_diffusers", "is_moss_diffusers_dir", "is_sharded_moss_transformer_dir"),
-        diffusers_primary_file=_lazy("backend.nn.moss_diffusers", "moss_diffusers_primary_file"),
-        load_diffusers_dir=_lazy("backend.nn.moss_diffusers", "load_moss_diffusers_dir"),
-        block_attr="layers",
-        compile_preset="MOSS-Image per-block",
-        matches_engine=lambda model: bool(getattr(model, "is_moss_engine", False)),
-        non_matching_engine_reason="MOSS-Image per-block ignored: non-MOSS-Image model",
+        int8_convrot_filter=lambda k: k.endswith(_MOSS_INT8),
+        **_diffusers("backend.nn.moss_diffusers", "moss", "moss-image/diffusers", dir_fns=("is_moss_diffusers_dir", "is_sharded_moss_transformer_dir")),
+        **_compile("layers", "MOSS-Image per-block", "is_moss_engine"),
         spectrum_required_attrs=("video_head_input", "final_norm_video", "final_linear_video", "video_head_modulation", "time_embedding", "compute_video_head"),
         spectrum_capture_attr="video_head_input",
         spectrum_fast_forward=fast_forward_moss,
@@ -645,44 +465,23 @@ register_dit_capability(
         capabilities=frozenset({"multi_reference", "structured_layout", "distilled_cfg1", "per_block_compile", "spectrum"}),
         preset_arch="moss",
         max_references=4,
-        reference_slot_format=None,
-        supports_rgba=False,
-        supports_control_blocks=False,
-        attention_backends=("sdpa", "flash", "sage"),
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
+        attention_backends=_STD_ATTN,
+        quant_formats=_DIT_QUANTS,
         structured_advice=moss_structured_advice,
-    )
-)
-
-register_dit_capability(
+    ),
     DiTCapability(
         name="krea2",
         dit_cls_name="Krea2Transformer2DModel",
         model_type_name="SingleStreamDiT",
         engine_label="Krea 2",
-        sensitive_prefixes=(
-            "first.",
-            "tmlp.",
-            "tproj.",
-            "txtfusion.projector.",
-            "txtmlp.",
-            "last.",
-        ),
+        sensitive_prefixes=("first.", "tmlp.", "tproj.", "txtfusion.projector.", "txtmlp.", "last."),
         sensitive_module_types=("RMSNorm", "SimpleModulation", "DoubleSharedModulation"),
         matches_state_dict=_is_krea2_state_dict,
-        block_linear_filter=lambda k: k.startswith(("blocks.", "txtfusion.layerwise_blocks.", "txtfusion.refiner_blocks.")) and k.endswith(".weight"),
+        block_linear_filter=_wfilter(("blocks.", "txtfusion.layerwise_blocks.", "txtfusion.refiner_blocks.")),
         fp8_rowwise=True,
-        int8_convrot_filter=lambda k: k.startswith("blocks.") and k.endswith(_KREA2_INT8_LINEAR_SUFFIXES),
-        diffusers_arch="krea-2/diffusers",
-        is_diffusers_dir=_lazy("backend.nn.krea_diffusers", "is_krea2_diffusers_dir", "is_sharded_krea2_transformer_dir"),
-        diffusers_primary_file=_lazy("backend.nn.krea_diffusers", "krea2_diffusers_primary_file"),
-        load_diffusers_dir=_lazy("backend.nn.krea_diffusers", "load_krea2_diffusers_dir"),
-        is_diffusers_single_file=_lazy("backend.nn.krea_diffusers", "is_diffusers_krea2_transformer"),
-        convert_diffusers_single_file=_lazy("backend.nn.krea_diffusers", "convert_diffusers_krea2_transformer"),
-        block_attr="blocks",
-        compile_preset="Krea-2 per-block",
-        matches_engine=lambda model: bool(getattr(model, "is_krea2_engine", False)),
-        non_matching_engine_reason="Krea-2 per-block ignored: non-Krea-2 model",
+        int8_convrot_filter=_wfilter("blocks.", _KREA2_INT8),
+        **_diffusers("backend.nn.krea_diffusers", "krea2", "krea-2/diffusers", dir_fns=("is_krea2_diffusers_dir", "is_sharded_krea2_transformer_dir"), single_prefix="krea2"),
+        **_compile("blocks", "Krea-2 per-block", "is_krea2_engine"),
         spectrum_required_attrs=("last_input", "last", "tmlp", "compute_last"),
         spectrum_capture_attr="last_input",
         spectrum_fast_forward=fast_forward_krea2,
@@ -690,47 +489,23 @@ register_dit_capability(
         capabilities=frozenset({"multi_reference", "distilled_cfg1", "per_block_compile", "spectrum"}),
         preset_arch="krea",
         max_references=4,
-        reference_slot_format=None,
-        supports_rgba=False,
-        supports_control_blocks=False,
-        attention_backends=("sdpa", "flash", "sage"),
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
+        attention_backends=_STD_ATTN,
+        quant_formats=_DIT_QUANTS,
         structured_advice=krea2_structured_advice,
-    )
-)
-
-
-_FLUX3_BLOCK_PREFIXES = ("content_mode_blocks.", "txt_mode_blocks.", "single_blocks.")
-_FLUX3_INT8_LINEAR_SUFFIXES = (".q_proj.weight", ".k_proj.weight", ".v_proj.weight", ".qkv.weight", ".attn_out.weight", ".mlp_in.weight", ".mlp_out.weight")
-
-
-def _is_flux3_state_dict(sd: dict[str, torch.Tensor]) -> bool:
-    return "single_stream_modulations.txt.lin.weight" in sd or "content_mode_blocks.image.0.attn_out.weight" in sd
-
-
-register_dit_capability(
+    ),
     DiTCapability(
         name="flux3",
         dit_cls_name="Flux3Transformer2DModel",
         model_type_name="Flux3",
         engine_label="FLUX.3",
-        # embedders, time MLPs, every per-mode / joint modulation head and the output layer
         sensitive_prefixes=("emb_in.", "txt_in.", "time_in.", "ref_time_in.", "early_stream_modulations.", "single_stream_modulations.", "final_layer."),
         sensitive_module_types=("RMSNorm",),
         matches_state_dict=_is_flux3_state_dict,
-        block_linear_filter=lambda k: k.startswith(_FLUX3_BLOCK_PREFIXES) and k.endswith(".weight"),
+        block_linear_filter=_wfilter(_FLUX3_PREFIXES),
         fp8_rowwise=True,
-        int8_convrot_filter=lambda k: k.startswith(_FLUX3_BLOCK_PREFIXES) and k.endswith(_FLUX3_INT8_LINEAR_SUFFIXES),
-        diffusers_arch="flux-3/diffusers",
-        is_diffusers_dir=_lazy("backend.nn.flux3_diffusers", "is_flux3_checkpoint_dir"),
-        diffusers_primary_file=_lazy("backend.nn.flux3_diffusers", "flux3_diffusers_primary_file"),
-        load_diffusers_dir=_lazy("backend.nn.flux3_diffusers", "load_flux3_diffusers_dir"),
-        is_diffusers_single_file=_lazy("backend.nn.flux3_diffusers", "is_diffusers_flux3_transformer"),
-        convert_diffusers_single_file=_lazy("backend.nn.flux3_diffusers", "convert_diffusers_flux3_transformer"),
-        block_attr="single_blocks",
-        compile_preset="FLUX.3 per-block",
-        matches_engine=lambda model: bool(getattr(model, "is_flux3_engine", False)),
-        non_matching_engine_reason="FLUX.3 per-block ignored: non-FLUX.3 model",
+        int8_convrot_filter=_wfilter(_FLUX3_PREFIXES, _FLUX3_INT8),
+        **_diffusers("backend.nn.flux3_diffusers", "flux3", "flux-3/diffusers", single_prefix="flux3"),
+        **_compile("single_blocks", "FLUX.3 per-block", "is_flux3_engine"),
         spectrum_required_attrs=("final_input", "final_layer", "compute_final"),
         spectrum_capture_attr="final_input",
         spectrum_fast_forward=fast_forward_flux3,
@@ -739,58 +514,23 @@ register_dit_capability(
         preset_arch="flux3",
         max_references=FLUX3_MAX_REFERENCES,
         reference_slot_format="ref_image_{i}",
-        supports_rgba=False,
-        supports_control_blocks=False,
-        attention_backends=("sdpa", "flash", "sage"),
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
+        attention_backends=_STD_ATTN,
+        quant_formats=_DIT_QUANTS,
         structured_advice=flux3_structured_advice,
-    )
-)
-
-
-_QWEN21_INT8_LINEAR_SUFFIXES = (
-    ".attn.to_q.weight",
-    ".attn.to_k.weight",
-    ".attn.to_v.weight",
-    ".attn.to_out.0.weight",
-    ".img_mlp.gate_up.weight",
-    ".img_mlp.gate_layer.weight",
-    ".img_mlp.proj.weight",
-    ".img_mlp.out.weight",
-)
-
-
-def _is_qwen21_state_dict(sd: dict[str, torch.Tensor]) -> bool:
-    return "txt_in.text_norm.weight" in sd and "modulation.1.weight" in sd
-
-
-register_dit_capability(
+    ),
     DiTCapability(
         name="qwen21",
         dit_cls_name="QwenImage21Transformer2DModel",
         model_type_name="QwenImage21Transformer2DModel",
         engine_label="Qwen-Image-2.1",
-        sensitive_prefixes=(
-            "img_in.",
-            "txt_in.",
-            "time_text_embed.",
-            "modulation.",
-            "norm_out.",
-            "proj_out.",
-        ),
+        sensitive_prefixes=("img_in.", "txt_in.", "time_text_embed.", "modulation.", "norm_out.", "proj_out."),
         sensitive_module_types=("RMSNorm", "ZeroCenteredRMSNorm"),
         matches_state_dict=_is_qwen21_state_dict,
-        block_linear_filter=lambda k: k.startswith("transformer_blocks.") and k.endswith(".weight"),
+        block_linear_filter=_wfilter("transformer_blocks."),
         fp8_rowwise=True,
-        int8_convrot_filter=lambda k: k.startswith("transformer_blocks.") and k.endswith(_QWEN21_INT8_LINEAR_SUFFIXES),
-        diffusers_arch="qwen-image-2.1/diffusers",
-        is_diffusers_dir=_lazy("backend.nn.qwen21_diffusers", "is_qwen21_checkpoint_dir"),
-        diffusers_primary_file=_lazy("backend.nn.qwen21_diffusers", "qwen21_diffusers_primary_file"),
-        load_diffusers_dir=_lazy("backend.nn.qwen21_diffusers", "load_qwen21_diffusers_dir"),
-        block_attr="transformer_blocks",
-        compile_preset="Qwen-2.1 per-block",
-        matches_engine=lambda model: bool(getattr(model, "is_qwen21_engine", False)),
-        non_matching_engine_reason="Qwen-2.1 per-block ignored: non-Qwen-Image-2.1 model",
+        int8_convrot_filter=_wfilter("transformer_blocks.", _QWEN21_INT8),
+        **_diffusers("backend.nn.qwen21_diffusers", "qwen21", "qwen-image-2.1/diffusers"),
+        **_compile("transformer_blocks", "Qwen-2.1 per-block", "is_qwen21_engine", reason_label="Qwen-Image-2.1"),
         spectrum_required_attrs=("final_input", "norm_out", "proj_out", "time_text_embed", "compute_final"),
         spectrum_capture_attr="final_input",
         spectrum_fast_forward=fast_forward_qwen21,
@@ -801,64 +541,36 @@ register_dit_capability(
         reference_slot_format="<image_{i}>",
         supports_rgba=True,
         supports_control_blocks=True,
-        attention_backends=("sdpa", "flash", "sage"),
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
+        attention_backends=_STD_ATTN,
+        quant_formats=_DIT_QUANTS,
         structured_advice=qwen21_structured_advice,
-    )
-)
-
-
-register_dit_capability(
+    ),
     DiTCapability(
         name="qwen_image_diffusers",
-        # Remi: Qwen-Image / Qwen-Image-Edit (2509, 2511) Diffusers folders only, loaded into the ComfyUI single
-        # file's layout: no loader class carries this name, so the Qwen-Image DiT keeps its own behaviour
         dit_cls_name="QwenImageTransformer2DModel (Diffusers layout)",
         model_type_name="QwenImageTransformer2DModel (Diffusers layout)",
         engine_label="Qwen-Image",
-        diffusers_arch="qwen-image/diffusers",
-        is_diffusers_dir=_lazy("backend.nn.qwen_image_diffusers", "is_qwen_image_checkpoint_dir"),
-        diffusers_primary_file=_lazy("backend.nn.qwen_image_diffusers", "qwen_image_diffusers_primary_file"),
-        load_diffusers_dir=_lazy("backend.nn.qwen_image_diffusers", "load_qwen_image_diffusers_dir"),
-    )
-)
-
-
-register_dit_capability(
+        **_diffusers("backend.nn.qwen_image_diffusers", "qwen_image", "qwen-image/diffusers"),
+    ),
     DiTCapability(
         name="flux2",
-        # Diffusers folders and single files only: FLUX.2 runs on the shared FLUX DiT, so no
-        # loader class carries this name and on-the-fly quantization keeps its FLUX behaviour
         dit_cls_name="Flux2Transformer2DModel (Diffusers layout)",
         model_type_name="Flux2Transformer2DModel (Diffusers layout)",
         engine_label="FLUX.2",
-        diffusers_arch="flux-2/diffusers",
-        is_diffusers_dir=_lazy("backend.nn.flux2_diffusers", "is_flux2_checkpoint_dir"),
-        diffusers_primary_file=_lazy("backend.nn.flux2_diffusers", "flux2_diffusers_primary_file"),
-        load_diffusers_dir=_lazy("backend.nn.flux2_diffusers", "load_flux2_diffusers_dir"),
-        is_diffusers_single_file=_lazy("backend.nn.flux2_diffusers", "is_diffusers_flux2_transformer"),
-        convert_diffusers_single_file=_lazy("backend.nn.flux2_diffusers", "convert_diffusers_flux2_transformer"),
+        **_diffusers("backend.nn.flux2_diffusers", "flux2", "flux-2/diffusers", single_prefix="flux2"),
         capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
         preset_arch="klein",
         max_references=4,
-    )
-)
-
-
-_ZIMAGE_INT8_SUFFIXES = (".attention.qkv.weight", ".attention.out.weight", ".feed_forward.w1.weight", ".feed_forward.w2.weight", ".feed_forward.w3.weight")
-_ERNIE_INT8_SUFFIXES = (".self_attention.to_q.weight", ".self_attention.to_k.weight", ".self_attention.to_v.weight", ".self_attention.to_out.0.weight", ".mlp.gate_proj.weight", ".mlp.up_proj.weight", ".mlp.linear_fc2.weight")
-_FIBO2_INT8_SUFFIXES = (".attention.qkv.weight", ".attention.out.weight", ".cross_attention.to_q.weight", ".cross_attention.to_kv.weight", ".cross_attention.to_out.weight", ".self_attention.to_q.weight", ".self_attention.to_kv.weight", ".self_attention.to_out.weight", ".feed_forward.w13.weight", ".feed_forward.w2.weight", ".ffn.w13.weight", ".ffn.w2.weight")
-_FIBO2_BLOCK_PREFIXES = ("layers.", "noise_refiner.", "perceiver.layers.")
-_FIBO1_BLOCK_PREFIXES = ("transformer_blocks.", "single_transformer_blocks.")
-_STD_ATTN = ("sdpa", "flash", "sage")
-_DIT_QUANTS = ("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf")
+    ),
+):
+    register_dit_capability(_cap)
 
 
 def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
     """Idempotently register ``zimage``, ``ernie``, ``fibo``, ``fibo1``, ``sd3``,
     ``flux1_tools``, and ``flux1_diffusers`` in ``dit_registry``."""
 
-    zimage_cap = register_dit_capability(
+    primary = (
         DiTCapability(
             name="zimage",
             dit_cls_name="ZImageTransformer2DModel",
@@ -867,19 +579,11 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             sensitive_prefixes=("x_embedder.", "t_embedder.", "cap_embedder.", "final_layer.", "clip_text_pooled_proj.", "time_text_embed.", "x_pad_token", "cap_pad_token", "siglip_embedder.", "siglip_pad_token"),
             sensitive_module_types=("RMSNorm",),
             matches_state_dict=_lazy("backend.nn.zimage_diffusers", "is_zimage_state_dict"),
-            block_linear_filter=lambda k: k.startswith(("layers.", "noise_refiner.", "context_refiner.")) and k.endswith(".weight"),
+            block_linear_filter=_wfilter(_ZIMAGE_PREFIXES),
             fp8_rowwise=True,
-            int8_convrot_filter=lambda k: k.startswith(("layers.", "noise_refiner.", "context_refiner.")) and k.endswith(_ZIMAGE_INT8_SUFFIXES),
-            diffusers_arch="z-image/diffusers",
-            is_diffusers_dir=_lazy("backend.nn.zimage_diffusers", "is_zimage_checkpoint_dir"),
-            diffusers_primary_file=_lazy("backend.nn.zimage_diffusers", "zimage_diffusers_primary_file"),
-            load_diffusers_dir=_lazy("backend.nn.zimage_diffusers", "load_zimage_diffusers_dir"),
-            is_diffusers_single_file=_lazy("backend.nn.zimage_diffusers", "is_diffusers_zimage_transformer"),
-            convert_diffusers_single_file=_lazy("backend.nn.zimage_diffusers", "convert_diffusers_zimage_transformer"),
-            block_attr="layers",
-            compile_preset="Z-Image per-block",
-            matches_engine=lambda model: bool(getattr(model, "is_zimage_engine", False) or type(model).__name__ == "ZImage"),
-            non_matching_engine_reason="Z-Image per-block ignored: non-Z-Image model",
+            int8_convrot_filter=_wfilter(_ZIMAGE_PREFIXES, _ZIMAGE_INT8),
+            **_diffusers("backend.nn.zimage_diffusers", "zimage", "z-image/diffusers", single_prefix="zimage"),
+            **_compile("layers", "Z-Image per-block", "is_zimage_engine", cls_name="ZImage"),
             spectrum_required_attrs=("zimage_final_input", "final_layer", "t_embedder", "compute_zimage_final"),
             spectrum_capture_attr="zimage_final_input",
             spectrum_fast_forward=_lazy("backend.nn.zimage_diffusers", "fast_forward_zimage"),
@@ -891,9 +595,7 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             attention_backends=_STD_ATTN,
             quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "svdq_w4a4", "gguf"),
             structured_advice=_zimage_structured_advice,
-        )
-    )
-    ernie_cap = register_dit_capability(
+        ),
         DiTCapability(
             name="ernie",
             dit_cls_name="ErnieImageTransformer2DModel",
@@ -902,17 +604,11 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             sensitive_prefixes=("x_embedder.", "text_proj.", "time_proj.", "time_embedding.", "adaLN_modulation.", "final_norm.", "final_linear."),
             sensitive_module_types=("RMSNorm",),
             matches_state_dict=_lazy("backend.nn.ernie_diffusers", "is_ernie_state_dict"),
-            block_linear_filter=lambda k: k.startswith("layers.") and k.endswith(".weight"),
+            block_linear_filter=_wfilter("layers."),
             fp8_rowwise=True,
-            int8_convrot_filter=lambda k: k.startswith("layers.") and k.endswith(_ERNIE_INT8_SUFFIXES),
-            diffusers_arch="ernie-image/diffusers",
-            is_diffusers_dir=_lazy("backend.nn.ernie_diffusers", "is_ernie_checkpoint_dir"),
-            diffusers_primary_file=_lazy("backend.nn.ernie_diffusers", "ernie_diffusers_primary_file"),
-            load_diffusers_dir=_lazy("backend.nn.ernie_diffusers", "load_ernie_diffusers_dir"),
-            block_attr="layers",
-            compile_preset="ERNIE-Image per-block",
-            matches_engine=lambda model: bool(getattr(model, "is_ernie_engine", False) or type(model).__name__ == "ErnieImage"),
-            non_matching_engine_reason="ERNIE-Image per-block ignored: non-ERNIE-Image model",
+            int8_convrot_filter=_wfilter("layers.", _ERNIE_INT8),
+            **_diffusers("backend.nn.ernie_diffusers", "ernie", "ernie-image/diffusers"),
+            **_compile("layers", "ERNIE-Image per-block", "is_ernie_engine", cls_name="ErnieImage"),
             spectrum_required_attrs=("final_norm", "final_linear", "time_proj", "time_embedding", "layers"),
             spectrum_capture_attr="final_norm",
             spectrum_fast_forward=_lazy("backend.nn.ernie_diffusers", "fast_forward_ernie"),
@@ -922,9 +618,7 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             attention_backends=_STD_ATTN,
             quant_formats=_DIT_QUANTS,
             structured_advice=_ernie_structured_advice,
-        )
-    )
-    fibo_cap = register_dit_capability(
+        ),
         DiTCapability(
             name="fibo",
             dit_cls_name="BriaFibo2Transformer2DModel",
@@ -933,19 +627,11 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             sensitive_prefixes=("x_embedder.", "t_embedder.", "final_layer.", "perceiver.latent_queries", "perceiver.norm_out."),
             sensitive_module_types=("RMSNorm",),
             matches_state_dict=_lazy("backend.nn.fibo", "is_fibo_state_dict"),
-            block_linear_filter=lambda k: k.startswith(_FIBO2_BLOCK_PREFIXES) and k.endswith(".weight"),
+            block_linear_filter=_wfilter(_FIBO2_PREFIXES),
             fp8_rowwise=True,
-            int8_convrot_filter=lambda k: k.startswith(_FIBO2_BLOCK_PREFIXES) and k.endswith(_FIBO2_INT8_SUFFIXES),
-            diffusers_arch="fibo-2.0/diffusers",
-            is_diffusers_dir=_lazy("backend.nn.fibo", "is_fibo_checkpoint_dir"),
-            diffusers_primary_file=_lazy("backend.nn.fibo", "fibo_diffusers_primary_file"),
-            load_diffusers_dir=_lazy("backend.nn.fibo", "load_fibo_diffusers_dir"),
-            is_diffusers_single_file=_lazy("backend.nn.fibo2", "is_diffusers_fibo2_transformer"),
-            convert_diffusers_single_file=_lazy("backend.nn.fibo2", "convert_diffusers_fibo2_transformer"),
-            block_attr="layers",
-            compile_preset="Fibo-2.0 per-block",
-            matches_engine=lambda model: bool(getattr(model, "is_fibo_engine", False) or type(model).__name__ == "Fibo2"),
-            non_matching_engine_reason="Fibo-2.0 per-block ignored: non-Bria Fibo 2.0 model",
+            int8_convrot_filter=_wfilter(_FIBO2_PREFIXES, _FIBO2_INT8),
+            **_diffusers("backend.nn.fibo", "fibo", "fibo-2.0/diffusers", single_mod="backend.nn.fibo2", single_prefix="fibo2"),
+            **_compile("layers", "Fibo-2.0 per-block", "is_fibo_engine", cls_name="Fibo2", reason_label="Bria Fibo 2.0"),
             spectrum_required_attrs=("fibo_final_input", "final_layer", "t_embedder", "compute_fibo_final"),
             spectrum_capture_attr="fibo_final_input",
             spectrum_fast_forward=_lazy("backend.nn.fibo2", "fast_forward_fibo2"),
@@ -957,9 +643,7 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             attention_backends=_STD_ATTN,
             quant_formats=_DIT_QUANTS,
             structured_advice=_fibo_structured_advice,
-        )
-    )
-    fibo1_cap = register_dit_capability(
+        ),
         DiTCapability(
             name="fibo1",
             dit_cls_name="BriaFiboTransformer2DModel",
@@ -968,12 +652,9 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             sensitive_prefixes=("x_embedder.", "time_embed.", "norm_out.", "proj_out.", "context_embedder."),
             sensitive_module_types=("RMSNorm",),
             matches_state_dict=_lazy("backend.nn.fibo1", "is_fibo1_state_dict"),
-            block_linear_filter=lambda k: k.startswith(_FIBO1_BLOCK_PREFIXES) and k.endswith(".weight") and ".norm" not in k,
+            block_linear_filter=_wfilter(_FIBO1_PREFIXES, exclude=".norm"),
             fp8_rowwise=True,
-            diffusers_arch="fibo/diffusers",
-            is_diffusers_dir=_lazy("backend.nn.fibo1", "is_fibo1_checkpoint_dir"),
-            diffusers_primary_file=_lazy("backend.nn.fibo1", "fibo1_diffusers_primary_file"),
-            load_diffusers_dir=_lazy("backend.nn.fibo1", "load_fibo1_diffusers_dir"),
+            **_diffusers("backend.nn.fibo1", "fibo1", "fibo/diffusers"),
             matches_engine=lambda model: bool(getattr(model, "is_fibo1_engine", False)),
             workflow_advice=_lazy("backend.nn.fibo1", "fibo1_workflow_advice"),
             capabilities=frozenset({"structured_layout", "multi_reference", "distilled_cfg1"}),
@@ -981,9 +662,7 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             attention_backends=_STD_ATTN,
             quant_formats=("bf16", "fp8", "scaled_fp8", "gguf"),
             structured_advice=_fibo1_structured_advice,
-        )
-    )
-    sd3_cap = register_dit_capability(
+        ),
         DiTCapability(
             name="sd3",
             dit_cls_name="SD3Transformer2DModel",
@@ -992,14 +671,9 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             sensitive_prefixes=("x_embedder.", "t_embedder.", "y_embedder.", "context_embedder.", "final_layer.", "pos_embed"),
             sensitive_module_types=("RMSNorm", "LayerNorm"),
             matches_state_dict=_lazy("backend.nn.sd3", "is_sd3_state_dict"),
-            block_linear_filter=lambda k: k.startswith("joint_blocks.") and k.endswith(".weight") and ".ln_" not in k,
+            block_linear_filter=_wfilter("joint_blocks.", exclude=".ln_"),
             fp8_rowwise=True,
-            diffusers_arch="stable-diffusion-v3/diffusers",
-            is_diffusers_dir=_lazy("backend.nn.sd3", "is_sd3_checkpoint_dir"),
-            diffusers_primary_file=_lazy("backend.nn.sd3", "sd3_diffusers_primary_file"),
-            load_diffusers_dir=_lazy("backend.nn.sd3", "load_sd3_diffusers_dir"),
-            is_diffusers_single_file=_lazy("backend.nn.sd3", "is_diffusers_sd3_transformer"),
-            convert_diffusers_single_file=_lazy("backend.nn.sd3", "convert_diffusers_sd3_transformer"),
+            **_diffusers("backend.nn.sd3", "sd3", "stable-diffusion-v3/diffusers", single_prefix="sd3"),
             matches_engine=lambda model: bool(getattr(model, "is_sd3_engine", False)),
             workflow_advice=_lazy("backend.nn.sd3", "sd3_workflow_advice"),
             capabilities=frozenset({"distilled_cfg1"}),
@@ -1007,32 +681,15 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             attention_backends=_STD_ATTN,
             quant_formats=("bf16", "fp16", "fp8", "scaled_fp8", "gguf"),
             structured_advice=_sd3_structured_advice,
-        )
+        ),
     )
-    # FLUX.1 Fill / Depth / Canny: advice only (sentinel class names match no model, file or preset)
-    register_dit_capability(
-        DiTCapability(
-            name="flux1_tools",
-            dit_cls_name="Flux1ToolsAdvice",
-            model_type_name="Flux1ToolsAdvice",
-            engine_label="FLUX.1 Tools",
-            workflow_advice=_lazy("backend.nn.flux_tools", "flux_tools_workflow_advice"),
-        )
+    aux = (
+        DiTCapability(name="flux1_tools", dit_cls_name="Flux1ToolsAdvice", model_type_name="Flux1ToolsAdvice", engine_label="FLUX.1 Tools", workflow_advice=_lazy("backend.nn.flux_tools", "flux_tools_workflow_advice")),
+        DiTCapability(name="flux1_diffusers", dit_cls_name="FluxTransformer2DModel (Diffusers layout)", model_type_name="FluxTransformer2DModel (Diffusers layout)", engine_label="FLUX.1", **_diffusers("backend.nn.flux1_diffusers", "flux1", "flux-1/diffusers")),
     )
-    # FLUX.1 Diffusers folders ([dev], [schnell], Fill, Depth, Canny, Kontext): loading only
-    register_dit_capability(
-        DiTCapability(
-            name="flux1_diffusers",
-            dit_cls_name="FluxTransformer2DModel (Diffusers layout)",
-            model_type_name="FluxTransformer2DModel (Diffusers layout)",
-            engine_label="FLUX.1",
-            diffusers_arch="flux-1/diffusers",
-            is_diffusers_dir=_lazy("backend.nn.flux1_diffusers", "is_flux1_checkpoint_dir"),
-            diffusers_primary_file=_lazy("backend.nn.flux1_diffusers", "flux1_diffusers_primary_file"),
-            load_diffusers_dir=_lazy("backend.nn.flux1_diffusers", "load_flux1_diffusers_dir"),
-        )
-    )
-    return (zimage_cap, ernie_cap, fibo_cap, fibo1_cap, sd3_cap)
+    for cap in (*primary, *aux):
+        register_dit_capability(cap)
+    return primary
 
 
 register_extended_dit_capabilities()

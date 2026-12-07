@@ -4,9 +4,6 @@ Provides a single source of truth connecting backend DiT adapters
 (``backend.nn.dit_registry``), UI presets (``modules_forge.presets.PresetArch``),
 external DiT self-registration (``backend.nn.dit_capabilities_ext``), script
 ``requires_capabilities`` matching, and Model Bar metadata badges.
-
-Kept lightweight and free of server/UI imports so both backend runtime and
-``remi.core`` can share it without circular dependencies.
 """
 
 from __future__ import annotations
@@ -18,15 +15,9 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
-from backend.nn.dit_registry import (
-    DiTCapability,
-    all_dit_capabilities,
-    capability_for_preset,
-    get_dit_capability,
-)
+from backend.nn.dit_registry import DiTCapability, all_dit_capabilities, capability_for_preset, get_dit_capability
 from remi.ui.sentence import Sentence
 
-# Human-readable names for declarative capability tokens (used in inapplicable reasons & UI)
 CAPABILITY_LABELS: dict[str, str] = {
     "anima_hooks": "Anima engine hooks",
     "multi_reference": "Multi-reference conditioning",
@@ -45,8 +36,7 @@ _EXT_LOADED = False
 
 def ensure_ext_capabilities_loaded(*, force: bool = False) -> bool:
     """Import ``backend.nn.dit_capabilities_ext`` so optional/external DiT
-    families (e.g. Z-Image, ERNIE-Image, Bria Fibo 2.0) self-register into
-    ``backend.nn.dit_registry``. Safe no-op when the module is absent."""
+    families self-register into ``backend.nn.dit_registry``."""
 
     global _EXT_LOADED
     if _EXT_LOADED and not force:
@@ -58,12 +48,9 @@ def ensure_ext_capabilities_loaded(*, force: bool = False) -> bool:
             return False
         raise
     except ImportError:
-        # a missing name inside the module (not the module itself): say so, or the
-        # Z-Image / ERNIE / Fibo registrations and their compile presets vanish silently
         logging.getLogger(__name__).exception("DiT capability extensions failed to import")
         return False
-    register_fn = getattr(mod, "register_extended_dit_capabilities", None)
-    if callable(register_fn):
+    if callable(register_fn := getattr(mod, "register_extended_dit_capabilities", None)):
         register_fn()
     _EXT_LOADED = True
     return True
@@ -76,9 +63,6 @@ def _reset_ext_loaded_for_tests() -> None:
 
 @dataclass(frozen=True)
 class _PresetBaseline:
-    """Fallback declarative capability metadata for ``PresetArch`` presets that
-    do not (yet) have a registered ``DiTCapability`` entry."""
-
     preset: str
     engine_label: str
     dit_alias: str | None = None
@@ -94,40 +78,19 @@ class _PresetBaseline:
     quant_formats: tuple[str, ...] = ("bf16", "fp8", "gguf")
 
 
-# Fallback baselines strictly for the 7 PresetArch presets without a registered DiTCapability.
-# The other 9 PresetArch presets (anima, ernie, flux3, klein, krea, moss, qwen21, sd3, zit)
-# derive authoritatively from backend.nn.dit_registry.
+_SD_ATTN = ("sdpa", "flash", "sage", "xformers")
+_SD_QUANTS = ("fp16", "bf16", "fp8", "gguf")
 _PRESET_BASELINES: dict[str, _PresetBaseline] = {
-    "sd": _PresetBaseline(
-        preset="sd",
-        engine_label="SD 1.5",
-        attention_backends=("sdpa", "flash", "sage", "xformers"),
-        quant_formats=("fp16", "bf16", "fp8", "gguf"),
-    ),
-    "xl": _PresetBaseline(
-        preset="xl",
-        engine_label="SDXL",
-        attention_backends=("sdpa", "flash", "sage", "xformers"),
-        quant_formats=("fp16", "bf16", "fp8", "gguf"),
-    ),
-    "flux": _PresetBaseline(
-        preset="flux",
-        engine_label="FLUX.1",
-        capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
-        max_references=1,
-        quant_formats=("bf16", "fp8", "gguf", "svdq", "nvfp4"),
-    ),
-    "qwen": _PresetBaseline(
-        preset="qwen",
-        engine_label="Qwen-Image",
-        capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
-        max_references=4,
-        reference_slot_format="Picture {i}",
-        reference_slot_start=1,  # Remi: QwenImageEditPlusPipeline's "Picture 1: <vision>..."
-    ),
-    "lumina": _PresetBaseline(preset="lumina", engine_label="Lumina-Image-2.0"),
-    "wan": _PresetBaseline(preset="wan", engine_label="Wan 2.2", capabilities=frozenset({"multi_reference", "video"}), max_references=1),
-    "pid": _PresetBaseline(preset="pid", engine_label="PiD", capabilities=frozenset({"distilled_cfg1"}), quant_formats=("bf16", "fp8")),
+    b.preset: b
+    for b in (
+        _PresetBaseline("sd", "SD 1.5", attention_backends=_SD_ATTN, quant_formats=_SD_QUANTS),
+        _PresetBaseline("xl", "SDXL", attention_backends=_SD_ATTN, quant_formats=_SD_QUANTS),
+        _PresetBaseline("flux", "FLUX.1", capabilities=frozenset({"multi_reference", "distilled_cfg1"}), max_references=1, quant_formats=("bf16", "fp8", "gguf", "svdq", "nvfp4")),
+        _PresetBaseline("qwen", "Qwen-Image", capabilities=frozenset({"multi_reference", "distilled_cfg1"}), max_references=4, reference_slot_format="Picture {i}"),
+        _PresetBaseline("lumina", "Lumina-Image-2.0"),
+        _PresetBaseline("wan", "Wan 2.2", capabilities=frozenset({"multi_reference", "video"}), max_references=1),
+        _PresetBaseline("pid", "PiD", capabilities=frozenset({"distilled_cfg1"}), quant_formats=("bf16", "fp8")),
+    )
 }
 
 _PRESET_ALIASES: dict[str, str] = {
@@ -146,12 +109,14 @@ _PRESET_ALIASES: dict[str, str] = {
     "flux.3": "flux3",
 }
 
-_GGUF_RE = re.compile(r"\.gguf\b|\bgguf\b", re.IGNORECASE)
-_INT8_CONVROT_RE = re.compile(r"(?:convrot|int8[-_ ]?convrot|int8)", re.IGNORECASE)
-_NVFP4_RE = re.compile(r"(?:nvfp4|\bfp4\b)", re.IGNORECASE)
-_SVDQ_RE = re.compile(r"(?:svdq|nunchaku|w4a4)", re.IGNORECASE)
-_FP8_RE = re.compile(r"(?:fp8|float8|e4m3|e5m2)", re.IGNORECASE)
-_BF16_RE = re.compile(r"(?:\bbf16\b|bfloat16)", re.IGNORECASE)
+_QUANT_BADGES = (
+    (re.compile(r"\.gguf\b|\bgguf\b", re.IGNORECASE), "GGUF"),
+    (re.compile(r"(?:nvfp4|\bfp4\b)", re.IGNORECASE), "NVFP4"),
+    (re.compile(r"(?:svdq|nunchaku|w4a4)", re.IGNORECASE), "SVDQuant"),
+    (re.compile(r"(?:convrot|int8[-_ ]?convrot|int8)", re.IGNORECASE), "INT8-ConvRot"),
+    (re.compile(r"(?:fp8|float8|e4m3|e5m2)", re.IGNORECASE), "FP8"),
+    (re.compile(r"(?:\bbf16\b|bfloat16)", re.IGNORECASE), "BF16"),
+)
 _TURBO_RE = re.compile(r"(?:^|[-_ /])(?:turbo\d*|dmd2?|distill(?:ed)?|lightning|4[-_]?steps?|8[-_]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
 _DIFFUSERS_RE = re.compile(r"(?:diffusers|model_index\.json)", re.IGNORECASE)
 
@@ -164,40 +129,18 @@ def normalize_preset_name(preset: str | None) -> str:
 
 
 def _slot_start_for_format(slot_format: str | None, fallback: int = 1) -> int:
-    if not slot_format:
-        return fallback
-    lower = slot_format.strip().lower()
-    if lower.startswith(("ref_image_", "ref_")):
-        return 0
-    return 1
+    return 0 if slot_format and slot_format.strip().lower().startswith(("ref_image_", "ref_")) else (1 if slot_format else fallback)
 
 
 def _preset_defaults(preset: str) -> tuple[dict[str, Any], bool, bool, int]:
-    """Read default sampling profile and flags from ``modules_forge.presets``."""
-
     from modules_forge import presets as forge_presets
 
     try:
         arch = forge_presets.PresetArch[preset]
     except KeyError:
-        return (
-            {"sampler": "Euler", "scheduler": "Simple", "steps": 20, "cfg_scale": 1.0},
-            False,
-            False,
-            1,
-        )
-    defaults = {
-        "sampler": forge_presets.SAMPLERS[arch],
-        "scheduler": forge_presets.SCHEDULERS[arch],
-        "steps": forge_presets.STEPS[arch],
-        "cfg_scale": forge_presets.CFG[arch],
-    }
-    return (
-        defaults,
-        forge_presets.use_distill(preset),
-        forge_presets.use_shift(preset),
-        forge_presets.is_video(preset),
-    )
+        return ({"sampler": "Euler", "scheduler": "Simple", "steps": 20, "cfg_scale": 1.0}, False, False, 1)
+    defaults = {"sampler": forge_presets.SAMPLERS[arch], "scheduler": forge_presets.SCHEDULERS[arch], "steps": forge_presets.STEPS[arch], "cfg_scale": forge_presets.CFG[arch]}
+    return (defaults, forge_presets.use_distill(preset), forge_presets.use_shift(preset), forge_presets.is_video(preset))
 
 
 def detect_model_badges(
@@ -212,34 +155,21 @@ def detect_model_badges(
     """Derive compact Model Bar metadata badges from checkpoint, dtype, and capabilities."""
 
     badges: list[str] = []
-    ckpt = str(checkpoint or "").strip()
-    dtype = str(unet_dtype or "").strip()
+    ckpt, dtype = str(checkpoint or "").strip(), str(unet_dtype or "").strip()
     combined = f"{ckpt} {dtype}".strip()
-
     if ckpt and _DIFFUSERS_RE.search(ckpt):
         badges.append("Diffusers")
-
     if combined:
-        if _GGUF_RE.search(combined):
-            badges.append("GGUF")
-        elif _NVFP4_RE.search(combined):
-            badges.append("NVFP4")
-        elif _SVDQ_RE.search(combined):
-            badges.append("SVDQuant")
-        elif _INT8_CONVROT_RE.search(combined):
-            badges.append("INT8-ConvRot")
-        elif _FP8_RE.search(combined):
-            badges.append("FP8")
-        elif _BF16_RE.search(combined):
-            badges.append("BF16")
-
+        for pattern, label in _QUANT_BADGES:
+            if pattern.search(combined):
+                badges.append(label)
+                break
     if is_distilled or (ckpt and _TURBO_RE.search(ckpt)):
         badges.append("Turbo")
     if supports_rgba:
         badges.append("RGBA")
     if supports_control_blocks:
         badges.append("Control")
-
     return tuple(badges)
 
 
@@ -294,14 +224,7 @@ class ModelCapabilitySummary:
 
 
 def _find_registered_dit(preset: str, baseline: _PresetBaseline | None) -> DiTCapability | None:
-    cap = capability_for_preset(preset)
-    if cap is not None:
-        return cap
-    if baseline is not None and baseline.dit_alias:
-        cap = get_dit_capability(baseline.dit_alias)
-        if cap is not None:
-            return cap
-    return get_dit_capability(preset)
+    return capability_for_preset(preset) or (get_dit_capability(baseline.dit_alias) if baseline is not None and baseline.dit_alias else None) or get_dit_capability(preset)
 
 
 def capability_summary_for_preset(
@@ -312,18 +235,12 @@ def capability_summary_for_preset(
     sd_model: Any = None,
     opts: Any = None,
 ) -> dict[str, Any]:
-    """Build the unified JSON capability summary for ``preset`` (covering all
-    16 ``PresetArch`` values plus any self-registered external DiT family).
-
-    Merges live ``DiTCapability`` registrations over ``PresetArch`` defaults so
-    runtime and UI share a single source of truth.
-    """
+    """Build the unified JSON capability summary for ``preset``."""
 
     ensure_ext_capabilities_loaded()
     norm = normalize_preset_name(preset)
     baseline = _PRESET_BASELINES.get(norm)
     dit = _find_registered_dit(norm, baseline)
-
     defaults, use_distill, use_shift, frames = _preset_defaults(norm)
     is_video = frames > 1
 
@@ -334,73 +251,42 @@ def capability_summary_for_preset(
     if unet_dtype is None and opts is not None:
         unet_dtype = getattr(opts, f"forge_unet_storage_dtype_{norm}", None) or getattr(opts, "forge_unet_storage_dtype", None)
 
+    base = baseline or _PresetBaseline(norm, norm.upper(), attention_backends=("sdpa",))
     if dit is not None:
         caps = set(dit.capabilities)
-        if dit.compile_preset:
-            caps.add("per_block_compile")
-        if dit.spectrum_fast_forward is not None:
-            caps.add("spectrum")
-        if dit.supports_rgba:
-            caps.add("rgba_output")
-        if dit.supports_control_blocks:
-            caps.add("control_blocks")
-        if dit.max_references > 0:
-            caps.add("multi_reference")
-        if is_video:
-            caps.add("video")
-
-        engine_label = dit.engine_label
-        dit_name: str | None = dit.name
-        max_refs = dit.max_references if dit.max_references > 0 else (baseline.max_references if baseline else 0)
-        slot_fmt = dit.reference_slot_format if dit.reference_slot_format is not None else (baseline.reference_slot_format if baseline else None)
-        slot_start = _slot_start_for_format(slot_fmt, baseline.reference_slot_start if baseline else 1)
-        supports_rgba = bool(dit.supports_rgba or (baseline.supports_rgba if baseline else False))
-        supports_control_blocks = bool(dit.supports_control_blocks or (baseline.supports_control_blocks if baseline else False))
+        for token, cond in (
+            ("per_block_compile", bool(dit.compile_preset)),
+            ("spectrum", dit.spectrum_fast_forward is not None),
+            ("rgba_output", dit.supports_rgba),
+            ("control_blocks", dit.supports_control_blocks),
+            ("multi_reference", dit.max_references > 0),
+            ("video", is_video),
+        ):
+            if cond:
+                caps.add(token)
+        slot_fmt = dit.reference_slot_format if dit.reference_slot_format is not None else base.reference_slot_format
+        slot_start = _slot_start_for_format(slot_fmt, base.reference_slot_start)
+        supports_rgba = bool(dit.supports_rgba or base.supports_rgba)
+        supports_control_blocks = bool(dit.supports_control_blocks or base.supports_control_blocks)
+        engine_label, dit_name, compile_preset = dit.engine_label, dit.name, dit.compile_preset
+        max_refs = dit.max_references if dit.max_references > 0 else base.max_references
         attention_backends = dit.attention_backends or (baseline.attention_backends if baseline else ("sdpa", "flash", "sage"))
-        quant_formats = dit.quant_formats or (baseline.quant_formats if baseline else ("bf16", "fp8", "gguf"))
-        compile_preset = dit.compile_preset
-        supports_cfg = baseline.supports_cfg_guidance if baseline else True
-        supports_neg = baseline.supports_negative_prompt if baseline else True
-    elif baseline is not None:
-        caps = set(baseline.capabilities)
-        engine_label = baseline.engine_label
-        dit_name = None
-        max_refs = baseline.max_references
-        slot_fmt = baseline.reference_slot_format
-        slot_start = baseline.reference_slot_start
-        supports_rgba = baseline.supports_rgba
-        supports_control_blocks = baseline.supports_control_blocks
-        attention_backends = baseline.attention_backends
-        quant_formats = baseline.quant_formats
-        compile_preset = None
-        supports_cfg = baseline.supports_cfg_guidance
-        supports_neg = baseline.supports_negative_prompt
+        quant_formats = dit.quant_formats or base.quant_formats
     else:
-        caps = set()
-        engine_label = norm.upper()
-        dit_name = None
-        max_refs = 0
-        slot_fmt = None
-        slot_start = 1
-        supports_rgba = False
-        supports_control_blocks = False
-        attention_backends = ("sdpa",)
-        quant_formats = ("bf16", "fp8", "gguf")
-        compile_preset = None
-        supports_cfg = True
-        supports_neg = True
+        caps, engine_label, dit_name, compile_preset = set(base.capabilities), base.engine_label, None, None
+        max_refs, slot_fmt, slot_start = base.max_references, base.reference_slot_format, base.reference_slot_start
+        supports_rgba, supports_control_blocks = base.supports_rgba, base.supports_control_blocks
+        attention_backends, quant_formats = base.attention_backends, base.quant_formats
 
-    is_distilled = bool(getattr(sd_model, "is_flux3_distilled", False))
     badges = detect_model_badges(
         norm,
         checkpoint=checkpoint,
         unet_dtype=unet_dtype,
         supports_rgba=supports_rgba,
         supports_control_blocks=supports_control_blocks,
-        is_distilled=is_distilled,
+        is_distilled=bool(getattr(sd_model, "is_flux3_distilled", False)),
     )
-
-    summary = ModelCapabilitySummary(
+    return ModelCapabilitySummary(
         preset=norm,
         dit_name=dit_name,
         engine_label=engine_label,
@@ -410,8 +296,8 @@ def capability_summary_for_preset(
         reference_slot_start=slot_start,
         supports_rgba=supports_rgba,
         supports_control_blocks=supports_control_blocks,
-        supports_cfg_guidance=supports_cfg,
-        supports_negative_prompt=supports_neg,
+        supports_cfg_guidance=base.supports_cfg_guidance,
+        supports_negative_prompt=base.supports_negative_prompt,
         attention_backends=tuple(attention_backends),
         quant_formats=tuple(quant_formats),
         compile_preset=compile_preset,
@@ -421,8 +307,7 @@ def capability_summary_for_preset(
         use_shift=use_shift,
         defaults=defaults,
         badges=badges,
-    )
-    return summary.to_dict()
+    ).to_dict()
 
 
 def all_preset_capability_summaries() -> dict[str, dict[str, Any]]:
@@ -431,9 +316,7 @@ def all_preset_capability_summaries() -> dict[str, dict[str, Any]]:
     from modules_forge.presets import PresetArch
 
     ensure_ext_capabilities_loaded()
-    result: dict[str, dict[str, Any]] = {}
-    for arch in PresetArch:
-        result[arch.name] = capability_summary_for_preset(arch.name)
+    result = {arch.name: capability_summary_for_preset(arch.name) for arch in PresetArch}
     for cap in all_dit_capabilities():
         key = cap.preset_arch or cap.name
         if key not in result:
@@ -442,8 +325,7 @@ def all_preset_capability_summaries() -> dict[str, dict[str, Any]]:
 
 
 def capability_list(declared: Any) -> list[str]:
-    """A ``requires_capabilities`` declaration as a list of tokens: a lone
-    string is one capability, not one per character."""
+    """A ``requires_capabilities`` declaration as a list of tokens."""
 
     if isinstance(declared, str):
         declared = (declared,)
@@ -451,13 +333,9 @@ def capability_list(declared: Any) -> list[str]:
 
 
 def known_capabilities() -> frozenset[str]:
-    """Every capability token a model can expose: the labelled ones and any
-    a registered DiT family declares."""
+    """Every capability token a model can expose."""
 
-    tokens = set(CAPABILITY_LABELS)
-    for summary in all_preset_capability_summaries().values():
-        tokens.update(summary["capabilities"])
-    return frozenset(tokens)
+    return frozenset({*CAPABILITY_LABELS, *(cap for summary in all_preset_capability_summaries().values() for cap in summary["capabilities"])})
 
 
 def check_script_applicability(
@@ -467,8 +345,7 @@ def check_script_applicability(
     engine_label: str | None = None,
     preset: str | None = None,
 ) -> tuple[bool, str | None]:
-    """Evaluate whether a script declaring ``requires_capabilities`` applies to
-    a model with ``active_capabilities``. Returns ``(applicable, reason_or_none)``."""
+    """Evaluate whether a script declaring ``requires_capabilities`` applies to ``active_capabilities``."""
 
     required = capability_list(requires_capabilities)
     if not required:
@@ -477,8 +354,7 @@ def check_script_applicability(
     missing = [cap for cap in required if cap not in active]
     if not missing:
         return True, None
-    labels = [CAPABILITY_LABELS.get(cap, cap) for cap in missing]  # catalog names: the UI translates each
-    active_desc = engine_label or preset
-    if active_desc:
+    labels = [CAPABILITY_LABELS.get(cap, cap) for cap in missing]
+    if active_desc := (engine_label or preset):
         return False, Sentence("Requires {{capabilities}} (active model: {{model}})", capabilities=labels, model=active_desc)
     return False, Sentence("Requires {{capabilities}}", capabilities=labels)
