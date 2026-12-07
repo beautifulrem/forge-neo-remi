@@ -507,8 +507,8 @@ def test_an_api_request_without_a_shift_runs_at_the_documented_shift(tmp_path):
 
     # the hooks: the API names the unset fields, processing applies them once the model is loaded
     api_src = (REPO / "modules/api/api.py").read_text(encoding="utf-8")
-    assert api_src.count("p.default_shift_fields = unset_shift_fields(txt2imgreq)") == 1
-    assert api_src.count("p.default_shift_fields = unset_shift_fields(img2imgreq)") == 1
+    assert api_src.count("p.default_shift_fields = unset_shift_fields(req)") == 1
+    assert api_src.count("_run_generation_api(") >= 3  # definition + text2imgapi + img2imgapi
     processing_src = (REPO / "modules/processing.py").read_text(encoding="utf-8")
     after_load = processing_src.index("manage_model_and_prompt_cache(p)\n", processing_src.index("def process_images("))
     assert processing_src.index("apply_engine_default_shift(p)", after_load) < processing_src.index("res = process_images_inner(p)")

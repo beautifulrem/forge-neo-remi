@@ -509,8 +509,7 @@ def test_dit_control_patch_edge_cases_and_union_patcher(tmp_path, monkeypatch):
     # DiTControlNetUnionPatcher lifecycle
     assert dcp.DiTControlNetUnionPatcher.try_build_from_state_dict({"x": torch.zeros(1)}) is None
     sf = tmp_path / "ctrl.safetensors"
-    save_file({"control_img_in.weight": torch.zeros(16, 17), "control_blocks.0.block.img_mlp.proj.weight": torch.zeros(32, 16)}, str(sf))
-    monkeypatch.setattr(dcp, "load_torch_file", lambda _p, return_metadata=False: ({}, {"control_layers": "0"}))
+    save_file({"control_img_in.weight": torch.zeros(16, 17), "control_blocks.0.block.img_mlp.proj.weight": torch.zeros(32, 16)}, str(sf), metadata={"control_layers": "0"})
     # try_build_from_state_dict with safetensors metadata error & success
     patcher = dcp.DiTControlNetUnionPatcher(q_model)
     assert patcher.process_after_running_preprocessors(None, None) is None
