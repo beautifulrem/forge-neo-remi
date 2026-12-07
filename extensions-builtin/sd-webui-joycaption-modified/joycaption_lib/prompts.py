@@ -297,6 +297,17 @@ def save_user_caption_types(d: dict) -> None:
     write_json_atomic(_user_types_path(), d)
 
 
+def edit_user_caption_types(mutator):
+    from modules.anima_user_data import _edit_lock
+
+    with _edit_lock(_user_types_path()):
+        user = load_user_caption_types()
+        result = mutator(user)
+        if result is not False:
+            save_user_caption_types(user)
+        return result
+
+
 def all_caption_types() -> dict:
     """Built-in caption types merged with user-saved ones (user wins on name clash)."""
     return {**CAPTION_TYPE_MAP, **load_user_caption_types()}

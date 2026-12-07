@@ -142,6 +142,8 @@ class PreprocessorInpaintLama(PreprocessorInpaintOnly):
         self.name = "inpaint_only+lama"
 
     def load_model(self):
+        if self.model_patcher is not None:
+            return
         remote_model_path = "https://huggingface.co/lllyasviel/Annotators/resolve/main/ControlNetLama.pth"
         model_path = load_file_from_url(remote_model_path, model_dir=preprocessor_dir)
 

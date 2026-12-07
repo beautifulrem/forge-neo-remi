@@ -282,3 +282,85 @@ def test_processed_extra_images_list_not_shared(monkeypatch: pytest.MonkeyPatch)
         assert b.extra_images == []
 
 
+def test_openpose_has_no_matplotlib_import_and_draws_handpose() -> None:
+    import numpy as np
+
+    root = Path(__file__).resolve().parents[1]
+    for name in ("util.py", "body.py", "hand.py"):
+        src = (root / "extensions-builtin/forge_legacy_preprocessors/annotator/openpose" / name).read_text(encoding="utf-8")
+        assert "import matplotlib" not in src
+
+    import sys
+
+    ext_dir = str(root / "extensions-builtin/forge_legacy_preprocessors")
+    if ext_dir not in sys.path:
+        sys.path.insert(0, ext_dir)
+    from annotator.openpose.types import Keypoint
+    from annotator.openpose.util import draw_handpose
+
+    canvas = np.zeros((64, 64, 3), dtype=np.uint8)
+    kps = [Keypoint(0.2 + 0.02 * i, 0.2 + 0.02 * i, 1.0, i) for i in range(21)]
+    out = draw_handpose(canvas, kps)
+    assert out.shape == (64, 64, 3) and int(out.sum()) > 0
+
+
+def test_anime_face_segment_palette_vectorized_matches_original() -> None:
+    import sys
+
+    import numpy as np
+
+    root = Path(__file__).resolve().parents[1]
+    ext_dir = str(root / "extensions-builtin/forge_legacy_preprocessors")
+    if ext_dir not in sys.path:
+        sys.path.insert(0, ext_dir)
+    from annotator.anime_face_segment import _PALETTE_ARR, PALETTE
+
+    rng = np.random.default_rng(42)
+    seg = rng.standard_normal((7, 16, 16)).astype(np.float32)
+    fast = _PALETTE_ARR[seg.argmax(axis=0)]
+    ref = np.array([[PALETTE[int(np.argmax(seg[:, y, x]))] for x in range(16)] for y in range(16)], dtype=np.uint8)
+    assert np.array_equal(fast, ref)
+
+
+def test_adetailer_sort_bboxes_reorders_confidences() -> None:
+    import sys
+
+    from PIL import Image
+
+    root = Path(__file__).resolve().parents[1]
+    ext_dir = str(root / "extensions-builtin/ADetailer-Neo")
+    if ext_dir not in sys.path:
+        sys.path.insert(0, ext_dir)
+    from lib_adetailer.detection.common import PredictOutput
+    from lib_adetailer.mask import SortBy, sort_bboxes
+
+    pred = PredictOutput(
+        bboxes=[[50, 0, 60, 10], [10, 0, 20, 10]],
+        masks=[Image.new("L", (64, 64), 1), Image.new("L", (64, 64), 2)],
+        confidences=[0.2, 0.9],
+        preview=Image.new("RGB", (64, 64)),
+    )
+    out = sort_bboxes(pred, SortBy.LEFT_TO_RIGHT)
+    assert out.bboxes[0] == [10, 0, 20, 10]
+    assert out.confidences == [0.9, 0.2]
+
+
+def test_ipadapter_image_add_noise_preserves_global_rng() -> None:
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    ext_dir = str(root / "extensions-builtin/sd_forge_ipadapter")
+    if ext_dir not in sys.path:
+        sys.path.insert(0, ext_dir)
+    from lib_ipadapter.IPAdapterPlus import image_add_noise
+
+    torch.manual_seed(12345)
+    expected_next = torch.rand(4)
+    torch.manual_seed(12345)
+    img = torch.zeros((1, 32, 32, 3), dtype=torch.float32)
+    _ = image_add_noise(img, 0.5)
+    actual_next = torch.rand(4)
+    assert torch.equal(expected_next, actual_next)
+
+
+

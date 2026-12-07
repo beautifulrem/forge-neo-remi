@@ -504,6 +504,7 @@ def _sync_step_state(state: SpectrumState, input_x, keys, signatures, new_step: 
     if shape_changed or signatures is None or previous_signatures is None:
         if shape_changed or signatures != previous_signatures:
             state.forecasters.clear()
+            state.magcache_trackers.clear()
         state.conditioning_signature = signatures
     else:
         # Per branch: the unconditional one may drop out of a step
@@ -512,6 +513,7 @@ def _sync_step_state(state: SpectrumState, input_x, keys, signatures, new_step: 
         for key, signature in signatures.items():
             if key in previous_signatures and previous_signatures[key] != signature:
                 state.forecasters.pop(key, None)
+                state.magcache_trackers.pop(key, None)
         state.conditioning_signature = {**previous_signatures, **signatures}
     if new_step:
         # A branch missing from a step would forecast across the gap.
@@ -519,12 +521,14 @@ def _sync_step_state(state: SpectrumState, input_x, keys, signatures, new_step: 
         # calls bring the other branch.
         for key in [key for key in state.forecasters if key not in state.step_branches]:
             del state.forecasters[key]
+            state.magcache_trackers.pop(key, None)
         state.step_branches = set(keys)
         if state.forecasting_ended:
             # Nothing is forecast again this pass: free the
             # (full-resolution) history before the tail, VAE decode
             # and Hires rather than when the next pass starts.
             state.forecasters.clear()
+            state.magcache_trackers.clear()
     else:
         state.step_branches.update(keys)
     state.input_shape = tuple(input_x.shape[1:])
@@ -547,6 +551,7 @@ def _check_step_compatibility(
             # Forecasters were not updated inside the forced window;
             # rebuild history instead of extrapolating across it.
             state.forecasters.clear()
+            state.magcache_trackers.clear()
             state.current_window = state.window_size
             state.consecutive_cached = 0
         state.was_forced = forced

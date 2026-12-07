@@ -6,6 +6,7 @@ mixes the artist outputs into the base output."""
 from __future__ import annotations
 
 import logging
+import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -30,6 +31,7 @@ from modules.forward_override import cached_overrides, forward_overrides
 
 
 logger = logging.getLogger("anima_artist_scheduled_mixer")
+_PATCH_LOCK = threading.Lock()
 
 FUSION_INTERPOLATE = "interpolate"
 FUSION_CONCAT_WITH_BASE = "concat_with_base"
@@ -252,7 +254,7 @@ def _install_model_wrapper(unet, dm, state):
             if step != state.prompt_step:
                 state.prompt_step = step
                 state.call_contexts.clear()  # built from the previous entry's contexts
-        with forward_overrides(override(index) for index in blocks):
+        with _PATCH_LOCK, forward_overrides(override(index) for index in blocks):
             return call_model_wrapper(previous, apply_model, args)
 
     options["model_function_wrapper"] = model_wrapper

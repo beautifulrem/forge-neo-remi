@@ -1,6 +1,6 @@
+import colorsys
 import math
 import numpy as np
-import matplotlib
 import cv2
 from typing import List, Tuple, Union, Optional
 
@@ -176,7 +176,8 @@ def draw_handpose(canvas: np.ndarray, keypoints: Union[List[Keypoint], None]) ->
         x2 = int(k2.x * W)
         y2 = int(k2.y * H)
         if x1 > eps and y1 > eps and x2 > eps and y2 > eps:
-            cv2.line(canvas, (x1, y1), (x2, y2), matplotlib.colors.hsv_to_rgb([ie / float(len(edges)), 1.0, 1.0]) * 255, thickness=2)
+            r, g, b = colorsys.hsv_to_rgb(ie / float(len(edges)), 1.0, 1.0)
+            cv2.line(canvas, (x1, y1), (x2, y2), (r * 255.0, g * 255.0, b * 255.0), thickness=2)
 
     for keypoint in keypoints:
         if keypoint is None:

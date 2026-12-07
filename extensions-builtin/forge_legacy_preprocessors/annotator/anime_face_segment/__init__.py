@@ -3,18 +3,13 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from PIL import Image
-import fnmatch
 import cv2
-
-import sys
 
 import numpy as np
 from modules import devices
-from einops import rearrange
 from annotator.annotator_path import models_path
 
 import torchvision
-from torchvision.models import MobileNet_V2_Weights
 from torchvision import transforms
 
 COLOR_BACKGROUND = (255,255,0)
@@ -25,13 +20,14 @@ COLOR_FACE = (0,255,0)
 COLOR_SKIN = (0,255,255)
 COLOR_CLOTHES = (255,0,255)
 PALETTE = [COLOR_BACKGROUND,COLOR_HAIR,COLOR_EYE,COLOR_MOUTH,COLOR_FACE,COLOR_SKIN,COLOR_CLOTHES]
+_PALETTE_ARR = np.asarray(PALETTE, dtype=np.uint8)
 
 class UNet(nn.Module):
     def __init__(self):
         super(UNet, self).__init__()
         self.NUM_SEG_CLASSES = 7 # Background, hair, face, eye, mouth, skin, clothes
         
-        mobilenet_v2 = torchvision.models.mobilenet_v2(weights=MobileNet_V2_Weights.IMAGENET1K_V1)
+        mobilenet_v2 = torchvision.models.mobilenet_v2(weights=None)
         mob_blocks = mobilenet_v2.features
         
         # Encoder
@@ -167,6 +163,4 @@ class AnimeFaceSegment:
             img = transform(img).unsqueeze(dim=0).to(self.device)
             seg = self.model(img).squeeze(dim=0)
             seg = seg.cpu().detach().numpy()
-            img = rearrange(seg,'h w c -> w c h')
-            img = [[PALETTE[np.argmax(val)] for val in buf]for buf in img]
-            return np.array(img).astype(np.uint8)
+            return _PALETTE_ARR[seg.argmax(axis=0)]

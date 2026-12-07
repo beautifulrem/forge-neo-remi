@@ -379,6 +379,8 @@ class AnimaControlVacePatcher(ControlModelPatcher):
         self._injection: VACEInjection = None
 
     def process_before_every_sampling(self, process, cond, mask, *args, **kwargs):
+        if self.strength == 0.0:
+            return
         objects = process.sd_model.forge_objects
         unet = objects.unet
         dit = unet.model.diffusion_model

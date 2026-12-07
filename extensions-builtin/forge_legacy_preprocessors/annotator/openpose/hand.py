@@ -4,8 +4,6 @@ import numpy as np
 import math
 import time
 from scipy.ndimage import gaussian_filter
-import matplotlib.pyplot as plt
-import matplotlib
 import torch
 
 from .model import handpose_model
@@ -46,8 +44,6 @@ class Hand(object):
             im = np.ascontiguousarray(im)
 
             data = torch.from_numpy(im).float()
-            if torch.cuda.is_available():
-                data = data.cuda()
 
             with torch.no_grad():
                 data = data.to(self.cn_device)

@@ -193,17 +193,15 @@ def apply_masks(settings: "SoftInpaintingSettings", nmask: torch.Tensor, overlay
     # Remove aliasing artifacts using a gaussian blur.
     converted_mask = converted_mask.filter(ImageFilter.GaussianBlur(radius=4))
 
-    # Expand the mask to fit the whole image if needed.
-    if paste_to is not None:
-        converted_mask = proc.uncrop(converted_mask, (width, height), paste_to)
-
     masks_for_overlay = []
 
     for i, overlay_image in enumerate(overlay_images):
-        masks_for_overlay.append(converted_mask)
+        # Expand the mask to fit the whole image if needed.
+        overlay_mask = proc.uncrop(converted_mask, (overlay_image.width, overlay_image.height), paste_to) if paste_to is not None else converted_mask
+        masks_for_overlay.append(overlay_mask)
 
         image_masked = Image.new("RGBa", (overlay_image.width, overlay_image.height))
-        image_masked.paste(overlay_image.convert("RGBA").convert("RGBa"), mask=ImageOps.invert(converted_mask.convert("L")))
+        image_masked.paste(overlay_image.convert("RGBA").convert("RGBa"), mask=ImageOps.invert(overlay_mask.convert("L")))
 
         overlay_images[i] = image_masked.convert("RGBA")
 

@@ -389,7 +389,8 @@ class OpenposeDetector:
         """
         from .wholebody import Wholebody  # DW Pose
 
-        self.load_dw_model()
+        if self.dw_pose_estimation is None:
+            self.load_dw_model()
 
         with torch.no_grad():
             keypoints_info = self.dw_pose_estimation(oriImg.copy())
@@ -407,7 +408,8 @@ class OpenposeDetector:
             A list of AnimalPoseResult objects containing the detected animal poses.
         """
 
-        self.load_animalpose_model()
+        if self.animal_pose_estimation is None:
+            self.load_animalpose_model()
 
         with torch.no_grad():
             return self.animal_pose_estimation(oriImg.copy())

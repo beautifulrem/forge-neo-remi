@@ -460,21 +460,29 @@ class JoyCaptionPage(pages.Page):
             return {"__outputs__": {"edit_status": ui.message("❗ Name is required")}}
         if name == jcp.NONE_CAPTION_TYPE:
             return {"__outputs__": {"edit_status": ui.message("❗ '{{name}}' is reserved", name=name)}}
-        user = jcp.load_user_caption_types()
-        user[name] = [str(values.get(key) or "") for key in ("edit_any", "edit_word", "edit_length")]
-        jcp.save_user_caption_types(user)
+        def _save(user):
+            user[name] = [str(values.get(key) or "") for key in ("edit_any", "edit_word", "edit_length")]
+
+        jcp.edit_user_caption_types(_save)
         return self._types_patch(name, name, ui.message("✅ Saved '{{name}}'", name=name))
 
     @ui.action("delete_type")
     def delete_type(self, ctx, values):
         raw = values.get("edit_name")
         name = raw.strip() if isinstance(raw, str) else ""
-        user = jcp.load_user_caption_types()
+
+        def _delete(user):
+            if not name:
+                return False
+            if name in user:
+                del user[name]
+                return True
+            return False
+
+        deleted = jcp.edit_user_caption_types(_delete)
         if not name:
             status = ui.message("❗ Nothing selected")
-        elif name in user:
-            del user[name]
-            jcp.save_user_caption_types(user)
+        elif deleted:
             if name in jcp.CAPTION_TYPE_MAP:
                 status = ui.message("✅ Deleted user override '{{name}}' (built-in restored)", name=name)
             else:

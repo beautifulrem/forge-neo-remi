@@ -200,6 +200,8 @@ def sort_bboxes(
     idx = sorted(range(items), key=lambda i: key(pred.bboxes[i]))
     pred.bboxes = [pred.bboxes[i] for i in idx]
     pred.masks = [pred.masks[i] for i in idx]
+    if len(pred.confidences) == items:
+        pred.confidences = [pred.confidences[i] for i in idx]
     return pred
 
 

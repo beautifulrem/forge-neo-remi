@@ -246,6 +246,9 @@ class AnimaRegionalScript(scripts.Script):
     def postprocess(self, p, processed, *args, **kwargs):
         set_feature_active(p, REGIONAL, False)
 
+    def cleanup(self, p, *args, **kwargs):
+        set_feature_active(p, REGIONAL, False)
+
     def process_before_every_sampling(self, p, enable, blocks, start, end, feather, base_preserve, *region_values, **kwargs):
         # Checked before any region is built or the patch installed.
         args = _arguments((enable, blocks, start, end, feather, base_preserve, *region_values))

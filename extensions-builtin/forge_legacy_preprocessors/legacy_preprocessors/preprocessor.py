@@ -579,8 +579,7 @@ class InsightFaceModel:
         from modules_forge.shared import models_path
 
         model_root = os.path.join(models_path, "insightface", "models", "antelopev2")
-        if not model_root:
-            os.makedirs(model_root, exist_ok=True)
+        os.makedirs(model_root, exist_ok=True)
         for local_file, url in (
             ("1k3d68.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/1k3d68.onnx"),
             ("2d106det.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/2d106det.onnx"),

@@ -144,11 +144,14 @@ def _split_pasted_credentials(api_key: str, user_id: str) -> Tuple[str, str]:
 def save_credentials(source_key: str, api_key: str, user_id: str) -> str:
     """Persist credentials for a single source. Returns a status string for
     the UI Markdown box."""
-    cfg = _load_config()
+    from modules.anima_user_data import _edit_lock
+
     api_key, user_id = _split_pasted_credentials(api_key, user_id)
-    cfg[f"{source_key}_api_key"] = api_key
-    cfg[f"{source_key}_user_id"] = user_id
-    _save_config(cfg)
+    with _edit_lock(_CONFIG_PATH):
+        cfg = _load_config()
+        cfg[f"{source_key}_api_key"] = api_key
+        cfg[f"{source_key}_user_id"] = user_id
+        _save_config(cfg)
     pretty = {"gelbooru": "Gelbooru", "rule34": "Rule34"}.get(
         source_key, source_key.capitalize())
     if cfg[f"{source_key}_api_key"] and cfg[f"{source_key}_user_id"]:

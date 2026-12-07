@@ -406,7 +406,12 @@ def _hunt_danbooru_family(source: str,
     if not count_queries:
         return _grab_error(f"[invalid comparator for hunt: {count_op!r}]")
 
-    candidate_tag_names = _collect_danbooru_hunt_candidates(source, api_base, count_targets, count_queries)
+    blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
+    effective_targets = [c for c in count_targets if c not in blacklist_cats]
+    candidate_tag_names = [
+        name for name in _collect_danbooru_hunt_candidates(source, api_base, effective_targets, count_queries)
+        if _normalize_tag(name) not in blacklist_tags
+    ]
     if not candidate_tag_names:
         return _grab_error(
             f"[hunt: no {source} tags in {count_target_labels} "
@@ -439,7 +444,6 @@ def _hunt_danbooru_family(source: str,
         if not post or not post.get("id"):
             continue
 
-        blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
         result = _parse_danbooru_family_post(
             source, post, blacklist_tags, blacklist_cats,
             count_filter_enabled=True,
