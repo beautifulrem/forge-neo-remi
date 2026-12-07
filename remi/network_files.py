@@ -128,7 +128,7 @@ def _replace(temp: str, target: str, *, attempts: int = 20) -> None:
 
 
 @contextlib.contextmanager
-def replacing(target: str | os.PathLike) -> Generator[IO[bytes], None, None]:
+def replacing(target: str | os.PathLike, *, fsync: bool = False) -> Generator[IO[bytes], None, None]:
     """A file to write that replaces ``target`` whole once it is written: a
     reader never sees half of it, a failed write leaves the old one, and two
     writers at once each write a temporary file of their own."""
@@ -145,6 +145,9 @@ def replacing(target: str | os.PathLike) -> Generator[IO[bytes], None, None]:
     try:
         with os.fdopen(descriptor, "wb") as file:
             yield file
+            if fsync:
+                file.flush()
+                os.fsync(file.fileno())
         _replace(temp, os.fspath(target))
     except BaseException:
         with contextlib.suppress(OSError):

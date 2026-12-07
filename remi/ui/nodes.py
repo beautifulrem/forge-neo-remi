@@ -298,16 +298,14 @@ class Input(Node):
 
     def _schema(self, ctx: Context) -> dict[str, Any]:
         data: dict[str, Any] = {"name": self.name, "label": self.label}
-        if self.info:
-            data["info"] = self.info
-        if self.hint:
-            data["hint"] = self.hint
+        for key in ("info", "hint"):
+            if val := getattr(self, key):
+                data[key] = val
         data["default"] = self.resolve_default(ctx)
         data.update(self._input_schema(ctx))
-        if self.on_change:
-            data["on_change"] = self.on_change
-        if self.on_input:
-            data["on_input"] = self.on_input
+        for key in ("on_change", "on_input"):
+            if val := getattr(self, key):
+                data[key] = val
         if self.width is not None:
             data["width"] = self.width
         if self.hidden:
@@ -374,13 +372,15 @@ class Toggle(Input):
         return bool(raw)
 
 
-def _validate_slider_bounds(name: str, minimum: float, maximum: float, step: float) -> tuple[float, float, float]:
+def _init_slider_bounds(name: str, minimum: float, maximum: float, step: float, static_values: Iterable[Any], integer: bool | None) -> tuple[float, float, float, bool]:
     minimum, maximum, step = (_finite(value, f"{name}: {what}") for value, what in ((minimum, "minimum"), (maximum, "maximum"), (step, "step")))
     if minimum > maximum:
         raise SchemaError(f"{name}: minimum {minimum} exceeds maximum {maximum}")
     if step <= 0:
         raise SchemaError(f"{name}: step must be positive")
-    return minimum, maximum, step
+    if integer is None:
+        integer = all(_is_int(value) for value in (minimum, maximum, step, *static_values))
+    return minimum, maximum, step, bool(integer)
 
 
 class Slider(Input):
@@ -391,13 +391,9 @@ class Slider(Input):
     type = "slider"
 
     def __init__(self, name: str, minimum: float = 0, maximum: float = 100, default: float | None = None, step: float = 1, *, integer: bool | None = None, **common):
-        minimum, maximum, step = _validate_slider_bounds(name, minimum, maximum, step)
         if default is None:
             default = minimum
-        if integer is None:
-            static_default = () if callable(default) else (default,)
-            integer = all(_is_int(value) for value in (minimum, maximum, step, *static_default))
-        self.minimum, self.maximum, self.step, self.integer = minimum, maximum, step, bool(integer)
+        self.minimum, self.maximum, self.step, self.integer = _init_slider_bounds(name, minimum, maximum, step, () if callable(default) else (default,), integer)
         super().__init__(name, default, **common)
 
     def coerce(self, value: Any, ctx: Context) -> int | float:
@@ -790,7 +786,21 @@ def mask_channel(mask: Any) -> Any:
     return mask.convert("L")
 
 
-class ImageList(_UploadInput):
+class _WidgetMixin:
+    widget: str | None
+    props: Mapping[str, Any] | Callable[[], Mapping[str, Any]]
+
+    def _init_widget(self, name: str, widget: str | None, props: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None, *, required: bool) -> None:
+        if (required or widget is not None) and not (isinstance(widget, str) and widget):
+            raise SchemaError(f"{name}: widget is the registered widget name")
+        self.widget = widget
+        self.props = props if props is not None else {}
+
+    def _widget_schema(self, ctx: Context) -> dict[str, Any]:
+        return {"widget": self.widget, "props": dict(ctx.resolve(self, "props", self.props) or {})} if self.widget else {}
+
+
+class ImageList(_WidgetMixin, _UploadInput):
     """Several uploaded images (batch inputs). ``widget`` names a frontend
     widget that edits the list instead of the stock control (its value is
     still the list of upload ids, ``props`` go to the widget)."""
@@ -798,16 +808,11 @@ class ImageList(_UploadInput):
     type = "image_list"
 
     def __init__(self, name: str, *, widget: str | None = None, props: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None, **common):
-        if widget is not None and not (isinstance(widget, str) and widget):
-            raise SchemaError(f"{name}: widget is the registered widget name")
-        self.widget = widget
-        self.props = props if props is not None else {}
+        self._init_widget(name, widget, props, required=False)
         super().__init__(name, [], **common)
 
     def _input_schema(self, ctx: Context) -> dict[str, Any]:
-        if not self.widget:
-            return {}
-        return {"widget": self.widget, "props": dict(ctx.resolve(self, "props", self.props) or {})}
+        return self._widget_schema(ctx)
 
     def coerce(self, value: Any, ctx: Context) -> list[Any]:
         if value is None:
@@ -871,20 +876,17 @@ class Json(Input):
             raise ParamError(reason) from None
 
 
-class Custom(Json):
+class Custom(_WidgetMixin, Json):
     """A JSON value edited by the frontend widget registered as ``widget``."""
 
     type = "custom"
 
     def __init__(self, name: str, widget: str, default: Any = None, props: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None, **common):
-        if not isinstance(widget, str) or not widget:
-            raise SchemaError(f"{name}: widget is the registered widget name")
-        self.widget = widget
-        self.props = props if props is not None else {}
+        self._init_widget(name, widget, props, required=True)
         super().__init__(name, default, **common)
 
     def _input_schema(self, ctx: Context) -> dict[str, Any]:
-        return {"widget": self.widget, "props": dict(ctx.resolve(self, "props", self.props) or {})}
+        return self._widget_schema(ctx)
 
 
 class RangeSlider(Custom):
@@ -897,20 +899,16 @@ class RangeSlider(Custom):
     ``[low, high]`` list."""
 
     def __init__(self, name: str, minimum: float = 0.0, maximum: float = 1.0, default: Sequence[float] | Callable[[], Sequence[float]] | None = None, step: float = 0.01, *, integer: bool | None = None, **common):
-        minimum, maximum, step = _validate_slider_bounds(name, minimum, maximum, step)
         if default is None:
             default = (minimum, maximum)
         if not callable(default):
             if isinstance(default, (str, Mapping)) or not isinstance(default, Sequence) or len(default) != 2 or not all(_is_number(value) for value in default):
                 raise SchemaError(f"{name}: default is a (low, high) pair, got {default!r}")
             default = list(default)
-        if integer is None:
-            static_default = () if callable(default) else default
-            integer = all(_is_int(value) for value in (minimum, maximum, step, *static_default))
-        self.minimum, self.maximum, self.step, self.integer = minimum, maximum, step, bool(integer)
+        self.minimum, self.maximum, self.step, self.integer = _init_slider_bounds(name, minimum, maximum, step, () if callable(default) else default, integer)
         if "validate" in common:
             raise SchemaError(f"{name}: a RangeSlider validates its own value")
-        super().__init__(name, "range-slider", default, props={"minimum": minimum, "maximum": maximum, "step": step}, **common)
+        super().__init__(name, "range-slider", default, props={"minimum": self.minimum, "maximum": self.maximum, "step": self.step}, **common)
 
     def coerce(self, value: Any, ctx: Context) -> list[int | float]:
         if isinstance(value, (str, Mapping)) or not isinstance(value, Sequence) or len(value) != 2:
@@ -1055,26 +1053,21 @@ class Tabs(Container):
         return {**data, **super()._schema(ctx)}
 
 
-class Markdown(Node):
+class _StaticText(Node):
+    def __init__(self, text: str, *, visible_if=None):
+        super().__init__(visible_if=visible_if)
+        self.text = str(text)
+
+    def _schema(self, ctx: Context) -> dict[str, Any]:
+        return {"text": self.text}
+
+
+class Markdown(_StaticText):
     type = "markdown"
 
-    def __init__(self, text: str, *, visible_if=None):
-        super().__init__(visible_if=visible_if)
-        self.text = str(text)
 
-    def _schema(self, ctx: Context) -> dict[str, Any]:
-        return {"text": self.text}
-
-
-class Html(Node):
+class Html(_StaticText):
     type = "html"
-
-    def __init__(self, text: str, *, visible_if=None):
-        super().__init__(visible_if=visible_if)
-        self.text = str(text)
-
-    def _schema(self, ctx: Context) -> dict[str, Any]:
-        return {"text": self.text}
 
 
 class Separator(Node):

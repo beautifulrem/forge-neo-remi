@@ -32,12 +32,10 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import socket
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -48,7 +46,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from modules.proc_util import git_environment, installer_environment, kill_tree, run_bounded
 from remi import net as _net
+from remi.network_files import replacing
 from remi.ui.errors import DomainError
 
 # The Forge Neo extension index (upstream e67193d9), maintained by a third party:
@@ -286,36 +286,7 @@ def iso(timestamp: float | None) -> str | None:
 # region Git
 
 
-def git_environment() -> dict[str, str]:
-    """The environment of every git command: never ask for anything.
-
-    No credential prompt (``GIT_TERMINAL_PROMPT``, Git Credential Manager),
-    no ssh askpass, ssh in batch mode (no password or host-key question).
-    A ``GIT_SSH_COMMAND`` of the user's keeps its options."""
-
-    env = dict(os.environ)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["GCM_INTERACTIVE"] = "never"
-    env["SSH_ASKPASS_REQUIRE"] = "never"
-    if not env.get("GIT_SSH"):
-        ssh = env.get("GIT_SSH_COMMAND") or "ssh"
-        if "batchmode" not in ssh.lower():
-            env["GIT_SSH_COMMAND"] = f"{ssh} -o BatchMode=yes"
-    return env
-
-
-def _kill_tree(process: subprocess.Popen) -> None:
-    """Kill git and what it started (ssh, remote helpers): they hold its pipes."""
-
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, timeout=10, check=False)
-        else:
-            os.killpg(process.pid, signal.SIGKILL)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    with contextlib.suppress(OSError):
-        process.kill()
+_kill_tree = kill_tree
 
 
 def _reason(output: str) -> str:
@@ -328,34 +299,18 @@ def run_git(args: list[str], *, cwd: str | os.PathLike | None = None, timeout: f
     (502) when it fails, cannot start or runs longer than ``timeout``."""
 
     command = next((arg for arg in args if not arg.startswith("-")), "git")
-    options: dict[str, Any] = {}
-    if os.name == "nt":
-        options["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    else:
-        options["start_new_session"] = True  # no controlling terminal: ssh cannot prompt
     try:
-        process = subprocess.Popen(
+        returncode, stdout, stderr = run_bounded(
             [os.environ.get("GIT", "git"), *args],
             cwd=cwd,
-            env={**git_environment(), **(extra_env or {})},
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            **options,
+            env=git_environment(extra_env),
+            timeout=timeout,
         )
     except OSError as error:
         raise GitError("git could not be started: {{reason}}", reason=error) from error
-    try:
-        stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        _kill_tree(process)
-        with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
-            process.communicate(timeout=5)
         raise GitError("git {{command}} timed out after {{seconds}} s", command=command, seconds=int(timeout)) from None
-    if process.returncode != 0:
+    if returncode != 0:
         raise GitError("git {{command}} failed: {{reason}}", command=command, reason=_reason(stderr or stdout))
     return stdout
 
@@ -678,42 +633,15 @@ def run_installer(extension_dir: str, *, timeout: float = INSTALLER_TIMEOUT) -> 
     path_installer = os.path.join(extension_dir, "install.py")
     if not os.path.isfile(path_installer):
         return
-
     python = getattr(launch_utils, "python", None) or sys.executable
     script_path = paths_internal.script_path
-    env = os.environ.copy()
-    env["PYTHONPATH"] = f"{script_path}{os.pathsep}{env.get('PYTHONPATH', '')}"
-    env["PIP_NO_INPUT"] = "1"
-    env["GIT_TERMINAL_PROMPT"] = "0"
-
-    options: dict[str, Any] = {}
-    if os.name == "nt":
-        options["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    else:
-        options["start_new_session"] = True
     try:
-        process = subprocess.Popen(
-            [python, path_installer],
-            cwd=script_path,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            **options,
-        )
+        returncode, stdout, stderr = run_bounded([python, path_installer], cwd=script_path, env=installer_environment(script_path), timeout=timeout)
     except OSError as error:
         raise AdminError("extension installer could not be started: {{reason}}", status=502, reason=error) from error
-    try:
-        stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        _kill_tree(process)
-        with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
-            process.communicate(timeout=5)
         raise AdminError("extension installer timed out after {{seconds}} s", status=502, seconds=int(timeout)) from None
-    if process.returncode != 0:
+    if returncode != 0:
         raise AdminError("extension installer failed: {{reason}}", status=502, reason=_reason(stderr or stdout))
 
 
@@ -994,19 +922,8 @@ def save_config_state(name: str = "", *, max_states: int = MAX_CONFIG_STATES) ->
         now = datetime.now()
         suffix = secrets.token_hex(3)
         filename = os.path.join(folder, f"{now.strftime('%Y_%m_%d-%H_%M_%S')}_{now.microsecond:06d}_{suffix}_{safe}.json")
-        tmp_path: str | None = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, prefix=".tmp_", suffix=".tmp", delete=False) as tmp:
-                tmp_path = tmp.name
-                json.dump(state, tmp, indent=4, ensure_ascii=False, allow_nan=False)
-                tmp.flush()
-                os.fsync(tmp.fileno())
-            os.replace(tmp_path, filename)
-            tmp_path = None
-        finally:
-            if tmp_path is not None:
-                with contextlib.suppress(OSError):
-                    os.remove(tmp_path)
+        with replacing(filename, fsync=True) as tmp:
+            tmp.write(json.dumps(state, indent=4, ensure_ascii=False, allow_nan=False).encode("utf-8"))
 
         if max_states > 0:
             existing = sorted(

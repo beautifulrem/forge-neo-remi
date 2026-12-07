@@ -2,7 +2,6 @@
 This script installs necessary requirements and launches main program in webui.py
 """
 
-import contextlib
 import importlib.metadata
 import importlib.util
 import json
@@ -11,7 +10,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -215,17 +213,6 @@ def git_clone(*args, **kwargs):
     raise NotImplementedError()
 
 
-def _kill_installer_tree(proc: subprocess.Popen[str]) -> None:
-    if os.name == "nt":
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=5, check=False)
-    else:
-        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
-    with contextlib.suppress(OSError):
-        proc.kill()
-
-
 def git_pull_recursive(dir):
     pull_timeout = float(os.environ.get("REMI_GIT_PULL_TIMEOUT", "120"))
     git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
@@ -248,54 +235,32 @@ def git_pull_recursive(dir):
 
 
 def run_extension_installer(extension_dir, *, timeout: float | None = None) -> bool:
+    from modules.proc_util import installer_environment, run_bounded
+
     path_installer = os.path.join(extension_dir, "install.py")
     if not os.path.isfile(path_installer):
         return True
 
     effective_timeout = float(os.environ.get("REMI_INSTALLER_TIMEOUT", "300")) if timeout is None else float(timeout)
-    env = os.environ.copy()
-    env["PYTHONPATH"] = f"{script_path}{os.pathsep}{env.get('PYTHONPATH', '')}"
-    env["PIP_NO_INPUT"] = "1"
-    env["GIT_TERMINAL_PROMPT"] = "0"
-
-    popen_kwargs: dict[str, Any] = {}
-    if os.name == "nt":
-        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    else:
-        popen_kwargs["start_new_session"] = True
-
     try:
-        proc = subprocess.Popen(
+        returncode, stdout, stderr = run_bounded(
             [python, path_installer],
             cwd=script_path,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            **popen_kwargs,
+            env=installer_environment(script_path),
+            timeout=effective_timeout,
+            taskkill_timeout=5,
         )
+    except subprocess.TimeoutExpired:
+        errors.report(f"Timed out after {effective_timeout:.0f}s running install.py for extension {extension_dir}")
+        return False
     except Exception as e:
         errors.report(f"Error starting install.py for extension {extension_dir}: {e}")
         return False
 
-    try:
-        stdout, stderr = proc.communicate(timeout=effective_timeout)
-    except subprocess.TimeoutExpired:
-        _kill_installer_tree(proc)
-        with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
-            proc.communicate(timeout=5)
-        errors.report(f"Timed out after {effective_timeout:.0f}s running install.py for extension {extension_dir}")
-        return False
-
-    if proc.returncode != 0:
+    if returncode != 0:
         detail = (stderr or stdout or "").strip()
-        msg = f"Error running install.py for extension {extension_dir} (exit code {proc.returncode})"
-        if detail:
-            msg = f"{msg}:\n{detail}"
-        errors.report(msg)
+        msg = f"Error running install.py for extension {extension_dir} (exit code {returncode})"
+        errors.report(f"{msg}:\n{detail}" if detail else msg)
         return False
 
     if stdout and stdout.strip():
