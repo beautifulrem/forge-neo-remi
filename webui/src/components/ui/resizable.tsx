@@ -2,6 +2,7 @@
 import * as React from "react"
 import { cn } from "cn"
 import { startPointerDrag } from "@/lib/pointer-drag"
+import { clamp } from "@/lib/view-zoom"
 
 type Size = number | string
 export type Layout = Record<string, number>
@@ -47,19 +48,19 @@ const bounds = (p: PanelSpec, axis: number) => {
   return { min, max: Math.max(min, pct(p.maxSize, axis, 100)), collapsed: pct(p.collapsedSize, axis, 0), collapsible: p.collapsible }
 }
 const isCollapsed = (size: number, b: ReturnType<typeof bounds>) => b.collapsible && Math.abs(size - b.collapsed) < 0.01
-const clamp = (size: number, b: ReturnType<typeof bounds>) =>
-  b.collapsible && size < b.min ? (size < (b.min + b.collapsed) / 2 ? b.collapsed : b.min) : Math.min(b.max, Math.max(b.min, size))
+const clampSize = (size: number, b: ReturnType<typeof bounds>) =>
+  b.collapsible && size < b.min ? (size < (b.min + b.collapsed) / 2 ? b.collapsed : b.min) : clamp(size, b.min, b.max)
 
 function validate(sizes: number[], panels: PanelSpec[], axis: number): number[] {
   const all = panels.map((p) => bounds(p, axis))
-  const next = sizes.map((s, i) => (isCollapsed(s, all[i]!) ? all[i]!.collapsed : clamp(s, all[i]!)))
+  const next = sizes.map((s, i) => (isCollapsed(s, all[i]!) ? all[i]!.collapsed : clampSize(s, all[i]!)))
   let diff = 100 - next.reduce((a, b) => a + b, 0)
   const order = panels.map((p, i) => [i, p.defaultSize === undefined && !p.preservePixels ? 1 : 0] as const).sort((a, b) => b[1] - a[1])
   for (const [i] of order) {
     if (Math.abs(diff) < 0.001) break
     const b = all[i]!
     if (isCollapsed(next[i]!, b) && b.collapsed < b.min) continue
-    const target = Math.min(b.max, Math.max(b.min, next[i]! + diff))
+    const target = clamp(next[i]! + diff, b.min, b.max)
     diff -= target - next[i]!
     next[i] = target
   }
@@ -69,13 +70,13 @@ function validate(sizes: number[], panels: PanelSpec[], axis: number): number[] 
 function moveBoundary(start: number[], index: number, delta: number, panels: PanelSpec[], axis: number): number[] {
   const [a, b] = [bounds(panels[index]!, axis), bounds(panels[index + 1]!, axis)]
   const total = start[index]! + start[index + 1]!
-  let first = clamp(start[index]! + delta, a)
+  let first = clampSize(start[index]! + delta, a)
   let second = total - first
-  const clampedB = clamp(second, b)
+  const clampedB = clampSize(second, b)
   if (clampedB !== second) {
     second = clampedB
     first = total - second
-    if (clamp(first, a) !== first) return start
+    if (clampSize(first, a) !== first) return start
   }
   const next = [...start]
   next[index] = round(first)
@@ -83,13 +84,15 @@ function moveBoundary(start: number[], index: number, delta: number, panels: Pan
   return next
 }
 
+const KEY_DELTAS: Record<string, number> = { ArrowRight: 5, ArrowLeft: -5, End: 100, Home: -100 }
+
 type GroupProps = Omit<React.ComponentProps<"div">, "dir"> & {
   orientation?: "horizontal"
   defaultLayout?: Layout
   onLayoutChanged?: (layout: Layout) => void
 }
 
-function ResizablePanelGroup({ orientation: _orientation = "horizontal", defaultLayout, onLayoutChanged, className, children, style, ...props }: GroupProps) {
+export function ResizablePanelGroup({ orientation: _orientation = "horizontal", defaultLayout, onLayoutChanged, className, children, style, ...props }: GroupProps) {
   const el = React.useRef<HTMLDivElement | null>(null)
   const panels = React.useRef(new Map<string, PanelSpec>())
   const [order, setOrder] = React.useState<string[]>([])
@@ -99,11 +102,8 @@ function ResizablePanelGroup({ orientation: _orientation = "horizontal", default
   const expanded = React.useRef(new Map<string, number>())
   const initialRef = React.useRef(defaultLayout)
   const changedRef = React.useRef(onLayoutChanged)
-  React.useLayoutEffect(() => {
-    layoutRef.current = layout
-    changedRef.current = onLayoutChanged
-  })
   const [version, setVersion] = React.useState(0)
+  React.useLayoutEffect(() => { layoutRef.current = layout; changedRef.current = onLayoutChanged })
 
   const ordered = () => order.map((id) => panels.current.get(id)).filter((p): p is PanelSpec => Boolean(p))
   const sizesOf = (cur: Layout) => ordered().map((p) => cur[p.id] ?? 0)
@@ -193,11 +193,9 @@ function ResizablePanelGroup({ orientation: _orientation = "horizontal", default
     const idx = () => order.indexOf(id)
     const bOf = () => bounds(panels.current.get(id)!, axis)
     const setSize = (i: number, target: number) => {
-      const cur = layoutRef.current
-      const other = i + 1 < order.length ? i + 1 : i - 1
+      const cur = layoutRef.current, other = i + 1 < order.length ? i + 1 : i - 1
       if (!cur || i < 0 || other < 0) return
-      const sizes = sizesOf(cur)
-      const first = Math.min(i, other)
+      const sizes = sizesOf(cur), first = Math.min(i, other)
       commit(toLayout(moveBoundary(sizes, first, i === first ? target - sizes[i]! : sizes[i]! - target, ordered(), axis)))
     }
     return {
@@ -247,12 +245,10 @@ function ResizablePanelGroup({ orientation: _orientation = "horizontal", default
     if (event.key === "F6") {
       event.preventDefault()
       const seps = [...(el.current?.querySelectorAll<HTMLElement>(":scope > [role=separator]") ?? [])]
-      const at = seps.indexOf(sep)
-      seps[(at + (event.shiftKey ? -1 : 1) + seps.length) % seps.length]?.focus({ preventScroll: true })
+      seps[(seps.indexOf(sep) + (event.shiftKey ? -1 : 1) + seps.length) % seps.length]?.focus({ preventScroll: true })
       return
     }
-    const keyDeltas: Record<string, number> = { ArrowRight: 5, ArrowLeft: -5, End: 100, Home: -100 }
-    let delta: number | null = keyDeltas[event.key] ?? null
+    let delta: number | null = KEY_DELTAS[event.key] ?? null
     if (event.key === "Enter") {
       const p = ordered()[i]!, b = bounds(p, axis), curVal = sizesOf(cur)[i]!
       if (b.collapsible) {
@@ -278,18 +274,12 @@ function ResizablePanelGroup({ orientation: _orientation = "horizontal", default
 }
 
 type PanelProps = Omit<React.ComponentProps<"div">, "id"> & {
-  id: string
-  defaultSize?: Size
-  minSize?: Size
-  maxSize?: Size
-  collapsible?: boolean
-  collapsedSize?: Size
+  id: string; defaultSize?: Size; minSize?: Size; maxSize?: Size; collapsible?: boolean; collapsedSize?: Size
   groupResizeBehavior?: "preserve-relative-size" | "preserve-pixel-size"
-  onResize?: (size: PanelSize, id: string) => void
-  panelRef?: React.Ref<PanelImperativeHandle | null>
+  onResize?: (size: PanelSize, id: string) => void; panelRef?: React.Ref<PanelImperativeHandle | null>
 }
 
-function ResizablePanel({ id, defaultSize, minSize, maxSize, collapsible = false, collapsedSize = 0, groupResizeBehavior, onResize, panelRef, style, children, ...props }: PanelProps) {
+export function ResizablePanel({ id, defaultSize, minSize, maxSize, collapsible = false, collapsedSize = 0, groupResizeBehavior, onResize, panelRef, style, children, ...props }: PanelProps) {
   const group = React.useContext(GroupCtx)
   if (!group) throw new Error("<ResizablePanel> must be inside <ResizablePanelGroup>")
   const resized = React.useRef(onResize)
@@ -316,27 +306,17 @@ function ResizablePanel({ id, defaultSize, minSize, maxSize, collapsible = false
   )
 }
 
-function ResizableHandle({ withHandle, className, onPointerDown, onKeyDown, onDoubleClick, ...props }: React.ComponentProps<"div"> & { withHandle?: boolean }) {
+export function ResizableHandle({ withHandle, className, onPointerDown, onKeyDown, onDoubleClick, ...props }: React.ComponentProps<"div"> & { withHandle?: boolean }) {
   const group = React.useContext(GroupCtx)
   if (!group) throw new Error("<ResizableHandle> must be inside <ResizablePanelGroup>")
   const [el, setEl] = React.useState<HTMLDivElement | null>(null)
   const state = group.separatorProps(el)
   return (
     <div
-      ref={setEl}
-      role="separator"
-      tabIndex={0}
-      aria-orientation="vertical"
-      aria-controls={state?.controls}
-      aria-valuenow={state?.now}
-      aria-valuemin={state?.min}
-      aria-valuemax={state?.max}
-      data-slot="resizable-handle"
-      data-separator="inactive"
-      className={cn(
-        "relative flex w-px shrink-0 cursor-col-resize touch-none items-center justify-center bg-border ring-offset-background select-none after:absolute after:inset-y-0 after:left-1/2 after:w-1 after:-translate-x-1/2 focus-visible:ring-3 focus-visible:ring-focus-ring focus-visible:outline-hidden",
-        className,
-      )}
+      ref={setEl} role="separator" tabIndex={0} aria-orientation="vertical" aria-controls={state?.controls}
+      aria-valuenow={state?.now} aria-valuemin={state?.min} aria-valuemax={state?.max}
+      data-slot="resizable-handle" data-separator="inactive"
+      className={cn("relative flex w-px shrink-0 cursor-col-resize touch-none items-center justify-center bg-border ring-offset-background select-none after:absolute after:inset-y-0 after:left-1/2 after:w-1 after:-translate-x-1/2 focus-visible:ring-3 focus-visible:ring-focus-ring focus-visible:outline-hidden", className)}
       onPointerDown={(e) => { onPointerDown?.(e); if (!e.defaultPrevented && e.button === 0) group.startDrag(e.currentTarget, e) }}
       onKeyDown={(e) => { onKeyDown?.(e); if (!e.defaultPrevented) group.keyResize(e.currentTarget, e) }}
       onDoubleClick={(e) => { onDoubleClick?.(e); if (!e.defaultPrevented) group.resetSeparator(e.currentTarget) }}
@@ -347,10 +327,10 @@ function ResizableHandle({ withHandle, className, onPointerDown, onKeyDown, onDo
   )
 }
 
-const usePanelRef = () => React.useRef<PanelImperativeHandle | null>(null)
-const layoutStorageKey = (id: string, panelIds: readonly string[]) => `react-resizable-panels:${[id, ...panelIds].join(":")}`
+export const usePanelRef = () => React.useRef<PanelImperativeHandle | null>(null)
+export const layoutStorageKey = (id: string, panelIds: readonly string[]) => `react-resizable-panels:${[id, ...panelIds].join(":")}`
 
-function useDefaultLayout({ id, panelIds, storage }: { id: string; panelIds: string[]; storage?: Pick<Storage, "getItem" | "setItem"> }) {
+export function useDefaultLayout({ id, panelIds, storage }: { id: string; panelIds: string[]; storage?: Pick<Storage, "getItem" | "setItem"> }) {
   const key = layoutStorageKey(id, panelIds)
   const store = storage ?? (() => { try { return typeof localStorage === "undefined" ? undefined : localStorage } catch { return undefined } })()
   const defaultLayout = React.useMemo(() => {
@@ -363,5 +343,3 @@ function useDefaultLayout({ id, panelIds, storage }: { id: string; panelIds: str
   const onLayoutChanged = React.useCallback((l: Layout) => { try { store?.setItem(key, JSON.stringify(l)) } catch { /* ignore */ } }, [store, key])
   return { defaultLayout, onLayoutChanged }
 }
-
-export { layoutStorageKey, ResizableHandle, ResizablePanel, ResizablePanelGroup, useDefaultLayout, usePanelRef }

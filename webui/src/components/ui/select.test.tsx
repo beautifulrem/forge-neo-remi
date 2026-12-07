@@ -1,11 +1,7 @@
-/**
- * The select renders a stand-in of its closed state until its implementation (Base UI Select) has
- * loaded. The implementation stays loaded for the rest of a test file: the stand-in tests come
- * first, the focus hand-over has a file of its own (select.focus.test.tsx).
- */
+/** OptionSelect tests: closed trigger rendering, placeholder state, and popup selection. */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select"
+import { OptionSelect } from "./select"
 
 const items = [
   { value: "euler", label: "Euler" },
@@ -14,28 +10,17 @@ const items = [
 
 const slow = { timeout: 15_000 }
 
-describe("select (implementation loaded on demand)", { timeout: 30_000 }, () => {
-  function Choice({ value = "dpm", onValueChange = () => {} }: { value?: string | null; onValueChange?: (value: string | null) => void }) {
+describe("select (OptionSelect)", { timeout: 30_000 }, () => {
+  function Choice({ value = "dpm", onValueChange = () => {} }: { value?: string | null; onValueChange?: (value: string) => void }) {
     return (
       <>
         <label htmlFor="sampler">Sampler</label>
-        <Select<string> items={items} value={value} onValueChange={onValueChange}>
-          <SelectTrigger id="sampler">
-            <SelectValue placeholder="Pick one" />
-          </SelectTrigger>
-          <SelectContent>
-            {items.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <OptionSelect<string> id="sampler" options={items} value={value} onValueChange={onValueChange} placeholder="Pick one" />
       </>
     )
   }
 
-  it("shows the closed select with the selected item's label before its code has loaded", () => {
+  it("shows the closed select with the selected item's label", () => {
     render(<Choice />)
     const trigger = screen.getByRole("combobox", { name: "Sampler" })
     expect(trigger).toHaveAttribute("aria-haspopup", "listbox")
@@ -61,6 +46,6 @@ describe("select (implementation loaded on demand)", { timeout: 30_000 }, () => 
     const option = within(listbox).getByRole("option", { name: "Euler" })
     fireEvent.pointerDown(option, { pointerType: "mouse" })
     fireEvent.click(option)
-    await waitFor(() => expect(onValueChange).toHaveBeenCalledWith("euler", expect.anything()))
+    await waitFor(() => expect(onValueChange).toHaveBeenCalledWith("euler"))
   })
 })

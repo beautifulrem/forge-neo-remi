@@ -1,6 +1,7 @@
 /**
- * Pure 2D pan, focal-point zoom, and two-finger pinch math shared by the
- * canvas editor (`canvas/core/geometry.ts`) and lightbox (`features/lightbox/zoom.ts`).
+ * Pure 2D pan, focal-point zoom, wheel scaling, and two-finger pinch math shared by
+ * the canvas editor (`canvas/core/geometry.ts`), lightbox (`features/lightbox/zoom.ts`),
+ * and JSON builder (`pages/custom/json-builder/model.ts`).
  */
 
 export type Point = { x: number; y: number }
@@ -11,6 +12,12 @@ export const clamp = (value: number, min: number, max: number) => Math.min(max, 
 
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 export const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+
+/** Converts a wheel event's vertical delta into a smooth multiplicative zoom factor. */
+export function wheelZoomFactor(deltaY: number, deltaMode = 0, limit = 240): number {
+  const pixels = deltaMode === 1 ? deltaY * 16 : deltaMode === 2 ? deltaY * 400 : deltaY
+  return Math.exp(-clamp(pixels, -limit, limit) / 300)
+}
 
 /** Zooms by `factor` within `[minScale, maxScale]` keeping the point under `at` in place. */
 export function zoomViewAt(view: View, factor: number, at: Point, minScale: number, maxScale: number): View {

@@ -4,23 +4,16 @@ import { cn } from "cn"
 import { useCollisionPadding } from "@/lib/safe-area"
 import { POPUP_SLIDE_CLASS, POPUP_SURFACE_CLASS } from "./popup-styles"
 
-function Popover({ ...props }: PopoverPrimitive.Root.Props) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
-}
-
-function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
-  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
-}
+export const Popover = (props: PopoverPrimitive.Root.Props) => <PopoverPrimitive.Root data-slot="popover" {...props} />
+export const PopoverTrigger = (props: PopoverPrimitive.Trigger.Props) => <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
 
 /**
  * The popup is a `role="dialog"`: it needs an accessible name (axe
  * `aria-dialog-name`), so callers must pass `aria-label` or `aria-labelledby`.
  */
-type PopoverName =
-  | { "aria-label": string; "aria-labelledby"?: never }
-  | { "aria-labelledby": string; "aria-label"?: never }
+type PopoverName = { "aria-label": string; "aria-labelledby"?: never } | { "aria-labelledby": string; "aria-label"?: never }
 
-function PopoverContent({
+export function PopoverContent({
   className,
   align = "center",
   alignOffset = 0,
@@ -30,22 +23,11 @@ function PopoverContent({
   ...props
 }: Omit<PopoverPrimitive.Popup.Props, "aria-label" | "aria-labelledby"> &
   PopoverName &
-  Pick<
-    PopoverPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset" | "anchor"
-  >) {
+  Pick<PopoverPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset" | "anchor">) {
   const collisionPadding = useCollisionPadding()
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Positioner
-        collisionPadding={collisionPadding}
-        align={align}
-        alignOffset={alignOffset}
-        side={side}
-        sideOffset={sideOffset}
-        anchor={anchor}
-        className="isolate z-50"
-      >
+      <PopoverPrimitive.Positioner collisionPadding={collisionPadding} align={align} alignOffset={alignOffset} side={side} sideOffset={sideOffset} anchor={anchor} className="isolate z-50">
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           className={cn(
@@ -60,5 +42,3 @@ function PopoverContent({
     </PopoverPrimitive.Portal>
   )
 }
-
-export { Popover, PopoverContent, PopoverTrigger }

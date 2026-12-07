@@ -4,9 +4,10 @@
  * With `allowCustom`, the typed text can be committed as a value.
  */
 import { Combobox } from "@base-ui/react/combobox"
-import { Check, ChevronDown, CornerDownLeft } from "@/components/icons"
 import { type ReactNode, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { Check, ChevronDown, CornerDownLeft } from "@/components/icons"
+import { MENU_ITEM_BASE_CLASS, POPUP_SURFACE_CLASS } from "@/components/ui/popup-styles"
 import { isComposing } from "@/lib/ime"
 import { useCollisionPadding } from "@/lib/safe-area"
 import { cn } from "@/lib/utils"
@@ -32,24 +33,18 @@ export type SearchSelectProps = {
   popupMinWidth?: string
 }
 
-const TRIGGER_CLASS = cn(
-  "flex w-full min-w-0 items-center justify-between gap-1.5 rounded-sm border border-transparent bg-field pr-2 pl-2.5 text-left text-sm whitespace-nowrap transition-[color,background-color,box-shadow] outline-none select-none hover:bg-field-hover",
-  "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50",
-  "aria-invalid:border-destructive aria-invalid:not-focus-visible:ring-3 aria-invalid:not-focus-visible:ring-destructive/20",
-  "data-[size=default]:h-8 data-[size=sm]:h-7",
-)
+const TRIGGER_CLASS =
+  "flex w-full min-w-0 items-center justify-between gap-1.5 rounded-sm border border-transparent bg-field pr-2 pl-2.5 text-left text-sm whitespace-nowrap transition-[color,background-color,box-shadow] outline-none select-none hover:bg-field-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:not-focus-visible:ring-3 aria-invalid:not-focus-visible:ring-destructive/20 data-[size=default]:h-8 data-[size=sm]:h-7"
 
-function triggerName(trigger: HTMLElement | null): string {
-  if (!trigger) return ""
-  const own = trigger.getAttribute("aria-label")?.trim()
+function triggerName(el: HTMLElement | null): string {
+  if (!el) return ""
+  const own = el.getAttribute("aria-label")?.trim()
   if (own) return own
-  const ids = trigger.getAttribute("aria-labelledby")?.split(/\s+/).filter(Boolean) ?? []
-  const byIds = ids
-    .map((id) => trigger.ownerDocument.getElementById(id)?.textContent?.trim() ?? "")
+  const byIds = (el.getAttribute("aria-labelledby")?.split(/\s+/).filter(Boolean) ?? [])
+    .map((id) => el.ownerDocument.getElementById(id)?.textContent?.trim() ?? "")
     .filter(Boolean)
     .join(" ")
-  if (byIds) return byIds
-  return (trigger as HTMLButtonElement).labels?.[0]?.textContent?.trim() ?? ""
+  return byIds || (el as HTMLButtonElement).labels?.[0]?.textContent?.trim() || ""
 }
 
 export function SearchSelect(props: SearchSelectProps) {
@@ -64,14 +59,13 @@ export function SearchSelect(props: SearchSelectProps) {
   const offerCustom = allowCustom && trimmed !== "" && !options.some((o) => o.label === trimmed || o.value === trimmed)
   const exact = trimmed ? options.find((o) => o.label.toLowerCase() === trimmed.toLowerCase()) : undefined
   const items = exact ? [exact, ...options.filter((o) => o !== exact)] : options
+  const commitCustom = () => { onValueChange(trimmed); setQuery("") }
 
   return (
     <Combobox.Root<SelectOption>
       items={items}
       value={selected}
-      onValueChange={(next) => {
-        if (next) onValueChange(next.value)
-      }}
+      onValueChange={(next) => next && onValueChange(next.value)}
       inputValue={query}
       onInputValueChange={setQuery}
       itemToStringLabel={(o) => o.label}
@@ -79,10 +73,7 @@ export function SearchSelect(props: SearchSelectProps) {
       isItemEqualToValue={(a, b) => a.value === b.value}
       disabled={props.disabled}
       autoHighlight={!allowCustom}
-      onOpenChange={(open) => {
-        if (open) setPopupName(triggerName(trigger.current))
-        else setQuery("")
-      }}
+      onOpenChange={(open) => (open ? setPopupName(triggerName(trigger.current)) : setQuery(""))}
     >
       <Combobox.Trigger
         ref={trigger}
@@ -97,11 +88,7 @@ export function SearchSelect(props: SearchSelectProps) {
       >
         {props.prefix}
         <span className={cn("min-w-0 flex-1 truncate", !selected && "text-muted-foreground")}>{selected ? selected.label : (props.placeholder ?? t("Select…"))}</span>
-        {props.suffix ? (
-          <span aria-hidden className="max-w-[60%] shrink-0 truncate text-xs text-muted-foreground tabular-nums">
-            {props.suffix}
-          </span>
-        ) : null}
+        {props.suffix ? <span aria-hidden className="max-w-[60%] shrink-0 truncate text-xs text-muted-foreground tabular-nums">{props.suffix}</span> : null}
         <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </Combobox.Trigger>
       <Combobox.Portal>
@@ -110,33 +97,22 @@ export function SearchSelect(props: SearchSelectProps) {
             data-slot="combobox-content"
             aria-label={popupName || props.placeholder || t("Options")}
             style={props.popupMinWidth ? { width: `max(var(--anchor-width), min(${props.popupMinWidth}, var(--available-width)))` } : undefined}
-            className={cn(
-              "cn-menu-translucent flex max-h-[min(24rem,var(--available-height))] w-(--anchor-width) min-w-56 max-w-[min(32rem,var(--available-width))] origin-(--transform-origin) flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10",
-              "duration-150 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-            )}
+            className={cn("cn-menu-translucent flex max-h-[min(24rem,var(--available-height))] w-(--anchor-width) min-w-56 max-w-[min(32rem,var(--available-width))] flex-col overflow-hidden", POPUP_SURFACE_CLASS)}
           >
             <div className="border-b p-1">
               <Combobox.Input
                 placeholder={t("Search…")}
                 className="h-8 w-full rounded-md bg-input/30 px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-focus-ring"
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && offerCustom && !isComposing(event)) {
-                    event.preventDefault()
-                    onValueChange(trimmed)
-                    setQuery("")
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && offerCustom && !isComposing(e)) {
+                    e.preventDefault()
+                    commitCustom()
                   }
                 }}
               />
             </div>
             {offerCustom ? (
-              <button
-                type="button"
-                className="mx-1 mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
-                onClick={() => {
-                  onValueChange(trimmed)
-                  setQuery("")
-                }}
-              >
+              <button type="button" className="mx-1 mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent" onClick={commitCustom}>
                 <CornerDownLeft className="size-3.5 text-muted-foreground" aria-hidden />
                 <span className="truncate">{t("Use “{{value}}”", { value: trimmed })}</span>
               </button>
@@ -149,7 +125,7 @@ export function SearchSelect(props: SearchSelectProps) {
                   key={option.value}
                   index={index}
                   value={option}
-                  className="relative flex cursor-default items-center gap-2 rounded-md py-1.5 pr-8 pl-2 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-50"
+                  className={cn(MENU_ITEM_BASE_CLASS, "gap-2 py-1.5 pr-8 pl-2 data-highlighted:bg-accent data-highlighted:text-accent-foreground")}
                 >
                   <span title={option.label} className="min-w-0 flex-1 truncate">{option.label}</span>
                   {option.hint ? <span className="shrink-0 text-xs text-muted-foreground">{option.hint}</span> : null}
