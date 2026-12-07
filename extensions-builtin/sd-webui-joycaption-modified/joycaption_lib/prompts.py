@@ -40,105 +40,110 @@ DEFAULT_SYSTEM_PROMPT = (
 NONE_CAPTION_TYPE = "(none — system prompt only)"
 
 
+def _t(plain: str, words: str, length: str, body: str = "") -> list[str]:
+    return [f"{plain}{body}", f"{words}{body}", f"{length}{body}"]
+
+
 CAPTION_TYPE_MAP = {
     # --- No caption-type prompt; rely entirely on system prompt + extras ---
     NONE_CAPTION_TYPE: ["", "", ""],
 
     # --- Kept from upstream ------------------------------------------------
-    "Descriptive (Formal)": [
+    "Descriptive (Formal)": _t(
         "Write a detailed description for this image.",
         "Write a detailed description for this image in {word_count} words or less.",
         "Write a {length} detailed description for this image.",
-    ],
-    "Descriptive (Casual)": [
+    ),
+    "Descriptive (Casual)": _t(
         "Write a descriptive caption for this image in a casual tone.",
         "Write a descriptive caption for this image in a casual tone within {word_count} words.",
         "Write a {length} descriptive caption for this image in a casual tone.",
-    ],
-    "Straightforward": [
-        "Write a straightforward caption for this image. Begin with the main subject and medium. Mention pivotal elements—people, objects, scenery—using confident, definite language. Focus on concrete details like color, shape, texture, and spatial relationships. Show how elements interact. Omit mood and speculative wording. If text is present, quote it exactly. Note any watermarks, signatures, or compression artifacts. Never mention what's absent, resolution, or unobservable details. Vary your sentence structure and keep the description concise, without starting with “This image is…” or similar phrasing.",
-        "Write a straightforward caption for this image within {word_count} words. Begin with the main subject and medium. Mention pivotal elements—people, objects, scenery—using confident, definite language. Focus on concrete details like color, shape, texture, and spatial relationships. Show how elements interact. Omit mood and speculative wording. If text is present, quote it exactly. Note any watermarks, signatures, or compression artifacts. Never mention what's absent, resolution, or unobservable details. Vary your sentence structure and keep the description concise, without starting with “This image is…” or similar phrasing.",
-        "Write a {length} straightforward caption for this image. Begin with the main subject and medium. Mention pivotal elements—people, objects, scenery—using confident, definite language. Focus on concrete details like color, shape, texture, and spatial relationships. Show how elements interact. Omit mood and speculative wording. If text is present, quote it exactly. Note any watermarks, signatures, or compression artifacts. Never mention what's absent, resolution, or unobservable details. Vary your sentence structure and keep the description concise, without starting with “This image is…” or similar phrasing.",
-    ],
-    "Stable Diffusion Prompt": [
+    ),
+    "Straightforward": _t(
+        "Write a straightforward caption for this image.",
+        "Write a straightforward caption for this image within {word_count} words.",
+        "Write a {length} straightforward caption for this image.",
+        " Begin with the main subject and medium. Mention pivotal elements—people, objects, scenery—using confident, definite language. Focus on concrete details like color, shape, texture, and spatial relationships. Show how elements interact. Omit mood and speculative wording. If text is present, quote it exactly. Note any watermarks, signatures, or compression artifacts. Never mention what's absent, resolution, or unobservable details. Vary your sentence structure and keep the description concise, without starting with “This image is…” or similar phrasing.",
+    ),
+    "Stable Diffusion Prompt": _t(
         "Output a stable diffusion prompt that is indistinguishable from a real stable diffusion prompt.",
         "Output a stable diffusion prompt that is indistinguishable from a real stable diffusion prompt. {word_count} words or less.",
         "Output a {length} stable diffusion prompt that is indistinguishable from a real stable diffusion prompt.",
-    ],
-    "MidJourney": [
+    ),
+    "MidJourney": _t(
         "Write a MidJourney prompt for this image.",
         "Write a MidJourney prompt for this image within {word_count} words.",
         "Write a {length} MidJourney prompt for this image.",
-    ],
+    ),
 
     # --- New: tuned for explicit / training-focused captioning ------------
-    "NSFW Descriptive (Explicit)": [
-        "Write an explicit, detailed description of this image. Use direct anatomical and sexual vocabulary without euphemism. Cover what is happening, who is involved, body positions, points of contact, state of arousal, and any relevant fluids or restraints. Front-load the main act.",
-        "Write an explicit, detailed description of this image in {word_count} words or less. Use direct anatomical and sexual vocabulary without euphemism. Cover what is happening, who is involved, body positions, points of contact, state of arousal, and any relevant fluids or restraints. Front-load the main act.",
-        "Write a {length} explicit, detailed description of this image. Use direct anatomical and sexual vocabulary without euphemism. Cover what is happening, who is involved, body positions, points of contact, state of arousal, and any relevant fluids or restraints. Front-load the main act.",
-    ],
+    "NSFW Descriptive (Explicit)": _t(
+        "Write an explicit, detailed description of this image.",
+        "Write an explicit, detailed description of this image in {word_count} words or less.",
+        "Write a {length} explicit, detailed description of this image.",
+        " Use direct anatomical and sexual vocabulary without euphemism. Cover what is happening, who is involved, body positions, points of contact, state of arousal, and any relevant fluids or restraints. Front-load the main act.",
+    ),
     "Booru Tags + Natural Language": [
         "Output booru-style general tags for this image (comma-separated, lowercase_underscores, no prefixes, no artist/copyright/character tags), then a blank line, then a natural-language description of the same image.",
         "Output booru-style general tags for this image (comma-separated, lowercase_underscores, no prefixes, no artist/copyright/character tags), then a blank line, then a natural-language description in {word_count} words or less.",
         "Output booru-style general tags for this image (comma-separated, lowercase_underscores, no prefixes, no artist/copyright/character tags), then a blank line, then a {length} natural-language description.",
     ],
-    "Action-Focused": [
-        "Describe what is happening in this image. Focus on actions, body positions, points of physical contact, and any motion implied. State what each visible figure is doing in concrete terms. Skip descriptions of static elements unless they are involved in the action.",
-        "Describe what is happening in this image in {word_count} words or less. Focus on actions, body positions, points of physical contact, and any motion implied. State what each visible figure is doing in concrete terms. Skip descriptions of static elements unless they are involved in the action.",
-        "Write a {length} description of what is happening in this image. Focus on actions, body positions, points of physical contact, and any motion implied. State what each visible figure is doing in concrete terms. Skip descriptions of static elements unless they are involved in the action.",
-    ],
-    "Character-Focused": [
-        "Describe the character(s) in this image in detail. Cover species (if applicable), body type, hair, eyes, distinguishing features, clothing, accessories, and current pose and expression. Treat the character as the subject; mention the setting only briefly if at all.",
-        "Describe the character(s) in this image in {word_count} words or less. Cover species (if applicable), body type, hair, eyes, distinguishing features, clothing, accessories, and current pose and expression. Treat the character as the subject; mention the setting only briefly if at all.",
-        "Write a {length} description of the character(s) in this image. Cover species (if applicable), body type, hair, eyes, distinguishing features, clothing, accessories, and current pose and expression. Treat the character as the subject; mention the setting only briefly if at all.",
-    ],
-    "Anthro / Furry Descriptive": [
-        "Describe this anthropomorphic / furry image in detail. Identify each character's species (or hybrid), fur / scale / feather color and pattern, body type (anthro, feral, or taur), species-specific features (muzzle, ears, tail, paw pads, claws, sheath, etc.), clothing or lack thereof, and current action or pose. Use precise furry-fandom terminology where it is standard.",
-        "Describe this anthropomorphic / furry image in {word_count} words or less. Identify each character's species (or hybrid), fur / scale / feather color and pattern, body type (anthro, feral, or taur), species-specific features (muzzle, ears, tail, paw pads, claws, sheath, etc.), clothing or lack thereof, and current action or pose. Use precise furry-fandom terminology where it is standard.",
-        "Write a {length} description of this anthropomorphic / furry image. Identify each character's species (or hybrid), fur / scale / feather color and pattern, body type (anthro, feral, or taur), species-specific features (muzzle, ears, tail, paw pads, claws, sheath, etc.), clothing or lack thereof, and current action or pose. Use precise furry-fandom terminology where it is standard.",
-    ],
+    "Action-Focused": _t(
+        "Describe what is happening in this image.",
+        "Describe what is happening in this image in {word_count} words or less.",
+        "Write a {length} description of what is happening in this image.",
+        " Focus on actions, body positions, points of physical contact, and any motion implied. State what each visible figure is doing in concrete terms. Skip descriptions of static elements unless they are involved in the action.",
+    ),
+    "Character-Focused": _t(
+        "Describe the character(s) in this image in detail.",
+        "Describe the character(s) in this image in {word_count} words or less.",
+        "Write a {length} description of the character(s) in this image.",
+        " Cover species (if applicable), body type, hair, eyes, distinguishing features, clothing, accessories, and current pose and expression. Treat the character as the subject; mention the setting only briefly if at all.",
+    ),
+    "Anthro / Furry Descriptive": _t(
+        "Describe this anthropomorphic / furry image in detail.",
+        "Describe this anthropomorphic / furry image in {word_count} words or less.",
+        "Write a {length} description of this anthropomorphic / furry image.",
+        " Identify each character's species (or hybrid), fur / scale / feather color and pattern, body type (anthro, feral, or taur), species-specific features (muzzle, ears, tail, paw pads, claws, sheath, etc.), clothing or lack thereof, and current action or pose. Use precise furry-fandom terminology where it is standard.",
+    ),
 
     # --- Pure tag-list modes (kept from upstream) -------------------------
     "Danbooru tag list": [
-        "Generate only comma-separated Danbooru tags (lowercase_underscores). Strict order: `artist:`, `copyright:`, `character:`, `meta:`, then general tags. Include counts (1girl), appearance, clothing, accessories, pose, expression, actions, background. Use precise Danbooru syntax. No extra text.",
-        "Generate only comma-separated Danbooru tags (lowercase_underscores). Strict order: `artist:`, `copyright:`, `character:`, `meta:`, then general tags. Include counts (1girl), appearance, clothing, accessories, pose, expression, actions, background. Use precise Danbooru syntax. No extra text. {word_count} words or less.",
-        "Generate only comma-separated Danbooru tags (lowercase_underscores). Strict order: `artist:`, `copyright:`, `character:`, `meta:`, then general tags. Include counts (1girl), appearance, clothing, accessories, pose, expression, actions, background. Use precise Danbooru syntax. No extra text. {length} length.",
+        body + suffix
+        for body in ("Generate only comma-separated Danbooru tags (lowercase_underscores). Strict order: `artist:`, `copyright:`, `character:`, `meta:`, then general tags. Include counts (1girl), appearance, clothing, accessories, pose, expression, actions, background. Use precise Danbooru syntax. No extra text.",)
+        for suffix in ("", " {word_count} words or less.", " {length} length.")
     ],
     "e621 tag list": [
-        "Write a comma-separated list of e621 tags in alphabetical order for this image. Start with the artist, copyright, character, species, meta, and lore tags (if any), prefixed by 'artist:', 'copyright:', 'character:', 'species:', 'meta:', and 'lore:'. Then all the general tags.",
-        "Write a comma-separated list of e621 tags in alphabetical order for this image. Start with the artist, copyright, character, species, meta, and lore tags (if any), prefixed by 'artist:', 'copyright:', 'character:', 'species:', 'meta:', and 'lore:'. Then all the general tags. Keep it under {word_count} words.",
-        "Write a {length} comma-separated list of e621 tags in alphabetical order for this image. Start with the artist, copyright, character, species, meta, and lore tags (if any), prefixed by 'artist:', 'copyright:', 'character:', 'species:', 'meta:', and 'lore:'. Then all the general tags.",
+        f"Write a {mid}comma-separated list of e621 tags in alphabetical order for this image. Start with the artist, copyright, character, species, meta, and lore tags (if any), prefixed by 'artist:', 'copyright:', 'character:', 'species:', 'meta:', and 'lore:'. Then all the general tags.{tail}"
+        for mid, tail in (("", ""), ("", " Keep it under {word_count} words."), ("{length} ", ""))
     ],
     "Rule34 tag list": [
-        "Write a comma-separated list of rule34 tags in alphabetical order for this image. Start with the artist, copyright, character, and meta tags (if any), prefixed by 'artist:', 'copyright:', 'character:', and 'meta:'. Then all the general tags.",
-        "Write a comma-separated list of rule34 tags in alphabetical order for this image. Start with the artist, copyright, character, and meta tags (if any), prefixed by 'artist:', 'copyright:', 'character:', and 'meta:'. Then all the general tags. Keep it under {word_count} words.",
-        "Write a {length} comma-separated list of rule34 tags in alphabetical order for this image. Start with the artist, copyright, character, and meta tags (if any), prefixed by 'artist:', 'copyright:', 'character:', and 'meta:'. Then all the general tags.",
+        f"Write a {mid}comma-separated list of rule34 tags in alphabetical order for this image. Start with the artist, copyright, character, and meta tags (if any), prefixed by 'artist:', 'copyright:', 'character:', and 'meta:'. Then all the general tags.{tail}"
+        for mid, tail in (("", ""), ("", " Keep it under {word_count} words."), ("{length} ", ""))
     ],
-    "Booru-Like Tag List": [
+    "Booru-Like Tag List": _t(
         "Write a list of Booru-like tags for this image.",
         "Write a list of Booru-like tags for this image within {word_count} words.",
         "Write a {length} list of Booru-like tags for this image.",
-    ],
+    ),
     "Art Critic": [
-        "Analyze this image like an art critic would with information about its composition, style, symbolism, the use of color, light, any artistic movement it might belong to, etc.",
-        "Analyze this image like an art critic would with information about its composition, style, symbolism, the use of color, light, any artistic movement it might belong to, etc. Keep it within {word_count} words.",
-        "Analyze this image like an art critic would with information about its composition, style, symbolism, the use of color, light, any artistic movement it might belong to, etc. Keep it {length}.",
+        f"Analyze this image like an art critic would with information about its composition, style, symbolism, the use of color, light, any artistic movement it might belong to, etc.{tail}"
+        for tail in ("", " Keep it within {word_count} words.", " Keep it {length}.")
     ],
     "Product Listing": [
-        "Write a caption for this image as though it were a product listing.",
-        "Write a caption for this image as though it were a product listing. Keep it under {word_count} words.",
-        "Write a {length} caption for this image as though it were a product listing.",
+        f"Write a {mid}caption for this image as though it were a product listing.{tail}"
+        for mid, tail in (("", ""), ("", " Keep it under {word_count} words."), ("{length} ", ""))
     ],
     "Social Media Post": [
-        "Write a caption for this image as if it were being used for a social media post.",
-        "Write a caption for this image as if it were being used for a social media post. Limit the caption to {word_count} words.",
-        "Write a {length} caption for this image as if it were being used for a social media post.",
+        f"Write a {mid}caption for this image as if it were being used for a social media post.{tail}"
+        for mid, tail in (("", ""), ("", " Limit the caption to {word_count} words."), ("{length} ", ""))
     ],
-    "Booru Tags (general only, no metadata)": [
-        "Generate only comma-separated, lowercase_underscores booru-style general tags for this image. Cover subject counts (1girl, 1boy, 2girls, etc.), species if anthro, body features, clothing, accessories, pose, action, expression, setting, and any explicit content. Do NOT include artist, character, copyright, or meta tags. Do NOT include any prose or extra text.",
-        "Generate only comma-separated, lowercase_underscores booru-style general tags for this image, {word_count} tags or less. Cover subject counts (1girl, 1boy, 2girls, etc.), species if anthro, body features, clothing, accessories, pose, action, expression, setting, and any explicit content. Do NOT include artist, character, copyright, or meta tags. Do NOT include any prose or extra text.",
-        "Generate a {length} list of only comma-separated, lowercase_underscores booru-style general tags for this image. Cover subject counts (1girl, 1boy, 2girls, etc.), species if anthro, body features, clothing, accessories, pose, action, expression, setting, and any explicit content. Do NOT include artist, character, copyright, or meta tags. Do NOT include any prose or extra text.",
-    ],
+    "Booru Tags (general only, no metadata)": _t(
+        "Generate only comma-separated, lowercase_underscores booru-style general tags for this image.",
+        "Generate only comma-separated, lowercase_underscores booru-style general tags for this image, {word_count} tags or less.",
+        "Generate a {length} list of only comma-separated, lowercase_underscores booru-style general tags for this image.",
+        " Cover subject counts (1girl, 1boy, 2girls, etc.), species if anthro, body features, clothing, accessories, pose, action, expression, setting, and any explicit content. Do NOT include artist, character, copyright, or meta tags. Do NOT include any prose or extra text.",
+    ),
 }
 
 

@@ -1,3 +1,4 @@
+import importlib
 import math
 import os
 from typing import Callable, Tuple, Union
@@ -8,6 +9,45 @@ import torch
 
 from modules import devices
 from modules_forge.utils import HWC3, resize_image_with_pad
+
+
+def _load_slot(slot: str, module_name: str, attr: str, factory: Callable | None = None):
+    g = globals()
+    model = g.get(slot)
+    if model is None:
+        obj = getattr(importlib.import_module(module_name), attr)
+        model = factory(obj) if factory is not None else obj
+        g[slot] = model
+    return model
+
+
+def _unload_slot(slot: str, module_name: str | None = None, attr: str | None = None):
+    model = globals().get(slot)
+    if model is None:
+        return
+    if module_name is not None and attr is not None:
+        getattr(importlib.import_module(module_name), attr)()
+    else:
+        model.unload_model()
+
+
+def _run_padded(slot: str, module_name: str, attr: str, img, res=512, *, factory=None, invert_out: bool = False, call_args=(), call_kwargs=None):
+    img, remove_pad = resize_image_with_pad(img, res)
+    model = _load_slot(slot, module_name, attr, factory)
+    result = model(img, *call_args, **(call_kwargs or {}))
+    if invert_out:
+        result = 255 - result
+    return remove_pad(result), True
+
+
+def _scribble_post(result):
+    from annotator.util import nms
+
+    result = nms(result, 127, 3.0)
+    result = cv2.GaussianBlur(result, (0, 0), 3.0)
+    result[result > 4] = 255
+    result[result < 255] = 0
+    return result, True
 
 
 def scribble_xdog(img, res=512, thr_a=32, **kwargs):
@@ -31,306 +71,6 @@ def invert(img, res=512, **kwargs):
     return 255 - HWC3(img), True
 
 
-model_hed = None
-
-
-def hed(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_hed
-    if model_hed is None:
-        from annotator.hed import apply_hed
-
-        model_hed = apply_hed
-    result = model_hed(img)
-    return remove_pad(result), True
-
-
-def hed_safe(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_hed
-    if model_hed is None:
-        from annotator.hed import apply_hed
-
-        model_hed = apply_hed
-    result = model_hed(img, is_safe=True)
-    return remove_pad(result), True
-
-
-def unload_hed():
-    global model_hed
-    if model_hed is not None:
-        from annotator.hed import unload_hed_model
-
-        unload_hed_model()
-
-
-def scribble_hed(img, res=512, **kwargs):
-    result, _ = hed(img, res)
-    import cv2
-    from annotator.util import nms
-
-    result = nms(result, 127, 3.0)
-    result = cv2.GaussianBlur(result, (0, 0), 3.0)
-    result[result > 4] = 255
-    result[result < 255] = 0
-    return result, True
-
-
-model_mediapipe_face = None
-
-
-def mediapipe_face(img, res=512, thr_a: int = 10, thr_b: float = 0.5, **kwargs):
-    max_faces = int(thr_a)
-    min_confidence = thr_b
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_mediapipe_face
-    if model_mediapipe_face is None:
-        from annotator.mediapipe_face import apply_mediapipe_face
-
-        model_mediapipe_face = apply_mediapipe_face
-    result = model_mediapipe_face(img, max_faces=max_faces, min_confidence=min_confidence)
-    return remove_pad(result), True
-
-
-model_mlsd = None
-
-
-def mlsd(img, res=512, thr_a=0.1, thr_b=0.1, **kwargs):
-    thr_v, thr_d = thr_a, thr_b
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_mlsd
-    if model_mlsd is None:
-        from annotator.mlsd import apply_mlsd
-
-        model_mlsd = apply_mlsd
-    result = model_mlsd(img, thr_v, thr_d)
-    return remove_pad(result), True
-
-
-def unload_mlsd():
-    global model_mlsd
-    if model_mlsd is not None:
-        from annotator.mlsd import unload_mlsd_model
-
-        unload_mlsd_model()
-
-
-model_depth_anything = None
-
-
-def depth_anything(img, res: int = 512, colored: bool = True, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_depth_anything
-    if model_depth_anything is None:
-        from annotator.depth_anything import DepthAnythingDetector
-
-        device = devices.get_device_for("controlnet")
-        model_depth_anything = DepthAnythingDetector(device)
-    return remove_pad(model_depth_anything(img, colored=colored)), True
-
-
-def unload_depth_anything():
-    if model_depth_anything is not None:
-        model_depth_anything.unload_model()
-
-
-model_depth_anything_v2 = None
-
-
-def depth_anything_v2(img, res: int = 512, colored: bool = True, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_depth_anything_v2
-    if model_depth_anything_v2 is None:
-        from annotator.depth_anything_v2 import DepthAnythingV2Detector
-
-        device = devices.get_device_for("controlnet")
-        model_depth_anything_v2 = DepthAnythingV2Detector(device)
-    return remove_pad(model_depth_anything_v2(img, colored=colored)), True
-
-
-def unload_depth_anything_v2():
-    if model_depth_anything_v2 is not None:
-        model_depth_anything_v2.unload_model()
-
-
-model_midas = None
-
-
-def midas(img, res=512, a=np.pi * 2.0, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_midas
-    if model_midas is None:
-        from annotator.midas import apply_midas
-
-        model_midas = apply_midas
-    result, _ = model_midas(img, a)
-    return remove_pad(result), True
-
-
-def midas_normal(img, res=512, a=np.pi * 2.0, thr_a=0.4, **kwargs):  # bg_th -> thr_a
-    bg_th = thr_a
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_midas
-    if model_midas is None:
-        from annotator.midas import apply_midas
-
-        model_midas = apply_midas
-    _, result = model_midas(img, a, bg_th)
-    return remove_pad(result), True
-
-
-def unload_midas():
-    global model_midas
-    if model_midas is not None:
-        from annotator.midas import unload_midas_model
-
-        unload_midas_model()
-
-
-model_leres = None
-
-
-def leres(img, res=512, a=np.pi * 2.0, thr_a=0, thr_b=0, boost=False, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_leres
-    if model_leres is None:
-        from annotator.leres import apply_leres
-
-        model_leres = apply_leres
-    result = model_leres(img, thr_a, thr_b, boost=boost)
-    return remove_pad(result), True
-
-
-def unload_leres():
-    global model_leres
-    if model_leres is not None:
-        from annotator.leres import unload_leres_model
-
-        unload_leres_model()
-
-
-class OpenposeModel(object):
-    def __init__(self) -> None:
-        self.model_openpose = None
-
-    def run_model(self, img: np.ndarray, include_body: bool, include_hand: bool, include_face: bool, use_dw_pose: bool = False, use_animal_pose: bool = False, json_pose_callback: Callable[[str], None] = None, res: int = 512, **kwargs) -> Tuple[np.ndarray, bool]:  # Ignore rest of kwargs
-        """Run the openpose model. Returns a tuple of
-        - result image
-        - is_image flag
-
-        The JSON format pose string is passed to `json_pose_callback`.
-        """
-        if json_pose_callback is None:
-            json_pose_callback = lambda x: None
-
-        img, remove_pad = resize_image_with_pad(img, res)
-
-        if self.model_openpose is None:
-            from annotator.openpose import OpenposeDetector
-
-            self.model_openpose = OpenposeDetector()
-
-        return remove_pad(self.model_openpose(img, include_body=include_body, include_hand=include_hand, include_face=include_face, use_dw_pose=use_dw_pose, use_animal_pose=use_animal_pose, json_pose_callback=json_pose_callback)), True
-
-    def unload(self):
-        if self.model_openpose is not None:
-            self.model_openpose.unload_model()
-
-
-g_openpose_model = OpenposeModel()
-
-model_uniformer = None
-
-
-def uniformer(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_uniformer
-    if model_uniformer is None:
-        from annotator.uniformer import apply_uniformer
-
-        model_uniformer = apply_uniformer
-    result = model_uniformer(img)
-    return remove_pad(result), True
-
-
-def unload_uniformer():
-    global model_uniformer
-    if model_uniformer is not None:
-        from annotator.uniformer import unload_uniformer_model
-
-        unload_uniformer_model()
-
-
-model_pidinet = None
-
-
-def pidinet(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_pidinet
-    if model_pidinet is None:
-        from annotator.pidinet import apply_pidinet
-
-        model_pidinet = apply_pidinet
-    result = model_pidinet(img)
-    return remove_pad(result), True
-
-
-def pidinet_ts(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_pidinet
-    if model_pidinet is None:
-        from annotator.pidinet import apply_pidinet
-
-        model_pidinet = apply_pidinet
-    result = model_pidinet(img, apply_fliter=True)
-    return remove_pad(result), True
-
-
-def pidinet_safe(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_pidinet
-    if model_pidinet is None:
-        from annotator.pidinet import apply_pidinet
-
-        model_pidinet = apply_pidinet
-    result = model_pidinet(img, is_safe=True)
-    return remove_pad(result), True
-
-
-def scribble_pidinet(img, res=512, **kwargs):
-    result, _ = pidinet(img, res)
-    import cv2
-    from annotator.util import nms
-
-    result = nms(result, 127, 3.0)
-    result = cv2.GaussianBlur(result, (0, 0), 3.0)
-    result[result > 4] = 255
-    result[result < 255] = 0
-    return result, True
-
-
-def unload_pidinet():
-    global model_pidinet
-    if model_pidinet is not None:
-        from annotator.pidinet import unload_pid_model
-
-        unload_pid_model()
-
-
-model_color = None
-
-
-def color(img, res=512, **kwargs):
-    img = HWC3(img)
-    global model_color
-    if model_color is None:
-        from annotator.color import apply_color
-
-        model_color = apply_color
-    result = model_color(img, res=res)
-    return result, True
-
-
 def lineart_standard(img, res=512, **kwargs):
     img, remove_pad = resize_image_with_pad(img, res)
     x = img.astype(np.float32)
@@ -342,203 +82,234 @@ def lineart_standard(img, res=512, **kwargs):
     return remove_pad(result), True
 
 
+def blur_gaussian(img, res=512, thr_a=1.0, **kwargs):
+    img, remove_pad = resize_image_with_pad(img, res)
+    img = remove_pad(img)
+    return cv2.GaussianBlur(img, (0, 0), float(thr_a)), True
+
+
+model_hed = None
+model_mediapipe_face = None
+model_mlsd = None
+model_depth_anything = None
+model_depth_anything_v2 = None
+model_midas = None
+model_leres = None
+model_uniformer = None
+model_pidinet = None
+model_color = None
 model_lineart = None
+model_lineart_coarse = None
+model_lineart_anime = None
+model_manga_line = None
+model_zoe_depth = None
+model_oneformer_coco = None
+model_oneformer_ade20k = None
+model_shuffle = None
+model_anime_face_segment = None
+model_te_hed = None
+
+
+def hed(img, res=512, **kwargs):
+    return _run_padded("model_hed", "annotator.hed", "apply_hed", img, res)
+
+
+def hed_safe(img, res=512, **kwargs):
+    return _run_padded("model_hed", "annotator.hed", "apply_hed", img, res, call_kwargs={"is_safe": True})
+
+
+def unload_hed():
+    _unload_slot("model_hed", "annotator.hed", "unload_hed_model")
+
+
+def scribble_hed(img, res=512, **kwargs):
+    result, _ = hed(img, res)
+    return _scribble_post(result)
+
+
+def mediapipe_face(img, res=512, thr_a: int = 10, thr_b: float = 0.5, **kwargs):
+    return _run_padded("model_mediapipe_face", "annotator.mediapipe_face", "apply_mediapipe_face", img, res, call_kwargs={"max_faces": int(thr_a), "min_confidence": thr_b})
+
+
+def mlsd(img, res=512, thr_a=0.1, thr_b=0.1, **kwargs):
+    return _run_padded("model_mlsd", "annotator.mlsd", "apply_mlsd", img, res, call_args=(thr_a, thr_b))
+
+
+def unload_mlsd():
+    _unload_slot("model_mlsd", "annotator.mlsd", "unload_mlsd_model")
+
+
+def depth_anything(img, res: int = 512, colored: bool = True, **kwargs):
+    return _run_padded("model_depth_anything", "annotator.depth_anything", "DepthAnythingDetector", img, res, factory=lambda cls: cls(devices.get_device_for("controlnet")), call_kwargs={"colored": colored})
+
+
+def unload_depth_anything():
+    _unload_slot("model_depth_anything")
+
+
+def depth_anything_v2(img, res: int = 512, colored: bool = True, **kwargs):
+    return _run_padded("model_depth_anything_v2", "annotator.depth_anything_v2", "DepthAnythingV2Detector", img, res, factory=lambda cls: cls(devices.get_device_for("controlnet")), call_kwargs={"colored": colored})
+
+
+def unload_depth_anything_v2():
+    _unload_slot("model_depth_anything_v2")
+
+
+def midas(img, res=512, a=np.pi * 2.0, **kwargs):
+    img, remove_pad = resize_image_with_pad(img, res)
+    result, _ = _load_slot("model_midas", "annotator.midas", "apply_midas")(img, a)
+    return remove_pad(result), True
+
+
+def midas_normal(img, res=512, a=np.pi * 2.0, thr_a=0.4, **kwargs):
+    img, remove_pad = resize_image_with_pad(img, res)
+    _, result = _load_slot("model_midas", "annotator.midas", "apply_midas")(img, a, thr_a)
+    return remove_pad(result), True
+
+
+def unload_midas():
+    _unload_slot("model_midas", "annotator.midas", "unload_midas_model")
+
+
+def leres(img, res=512, a=np.pi * 2.0, thr_a=0, thr_b=0, boost=False, **kwargs):
+    return _run_padded("model_leres", "annotator.leres", "apply_leres", img, res, call_args=(thr_a, thr_b), call_kwargs={"boost": boost})
+
+
+def unload_leres():
+    _unload_slot("model_leres", "annotator.leres", "unload_leres_model")
+
+
+class OpenposeModel:
+    def __init__(self) -> None:
+        self.model_openpose = None
+
+    def run_model(self, img: np.ndarray, include_body: bool, include_hand: bool, include_face: bool, use_dw_pose: bool = False, use_animal_pose: bool = False, json_pose_callback: Callable[[str], None] = None, res: int = 512, **kwargs) -> Tuple[np.ndarray, bool]:
+        if json_pose_callback is None:
+            json_pose_callback = lambda x: None
+        img, remove_pad = resize_image_with_pad(img, res)
+        if self.model_openpose is None:
+            from annotator.openpose import OpenposeDetector
+
+            self.model_openpose = OpenposeDetector()
+        return remove_pad(self.model_openpose(img, include_body=include_body, include_hand=include_hand, include_face=include_face, use_dw_pose=use_dw_pose, use_animal_pose=use_animal_pose, json_pose_callback=json_pose_callback)), True
+
+    def unload(self):
+        if self.model_openpose is not None:
+            self.model_openpose.unload_model()
+
+
+g_openpose_model = OpenposeModel()
+
+
+def uniformer(img, res=512, **kwargs):
+    return _run_padded("model_uniformer", "annotator.uniformer", "apply_uniformer", img, res)
+
+
+def unload_uniformer():
+    _unload_slot("model_uniformer", "annotator.uniformer", "unload_uniformer_model")
+
+
+def pidinet(img, res=512, **kwargs):
+    return _run_padded("model_pidinet", "annotator.pidinet", "apply_pidinet", img, res)
+
+
+def pidinet_ts(img, res=512, **kwargs):
+    return _run_padded("model_pidinet", "annotator.pidinet", "apply_pidinet", img, res, call_kwargs={"apply_fliter": True})
+
+
+def pidinet_safe(img, res=512, **kwargs):
+    return _run_padded("model_pidinet", "annotator.pidinet", "apply_pidinet", img, res, call_kwargs={"is_safe": True})
+
+
+def scribble_pidinet(img, res=512, **kwargs):
+    result, _ = pidinet(img, res)
+    return _scribble_post(result)
+
+
+def unload_pidinet():
+    _unload_slot("model_pidinet", "annotator.pidinet", "unload_pid_model")
+
+
+def color(img, res=512, **kwargs):
+    img = HWC3(img)
+    return _load_slot("model_color", "annotator.color", "apply_color")(img, res=res), True
 
 
 def lineart(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_lineart
-    if model_lineart is None:
-        from annotator.lineart import LineartDetector
-
-        model_lineart = LineartDetector(LineartDetector.model_default)
-
-    # applied auto inversion
-    result = 255 - model_lineart(img)
-    return remove_pad(result), True
+    return _run_padded("model_lineart", "annotator.lineart", "LineartDetector", img, res, factory=lambda cls: cls(cls.model_default), invert_out=True)
 
 
 def unload_lineart():
-    global model_lineart
-    if model_lineart is not None:
-        model_lineart.unload_model()
-
-
-model_lineart_coarse = None
+    _unload_slot("model_lineart")
 
 
 def lineart_coarse(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_lineart_coarse
-    if model_lineart_coarse is None:
-        from annotator.lineart import LineartDetector
-
-        model_lineart_coarse = LineartDetector(LineartDetector.model_coarse)
-
-    # applied auto inversion
-    result = 255 - model_lineart_coarse(img)
-    return remove_pad(result), True
+    return _run_padded("model_lineart_coarse", "annotator.lineart", "LineartDetector", img, res, factory=lambda cls: cls(cls.model_coarse), invert_out=True)
 
 
 def unload_lineart_coarse():
-    global model_lineart_coarse
-    if model_lineart_coarse is not None:
-        model_lineart_coarse.unload_model()
-
-
-model_lineart_anime = None
+    _unload_slot("model_lineart_coarse")
 
 
 def lineart_anime(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_lineart_anime
-    if model_lineart_anime is None:
-        from annotator.lineart_anime import LineartAnimeDetector
-
-        model_lineart_anime = LineartAnimeDetector()
-
-    # applied auto inversion
-    result = 255 - model_lineart_anime(img)
-    return remove_pad(result), True
+    return _run_padded("model_lineart_anime", "annotator.lineart_anime", "LineartAnimeDetector", img, res, factory=lambda cls: cls(), invert_out=True)
 
 
 def unload_lineart_anime():
-    global model_lineart_anime
-    if model_lineart_anime is not None:
-        model_lineart_anime.unload_model()
-
-
-model_manga_line = None
+    _unload_slot("model_lineart_anime")
 
 
 def lineart_anime_denoise(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_manga_line
-    if model_manga_line is None:
-        from annotator.manga_line import MangaLineExtration
-
-        model_manga_line = MangaLineExtration()
-
-    # applied auto inversion
-    result = model_manga_line(img)
-    return remove_pad(result), True
+    return _run_padded("model_manga_line", "annotator.manga_line", "MangaLineExtration", img, res, factory=lambda cls: cls())
 
 
 def unload_lineart_anime_denoise():
-    global model_manga_line
-    if model_manga_line is not None:
-        model_manga_line.unload_model()
-
-
-model_zoe_depth = None
+    _unload_slot("model_manga_line")
 
 
 def zoe_depth(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_zoe_depth
-    if model_zoe_depth is None:
-        from annotator.zoe import ZoeDetector
-
-        model_zoe_depth = ZoeDetector()
-    result = model_zoe_depth(img)
-    return remove_pad(result), True
+    return _run_padded("model_zoe_depth", "annotator.zoe", "ZoeDetector", img, res, factory=lambda cls: cls())
 
 
 def unload_zoe_depth():
-    global model_zoe_depth
-    if model_zoe_depth is not None:
-        model_zoe_depth.unload_model()
-
-
-model_oneformer_coco = None
+    _unload_slot("model_zoe_depth")
 
 
 def oneformer_coco(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_oneformer_coco
-    if model_oneformer_coco is None:
-        from annotator.oneformer import OneformerDetector
-
-        model_oneformer_coco = OneformerDetector(OneformerDetector.configs["coco"])
-    result = model_oneformer_coco(img)
-    return remove_pad(result), True
+    return _run_padded("model_oneformer_coco", "annotator.oneformer", "OneformerDetector", img, res, factory=lambda cls: cls(cls.configs["coco"]))
 
 
 def unload_oneformer_coco():
-    global model_oneformer_coco
-    if model_oneformer_coco is not None:
-        model_oneformer_coco.unload_model()
-
-
-model_oneformer_ade20k = None
+    _unload_slot("model_oneformer_coco")
 
 
 def oneformer_ade20k(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_oneformer_ade20k
-    if model_oneformer_ade20k is None:
-        from annotator.oneformer import OneformerDetector
-
-        model_oneformer_ade20k = OneformerDetector(OneformerDetector.configs["ade20k"])
-    result = model_oneformer_ade20k(img)
-    return remove_pad(result), True
+    return _run_padded("model_oneformer_ade20k", "annotator.oneformer", "OneformerDetector", img, res, factory=lambda cls: cls(cls.configs["ade20k"]))
 
 
 def unload_oneformer_ade20k():
-    global model_oneformer_ade20k
-    if model_oneformer_ade20k is not None:
-        model_oneformer_ade20k.unload_model()
-
-
-model_shuffle = None
+    _unload_slot("model_oneformer_ade20k")
 
 
 def shuffle(img, res=512, **kwargs):
     img, remove_pad = resize_image_with_pad(img, res)
     img = remove_pad(img)
-    global model_shuffle
-    if model_shuffle is None:
-        from annotator.shuffle import ContentShuffleDetector
-
-        model_shuffle = ContentShuffleDetector()
-    result = model_shuffle(img)
-    return result, True
-
-
-def blur_gaussian(img, res=512, thr_a=1.0, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    img = remove_pad(img)
-    result = cv2.GaussianBlur(img, (0, 0), float(thr_a))
-    return result, True
-
-
-model_anime_face_segment = None
+    return _load_slot("model_shuffle", "annotator.shuffle", "ContentShuffleDetector", factory=lambda cls: cls())(img), True
 
 
 def anime_face_segment(img, res=512, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_anime_face_segment
-    if model_anime_face_segment is None:
-        from annotator.anime_face_segment import AnimeFaceSegment
-
-        model_anime_face_segment = AnimeFaceSegment()
-
-    result = model_anime_face_segment(img)
-    return remove_pad(result), True
+    return _run_padded("model_anime_face_segment", "annotator.anime_face_segment", "AnimeFaceSegment", img, res, factory=lambda cls: cls())
 
 
 def unload_anime_face_segment():
-    global model_anime_face_segment
-    if model_anime_face_segment is not None:
-        model_anime_face_segment.unload_model()
+    _unload_slot("model_anime_face_segment")
 
 
 def densepose(img, res=512, cmap="viridis", **kwargs):
     img, remove_pad = resize_image_with_pad(img, res)
     from annotator.densepose import apply_densepose
 
-    result = apply_densepose(img, cmap=cmap)
-    return remove_pad(result), True
+    return remove_pad(apply_densepose(img, cmap=cmap)), True
 
 
 def unload_densepose():
@@ -547,23 +318,12 @@ def unload_densepose():
     unload_model()
 
 
-model_te_hed = None
-
-
 def te_hed(img, res=512, thr_a=2, **kwargs):
-    img, remove_pad = resize_image_with_pad(img, res)
-    global model_te_hed
-    if model_te_hed is None:
-        from annotator.teed import TEEDDector
-
-        model_te_hed = TEEDDector()
-    result = model_te_hed(img, safe_steps=int(thr_a))
-    return remove_pad(result), True
+    return _run_padded("model_te_hed", "annotator.teed", "TEEDDector", img, res, factory=lambda cls: cls(), call_kwargs={"safe_steps": int(thr_a)})
 
 
 def unload_te_hed():
-    if model_te_hed is not None:
-        model_te_hed.unload_model()
+    _unload_slot("model_te_hed")
 
 
 class InsightFaceModel:
@@ -606,13 +366,6 @@ class InsightFaceModel:
             self.model.prepare(ctx_id=0, det_size=(640, 640))
 
     def run_model_instant_id(self, img: np.ndarray, res: int = 512, return_keypoints: bool = False, **kwargs) -> Tuple[Union[np.ndarray, torch.Tensor], bool]:
-        """Run the insightface model for instant_id.
-        Arguments:
-            - img: Input image in any size.
-            - res: Resolution used to resize image.
-            - return_keypoints: Whether to return keypoints image or face embedding.
-        """
-
         def draw_kps(img: np.ndarray, kps, color_list=[(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255)]):
             stickwidth = 4
             limbSeq = np.array([[0, 2], [1, 2], [3, 2], [4, 2]])
@@ -647,15 +400,13 @@ class InsightFaceModel:
         img, remove_pad = resize_image_with_pad(img, res)
         face_info = self.model.get(img)
         if not face_info:
-            raise Exception(f"Insightface: No face found in image.")
+            raise Exception("Insightface: No face found in image.")
         if len(face_info) > 1:
-            print("Insightface: More than one face is detected in the image. " f"Only the biggest one will be used.")
-        # only use the maximum face
+            print("Insightface: More than one face is detected in the image. Only the biggest one will be used.")
         face_info = sorted(face_info, key=lambda x: (x["bbox"][2] - x["bbox"][0]) * x["bbox"][3] - x["bbox"][1])[-1]
         if return_keypoints:
             return remove_pad(draw_kps(img, face_info["kps"])), True
-        else:
-            return torch.from_numpy(face_info["embedding"]), False
+        return torch.from_numpy(face_info["embedding"]), False
 
 
 g_insight_face_instant_id_model = InsightFaceModel(face_analysis_model_name="antelopev2")
