@@ -113,7 +113,10 @@ def _cache(record: FileRecord) -> str:
 
 
 def _etag(record: FileRecord, extra: str = "") -> str:
-    stat = os.stat(record.path)
+    try:
+        stat = os.stat(record.path)
+    except OSError as error:
+        raise HTTPException(status_code=404, detail=f"no file {record.id!r}") from error
     return f'"{record.id}-{int(stat.st_mtime)}-{stat.st_size}{extra}"'
 
 

@@ -86,7 +86,7 @@ def reload_model(services: ServicesDep, body: m.ModelReloadRequest | None = None
             services.bus.publish("model.loaded", model=model, error=str(error) or type(error).__name__)
             raise HTTPException(status_code=422, detail=f"the model was not loaded: {error}") from error
     services.bus.publish("model.loaded", model=model)
-    return {"ok": True, "message": loaded_model()}
+    return {"ok": True, "message": services.bridge.loaded_model()}
 
 
 def loaded_weights() -> list[dict[str, Any]]:
@@ -106,8 +106,8 @@ def loaded_weights() -> list[dict[str, Any]]:
 
 
 @router.get("/models/loaded", response_model=m.LoadedModels, summary="The checkpoint and the weights in memory (UNet, VAE, text encoders) with their size and device")
-def loaded_models() -> dict[str, Any]:
-    return {"checkpoint": loaded_model(), "items": loaded_weights()}
+def loaded_models(services: ServicesDep) -> dict[str, Any]:
+    return {"checkpoint": services.bridge.loaded_model(), "items": loaded_weights()}
 
 
 class CheckpointHasher:
@@ -233,6 +233,7 @@ class _LicenseParser(html.parser.HTMLParser):
 
 
 _licenses_cache: tuple[float, dict[str, Any]] | None = None
+_licenses_lock = threading.Lock()
 
 
 def parse_licenses(text: str) -> dict[str, Any]:
@@ -260,10 +261,11 @@ def licenses() -> dict[str, Any]:
         mtime = os.path.getmtime(path)
     except OSError:
         return {"groups": []}
-    if _licenses_cache is None or _licenses_cache[0] != mtime:
-        with open(path, encoding="utf-8") as file:
-            _licenses_cache = (mtime, parse_licenses(file.read()))
-    return _licenses_cache[1]
+    with _licenses_lock:
+        if _licenses_cache is None or _licenses_cache[0] != mtime:
+            with open(path, encoding="utf-8") as file:
+                _licenses_cache = (mtime, parse_licenses(file.read()))
+        return _licenses_cache[1]
 
 
 # endregion

@@ -309,7 +309,9 @@ class Auth:
                 try:
                     self.revoked_path.parent.mkdir(parents=True, exist_ok=True)
                     temp = self.revoked_path.with_suffix(".tmp")
-                    temp.write_text(json.dumps(revoked))
+                    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                        handle.write(json.dumps(revoked))
                     os.replace(temp, self.revoked_path)
                     st = self.revoked_path.stat()
                     self._revoked_stat = (st.st_mtime_ns, st.st_size)

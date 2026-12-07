@@ -753,7 +753,7 @@ class JobQueue:
         once."""
 
         with self._cv:
-            if job_id not in self._interrupted and bool(_option("interrupt_after_current", False)):
+            if job_id not in self._interrupted and bool(self.option("interrupt_after_current", False)):
                 self._after_current.add(job_id)
         self._signal(job_id, self._interrupted)
 

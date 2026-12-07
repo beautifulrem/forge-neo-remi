@@ -44,7 +44,7 @@ _COMPARATOR_RE = re.compile(r"^(?P<op>==|!=|>=|<=|>|<|\^|~|=)?\s*(?P<ver>.+)$")
 _OPERATOR_SPACE_RE = re.compile(r"(==|!=|>=|<=|[<>=^~])\s+")
 
 
-@dataclass(frozen=True, order=True)
+@dataclass(frozen=True)
 class SemVer:
     major: int
     minor: int = 0
@@ -57,6 +57,18 @@ class SemVer:
 
     def core_tuple(self) -> tuple[int, int, int]:
         return (self.major, self.minor, self.patch)
+
+    def __lt__(self, other: object) -> bool:
+        return _compare(self, other) < 0 if isinstance(other, SemVer) else NotImplemented
+
+    def __le__(self, other: object) -> bool:
+        return _compare(self, other) <= 0 if isinstance(other, SemVer) else NotImplemented
+
+    def __gt__(self, other: object) -> bool:
+        return _compare(self, other) > 0 if isinstance(other, SemVer) else NotImplemented
+
+    def __ge__(self, other: object) -> bool:
+        return _compare(self, other) >= 0 if isinstance(other, SemVer) else NotImplemented
 
 
 def parse_semver(text: str) -> SemVer:
@@ -75,12 +87,12 @@ def parse_semver(text: str) -> SemVer:
     )
 
 
-def _prerelease_key(prerelease: str) -> tuple[tuple[int, int | str], ...]:
+def _prerelease_key(prerelease: str) -> tuple[tuple[int, int, str], ...]:
     """SemVer precedence of a prerelease: identifier by identifier, numbers as numbers and
     below words (``rc.9`` < ``rc.10``, ``9`` < ``alpha``); a shorter run of equal identifiers
     comes first (``alpha`` < ``alpha.1``)."""
 
-    return tuple((0, int(part)) if part.isdigit() else (1, part) for part in prerelease.split("."))
+    return tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in prerelease.split("."))
 
 
 def _compare(left: SemVer, right: SemVer) -> int:

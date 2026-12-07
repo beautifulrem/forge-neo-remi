@@ -821,6 +821,7 @@ class _IndexCache:
 
 
 _index_cache: _IndexCache | None = None
+_index_cache_lock = threading.Lock()
 
 
 _NON_PUBLIC_INDEX_MSG = "the index URL must be a public internet address (a local index can be set with WEBUI_EXTENSIONS_INDEX)"
@@ -945,10 +946,13 @@ def load_index(url: str | None = None, *, refresh: bool = False, opener: Callabl
 
     check_access()  # the server fetches a URL the client names
     url = (url or "").strip() or default_index_url()
-    cache = _index_cache
+    with _index_cache_lock:
+        cache = _index_cache
     if refresh or cache is None or cache.url != url or time.time() - cache.fetched > INDEX_CACHE_SECONDS:
         data = fetch_index(url, opener=opener, public=url != default_index_url())
-        cache = _index_cache = _IndexCache(url, time.time(), data)
+        cache = _IndexCache(url, time.time(), data)
+        with _index_cache_lock:
+            _index_cache = cache
     return {"url": url, "fetched_at": iso(cache.fetched), **index_entries(cache.data)}
 
 

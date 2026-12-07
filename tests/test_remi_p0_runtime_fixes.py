@@ -138,3 +138,92 @@ def test_qwen_image_clip_target_handles_transformer_prefix() -> None:
     }
     assert q.clip_target(sd) == {"qwen25_7b.transformer": "text_encoder"}
     assert "text_encoders.qwen25_7b.logit_scale" not in sd
+
+
+def test_path_is_parent_rejects_sibling_prefix(tmp_path: Path) -> None:
+    from modules.extra_networks_pages import path_is_parent
+
+    parent = tmp_path / "lora"
+    sibling = tmp_path / "lora-evil" / "bad.safetensors"
+    child = parent / "good.safetensors"
+    assert path_is_parent(str(parent), str(child)) is True
+    assert path_is_parent(str(parent), str(sibling)) is False
+
+
+def test_recipe_list_caps_query_terms_against_sqlite_var_limit(tmp_path: Path) -> None:
+    from remi.recipes import RecipeStore
+
+    store = RecipeStore(tmp_path / "recipes.sqlite")
+    try:
+        store.create("Test Recipe", description="alpha beta")
+        long_query = " ".join(f"w{i}" for i in range(300))
+        # Must not raise sqlite3.OperationalError: too many SQL variables
+        assert store.list(query=long_query) == []
+    finally:
+        store.close()
+
+
+def test_mflux_command_passes_model_as_single_option_token() -> None:
+    from remi.worker.mlx_sidecar import build_mflux_command
+    from remi.worker.protocol import JobEnvelope
+
+    cmd = build_mflux_command(JobEnvelope(job_id="m1", seq=1, tab="txt2img", core={"prompt": "hi"}, model_checkpoint="--inject"), Path("out.png"))
+    assert "--model=--inject" in cmd
+    assert "--inject" not in cmd
+
+
+def test_semver_comparison_operators_follow_semver_precedence() -> None:
+    from remi.ui.version import SemVer
+
+    assert SemVer(1, 0, 0, "alpha") < SemVer(1, 0, 0)
+    assert SemVer(1, 0, 0, "rc.9") < SemVer(1, 0, 0, "rc.10")
+    assert SemVer(1, 0, 0) > SemVer(1, 0, 0, "rc.10")
+    assert SemVer(1, 0, 0, "alpha") <= SemVer(1, 0, 0, "alpha")
+    assert SemVer(1, 0, 0) >= SemVer(1, 0, 0, "beta")
+
+
+def test_extra_page_provider_does_not_leak_pages() -> None:
+    import gc
+    import weakref
+
+    from remi.networks import ExtraPageProvider
+
+    class _DummyPage:
+        title = "Custom"
+        name = "custom"
+        extra_networks_tabname = "custom"
+
+    page = _DummyPage()
+    ref = weakref.ref(page)
+    adapter = ExtraPageProvider.for_page(page)
+    assert ExtraPageProvider.for_page(page) is adapter
+    del adapter, page
+    gc.collect()
+    assert ref() is None
+
+
+def test_read_chants_rejects_bool_color(tmp_path: Path) -> None:
+    import json
+
+    from remi.prompt_tools.sources import read_chants
+
+    p = tmp_path / "chants.json"
+    p.write_text(json.dumps([{"name": "c", "content": "a", "color": True}, {"name": "d", "content": "b", "color": 2}]), encoding="utf-8")
+    chants = read_chants(str(p))
+    assert [c.color for c in chants] == [None, 2]
+
+
+def test_auth_revoke_creates_file_with_private_permissions(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    from remi.server.auth import Auth
+
+    revoked = tmp_path / "revoked.json"
+    auth = Auth({"alice": "secret"}, secret=b"x" * 32, revoked_path=revoked)
+    token = auth.issue("alice")
+    auth.revoke(token)
+    assert revoked.exists()
+    if os.name != "nt":
+        assert stat.S_IMODE(revoked.stat().st_mode) == 0o600
+

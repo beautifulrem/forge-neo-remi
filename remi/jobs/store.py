@@ -480,7 +480,7 @@ class JobStore(SqliteStore):
         limit = min(max(int(limit), 1), 200)
         with self._lock:
             total = self._db.execute(f"SELECT COUNT(*) FROM jobs WHERE {filters}", args).fetchone()[0]
-        jobs = self._fetch(f"SELECT {_COLUMNS} FROM jobs WHERE {page} ORDER BY created DESC, seq DESC LIMIT ?", [*page_args, limit + 1])
+            jobs = self._fetch(f"SELECT {_COLUMNS} FROM jobs WHERE {page} ORDER BY created DESC, seq DESC LIMIT ?", [*page_args, limit + 1])
         next_cursor = encode_cursor(repr(jobs[limit - 1].created), jobs[limit - 1].seq) if len(jobs) > limit else None
         return jobs[:limit], next_cursor, total
 

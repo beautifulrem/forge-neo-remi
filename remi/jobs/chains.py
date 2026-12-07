@@ -185,7 +185,9 @@ class ChainRunner:
         if self._unhook_busy is not None:
             self._unhook_busy()
             self._unhook_busy = None
-        for thread in list(self._threads):
+        with self._lock:
+            threads = list(self._threads)
+        for thread in threads:
             thread.join(timeout=10)
         self.store.close()
 
@@ -200,9 +202,12 @@ class ChainRunner:
         """Wait for inline stages (prompt upsampling) running in the background."""
 
         deadline = time.monotonic() + timeout
-        for thread in list(self._threads):
+        with self._lock:
+            threads = list(self._threads)
+        for thread in threads:
             thread.join(timeout=max(0.0, deadline - time.monotonic()))
-        return not any(thread.is_alive() for thread in self._threads)
+        with self._lock:
+            return not any(thread.is_alive() for thread in self._threads)
 
     def _fingerprint(self, salt: str = "", *, model: str | None = None) -> str:
         fp = self.model_fingerprint() if model is None else model
@@ -212,7 +217,9 @@ class ChainRunner:
         # the model is in place now (a pick held while the job waited was applied just before);
         # settings changed while it runs need not have reached it, so this is the fingerprint it ran with
         if job.meta.get("chain_id"):
-            self._run_fingerprints[job.id] = self.model_fingerprint()
+            fp = self.model_fingerprint()
+            with self._lock:
+                self._run_fingerprints[job.id] = fp
 
     def _stage_hash(
         self,
@@ -731,7 +738,8 @@ class ChainRunner:
         except Exception:
             log.exception("prompt upsampling stage of chain %s", chain_id)
         finally:
-            self._threads.discard(threading.current_thread())
+            with self._lock:
+                self._threads.discard(threading.current_thread())
 
     def _stage_running(self, chain_id: str, stage_index: int, stage_hash: str, started: float) -> bool:
         """Whether this run of the stage is still the one wanted. A re-run of the
@@ -749,8 +757,8 @@ class ChainRunner:
         (also with a cancelled copy of a queued job that was deleted)."""
 
         should_advance = False
-        run_fingerprint = self._run_fingerprints.pop(job.id, None)
         with self._lock:
+            run_fingerprint = self._run_fingerprints.pop(job.id, None)
             found = self.store.find_stage_by_job(job.id)
             if found is None:
                 return

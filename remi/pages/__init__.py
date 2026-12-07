@@ -352,16 +352,20 @@ class Page:
             held = False
             try:
                 if prepare is not None:
-                    task.state = "running"
+                    with task._lock:
+                        task.state = "running"
                     prepare(task)
                 if lock is not None:
                     if not lock.acquire(blocking=False):
+                        with task._lock:
+                            task.state = "queued"
                         task.progress(text="Waiting for the current generation to finish…")
                         while not lock.acquire(timeout=0.5):
                             task.check()
                     held = True
                 task.check()
-                task.state = "running"
+                with task._lock:
+                    task.state = "running"
                 result = check_patch(work(task) or {})
             except TaskCancelled:
                 task._finish("cancelled", result=ui.toast("Cancelled", "info"))

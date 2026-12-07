@@ -41,7 +41,12 @@ def quote_js(s: str) -> str:
 
 
 def path_is_parent(parent_path, child_path) -> bool:
-    return os.path.abspath(child_path).startswith(os.path.abspath(parent_path))
+    parent_abs = os.path.abspath(parent_path)
+    child_abs = os.path.abspath(child_path)
+    try:
+        return os.path.commonpath([parent_abs, child_abs]) == parent_abs
+    except ValueError:
+        return False
 
 
 class ExtraNetworksPage:

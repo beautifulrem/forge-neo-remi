@@ -811,19 +811,17 @@ class GalleryIndex(SqliteStore):
         return board
 
     def update_board(self, board_id: str, *, name: str | None = None, description: str | None = None, color: Any = ...) -> dict[str, Any]:
-        existing = self.get_board(board_id)
-        if existing is None:
-            raise BoardError(f"no board {board_id!r}", status=404)
-        new_name = existing["name"]
-        if name is not None:
-            new_name = _board_name(name)
-        new_desc = existing["description"] if description is None else description.strip()[:1000]
-        if color is ...:
-            new_color = existing["color"]
-        else:
-            new_color = color.strip()[:32] if isinstance(color, str) and color.strip() else None
-        now = time.time()
-        with self._lock:
+        with self._lock, transaction(self._db):
+            existing = self.get_board(board_id)
+            if existing is None:
+                raise BoardError(f"no board {board_id!r}", status=404)
+            new_name = existing["name"] if name is None else _board_name(name)
+            new_desc = existing["description"] if description is None else description.strip()[:1000]
+            if color is ...:
+                new_color = existing["color"]
+            else:
+                new_color = color.strip()[:32] if isinstance(color, str) and color.strip() else None
+            now = time.time()
             try:
                 self._db.execute(
                     "UPDATE boards SET name = ?, description = ?, color = ?, updated = ? WHERE id = ?",
@@ -831,7 +829,7 @@ class GalleryIndex(SqliteStore):
                 )
             except sqlite3.IntegrityError as error:
                 raise BoardError(f"a board named {new_name!r} already exists", status=409) from error
-        board = self.get_board(board_id)
+            board = self.get_board(board_id)
         assert board is not None
         return board
 

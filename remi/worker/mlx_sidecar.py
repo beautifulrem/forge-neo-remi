@@ -147,8 +147,7 @@ def build_mflux_command(envelope: JobEnvelope, output_path: Path, *, quantize: i
 
     cmd = [
         shutil.which("mflux-generate") or "mflux-generate",
-        "--model",
-        model_name,
+        f"--model={model_name}",  # one item: a model name starting with "-" is not read as an option
         f"--prompt={prompt}",  # one item: a prompt starting with "-" is not read as an option
         "--width",
         str(width),

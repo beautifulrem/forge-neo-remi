@@ -461,10 +461,10 @@ class SubprocessWorker(_BaseWorker):
                         self._state = "idle"
 
     def _handle_crash(self, job_id: str, returncode: int | None, proc: subprocess.Popen[bytes] | None, *, detail: str | None = None) -> WorkerResult:
+        self._terminate_proc(proc, timeout=1.0)
         stderr_hint = ""
         if proc is not None:
             stderr_hint = _pipes(proc).stderr_tail(2000).strip()[-300:]
-        self._terminate_proc(proc, timeout=1.0)
         with self._lock:
             if self._proc is proc:
                 self._proc = None

@@ -257,18 +257,19 @@ class PromptToolsStore(SqliteStore):
         clause = f"WHERE {' AND '.join(where)}" if where else ""
         offset = decode_offset(cursor)
         limit = min(max(int(limit), 1), 200)
-        if field in ("prompt", "negative"):
-            column = "prompt" if field == "prompt" else "negative"
-            base = f"SELECT id, tab, prompt, negative, name, created, MAX(last_used) AS last_used, SUM(uses) AS uses FROM history {clause} GROUP BY {column}"
-            count_row = self._one(f"SELECT COUNT(*) AS n FROM ({base})", params)
-            assert count_row is not None
-            total = count_row["n"]
-            rows = self._all(f"{base} ORDER BY last_used DESC LIMIT ? OFFSET ?", (*params, limit, offset))
-        else:
-            count_row = self._one(f"SELECT COUNT(*) AS n FROM history {clause}", params)
-            assert count_row is not None
-            total = count_row["n"]
-            rows = self._all(f"SELECT * FROM history {clause} ORDER BY last_used DESC LIMIT ? OFFSET ?", (*params, limit, offset))
+        with self._lock:
+            if field in ("prompt", "negative"):
+                column = "prompt" if field == "prompt" else "negative"
+                base = f"SELECT id, tab, prompt, negative, name, created, MAX(last_used) AS last_used, SUM(uses) AS uses FROM history {clause} GROUP BY {column}"
+                count_row = self._one(f"SELECT COUNT(*) AS n FROM ({base})", params)
+                assert count_row is not None
+                total = count_row["n"]
+                rows = self._all(f"{base} ORDER BY last_used DESC LIMIT ? OFFSET ?", (*params, limit, offset))
+            else:
+                count_row = self._one(f"SELECT COUNT(*) AS n FROM history {clause}", params)
+                assert count_row is not None
+                total = count_row["n"]
+                rows = self._all(f"SELECT * FROM history {clause} ORDER BY last_used DESC LIMIT ? OFFSET ?", (*params, limit, offset))
         next_cursor = encode_cursor(offset + limit) if offset + limit < total else None
         return [self._history_item(row) for row in rows], next_cursor, int(total)
 
@@ -329,12 +330,13 @@ class PromptToolsStore(SqliteStore):
     def create_collection(self, name: str) -> dict[str, Any]:
         name = _collection_name(name)
         collection_id = _new_id()
+        now = time.time()
         try:
             with self._tx() as db:
-                db.execute("INSERT INTO collections (id, name, created) VALUES (?, ?, ?)", (collection_id, name, time.time()))
+                db.execute("INSERT INTO collections (id, name, created) VALUES (?, ?, ?)", (collection_id, name, now))
         except sqlite3.IntegrityError as error:
             raise StoreError(Sentence("a collection named {{name}} already exists", name=name), 409) from error
-        return {"id": collection_id, "name": name, "created": time.time(), "count": 0}
+        return {"id": collection_id, "name": name, "created": now, "count": 0}
 
     def rename_collection(self, collection_id: str, name: str) -> None:
         name = _collection_name(name)
@@ -394,10 +396,11 @@ class PromptToolsStore(SqliteStore):
         clause, params = self._favorite_query(collection_id=collection_id, all_collections=all_collections, kinds=kinds, query=query)
         offset = decode_offset(cursor)
         limit = min(max(int(limit), 1), 500)
-        count_row = self._one(f"SELECT COUNT(*) AS n FROM favorites {clause}", params)
-        assert count_row is not None
-        total = int(count_row["n"])
-        rows = self._all(f"SELECT * FROM favorites {clause} ORDER BY position, created LIMIT ? OFFSET ?", (*params, limit, offset))
+        with self._lock:
+            count_row = self._one(f"SELECT COUNT(*) AS n FROM favorites {clause}", params)
+            assert count_row is not None
+            total = int(count_row["n"])
+            rows = self._all(f"SELECT * FROM favorites {clause} ORDER BY position, created LIMIT ? OFFSET ?", (*params, limit, offset))
         next_cursor = encode_cursor(offset + limit) if offset + limit < total else None
         return [self._favorite_item(row) for row in rows], next_cursor, total
 

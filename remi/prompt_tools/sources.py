@@ -305,7 +305,7 @@ def read_chants(path: str) -> list[Chant]:
         if not isinstance(item, dict) or not item.get("name") or not item.get("content"):
             continue
         color = item.get("color")
-        chants.append(Chant(str(item["name"]), str(item["content"]).strip(), str(item.get("terms") or ""), color if isinstance(color, int) else None))
+        chants.append(Chant(str(item["name"]), str(item["content"]).strip(), str(item.get("terms") or ""), color if isinstance(color, int) and not isinstance(color, bool) else None))
     return chants
 
 

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from remi.files import FileStore
-from remi.sqlite_util import SqliteStore, like_pattern, transaction
+from remi.sqlite_util import SqliteStore, like_pattern, like_terms, transaction
 from remi.ui.errors import DomainError
 from remi.ui.sentence import Sentence
 
@@ -284,10 +284,10 @@ class RecipeStore(SqliteStore):
             where.append("capabilities LIKE ? ESCAPE '\\'")
             args.append(like_pattern(capability.strip()))
         if query:
-            for term in query.split():
-                if term.strip() and term.isascii():
+            for pattern in like_terms(query):
+                if pattern.isascii():
                     where.append("(name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR model_family LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR capabilities LIKE ? ESCAPE '\\')")
-                    args.extend([like_pattern(term)] * 5)
+                    args.extend([pattern] * 5)
         with self._lock:
             rows = self._db.execute(
                 f"SELECT {_COLUMNS} FROM recipes WHERE {' AND '.join(where)} ORDER BY updated DESC, name ASC",

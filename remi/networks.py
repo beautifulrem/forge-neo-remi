@@ -562,22 +562,33 @@ class ExtraPageProvider:
     """An ``ExtraNetworksPage`` of an extension as a kind (generic adapter
     of ``list_items()`` / ``refresh()``)."""
 
-    _adapters: dict[int, ExtraPageProvider] = {}
+    _adapters: weakref.WeakKeyDictionary[Any, ExtraPageProvider] = weakref.WeakKeyDictionary()
+    _adapters_lock = threading.Lock()
 
-    def __init__(self, page: Any) -> None:
-        self.page = page
+    def __init__(self, page: Any, *, _weak: bool = False) -> None:
+        self._page_ref: weakref.ref[Any] | None = weakref.ref(page) if _weak else None
+        self._page_strong: Any = None if _weak else page
         title = str(getattr(page, "title", None) or getattr(page, "name", "Extra networks"))
         self.kind = _slug(str(getattr(page, "extra_networks_tabname", None) or title))
         if self.kind in BUILTIN_KINDS:
             self.kind = f"page_{self.kind}"
         self.info = KindInfo(self.kind, title, "prompt" if getattr(page, "allow_prompt", True) else "none", bool(getattr(page, "allow_negative_prompt", False)))
 
+    @property
+    def page(self) -> Any:
+        return self._page_ref() if self._page_ref is not None else self._page_strong
+
     @classmethod
     def for_page(cls, page: Any) -> ExtraPageProvider:
-        adapter = cls._adapters.get(id(page))
-        if adapter is None or adapter.page is not page:
-            adapter = cls._adapters[id(page)] = cls(page)
-        return adapter
+        with cls._adapters_lock:
+            try:
+                adapter = cls._adapters.get(page)
+            except TypeError:
+                return cls(page)
+            if adapter is None:
+                adapter = cls(page, _weak=True)
+                cls._adapters[page] = adapter
+            return adapter
 
     def refresh(self) -> None:
         # The page's file cache (``ExtraNetworksPage.lister``) is cleared on
@@ -688,6 +699,7 @@ class Filters:
 
 
 _indexes: weakref.WeakSet[NetworkIndex] = weakref.WeakSet()
+_indexes_lock = threading.Lock()
 
 
 def notify_changed(*kinds: str) -> None:
@@ -695,7 +707,9 @@ def notify_changed(*kinds: str) -> None:
     every index forgets those kinds, lists them again when asked and tells
     its clients (``networks.changed``)."""
 
-    for index in list(_indexes):
+    with _indexes_lock:
+        snapshot = list(_indexes)
+    for index in snapshot:
         index.invalidate(*kinds)
         index.changed(*kinds)
 
@@ -770,7 +784,8 @@ class NetworkIndex:
         """bumped by :meth:`invalidate`: a listing started before is not kept"""
         self.cache_dir = Path(files.root) / "networks"
         self.placeholders = PlaceholderCache(self.cache_dir / "placeholders.json")
-        _indexes.add(self)
+        with _indexes_lock:
+            _indexes.add(self)
 
     # region Kinds
 
