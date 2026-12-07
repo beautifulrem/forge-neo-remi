@@ -193,17 +193,12 @@ class AfterDetailerScript(scripts.Script):
 
         return world_flags(values, getattr(self, "num_models", num_models()))
 
-    def _init_controlnet(self):
-        assert self.controlnet_ext is None
-
-        try:
-            self.controlnet_ext = ControlNetExt()
-        except Exception as e:
-            errors.display(e, "init_controlnet")
-
     def update_controlnet_args(self, p: "P", args: ADetailerArgs):
         if self.controlnet_ext is None:
-            self._init_controlnet()
+            try:
+                self.controlnet_ext = ControlNetExt()
+            except Exception as e:
+                errors.display(e, "init_controlnet")
 
         if self.controlnet_ext is not None and args.ad_controlnet_model != "None":
             self.controlnet_ext.update_scripts_args(
@@ -307,9 +302,6 @@ class AfterDetailerScript(scripts.Script):
     def _pick_at(items: Sequence[Any], i: int, default: Any) -> Any:
         return items[i % len(items)] if items else default
 
-    def prompt_blank_replacement(self, all_prompts: list[str], i: int, default: str) -> str:
-        return self._pick_at(all_prompts, i, default)
-
     def _get_prompt(
         self,
         ad_prompt: str,
@@ -319,7 +311,7 @@ class AfterDetailerScript(scripts.Script):
         replacements: list["PromptSR"],
     ) -> list[str]:
         prompts = re.split(r"\s*\[SEP\]\s*", ad_prompt)
-        blank_replacement = self.prompt_blank_replacement(all_prompts, i, default)
+        blank_replacement = self._pick_at(all_prompts, i, default)
         for n in range(len(prompts)):
             if not prompts[n]:
                 prompts[n] = blank_replacement
@@ -331,83 +323,15 @@ class AfterDetailerScript(scripts.Script):
 
     def get_prompt(self, p: "P", args: ADetailerArgs) -> tuple[list[str], list[str]]:
         i = get_i(p)
-        prompt_sr = p._ad_xyz_prompt_sr if hasattr(p, "_ad_xyz_prompt_sr") else []
-
-        prompt = self._get_prompt(
-            ad_prompt=args.ad_prompt,
-            all_prompts=p.all_prompts,
-            i=i,
-            default=p.prompt,
-            replacements=prompt_sr,
-        )
-        negative_prompt = self._get_prompt(
-            ad_prompt=args.ad_negative_prompt,
-            all_prompts=p.all_negative_prompts,
-            i=i,
-            default=p.negative_prompt,
-            replacements=prompt_sr,
+        prompt_sr = getattr(p, "_ad_xyz_prompt_sr", [])
+        return (
+            self._get_prompt(args.ad_prompt, p.all_prompts, i, p.prompt, prompt_sr),
+            self._get_prompt(args.ad_negative_prompt, p.all_negative_prompts, i, p.negative_prompt, prompt_sr),
         )
 
-        return prompt, negative_prompt
-
-    def get_seed(self, p: "P") -> tuple[int, int]:
+    def _seed_pair(self, p: "P") -> tuple[int, int]:
         i = get_i(p)
         return self._pick_at(p.all_seeds, i, p.seed), self._pick_at(p.all_subseeds, i, p.subseed)
-
-    def get_width_height(self, p: "P", args: ADetailerArgs) -> tuple[int, int]:
-        if args.ad_use_inpaint_width_height:
-            width = args.ad_inpaint_width
-            height = args.ad_inpaint_height
-        elif hasattr(p, "_ad_orig"):
-            width = p._ad_orig.width
-            height = p._ad_orig.height
-        else:
-            width = p.width
-            height = p.height
-
-        return width, height
-
-    def get_steps(self, p: "P", args: ADetailerArgs) -> int:
-        if args.ad_use_steps:
-            return args.ad_steps
-        if hasattr(p, "_ad_orig"):
-            return p._ad_orig.steps
-        return p.steps
-
-    def get_cfg_scale(self, p: "P", args: ADetailerArgs) -> float:
-        return args.ad_cfg_scale if args.ad_use_cfg_scale else p.cfg_scale
-
-    def get_sampler(self, p: "P", args: ADetailerArgs) -> str:
-        if args.ad_use_sampler:
-            if args.ad_sampler == "Use same sampler":
-                return p.sampler_name
-            return args.ad_sampler
-        if hasattr(p, "_ad_orig"):
-            return p._ad_orig.sampler_name
-        return p.sampler_name
-
-    def get_scheduler(self, p: "P", args: ADetailerArgs) -> str:
-        if (not args.ad_use_sampler) or args.ad_scheduler == "Use same scheduler":
-            return getattr(p, "scheduler", "Automatic")
-
-        return args.ad_scheduler
-
-    def get_override_settings(self, args: ADetailerArgs) -> dict[str, Any]:
-        d = {}
-
-        if args.ad_use_checkpoint and args.ad_checkpoint is not None:
-            d["sd_model_checkpoint"] = args.ad_checkpoint
-
-        if args.ad_use_vae and args.ad_vae is not None:
-            if (name := args.ad_vae) == "None":
-                d["sd_vae"] = name
-            else:
-                d["sd_vae"] = vae_dict[name]
-
-        return d
-
-    def get_initial_noise_multiplier(self, args: ADetailerArgs) -> float:
-        return args.ad_noise_multiplier if args.ad_use_noise_multiplier else None
 
     @staticmethod
     def infotext(p: "P") -> str:
@@ -470,14 +394,19 @@ class AfterDetailerScript(scripts.Script):
     def get_i2i_p(
         self, p: "P", args: ADetailerArgs, image: Image.Image
     ) -> StableDiffusionProcessingImg2Img:
-        seed, subseed = self.get_seed(p)
-        width, height = self.get_width_height(p, args)
-        steps = self.get_steps(p, args)
-        cfg_scale = self.get_cfg_scale(p, args)
-        initial_noise_multiplier = self.get_initial_noise_multiplier(args)
-        sampler_name = self.get_sampler(p, args)
-        scheduler = self.get_scheduler(p, args)
-        override_settings = self.get_override_settings(args)
+        seed, subseed = self._seed_pair(p)
+        orig = getattr(p, "_ad_orig", p)
+        width, height = (args.ad_inpaint_width, args.ad_inpaint_height) if args.ad_use_inpaint_width_height else (orig.width, orig.height)
+        steps = args.ad_steps if args.ad_use_steps else orig.steps
+        cfg_scale = args.ad_cfg_scale if args.ad_use_cfg_scale else p.cfg_scale
+        initial_noise_multiplier = args.ad_noise_multiplier if args.ad_use_noise_multiplier else None
+        sampler_name = (p.sampler_name if args.ad_sampler == "Use same sampler" else args.ad_sampler) if args.ad_use_sampler else orig.sampler_name
+        scheduler = getattr(p, "scheduler", "Automatic") if (not args.ad_use_sampler) or args.ad_scheduler == "Use same scheduler" else args.ad_scheduler
+        override_settings: dict[str, Any] = {}
+        if args.ad_use_checkpoint and args.ad_checkpoint is not None:
+            override_settings["sd_model_checkpoint"] = args.ad_checkpoint
+        if args.ad_use_vae and args.ad_vae is not None:
+            override_settings["sd_vae"] = "None" if args.ad_vae == "None" else vae_dict[args.ad_vae]
 
         i2i = StableDiffusionProcessingImg2Img(
             init_images=[image],
@@ -536,7 +465,7 @@ class AfterDetailerScript(scripts.Script):
             return
 
         save_prompt = self._pick_at(p.all_prompts, get_i(p), p.prompt)
-        seed, _ = self.get_seed(p)
+        seed, _ = self._seed_pair(p)
 
         ad_save_images_dir: str = opts.data.get("ad_save_images_dir", "")
 
@@ -564,11 +493,6 @@ class AfterDetailerScript(scripts.Script):
             raise ValueError(msg)
         return download_model(name, mapping[name])
 
-    def sort_bboxes(self, pred: PredictOutput) -> PredictOutput:
-        sortby = opts.data.get("ad_bbox_sortby", BBOX_SORTBY[0])
-        sortby_idx = BBOX_SORTBY.index(sortby)
-        return sort_bboxes(pred, sortby_idx)
-
     def pred_preprocessing(
         self, p: "P", pred: PredictOutput, args: ADetailerArgs
     ) -> tuple[list[Image.Image], list[Sequence[Any]]]:
@@ -578,7 +502,7 @@ class AfterDetailerScript(scripts.Script):
 
         pred = filter_by_ratio(pred, args.ad_mask_min_ratio, args.ad_mask_max_ratio)
         pred = filter_k_by(pred, k=args.ad_mask_k, by=args.ad_mask_filter_method)
-        pred = self.sort_bboxes(pred)
+        pred = sort_bboxes(pred, BBOX_SORTBY.index(opts.data.get("ad_bbox_sortby", BBOX_SORTBY[0])))
 
         masks, bboxes = [], []
         for mask, bbox in zip(pred.masks, pred.bboxes):
@@ -606,7 +530,8 @@ class AfterDetailerScript(scripts.Script):
 
         if masks and is_img2img_inpaint(p) and is_inpaint_only_masked(p):
             image_mask = self.get_image_mask(p)
-            kept = [(mask, bbox) for mask, bbox in zip(masks, bboxes) if self.inpaint_mask_filter(image_mask, [mask])]
+            assert all(image_mask.size == mask.size for mask in masks)
+            kept = [(mask, bbox) for mask, bbox in zip(masks, bboxes) if has_intersection(image_mask, mask)]
             masks, bboxes = [mask for mask, _ in kept], [bbox for _, bbox in kept]
             if len(masks) == 0:
                 print('No detected mask within "Only masked" Inpaint area...')
@@ -636,21 +561,7 @@ class AfterDetailerScript(scripts.Script):
 
     @staticmethod
     def get_i2i_init_image(p, pp: scripts.PostprocessImageArgs):
-        if is_skip_img2img(p):
-            return p.init_images[0]
-        return pp.image
-
-    @staticmethod
-    def get_each_tab_seed(seed: int, i: int):
-        use_same_seed = opts.data.get("ad_same_seed_for_each_tab", False)
-        return seed if use_same_seed else seed + i
-
-    @staticmethod
-    def inpaint_mask_filter(
-        img2img_mask: Image.Image, ad_mask: list[Image.Image]
-    ) -> list[Image.Image]:
-        assert all(img2img_mask.size == mask.size for mask in ad_mask)
-        return [mask for mask in ad_mask if has_intersection(img2img_mask, mask)]
+        return p.init_images[0] if is_skip_img2img(p) else pp.image
 
     @staticmethod
     def get_image_mask(p: "P") -> Image.Image:
@@ -727,9 +638,10 @@ class AfterDetailerScript(scripts.Script):
         pred: PredictOutput,
         j: int,
     ):
-        seed, subseed = self.get_seed(p)
-        p2.seed = self.get_each_tab_seed(seed, j)
-        p2.subseed = self.get_each_tab_seed(subseed, j)
+        seed, subseed = self._seed_pair(p)
+        offset = 0 if opts.data.get("ad_same_seed_for_each_tab", False) else j
+        p2.seed = seed + offset
+        p2.subseed = subseed + offset
         p2.denoising_strength = self.get_dynamic_denoise_strength(
             p2.denoising_strength, pred.bboxes[j], pp.image.size
         )

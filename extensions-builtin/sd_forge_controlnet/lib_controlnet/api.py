@@ -53,22 +53,8 @@ def controlnet_api(_, app: FastAPI):
 
     @app.get("/controlnet/control_types")
     async def control_types():
-        def format_control_type(
-            filtered_preprocessor_list,
-            filtered_model_list,
-            default_option,
-            default_model,
-        ):
-            control_dict = {
-                "module_list": filtered_preprocessor_list,
-                "model_list": filtered_model_list,
-                "default_option": default_option,
-                "default_model": default_model,
-            }
-
-            return control_dict
-
-        return {"control_types": {control_type: format_control_type(*select_control_type(control_type)) for control_type in get_all_preprocessor_tags()}}
+        keys = ("module_list", "model_list", "default_option", "default_model")
+        return {"control_types": {ct: dict(zip(keys, select_control_type(ct))) for ct in get_all_preprocessor_tags()}}
 
     @app.post("/controlnet/detect")
     async def detect(
@@ -90,32 +76,26 @@ def controlnet_api(_, app: FastAPI):
         controlnet_processor_res, controlnet_threshold_a, controlnet_threshold_b = in_sliders(processor_module, controlnet_processor_res, controlnet_threshold_a, controlnet_threshold_b)
         # -1 is "unset" (in_sliders keeps it): the preprocessor's default, as a unit's -1 becomes
         # in bound_check_params; passed on as -1 it crashed blur_gaussian (sigma -1)
-        if controlnet_processor_res == -1:
-            controlnet_processor_res = int(processor_module.slider_resolution.slider_kwargs.get("value", 512))
-        if controlnet_threshold_a == -1:
-            controlnet_threshold_a = processor_module.slider_1.slider_kwargs.get("value", 1.0)
-        if controlnet_threshold_b == -1:
-            controlnet_threshold_b = processor_module.slider_2.slider_kwargs.get("value", 1.0)
+        controlnet_processor_res, controlnet_threshold_a, controlnet_threshold_b = (
+            cast(slider.slider_kwargs.get("value", fallback)) if val == -1 else val
+            for val, slider, fallback, cast in (
+                (controlnet_processor_res, processor_module.slider_resolution, 512, int),
+                (controlnet_threshold_a, processor_module.slider_1, 1.0, lambda x: x),
+                (controlnet_threshold_b, processor_module.slider_2, 1.0, lambda x: x),
+            )
+        )
 
-        if len(controlnet_input_images) == 0:
+        if not controlnet_input_images:
             raise HTTPException(status_code=422, detail="No image selected")
 
-        logger.debug(f"Detecting {str(len(controlnet_input_images))} images with the {controlnet_module} module.")
+        logger.debug(f"Detecting {len(controlnet_input_images)} images with the {controlnet_module} module.")
 
         results = []
         poses = []
 
         for input_image in controlnet_input_images:
             img = np.array(api.decode_base64_to_image(input_image)).astype("uint8")
-
-            class JsonAcceptor:
-                def __init__(self) -> None:
-                    self.value = None
-
-                def accept(self, json_dict: dict) -> None:
-                    self.value = json_dict
-
-            json_acceptor = JsonAcceptor()
+            pose_buf: list[dict] = []
 
             results.append(
                 processor_module(
@@ -123,13 +103,13 @@ def controlnet_api(_, app: FastAPI):
                     resolution=controlnet_processor_res,
                     slider_1=controlnet_threshold_a,
                     slider_2=controlnet_threshold_b,
-                    json_pose_callback=json_acceptor.accept,
+                    json_pose_callback=pose_buf.append,
                 )
             )
 
             if "openpose" in controlnet_module:
-                assert json_acceptor.value is not None
-                poses.append(json_acceptor.value)
+                assert pose_buf
+                poses.append(pose_buf[-1])
 
         results64 = [encode_to_base64(img) for img in results]
         res = {"images": results64, "info": "Success"}

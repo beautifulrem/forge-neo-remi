@@ -199,6 +199,22 @@ def add_settings():
 
 on_ui_settings(add_settings)
 
+_INFOTEXT_CODEC = (
+    ("active", lambda v: bool(int(v))),
+    ("hr", lambda v: bool(int(v))),
+    ("mode", str),
+    ("amount", float),
+    ("st", float),
+    ("ed", float),
+    ("bias", float),
+    ("exp", float),
+    ("st_offset", float),
+    ("ed_offset", float),
+    ("fade", float),
+    ("smooth", lambda v: bool(int(v))),
+)
+
+
 def parse_infotext(infotext, params):
     try:
         raw = params['Detail Daemon']
@@ -208,28 +224,14 @@ def parse_infotext(infotext, params):
                 tqdm.write(f"\033[31mDetail Daemon:\033[0m Need more daemons! Go to 'Settings > Uncategorized > Detail Daemon' and increase count to {len(daemons)}.")
             dd_dict = {}
             for idx, daemon in enumerate(daemons):
-                tag, values = daemon.split(":")
-                vals = values.split(",")
-                dd_dict[f"active{idx + 1 if idx > 0 else ''}"] = bool(int(vals[0]))
-                dd_dict[f"hr{idx + 1 if idx > 0 else ''}"] = bool(int(vals[1]))
-                dd_dict[f"mode{idx + 1 if idx > 0 else ''}"] = vals[2]
-                dd_dict[f"amount{idx + 1 if idx > 0 else ''}"] = float(vals[3])
-                dd_dict[f"st{idx + 1 if idx > 0 else ''}"] = float(vals[4])
-                dd_dict[f"ed{idx + 1 if idx > 0 else ''}"] = float(vals[5])
-                dd_dict[f"bias{idx + 1 if idx > 0 else ''}"] = float(vals[6])
-                dd_dict[f"exp{idx + 1 if idx > 0 else ''}"] = float(vals[7])
-                dd_dict[f"st_offset{idx + 1 if idx > 0 else ''}"] = float(vals[8])
-                dd_dict[f"ed_offset{idx + 1 if idx > 0 else ''}"] = float(vals[9])
-                dd_dict[f"fade{idx + 1 if idx > 0 else ''}"] = float(vals[10])
-                dd_dict[f"smooth{idx + 1 if idx > 0 else ''}"] = bool(int(vals[11]))
+                vals = daemon.split(":")[1].split(",")
+                sfx = str(idx + 1) if idx > 0 else ""
+                for (key, cast), val in zip(_INFOTEXT_CODEC, vals):
+                    dd_dict[f"{key}{sfx}"] = cast(val)
             params['Detail Daemon'] = dd_dict
         else:
             # fallback to old format for backward compatibility
-            d = {}
-            for s in raw.split(','):
-                k, _, v = s.partition(':')
-                d[k.strip()] = v.strip()
-            params['Detail Daemon'] = d
+            params['Detail Daemon'] = {k.strip(): v.strip() for s in raw.split(',') for k, _, v in (s.partition(':'),)}
     except Exception:
         pass
 
@@ -365,50 +367,24 @@ class Script(scripts.Script):
         num_daemons = len(all_daemon_args) // self.tab_param_count
 
         for i in range(num_daemons):
-            start_idx = i * self.tab_param_count
-            end_idx = start_idx + self.tab_param_count
-            daemon_args = all_daemon_args[start_idx:end_idx]
-
-            active, hires, mode, start, end, bias, amount, exponent, start_offset, end_offset, fade, smooth = daemon_args
-
+            vals = dict(zip(DAEMON_PARAMS, all_daemon_args[i * self.tab_param_count : (i + 1) * self.tab_param_count]))
             # TODO? XYZ support for other channels
-            if (i == 0) :
-                mode = getattr(p, "DD_mode", mode)
-                amount = getattr(p, "DD_amount", amount)
-                start = getattr(p, "DD_start", start)
-                end = getattr(p, "DD_end", end)
-                bias = getattr(p, "DD_bias", bias)
-                exponent = getattr(p, "DD_exponent", exponent)
-                start_offset = getattr(p, "DD_start_offset", start_offset)
-                end_offset = getattr(p, "DD_end_offset", end_offset)
-                fade = getattr(p, "DD_fade", fade)
-                smooth = getattr(p, "DD_smooth", smooth)
-
-            if active:
-                daemon_schedule_params = {
-                    "start": start,
-                    "end": end,
-                    "bias": bias,
-                    "amount": amount,
-                    "exponent": exponent,
-                    "start_offset": start_offset,
-                    "end_offset": end_offset,
-                    "fade": fade,
-                    "smooth": smooth
-                }
-
+            if i == 0:
+                for param, legacy_key in LEGACY_KEYS.items():
+                    vals[param] = getattr(p, legacy_key, vals[param])
+            if vals["active"]:
                 self.daemon_data.append({
                     'name': f'Daemon {i+1}',
-                    'mode': mode,
+                    'mode': vals["mode"],
                     'schedule': None,
-                    'schedule_params': daemon_schedule_params,
-                    'hires': hires,
+                    'schedule_params': {k: vals[k] for k in DAEMON_PARAMS[3:]},
+                    'hires': vals["hires"],
                     'multiplier': .1  # Add slider for this?
                 })
-
                 text = ",".join([
-                    str(int(active)), str(int(hires)), mode, f"{amount}", f"{start}", f"{end}", f"{bias}",
-                    f"{exponent}", f"{start_offset}", f"{end_offset}", f"{fade:}", str(int(smooth))
+                    str(int(vals["active"])), str(int(vals["hires"])), vals["mode"],
+                    *(f"{vals[k]}" for k in ("amount", "start", "end", "bias", "exponent", "start_offset", "end_offset", "fade")),
+                    str(int(vals["smooth"])),
                 ])
                 extra_gen_texts.append(f"D{i+1}:{text}")
 
