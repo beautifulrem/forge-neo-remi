@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { jobEntries } from "./edit-session"
 import { durationOf, formatDuration } from "./queries"
-import { dropTarget, moveIndex, planMove, priorityLabel } from "./reorder"
+import { dropTarget, moveIndex, planMove, priorityLabel } from "./queries"
 
 const q = (id: string, priority = 0) => ({ id, priority })
 

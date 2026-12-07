@@ -1,8 +1,4 @@
-/**
- * This session's results as a virtualized thumbnail grid (or a horizontal
- * strip on phones). One listbox tab stop: arrow keys move the selection,
- * Enter opens the viewer, Delete removes the result from the history.
- */
+/** Session results virtualized thumbnail grid (or horizontal strip on phones). */
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useEffect, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -12,18 +8,11 @@ import { cn } from "@/lib/utils"
 import { HistoryEmpty } from "./HistoryEmpty"
 import { selectedItem, useSession } from "./session-store"
 
-type HistoryGridProps = {
-  onOpen: (key: string) => void
-  orientation?: "grid" | "strip"
-  className?: string
-}
-
 const CELL_MIN_PX = 104
 const STRIP_CELL_PX = 76
 const GAP_PX = 6
 
-export function HistoryGrid({ onOpen, orientation = "grid", className }: HistoryGridProps) {
-  // TanStack Virtual's virtualizer is a mutable object the React Compiler must not memoise.
+export function HistoryGrid({ onOpen, orientation = "grid", className }: { onOpen: (key: string) => void; orientation?: "grid" | "strip"; className?: string }) {
   "use no memo"
   const { t } = useTranslation()
   const id = useId()
@@ -44,7 +33,6 @@ export function HistoryGrid({ onOpen, orientation = "grid", className }: History
     horizontal: strip,
     overscan: 4,
   })
-  // Cell size follows the pane width.
   const measured = useRef(cell)
   useEffect(() => {
     if (measured.current !== cell) {
@@ -53,19 +41,19 @@ export function HistoryGrid({ onOpen, orientation = "grid", className }: History
     }
   }, [cell, virtualizer])
 
-  const currentIndex = items.findIndex((item) => item.key === current)
+  const currentIndex = items.findIndex((i) => i.key === current)
   const optionId = (key: string) => `${id}-${key.replace(/[^\w-]/g, "_")}`
   const virtualRows = virtualizer.getVirtualItems()
   const currentRow = currentIndex === -1 ? -1 : strip ? currentIndex : Math.floor(currentIndex / columns)
-  // Only point at an option that is rendered (scrolling can virtualize it away).
-  const activeDescendant = current && virtualRows.some((row) => row.index === currentRow) ? optionId(current) : undefined
+  const activeDescendant = current && virtualRows.some((r) => r.index === currentRow) ? optionId(current) : undefined
 
   const selectIndex = (index: number) => {
     const item = items[Math.max(0, Math.min(items.length - 1, index))]
     if (!item) return
     useSession.getState().select(item.key)
     useSession.getState().setFollow(false)
-    virtualizer.scrollToIndex(strip ? items.indexOf(item) : Math.floor(items.indexOf(item) / columns), { align: "auto" })
+    const idx = items.indexOf(item)
+    virtualizer.scrollToIndex(strip ? idx : Math.floor(idx / columns), { align: "auto" })
   }
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -107,21 +95,14 @@ export function HistoryGrid({ onOpen, orientation = "grid", className }: History
         className,
       )}
     >
-      <div
-        className="relative"
-        style={strip ? { width: virtualizer.getTotalSize(), height: STRIP_CELL_PX } : { height: virtualizer.getTotalSize(), width: "100%" }}
-      >
+      <div className="relative" style={strip ? { width: virtualizer.getTotalSize(), height: STRIP_CELL_PX } : { height: virtualizer.getTotalSize(), width: "100%" }}>
         {virtualRows.map((row) => {
           const rowItems = strip ? [items[row.index]!] : items.slice(row.index * columns, row.index * columns + columns)
           return (
             <div
               key={row.key}
               className="absolute top-0 left-0 flex"
-              style={
-                strip
-                  ? { transform: `translateX(${row.start}px)`, height: STRIP_CELL_PX }
-                  : { transform: `translateY(${row.start}px)`, width: "100%", gap: GAP_PX }
-              }
+              style={strip ? { transform: `translateX(${row.start}px)`, height: STRIP_CELL_PX } : { transform: `translateY(${row.start}px)`, width: "100%", gap: GAP_PX }}
             >
               {rowItems.map((item) => {
                 const selected = item.key === current
@@ -138,7 +119,6 @@ export function HistoryGrid({ onOpen, orientation = "grid", className }: History
                     }}
                     onDoubleClick={() => onOpen(item.key)}
                     className={cn(
-                      // The ring is drawn inside the cell, over the image: one outside it would be cut by the scroller at the edges.
                       "group/cell relative shrink-0 cursor-pointer overflow-hidden rounded-md bg-checker",
                       "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:transition-shadow",
                       selected
@@ -147,17 +127,8 @@ export function HistoryGrid({ onOpen, orientation = "grid", className }: History
                     )}
                     style={{ width: cell, height: cell, marginRight: strip ? GAP_PX : undefined }}
                   >
-                    <img
-                      src={api.thumbUrl(item.fileId, 256)}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      draggable={false}
-                      className="size-full object-cover"
-                    />
-                    {item.tab === "img2img" ? (
-                      <span className="absolute bottom-1 left-1 rounded-sm bg-black/55 px-1 text-[0.625rem] font-medium text-white">i2i</span>
-                    ) : null}
+                    <img src={api.thumbUrl(item.fileId, 256)} alt="" loading="lazy" decoding="async" draggable={false} className="size-full object-cover" />
+                    {item.tab === "img2img" ? <span className="absolute bottom-1 left-1 rounded-sm bg-black/55 px-1 text-[0.625rem] font-medium text-white">i2i</span> : null}
                   </div>
                 )
               })}

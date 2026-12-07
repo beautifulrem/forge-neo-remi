@@ -1,11 +1,11 @@
-/** The job the worker runs now: live preview, progress, and interrupt / skip. */
+/** Active running job card: live preview, progress, ETA, and skip/interrupt controls. */
 import { useQuery } from "@tanstack/react-query"
-import { Ban, Hourglass, Pause, SkipForward } from "@/components/icons"
 import { useTranslation } from "react-i18next"
 import { useClientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
 import { progressFraction, useProgress } from "@/api/progress"
 import { useWs } from "@/api/ws"
+import { Ban, Hourglass, Pause, SkipForward } from "@/components/icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -13,7 +13,6 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { formatEta, stepText } from "@/features/progress/effects"
 import { act, formLabel, jobTitle } from "./queries"
 
-/** `loading`: the queue state has not arrived yet (a placeholder, not "Nothing is running"). */
 export function RunningCard({ paused, queued, loading = false }: { paused: boolean; queued: number; loading?: boolean }) {
   const { t, i18n } = useTranslation()
   const running = useProgress((s) => s.running)
@@ -67,18 +66,13 @@ export function RunningCard({ paused, queued, loading = false }: { paused: boole
           {preview && livePreviews ? (
             <img src={preview} alt={t("Live preview")} className="size-full object-contain" />
           ) : (
-            // static: no endless animation while a job runs (see NavRail)
             <Hourglass className="size-5 text-muted-foreground" aria-hidden />
           )}
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <div className="flex items-center gap-1.5">
             <Badge variant="secondary">{t("Running")}</Badge>
-            {job ? (
-              <span className="text-xs text-muted-foreground">
-                #{job.seq} · {formLabel(job.tab, i18n.language)}
-              </span>
-            ) : null}
+            {job ? <span className="text-xs text-muted-foreground">#{job.seq} · {formLabel(job.tab, i18n.language)}</span> : null}
           </div>
           <p title={job ? jobTitle(job, i18n.language) : undefined} className="line-clamp-2 text-sm break-words">{job ? jobTitle(job, i18n.language) : t("Untitled job")}</p>
           <div className="mt-auto flex flex-col gap-1">

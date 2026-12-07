@@ -513,7 +513,7 @@ describe("editing a queued job in its form", () => {
 describe("queued count", () => {
   it("is 0 where it is disabled, even with the queue status cached", async () => {
     const { renderHook } = await import("@testing-library/react")
-    const { useQueuedCount } = await import("./status")
+    const { useQueuedCount } = await import("./queries")
     queryClient.setQueryData(keys.queueStatus, { size: 7, paused: false, running: null })
     const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     expect(renderHook(() => useQueuedCount(false), { wrapper }).result.current).toBe(0)

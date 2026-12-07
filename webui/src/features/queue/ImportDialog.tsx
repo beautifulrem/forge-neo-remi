@@ -1,28 +1,19 @@
-/**
- * Import the queues of the extensions the Queue replaces (Agent Scheduler,
- * Prompt Queue): what was found, one click per source, then the report —
- * counts and every task that was not imported exactly, with why.
- *
- * Closing the dialog while an import runs does not lose it: a toast offers
- * the report when it is done, and the report (with "Resume the queue" when
- * the import paused it) stays until "Done".
- */
+/** Import Agent Scheduler / Prompt Queue databases into the queue and show the per-task report. */
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { CircleCheck, CircleAlert, Database, Loader2, Play } from "@/components/icons"
 import { useEffect, useRef } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
+import { useLoadFailure } from "@/api/load-failure"
 import type { ImportItem, ImportReport, ImportSource } from "@/api/types"
+import { CircleAlert, CircleCheck, Database, Loader2, Play } from "@/components/icons"
+import { LoadFailed } from "@/components/LoadFailed"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { LoadFailed } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorText } from "@/features/errors/error-text"
-import { noteText } from "./notes"
-import { act, importSourcesQuery, refreshQueue } from "./queries"
+import { act, importSourcesQuery, noteText, refreshQueue } from "./queries"
 
 const OUTCOMES: Record<ImportItem["outcome"], { label: string; variant: "secondary" | "outline" | "destructive" }> = {
   queued: { label: "Queued", variant: "secondary" },
@@ -69,9 +60,7 @@ function Report({ report }: { report: ImportReport }) {
               </div>
               {item.notes.length > 0 ? (
                 <ul className="list-disc pl-5 text-xs text-muted-foreground">
-                  {item.notes.map((note, index) => (
-                    <li key={index}>{noteText(note, i18n.language)}</li>
-                  ))}
+                  {item.notes.map((n, i) => <li key={i}>{noteText(n, i18n.language)}</li>)}
                 </ul>
               ) : null}
             </li>
@@ -90,17 +79,18 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   useEffect(() => {
     openRef.current = open
   }, [open])
+
   const importError = (error: unknown) =>
     errorText(error, {
       404: t("Nothing to import was found on this machine."),
       422: t("The file could not be read: it is not an Agent Scheduler database or a Prompt Queue file."),
     })
+
   const run = useMutation({
     mutationFn: (source: ImportSource) => api.queue.importFrom(source),
     onSettled: refreshQueue,
     onSuccess: (report) => {
       if (openRef.current) return
-      // Finished after the dialog was closed: offer the report.
       toast.success(t("The import is done"), {
         description: report.paused ? t("The queue was paused so you can review the imported jobs first.") : undefined,
         action: { label: t("View report"), onClick: () => onOpenChange(true) },
@@ -110,17 +100,18 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
       if (!openRef.current) toast.error(t("The import failed"), { description: importError(error) })
     },
   })
+
   const report = run.data
   const finish = () => {
     onOpenChange(false)
     run.reset()
   }
+
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
         onOpenChange(next)
-        // Keep a running import, and a report that still asks to resume the queue.
         if (!next && !run.isPending && !report?.paused) run.reset()
       }}
     >
@@ -160,16 +151,8 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
             ))}
           </ul>
         )}
-        {run.isPending ? (
-          <p role="status" className="text-xs text-muted-foreground">
-            {t("Importing… You can close this dialog: the report is offered when the import is done.")}
-          </p>
-        ) : null}
-        {run.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {importError(run.error)}
-          </p>
-        ) : null}
+        {run.isPending ? <p role="status" className="text-xs text-muted-foreground">{t("Importing… You can close this dialog: the report is offered when the import is done.")}</p> : null}
+        {run.isError ? <p role="alert" className="text-sm text-destructive">{importError(run.error)}</p> : null}
         <DialogFooter>
           {report?.paused ? (
             <Button

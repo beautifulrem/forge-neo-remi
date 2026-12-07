@@ -8,7 +8,7 @@ import type { FormTab, ParamValues, Recipe, RecipeApplyResponse, RecipeListRespo
 import { routeHref } from "@/app/router"
 import { errorText } from "@/features/errors/error-text"
 import type { PasteEntry, PasteResult } from "@/features/infotext/paste"
-import { noteText } from "@/features/queue/notes"
+import { noteText } from "@/features/queue/queries"
 import { deliver } from "@/features/send-to/send-to"
 import { i18n, t } from "@/i18n"
 import { noteLines } from "@/lib/toast"

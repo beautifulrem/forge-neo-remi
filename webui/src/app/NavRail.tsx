@@ -6,7 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useScrollFade } from "@/lib/use-scroll-fade"
 import { cn } from "@/lib/utils"
 import { useProgress } from "@/api/progress"
-import { useQueuedCount } from "@/features/queue/status"
+import { useQueuedCount } from "@/features/queue/queries"
 import { isActive, preloadRoute, type NavItem } from "./routes"
 import { type Route, routeHref, routeKey } from "./router"
 import { ErrorBoundary } from "@/components/ErrorBoundary"

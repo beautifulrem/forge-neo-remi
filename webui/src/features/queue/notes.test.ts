@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { i18n } from "@/i18n"
-import { noteText } from "./notes"
+import { noteText } from "./queries"
 
 // what a job ends with: a sentence the processing noted (model advice) as its template and
 // values, any other note as {{note}} (remi/jobs/runner.py comment_notes)

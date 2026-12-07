@@ -1,6 +1,6 @@
 import { renderHook } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { padDirection, useGamepadNavigation, wheelDirection } from "./gamepad"
+import { padDirection, useGamepadNavigation, wheelDirection } from "./zoom"
 
 const pad = (x: number, pressed: number[] = []) => ({ axes: [x, 0], buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })) })
 

@@ -10,7 +10,7 @@ import { onPreviewFrame, onWsEvent, useWs } from "@/api/ws"
 import { jobErrorText, serverText } from "@/features/errors/error-text"
 import { networksFollowOptions } from "@/features/networks/store"
 import { reloadServerCatalog, t } from "@/i18n"
-import { noteText } from "@/features/queue/notes"
+import { noteText } from "@/features/queue/queries"
 import type { Node, TabSchema } from "@/ui/schema"
 
 /** Looks up one input's label in a tab schema without pulling `ui/tab` + `ui/form-index` into the shell. */
