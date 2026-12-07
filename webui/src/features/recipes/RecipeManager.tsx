@@ -11,6 +11,7 @@ import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
+import { useLoadFailure } from "@/api/load-failure"
 import type { FormTab, Recipe } from "@/api/types"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import { LoadFailed, QueryState, SkeletonRows } from "@/components/LoadFailed"
@@ -96,22 +97,22 @@ export function RecipeManager() {
   const searchRef = useRef<HTMLInputElement>(null)
   const [dialog, setDialog] = useState<{ kind: "capture" } | { kind: "edit"; recipe: Recipe } | null>(null)
   const [captureTab, setCaptureTab] = useState<FormTab>("txt2img")
-  const [draft, setDraft] = useState<RecipeDraft>(EMPTY_DRAFT)
   const [captureDraft, setCaptureDraft] = useState<RecipeDraft>(EMPTY_DRAFT)
+  const [editDraft, setEditDraft] = useState<RecipeDraft>(EMPTY_DRAFT)
   const [deleting, setDeleting] = useState<Recipe | null>(null)
 
+  const isCapture = dialog?.kind === "capture"
+  const draft = isCapture ? captureDraft : editDraft
   const patchDraft = (patch: Partial<RecipeDraft>) => {
-    setDraft((prev) => {
-      const next = { ...prev, ...patch }
-      if (dialog?.kind === "capture") setCaptureDraft(next)
-      return next
-    })
+    const updateDraft = isCapture ? setCaptureDraft : setEditDraft
+    updateDraft((prev) => ({ ...prev, ...patch }))
   }
 
   const q = useDeferredValue(search.trim())
   const filtered = q !== "" || family !== ""
   // the previous list stays while a new search loads, so typing does not flash the skeleton
   const list = useQuery({ ...recipesQuery({ ...(q ? { q } : {}), ...(family ? { model_family: family } : {}) }), placeholderData: keepPreviousData })
+  const listFailure = useLoadFailure(list)
   const recipes = list.data?.items ?? []
 
   // what the capture dialog read from the source form (null while it reads: a form never opened loads its schema first)
@@ -143,7 +144,6 @@ export function RecipeManager() {
     onSuccess: () => {
       refreshRecipes()
       setDialog(null)
-      setDraft(EMPTY_DRAFT)
       setCaptureDraft(EMPTY_DRAFT)
       toast.success(t("Recipe saved"))
     },
@@ -211,7 +211,6 @@ export function RecipeManager() {
   }
 
   const importPicker = useFilePicker((file) => void handleImportFile(file), { accept: "application/json,.json" })
-  const isCapture = dialog?.kind === "capture"
   const saving = isCapture ? save.isPending : update.isPending
 
   return (
@@ -262,7 +261,6 @@ export function RecipeManager() {
             variant="secondary"
             className="h-7 gap-1.5 px-3 text-xs font-medium"
             onClick={() => {
-              setDraft(captureDraft)
               setDialog({ kind: "capture" })
               readForm(captureTab)
             }}
@@ -279,7 +277,7 @@ export function RecipeManager() {
           <h2 className={panelTitleClass(0)}>
             {t("Cross-model parameter recipes")}
             {/* not after a failed load: "0" would say the library is empty */}
-            {list.data && !list.isError ? <span className="ml-2 font-mono text-xs font-normal text-muted-foreground tabular-nums">{recipes.length}</span> : null}
+            {list.data && !listFailure ? <span className="ml-2 font-mono text-xs font-normal text-muted-foreground tabular-nums">{recipes.length}</span> : null}
           </h2>
         </div>
 
@@ -352,7 +350,7 @@ export function RecipeManager() {
                           aria-label={t("Edit {{name}}", { name: recipe.name })}
                           title={t("Edit")}
                           onClick={() => {
-                            setDraft({
+                            setEditDraft({
                               name: recipe.name,
                               description: recipe.description ?? "",
                               modelFamily: recipe.model_family ?? "",

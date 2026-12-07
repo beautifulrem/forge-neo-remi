@@ -391,6 +391,9 @@ class AnimaControlVacePatcher(ControlModelPatcher):
         self._injection: VACEInjection = None
 
     def process_before_every_sampling(self, process, cond, mask, *args, **kwargs):
+        if self._injection is not None:
+            self._injection.detach()
+            self._injection = None
         if self.strength == 0.0:
             return
         objects = process.sd_model.forge_objects
@@ -432,8 +435,6 @@ class AnimaControlVacePatcher(ControlModelPatcher):
 
         active = _make_pass_active_gate(process, self.start_percent, self.end_percent)
 
-        if self._injection is not None:
-            self._injection.detach()
         self._injection = VACEInjection(self.vace, latent, self.strength, target_layers, mask=mask, active=active)
         self._injection.attach(dit)
 

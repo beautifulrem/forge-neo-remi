@@ -162,6 +162,28 @@ for line in sys.stdin:
 """
 
 
+def test_a_crashing_worker_includes_stderr_hint_in_result():
+    child = (
+        "import json, sys\n"
+        "for line in sys.stdin:\n"
+        "    msg = json.loads(line)\n"
+        "    if msg['type'] == 'ping':\n"
+        "        print(json.dumps({'protocol_version': 1, 'type': 'pong', 'payload': {}}), flush=True)\n"
+        "    elif msg['type'] == 'run_job':\n"
+        "        sys.stderr.write('BOOM_CUDA_OOM\\n')\n"
+        "        sys.stderr.flush()\n"
+        "        sys.exit(1)\n"
+    )
+    worker = SubprocessWorker(worker_id="w-crash-stderr", command=[sys.executable, "-c", child], auto_restart=False, startup_timeout=10.0)
+    worker.start()
+    try:
+        res = worker.execute(JobEnvelope(job_id="oom-1", seq=1, tab="txt2img", core={"prompt": "test"}))
+        assert res.status == "failed"
+        assert "BOOM_CUDA_OOM" in (res.error or "")
+    finally:
+        worker.stop()
+
+
 def test_a_worker_that_writes_a_lot_to_stderr_still_starts():
     # stderr was a pipe nobody read before the process died: a child writing more than the
     # pipe holds blocked, never answered the ping, and start() waited forever
