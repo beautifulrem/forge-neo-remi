@@ -5,7 +5,7 @@
  * table.
  */
 import { useQuery } from "@tanstack/react-query"
-import { ChevronDown, Copy, Search } from "@/components/icons"
+import { ChevronDown, Copy } from "@/components/icons"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -15,7 +15,7 @@ import { t as translate } from "@/i18n"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
+import { SearchInput } from "@/components/SearchInput"
 import { Skeleton } from "@/components/ui/skeleton"
 import { copyText } from "@/features/gallery/files"
 import { formatBytes } from "@/features/model-bar/model-options"
@@ -91,10 +91,14 @@ function RawMetadata({ metadata }: { metadata: Record<string, unknown> }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t("Filter keys and values")} aria-label={t("Filter keys and values")} className="h-7 pl-7 text-xs" />
-        </div>
+        <SearchInput
+          type="text"
+          value={filter}
+          onValueChange={setFilter}
+          placeholder={t("Filter keys and values")}
+          aria-label={t("Filter keys and values")}
+          wrapperClassName="flex-1"
+        />
         <Button variant="outline" size="sm" onClick={() => void copy(JSON.stringify(metadata, null, 2), t("Metadata copied"))}>
           <Copy aria-hidden />
           {t("Copy JSON")}

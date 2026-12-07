@@ -6,7 +6,7 @@
  * (docs/remi-webui/frontend.md, "Performance"). Once loaded, every
  * subscriber re-renders with the module.
  */
-import { useSyncExternalStore } from "react"
+import { type KeyboardEvent, useId, useRef, useState, useSyncExternalStore } from "react"
 import { notifyLoadFailed } from "./retryable-lazy"
 
 export type LazyModule<M> = {
@@ -14,6 +14,8 @@ export type LazyModule<M> = {
   load: () => Promise<M>
   /** The module if it has loaded. */
   get: () => M | null
+  /** Subscribes to module load completion. */
+  subscribe: (listener: () => void) => () => void
   /** The module once loaded (re-renders the caller when it arrives): a hook. */
   useModule: () => M | null
 }
@@ -44,7 +46,7 @@ export function lazyModule<M>(importer: () => Promise<M>): LazyModule<M> {
     )
     return loading
   }
-  return { load, get, useModule: () => useSyncExternalStore(subscribe, get, get) }
+  return { load, get, subscribe, useModule: () => useSyncExternalStore(subscribe, get, get) }
 }
 
 /** Starts a fetch on intent; a failure is retried on the next intent instead of surfacing here. */
@@ -86,4 +88,62 @@ export const standInFocus = {
     const active = document.activeElement
     return !active || active === document.body || !active.isConnected
   },
+}
+
+export type StandInActivation = "open" | "focus"
+
+/**
+ * Event handlers for a closed stand-in trigger: hover prefetches, keyboard focus activates
+ * (without replacing under a pointer press), click and ArrowUp/ArrowDown activate and open.
+ */
+export function useStandInHandlers(
+  key: string,
+  lazy: LazyModule<unknown>,
+  activate: (how: StandInActivation) => void,
+) {
+  // a press focuses the trigger before its click: that focus must not replace it under the pointer
+  const pressing = useRef(false)
+  return {
+    cancelPress: () => {
+      pressing.current = false
+    },
+    handlers: {
+      onPointerEnter: () => prefetch(lazy),
+      onPointerDown: () => {
+        pressing.current = true
+      },
+      onFocus: () => {
+        standInFocus.focused(key)
+        if (pressing.current) prefetch(lazy)
+        else activate("focus")
+      },
+      onBlur: () => {
+        pressing.current = false
+        standInFocus.blurred(key)
+      },
+      onClick: () => {
+        pressing.current = false
+        activate("open")
+      },
+      onKeyDown: (event: KeyboardEvent) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+        event.preventDefault()
+        activate("open")
+      },
+    },
+  }
+}
+
+/** Shared state & trigger handlers for a lazily-loaded control that renders a stand-in until used. */
+export function useLazyStandIn<M>(lazy: LazyModule<M>) {
+  const module = useSyncExternalStore(lazy.subscribe, lazy.get, lazy.get)
+  const key = useId()
+  const [activation, setActivation] = useState<StandInActivation | null>(null)
+  const activate = (how: StandInActivation) => {
+    setActivation((current) => (current === "open" ? current : how))
+    if (how === "open") loadForUse(lazy)
+    else prefetch(lazy)
+  }
+  const { handlers } = useStandInHandlers(key, lazy, activate)
+  return { module, key, activation, activate, handlers }
 }

@@ -23,7 +23,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
-import { useDebouncedValue } from "@/features/prompt-editor/use-debounced-value"
+import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { type Collection, type Favorite, type FavoriteKind, type FavoritesExport, promptToolsApi } from "../api"
 import { toolKeys } from "../queries"
 import { appendText, type PanelProps } from "./helpers"

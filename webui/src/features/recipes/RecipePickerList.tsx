@@ -1,13 +1,13 @@
 /** Lazy-loaded body of Generate's Recipes picker popover. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { Loader2, Search } from "@/components/icons"
+import { Loader2 } from "@/components/icons"
 import { type RefObject, useDeferredValue, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { FormTab } from "@/api/types"
 import { useLoadFailure } from "@/api/load-failure"
 import { LoadFailed } from "@/components/LoadFailed"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { SearchInput } from "@/components/SearchInput"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CATEGORY_LABELS } from "@/features/library/labels"
 import { cn } from "@/lib/utils"
@@ -34,18 +34,13 @@ export function RecipePickerList({ tab, onApplied, searchRef }: { tab: FormTab; 
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <Input
-          ref={searchRef}
-          type="search"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder={t("Search recipes…")}
-          aria-label={t("Search recipes…")}
-          className="h-7 pl-7 text-xs"
-        />
-      </div>
+      <SearchInput
+        ref={searchRef}
+        value={search}
+        onValueChange={setSearch}
+        placeholder={t("Search recipes…")}
+        aria-label={t("Search recipes…")}
+      />
       {failure ? (
         <LoadFailed error={failure.error} retrying={failure.retrying} onRetry={() => void list.refetch()} />
       ) : list.isPending ? (

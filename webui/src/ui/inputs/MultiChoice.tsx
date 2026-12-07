@@ -1,11 +1,11 @@
 import { X } from "@/components/icons"
-import { useId, useRef, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { COMBOBOX_CHIP_CLASS, COMBOBOX_CHIP_REMOVE_CLASS, COMBOBOX_CHIPS_CLASS, COMBOBOX_CHIPS_INPUT_CLASS } from "@/components/ui/combobox-styles"
 import { cn } from "@/lib/utils"
-import { lazyModule, loadForUse, prefetch, standInFocus } from "@/lib/lazy-module"
+import { lazyModule, prefetch, useLazyStandIn } from "@/lib/lazy-module"
 import { ParamField } from "../Field"
 import { useFieldParam } from "../hooks"
 import type { MultiChoiceNode } from "../schema"
@@ -87,19 +87,10 @@ export function MultiChoice({ node }: { node: MultiChoiceNode }) {
  */
 function ChipsField(props: Omit<ChipsSelectProps, "query" | "setQuery">) {
   const { t } = useTranslation()
-  const module = chipsSelect.useModule()
-  const key = useId()
+  const { module, key, activation, activate, handlers } = useLazyStandIn(chipsSelect)
   const [query, setQuery] = useState("")
-  const [activation, setActivation] = useState<"open" | "focus" | null>(null)
-  // a press focuses the field before its click: that focus must not replace the field under the pointer
-  const pressing = useRef(false)
   if (module && activation) return <module.ChipsSelect {...props} query={query} setQuery={setQuery} defaultOpen={activation === "open"} standInKey={key} />
 
-  const activate = (how: "open" | "focus") => {
-    setActivation((current) => (current === "open" ? current : how))
-    if (how === "open") loadForUse(chipsSelect)
-    else prefetch(chipsSelect)
-  }
   const byValue = new Map(props.options.map((o) => [o.value, o]))
   const chips: Option[] = props.selected.map((v) => byValue.get(v) ?? { value: v, label: String(v) })
   return (
@@ -140,31 +131,10 @@ function ChipsField(props: Omit<ChipsSelectProps, "query" | "setQuery">) {
         data-disabled={props.disabled ? "" : undefined}
         className={COMBOBOX_CHIPS_INPUT_CLASS}
         value={query}
-        onPointerDown={() => {
-          pressing.current = true
-        }}
-        onFocus={() => {
-          standInFocus.focused(key)
-          if (pressing.current) prefetch(chipsSelect)
-          else activate("focus")
-        }}
-        onBlur={() => {
-          pressing.current = false
-          standInFocus.blurred(key)
-        }}
-        onClick={() => {
-          pressing.current = false
-          activate("open")
-        }}
+        {...handlers}
         onChange={(event) => {
           setQuery(event.target.value)
           activate("open")
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault()
-            activate("open")
-          }
         }}
       />
     </div>

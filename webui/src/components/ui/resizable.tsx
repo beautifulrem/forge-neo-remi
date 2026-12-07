@@ -15,9 +15,9 @@
  */
 import * as React from "react"
 import { cn } from "cn"
+import { startPointerDrag } from "@/lib/pointer-drag"
 
 type Size = number | string
-type Orientation = "horizontal" | "vertical"
 /** Panel id → percentage of the group. */
 export type Layout = Record<string, number>
 type PanelSize = { asPercentage: number; inPixels: number }
@@ -42,7 +42,6 @@ type PanelConstraints = {
 }
 
 type GroupContextValue = {
-  orientation: Orientation
   layout: Layout | null
   register: (panel: PanelConstraints) => () => void
   panelHandle: (id: string) => PanelImperativeHandle
@@ -132,13 +131,13 @@ function moveBoundary(start: number[], index: number, delta: number, panels: Pan
 }
 
 type GroupProps = Omit<React.ComponentProps<"div">, "dir"> & {
-  orientation?: Orientation
+  orientation?: "horizontal"
   defaultLayout?: Layout
   /** After a user's change (a drag, a key, a collapse or an expand): the layout to keep. */
   onLayoutChanged?: (layout: Layout) => void
 }
 
-function ResizablePanelGroup({ orientation = "horizontal", defaultLayout, onLayoutChanged, className, children, style, ...props }: GroupProps) {
+function ResizablePanelGroup({ orientation: _orientation = "horizontal", defaultLayout, onLayoutChanged, className, children, style, ...props }: GroupProps) {
   const element = React.useRef<HTMLDivElement | null>(null)
   const panels = React.useRef(new Map<string, PanelConstraints>())
   const [order, setOrder] = React.useState<string[]>([])
@@ -179,12 +178,12 @@ function ResizablePanelGroup({ orientation = "horizontal", defaultLayout, onLayo
   React.useLayoutEffect(() => {
     const group = element.current
     if (!group) return
-    const measure = () => setAxis(orientation === "horizontal" ? group.offsetWidth : group.offsetHeight)
+    const measure = () => setAxis(group.offsetWidth)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(group)
     return () => observer.disconnect()
-  }, [orientation])
+  }, [])
 
   // the layout: the kept one if it fits these panels, else the panels' default sizes; re-validated
   // when the group's length changes (pixel constraints are other percentages then)
@@ -308,42 +307,32 @@ function ResizablePanelGroup({ orientation = "horizontal", defaultLayout, onLayo
     event.preventDefault()
     separator.focus({ preventScroll: true })
     const start = sizesOf(current)
-    const origin = orientation === "horizontal" ? event.clientX : event.clientY
+    const origin = event.clientX
     const list = ordered()
-    separator.setPointerCapture?.(event.pointerId)
     separator.dataset.separator = "active"
-    const cursor = document.body.style.cursor
-    document.body.style.cursor = orientation === "horizontal" ? "col-resize" : "row-resize"
     let last = current
-    const move = (moveEvent: PointerEvent) => {
-      const position = orientation === "horizontal" ? moveEvent.clientX : moveEvent.clientY
-      last = toLayout(moveBoundary(start, index, ((position - origin) / axis) * 100, list, axis))
-      setLayout(last)
-    }
-    const up = () => {
-      separator.removeEventListener("pointermove", move)
-      separator.removeEventListener("pointerup", up)
-      separator.removeEventListener("pointercancel", up)
-      separator.dataset.separator = "inactive"
-      document.body.style.cursor = cursor
-      changed.current?.(last)
-    }
-    separator.addEventListener("pointermove", move)
-    separator.addEventListener("pointerup", up)
-    separator.addEventListener("pointercancel", up)
+    startPointerDrag(separator, event.pointerId, {
+      cursor: "col-resize",
+      onMove: (moveEvent) => {
+        last = toLayout(moveBoundary(start, index, ((moveEvent.clientX - origin) / axis) * 100, list, axis))
+        setLayout(last)
+      },
+      onEnd: () => {
+        separator.dataset.separator = "inactive"
+        changed.current?.(last)
+      },
+    })
   }
 
   const keyResize = (separator: HTMLElement, event: React.KeyboardEvent) => {
     const current = layoutRef.current
     const index = separatorIndex(separator)
     if (!current || index < 0 || index + 1 >= order.length) return
-    const forward = orientation === "horizontal" ? "ArrowRight" : "ArrowDown"
-    const backward = orientation === "horizontal" ? "ArrowLeft" : "ArrowUp"
     const sizes = sizesOf(current)
     const list = ordered()
     let delta: number | null = null
-    if (event.key === forward) delta = 5
-    else if (event.key === backward) delta = -5
+    if (event.key === "ArrowRight") delta = 5
+    else if (event.key === "ArrowLeft") delta = -5
     else if (event.key === "End") delta = 100
     else if (event.key === "Home") delta = -100
     else if (event.key === "Enter") {
@@ -381,14 +370,14 @@ function ResizablePanelGroup({ orientation = "horizontal", defaultLayout, onLayo
   }
 
   return (
-    <GroupContext value={{ orientation, layout, register, panelHandle, separatorProps, startDrag, keyResize, resetSeparator, version: version + (layout ? 1 : 0) }}>
+    <GroupContext value={{ layout, register, panelHandle, separatorProps, startDrag, keyResize, resetSeparator, version: version + (layout ? 1 : 0) }}>
       <div
         ref={element}
         data-slot="resizable-panel-group"
         data-group=""
-        data-orientation={orientation}
-        className={cn("flex h-full w-full data-[orientation=vertical]:flex-col", className)}
-        style={{ ...style, flexDirection: orientation === "horizontal" ? "row" : "column", overflow: "hidden" }}
+        data-orientation="horizontal"
+        className={cn("flex h-full w-full", className)}
+        style={{ ...style, flexDirection: "row", overflow: "hidden" }}
         {...props}
       >
         {children}
@@ -471,7 +460,7 @@ function ResizableHandle({ withHandle, className, onPointerDown, onKeyDown, onDo
       ref={setElement}
       role="separator"
       tabIndex={0}
-      aria-orientation={group.orientation === "horizontal" ? "vertical" : "horizontal"}
+      aria-orientation="vertical"
       aria-controls={state?.controls}
       aria-valuenow={state?.now}
       aria-valuemin={state?.min}
@@ -479,8 +468,7 @@ function ResizableHandle({ withHandle, className, onPointerDown, onKeyDown, onDo
       data-slot="resizable-handle"
       data-separator="inactive"
       className={cn(
-        "relative flex w-px shrink-0 touch-none items-center justify-center bg-border ring-offset-background select-none after:absolute after:inset-y-0 after:left-1/2 after:w-1 after:-translate-x-1/2 focus-visible:ring-3 focus-visible:ring-focus-ring focus-visible:outline-hidden aria-[orientation=horizontal]:h-px aria-[orientation=horizontal]:w-full aria-[orientation=horizontal]:after:left-0 aria-[orientation=horizontal]:after:h-1 aria-[orientation=horizontal]:after:w-full aria-[orientation=horizontal]:after:translate-x-0 aria-[orientation=horizontal]:after:-translate-y-1/2 [&[aria-orientation=horizontal]>div]:rotate-90",
-        group.orientation === "horizontal" ? "cursor-col-resize" : "cursor-row-resize",
+        "relative flex w-px shrink-0 cursor-col-resize touch-none items-center justify-center bg-border ring-offset-background select-none after:absolute after:inset-y-0 after:left-1/2 after:w-1 after:-translate-x-1/2 focus-visible:ring-3 focus-visible:ring-focus-ring focus-visible:outline-hidden",
         className,
       )}
       onPointerDown={(event) => {

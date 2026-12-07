@@ -5,7 +5,7 @@
  * Lazily loaded.
  */
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query"
-import { BookOpen, ClipboardPaste, Download, Pencil, Plus, Search, Trash2, Upload } from "@/components/icons"
+import { BookOpen, ClipboardPaste, Download, Pencil, Plus, Trash2, Upload } from "@/components/icons"
 import { useDeferredValue, useRef, useState } from "react"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { useTranslation } from "react-i18next"
@@ -16,6 +16,7 @@ import { Segmented } from "@/components/Segmented"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { SearchInput } from "@/components/SearchInput"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
@@ -218,18 +219,14 @@ export function RecipeManager() {
     <div className="flex flex-col gap-4">
       {/* the toolbar sits above the panel; the panel's hairline separates them */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-44 flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input
-            ref={searchRef}
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder={t("Search recipes…")}
-            aria-label={t("Search recipes…")}
-            className="h-7 pl-7 text-xs"
-          />
-        </div>
+        <SearchInput
+          ref={searchRef}
+          value={search}
+          onValueChange={setSearch}
+          placeholder={t("Search recipes…")}
+          aria-label={t("Search recipes…")}
+          wrapperClassName="min-w-44 flex-1 sm:max-w-xs"
+        />
 
         <div className="-mx-1 flex flex-wrap items-center gap-0.5 px-1" role="group" aria-label={t("Model family")}>
           {FAMILIES.map((item) => (

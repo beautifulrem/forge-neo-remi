@@ -7,7 +7,7 @@
 import { queryOptions, useMutation, useQuery } from "@tanstack/react-query"
 import { LoadFailed } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
-import { RefreshCw, RotateCw, Search } from "@/components/icons"
+import { RefreshCw, RotateCw } from "@/components/icons"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -16,7 +16,7 @@ import { ApiError } from "@/api/http"
 import { keys, queryClient, workersQuery } from "@/api/queries"
 import type { ExtensionDiagnosticItem, WorkersResponse } from "@/api/types"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { SearchInput } from "@/components/SearchInput"
 import { Skeleton } from "@/components/ui/skeleton"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
 import { errorText, serverText } from "@/features/errors/error-text"
@@ -381,17 +381,13 @@ export function DiagnosticsView() {
             ))}
           </div>
 
-          <div className="relative ml-auto min-w-44 flex-1 sm:max-w-56 sm:flex-initial">
-            <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-            <Input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder={t("Filter diagnostics…")}
-              aria-label={t("Filter diagnostics…")}
-              className="h-7 pl-7 text-xs"
-            />
-          </div>
+          <SearchInput
+            value={search}
+            onValueChange={setSearch}
+            placeholder={t("Filter diagnostics…")}
+            aria-label={t("Filter diagnostics…")}
+            wrapperClassName="ml-auto min-w-44 flex-1 sm:max-w-56 sm:flex-initial"
+          />
         </div>
 
         {failure && failure.error instanceof ApiError && failure.error.status === 404 ? (

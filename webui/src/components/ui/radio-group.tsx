@@ -1,6 +1,7 @@
 /** Native ARIA radio group primitive (roving tabindex, arrow/Home/End navigation, RTL-aware). */
 import * as React from "react"
 import { cn } from "cn"
+import { setRef } from "./final-focus"
 
 type RadioValue = string | number | null | undefined
 
@@ -14,15 +15,6 @@ type RadioGroupContextValue = {
 }
 
 const RadioGroupContext = React.createContext<RadioGroupContextValue | null>(null)
-
-function mergeRefs<T>(...refs: (React.Ref<T> | undefined)[]) {
-  return (node: T | null) => {
-    for (const ref of refs) {
-      if (typeof ref === "function") ref(node)
-      else if (ref && "current" in ref) ref.current = node
-    }
-  }
-}
 
 export type RadioGroupProps = Omit<React.ComponentProps<"div">, "onChange"> & {
   value?: RadioValue
@@ -81,7 +73,10 @@ function RadioGroup({ value, onValueChange, disabled, className, children, ref, 
   return (
     <RadioGroupContext.Provider value={{ value, disabled, fallbackValue, select, register, onKeyDown }}>
       <div
-        ref={mergeRefs(groupRef, ref)}
+        ref={(node) => {
+          groupRef.current = node
+          setRef(ref, node)
+        }}
         role="radiogroup"
         data-slot="radio-group"
         data-disabled={disabled ? "" : undefined}
@@ -109,7 +104,10 @@ function RadioItemBase({ value, first, disabled: itemDisabled, onClick, onKeyDow
   return (
     <button
       {...props}
-      ref={mergeRefs((el) => ctx?.register(value, el), ref)}
+      ref={(el) => {
+        ctx?.register(value, el)
+        setRef(ref, el)
+      }}
       type="button"
       role="radio"
       aria-checked={checked}

@@ -6,7 +6,7 @@
  * Scheduler and Prompt Queue data, stops generate-forever jobs and clears.
  */
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query"
-import { Ban, BookOpen, Eraser, GitMerge, Import, Infinity as InfinityIcon, ListOrdered, Ellipsis, Pause, Play, Search, Star } from "@/components/icons"
+import { Ban, BookOpen, Eraser, GitMerge, Import, Infinity as InfinityIcon, ListOrdered, Ellipsis, Pause, Play, Star } from "@/components/icons"
 import { Suspense, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
@@ -32,7 +32,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
+import { SearchInput } from "@/components/SearchInput"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -125,10 +125,14 @@ function History({ onView }: { onView: (job: Job, index: number) => void }) {
           {total !== null ? " " : null}
           {total !== null ? <span className="ml-1 text-xs font-normal text-muted-foreground tabular-nums">{total}</span> : null}
         </h2>
-        <div className="relative min-w-36 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input type="search" value={text} onChange={(event) => setText(event.target.value)} placeholder={t("Search prompts and parameters…")} aria-label={t("Search the history")} className="h-7 pl-7 text-[0.8rem]" />
-        </div>
+        <SearchInput
+          value={text}
+          onValueChange={setText}
+          placeholder={t("Search prompts and parameters…")}
+          aria-label={t("Search the history")}
+          wrapperClassName="min-w-36 flex-1"
+          className="text-[0.8rem]"
+        />
         <Toggle size="sm" className={FIELD_BUTTON_CLASS} pressed={starred} onPressedChange={(pressed) => setParams({ starred: pressed ? "1" : "" })} aria-label={t("Starred only")} title={t("Starred only")}>
           <Star className={cn(starred && "fill-star text-star")} aria-hidden />
         </Toggle>

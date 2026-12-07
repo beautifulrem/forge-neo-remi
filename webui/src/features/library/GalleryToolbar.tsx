@@ -1,6 +1,6 @@
 /** Gallery filters: search, form / folder kind, folder, model, date range, stars, sort, layout and tile size. */
 import { useQuery } from "@tanstack/react-query"
-import { CalendarRange, FilterX, Search, SlidersHorizontal, Star } from "@/components/icons"
+import { CalendarRange, FilterX, SlidersHorizontal, Star } from "@/components/icons"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { GalleryCategory, GallerySort } from "@/api/types"
@@ -8,6 +8,7 @@ import { FadeStrip } from "@/components/FadeStrip"
 import { SearchSelect } from "@/components/SearchSelect"
 import { Segmented } from "@/components/Segmented"
 import { Button } from "@/components/ui/button"
+import { SearchInput } from "@/components/SearchInput"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useFittingPlaceholder } from "@/lib/use-fitting-placeholder"
@@ -58,19 +59,16 @@ function SearchBox() {
   const input = useRef<HTMLInputElement>(null)
   const placeholder = useFittingPlaceholder(input, [t("Search prompts, parameters, file names…"), t("Search…")])
   return (
-    <div className="relative min-w-40 flex-1 @6xl/gallerybar:max-w-80">
-      <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-      <Input
-        type="search"
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => event.key === "Enter" && !isComposing(event) && set({ q: text })}
-        ref={input}
-        placeholder={placeholder}
-        aria-label={t("Search the gallery")}
-        className="h-7 pl-7 text-[0.8rem]"
-      />
-    </div>
+    <SearchInput
+      ref={input}
+      value={text}
+      onValueChange={setText}
+      onKeyDown={(event) => event.key === "Enter" && !isComposing(event) && set({ q: text })}
+      placeholder={placeholder}
+      aria-label={t("Search the gallery")}
+      wrapperClassName="min-w-40 flex-1 @6xl/gallerybar:max-w-80"
+      className="text-[0.8rem]"
+    />
   )
 }
 

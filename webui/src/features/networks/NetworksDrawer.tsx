@@ -7,6 +7,7 @@
  */
 import { Maximize2, X } from "@/components/icons"
 import { useEffect, useRef } from "react"
+import { startPointerDrag } from "@/lib/pointer-drag"
 import { useTranslation } from "react-i18next"
 import { routeHref } from "@/app/router"
 import { Button } from "@/components/ui/button"
@@ -44,17 +45,9 @@ function ResizeHandle() {
         event.preventDefault()
         const startX = event.clientX
         const startWidth = width
-        const handle = event.currentTarget
-        handle.setPointerCapture(event.pointerId)
-        const move = (moveEvent: PointerEvent) => setWidth(Math.min(max(), startWidth + startX - moveEvent.clientX))
-        const up = () => {
-          handle.removeEventListener("pointermove", move)
-          handle.removeEventListener("pointerup", up)
-          handle.removeEventListener("pointercancel", up)
-        }
-        handle.addEventListener("pointermove", move)
-        handle.addEventListener("pointerup", up)
-        handle.addEventListener("pointercancel", up)
+        startPointerDrag(event.currentTarget, event.pointerId, {
+          onMove: (moveEvent) => setWidth(Math.min(max(), startWidth + startX - moveEvent.clientX)),
+        })
       }}
       className="group/resize absolute inset-y-0 -left-1.5 z-10 w-3 cursor-col-resize touch-none outline-none"
     >

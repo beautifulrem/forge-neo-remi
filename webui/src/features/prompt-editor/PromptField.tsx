@@ -19,7 +19,7 @@ import { LazyPromptEditor, type PromptEditorHandle } from "./index"
 import type { PromptKind } from "./facets"
 import { TokenCounter } from "./TokenCounter"
 import { bracketProblems } from "./tokenize"
-import { useDebouncedValue } from "./use-debounced-value"
+import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { placeholderText } from "@/ui/placeholder"
 
 type PromptFieldProps = {

@@ -14,7 +14,7 @@ import type { Select as SelectPrimitive } from "@base-ui/react/select"
 import { ChevronDown } from "@/components/icons"
 import * as React from "react"
 import { cn } from "cn"
-import { lazyModule, loadForUse, prefetch, standInFocus } from "@/lib/lazy-module"
+import { lazyModule, loadForUse, prefetch, standInFocus, useStandInHandlers } from "@/lib/lazy-module"
 import type * as Impl from "./select-impl"
 import { useMergedRef } from "./final-focus"
 import { SELECT_TRIGGER_CLASS, SELECT_VALUE_CLASS } from "./select-styles"
@@ -97,8 +97,7 @@ function StandInTrigger({ root, className, size = "default", children, ...props 
   const placeholder = !hasValue(selectedValue(standIn))
   const state = { open: false, disabled, readOnly: Boolean(standIn.readOnly), placeholder } as never
   const { render: _render, nativeButton: _nativeButton, style, ref, ...rest } = props
-  // a press focuses the button before its click: that focus must not replace the button under the pointer
-  const pressing = React.useRef(false)
+  const { handlers: base, cancelPress } = useStandInHandlers(root.key, implementation, root.activate)
   return (
     <button
       {...(rest as React.ComponentProps<"button">)}
@@ -115,35 +114,29 @@ function StandInTrigger({ root, className, size = "default", children, ...props 
       style={typeof style === "function" ? style(state) : style}
       className={cn(SELECT_TRIGGER_CLASS, typeof className === "function" ? className(state) : className)}
       onPointerEnter={(event) => {
-        prefetch(implementation)
+        base.onPointerEnter()
         rest.onPointerEnter?.(event as never)
       }}
       onPointerDown={(event) => {
-        pressing.current = true
+        base.onPointerDown()
         rest.onPointerDown?.(event as never)
       }}
       onFocus={(event) => {
-        standInFocus.focused(root.key)
-        if (pressing.current) prefetch(implementation)
-        else root.activate("focus")
+        base.onFocus()
         rest.onFocus?.(event as never)
       }}
       onBlur={(event) => {
-        pressing.current = false
-        standInFocus.blurred(root.key)
+        base.onBlur()
         rest.onBlur?.(event as never)
       }}
       onClick={(event) => {
-        pressing.current = false
         rest.onClick?.(event as never)
-        if (!event.defaultPrevented) root.activate("open")
+        if (!event.defaultPrevented) base.onClick()
+        else cancelPress()
       }}
       onKeyDown={(event) => {
         rest.onKeyDown?.(event as never)
-        if (!event.defaultPrevented && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-          event.preventDefault()
-          root.activate("open")
-        }
+        if (!event.defaultPrevented) base.onKeyDown(event)
       }}
     >
       {children}

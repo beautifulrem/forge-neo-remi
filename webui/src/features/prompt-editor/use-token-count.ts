@@ -6,7 +6,7 @@ import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
 import type { TokenCount } from "@/api/types"
 import { onWsEvent } from "@/api/ws"
-import { useDebouncedValue } from "./use-debounced-value"
+import { useDebouncedValue } from "@/lib/use-debounced-value"
 
 export type TokenCountInput = {
   text: string
