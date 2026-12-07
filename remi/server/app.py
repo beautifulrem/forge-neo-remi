@@ -216,6 +216,100 @@ def _unusable_model(request: Request, error: UnusableModel) -> JSONResponse:
 REQUEST_422 = {"$ref": "#/components/schemas/HTTPValidationError"}
 
 
+def _auto_title(key: str) -> set[str]:
+    spaced = re.sub(r"[_\-]+", " ", key)
+    return {key, spaced, spaced.title(), spaced.capitalize()}
+
+
+def _strip_auto_titles(node: Any, key: str | None = None) -> None:
+    """Remove Pydantic's redundant auto-generated ``title`` strings while keeping
+    custom titles and all human-written descriptions."""
+
+    if isinstance(node, list):
+        for item in node:
+            _strip_auto_titles(item)
+        return
+    if not isinstance(node, dict):
+        return
+    title = node.get("title")
+    if isinstance(title, str) and key is not None and title in _auto_title(key):
+        del node["title"]
+    for prop_key, prop_val in (node.get("properties") or {}).items():
+        _strip_auto_titles(prop_val, prop_key)
+    for k, val in node.items():
+        if k == "properties":
+            continue
+        if isinstance(val, (dict, list)):
+            child_key = val.get("name") if isinstance(val, dict) and isinstance(val.get("name"), str) else None
+            _strip_auto_titles(val, child_key)
+
+
+def _response_ref_name(status: str, response: dict[str, Any]) -> str:
+    schema = response.get("content", {}).get("application/json", {}).get("schema")
+    if not isinstance(schema, dict):
+        return f"Status{status}"
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and "/" in ref:
+        return f"{ref.rsplit('/', 1)[-1]}{status}"
+    parts = [entry["$ref"].rsplit("/", 1)[-1] for entry in schema.get("anyOf", []) if isinstance(entry, dict) and isinstance(entry.get("$ref"), str)]
+    if parts:
+        return f"{'Or'.join(parts)}{status}"
+    return f"Response{status}"
+
+
+def _normalize_openapi(document: dict[str, Any]) -> None:
+    """Make the generated OpenAPI document concise and idiomatic:
+    strip auto-generated Pydantic titles, omit synthetic ``operationId``s,
+    and hoist repeated responses into ``components.responses``."""
+
+    for schema_name, schema_obj in (document.get("components", {}).get("schemas") or {}).items():
+        _strip_auto_titles(schema_obj, schema_name)
+    for path_item in (document.get("paths") or {}).values():
+        if not isinstance(path_item, dict):
+            continue
+        for operation in path_item.values():
+            if not isinstance(operation, dict):
+                continue
+            operation.pop("operationId", None)
+            _strip_auto_titles(operation.get("parameters"))
+            _strip_auto_titles(operation.get("requestBody"))
+
+    counts: dict[tuple[str, str], list[tuple[dict[str, Any], str]]] = {}
+    payloads: dict[tuple[str, str], dict[str, Any]] = {}
+    for path_item in (document.get("paths") or {}).values():
+        if not isinstance(path_item, dict):
+            continue
+        for operation in path_item.values():
+            if not isinstance(operation, dict):
+                continue
+            responses = operation.get("responses")
+            if not isinstance(responses, dict):
+                continue
+            for status, resp in responses.items():
+                if not isinstance(resp, dict) or "$ref" in resp:
+                    continue
+                canonical = json.dumps(resp, sort_keys=True, separators=(",", ":"))
+                sig = (status, canonical)
+                counts.setdefault(sig, []).append((responses, status))
+                payloads.setdefault(sig, resp)
+
+    shared = document.setdefault("components", {}).setdefault("responses", {})
+    for (status, canonical), sites in sorted(counts.items(), key=lambda item: (-len(item[1]), item[0])):
+        if len(sites) < 3:
+            continue
+        resp = payloads[(status, canonical)]
+        base = _response_ref_name(status, resp)
+        name = base
+        suffix = 2
+        while name in shared and shared[name] != resp:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        shared[name] = resp
+        ref = {"$ref": f"#/components/responses/{name}"}
+        for responses, st in sites:
+            responses[st] = dict(ref)
+
+
 def _listing_request_422s(app: FastAPI) -> Callable[[], dict[str, Any]]:
     """``app.openapi`` that lists FastAPI's 422 (a request that fails its model,
     ``{"detail": [...]}``) on every route that takes parameters or a body.
@@ -242,6 +336,7 @@ def _listing_request_422s(app: FastAPI) -> Callable[[], dict[str, Any]]:
             schemas = document.setdefault("components", {}).setdefault("schemas", {})
             schemas.setdefault("ValidationError", validation_error_definition)
             schemas.setdefault("HTTPValidationError", validation_error_response_definition)
+        _normalize_openapi(document)
         return document
 
     return openapi

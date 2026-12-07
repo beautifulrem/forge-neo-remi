@@ -33,10 +33,6 @@ class BoardItem(m.Model):
     updated_at: str
 
 
-class BoardList(m.Model):
-    items: list[BoardItem]
-
-
 class BoardCreate(m.Model):
     # its length is checked by the gallery, which names the field (a refused value)
     name: str
@@ -98,27 +94,31 @@ class PromptTokenDiff(m.Model):
     unchanged: list[str] = []
 
 
-class CoreParamDiff(m.Model):
+class _DiffEntry(m.Model):
+    a: Any = None
+    b: Any = None
+    kind: Literal["changed", "added", "removed"]
+
+
+class CoreParamDiff(_DiffEntry):
     key: str
     field: str | None = None
-    a: Any = None
-    b: Any = None
-    kind: Literal["changed", "added", "removed"]
 
 
-class LoraDiff(m.Model):
-    name: str
-    a: Any = None
-    b: Any = None
-    kind: Literal["changed", "added", "removed"]
-
-
-class ExtensionParamDiff(m.Model):
-    group: str
+class CoreParamSummary(m.Model):
     key: str
     a: Any = None
     b: Any = None
-    kind: Literal["changed", "added", "removed"]
+    changed: bool
+
+
+class LoraDiff(_DiffEntry):
+    name: str
+
+
+class ExtensionParamDiff(_DiffEntry):
+    group: str
+    key: str
 
 
 class AdoptPatch(m.Model):
@@ -136,6 +136,7 @@ class CompareResult(m.Model):
     prompt_diff: PromptTokenDiff
     negative_diff: PromptTokenDiff
     core_diffs: list[CoreParamDiff] = []
+    all_core: list[CoreParamSummary] = []
     lora_diffs: list[LoraDiff] = []
     extension_diffs: list[ExtensionParamDiff] = []
     adopt_b_patch: AdoptPatch
@@ -148,7 +149,7 @@ class CompareResult(m.Model):
 # region Boards routes
 
 
-@router.get("/boards", response_model=BoardList, summary="List gallery project boards")
+@router.get("/boards", response_model=m.Items[BoardItem], summary="List gallery project boards")
 def list_boards(services: ServicesDep) -> dict[str, Any]:
     boards = gallery_for(services.files).list_boards()
     return {"items": [board_json(b, iso) for b in boards]}

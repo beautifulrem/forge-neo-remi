@@ -69,10 +69,6 @@ class DeleteOutputsRequest(IdsRequest):
     delete_files: bool = Field(False, description="also delete the files on disk (else the folder scan skips them from now on)")
 
 
-class OutputCount(m.Model):
-    count: int
-
-
 class ZipResult(m.Model):
     id: str = Field(description="file id of the zip (download with /files/{id}?download=1)")
     name: str
@@ -104,10 +100,6 @@ class ImageMetadata(m.Model):
     params: dict[str, str] = Field({}, description="the parsed generation parameters (display strings)")
     entries: list[MetadataEntry]
     chunks: list[PngChunk]
-
-
-class MetadataRequest(m.Model):
-    file_id: str
 
 
 def _instant(value: str | None, name: str) -> float | None:
@@ -156,14 +148,14 @@ def gallery_item(file_id: str, services: ServicesDep) -> dict[str, Any]:
     return item_json(item, iso)
 
 
-@router.post("/gallery/star", response_model=OutputCount, summary="Star or unstar outputs")
+@router.post("/gallery/star", response_model=m.Count, summary="Star or unstar outputs")
 def star_outputs(body: StarOutputsRequest, services: ServicesDep) -> dict[str, Any]:
     count = gallery_for(services.files).set_starred(body.ids, body.starred)
     services.bus.publish("outputs.changed", ids=body.ids[:200])
     return {"count": count}
 
 
-@router.post("/gallery/delete", response_model=OutputCount, summary="Remove outputs from the gallery (and from disk with `delete_files`)")
+@router.post("/gallery/delete", response_model=m.Count, summary="Remove outputs from the gallery (and from disk with `delete_files`)")
 def delete_outputs(body: DeleteOutputsRequest, services: ServicesDep) -> dict[str, Any]:
     count = gallery_for(services.files).delete(body.ids, delete_files=body.delete_files)
     services.bus.publish("outputs.changed", ids=body.ids[:200])
@@ -209,7 +201,7 @@ def reveal_output(file_id: str, request: Request, services: ServicesDep) -> dict
 
 
 @router.post("/pnginfo", response_model=ImageMetadata, responses={404: {"model": m.Detail}, 415: {"model": m.Detail}}, summary="All metadata of an uploaded or generated image (PNG Info)")
-async def png_info(body: MetadataRequest, services: ServicesDep) -> dict[str, Any]:
+async def png_info(body: m.FileIdRequest, services: ServicesDep) -> dict[str, Any]:
     from remi.image_meta import read_metadata
 
     record = services.files.get(body.file_id)

@@ -32,19 +32,39 @@ class Model(BaseModel):
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
 
-class Page(Model, Generic[T]):
+class Items(Model, Generic[T]):
     items: list[T]
+
+
+class Page(Items[T], Generic[T]):
     next_cursor: str | None = None
     total: int | None = None
 
 
-class ErrorItem(Model):
-    owner: str | None = None
-    param: str | None = None
+class Count(Model):
+    count: int
+
+
+class FileIdRequest(Model):
+    file_id: str = Field(description="an uploaded or generated file id")
+
+
+class PromptPair(Model):
+    prompt: str = ""
+    negative_prompt: str = ""
+
+
+class TranslatableMessage(Model):
+    """An English message with optional i18n catalog template and parameters."""
+
     message: str
-    # a message that names the value: its catalog key and values (the message is English)
     template: str | None = None
     params: dict[str, str | list[str]] | None = None
+
+
+class ErrorItem(TranslatableMessage):
+    owner: str | None = None
+    param: str | None = None
 
 
 class ValidationErrorBody(Model):
@@ -164,10 +184,7 @@ class Models(Model):
     presets: list[str]
 
 
-class StyleBody(Model):
-    prompt: str = ""
-    negative_prompt: str = ""
-
+class StyleBody(PromptPair):
     @field_validator("prompt", "negative_prompt")
     @classmethod
     def _writable(cls, value: str) -> str:
@@ -179,9 +196,7 @@ class StyleBody(Model):
         return value
 
 
-class StylesApplyRequest(Model):
-    prompt: str = ""
-    negative_prompt: str = ""
+class StylesApplyRequest(PromptPair):
     styles: list[str] = []
 
 
@@ -395,14 +410,6 @@ MAX_REORDER = 500
 # region Extensions and system (remi/server/routes/extensions.py, admin.py)
 
 
-class AdminErrorBody(Model):
-    """A refused or failed extensions/system operation."""
-
-    detail: str = Field(description="the message in English")
-    template: str | None = Field(None, description="the message's translatable text with {{name}} placeholders")
-    params: dict[str, str] = Field(default={}, description="the placeholders' values")
-
-
 class ExtensionInfo(Model):
     name: str
     enabled: bool
@@ -448,15 +455,6 @@ class DisabledScriptInfo(Model):
     reason: str | None = None
 
 
-class ManifestErrorDetail(Model):
-    """A manifest error in English, with the catalog key and values the UI translates (an
-    extension that needs a newer Remi or another remi.ui API)."""
-
-    message: str
-    template: str | None = None
-    params: dict[str, str | list[str]] | None = None
-
-
 class ExtensionErrorEntry(Model):
     kind: str
     message: str
@@ -479,7 +477,7 @@ class ExtensionDiagnosticItem(Model):
     manifest_status: Literal["valid", "missing", "invalid", "incompatible"]
     manifest: ExtensionManifestModel | None = None
     manifest_errors: list[str] = Field(default=[], description="why the manifest is invalid or incompatible, in English")
-    manifest_error_details: list[ManifestErrorDetail] = Field(default=[], description="manifest_errors in the same order, each with its catalog key and values when it is a sentence")
+    manifest_error_details: list[TranslatableMessage] = Field(default=[], description="manifest_errors in the same order, each with its catalog key and values when it is a sentence")
     manifest_warnings: list[str] = []
     disabled_scripts: list[DisabledScriptInfo] = []
 

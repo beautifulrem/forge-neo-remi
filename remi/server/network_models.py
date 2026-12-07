@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import model_validator
 
 from remi.server.models import Model, reject_non_finite
 
@@ -121,7 +121,3 @@ class UserMetadataPatch(Model):
     def _check_finite(self) -> UserMetadataPatch:
         reject_non_finite(self.user_metadata, "user_metadata")
         return self
-
-
-class PreviewRequest(Model):
-    file_id: str = Field(description="an uploaded or generated image")

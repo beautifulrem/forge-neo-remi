@@ -51,10 +51,6 @@ class ClearHistoryRequest(m.Model):
     keep_starred: bool = True
 
 
-class JobCount(m.Model):
-    count: int
-
-
 class ImportSourceInfo(m.Model):
     id: ImportSource
     label: str
@@ -108,12 +104,12 @@ def move_job(body: MoveRequest, services: ServicesDep) -> dict[str, Any]:
     return services.queue.status()
 
 
-@router.post("/jobs/star", response_model=JobCount, summary="Star or unstar jobs (starred jobs survive clearing the history)")
+@router.post("/jobs/star", response_model=m.Count, summary="Star or unstar jobs (starred jobs survive clearing the history)")
 def star_jobs(body: StarRequest, services: ServicesDep) -> dict[str, Any]:
     return {"count": services.queue.set_starred(body.ids, body.starred)}
 
 
-@router.post("/jobs/clear-history", response_model=JobCount, summary="Delete finished jobs (their images stay in the gallery)")
+@router.post("/jobs/clear-history", response_model=m.Count, summary="Delete finished jobs (their images stay in the gallery)")
 def clear_history(body: ClearHistoryRequest, services: ServicesDep) -> dict[str, Any]:
     return {"count": services.queue.clear_history(keep_starred=body.keep_starred)}
 

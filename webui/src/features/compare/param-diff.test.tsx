@@ -139,6 +139,11 @@ describe("structured parameter diff math", () => {
       expect(diff.core_diffs).toEqual(server.core_diffs)
       expect(diff.adopt_b_patch).toEqual(server.adopt_b_patch)
       expect(diff.all_core).toContainEqual({ key: "Steps", a: "40", b: "40", changed: false })
+
+      const serverAllCore = [{ key: "Steps", a: 40, b: 40, changed: false }, { key: "Seed", a: 8, b: 9, changed: true }]
+      compare.mockResolvedValueOnce({ ...server, all_core: serverAllCore })
+      const direct = await fetchCompareDiff({ id: "a1", infotext: INFO_A }, { id: "b1", infotext: INFO_B })
+      expect(direct.all_core).toEqual(serverAllCore)
     } finally {
       compare.mockRestore()
     }

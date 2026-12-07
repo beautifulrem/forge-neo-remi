@@ -111,7 +111,7 @@ def edit_meta(kind: str, name: str, body: nm.UserMetadataPatch, services: Servic
 
 
 @router.put("/networks/{kind}/{name:path}/preview", response_model=nm.NetworkItem, responses={**WRITE_ERRORS, 422: {"model": m.Detail}}, summary="Use an uploaded or generated image as the preview")
-def set_preview(kind: str, name: str, body: nm.PreviewRequest, services: ServicesDep) -> dict[str, Any]:
+def set_preview(kind: str, name: str, body: m.FileIdRequest, services: ServicesDep) -> dict[str, Any]:
     from PIL import Image, UnidentifiedImageError
 
     record = services.files.get(body.file_id)

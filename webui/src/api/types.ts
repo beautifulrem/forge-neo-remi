@@ -167,7 +167,7 @@ export type ActionRequest = {
 export type Board = Schemas["BoardItem"]
 export type BoardCreate = Defaulted<Schemas["BoardCreate"], "description">
 export type BoardUpdate = Schemas["BoardUpdate"]
-export type BoardList = Schemas["BoardList"]
+export type BoardList = Schemas["Items_BoardItem_"]
 export type BoardItemsResult = Schemas["BoardItemsResult"]
 
 export type LineageNode = Schemas["LineageNode"]
@@ -183,7 +183,7 @@ export type AdoptPatch = Defaulted<Omit<Schemas["AdoptPatch"], "core" | "scripts
   core: ParamValues
   scripts: Record<string, ParamValues>
 }
-export type CompareResult = Omit<Schemas["CompareResult"], "adopt_a_patch" | "adopt_b_patch"> & {
+export type CompareResult = Defaulted<Omit<Schemas["CompareResult"], "adopt_a_patch" | "adopt_b_patch">, "all_core"> & {
   adopt_a_patch: AdoptPatch
   adopt_b_patch: AdoptPatch
 }
@@ -226,7 +226,7 @@ export type ChainTemplate = Omit<Schemas["ChainTemplateModel"], "stages"> & { st
 export type ChainTemplateCreate = Defaulted<Omit<Schemas["ChainTemplateCreate"], "stages">, "description" | "tags"> & {
   stages: readonly StageSpec[]
 }
-export type ChainTemplateList = Omit<Schemas["ChainTemplateList"], "items"> & { items: ChainTemplate[] }
+export type ChainTemplateList = Omit<Schemas["Items_ChainTemplateModel_"], "items"> & { items: ChainTemplate[] }
 
 // ---------------------------------------------------------------- Recipes
 
@@ -266,7 +266,7 @@ export type WorkerRestartResponse = Schemas["WorkerRestartResponse"]
 
 export type ExtensionErrorEntry = Schemas["ExtensionErrorEntry"]
 export type DisabledScriptInfo = Schemas["DisabledScriptInfo"]
-export type ManifestErrorDetail = Schemas["ManifestErrorDetail"]
+export type ManifestErrorDetail = Schemas["TranslatableMessage"]
 export type ExtensionDiagnosticItem = Schemas["ExtensionDiagnosticItem"]
 export type ExtensionDiagnosticsResponse = Schemas["ExtensionDiagnosticsResponse"]
 
@@ -276,5 +276,5 @@ export type PromptUpsampleRequest = Defaulted<
   Schemas["PromptUpsampleRequest"],
   "reference_file_ids" | "reference_images" | "mode" | "current" | "negative" | "instructions" | "temperature" | "max_tokens"
 >
-export type PromptUpsampleWarning = Schemas["PromptUpsampleWarning"]
+export type PromptUpsampleWarning = Schemas["TranslatableMessage"]
 export type PromptUpsampled = Schemas["PromptUpsampled"]

@@ -102,6 +102,75 @@ function nameBreaks(value: unknown): ReactNode {
     ))
 }
 
+type DiffTableRow = {
+  id: string
+  label: ReactNode
+  labelTitle?: string
+  a: unknown
+  b: unknown
+  changed?: boolean
+}
+
+function DiffTableSection({
+  title,
+  rows,
+  headerLabel,
+  fixed,
+  labelClassName,
+  wrapValues = true,
+  muteEmpty = false,
+}: {
+  title: string
+  rows: DiffTableRow[]
+  headerLabel?: string
+  fixed?: boolean
+  labelClassName: string
+  wrapValues?: boolean
+  muteEmpty?: boolean
+}) {
+  if (rows.length === 0) return null
+  const valCls = cn(fixed && "w-1/3", "px-2.5 py-1", wrapValues && "[overflow-wrap:anywhere]")
+  const format = (v: unknown) => (wrapValues ? nameBreaks(v) : String(v))
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">
+      <h4 className="text-xs font-medium text-foreground">{title}</h4>
+      <div className="overflow-x-auto rounded-md bg-background">
+        <table className={cn("w-full border-collapse text-xs", fixed && "table-fixed font-mono tabular-nums")}>
+          {headerLabel ? (
+            <thead>
+              <tr className="border-b border-border/70 bg-muted/35 text-left text-[0.6875rem] text-muted-foreground">
+                <th className="w-1/3 px-2.5 py-1 font-medium">{headerLabel}</th>
+                <th className="w-1/3 px-2.5 py-1 font-mono font-medium">A</th>
+                <th className="w-1/3 px-2.5 py-1 font-mono font-medium">B</th>
+              </tr>
+            </thead>
+          ) : null}
+          <tbody className={cn("divide-y divide-border/50", !fixed && "font-mono tabular-nums")}>
+            {rows.map((row) => {
+              const hasA = hasDiffValue(row.a)
+              const hasB = hasDiffValue(row.b)
+              const highlight = row.changed ?? true
+              return (
+                <tr key={row.id}>
+                  <td className={cn(fixed && "w-1/3", "px-2.5 py-1 font-sans", labelClassName)} title={row.labelTitle}>
+                    {row.label}
+                  </td>
+                  <td className={cn(valCls, highlight && hasA ? "bg-diff-del-bg/60 text-diff-del" : muteEmpty && !hasA && "text-muted-foreground")}>
+                    {hasA ? format(row.a) : "—"}
+                  </td>
+                  <td className={cn(valCls, highlight && hasB ? "bg-diff-add-bg/60 font-medium text-diff-add" : muteEmpty && !hasB && "text-muted-foreground")}>
+                    {hasB ? format(row.b) : "—"}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 export function ParamDiffPanel({ a, b, onApplied }: ParamDiffPanelProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(true)
@@ -230,105 +299,47 @@ export function ParamDiffPanel({ a, b, onApplied }: ParamDiffPanelProps) {
                 <TokenDiffRow title={t("Negative prompt diff")} diff={diff.negative_diff} />
               ) : null}
 
-              {coreRows.length > 0 ? (
-                <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">
-                  <h4 className="text-xs font-medium text-foreground">{t("Core parameters")}</h4>
-                  <div className="overflow-x-auto rounded-md bg-background">
-                    <table className="w-full border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-border/70 bg-muted/35 text-left text-[0.6875rem] text-muted-foreground">
-                          <th className="w-1/3 px-2.5 py-1 font-medium">{t("Parameter")}</th>
-                          <th className="w-1/3 px-2.5 py-1 font-mono font-medium">A</th>
-                          <th className="w-1/3 px-2.5 py-1 font-mono font-medium">B</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/50 font-mono tabular-nums">
-                        {coreRows.map((row) => {
-                          const hasA = hasDiffValue(row.a)
-                          const hasB = hasDiffValue(row.b)
-                          return (
-                            <tr key={row.key}>
-                              <td className="px-2.5 py-1 font-sans font-medium text-muted-foreground" title={infotextKeyLabel(t, row.key) === row.key ? undefined : row.key}>
-                                {infotextKeyLabel(t, row.key)}
-                              </td>
-                              <td className={cn("px-2.5 py-1 [overflow-wrap:anywhere]", row.changed && hasA && "bg-diff-del-bg/60 text-diff-del")}>
-                                {hasA ? nameBreaks(row.a) : "—"}
-                              </td>
-                              <td className={cn("px-2.5 py-1 [overflow-wrap:anywhere]", row.changed && hasB && "bg-diff-add-bg/60 font-medium text-diff-add")}>
-                                {hasB ? nameBreaks(row.b) : "—"}
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : null}
+              <DiffTableSection
+                title={t("Core parameters")}
+                headerLabel={t("Parameter")}
+                labelClassName="font-medium text-muted-foreground"
+                rows={coreRows.map((row) => {
+                  const label = infotextKeyLabel(t, row.key)
+                  return { id: row.key, label, labelTitle: label === row.key ? undefined : row.key, a: row.a, b: row.b, changed: row.changed }
+                })}
+              />
 
-              {diff.lora_diffs.length > 0 ? (
-                <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">
-                  <h4 className="text-xs font-medium text-foreground">{t("LoRAs")}</h4>
-                  <div className="overflow-x-auto rounded-md bg-background">
-                    {/* fixed: a third per column, so a long name is cut (its title has it whole) instead of widening the table */}
-                    <table className="w-full table-fixed border-collapse text-xs font-mono tabular-nums">
-                      <tbody className="divide-y divide-border/50">
-                        {diff.lora_diffs.map((lora) => {
-                          const hasA = hasDiffValue(lora.a)
-                          const hasB = hasDiffValue(lora.b)
-                          return (
-                            <tr key={lora.name}>
-                              <td className="w-1/3 truncate px-2.5 py-1 font-sans font-medium text-foreground" title={lora.name}>
-                                {lora.name}
-                              </td>
-                              <td className={cn("w-1/3 px-2.5 py-1", hasA ? "bg-diff-del-bg/60 text-diff-del" : "text-muted-foreground")}>
-                                {hasA ? String(lora.a) : "—"}
-                              </td>
-                              <td className={cn("w-1/3 px-2.5 py-1", hasB ? "bg-diff-add-bg/60 font-medium text-diff-add" : "text-muted-foreground")}>
-                                {hasB ? String(lora.b) : "—"}
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : null}
+              {/* fixed: a third per column, so a long name is cut (its title has it whole) instead of widening the table */}
+              <DiffTableSection
+                title={t("LoRAs")}
+                fixed
+                wrapValues={false}
+                muteEmpty
+                labelClassName="truncate font-medium text-foreground"
+                rows={diff.lora_diffs.map((lora) => ({ id: lora.name, label: lora.name, labelTitle: lora.name, a: lora.a, b: lora.b }))}
+              />
 
-              {diff.extension_diffs.length > 0 ? (
-                <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">
-                  <h4 className="text-xs font-medium text-foreground">{t("Active extensions")}</h4>
-                  <div className="overflow-x-auto rounded-md bg-background">
-                    {/* fixed: a third per column, so a long value wraps in its column instead of widening the table */}
-                    <table className="w-full table-fixed border-collapse text-xs font-mono tabular-nums">
-                      <tbody className="divide-y divide-border/50">
-                        {diff.extension_diffs.map((ext) => {
-                          const hasA = hasDiffValue(ext.a)
-                          const hasB = hasDiffValue(ext.b)
-                          return (
-                            <tr key={`${ext.group}:${ext.key}`}>
-                              <td className="w-1/3 px-2.5 py-1 font-sans text-muted-foreground [overflow-wrap:anywhere]">
-                                <span className="font-mono text-[0.6875rem] text-foreground">{ext.group}</span>
-                                <span className="mx-1 text-muted-foreground/50" aria-hidden>
-                                  /
-                                </span>
-                                {ext.key}
-                              </td>
-                              <td className={cn("w-1/3 px-2.5 py-1 [overflow-wrap:anywhere]", hasA ? "bg-diff-del-bg/60 text-diff-del" : "text-muted-foreground")}>
-                                {hasA ? nameBreaks(ext.a) : "—"}
-                              </td>
-                              <td className={cn("w-1/3 px-2.5 py-1 [overflow-wrap:anywhere]", hasB ? "bg-diff-add-bg/60 font-medium text-diff-add" : "text-muted-foreground")}>
-                                {hasB ? nameBreaks(ext.b) : "—"}
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : null}
+              {/* fixed: a third per column, so a long value wraps in its column instead of widening the table */}
+              <DiffTableSection
+                title={t("Active extensions")}
+                fixed
+                muteEmpty
+                labelClassName="text-muted-foreground [overflow-wrap:anywhere]"
+                rows={diff.extension_diffs.map((ext) => ({
+                  id: `${ext.group}:${ext.key}`,
+                  label: (
+                    <>
+                      <span className="font-mono text-[0.6875rem] text-foreground">{ext.group}</span>
+                      <span className="mx-1 text-muted-foreground/50" aria-hidden>
+                        /
+                      </span>
+                      {ext.key}
+                    </>
+                  ),
+                  a: ext.a,
+                  b: ext.b,
+                }))}
+              />
 
               {count === 0 && onlyDiffs ? (
                 <p className="py-2 text-xs text-muted-foreground">{t("Identical parameters")}</p>

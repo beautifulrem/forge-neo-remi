@@ -88,15 +88,11 @@ class StageSpecModel(m.Model):
     config: dict[str, Any] = {}
 
 
-class StageRunModel(m.Model):
+class StageRunModel(StageSpecModel):
     index: int
-    kind: StageKind
     name: str
     enabled: bool
     tab: str
-    core: dict[str, Any] = {}
-    scripts: dict[str, Any] = {}
-    config: dict[str, Any] = {}
     status: StageStatus
     stage_hash: str | None = None
     cached: bool = False
@@ -168,10 +164,6 @@ class ChainTemplateModel(m.Model):
     tags: list[str] = []
     created_at: str
     updated_at: str
-
-
-class ChainTemplateList(m.Model):
-    items: list[ChainTemplateModel]
 
 
 class ChainTemplateCreate(m.Model):
@@ -254,7 +246,7 @@ def preview_chain(body: ChainPreviewRequest, services: ServicesDep) -> dict[str,
     return {"stages": plan}
 
 
-@router.get("/templates", response_model=ChainTemplateList, summary="List saved pipeline templates")
+@router.get("/templates", response_model=m.Items[ChainTemplateModel], summary="List saved pipeline templates")
 def list_templates(services: ServicesDep) -> Any:
     items = services.chains.store.list_templates()
     return deep_json_response({"items": [template_json(tmpl, iso) for tmpl in items]})

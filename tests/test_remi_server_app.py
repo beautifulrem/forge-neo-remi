@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -226,9 +227,12 @@ def test_presets(server):
     assert extras.status_code == 422
     assert extras.json() == {"errors": [{"owner": None, "param": "tab", "message": "presets apply to txt2img and img2img"}]}
     # Both answers are declared in the API description
-    responses = server.client.get("/openapi.json").json()["paths"]["/api/v2/presets/{name}"]["get"]["responses"]
-    assert {"$ref": "#/components/schemas/ValidationErrorBody"} in responses["422"]["content"]["application/json"]["schema"]["anyOf"]
-    assert responses["404"]["content"]["application/json"]["schema"]["$ref"].endswith("/Detail")
+    document = server.client.get("/openapi.json").json()
+    responses = document["paths"]["/api/v2/presets/{name}"]["get"]["responses"]
+    r422 = _resolve_response(document, responses["422"])
+    r404 = _resolve_response(document, responses["404"])
+    assert {"$ref": "#/components/schemas/ValidationErrorBody"} in r422["content"]["application/json"]["schema"]["anyOf"]
+    assert r404["content"]["application/json"]["schema"]["$ref"].endswith("/Detail")
 
 
 def test_settings_refresh_action(server, webui):
@@ -876,22 +880,31 @@ def test_openapi_covers_the_api_and_the_export_is_current(server):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def _resolve_response(document: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
+    ref = response.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/components/responses/"):
+        return document["components"]["responses"][ref.rsplit("/", 1)[-1]]
+    return response
+
+
 def test_a_route_with_its_own_422_still_lists_the_422_of_a_malformed_request(server):
     # POST /jobs declares the 422 of a refused value; a body of the wrong shape gets FastAPI's
     malformed = server.client.post("/api/v2/jobs", json={"tab": "txt2img", "core": "not an object"})
     assert malformed.status_code == 422 and isinstance(malformed.json()["detail"], list)
     document = server.client.get("/openapi.json").json()
     request_422 = {"$ref": "#/components/schemas/HTTPValidationError"}
-    assert document["paths"]["/api/v2/jobs"]["post"]["responses"]["422"]["content"]["application/json"]["schema"] == {"anyOf": [{"$ref": "#/components/schemas/ValidationErrorBody"}, request_422]}
+    assert _resolve_response(document, document["paths"]["/api/v2/jobs"]["post"]["responses"]["422"])["content"]["application/json"]["schema"] == {
+        "anyOf": [{"$ref": "#/components/schemas/ValidationErrorBody"}, request_422]
+    }
     for path, item in document["paths"].items():
         for method, operation in item.items():
             if operation.get("parameters") or (operation.get("requestBody") and path != "/api/v2/uploads"):
-                schema = operation["responses"]["422"]["content"]["application/json"]["schema"]
+                schema = _resolve_response(document, operation["responses"]["422"])["content"]["application/json"]["schema"]
                 assert schema == request_422 or request_422 in schema["anyOf"], f"{method.upper()} {path}"
     # The upload form is read by the route itself: its 400 and 422 are its own sentences
     upload = document["paths"]["/api/v2/uploads"]["post"]["responses"]
     for status in ("400", "422"):
-        assert upload[status]["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/Detail"}
+        assert _resolve_response(document, upload[status])["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/Detail"}
     assert server.client.post("/api/v2/uploads", files={"other": ("a.png", b"x")}).json() == {"detail": "the form needs a `file` field"}
 
 
@@ -901,9 +914,9 @@ def test_openapi_error_schemas_and_diagnostics_advice_properties(server):
     assert {"advice", "advice_params"} <= set(schemas["TabSchema"]["properties"])
     assert "recent_errors" in schemas["ExtensionDiagnosticItem"]["properties"]
 
-    chains_422 = json.dumps(document["paths"]["/api/v2/chains"]["post"]["responses"]["422"])
+    chains_422 = json.dumps(_resolve_response(document, document["paths"]["/api/v2/chains"]["post"]["responses"]["422"]))
     assert "ValidationErrorBody" in chains_422 and "Detail" in chains_422
-    retry_422 = json.dumps(document["paths"]["/api/v2/jobs/{job_id}/retry"]["post"]["responses"]["422"])
+    retry_422 = json.dumps(_resolve_response(document, document["paths"]["/api/v2/jobs/{job_id}/retry"]["post"]["responses"]["422"]))
     assert "ValidationErrorBody" in retry_422
     action_responses = document["paths"]["/api/v2/actions/{owner}/{action}"]["post"]["responses"]
     assert {"404", "409", "422", "503", "504"} <= set(action_responses)

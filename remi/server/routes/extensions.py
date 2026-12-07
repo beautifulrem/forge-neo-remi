@@ -27,8 +27,8 @@ from remi.server.deps import Responses
 
 router = APIRouter()
 
-ERRORS: Responses = {403: {"model": m.AdminErrorBody}, 404: {"model": m.AdminErrorBody}, 422: {"model": m.AdminErrorBody}}
-GIT_ERRORS: Responses = {**ERRORS, 502: {"model": m.AdminErrorBody}}
+ERRORS: Responses = {403: {"model": m.Detail}, 404: {"model": m.Detail}, 422: {"model": m.Detail}}
+GIT_ERRORS: Responses = {**ERRORS, 502: {"model": m.Detail}}
 
 
 # region Installed
@@ -88,7 +88,7 @@ def _configure_and_list(disabled: list[str] | None, disable_all: str | None) -> 
     return admin.listing()
 
 
-@router.patch("/extensions", response_model=m.ExtensionList, responses={**ERRORS, 409: {"model": m.AdminErrorBody}}, summary="Enable/disable extensions (loaded with the next reload; 409 while the settings are frozen)")
+@router.patch("/extensions", response_model=m.ExtensionList, responses={**ERRORS, 409: {"model": m.Detail}}, summary="Enable/disable extensions (loaded with the next reload; 409 while the settings are frozen)")
 async def configure(body: m.ExtensionsPatch) -> dict[str, Any]:
     return await run_in_threadpool(_configure_and_list, body.disabled, body.disable_all)
 
@@ -143,7 +143,7 @@ def _install(url: str, branch: str | None, dirname: str | None) -> dict[str, Any
     "/extensions/install",
     response_model=m.ExtensionInfo,
     status_code=201,
-    responses={**GIT_ERRORS, 409: {"model": m.AdminErrorBody}},
+    responses={**GIT_ERRORS, 409: {"model": m.Detail}},
     summary="Install an extension from a git URL (runs its install.py; loaded with the next reload; 502 when git cannot clone it)",
 )
 async def install(body: m.ExtensionInstallRequest) -> dict[str, Any]:
@@ -161,7 +161,7 @@ async def uninstall(name: str) -> Response:
 # region Index
 
 
-@router.get("/extensions/index", response_model=m.ExtensionIndex, responses={**ERRORS, 502: {"model": m.AdminErrorBody}}, summary="The extension index (cached for 10 minutes; `refresh` reloads it)")
+@router.get("/extensions/index", response_model=m.ExtensionIndex, responses={**ERRORS, 502: {"model": m.Detail}}, summary="The extension index (cached for 10 minutes; `refresh` reloads it)")
 async def extension_index(url: str | None = None, refresh: bool = False) -> dict[str, Any]:
     return await run_in_threadpool(admin.load_index, url, refresh=refresh)
 
@@ -201,7 +201,7 @@ async def delete_config_state(state_id: str) -> Response:
 @router.post(
     "/extensions/config-states/{state_id}/restore",
     response_model=m.RestoreResult,
-    responses={**ERRORS, 409: {"model": m.AdminErrorBody}},
+    responses={**ERRORS, 409: {"model": m.Detail}},
     summary="Restore the extensions of a backup (each is reset to its recorded commit while the next Reload UI runs; the WebUI checkout is never reset; 409 while the settings are frozen)",
 )
 async def restore_config_state(state_id: str, body: m.ConfigStateRestore) -> dict[str, Any]:

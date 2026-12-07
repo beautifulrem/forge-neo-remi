@@ -124,10 +124,6 @@ class PromptCompletionItem(m.Model):
     uses: int | None = None
 
 
-class PromptCompletionList(m.Model):
-    items: list[PromptCompletionItem]
-
-
 class PromptUsageRecord(m.Model):
     name: str = Field(min_length=1, max_length=512)
     type: UsageType = "tag"
@@ -190,14 +186,6 @@ class PromptUpsampleRequest(m.Model):
         return self
 
 
-class PromptUpsampleWarning(m.Model):
-    """English, with the catalog key and values the UI translates (as model advice)."""
-
-    message: str
-    template: str | None = None
-    params: dict[str, str | list[str]] | None = None
-
-
 class PromptUpsampled(m.Model):
     prompt: str
     original_prompt: str
@@ -208,7 +196,7 @@ class PromptUpsampled(m.Model):
     aspect_ratio: str | None = None
     layout_rows: list[dict[str, Any]] | None = None
     vgl_json: dict[str, Any] | None = None
-    warnings: list[PromptUpsampleWarning] = []
+    warnings: list[m.TranslatableMessage] = []
 
 
 class PromptTranslationKey(m.Model):
@@ -325,7 +313,7 @@ def config(tools: ToolsDep) -> dict[str, Any]:
     return tools.client_config()
 
 
-@router.get("/complete", response_model=PromptCompletionList, responses=ERRORS, summary="Completions for the word being typed")
+@router.get("/complete", response_model=m.Items[PromptCompletionItem], responses=ERRORS, summary="Completions for the word being typed")
 def complete(
     tools: ToolsDep,
     mode: CompletionMode = "tag",

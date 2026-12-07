@@ -275,9 +275,12 @@ export async function fetchCompareDiff(
       signal,
     )
     if (server && typeof server === "object" && "prompt_diff" in server && "core_diffs" in server) {
-      // Preserve client-side `all_core` table for "Show all" toggle while trusting server diff & patches.
-      const fallbackAll = diffInfotext(server.infotext_a ?? a.infotext, server.infotext_b ?? b.infotext).all_core
-      return { ...server, all_core: fallbackAll }
+      // Use server-supplied `all_core` directly when populated; fall back to client-side parsing for older/minimal payloads.
+      const allCore =
+        server.all_core && server.all_core.length > 0
+          ? server.all_core
+          : diffInfotext(server.infotext_a ?? a.infotext, server.infotext_b ?? b.infotext).all_core
+      return { ...server, all_core: allCore }
     }
   } catch (err) {
     if (signal?.aborted || isAbort(err) || (err instanceof Error && err.name === "AbortError")) throw err

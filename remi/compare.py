@@ -287,6 +287,7 @@ def diff_parameters(infotext_a: str | None, infotext_b: str | None) -> dict[str,
     all_keys = list(dict.fromkeys([*params_a.keys(), *params_b.keys()]))
 
     core_diffs: list[dict[str, Any]] = []
+    all_core: list[dict[str, Any]] = []
     extension_diffs: list[dict[str, Any]] = []
 
     for key in all_keys:
@@ -294,12 +295,14 @@ def diff_parameters(infotext_a: str | None, infotext_b: str | None) -> dict[str,
         in_b = key in params_b
         val_a = _coerce_scalar(params_a[key]) if in_a else None
         val_b = _coerce_scalar(params_b[key]) if in_b else None
-        if in_a and in_b and val_a == val_b:
-            continue
-        kind = "changed" if (in_a and in_b) else ("added" if in_b else "removed")
+        changed = not (in_a and in_b and val_a == val_b)
         if key in _CORE_PARAM_MAP:
-            core_diffs.append({"key": key, "field": _CORE_PARAM_MAP[key], "a": val_a, "b": val_b, "kind": kind})
-        else:
+            all_core.append({"key": key, "a": val_a, "b": val_b, "changed": changed})
+            if changed:
+                kind = "changed" if (in_a and in_b) else ("added" if in_b else "removed")
+                core_diffs.append({"key": key, "field": _CORE_PARAM_MAP[key], "a": val_a, "b": val_b, "kind": kind})
+        elif changed:
+            kind = "changed" if (in_a and in_b) else ("added" if in_b else "removed")
             extension_diffs.append({"group": _extension_group(key), "key": key, "a": val_a, "b": val_b, "kind": kind})
 
     loras_a: dict[str, Any] = parsed_a["loras"]
@@ -325,6 +328,7 @@ def diff_parameters(infotext_a: str | None, infotext_b: str | None) -> dict[str,
         "prompt_diff": prompt_diff,
         "negative_diff": negative_diff,
         "core_diffs": core_diffs,
+        "all_core": all_core,
         "lora_diffs": lora_diffs,
         "extension_diffs": extension_diffs,
         "adopt_b_patch": _build_adopt_patch(parsed_b, parsed_a),
