@@ -10,9 +10,9 @@ import os
 import sqlite3
 import threading
 import weakref
-from collections.abc import Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Self, TypeVar
+from typing import Any, Generic, Self, TypeVar
 
 log = logging.getLogger(__name__)
 
@@ -164,6 +164,132 @@ def ensure_columns(db: sqlite3.Connection, table: str, columns: Mapping[str, str
             db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
 
 
+def walk_strings(value: Any) -> Iterator[str]:
+    """Yield every string leaf inside nested mappings, lists, and tuples without recursion."""
+
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, Mapping):
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+
+
+def parse_json_ids(rows: Iterable[tuple[Any, ...]], *, field: str | None = None) -> set[str]:
+    """Extract non-empty string ids from single-column JSON array rows (bare strings or dicts by ``field``)."""
+
+    import json
+
+    found: set[str] = set()
+    for (raw,) in rows:
+        try:
+            items = json.loads(raw or "[]")
+        except ValueError:
+            continue
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            val = item.get(field) if field is not None and isinstance(item, dict) else (item if field is None else None)
+            if isinstance(val, str) and val:
+                found.add(val)
+    return found
+
+
+def build_updates(updates: Sequence[tuple[str, Any]]) -> tuple[list[str], list[Any]]:
+    """Filter ``(column, value)`` pairs skipping ``...`` sentinels into SQL SET fragments and bind args."""
+
+    sets = [f"{col} = ?" for col, val in updates if val is not ...]
+    args = [val for _col, val in updates if val is not ...]
+    return sets, args
+
+
+def place_between(
+    db: sqlite3.Connection,
+    table: str,
+    *,
+    id_val: str,
+    scope_sql: str,
+    scope_args: Sequence[Any],
+    renumber_sql: str,
+    renumber_args: Sequence[Any],
+    after: str | None = None,
+    before: str | None = None,
+    on_missing_before: Callable[[], BaseException] | None = None,
+) -> float | None:
+    """Compute a fractional ``position`` after ``after`` (else before ``before``) within ``scope_sql``,
+    renumbering via ``renumber_sql`` once if positions are tied or have no IEEE-754 midpoint."""
+
+    def pos_of(other: str | None) -> float | None:
+        if not other or other == id_val:
+            return None
+        row = db.execute(f"SELECT position FROM {table} WHERE id = ? AND {scope_sql}", (other, *scope_args)).fetchone()
+        return float(row[0]) if row is not None else None
+
+    for _attempt in range(2):
+        low = pos_of(after)
+        high: float | None = None
+        if low is not None:
+            row = db.execute(f"SELECT MIN(position) FROM {table} WHERE {scope_sql} AND position > ? AND id != ?", (*scope_args, low, id_val)).fetchone()
+            high = float(row[0]) if row is not None and row[0] is not None else None
+        else:
+            high = pos_of(before)
+            if high is None:
+                if before and on_missing_before is not None:
+                    raise on_missing_before()
+                return None
+            row = db.execute(f"SELECT MAX(position) FROM {table} WHERE {scope_sql} AND position < ? AND id != ?", (*scope_args, high, id_val)).fetchone()
+            low = float(row[0]) if row is not None and row[0] is not None else None
+        tied = db.execute(f"SELECT COUNT(*) - COUNT(DISTINCT position) FROM {table} WHERE {scope_sql} AND id != ?", (*scope_args, id_val)).fetchone()[0]
+        if not tied:
+            if low is None:
+                return high - 1.0  # type: ignore[operator]
+            if high is None:
+                return low + 1.0
+            middle = (low + high) / 2
+            if low < middle < high:
+                return middle
+        ids = [r[0] for r in db.execute(renumber_sql, renumber_args).fetchall()]
+        db.executemany(f"UPDATE {table} SET position = ? WHERE id = ?", [(float(idx + 1), oid) for idx, oid in enumerate(ids)])
+    raise AssertionError("renumbered positions always leave a gap")
+
+
+_OwnerT = TypeVar("_OwnerT")
+_StoreT = TypeVar("_StoreT", bound="SqliteStore")
+
+
+class AttachedStoreRegistry(Generic[_OwnerT, _StoreT]):
+    """Thread-safe one-per-owner store cache keyed weakly by owner instance."""
+
+    def __init__(self, factory: Callable[[_OwnerT], _StoreT]) -> None:
+        self._factory = factory
+        self._stores: weakref.WeakKeyDictionary[_OwnerT, _StoreT] = weakref.WeakKeyDictionary()
+        self._lock = threading.Lock()
+
+    def get(self, owner: _OwnerT) -> _StoreT:
+        with self._lock:
+            store = self._stores.get(owner)
+            if store is None:
+                store = self._stores[owner] = self._factory(owner)
+            return store
+
+    def __contains__(self, owner: _OwnerT) -> bool:
+        with self._lock:
+            return owner in self._stores
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._stores)
+
+    def close(self, owner: _OwnerT) -> None:
+        with self._lock:
+            store = self._stores.pop(owner, None)
+        if store is not None:
+            store.close()
+
+
 class SqliteStore:
     """Thread-safe WAL SQLite lifecycle mixin with deterministic cleanup."""
 
@@ -209,3 +335,87 @@ class SqliteStore:
     def _one(self, sql: str, params: Sequence[Any] = ()) -> Any:
         with self._lock:
             return self._db.execute(sql, params).fetchone()
+
+    def _schema_ready(self, tables: set[str] | frozenset[str], indexes: set[str] | frozenset[str], obsolete: set[str] | frozenset[str] = frozenset()) -> bool:
+        rows = self._db.execute("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')").fetchall()
+        have_tables = {name for kind, name in rows if kind == "table"}
+        have_indexes = {name for kind, name in rows if kind == "index"}
+        return tables <= have_tables and indexes <= have_indexes and not (obsolete & have_indexes)
+
+    def _db_version(self) -> tuple[int, int]:
+        """Monotonic change token covering both external connections and writes on this connection."""
+
+        return (int(self._db.execute("PRAGMA data_version").fetchone()[0]), self._db.total_changes)
+
+    def get_meta(self, key: str, default: str | None = None) -> str | None:
+        row = self._one("SELECT value FROM meta WHERE key = ?", (key,))
+        return row[0] if row is not None else default
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._tx() as db:
+            db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+    def _page_created(
+        self,
+        table: str,
+        select_sql: str,
+        where_sql: str,
+        args: Sequence[Any],
+        *,
+        cursor: str | None,
+        limit: int,
+        key_col: str,
+        key_type: type[_CursorKey],
+        created_index: int,
+        key_index: int,
+        page_where_sql: str | None = None,
+        max_limit: int = 200,
+        repr_created: bool = False,
+    ) -> tuple[list[Any], str | None, int]:
+        """Keyset-paginated ``created DESC, <key_col> DESC`` query returning ``(rows, next_cursor, total)``."""
+
+        page_where = page_where_sql or where_sql
+        page_args = list(args)
+        position = decode_created_cursor(cursor, key_type)
+        if position is not None:
+            created, key = position
+            page_where += f" AND (created < ? OR (created = ? AND {key_col} < ?))"
+            page_args += [created, created, key]
+        limit = min(max(int(limit), 1), max_limit)
+        with self._lock:
+            total = int(self._db.execute(f"SELECT COUNT(*) FROM {table} WHERE {where_sql}", args).fetchone()[0])
+            rows = self._db.execute(
+                f"SELECT {select_sql} FROM {table} WHERE {page_where} ORDER BY created DESC, {key_col} DESC LIMIT ?",
+                [*page_args, limit + 1],
+            ).fetchall()
+        page_rows = rows[:limit]
+        next_cursor = None
+        if len(rows) > limit and page_rows:
+            last = page_rows[-1]
+            c_val = repr(last[created_index]) if repr_created else last[created_index]
+            next_cursor = encode_cursor(c_val, last[key_index])
+        return page_rows, next_cursor, total
+
+    def _page_offset(
+        self,
+        from_sql: str,
+        select_sql: str,
+        where_sql: str,
+        args: Sequence[Any],
+        order_sql: str,
+        *,
+        cursor: str | None,
+        limit: int,
+        max_limit: int = 200,
+        count_sql: str | None = None,
+    ) -> tuple[list[Any], str | None, int]:
+        """Offset-paginated query returning ``(rows, next_cursor, total)``."""
+
+        offset = decode_offset(cursor)
+        limit = min(max(int(limit), 1), max_limit)
+        count_query = count_sql or f"SELECT COUNT(*) FROM {from_sql} {where_sql}"
+        with self._lock:
+            total = int(self._db.execute(count_query, args).fetchone()[0])
+            rows = self._db.execute(f"SELECT {select_sql} FROM {from_sql} {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?", (*args, limit, offset)).fetchall()
+        next_cursor = encode_cursor(offset + limit) if offset + limit < total else None
+        return rows, next_cursor, total

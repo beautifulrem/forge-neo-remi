@@ -17,7 +17,7 @@ from remi.files import FileStore
 from remi.jobs.queue import JobError
 from remi.jobs.store import CHAIN_SCHEMA, JobStore
 from remi.setting_values import first_non_finite
-from remi.sqlite_util import SqliteStore, decode_created_cursor, encode_cursor, transaction
+from remi.sqlite_util import SqliteStore, build_updates, parse_json_ids, placeholders, transaction
 from remi.ui.sentence import Sentence
 
 STAGE_KINDS = ("prompt_upsample", "generate", "refine", "finish")
@@ -419,37 +419,17 @@ class ChainStore(SqliteStore):
             return self._row_to_chain(row, self._load_stages([chain_id])[chain_id]) if row is not None else None
 
     def list_chains(self, *, status: str | None = None, cursor: str | None = None, limit: int = 50) -> tuple[list[JobChain], str | None, int]:
-        where = ["1=1"]
-        args: list[Any] = []
+        where, args = ["1=1"], []
         if status:
             wanted = [item.strip() for item in status.split(",") if item.strip() in CHAIN_STATUSES]
-            where.append(f"status IN ({','.join('?' * len(wanted))})" if wanted else "0=1")
+            where.append(f"status IN ({placeholders(len(wanted))})" if wanted else "0=1")
             args.extend(wanted)
-        filters = " AND ".join(where)
-        page_where = filters
-        page_args = list(args)
-        position = decode_created_cursor(cursor, str)
-        if position is not None:
-            created, cid = position
-            page_where += " AND (created < ? OR (created = ? AND id < ?))"
-            page_args.extend([created, created, cid])
-        limit = min(max(int(limit), 1), 200)
+        rows, next_cursor, total = self._page_created(
+            "chains", self._CHAIN_COLS, " AND ".join(where), args, cursor=cursor, limit=limit, key_col="id", key_type=str, created_index=8, key_index=0, repr_created=True
+        )
         with self._lock:
-            total = self._db.execute(f"SELECT COUNT(*) FROM chains WHERE {filters}", args).fetchone()[0]
-            rows = self._db.execute(
-                f"SELECT {self._CHAIN_COLS} FROM chains WHERE {page_where} ORDER BY created DESC, id DESC LIMIT ?",
-                [*page_args, limit + 1],
-            ).fetchall()
-            stages = self._load_stages([row[0] for row in rows[:limit]])
-            items = [self._row_to_chain(row, stages[row[0]]) for row in rows[:limit]]
-        next_cursor = encode_cursor(repr(items[-1].created), items[-1].id) if len(rows) > limit and items else None
-        return items, next_cursor, int(total)
-
-    @staticmethod
-    def _build_updates(updates: Sequence[tuple[str, Any]]) -> tuple[list[str], list[Any]]:
-        sets = [f"{col} = ?" for col, val in updates if val is not ...]
-        args = [val for _col, val in updates if val is not ...]
-        return sets, args
+            stages = self._load_stages([row[0] for row in rows])
+        return [self._row_to_chain(row, stages[row[0]]) for row in rows], next_cursor, total
 
     def update_chain(
         self,
@@ -462,7 +442,7 @@ class ChainStore(SqliteStore):
         started: Any = ...,
         finished: Any = ...,
     ) -> JobChain | None:
-        sets, args = self._build_updates((
+        sets, args = build_updates((
             ("updated", time.time()),
             ("status", status if status is not None else ...),
             ("current_stage", int(current_stage) if current_stage is not None else ...),
@@ -531,7 +511,7 @@ class ChainStore(SqliteStore):
         started: Any = ...,
         finished: Any = ...,
     ) -> None:
-        sets, args = self._build_updates((
+        sets, args = build_updates((
             ("status", status if status is not None else ...),
             ("stage_hash", stage_hash),
             ("cached", int(cached) if cached is not None else ...),
@@ -583,19 +563,7 @@ class ChainStore(SqliteStore):
     def cached_file_ids(self) -> set[str]:
         """Output file ids currently referenced by ``stage_cache`` entries."""
 
-        with self._lock:
-            rows = self._db.execute("SELECT output_file_ids FROM stage_cache").fetchall()
-        found: set[str] = set()
-        for (raw,) in rows:
-            try:
-                ids = json.loads(raw or "[]")
-            except ValueError:
-                continue
-            if isinstance(ids, list):
-                for fid in ids:
-                    if isinstance(fid, str) and fid:
-                        found.add(fid)
-        return found
+        return parse_json_ids(self._all("SELECT output_file_ids FROM stage_cache"))
 
     def put_cached(
         self,

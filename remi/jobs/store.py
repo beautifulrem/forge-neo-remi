@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from remi.jobs.texts import NOT_REPLAYABLE, SERVER_STOPPED
-from remi.sqlite_util import SqliteStore, decode_created_cursor, encode_cursor, ensure_columns, like_terms, transaction
+from remi.sqlite_util import SqliteStore, ensure_columns, like_terms, parse_json_ids, place_between, placeholders, transaction, walk_strings
 
 QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, INTERRUPTED = "queued", "running", "completed", "failed", "cancelled", "interrupted"
 STATUSES = (QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, INTERRUPTED)
@@ -390,70 +390,32 @@ class JobStore(SqliteStore):
             return True
 
     def _place(self, job_id: str, group: int, after: str | None, before: str | None) -> None:
-        """Under the lock: give the queued ``job_id`` the position between its new neighbours
-        (see :meth:`_spot`), renumbering the queue when halving the gap no longer fits one (about
-        50 jobs put at the same spot)."""
-
-        for _attempt in range(2):
-            spot = self._spot(job_id, group, after, before)
-            if spot is None:
-                return
-            if spot is not False:
-                self._db.execute("UPDATE jobs SET position = ? WHERE id = ?", (spot, job_id))
-                return
-            self._renumber()  # positions too close (or tied) to place it between
-
-    def _spot(self, job_id: str, group: int, after: str | None, before: str | None) -> float | bool | None:
-        """The position between the neighbours; None: no neighbour; False:
-        no float fits between them."""
-
-        def position_of(other: str | None) -> float | None:
-            if not other or other == job_id:
-                return None
-            found = self._db.execute("SELECT position FROM jobs WHERE id = ? AND status = ? AND priority = ?", (other, QUEUED, group)).fetchone()
-            return found[0] if found else None
-
-        tied = self._db.execute("SELECT COUNT(*) - COUNT(DISTINCT position) FROM jobs WHERE status = ? AND priority = ? AND id != ?", (QUEUED, group, job_id)).fetchone()[0]
-        if tied:
-            return False
-        low, high = position_of(after), None
-        if low is not None:
-            high = self._db.execute("SELECT MIN(position) FROM jobs WHERE status = ? AND priority = ? AND position > ? AND id != ?", (QUEUED, group, low, job_id)).fetchone()[0]
-        else:
-            high = position_of(before)
-            if high is None:
-                return None
-            low = self._db.execute("SELECT MAX(position) FROM jobs WHERE status = ? AND priority = ? AND position < ? AND id != ?", (QUEUED, group, high, job_id)).fetchone()[0]
-        if low is None:
-            return high - 1.0
-        if high is None:
-            return low + 1.0
-        middle = (low + high) / 2
-        return middle if low < middle < high else False
-
-    def _renumber(self) -> None:
-        """Give the queued jobs the positions 1, 2, … in run order."""
-
-        ids = [row[0] for row in self._db.execute(f"SELECT id FROM jobs WHERE status = ? ORDER BY {_QUEUE_ORDER}", (QUEUED,)).fetchall()]
-        self._db.executemany("UPDATE jobs SET position = ? WHERE id = ?", [(float(index + 1), job_id) for index, job_id in enumerate(ids)])
+        spot = place_between(
+            self._db,
+            "jobs",
+            id_val=job_id,
+            scope_sql="status = ? AND priority = ?",
+            scope_args=(QUEUED, group),
+            renumber_sql=f"SELECT id FROM jobs WHERE status = ? ORDER BY {_QUEUE_ORDER}",
+            renumber_args=(QUEUED,),
+            after=after,
+            before=before,
+        )
+        if spot is not None:
+            self._db.execute("UPDATE jobs SET position = ? WHERE id = ?", (spot, job_id))
 
     def history(self, *, cursor: str | None = None, limit: int = 50, status: str | None = None, query: str | None = None, starred: bool | None = None, tab: str | None = None) -> tuple[list[Job], str | None, int]:
-        """Newest first (by submission time: imported jobs keep theirs, so
-        they sort among the user's own by when they were made):
-        ``(jobs, next_cursor, total)``; ``status`` filters
-        (a comma-separated list is allowed), every word of ``query`` must
-        appear in the prompt summary, the infotext or the parameters,
-        ``starred`` and ``tab`` filter too."""
+        """Newest first (by submission time): ``(jobs, next_cursor, total)``."""
 
         where, args = ["1"], []
         if status:
             wanted = [item for item in status.split(",") if item in STATUSES]
-            where.append(f"status IN ({','.join('?' * len(wanted))})" if wanted else "0")
+            where.append(f"status IN ({placeholders(len(wanted))})" if wanted else "0")
             args += wanted
         for pattern, encoded in zip(like_terms(query), like_terms(_json_text(query)), strict=True):
             where.append("(summary LIKE ? ESCAPE '\\' OR infotext LIKE ? ESCAPE '\\' OR core LIKE ? ESCAPE '\\' OR meta LIKE ? ESCAPE '\\')")
             args += [pattern] * 4
-            if encoded != pattern:  # core and meta are JSON with \uXXXX escapes: a non-ASCII word is also matched in that form
+            if encoded != pattern:
                 where[-1] = where[-1][:-1] + " OR core LIKE ? ESCAPE '\\' OR meta LIKE ? ESCAPE '\\')"
                 args += [encoded] * 2
         if starred is not None:
@@ -463,46 +425,34 @@ class JobStore(SqliteStore):
             where.append("tab = ?")
             args.append(tab)
         filters = " AND ".join(where)
-        # The page walks jobs_created in order: through jobs_status (or no
-        # index for tab) SQLite would sort every matching row, JSON included
-        page = filters.replace("status IN (", "+status IN (", 1)
-        page_args = list(args)
-        position = decode_created_cursor(cursor, int)
-        if position is not None:
-            created, seq = position
-            page += " AND (created < ? OR (created = ? AND seq < ?))"
-            page_args += [created, created, seq]
-        limit = min(max(int(limit), 1), 200)
-        with self._lock:
-            total = self._db.execute(f"SELECT COUNT(*) FROM jobs WHERE {filters}", args).fetchone()[0]
-            jobs = self._fetch(f"SELECT {_COLUMNS} FROM jobs WHERE {page} ORDER BY created DESC, seq DESC LIMIT ?", [*page_args, limit + 1])
-        next_cursor = encode_cursor(repr(jobs[limit - 1].created), jobs[limit - 1].seq) if len(jobs) > limit else None
-        return jobs[:limit], next_cursor, total
+        rows, next_cursor, total = self._page_created(
+            "jobs",
+            _COLUMNS,
+            filters,
+            args,
+            cursor=cursor,
+            limit=limit,
+            key_col="seq",
+            key_type=int,
+            created_index=10,
+            key_index=1,
+            page_where_sql=filters.replace("status IN (", "+status IN (", 1),
+            repr_created=True,
+        )
+        return [_job(row) for row in rows], next_cursor, total
 
     def set_starred(self, ids: list[str], starred: bool) -> int:
         ids = list(dict.fromkeys(ids))[:MAX_REORDER]
         if not ids:
             return 0
         with self._lock:
-            return self._db.execute(f"UPDATE jobs SET starred = ? WHERE id IN ({','.join('?' * len(ids))})", (int(starred), *ids)).rowcount
+            return self._db.execute(f"UPDATE jobs SET starred = ? WHERE id IN ({placeholders(len(ids))})", (int(starred), *ids)).rowcount
 
     def starred_output_ids(self) -> set[str]:
         """The output file ids of the starred jobs (kept, saved or not, by the
         unsaved-output clean-up)."""
 
-        with self._lock:
-            rows = self._db.execute("SELECT outputs FROM jobs WHERE starred = 1").fetchall()
-        found: set[str] = set()
-        for (raw,) in rows:
-            try:
-                outputs = json.loads(raw or "[]")
-            except ValueError:
-                continue
-            for output in outputs if isinstance(outputs, list) else []:
-                file_id = output.get("id") if isinstance(output, dict) else None
-                if isinstance(file_id, str):
-                    found.add(file_id)
-        return found
+        return parse_json_ids(self._all("SELECT outputs FROM jobs WHERE starred = 1"), field="id")
 
     def update_params(self, job_id: str, core: dict, scripts: dict, *, layout_hash: str, schema_version: int, summary: str) -> Job | None:
         """Replace a queued job's parameters; None when it is not queued (any more)."""
@@ -547,22 +497,8 @@ class JobStore(SqliteStore):
         needed)."""
 
         found: set[str] = set()
-
-        def walk(value: Any) -> None:
-            pending = [value]
-            while pending:
-                item = pending.pop()
-                if isinstance(item, str):
-                    found.add(item)
-                elif isinstance(item, dict):
-                    pending.extend(item.values())
-                elif isinstance(item, list):
-                    pending.extend(item)
-
         for job in self._fetch(f"SELECT {_COLUMNS} FROM jobs WHERE status IN (?, ?)", (QUEUED, RUNNING)):
-            walk(job.core)
-            walk(job.scripts)
-            walk(job.meta.get("upscale_from"))
+            found.update(walk_strings((job.core, job.scripts, job.meta.get("upscale_from"))))
         with self._lock:
             rows = self._db.execute(
                 "SELECT sr.core, sr.scripts, sr.config, sr.output_file_ids FROM stage_runs sr JOIN chains c ON c.id = sr.chain_id WHERE c.status IN ('queued', 'running', 'paused')"
@@ -571,7 +507,7 @@ class JobStore(SqliteStore):
         for row in rows:
             for raw in row:
                 try:
-                    walk(json.loads(raw))
+                    found.update(walk_strings(json.loads(raw)))
                 except Exception:
                     pass
         return found
@@ -587,12 +523,3 @@ class JobStore(SqliteStore):
                 continue
             return job
         return None
-
-    def get_meta(self, key: str, default: str | None = None) -> str | None:
-        with self._lock:
-            row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-        return row[0] if row else default
-
-    def set_meta(self, key: str, value: str) -> None:
-        with self._lock:
-            self._db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))

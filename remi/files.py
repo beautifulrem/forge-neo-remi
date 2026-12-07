@@ -216,28 +216,23 @@ class FileStore(SqliteStore):
         self.outputs_dir = self.root / "outputs"
         self.thumbs_dir = self.root / "thumbs"
         self._max_upload = max_upload_bytes
+        self._files_rev = 0
         self._open_db(self.root / "files.db")
         self._ensure_schema()
 
     def _ensure_schema(self) -> None:
         with self._lock:
-            rows = self._db.execute("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')").fetchall()
-            tables = {name for kind, name in rows if kind == "table"}
-            indexes = {name for kind, name in rows if kind == "index"}
-            required_tables = {"files", "removed"}
-            required_indexes = {
-                "files_kind_created_id",
-                "files_kind_path_unique",
-                "files_kind_path_lookup",
-                "files_sha",
-                "files_job",
-                "files_path_nocase",
-                "removed_path_nocase",
-            }
-            obsolete_indexes = {"files_kind_created", "files_kind_path"}
-            if required_tables <= tables and required_indexes <= indexes and not (obsolete_indexes & indexes):
-                return
-            self._db.executescript(_SCHEMA)
+            if not self._schema_ready(
+                {"files", "removed"},
+                {"files_kind_created_id", "files_kind_path_unique", "files_kind_path_lookup", "files_sha", "files_job", "files_path_nocase", "removed_path_nocase"},
+                {"files_kind_created", "files_kind_path"},
+            ):
+                self._db.executescript(_SCHEMA)
+
+    def _exec_optional(self, sql: str, params: tuple[Any, ...]) -> int:
+        with contextlib.suppress(sqlite3.OperationalError):
+            return self._db.execute(sql, params).rowcount
+        return 0
 
     @property
     def max_upload_bytes(self) -> int:
@@ -291,6 +286,7 @@ class FileStore(SqliteStore):
                 f"INSERT INTO files ({_COLUMNS}, sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (record.id, record.kind, record.path, record.name, record.mime, record.size, record.width, record.height, record.created, record.job_id, record.tab, record.infotext, sha256),
             )
+            self._files_rev += 1
         return record
 
     def _by_path(self, kind: str, path: str) -> FileRecord | None:
@@ -328,13 +324,13 @@ class FileStore(SqliteStore):
             if row is None or (created_before is not None and row[2] >= created_before):
                 return False
             self._db.execute("DELETE FROM files WHERE id = ?", (file_id,))
+            self._files_rev += 1
             for sql, params in (
                 ("DELETE FROM gallery_meta WHERE file_id = ?", (file_id,)),
                 ("DELETE FROM board_items WHERE file_id = ?", (file_id,)),
                 ("DELETE FROM asset_lineage WHERE child_id = ? OR parent_id = ?", (file_id, file_id)),
             ):
-                with contextlib.suppress(sqlite3.OperationalError):
-                    self._db.execute(sql, params)
+                self._exec_optional(sql, params)
             path, kind, _ = row
             remove = delete_file or kind == "upload" or self._unsaved(path, self._outputs_real())
             if kind == "output" and not remove:
@@ -601,10 +597,8 @@ class FileStore(SqliteStore):
 
         with self._lock:
             self._db.execute("DELETE FROM files WHERE id = ?", (record.id,))
-            try:  # the gallery's side table (remi.library), when it exists
-                self._db.execute("DELETE FROM gallery_meta WHERE file_id = ?", (record.id,))
-            except sqlite3.OperationalError:
-                pass
+            self._files_rev += 1
+            self._exec_optional("DELETE FROM gallery_meta WHERE file_id = ?", (record.id,))
         self.delete_thumbnails(record.id)
 
     def _new_output(self, path: str, job_id: str | None, tab: str | None, infotext: str | None, width: int | None, height: int | None, created: float | None) -> FileRecord:
@@ -633,10 +627,8 @@ class FileStore(SqliteStore):
         fields = {"job_id": job_id, "tab": tab or record.tab, "infotext": infotext or record.infotext, "size": size, "width": width or record.width, "height": height or record.height, "created": created or mtime}
         with self._lock:
             self._db.execute("UPDATE files SET job_id = ?, tab = ?, infotext = ?, size = ?, width = ?, height = ?, created = ? WHERE id = ?", (*fields.values(), record.id))
-            try:  # the gallery's side table (remi.library), when it exists; a starred row keeps its category
-                self._db.execute("DELETE FROM gallery_meta WHERE file_id = ? AND starred = 0", (record.id,))
-            except sqlite3.OperationalError:
-                pass
+            self._files_rev += 1
+            self._exec_optional("DELETE FROM gallery_meta WHERE file_id = ? AND starred = 0", (record.id,))
         if size != record.size:
             self.delete_thumbnails(record.id)  # of the overwritten file
         return dataclasses.replace(record, **fields)
@@ -667,20 +659,10 @@ class FileStore(SqliteStore):
         for pattern in like_terms(query):
             where.append("(infotext LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')")
             args += [pattern, pattern]
-        filters = " AND ".join(where)
-        page_where, page_args = filters, list(args)
-        position = decode_created_cursor(cursor, int)
-        if position is not None:
-            created, rowid = position
-            page_where += " AND (created < ? OR (created = ? AND rowid < ?))"
-            page_args += [created, created, rowid]
-        limit = min(max(int(limit), 1), 200)
-        with self._lock:
-            total = self._db.execute(f"SELECT COUNT(*) FROM files WHERE {filters}", args).fetchone()[0]
-            rows = self._db.execute(f"SELECT {_COLUMNS}, rowid FROM files WHERE {page_where} ORDER BY created DESC, rowid DESC LIMIT ?", [*page_args, limit + 1]).fetchall()
-        records = [FileRecord(*row[:-1]) for row in rows[:limit]]
-        next_cursor = encode_cursor(rows[limit - 1][8], rows[limit - 1][-1]) if len(rows) > limit else None
-        return records, next_cursor, total
+        rows, next_cursor, total = self._page_created(
+            "files", f"{_COLUMNS}, rowid", " AND ".join(where), args, cursor=cursor, limit=limit, key_col="rowid", key_type=int, created_index=8, key_index=-1
+        )
+        return [FileRecord(*row[:-1]) for row in rows], next_cursor, total
 
     def scan_outputs(self, directories: Iterable[str | os.PathLike], *, limit: int = 50_000) -> int:
         """Index images found in ``directories`` that are not indexed yet
@@ -705,8 +687,8 @@ class FileStore(SqliteStore):
                 continue
             existing = self._output_at(real)
             if existing is not None:
-                with self._lock, contextlib.suppress(sqlite3.OperationalError):
-                    if self._db.execute("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ? AND missing_since IS NOT NULL", (existing.id,)).rowcount:
+                with self._lock:
+                    if self._exec_optional("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ? AND missing_since IS NOT NULL", (existing.id,)):
                         added += 1
                 continue
             if self._removed_as(real):

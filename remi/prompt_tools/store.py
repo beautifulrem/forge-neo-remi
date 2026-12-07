@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from remi.sqlite_util import SqliteStore, chunks, decode_offset, encode_cursor, like_terms, placeholders, readonly_uri
+from remi.sqlite_util import SqliteStore, chunks, like_terms, place_between, placeholders, readonly_uri
 from remi.ui.errors import ParamError, Refused, ValidationError
 from remi.ui.sentence import Sentence
 
@@ -135,12 +135,7 @@ class PromptToolsStore(SqliteStore):
             self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
 
     def meta(self, key: str) -> str | None:
-        row = self._one("SELECT value FROM meta WHERE key = ?", (key,))
-        return row["value"] if row else None
-
-    def set_meta(self, key: str, value: str) -> None:
-        with self._tx() as db:
-            db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+        return self.get_meta(key)
 
     def secret(self, name: str) -> str | None:
         """A secret (an API key): write-only for clients, never listed."""
@@ -255,23 +250,12 @@ class PromptToolsStore(SqliteStore):
             where.append(f"py_lower({haystack}) LIKE ? ESCAPE '\\'")
             params.append(term)
         clause = f"WHERE {' AND '.join(where)}" if where else ""
-        offset = decode_offset(cursor)
-        limit = min(max(int(limit), 1), 200)
-        with self._lock:
-            if field in ("prompt", "negative"):
-                column = "prompt" if field == "prompt" else "negative"
-                base = f"SELECT id, tab, prompt, negative, name, created, MAX(last_used) AS last_used, SUM(uses) AS uses FROM history {clause} GROUP BY {column}"
-                count_row = self._one(f"SELECT COUNT(*) AS n FROM ({base})", params)
-                assert count_row is not None
-                total = count_row["n"]
-                rows = self._all(f"{base} ORDER BY last_used DESC LIMIT ? OFFSET ?", (*params, limit, offset))
-            else:
-                count_row = self._one(f"SELECT COUNT(*) AS n FROM history {clause}", params)
-                assert count_row is not None
-                total = count_row["n"]
-                rows = self._all(f"SELECT * FROM history {clause} ORDER BY last_used DESC LIMIT ? OFFSET ?", (*params, limit, offset))
-        next_cursor = encode_cursor(offset + limit) if offset + limit < total else None
-        return [self._history_item(row) for row in rows], next_cursor, int(total)
+        if field in ("prompt", "negative"):
+            base = f"SELECT id, tab, prompt, negative, name, created, MAX(last_used) AS last_used, SUM(uses) AS uses FROM history {clause} GROUP BY {field}"
+            rows, next_cursor, total = self._page_offset(f"({base})", "*", "", params, "last_used DESC", cursor=cursor, limit=limit, count_sql=f"SELECT COUNT(*) FROM ({base})")
+        else:
+            rows, next_cursor, total = self._page_offset("history", "*", clause, params, "last_used DESC", cursor=cursor, limit=limit)
+        return [self._history_item(row) for row in rows], next_cursor, total
 
     def history_entry(self, entry_id: str) -> dict[str, Any] | None:
         row = self._one("SELECT * FROM history WHERE id = ?", (entry_id,))
@@ -373,7 +357,7 @@ class PromptToolsStore(SqliteStore):
         wanted = [kinds] if isinstance(kinds, str) else list(dict.fromkeys(kinds or ()))
         wanted = [kind for kind in wanted if kind]
         if wanted:
-            where.append(f"kind IN ({','.join('?' * len(wanted))})")
+            where.append(f"kind IN ({placeholders(len(wanted))})")
             params.extend(wanted)
         for term in like_terms(query.lower() if query else None):
             where.append("py_lower(text || ' ' || name) LIKE ? ESCAPE '\\'")
@@ -394,14 +378,7 @@ class PromptToolsStore(SqliteStore):
         the next cursor and the number of matches."""
 
         clause, params = self._favorite_query(collection_id=collection_id, all_collections=all_collections, kinds=kinds, query=query)
-        offset = decode_offset(cursor)
-        limit = min(max(int(limit), 1), 500)
-        with self._lock:
-            count_row = self._one(f"SELECT COUNT(*) AS n FROM favorites {clause}", params)
-            assert count_row is not None
-            total = int(count_row["n"])
-            rows = self._all(f"SELECT * FROM favorites {clause} ORDER BY position, created LIMIT ? OFFSET ?", (*params, limit, offset))
-        next_cursor = encode_cursor(offset + limit) if offset + limit < total else None
+        rows, next_cursor, total = self._page_offset("favorites", "*", clause, params, "position, created", cursor=cursor, limit=limit, max_limit=500)
         return [self._favorite_item(row) for row in rows], next_cursor, total
 
     def favorites(self, *, collection_id: str | None = None, all_collections: bool = False, kind: str | None = None, query: str | None = None, kinds: Iterable[str] | None = None) -> list[dict[str, Any]]:
@@ -499,28 +476,19 @@ class PromptToolsStore(SqliteStore):
 
     @staticmethod
     def _position_before(db: sqlite3.Connection, collection_id: str | None, before: str, favorite_id: str) -> float:
-        """The position right in front of ``before``: half way to the one in front of it. Halving the
-        same gap runs out of floats after about 50 moves (the positions tie, and the order falls back
-        to the creation time): the collection is then renumbered 1, 2, … in its order and the gap
-        halved again."""
-
-        for _attempt in range(2):
-            target = db.execute("SELECT position FROM favorites WHERE id = ? AND collection_id IS ?", (before, collection_id)).fetchone()
-            if target is None:
-                raise StoreError(Sentence("no such favorite to move before"), 404)
-            previous = db.execute(
-                "SELECT MAX(position) AS p FROM favorites WHERE collection_id IS ? AND position < ? AND id != ?",
-                (collection_id, target["position"], favorite_id),
-            ).fetchone()["p"]
-            if previous is None:
-                return target["position"] - 1.0
-            middle = (target["position"] + previous) / 2
-            tied = db.execute("SELECT COUNT(*) - COUNT(DISTINCT position) AS n FROM favorites WHERE collection_id IS ? AND id != ?", (collection_id, favorite_id)).fetchone()["n"]
-            if previous < middle < target["position"] and not tied:
-                return middle
-            ids = [row["id"] for row in db.execute("SELECT id FROM favorites WHERE collection_id IS ? AND id != ? ORDER BY position, created", (collection_id, favorite_id)).fetchall()]
-            db.executemany("UPDATE favorites SET position = ? WHERE id = ?", [(float(index + 1), other) for index, other in enumerate(ids)])
-        raise AssertionError("renumbered positions always leave a gap")
+        pos = place_between(
+            db,
+            "favorites",
+            id_val=favorite_id,
+            scope_sql="collection_id IS ?",
+            scope_args=(collection_id,),
+            renumber_sql="SELECT id FROM favorites WHERE collection_id IS ? AND id != ? ORDER BY position, created",
+            renumber_args=(collection_id, favorite_id),
+            before=before,
+            on_missing_before=lambda: StoreError(Sentence("no such favorite to move before"), 404),
+        )
+        assert pos is not None
+        return pos
 
     def delete_favorite(self, favorite_id: str) -> bool:
         with self._tx() as db:

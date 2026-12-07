@@ -13,16 +13,14 @@ import json
 import logging
 import secrets
 import sqlite3
-import threading
 import time
-import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from remi.files import FileStore
-from remi.sqlite_util import SqliteStore, like_pattern, like_terms, transaction
+from remi.sqlite_util import AttachedStoreRegistry, SqliteStore, like_pattern, like_terms, transaction
 from remi.ui.errors import DomainError
 from remi.ui.sentence import Sentence
 
@@ -295,6 +293,28 @@ class RecipeStore(SqliteStore):
             ).fetchall()
         return self._filter_recipes([_row_to_recipe(row) for row in rows], query=query, tag=tag, capability=capability)
 
+    def _serialize_fields(
+        self,
+        name: Any,
+        description: Any,
+        model_family: Any,
+        capabilities: Any,
+        tab: Any,
+        core_patch: Any,
+        scripts_patch: Any,
+        tags: Any,
+    ) -> tuple[str, str, str | None, str, str, str, str, str]:
+        return (
+            _clean_name(name),
+            str(description or "").strip()[:2000],
+            _clean_family(model_family),
+            json.dumps(_clean_str_list(capabilities, "capabilities"), ensure_ascii=False),
+            _clean_tab(tab),
+            json.dumps(_clean_core_patch(core_patch), ensure_ascii=False),
+            json.dumps(_clean_scripts_patch(scripts_patch), ensure_ascii=False),
+            json.dumps(_clean_str_list(tags, "tags"), ensure_ascii=False),
+        )
+
     def create(
         self,
         name: str,
@@ -307,36 +327,13 @@ class RecipeStore(SqliteStore):
         scripts_patch: Mapping[str, Mapping[str, Any]] | None = None,
         tags: Sequence[str] = (),
     ) -> Recipe:
-        cleaned_name = _clean_name(name)
-        cleaned_desc = str(description or "").strip()[:2000]
-        cleaned_family = _clean_family(model_family)
-        cleaned_caps = _clean_str_list(capabilities, "capabilities")
-        cleaned_tab = _clean_tab(tab)
-        cleaned_core = _clean_core_patch(core_patch)
-        cleaned_scripts = _clean_scripts_patch(scripts_patch)
-        cleaned_tags = _clean_str_list(tags, "tags")
-        recipe_id = secrets.token_hex(8)
-        now = time.time()
+        vals = self._serialize_fields(name, description, model_family, capabilities, tab, core_patch, scripts_patch, tags)
+        recipe_id, now = secrets.token_hex(8), time.time()
         with self._lock:
             try:
-                self._db.execute(
-                    f"INSERT INTO recipes ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        recipe_id,
-                        cleaned_name,
-                        cleaned_desc,
-                        cleaned_family,
-                        json.dumps(cleaned_caps, ensure_ascii=False),
-                        cleaned_tab,
-                        json.dumps(cleaned_core, ensure_ascii=False),
-                        json.dumps(cleaned_scripts, ensure_ascii=False),
-                        json.dumps(cleaned_tags, ensure_ascii=False),
-                        now,
-                        now,
-                    ),
-                )
+                self._db.execute(f"INSERT INTO recipes ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (recipe_id, *vals, now, now))
             except sqlite3.IntegrityError as error:
-                raise RecipeError(Sentence("a recipe named {{name}} already exists", name=repr(cleaned_name)), status=409) from error
+                raise RecipeError(Sentence("a recipe named {{name}} already exists", name=repr(vals[0])), status=409) from error
         created = self.get(recipe_id)
         assert created is not None
         return created
@@ -350,34 +347,25 @@ class RecipeStore(SqliteStore):
         existing = self.get(recipe_id)
         if existing is None:
             raise RecipeError(Sentence("no recipe {{id}}", id=repr(recipe_id)), status=404)
-        name = _clean_name(changes["name"]) if "name" in changes and changes["name"] is not None else existing.name
-        description = str(changes["description"]).strip()[:2000] if "description" in changes and changes["description"] is not None else existing.description
-        model_family = _clean_family(changes["model_family"]) if "model_family" in changes else existing.model_family
-        capabilities = _clean_str_list(changes["capabilities"], "capabilities") if "capabilities" in changes and changes["capabilities"] is not None else existing.capabilities
-        tab = _clean_tab(changes["tab"]) if "tab" in changes and changes["tab"] is not None else existing.tab
-        core_patch = _clean_core_patch(changes["core_patch"]) if "core_patch" in changes and changes["core_patch"] is not None else existing.core_patch
-        scripts_patch = _clean_scripts_patch(changes["scripts_patch"]) if "scripts_patch" in changes and changes["scripts_patch"] is not None else existing.scripts_patch
-        tags = _clean_str_list(changes["tags"], "tags") if "tags" in changes and changes["tags"] is not None else existing.tags
-        now = time.time()
+        pick = lambda k, cur: changes[k] if k in changes and changes[k] is not None else cur  # noqa: E731
+        vals = self._serialize_fields(
+            pick("name", existing.name),
+            pick("description", existing.description),
+            changes.get("model_family", existing.model_family),
+            pick("capabilities", existing.capabilities),
+            pick("tab", existing.tab),
+            pick("core_patch", existing.core_patch),
+            pick("scripts_patch", existing.scripts_patch),
+            pick("tags", existing.tags),
+        )
         with self._lock:
             try:
                 self._db.execute(
                     "UPDATE recipes SET name = ?, description = ?, model_family = ?, capabilities = ?, tab = ?, core_patch = ?, scripts_patch = ?, tags = ?, updated = ? WHERE id = ?",
-                    (
-                        name,
-                        description,
-                        model_family,
-                        json.dumps(capabilities, ensure_ascii=False),
-                        tab,
-                        json.dumps(core_patch, ensure_ascii=False),
-                        json.dumps(scripts_patch, ensure_ascii=False),
-                        json.dumps(tags, ensure_ascii=False),
-                        now,
-                        recipe_id,
-                    ),
+                    (*vals, time.time(), recipe_id),
                 )
             except sqlite3.IntegrityError as error:
-                raise RecipeError(Sentence("a recipe named {{name}} already exists", name=repr(name)), status=409) from error
+                raise RecipeError(Sentence("a recipe named {{name}} already exists", name=repr(vals[0])), status=409) from error
         updated = self.get(recipe_id)
         assert updated is not None
         return updated
@@ -558,27 +546,19 @@ def apply_recipe(
     }
 
 
-_stores: weakref.WeakKeyDictionary[FileStore, RecipeStore] = weakref.WeakKeyDictionary()
-_stores_lock = threading.Lock()
+_stores: AttachedStoreRegistry[FileStore, RecipeStore] = AttachedStoreRegistry(lambda files: RecipeStore(files.root / "recipes.db"))
 
 
 def recipes_for(files: FileStore) -> RecipeStore:
     """One recipe store per file store (closed by :func:`close_recipes`)."""
 
-    with _stores_lock:
-        store = _stores.get(files)
-        if store is None:
-            store = _stores[files] = RecipeStore(files.root / "recipes.db")
-        return store
+    return _stores.get(files)
 
 
 def close_recipes(files: FileStore) -> None:
     """Close the recipe store associated with ``files``, if opened."""
 
-    with _stores_lock:
-        store = _stores.pop(files, None)
-    if store is not None:
-        store.close()
+    _stores.close(files)
 
 
 __all__ = [

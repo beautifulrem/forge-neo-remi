@@ -23,7 +23,6 @@ import re
 import secrets
 import sqlite3
 import stat
-import threading
 import time
 import weakref
 import zipfile
@@ -35,7 +34,7 @@ from typing import Any, Literal
 from remi.compare import compare_outputs, diff_parameters, parse_infotext_fields
 from remi.desktop import reveal as reveal
 from remi.files import ID_RE, FileRecord, FileStore, path_inside
-from remi.sqlite_util import SqliteStore, chunks, ensure_columns, like_terms, placeholders, transaction
+from remi.sqlite_util import AttachedStoreRegistry, SqliteStore, chunks, ensure_columns, like_terms, placeholders, transaction, walk_strings
 from remi.ui.errors import DomainError, ParamError, ValidationError
 from remi.ui.sentence import Sentence
 
@@ -254,19 +253,13 @@ class GalleryIndex(SqliteStore):
     def __init__(self, files: FileStore, *, folders: Callable[[], builtins.list[tuple[str, str]]] = output_folders) -> None:
         self._files_ref: weakref.ref[FileStore] = weakref.ref(files)
         self.folders = folders
-        self._open_db(files.root / "files.db")
+        self._attach_db(files._db, files._lock)
         self._ensure_schema()
-        self._synced: int | None = None
-        """``PRAGMA data_version`` at the last complete :meth:`sync` (it
-        changes when another connection — the file store's — commits)"""
-        self._missing: tuple[float, int, tuple[str, ...]] | None = None
-        """``(checked at, data_version, roots)`` of :meth:`_missing_roots`"""
+        self._synced: tuple[int, int] | None = None
+        self._missing: tuple[float, tuple[int, int], tuple[str, ...]] | None = None
         self._facets: tuple[tuple[Any, ...], dict[str, Any]] | None = None
-        """``(key, answer)`` of the last :meth:`facets`"""
         self._folder_names: tuple[tuple[Any, ...], dict[str, list[str]]] | None = None
-        """``(key, answer)`` of the last :meth:`_folder_dirs`"""
         self._roots: tuple[float, FolderRoots] | None = None
-        """``(checked at, roots)`` of :meth:`_folder_roots`"""
         self._has_missing: bool = True
 
     @property
@@ -278,34 +271,25 @@ class GalleryIndex(SqliteStore):
 
     def _ensure_schema(self) -> None:
         with self._lock:
-            rows = self._db.execute("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')").fetchall()
-            tables = {name for kind, name in rows if kind == "table"}
-            indexes = {name for kind, name in rows if kind == "index"}
-            required_tables = {"gallery_meta", "boards", "board_items", "asset_lineage"}
-            required_indexes = {
-                "gallery_meta_model",
-                "board_items_file",
-                "board_items_board",
-                "asset_lineage_parent",
-                "asset_lineage_job",
-                "asset_lineage_chain",
-                "files_kind_name",
-                "files_kind_area",
-                "gallery_meta_starred",
-            }
-            if not (required_tables <= tables and required_indexes <= indexes):
+            if not self._schema_ready(
+                {"gallery_meta", "boards", "board_items", "asset_lineage"},
+                {"gallery_meta_model", "board_items_file", "board_items_board", "asset_lineage_parent", "asset_lineage_job", "asset_lineage_chain", "files_kind_name", "files_kind_area", "gallery_meta_starred"},
+            ):
                 self._db.executescript(_SCHEMA)
             ensure_columns(self._db, "gallery_meta", {"missing_since": "REAL"})
 
     # region Index
+
+    def _files_state(self) -> tuple[int, int]:
+        return (int(self._db.execute("PRAGMA data_version").fetchone()[0]), self.files._files_rev)
 
     def sync(self, batch: int = 2000, *, force: bool = False) -> int:
         """Fill ``gallery_meta`` for outputs that have no row yet; a no-op
         while the file index is unchanged since the last sync."""
 
         with self._lock:
-            version = self._db.execute("PRAGMA data_version").fetchone()[0]
-            if not force and version == self._synced:
+            state = self._files_state()
+            if not force and state == self._synced:
                 if self._has_missing:
                     self._restore_returned()
                 return 0
@@ -314,7 +298,6 @@ class GalleryIndex(SqliteStore):
         categories: dict[tuple[str, str | None], str] = {}
 
         def category(path: str, tab: str | None) -> str:
-            # once per folder: paths are stored resolved, so a file's category is its folder's
             key = (os.path.dirname(path), tab)
             if key not in categories:
                 categories[key] = category_of(path, tab, folders)
@@ -334,7 +317,7 @@ class GalleryIndex(SqliteStore):
                     )
                 if len(rows) < batch:
                     self._restore_returned()
-                    self._synced = version
+                    self._synced = self._files_state()
                     return added + len(rows)
             added += len(rows)
 
@@ -363,7 +346,7 @@ class GalleryIndex(SqliteStore):
 
         now = time.monotonic()
         with self._lock:
-            version = self._db.execute("PRAGMA data_version").fetchone()[0]
+            version = self._files_state()
             cached = self._missing
             if cached is not None and cached[1] == version and now - cached[0] < MISSING_DIRS_TTL:
                 return cached[2]
@@ -480,7 +463,7 @@ class GalleryIndex(SqliteStore):
         """Folder name → the output directories of that name, kept until the outputs change."""
 
         with self._lock:
-            key = (self._db.execute("PRAGMA data_version").fetchone()[0], self._db.total_changes, roots)
+            key = (*self._db_version(), roots)
             if self._folder_names is not None and self._folder_names[0] == key:
                 return self._folder_names[1]
             directories = {os.path.dirname(path) for (path,) in self._db.execute("SELECT path FROM files WHERE kind = 'output'")}
@@ -631,7 +614,7 @@ class GalleryIndex(SqliteStore):
         roots = self._folder_roots()
         with self._lock:
             # the folders' names follow the output folder settings too
-            key = (self._db.execute("PRAGMA data_version").fetchone()[0], self._db.total_changes, tuple(args), roots)
+            key = (*self._db_version(), tuple(args), roots)
             if self._facets is not None and self._facets[0] == key:
                 return copy.deepcopy(self._facets[1])
             models = self._db.execute(
@@ -1115,28 +1098,19 @@ def _unique(name: str, used: set[str]) -> str:
     return candidate
 
 
-_indexes: weakref.WeakKeyDictionary[FileStore, GalleryIndex] = weakref.WeakKeyDictionary()
-_indexes_lock = threading.Lock()
+_indexes: AttachedStoreRegistry[FileStore, GalleryIndex] = AttachedStoreRegistry(GalleryIndex)
 
 
 def gallery_for(files: FileStore) -> GalleryIndex:
     """One index per file store (process-wide, like the services)."""
 
-    with _indexes_lock:
-        index = _indexes.get(files)
-        if index is None:
-            index = _indexes[files] = GalleryIndex(files)
-        return index
+    return _indexes.get(files)
 
 
 def close_gallery(files: FileStore) -> None:
-    """Close the index of ``files`` (its own database connection), if one
-    was opened: :meth:`remi.server.Services.close`."""
+    """Detach the index of ``files`` from the registry (:meth:`remi.server.Services.close`)."""
 
-    with _indexes_lock:
-        index = _indexes.pop(files, None)
-    if index is not None:
-        index.close()
+    _indexes.close(files)
 
 
 def item_json(item: GalleryItem, iso: Callable[[float | None], str | None]) -> dict[str, Any]:
@@ -1173,21 +1147,7 @@ def board_json(board: dict[str, Any], iso: Callable[[float | None], str | None])
 
 
 def _extract_file_ids_from_value(value: Any, *, files: FileStore | None = None) -> list[str]:
-    found: list[str] = []
-
-    def walk(item: Any) -> None:
-        if isinstance(item, str) and ID_RE.match(item):
-            if files is None or files.get(item) is not None:
-                found.append(item)
-        elif isinstance(item, Mapping):
-            for v in item.values():
-                walk(v)
-        elif isinstance(item, (list, tuple)):
-            for elem in item:
-                walk(elem)
-
-    walk(value)
-    return list(dict.fromkeys(found))
+    return list(dict.fromkeys(item for item in walk_strings(value) if ID_RE.match(item) and (files is None or files.get(item) is not None)))
 
 
 _REFERENCE_SCRIPT_HINT = ("stitch", "reference", "ref", "control", "ipadapter", "image")
