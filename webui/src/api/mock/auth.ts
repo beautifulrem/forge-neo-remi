@@ -1,14 +1,6 @@
-/**
- * Mock login (`--auth`). Off unless `sessionStorage["remi-mock-login"]` is
- * set (end-to-end tests set it before the page loads); then the only
- * account is `demo` / `demo`, and every other request is refused with 401
- * until it signed in, like the real server. The session lives in
- * `sessionStorage`, so it survives the reload after signing in.
- */
+/** Mock login (`--auth`), gated on `sessionStorage["remi-mock-login"]`. */
 import { MOCK_SOURCE_URL } from "./fixtures"
-import { MockHttpError } from "./server"
-
-type Handler = (match: RegExpExecArray, body: unknown, url: URL) => unknown | Promise<unknown>
+import { MockHttpError, type MockRoute, route } from "./router"
 
 const REQUIRED = "remi-mock-login"
 const SESSION = "remi-mock-session"
@@ -19,31 +11,19 @@ const storage = () => (typeof sessionStorage === "undefined" ? null : sessionSto
 const required = () => storage()?.getItem(REQUIRED) != null
 const user = () => (required() ? (storage()?.getItem(SESSION) ?? null) : null)
 
-/** The 401 answer for `path` (below /api/v2), or null when it may go on. */
 export function mockRefusal(path: string): MockHttpError | null {
   if (!required() || user() !== null || path.startsWith("/auth/")) return null
   return new MockHttpError(401, { detail: "Not authenticated" })
 }
 
-export const authRoutes: [method: string, pattern: RegExp, handler: Handler][] = [
-  ["GET", /^\/auth\/status$/, () => ({ required: required(), user: user(), source_url: MOCK_SOURCE_URL })],
-  [
-    "POST",
-    /^\/auth\/login$/,
-    (_m, body) => {
-      const { username, password } = (body ?? {}) as { username?: string; password?: string }
-      if (!required()) return undefined
-      if (username !== MOCK_USER || password !== MOCK_PASSWORD) throw new MockHttpError(401, { detail: "wrong username or password" })
-      storage()?.setItem(SESSION, username)
-      return undefined
-    },
-  ],
-  [
-    "POST",
-    /^\/auth\/logout$/,
-    () => {
-      storage()?.removeItem(SESSION)
-      return undefined
-    },
-  ],
+export const authRoutes: MockRoute[] = [
+  route("GET", "/auth/status", () => ({ required: required(), user: user(), source_url: MOCK_SOURCE_URL })),
+  route("POST", "/auth/login", ({ body }) => {
+    const { username, password } = (body ?? {}) as { username?: string; password?: string }
+    if (!required()) return undefined
+    if (username !== MOCK_USER || password !== MOCK_PASSWORD) throw new MockHttpError(401, { detail: "wrong username or password" })
+    storage()?.setItem(SESSION, username)
+    return undefined
+  }),
+  route("POST", "/auth/logout", () => (storage()?.removeItem(SESSION), undefined)),
 ]
