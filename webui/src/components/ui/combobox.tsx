@@ -4,7 +4,7 @@ import { cn } from "cn"
 import { Check, X } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { useCollisionPadding } from "@/lib/safe-area"
-import { MENU_ITEM_BASE_CLASS, POPUP_SLIDE_CLASS, POPUP_SURFACE_CLASS } from "./popup-styles"
+import { MENU_ITEM_BASE_CLASS, POPUP_SLIDE_CLASS, POPUP_SURFACE_CLASS, type PositionerAlignKeys } from "./popup-styles"
 
 const COMBOBOX_CHIPS_CLASS =
   "flex min-h-8 flex-wrap items-center gap-1 rounded-sm border border-transparent bg-field px-2.5 py-1 text-sm transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-focus-ring has-aria-invalid:border-destructive has-aria-invalid:not-focus-within:ring-3 has-aria-invalid:not-focus-within:ring-destructive/20 has-data-[slot=combobox-chip]:px-1 dark:has-aria-invalid:not-focus-within:ring-destructive/40"
@@ -14,6 +14,8 @@ const COMBOBOX_CHIP_CLASS =
 export const Combobox = ComboboxPrimitive.Root
 export const ComboboxValue = (props: ComboboxPrimitive.Value.Props) => <ComboboxPrimitive.Value data-slot="combobox-value" {...props} />
 
+type ComboboxPositionerProps = ComboboxPrimitive.Positioner.Props
+
 export function ComboboxContent({
   className,
   side = "bottom",
@@ -22,7 +24,7 @@ export function ComboboxContent({
   alignOffset = 0,
   anchor,
   ...props
-}: ComboboxPrimitive.Popup.Props & Pick<ComboboxPrimitive.Positioner.Props, "side" | "align" | "sideOffset" | "alignOffset" | "anchor">) {
+}: ComboboxPrimitive.Popup.Props & Pick<ComboboxPositionerProps, PositionerAlignKeys | "anchor">) {
   const collisionPadding = useCollisionPadding()
   return (
     <ComboboxPrimitive.Portal>

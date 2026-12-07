@@ -1,5 +1,5 @@
 /** Cross-Model Parameter Recipes Manager: search, filter, JSON import/export, capture, and one-click Apply. */
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useDeferredValue, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -21,6 +21,7 @@ import { errorText } from "@/features/errors/error-text"
 import { CATEGORY_LABELS } from "@/features/library/labels"
 import { PRESET_LABELS, presetLabel } from "@/features/model-bar/model-options"
 import { downloadJson } from "@/lib/download"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
 import {
@@ -78,30 +79,24 @@ export function RecipeManager() {
   }
   const captured = capture?.overrides ?? { core_patch: {}, scripts_patch: {}, count: 0 }
 
-  const save = useMutation({
+  const save = useActionMutation({
     mutationFn: (editId?: string) => {
       const common = { name: draft.name.trim(), description: draft.description.trim(), tags: parseTags(draft.tagsText) }
       return editId
         ? api.recipes.update(editId, { ...common, model_family: draft.modelFamily.trim() || null })
         : api.recipes.create({ ...common, model_family: draft.modelFamily.trim(), tab: captureTab, core_patch: captured.core_patch, scripts_patch: captured.scripts_patch })
     },
-    onSuccess: (_, editId) => {
-      refreshRecipes()
-      setDialog(null)
-      if (!editId) setCaptureDraft(EMPTY_DRAFT)
-      toast.success(t("Recipe saved"))
-    },
-    onError: (error) => toast.error(t("Could not save recipe"), { description: errorText(error) }),
+    onSuccess: (_, editId) => { refreshRecipes(); setDialog(null); if (!editId) setCaptureDraft(EMPTY_DRAFT) },
+    success: t("Recipe saved"),
+    error: t("Could not save recipe"),
   })
 
-  const remove = useMutation({
+  const remove = useActionMutation({
     mutationFn: (id: string) => api.recipes.delete(id),
-    onSuccess: () => {
-      refreshRecipes()
-      setDeleting(null)
-      toast.success(t("Recipe deleted"))
-    },
-    onError: (error) => toast.error(t("Could not delete recipe"), { description: errorText(error, { 404: t("The recipe was deleted meanwhile.") }) }),
+    onSuccess: () => { refreshRecipes(); setDeleting(null) },
+    success: t("Recipe deleted"),
+    error: t("Could not delete recipe"),
+    errorMap: { 404: t("The recipe was deleted meanwhile.") },
   })
 
   const apply = useApplyRecipe()

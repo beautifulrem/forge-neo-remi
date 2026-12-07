@@ -4,7 +4,7 @@ import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { cn } from "cn"
 import { Check, ChevronRight } from "@/components/icons"
 import { useCollisionPadding } from "@/lib/safe-area"
-import { MENU_FOCUS_CLASS, MENU_ITEM_BASE_CLASS, POPUP_SLIDE_CLASS, POPUP_SURFACE_CLASS } from "./popup-styles"
+import { MENU_FOCUS_CLASS, MENU_ITEM_BASE_CLASS, POPUP_SLIDE_CLASS, POPUP_SURFACE_CLASS, type PositionerAlignKeys } from "./popup-styles"
 
 const CHECKABLE_ITEM_CLASS = cn(MENU_ITEM_BASE_CLASS, "pr-8 focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7")
 
@@ -14,6 +14,8 @@ export const DropdownMenuGroup = (props: MenuPrimitive.Group.Props) => <MenuPrim
 export const DropdownMenuSub = (props: MenuPrimitive.SubmenuRoot.Props) => <MenuPrimitive.SubmenuRoot data-slot="dropdown-menu-sub" {...props} />
 export const DropdownMenuRadioGroup = (props: MenuPrimitive.RadioGroup.Props) => <MenuPrimitive.RadioGroup data-slot="dropdown-menu-radio-group" {...props} />
 
+type MenuPositionerProps = MenuPrimitive.Positioner.Props
+
 export function DropdownMenuContent({
   align = "start",
   alignOffset = 0,
@@ -22,7 +24,7 @@ export function DropdownMenuContent({
   anchor,
   className,
   ...props
-}: MenuPrimitive.Popup.Props & Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset" | "anchor">) {
+}: MenuPrimitive.Popup.Props & Pick<MenuPositionerProps, PositionerAlignKeys | "anchor">) {
   const collisionPadding = useCollisionPadding()
   return (
     <MenuPrimitive.Portal>

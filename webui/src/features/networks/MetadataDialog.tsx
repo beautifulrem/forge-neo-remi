@@ -3,12 +3,11 @@
  * view file/training details, weighted dataset tags and raw header; edit `<model>.json`
  * sidecar fields and checkpoint preferred VAE / text encoders.
  */
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { clientOption } from "@/api/app-options"
 import { ChevronDown, Copy, Dices, Save } from "@/components/icons"
 import { type ReactNode, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
 import type { NetworkItem, NetworkKind, NetworkMeta } from "@/api/types"
@@ -28,6 +27,7 @@ import { copyWithToast } from "@/features/gallery/files"
 import { ModulesChecklist } from "@/features/model-bar/ModelBar"
 import { fileName, formatBytes, PRESET_LABELS } from "@/features/model-bar/model-options"
 import { t as translate } from "@/i18n"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { type Draft, draftFrom, patchFrom, PREFERRED_WEIGHT_LIMIT, useArchLabel } from "./actions"
 import { Preview } from "./NetworkCard"
 import { metaQuery, networkKeys } from "./queries"
@@ -220,15 +220,16 @@ function MetadataEditor({ meta, kind, onDone }: { meta: NetworkMeta; kind: Netwo
   const has = (field: string) => fields.includes(field)
   const update = (patch: Partial<Draft>) => setDraft((old) => ({ ...old, ...patch }))
   const tags = meta.dataset_tags
-  const save = useMutation({
+  const save = useActionMutation({
     mutationFn: () => api.networks.editMeta(meta.kind, meta.name, patchFrom(draft, fields)),
     onSuccess: (data) => {
       queryClient.setQueryData(networkKeys.meta(meta.kind, meta.name), data)
       void queryClient.invalidateQueries({ queryKey: ["networks", "list", meta.kind] })
       void queryClient.invalidateQueries({ queryKey: ["networks", "facets", meta.kind] })
-      toast.success(t("Saved"))
     },
-    onError: (error) => toast.error(t("Could not save the metadata"), { description: failureText(error) }),
+    success: t("Saved"),
+    error: t("Could not save the metadata"),
+    formatError: failureText,
   })
   const versions = ["Unknown", ...Object.keys(PRESET_LABELS)].map((value) => ({ value, label: value === "Unknown" ? t("Unknown") : archLabel(value) }))
 

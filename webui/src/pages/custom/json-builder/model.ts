@@ -5,6 +5,7 @@
 import type { FormTab } from "@/api/types"
 import { failureText } from "@/features/errors/error-text"
 import { i18n } from "@/i18n"
+import { clamp, zoomViewAt } from "@/lib/view-zoom"
 import { getFormStore } from "@/ui/form-store"
 
 // ── Shared errors, validation & text primitives ──────────────────────────────
@@ -57,6 +58,8 @@ const withExtra = (prompt: string, extra: string) => {
   return tail ? `${prompt}\n${tail}` : prompt
 }
 const QUOTED_TEXT = /^Text reading "((?:[^"\\]|\\.)*)",\s*/
+const checkPositiveDims = (width: number, height: number) => check(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0, "width and height must be positive numbers")
+const splitQuotedText = (desc: string, quoted: RegExpExecArray) => ({ label: "text" as const, text: (quoted[1] ?? "").replace(/\\n/g, "\n"), caption: desc.slice(quoted[0].length) || desc })
 const pyRound9 = (v: number) => {
   const r = Number(v.toFixed(9))
   return Object.is(r, -0) ? 0 : r
@@ -384,7 +387,7 @@ export function isFlux3Prompt(text: string): boolean {
 }
 
 export function decompileFlux3Prompt(text: string, width: number, height: number): { draft: LayoutDraft; extra: string } {
-  check(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0, "width and height must be positive numbers")
+  checkPositiveDims(width, height)
   const { caption, rows, extra } = splitFlux3Prompt(text)
   if (!rows?.length) throw new DraftError("Not a FLUX.3 layout prompt: no element table at the end")
   const items = rows.map((row, i) => {
@@ -393,10 +396,8 @@ export function decompileFlux3Prompt(text: string, width: number, height: number
     check(y1 < y2 && x1 < x2, "Row {{n}}: the box must have a positive size", { n: i + 1 })
     const bbox: Box = [Math.round((x1 / CANVAS) * width), Math.round((y1 / CANVAS) * height), Math.round((x2 / CANVAS) * width), Math.round((y2 / CANVAS) * height)]
     const quoted = QUOTED_TEXT.exec(row.desc)
-    if (/(^|_)Text_\d+$/.test(row.id) || quoted) {
-      const wording = quoted ? (quoted[1] ?? "").replace(/\\n/g, "\n") : (/"((?:[^"\\]|\\.)*)"/.exec(row.desc)?.[1] ?? "")
-      return { label: "text" as const, caption: quoted ? row.desc.slice(quoted[0].length) || row.desc : row.desc, text: wording, bbox }
-    }
+    if (quoted) return { ...splitQuotedText(row.desc, quoted), bbox }
+    if (/(^|_)Text_\d+$/.test(row.id)) return { label: "text" as const, caption: row.desc, text: /"((?:[^"\\]|\\.)*)"/.exec(row.desc)?.[1] ?? "", bbox }
     return { label: (/^(person|man|woman|girl|boy|character|child)_\d+$/i.test(row.id) ? "character" : "object") as Label, caption: row.desc, bbox }
   })
   let summary = caption.replace(/\s*Elements: [^]*$/, "").replace(/\s*<[A-Za-z][A-Za-z0-9_]*>/g, "").trim()
@@ -561,7 +562,7 @@ export function isVglPrompt(text: string): boolean {
 }
 
 export function decompileVglPrompt(text: string, width: number, height: number): { draft: LayoutDraft; vgl: Partial<VglFields>; extra: string } {
-  check(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0, "width and height must be positive numbers")
+  checkPositiveDims(width, height)
   const { doc, extra } = splitVglJson(text)
   if (!doc || typeof doc.short_description !== "string" || !Array.isArray(doc.objects)) throw new DraftError("Not a valid Bria Fibo 2.0 VGL JSON prompt")
   const caption = flat(doc.short_description)
@@ -573,7 +574,7 @@ export function decompileVglPrompt(text: string, width: number, height: number):
     check(rawDesc.length > 0, "Object {{n}} needs a description", { n: i + 1 })
     const bbox = boxFromLocation(typeof obj.location === "string" ? obj.location : undefined, typeof obj.relative_size === "string" ? obj.relative_size : undefined, width, height, i)
     const quoted = QUOTED_TEXT.exec(rawDesc)
-    if (quoted) return { label: "text" as const, text: (quoted[1] ?? "").replace(/\\n/g, "\n"), caption: rawDesc.slice(quoted[0].length) || rawDesc, bbox }
+    if (quoted) return { ...splitQuotedText(rawDesc, quoted), bbox }
     const rel = typeof obj.relationship === "string" ? obj.relationship.toLowerCase() : ""
     return { label: (rel.includes("character") || rel.includes("person") ? "character" : "object") as Label, caption: rawDesc, bbox }
   })
@@ -589,9 +590,9 @@ export function decompileVglPrompt(text: string, width: number, height: number):
 
 // ── Draft manipulation, canvas geometry & form size limit ────────────────────
 
+export { clamp }
 export const MP_PIXELS = 1024 * 1024
 export const MIN_BOX = 16
-export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 export const round16 = (v: number) => Math.max(16, Math.round(v / 16) * 16)
 
 export function defaultBbox(width: number, height: number, index = 0): Box {
@@ -731,7 +732,6 @@ export const clampView = (view: View, area: { width: number; height: number }, s
 })
 
 export function zoomAbout(view: View, x: number, y: number, factor: number): View {
-  const scale = clamp(view.scale * factor, MIN_ZOOM, MAX_ZOOM)
-  const ratio = scale / view.scale
-  return ratio === 1 ? view : { scale, panX: view.panX + (x - view.panX) * (1 - ratio), panY: view.panY + (y - view.panY) * (1 - ratio) }
+  const next = zoomViewAt({ scale: view.scale, x: view.panX, y: view.panY }, factor, { x, y }, MIN_ZOOM, MAX_ZOOM)
+  return next.scale === view.scale ? view : { scale: next.scale, panX: next.x, panY: next.y }
 }

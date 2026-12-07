@@ -322,8 +322,7 @@ export class Interaction {
       case "rect": {
         if (event.pointerId !== gesture.pointer) break
         gesture.end = this.toImage(point)
-        const { start, end } = gesture
-        this.cb.shape([start.x, start.y, end.x, start.y, end.x, end.y, start.x, end.y], gesture.erase)
+        this.cb.shape(rectPoints(gesture.start, gesture.end), gesture.erase)
         break
       }
       case "lasso": {
@@ -348,17 +347,23 @@ export class Interaction {
     this.schedule()
   }
 
-  private readonly onUp = (event: PointerEvent) => {
+  private endPointer(event: PointerEvent): Exclude<Gesture, { type: "pinch" }> | null {
     this.pointers.delete(event.pointerId)
     const gesture = this.gesture
-    if (!gesture) return
+    if (!gesture) return null
     if (gesture.type === "pinch") {
       // Lifting one finger ends the pinch; the other does nothing until it lifts too.
       if (this.pointers.size === 0) this.gesture = null
-      return
+      return null
     }
-    if (gesture.pointer !== event.pointerId) return
+    if (gesture.pointer !== event.pointerId) return null
     this.gesture = null
+    return gesture
+  }
+
+  private readonly onUp = (event: PointerEvent) => {
+    const gesture = this.endPointer(event)
+    if (!gesture) return
     const ctx = this.cb.context()
     switch (gesture.type) {
       case "stroke": {
@@ -393,15 +398,8 @@ export class Interaction {
   }
 
   private readonly onCancel = (event: PointerEvent) => {
-    this.pointers.delete(event.pointerId)
-    const gesture = this.gesture
+    const gesture = this.endPointer(event)
     if (!gesture) return
-    if (gesture.type === "pinch") {
-      if (this.pointers.size === 0) this.gesture = null
-      return
-    }
-    if (gesture.pointer !== event.pointerId) return
-    this.gesture = null
     this.queue = []
     if (gesture.type === "stroke") this.doc.cancelStroke()
     if (gesture.type === "rect" || gesture.type === "lasso") this.cb.shape(null, false)

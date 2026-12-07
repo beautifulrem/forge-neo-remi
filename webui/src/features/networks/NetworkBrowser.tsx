@@ -1,5 +1,5 @@
 /** Network browser shared by the Networks page and Generate drawer. */
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import {
   ArrowDownAZ, ArrowDownWideNarrow, ArrowUpAZ, ArrowUpNarrowWide, Check, CircleAlert,
   Ellipsis, FolderTree as FolderTreeIcon, LayoutGrid, List, Loader2, RefreshCw, Search, ShieldCheck, X,
@@ -30,6 +30,7 @@ import { PRESSED_TINT_CLASS, Toggle } from "@/components/ui/toggle"
 import { errorText, failureText } from "@/features/errors/error-text"
 import { presetLabel } from "@/features/model-bar/model-options"
 import { retryableLazy } from "@/lib/retryable-lazy"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { useFittingPlaceholder } from "@/lib/use-fitting-placeholder"
 import { useMediaQuery } from "@/lib/use-media-query"
@@ -210,10 +211,11 @@ export function NetworkBrowser({ surface, form, toolbarEnd, tabsEnd, toastOnAppl
   const isActive = useActiveTest(kind, form)
   const currentArch = facets.data?.current_arch
 
-  const refresh = useMutation({
+  const refresh = useActionMutation({
     mutationFn: () => api.networks.refresh(kindId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["networks"] }),
-    onError: (error) => toast.error(t("Could not refresh"), { description: failureText(error) }),
+    error: t("Could not refresh"),
+    formatError: failureText,
   })
   const retry = () => {
     if (kinds.isError) void kinds.refetch()

@@ -1,9 +1,8 @@
 /** Settings → Server and models: server actions, loaded model/weights, checkpoint hashing, notifications, settings file & i18n template. */
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { Bell, BookOpen, Code, Download, ExternalLink, FileUp, Fingerprint, HardDriveDownload, Hourglass, ListTree, Loader2, Power, RefreshCw, Upload } from "@/components/icons"
 import { type ReactNode, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { ROOT } from "@/api/http"
 import { useLoadFailure } from "@/api/load-failure"
@@ -17,6 +16,7 @@ import { Progress } from "@/components/ui/progress"
 import { OptionSelect } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { requestServerCommand } from "@/features/server-control/server-control"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
 import { adminErrorMessage } from "../../extensions/extensions-model"
@@ -94,10 +94,11 @@ function CheckpointHashes() {
   const { t } = useTranslation()
   const [threads, setThreads] = useState(1)
   const progress = useQuery(hashProgressQuery)
-  const start = useMutation({
+  const start = useActionMutation({
     mutationFn: () => api.system.hashCheckpoints(threads),
     onSuccess: (data) => queryClient.setQueryData(hashProgressQuery.queryKey, data),
-    onError: (err) => toast.error(t("Could not start hashing"), { description: adminErrorMessage(err, t) }),
+    error: t("Could not start hashing"),
+    formatError: (err) => adminErrorMessage(err, t),
   })
   const state = progress.data
   const running = state?.running ?? false
@@ -135,16 +136,18 @@ export function ServerView({ onImport, onExport }: { onImport: () => void; onExp
   const supported = typeof Notification !== "undefined"
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">(supported ? Notification.permission : "unsupported")
 
-  const model = useMutation({
+  const model = useActionMutation({
     mutationFn: (action: "unload" | "load" | "reload") => (action === "unload" ? api.system.unloadModel() : api.system.reloadModel(action === "reload")),
-    onSuccess: (_d, action) => toast.success(action === "unload" ? t("The model was unloaded") : t("The model is loaded")),
-    onError: (err) => toast.error(t("The model action failed"), { description: adminErrorMessage(err, t, { 422: t("The model could not be loaded.") }) }),
+    success: (_d, action) => (action === "unload" ? t("The model was unloaded") : t("The model is loaded")),
+    error: t("The model action failed"),
+    formatError: (err) => adminErrorMessage(err, t, { 422: t("The model could not be loaded.") }),
     onSettled: () => { void status.refetch(); void queryClient.invalidateQueries({ queryKey: loadedModelsQuery.queryKey }) },
   })
-  const template = useMutation({
+  const template = useActionMutation({
     mutationFn: () => downloadLocalizationTemplate(useSettingsEditor.getState().schema),
-    onSuccess: (count) => toast.success(t("Strings downloaded: {{count}}", { count })),
-    onError: (err) => toast.error(t("Could not build the template"), { description: adminErrorMessage(err, t) }),
+    success: (count) => t("Strings downloaded: {{count}}", { count }),
+    error: t("Could not build the template"),
+    formatError: (err) => adminErrorMessage(err, t),
   })
 
   const restartable = status.data?.restartable ?? false

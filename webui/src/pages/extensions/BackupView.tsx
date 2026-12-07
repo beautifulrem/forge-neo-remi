@@ -1,9 +1,8 @@
 /** Extension commit backup and restore view (`#/extensions?tab=backup`). */
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { Archive, Info, Loader2, RotateCcw, Save, Trash2 } from "@/components/icons"
 import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
@@ -14,6 +13,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { runServerCommandAfterApply } from "@/features/server-control/server-control"
+import { rovingIndex } from "@/lib/keyboard"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { useScrollFade } from "@/lib/use-scroll-fade"
 import { cn } from "@/lib/utils"
 import { webUrl } from "@/ui/rich-text"
@@ -90,20 +91,27 @@ export function BackupView({ access }: { access: boolean }) {
   const current = selected ?? states.data?.[0]?.id ?? null
   const detail = useQuery({ ...stateQuery(current ?? ""), enabled: current !== null })
 
-  const save = useMutation({
+  const formatErr = (err: unknown) => adminErrorMessage(err, t)
+  const refreshStates = () => void queryClient.invalidateQueries({ queryKey: extensionKeys.states })
+  const save = useActionMutation({
     mutationFn: () => api.extensions.states.save(name.trim()),
-    onSuccess: (info) => { setName(""); setSelected(info.id); toast.success(t("Backup saved")); void queryClient.invalidateQueries({ queryKey: extensionKeys.states }) },
-    onError: (err) => toast.error(t("Could not save the backup"), { description: adminErrorMessage(err, t) }),
+    onSuccess: (info) => { setName(""); setSelected(info.id); refreshStates() },
+    success: t("Backup saved"),
+    error: t("Could not save the backup"),
+    formatError: formatErr,
   })
-  const remove = useMutation({
+  const remove = useActionMutation({
     mutationFn: (id: string) => api.extensions.states.remove(id),
-    onSuccess: () => { setConfirm(null); setSelected(null); toast.success(t("Backup deleted")); void queryClient.invalidateQueries({ queryKey: extensionKeys.states }) },
-    onError: (err) => toast.error(t("Could not delete the backup"), { description: adminErrorMessage(err, t) }),
+    onSuccess: () => { setConfirm(null); setSelected(null); refreshStates() },
+    success: t("Backup deleted"),
+    error: t("Could not delete the backup"),
+    formatError: formatErr,
   })
-  const restore = useMutation({
+  const restore = useActionMutation({
     mutationFn: (id: string) => api.extensions.states.restore(id),
     onSuccess: () => { setConfirm(null); runServerCommandAfterApply("reload") },
-    onError: (err) => toast.error(t("Could not restore the backup"), { description: adminErrorMessage(err, t) }),
+    error: t("Could not restore the backup"),
+    formatError: formatErr,
   })
 
   return (
@@ -127,9 +135,8 @@ export function BackupView({ access }: { access: boolean }) {
                     onClick={() => setSelected(state.id)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); return setSelected(state.id) }
-                      const last = states.data.length - 1
-                      const target = { ArrowDown: Math.min(last, index + 1), ArrowUp: Math.max(0, index - 1), Home: 0, End: last }[e.key]
-                      if (target === undefined) return
+                      const target = rovingIndex(e.key, index, states.data.length)
+                      if (target === null) return
                       e.preventDefault()
                       setSelected(states.data[target]!.id)
                       e.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role=option]")?.[target]?.focus()

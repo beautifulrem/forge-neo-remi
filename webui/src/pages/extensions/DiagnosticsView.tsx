@@ -1,5 +1,5 @@
 /** Extensions Health Diagnostics & Worker / Multi-GPU / MLX Monitor view (`#/extensions?tab=diagnostics`). */
-import { queryOptions, useMutation, useQuery } from "@tanstack/react-query"
+import { queryOptions, useQuery } from "@tanstack/react-query"
 import { RefreshCw, RotateCw } from "@/components/icons"
 import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
@@ -15,9 +15,10 @@ import { SearchInput } from "@/components/SearchInput"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
-import { errorText, serverText } from "@/features/errors/error-text"
+import { serverText } from "@/features/errors/error-text"
 import { formatMemMb, WORKER_STATE_LABELS } from "@/features/model-bar/model-badges"
 import { i18n } from "@/i18n"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
 import { sentenceText } from "@/ui/messages"
@@ -77,13 +78,13 @@ export function DiagnosticsView() {
   const diag = useQuery(extensionDiagnosticsQuery)
   const failure = useLoadFailure(diag)
   const workers = useQuery(workersQuery)
-  const restart = useMutation({
+  const restart = useActionMutation({
     mutationFn: (workerId: string) => api.workers.restart(workerId),
     onSuccess: (res) => {
       refreshDiagnostics()
       toast.success(t("Worker restarted"), res.note ? { description: serverText(res.note, language) } : undefined)
     },
-    onError: (err) => toast.error(t("Could not restart worker"), { description: errorText(err) }),
+    error: t("Could not restart worker"),
   })
 
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean)

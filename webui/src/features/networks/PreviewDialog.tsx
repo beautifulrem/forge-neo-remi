@@ -1,9 +1,8 @@
 /** Set an item's preview from session results, gallery (paged), or an uploaded image. */
-import { useInfiniteQuery, useMutation } from "@tanstack/react-query"
+import { useInfiniteQuery } from "@tanstack/react-query"
 import { Check, ImageUp, Loader2 } from "@/components/icons"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
 import type { NetworkItem } from "@/api/types"
@@ -18,6 +17,7 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { useFilePicker } from "@/components/use-file-picker"
 import { failureText } from "@/features/errors/error-text"
 import { useSession } from "@/features/gallery/session-store"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { cn } from "@/lib/utils"
 
 function Thumbs({ ids, selected, onSelect, label }: { ids: readonly string[]; selected: string | null; onSelect: (id: string) => void; label: string }) {
@@ -86,7 +86,7 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
   }
 
   const gallery = useInfiniteQuery({ ...galleryQuery, enabled: open && tab === "gallery" })
-  const apply = useMutation({
+  const apply = useActionMutation({
     mutationFn: async (source: { fileId: string } | { file: File }) => {
       if (!item) throw new Error("no item")
       const fileId = "fileId" in source ? source.fileId : (await api.upload(source.file)).id
@@ -94,10 +94,11 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["networks"] })
-      toast.success(t("Preview updated"))
       onOpenChange(false)
     },
-    onError: (error) => toast.error(t("Could not set the preview"), { description: failureText(error) }),
+    success: t("Preview updated"),
+    error: t("Could not set the preview"),
+    formatError: failureText,
   })
 
   const uploadPicker = useFilePicker((image) => apply.mutate({ file: image }), { accept: "image/*", testId: "preview-upload" })

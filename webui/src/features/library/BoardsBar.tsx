@@ -1,8 +1,7 @@
 /** Gallery Boards hairline tab-strip, inline image count readout, and board assignment popover. */
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { useLoadFailure } from "@/api/load-failure"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
@@ -20,6 +19,7 @@ import { errorText } from "@/features/errors/error-text"
 import { ON_BACKDROP } from "@/features/lightbox/tone"
 import { sendToReferenceWithFeedback } from "@/features/send-to/result-actions"
 import type { SendItem } from "@/features/send-to/send-to"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { cn } from "@/lib/utils"
 import { refreshGallery } from "./cache"
 import { activeFilters, useGalleryView } from "./filters"
@@ -55,40 +55,27 @@ export function BoardsBar({ activeItems, count, total, failed = false }: { activ
   }, [boardGone, setView])
   const filtered = activeFilters(view)
   const showCount = count !== undefined && !failed
-  const dupError = (error: unknown) => ({ description: errorText(error, { 409: t("A board with this name already exists.") }) })
+  const dupMap = { 409: t("A board with this name already exists.") }
 
-  const create = useMutation({
+  const create = useActionMutation({
     mutationFn: (name: string) => api.boards.create({ name }),
-    onSuccess: (board) => {
-      refreshBoards()
-      setNewName("")
-      setCreateOpen(false)
-      setView({ boardId: board.id })
-      toast.success(t("Board created"))
-    },
-    onError: (error) => toast.error(t("Could not create board"), dupError(error)),
+    onSuccess: (board) => { refreshBoards(); setNewName(""); setCreateOpen(false); setView({ boardId: board.id }) },
+    success: t("Board created"),
+    error: t("Could not create board"),
+    errorMap: dupMap,
   })
-
-  const rename = useMutation({
+  const rename = useActionMutation({
     mutationFn: ({ id, name }: { id: string; name: string }) => api.boards.update(id, { name }),
-    onSuccess: () => {
-      refreshBoards()
-      setRenaming(null)
-      toast.success(t("Board renamed"))
-    },
-    onError: (error) => toast.error(t("Could not rename board"), dupError(error)),
+    onSuccess: () => { refreshBoards(); setRenaming(null) },
+    success: t("Board renamed"),
+    error: t("Could not rename board"),
+    errorMap: dupMap,
   })
-
-  const remove = useMutation({
+  const remove = useActionMutation({
     mutationFn: (id: string) => api.boards.delete(id),
-    onSuccess: (_data, id) => {
-      if (boardId === id) setView({ boardId: null })
-      refreshBoards()
-      refreshGallery()
-      setDeleting(null)
-      toast.success(t("Board deleted"))
-    },
-    onError: (error) => toast.error(t("Could not delete board"), { description: errorText(error) }),
+    onSuccess: (_data, id) => { if (boardId === id) setView({ boardId: null }); refreshBoards(); refreshGallery(); setDeleting(null) },
+    success: t("Board deleted"),
+    error: t("Could not delete board"),
   })
 
   return (
@@ -250,34 +237,26 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
   const boardsFailure = useLoadFailure(boardsList)
   const boards = boardsList.data ?? []
 
-  const mutateItems = useMutation({
+  const mutateItems = useActionMutation({
     mutationFn: async ({ board, remove }: { board: Board; remove?: boolean }) => {
       await (remove ? api.boards.removeItems : api.boards.addItems)(board.id, fileIds)
       return { board, remove }
     },
-    onSuccess: ({ board, remove }) => {
-      refreshBoards()
-      refreshGallery()
-      setOpen(false)
-      toast.success(remove ? t("Removed from “{{name}}”", { name: board.name }) : t("Added {{count}} images to “{{name}}”", { count: fileIds.length, name: board.name }))
-    },
-    onError: (error) => toast.error(t("Could not update board items"), { description: errorText(error) }),
+    onSuccess: () => { refreshBoards(); refreshGallery(); setOpen(false) },
+    success: ({ board, remove }) => remove ? t("Removed from “{{name}}”", { name: board.name }) : t("Added {{count}} images to “{{name}}”", { count: fileIds.length, name: board.name }),
+    error: t("Could not update board items"),
   })
 
-  const createAndAssign = useMutation({
+  const createAndAssign = useActionMutation({
     mutationFn: async (name: string) => {
       const board = await api.boards.create({ name })
       await api.boards.addItems(board.id, fileIds)
       return board
     },
-    onSuccess: (board) => {
-      refreshBoards()
-      refreshGallery()
-      setQuickName("")
-      setOpen(false)
-      toast.success(t("Added {{count}} images to “{{name}}”", { count: fileIds.length, name: board.name }))
-    },
-    onError: (error) => toast.error(t("Could not create board"), { description: errorText(error, { 409: t("A board with this name already exists.") }) }),
+    onSuccess: () => { refreshBoards(); refreshGallery(); setQuickName(""); setOpen(false) },
+    success: (board) => t("Added {{count}} images to “{{name}}”", { count: fileIds.length, name: board.name }),
+    error: t("Could not create board"),
+    errorMap: { 409: t("A board with this name already exists.") },
   })
 
   const activeBoard = activeBoardId ? (boards.find((b) => b.id === activeBoardId) ?? null) : null

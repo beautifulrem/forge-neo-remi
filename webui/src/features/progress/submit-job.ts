@@ -15,6 +15,32 @@ export type SubmittedTabJob = {
   jobIds: string[]
 }
 
+/** Applies server validation errors from `error` to `store` and toasts them; returns whether `error` was one. */
+export function reportValidationError(store: ReturnType<typeof getFormStore>, error: unknown): boolean {
+  const errors = validationErrors(error)
+  if (!errors) return false
+  store.getState().setErrors(errors)
+  toastInvalid(errors, store.getState().index)
+  return true
+}
+
+/**
+ * Flushes pending uploads, builds a `JobRequest`, and validates required inputs.
+ * Returns `null` when required fields are missing (errors already marked + toasted).
+ */
+export async function prepareTabRequest(tab: FormTab, schema: TabSchema): Promise<{ store: ReturnType<typeof getFormStore>; request: JobRequest } | null> {
+  const store = getFormStore(tab)
+  await flushPendingWrites(tab)
+  const request = jobRequest(store, schema)
+  const missing = missingInputs(schema, request)
+  if (missing.length > 0) {
+    store.getState().setErrors(missing)
+    toastInvalid(missing, store.getState().index)
+    return null
+  }
+  return { store, request }
+}
+
 /**
  * Flushes pending uploads, validates required inputs, queues the job, runs
  * `onCreated` before subscribing progress, and tracks each created job id.
@@ -31,15 +57,9 @@ export async function submitTabJob(
 ): Promise<SubmittedTabJob | null> {
   const store = getFormStore(tab)
   try {
-    // Pending image/layer uploads go out before checking required inputs or queuing.
-    await flushPendingWrites(tab)
-    const body = jobRequest(store, schema)
-    const missing = missingInputs(schema, body)
-    if (missing.length > 0) {
-      store.getState().setErrors(missing)
-      toastInvalid(missing, store.getState().index)
-      return null
-    }
+    const prepared = await prepareTabRequest(tab, schema)
+    if (!prepared) return null
+    const body = prepared.request
     const payload = options?.extra ? { ...body, ...options.extra } : body
     const created = await api.jobs.create(payload, options?.key)
     store.getState().clearErrors()
@@ -49,13 +69,7 @@ export async function submitTabJob(
     for (const jobId of jobIds) useProgress.getState().track(jobId, tab)
     return result
   } catch (error) {
-    const errors = validationErrors(error)
-    if (errors) {
-      store.getState().setErrors(errors)
-      toastInvalid(errors, store.getState().index)
-    } else {
-      toast.error(t("Could not queue the job"), { description: errorText(error) })
-    }
+    if (!reportValidationError(store, error)) toast.error(t("Could not queue the job"), { description: errorText(error) })
     return null
   }
 }

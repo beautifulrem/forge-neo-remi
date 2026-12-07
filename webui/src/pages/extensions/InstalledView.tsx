@@ -1,5 +1,5 @@
 /** Installed extensions tab: stage enable/update switches, check updates, uninstall, apply & reload. */
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { ArrowUpCircle, Check, ChevronDown, CircleAlert, Ellipsis, ExternalLink, GitBranch, Loader2, RefreshCw, Trash2, X } from "@/components/icons"
 import { type ReactNode, useEffect, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -22,6 +22,7 @@ import { Progress } from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
 import { requestServerCommand, runServerCommandAfterApply } from "@/features/server-control/server-control"
 import { useUnsaved } from "@/features/server-control/unsaved"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { usePinnedBar } from "@/lib/use-pinned-bar"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
@@ -50,10 +51,11 @@ function ExtensionRow({ ext, staged, access, checking, onUninstall }: { ext: Ext
   const enabled = isEnabled(ext, staged)
   const changed = Object.hasOwn(staged.enabled, ext.name)
   const marked = staged.update.includes(ext.name)
-  const check = useMutation({
+  const check = useActionMutation({
     mutationFn: () => api.extensions.check(ext.name),
     onSuccess: putExtension,
-    onError: (err) => toast.error(t("Could not check {{name}}", { name: ext.name }), { description: adminErrorMessage(err, t) }),
+    error: t("Could not check {{name}}", { name: ext.name }),
+    formatError: (err) => adminErrorMessage(err, t),
   })
   const switchId = useId()
   const remoteWeb = webUrl(ext.remote_url)
@@ -149,16 +151,18 @@ export function InstalledView() {
     if (stagedCount(pruned) !== stagedCount(cur)) setStaged(pruned)
   }, [list.data, setStaged])
 
-  const disableAll = useMutation({
+  const formatErr = (err: unknown) => adminErrorMessage(err, t)
+  const disableAll = useActionMutation({
     mutationFn: (value: "none" | "extra" | "all") => api.extensions.configure({ disable_all: value }),
     onSuccess: (data) => {
       queryClient.setQueryData(extensionKeys.installed, data)
       toast.success(t("Saved. Reload the UI to apply it."), { action: { label: t("Reload UI"), onClick: () => requestServerCommand("reload") } })
     },
-    onError: (err) => toast.error(t("Could not save"), { description: adminErrorMessage(err, t) }),
+    error: t("Could not save"),
+    formatError: formatErr,
   })
 
-  const apply = useMutation({
+  const apply = useActionMutation({
     mutationFn: async (reload: boolean) => {
       const disabled = disabledList(items, staged)
       if (disabled) queryClient.setQueryData(extensionKeys.installed, await api.extensions.configure({ disabled }))
@@ -169,15 +173,14 @@ export function InstalledView() {
       setStaged(NO_CHANGES)
       setUnsaved("extensions", 0)
       if (reload) runServerCommandAfterApply("reload")
-      else toast.success(t("Saved. The changes load with the next Reload UI."))
     },
-    onError: (err) => {
-      toast.error(t("The changes were not applied"), { description: adminErrorMessage(err, t) })
-      void queryClient.invalidateQueries({ queryKey: extensionKeys.installed })
-    },
+    success: (reload) => (reload ? undefined : t("Saved. The changes load with the next Reload UI.")),
+    error: t("The changes were not applied"),
+    formatError: formatErr,
+    onError: () => void queryClient.invalidateQueries({ queryKey: extensionKeys.installed }),
   })
 
-  const uninstall = useMutation({
+  const uninstall = useActionMutation({
     mutationFn: (name: string) => api.extensions.uninstall(name),
     onSuccess: (_d, name) => {
       toast.success(t("{{name}} was uninstalled", { name }), {
@@ -186,7 +189,8 @@ export function InstalledView() {
       })
       setUninstalling(null)
     },
-    onError: (err) => toast.error(t("Could not uninstall"), { description: adminErrorMessage(err, t) }),
+    error: t("Could not uninstall"),
+    formatError: formatErr,
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["extensions"] }),
   })
 

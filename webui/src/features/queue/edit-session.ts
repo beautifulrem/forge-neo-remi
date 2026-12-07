@@ -3,20 +3,19 @@ import { toast } from "sonner"
 import { create } from "zustand"
 import { createJSONStorage, persist } from "zustand/middleware"
 import { api } from "@/api/endpoints"
-import { ApiError, validationErrors } from "@/api/http"
+import { ApiError } from "@/api/http"
 import { keys, queryClient } from "@/api/queries"
 import type { FormTab, JobDetail, ParamValues, TabSchema } from "@/api/types"
 import { navigate } from "@/app/router"
-import { errorText, toastInvalid } from "@/features/errors/error-text"
+import { errorText } from "@/features/errors/error-text"
 import type { PasteEntry } from "@/features/infotext/paste"
 import { DOUBLE_PRESS_MS } from "@/features/progress/run-machine"
+import { prepareTabRequest, reportValidationError } from "@/features/progress/submit-job"
 import { deliver } from "@/features/send-to/send-to"
 import { t } from "@/i18n"
 import { isRecord } from "@/lib/persist"
 import { getFormStore } from "@/ui/form-store"
 import { lockNote } from "@/ui/locks"
-import { flushPendingWrites } from "@/ui/pending-writes"
-import { jobRequest, missingInputs } from "@/ui/tab"
 
 export type EditSession = { jobId: string; seq: number; tab: FormTab; title: string }
 type EditState = { sessions: Partial<Record<FormTab, EditSession>>; saving: Partial<Record<FormTab, boolean>> }
@@ -77,29 +76,12 @@ export function cancelEdit(tab: FormTab) {
 async function prepareRequest(tab: FormTab, failTitle: string) {
   const schema = queryClient.getQueryData<TabSchema>(keys.schema(tab))
   if (!schema) return null
-  const store = getFormStore(tab)
   try {
-    await flushPendingWrites(tab)
+    return await prepareTabRequest(tab, schema)
   } catch (error) {
     toast.error(failTitle, { description: errorText(error) })
     return null
   }
-  const request = jobRequest(store, schema)
-  const missing = missingInputs(schema, request)
-  if (missing.length > 0) {
-    store.getState().setErrors(missing)
-    toastInvalid(missing, store.getState().index)
-    return null
-  }
-  return { store, request }
-}
-
-function reportValidation(store: ReturnType<typeof getFormStore>, error: unknown): boolean {
-  const errors = validationErrors(error)
-  if (!errors) return false
-  store.getState().setErrors(errors)
-  toastInvalid(errors, store.getState().index)
-  return true
 }
 
 export async function saveEdit(tab: FormTab): Promise<boolean> {
@@ -118,7 +100,7 @@ export async function saveEdit(tab: FormTab): Promise<boolean> {
     toast.success(t("Queued job #{{seq}} updated", { seq: session.seq }), { action: { label: t("Open queue"), onClick: () => navigate({ name: "queue" }) } })
     return true
   } catch (error) {
-    if (!reportValidation(store, error)) {
+    if (!reportValidationError(store, error)) {
       if (error instanceof ApiError && (error.status === 409 || error.status === 404)) {
         cancelEdit(tab)
         toast.error(t("Job #{{seq}} already started or was removed", { seq: session.seq }), {
@@ -165,7 +147,7 @@ async function enqueue(tab: FormTab): Promise<string | null> {
     void queryClient.invalidateQueries({ queryKey: keys.queueItems })
     return created.job_id
   } catch (error) {
-    if (!reportValidation(store, error)) toast.error(t("Could not queue the job"), { description: message(error) })
+    if (!reportValidationError(store, error)) toast.error(t("Could not queue the job"), { description: message(error) })
     return null
   }
 }

@@ -6,6 +6,7 @@ import { useClientOption } from "@/api/app-options"
 import { ArrowLeft, ArrowRight, GripVertical, ImageOff, ImagePlus, Loader2, Replace, TextCursorInput, Trash2, X } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { insertPromptToken } from "@/features/prompt-editor/active-editor"
+import { gridNavIndex } from "@/lib/keyboard"
 import { cn } from "@/lib/utils"
 import { labelId } from "@/ui/a11y"
 import { useForm, useFormState, useOwner } from "@/ui/hooks"
@@ -115,16 +116,11 @@ export default function ImageListWidget({ value, onChange, props, disabled, id, 
 
   const onKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
     if (disabled || ids.length === 0) return
-    const from = selected < 0 ? 0 : selected
-    const step: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }
-    let target: number | null = null
-    if (e.key in step) target = Math.min(Math.max(from + step[e.key]!, 0), ids.length - 1)
-    else if (e.key === "Home") target = 0
-    else if (e.key === "End") target = ids.length - 1
-    else if ((e.key === "Delete" || e.key === "Backspace") && selected >= 0) {
+    if ((e.key === "Delete" || e.key === "Backspace") && selected >= 0) {
       e.preventDefault()
       return remove(selected)
     }
+    const target = gridNavIndex(e.key, selected < 0 ? 0 : selected, ids.length, columns)
     if (target === null) return
     e.preventDefault()
     if (e.altKey && selected >= 0) move(selected, target)

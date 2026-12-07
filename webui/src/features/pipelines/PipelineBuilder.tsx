@@ -1,5 +1,5 @@
 /** Non-node multi-stage linear pipeline builder and runner (lazy chunk). */
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { Ban, ChevronRight, History, Pause, Play, Plus, Save } from "@/components/icons"
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -11,10 +11,11 @@ import { NamePopover } from "@/components/NamePopover"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { errorText, failureText } from "@/features/errors/error-text"
+import { failureText } from "@/features/errors/error-text"
 import { CATEGORY_LABELS } from "@/features/library/labels"
 import { PUP_MODE_LABELS, type PupMode } from "@/features/prompt-editor/pup"
 import { captureTabOverrides } from "@/features/recipes/capture"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import {
   type ChainPreviewStage, chainRunQuery, chainsQuery, type ChainStatus, type ChainTemplate, chainTemplatesQuery, defaultStage,
   firstExecuteStage, type JobChain, keepStageKey, planPipelineCache, refreshChains, STAGE_KINDS, STAGE_META, stageKey,
@@ -70,28 +71,33 @@ export function PipelineBuilder() {
   const missingPipeline = { 404: t("The pipeline was deleted meanwhile.") }
   const onChainSuccess = (chain: JobChain, kind: "success" | "info", msg: string) => { followRun(chain); refreshChains(); toast[kind](msg) }
 
-  const run = useMutation({
+  const run = useActionMutation({
     mutationFn: (fromStage?: number) =>
       activeRun && fromStage !== undefined
         ? api.chains.rerun(activeRun.id, { stages, from_stage: fromStage })
         : api.chains.create({ name: name.trim() || t("Linear stage pipeline"), stages, run_now: true }),
     onSuccess: (chain) => onChainSuccess(chain, "success", t("Pipeline started")),
-    onError: (err) => toast.error(t("Could not start pipeline"), { description: errorText(err, missingPipeline) }),
+    error: t("Could not start pipeline"),
+    errorMap: missingPipeline,
   })
-  const control = useMutation({
+  const control = useActionMutation({
     mutationFn: ({ action, id }: { action: "pause" | "resume" | "cancel"; id: string }) => api.chains[action](id),
     onSuccess: (chain, { action }) => onChainSuccess(chain, action === "resume" ? "success" : "info", action === "pause" ? t("Paused") : action === "resume" ? t("Pipeline started") : t("Pipeline cancelled")),
-    onError: (err, { action }) => toast.error(action === "cancel" ? t("Could not cancel pipeline") : t("Action failed"), { description: errorText(err, missingPipeline) }),
+    error: (_err, { action }) => (action === "cancel" ? t("Could not cancel pipeline") : t("Action failed")),
+    errorMap: missingPipeline,
   })
-  const saveTemplate = useMutation({
+  const saveTemplate = useActionMutation({
     mutationFn: (title: string) => api.chains.createTemplate({ name: title, stages }),
-    onSuccess: () => { refreshChains(); setTemplateName(""); setSaveOpen(false); toast.success(t("Template saved")) },
-    onError: (err) => toast.error(t("Could not save template"), { description: errorText(err) }),
+    onSuccess: () => { refreshChains(); setTemplateName(""); setSaveOpen(false) },
+    success: t("Template saved"),
+    error: t("Could not save template"),
   })
-  const deleteTemplate = useMutation({
+  const deleteTemplate = useActionMutation({
     mutationFn: (id: string) => api.chains.deleteTemplate(id),
-    onSuccess: () => { refreshChains(); toast.success(t("Template deleted")) },
-    onError: (err) => toast.error(t("Could not delete template"), { description: errorText(err, { 404: t("The template was deleted meanwhile.") }) }),
+    onSuccess: refreshChains,
+    success: t("Template deleted"),
+    error: t("Could not delete template"),
+    errorMap: { 404: t("The template was deleted meanwhile.") },
   })
 
   const trackRef = useRef<HTMLOListElement>(null)

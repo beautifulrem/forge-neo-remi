@@ -1,11 +1,13 @@
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { cn } from "cn"
 import { useCollisionPadding } from "@/lib/safe-area"
-import { POPUP_SLIDE_CLASS } from "./popup-styles"
+import { POPUP_SLIDE_CLASS, type PositionerAlignKeys } from "./popup-styles"
 
 export const TooltipProvider = ({ delay = 0, ...props }: TooltipPrimitive.Provider.Props) => <TooltipPrimitive.Provider data-slot="tooltip-provider" delay={delay} {...props} />
 export const Tooltip = (props: TooltipPrimitive.Root.Props) => <TooltipPrimitive.Root data-slot="tooltip" {...props} />
 export const TooltipTrigger = (props: TooltipPrimitive.Trigger.Props) => <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
+
+type TooltipPositionerProps = TooltipPrimitive.Positioner.Props
 
 export function TooltipContent({
   className,
@@ -15,7 +17,7 @@ export function TooltipContent({
   alignOffset = 0,
   children,
   ...props
-}: TooltipPrimitive.Popup.Props & Pick<TooltipPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">) {
+}: TooltipPrimitive.Popup.Props & Pick<TooltipPositionerProps, PositionerAlignKeys>) {
   const collisionPadding = useCollisionPadding()
   return (
     <TooltipPrimitive.Portal>

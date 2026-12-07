@@ -2,7 +2,7 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 import { cn } from "cn"
 import { useCollisionPadding } from "@/lib/safe-area"
-import { POPUP_SLIDE_CLASS, POPUP_SURFACE_CLASS } from "./popup-styles"
+import { POPUP_SLIDE_CLASS, POPUP_SURFACE_CLASS, type PositionerAlignKeys } from "./popup-styles"
 
 export const Popover = (props: PopoverPrimitive.Root.Props) => <PopoverPrimitive.Root data-slot="popover" {...props} />
 export const PopoverTrigger = (props: PopoverPrimitive.Trigger.Props) => <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
@@ -13,6 +13,8 @@ export const PopoverTrigger = (props: PopoverPrimitive.Trigger.Props) => <Popove
  */
 type PopoverName = { "aria-label": string; "aria-labelledby"?: never } | { "aria-labelledby": string; "aria-label"?: never }
 
+type PopoverPositionerProps = PopoverPrimitive.Positioner.Props
+
 export function PopoverContent({
   className,
   align = "center",
@@ -21,9 +23,7 @@ export function PopoverContent({
   sideOffset = 4,
   anchor,
   ...props
-}: Omit<PopoverPrimitive.Popup.Props, "aria-label" | "aria-labelledby"> &
-  PopoverName &
-  Pick<PopoverPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset" | "anchor">) {
+}: Omit<PopoverPrimitive.Popup.Props, "aria-label" | "aria-labelledby"> & PopoverName & Pick<PopoverPositionerProps, PositionerAlignKeys | "anchor">) {
   const collisionPadding = useCollisionPadding()
   return (
     <PopoverPrimitive.Portal>
