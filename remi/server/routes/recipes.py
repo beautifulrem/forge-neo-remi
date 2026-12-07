@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Query, Response
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from remi.recipes import RECIPE_EXPORT_VERSION, RecipeError, apply_recipe, recipe_json, recipes_for
 from remi.server import models as m
@@ -63,9 +63,7 @@ class RecipeExport(m.Model):
     recipes: list[dict[str, Any]]
 
 
-class RecipeImportRequest(m.Model):
-    version: int = RECIPE_EXPORT_VERSION
-    recipes: list[dict[str, Any]]
+class RecipeImportRequest(RecipeExport):
     overwrite: bool = False
 
 
@@ -76,17 +74,12 @@ class RecipeImportResult(m.Model):
     items: list[RecipeItem]
 
 
-class RecipeApplyRequest(m.Model):
+class RecipeApplyRequest(m.FiniteModel):
+    _finite_fields = ("core", "scripts")
     tab: m.FormTab | None = None
     core: dict[str, Any] = {}
     scripts: dict[str, dict[str, Any]] = {}
     check_conflicts: bool = True
-
-    @model_validator(mode="after")
-    def _check_finite(self) -> RecipeApplyRequest:
-        m.reject_non_finite(self.core, "core")
-        m.reject_non_finite(self.scripts, "scripts")
-        return self
 
 
 class RecipeApplyResult(m.Model):

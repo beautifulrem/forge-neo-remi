@@ -23,27 +23,13 @@ from remi.server.deps import ServicesDep, gpu_slot, opts
 from remi.setting_values import setting
 from remi.ui.errors import Refused
 from remi.ui.sentence import Sentence
-from remi.worker.bridge import RuntimeBridge
 
 log = logging.getLogger(__name__)
 
 router = APIRouter()
-_bridge = RuntimeBridge()
 
 
 # region Server status
-
-
-def loaded_model() -> str | None:
-    """Title of the checkpoint in memory (None when nothing is loaded)."""
-
-    return _bridge.loaded_model()
-
-
-def loaded_model_hash() -> str | None:
-    """SHA256 of the checkpoint in memory (None until it has been hashed)."""
-
-    return _bridge.loaded_model_hash()
 
 
 @router.get("/server/status", response_model=m.ServerStatus, summary="What the server allows (restart, extension access, settings changes) and the loaded model")

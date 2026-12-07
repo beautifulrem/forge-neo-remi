@@ -83,31 +83,19 @@ def _diagnostics() -> dict[str, Any]:
     return admin.diagnostics_report(known_widgets=_known_widgets(), known_capabilities=known_capabilities())
 
 
-def _configure_and_list(disabled: list[str] | None, disable_all: str | None) -> dict[str, Any]:
-    admin.configure(disabled, disable_all)
+def _and_list(action: Any, *args: Any) -> dict[str, Any]:
+    action(*args)
     return admin.listing()
 
 
 @router.patch("/extensions", response_model=m.ExtensionList, responses={**ERRORS, 409: {"model": m.Detail}}, summary="Enable/disable extensions (loaded with the next reload; 409 while the settings are frozen)")
 async def configure(body: m.ExtensionsPatch) -> dict[str, Any]:
-    return await run_in_threadpool(_configure_and_list, body.disabled, body.disable_all)
-
-
-def _check_and_list(names: list[str] | None) -> dict[str, Any]:
-    admin.check_updates(names)
-    return admin.listing()
+    return await run_in_threadpool(_and_list, admin.configure, body.disabled, body.disable_all)
 
 
 @router.post("/extensions/check-updates", response_model=m.ExtensionList, responses=ERRORS, summary="Fetch the remotes of extensions (default: every enabled one) and report which can update")
 async def check_updates(body: m.ExtensionCheckRequest | None = None) -> dict[str, Any]:
-    return await run_in_threadpool(_check_and_list, body.names if body else None)
-
-
-def _check_one(name: str) -> dict[str, Any]:
-    admin.check_access()
-    ext = admin.find(name)
-    admin.check_one(ext)
-    return admin.info(ext)
+    return await run_in_threadpool(_and_list, admin.check_updates, body.names if body else None)
 
 
 @router.post(
@@ -117,12 +105,13 @@ def _check_one(name: str) -> dict[str, Any]:
     summary="Check one extension for updates (clients check one at a time to show progress; a failed fetch is the status \"unknown (remote error)\")",
 )
 async def check_one(name: str) -> dict[str, Any]:
-    return await run_in_threadpool(_check_one, name)
+    def _run() -> dict[str, Any]:
+        admin.check_access()
+        ext = admin.find(name)
+        admin.check_one(ext)
+        return admin.info(ext)
 
-
-def _update_and_list(names: list[str]) -> dict[str, Any]:
-    admin.update(names)
-    return admin.listing()
+    return await run_in_threadpool(_run)
 
 
 @router.post(
@@ -132,11 +121,7 @@ def _update_and_list(names: list[str]) -> dict[str, Any]:
     summary="Update extensions to their remote's latest commit (backs up the config state first; loaded with the next reload; 502 names those git could not update)",
 )
 async def update(body: m.ExtensionUpdateRequest) -> dict[str, Any]:
-    return await run_in_threadpool(_update_and_list, body.names)
-
-
-def _install(url: str, branch: str | None, dirname: str | None) -> dict[str, Any]:
-    return admin.info(admin.install(url, branch, dirname))
+    return await run_in_threadpool(_and_list, admin.update, body.names)
 
 
 @router.post(
@@ -147,7 +132,7 @@ def _install(url: str, branch: str | None, dirname: str | None) -> dict[str, Any
     summary="Install an extension from a git URL (runs its install.py; loaded with the next reload; 502 when git cannot clone it)",
 )
 async def install(body: m.ExtensionInstallRequest) -> dict[str, Any]:
-    return await run_in_threadpool(_install, body.url, body.branch, body.dirname)
+    return await run_in_threadpool(lambda: admin.info(admin.install(body.url, body.branch, body.dirname)))
 
 
 @router.delete("/extensions/{name}", status_code=204, responses=ERRORS, summary="Uninstall an extension (deletes its folder; built-in ones cannot be removed)")
@@ -176,15 +161,14 @@ async def config_states() -> list[dict[str, Any]]:
     return await run_in_threadpool(admin.list_config_states)
 
 
-def _save_config_state(name: str) -> dict[str, Any]:
-    admin.check_access()
-    with admin.lock:
-        return admin.save_config_state(name)
-
-
 @router.post("/extensions/config-states", response_model=m.ConfigStateInfo, status_code=201, responses=ERRORS, summary="Back up the current WebUI and extension commits")
 async def save_config_state(body: m.ConfigStateSave) -> dict[str, Any]:
-    return await run_in_threadpool(_save_config_state, body.name)
+    def _run() -> dict[str, Any]:
+        admin.check_access()
+        with admin.lock:
+            return admin.save_config_state(body.name)
+
+    return await run_in_threadpool(_run)
 
 
 @router.get("/extensions/config-states/{state_id}", response_model=m.ConfigStateDetail, responses=ERRORS, summary="A backup compared with the current state")

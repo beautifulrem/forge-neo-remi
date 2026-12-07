@@ -28,7 +28,7 @@ from hmac import compare_digest
 from typing import Any
 from urllib.parse import urlparse
 
-from remi.server.auth import API_AUTH_THROTTLE, BASIC_CHALLENGE, Auth, api_auth_refusal, basic_credentials, client_key
+from remi.server.auth import API_AUTH_THROTTLE, BASIC_CHALLENGE, Auth, api_auth_refusal, basic_credentials, client_key, parse_credentials
 
 
 def _cmd_opts() -> Any:
@@ -283,15 +283,11 @@ def _has_api_credentials(request: Any) -> bool:
     """Valid ``--api-auth`` HTTP Basic credentials (how /sdapi clients log in)."""
 
     api_auth = getattr(_cmd_opts(), "api_auth", None)
-    if not api_auth:
-        return False
-    creds = basic_credentials(request.headers)
-    if creds is None:
+    if not api_auth or (creds := basic_credentials(request.headers)) is None:
         return False
     user, password = creds
     matches = False
-    for credential in api_auth.split(","):
-        known_user, _, known_password = credential.partition(":")
+    for known_user, known_password in parse_credentials([api_auth]).items():
         matches |= compare_digest(known_user.encode(), user.encode()) and compare_digest(known_password.encode(), password.encode())
     return matches
 

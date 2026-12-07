@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from remi import prompt_tools as pt
 from remi.jobs import JobError
@@ -164,7 +164,8 @@ class PromptGenerated(m.Model):
     prompt: str
 
 
-class PromptUpsampleRequest(m.Model):
+class PromptUpsampleRequest(m.FiniteModel):
+    _finite_fields = ("bbox_draft",)
     prompt: str = Field(min_length=1, max_length=8000, description="short prompt or editing instruction to upsample")
     model_family: str | None = Field(None, max_length=64, description='target model family ("flux3", "qwen21", "moss", "fibo", "zimage", "ernie", "anima", "auto")')
     reference_file_ids: list[str] = Field(default=[], max_length=16, description="FileStore upload/output ids to attach as multimodal reference images")
@@ -178,12 +179,6 @@ class PromptUpsampleRequest(m.Model):
     instructions: str = Field("", max_length=8000)
     temperature: float = Field(0.7, ge=0.0, le=2.0)
     max_tokens: int = Field(1024, ge=16, le=8192)
-
-    @model_validator(mode="after")
-    def _check_finite(self) -> PromptUpsampleRequest:
-        if self.bbox_draft is not None:
-            m.reject_non_finite(self.bbox_draft, "bbox_draft")
-        return self
 
 
 class PromptUpsampled(m.Model):

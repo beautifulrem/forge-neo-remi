@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import model_validator
-
-from remi.server.models import Model, reject_non_finite
+from remi.server.models import FiniteModel, Model
 
 
 class NetworkKind(Model):
@@ -108,16 +106,12 @@ class NetworkFacets(Model):
     current_arch: str | None = None
 
 
-class UserMetadataPatch(Model):
+class UserMetadataPatch(FiniteModel):
     """Keys to set (``null`` removes one); ``replace`` drops the others.
     Known keys are checked: ``description``, ``activation text``,
     ``negative text``, ``notes`` (text), ``preferred weight`` (number),
     ``sd version`` (``Unknown`` or an architecture), ``tags`` (list)."""
 
+    _finite_fields = ("user_metadata",)
     user_metadata: dict[str, Any]
     replace: bool = False
-
-    @model_validator(mode="after")
-    def _check_finite(self) -> UserMetadataPatch:
-        reject_non_finite(self.user_metadata, "user_metadata")
-        return self

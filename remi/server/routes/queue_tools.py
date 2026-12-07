@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from remi.server import models as m
 from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response
@@ -24,15 +24,10 @@ ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}}
 ImportSource = Literal["agent-scheduler", "prompt-queue"]
 
 
-class JobParams(m.Model):
+class JobParams(m.FiniteModel):
+    _finite_fields = ("core", "scripts")
     core: dict[str, Any] = {}
     scripts: dict[str, Any] = {}
-
-    @model_validator(mode="after")
-    def _check_finite(self) -> JobParams:
-        m.reject_non_finite(self.core, "core")
-        m.reject_non_finite(self.scripts, "scripts")
-        return self
 
 
 class StarRequest(m.Model):

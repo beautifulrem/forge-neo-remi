@@ -7,7 +7,7 @@ documented in schema-format.md and typed loosely here (``dict[str, Any]``).
 
 from __future__ import annotations
 
-from typing import Any, Generic, Literal, TypeVar
+from typing import Any, ClassVar, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -30,6 +30,22 @@ def reject_non_finite(value: Any, path: str = "body") -> None:
 class Model(BaseModel):
     # No NaN / Infinity in or out (api.md): ``1e999`` in a body is a 422
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
+
+class FiniteModel(Model):
+    """Base for models with untyped dict/list fields that must reject NaN/Infinity."""
+
+    _finite_fields: ClassVar[tuple[str, ...]] = ()
+    _finite_extra: ClassVar[bool] = False
+
+    @model_validator(mode="after")
+    def _check_finite(self) -> FiniteModel:
+        for field in self._finite_fields:
+            if (value := getattr(self, field)) is not None:
+                reject_non_finite(value, field)
+        if self._finite_extra and self.model_extra:
+            reject_non_finite(self.model_extra, "body")
+        return self
 
 
 class Items(Model, Generic[T]):
@@ -260,43 +276,29 @@ class PageSchema(Model):
     defaults: dict[str, Any] = {}
 
 
-class ActionRequest(Model):
+class ActionRequest(FiniteModel):
     """The calling owner's ``values``, the generation form (``core``) and
     the other owners' values (``scripts``); extra keys are the action's own
     arguments (``selected``, ``label``, ``preset``, ...)."""
 
     model_config = ConfigDict(extra="allow")
+    _finite_fields = ("values", "core", "scripts")
+    _finite_extra = True
     tab: str | None = None
     values: dict[str, Any] = {}
     core: dict[str, Any] | None = None
     scripts: dict[str, dict[str, Any]] | None = None
 
-    @model_validator(mode="after")
-    def _check_finite(self) -> ActionRequest:
-        reject_non_finite(self.values, "values")
-        if self.core is not None:
-            reject_non_finite(self.core, "core")
-        if self.scripts is not None:
-            reject_non_finite(self.scripts, "scripts")
-        if self.model_extra:
-            reject_non_finite(self.model_extra, "body")
-        return self
-
 
 ActionPatch = dict[str, Any]
 
 
-class RulesRequest(Model):
+class RulesRequest(FiniteModel):
+    _finite_fields = ("core", "scripts")
     tab: Literal["txt2img", "img2img"] = "txt2img"
     core: dict[str, Any] = {}
     scripts: dict[str, dict[str, Any]] = {}
     selected: str | None = None
-
-    @model_validator(mode="after")
-    def _check_finite(self) -> RulesRequest:
-        reject_non_finite(self.core, "core")
-        reject_non_finite(self.scripts, "scripts")
-        return self
 
 
 class PresetList(Model):
@@ -310,7 +312,8 @@ class PresetList(Model):
 # region Jobs
 
 
-class JobRequest(Model):
+class JobRequest(FiniteModel):
+    _finite_fields = ("core", "scripts")
     tab: FormTab
     core: dict[str, Any] = {}
     scripts: dict[str, Any] = {}
@@ -318,12 +321,6 @@ class JobRequest(Model):
     repeat: int = Field(1, ge=1, le=100)
     forever: bool = False
     upscale_from: str | None = Field(None, description="txt2img only: Hires. fix this image (an output or upload id) instead of generating the first pass (A1111's ✨ button). Hires. fix is turned on and the size is the image's; the settings txt2img_upscale_single_batch and txt2img_upscale_same_seed apply")
-
-    @model_validator(mode="after")
-    def _check_finite(self) -> JobRequest:
-        reject_non_finite(self.core, "core")
-        reject_non_finite(self.scripts, "scripts")
-        return self
 
 
 class JobCreated(Model):

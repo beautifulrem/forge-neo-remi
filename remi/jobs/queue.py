@@ -160,6 +160,36 @@ class IdempotencyCache(Generic[_T]):
         while len(self._answers) > self.limit:
             self._answers.popitem(last=False)
 
+    @staticmethod
+    def digest(payload: Any) -> str:
+        raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def run(
+        self,
+        user: str | None,
+        key: str | None,
+        payload: Any,
+        create: Callable[[], _T],
+        *,
+        on_conflict: Callable[[], Exception],
+    ) -> tuple[bool, _T]:
+        """Run ``create()`` or replay a cached entry for ``(user, key)``; returns ``(replayed, value)``."""
+
+        if key is None:
+            return False, create()
+        digest = self.digest(payload)
+        with self.lock:
+            found = self.lookup(user, key)
+            if found is not None:
+                prev_digest, cached = found
+                if prev_digest and prev_digest != digest:
+                    raise on_conflict()
+                return True, cached
+            created = create()
+            self.put(user, key, created, digest=digest)
+            return False, created
+
 
 class RecentSubmissions(IdempotencyCache[list[Job]]):
     """The jobs each recent keyed submission queued (``Idempotency-Key``).

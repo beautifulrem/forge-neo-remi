@@ -54,14 +54,30 @@ PRECOMPRESSED = (("br", ".br"), ("gzip", ".gz"))
 """content codings of the build's precompressed copies, preferred first"""
 PACKED_SUFFIXES = tuple(suffix for _coding, suffix in PRECOMPRESSED)
 
-NOT_BUILT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Remi WebUI</title>
-<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.5}code{background:#8882;padding:.1em .3em;border-radius:.25em}</style></head>
-<body><h1>The web interface is not built</h1>
-<p>Build it once with Node.js 22.18+ or 24.11+ and pnpm:</p>
-<pre><code>cd webui
-pnpm install --frozen-lockfile
-pnpm build</code></pre>
-<p>then reload this page. The API is available meanwhile (its description: <code>/openapi.json</code>; the <code>/docs</code> viewer comes with the build).</p></body></html>"""
+def html_page(body: bytes | str, status: int = 200, *, no_store: bool = False) -> HTMLResponse:
+    raw = body.encode() if isinstance(body, str) else body
+    headers = {**html_headers(raw), "Cache-Control": "no-store"} if no_store else html_headers(raw)
+    return HTMLResponse(raw, status_code=status, headers=headers)
+
+
+def not_built_html(title: str, heading: str, lead: str, footer_html: str) -> bytes:
+    return (
+        f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{html.escape(title)}</title>"
+        "<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.5}"
+        "code{background:#8882;padding:.1em .3em;border-radius:.25em}</style></head>"
+        f"<body><h1>{html.escape(heading)}</h1><p>{html.escape(lead)}</p>"
+        "<pre><code>cd webui\npnpm install --frozen-lockfile\npnpm build</code></pre>"
+        f"<p>{footer_html}</p></body></html>"
+    ).encode()
+
+
+NOT_BUILT = not_built_html(
+    "Remi WebUI",
+    "The web interface is not built",
+    "Build it once with Node.js 22.18+ or 24.11+ and pnpm:",
+    "then reload this page. The API is available meanwhile (its description: <code>/openapi.json</code>; the <code>/docs</code> viewer comes with the build).",
+).decode()
 
 
 def retired_response(path: str) -> Response | None:
@@ -197,9 +213,7 @@ class Spa:
         built (the server then offers HTTP Basic)."""
 
         index = self.index(root)
-        if index is None:
-            return None
-        return HTMLResponse(index, status_code=401, headers={**html_headers(index), "Cache-Control": "no-store"})
+        return html_page(index, 401, no_store=True) if index is not None else None
 
     def response(self, path: str, root: str, accept_encoding: str = "") -> Response:
         file = self._file(path)
@@ -223,5 +237,5 @@ class Spa:
             return JSONResponse({"detail": "Not Found"}, status_code=404)
         index = self.index(root)
         if index is None:
-            return HTMLResponse(NOT_BUILT, status_code=503, headers={**html_headers(NOT_BUILT.encode()), "Cache-Control": "no-store"})
-        return HTMLResponse(index, headers=html_headers(index))
+            return html_page(NOT_BUILT, 503, no_store=True)
+        return html_page(index)

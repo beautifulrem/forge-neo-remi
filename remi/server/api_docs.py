@@ -31,8 +31,8 @@ from fastapi import FastAPI, Request
 from fastapi.openapi.docs import get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
-from remi.server.auth import Auth, html_headers
-from remi.server.spa import Spa
+from remi.server.auth import Auth
+from remi.server.spa import Spa, html_page, not_built_html
 
 MANIFEST = "api-docs.json"
 """written by the build next to ``index.html``"""
@@ -52,14 +52,12 @@ REDOC = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 (no inline script for the CSP to allow). ``disable-telemetry``: without it
 the viewer sends usage events to ``otel.cloud.redocly.com``."""
 
-NOT_BUILT = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>
-<style>body{{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.5}}code{{background:#8882;padding:.1em .3em;border-radius:.25em}}</style></head>
-<body><h1>The API documentation viewer is not built</h1>
-<p>It comes with the web interface build (Node.js 22.18+ or 24.11+ and pnpm):</p>
-<pre><code>cd webui
-pnpm install --frozen-lockfile
-pnpm build</code></pre>
-<p>then reload this page. The API description itself is available meanwhile: <a href="{openapi}">openapi.json</a>.</p></body></html>"""
+NOT_BUILT = not_built_html(
+    "{title}",
+    "The API documentation viewer is not built",
+    "It comes with the web interface build (Node.js 22.18+ or 24.11+ and pnpm):",
+    'then reload this page. The API description itself is available meanwhile: <a href="{openapi}">openapi.json</a>.',
+).decode()
 
 
 def viewer_assets(dist: Path) -> dict[str, str] | None:
@@ -80,7 +78,7 @@ def viewer_assets(dist: Path) -> dict[str, str] | None:
 
 
 def page(body: bytes, status: int = 200) -> HTMLResponse:
-    return HTMLResponse(body, status_code=status, headers={**html_headers(body), "Cache-Control": "no-store"})
+    return html_page(body, status, no_store=True)
 
 
 def add_docs_routes(app: FastAPI, dist: Path, *, serve_assets: bool = False) -> None:
@@ -96,7 +94,7 @@ def add_docs_routes(app: FastAPI, dist: Path, *, serve_assets: bool = False) -> 
         return root, root + (app.openapi_url or "/openapi.json"), viewer_assets(dist)
 
     def not_built(title: str, openapi: str) -> HTMLResponse:
-        return page(NOT_BUILT.format(title=html.escape(title), openapi=html.escape(openapi)).encode(), 503)
+        return page(NOT_BUILT.replace("{title}", html.escape(title)).replace("{openapi}", html.escape(openapi)).encode(), 503)
 
     async def swagger_ui(request: Request) -> HTMLResponse:
         root, openapi, assets = context(request)

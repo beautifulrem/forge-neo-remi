@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-import threading
 from typing import Annotated, Any, Literal
-from weakref import WeakKeyDictionary
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
 from pydantic import Field
@@ -15,6 +11,7 @@ from remi.jobs.chains import StageSpec, chain_json, check_stages_finite, templat
 from remi.jobs.queue import IdempotencyCache
 from remi.server import models as m
 from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, iso
+from remi.sqlite_util import AttachedStoreRegistry
 from remi.ui.errors import Refused
 from remi.ui.sentence import Sentence
 
@@ -22,21 +19,7 @@ router = APIRouter(prefix="/chains")
 
 ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail | m.ValidationErrorBody}}
 
-_RECENT_LOCK = threading.Lock()
-_RECENT_BY_RUNNER: WeakKeyDictionary[Any, IdempotencyCache[tuple[str, dict[str, Any]]]] = WeakKeyDictionary()
-
-
-def _recent_for(runner: Any) -> IdempotencyCache[tuple[str, dict[str, Any]]]:
-    with _RECENT_LOCK:
-        recent = _RECENT_BY_RUNNER.get(runner)
-        if recent is None:
-            recent = _RECENT_BY_RUNNER[runner] = IdempotencyCache()
-        return recent
-
-
-def _request_digest(body: ChainCreateRequest) -> str:
-    payload = json.dumps(body.model_dump(), sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+_RECENT: AttachedStoreRegistry[Any, IdempotencyCache[tuple[str, dict[str, Any]]]] = AttachedStoreRegistry(lambda _: IdempotencyCache())
 
 StageKind = Literal["prompt_upsample", "generate", "refine", "finish"]
 ChainStatus = Literal["queued", "running", "paused", "completed", "failed", "cancelled"]
@@ -171,7 +154,8 @@ def create_chain(
 ) -> Any:
     specs = _to_specs(body.stages)
     check_stages_finite(specs)
-    if idempotency_key is None:
+
+    def _create() -> tuple[str, dict[str, Any]]:
         chain = services.chains.create_chain(
             specs,
             name=body.name,
@@ -180,30 +164,18 @@ def create_chain(
             user=user,
             model_fingerprint=body.model_fingerprint,
         )
-        return deep_json_response(chain_json(chain, iso), status_code=201)
+        return chain.id, chain_json(chain, iso)
 
-    digest = _request_digest(body)
-    recent = _recent_for(services.chains)
-    with recent.lock:
-        found = recent.lookup(user, idempotency_key)
-        if found is not None:
-            prev_digest, (chain_id, snapshot) = found
-            if prev_digest != digest:
-                raise Refused(Sentence("Idempotency-Key was already used with different parameters"), 409)
-            current = services.chains.store.get_chain(chain_id)
-            return deep_json_response(chain_json(current, iso) if current is not None else snapshot, status_code=201)
-
-        chain = services.chains.create_chain(
-            specs,
-            name=body.name,
-            run_now=body.run_now,
-            priority=body.priority,
-            user=user,
-            model_fingerprint=body.model_fingerprint,
-        )
-        snapshot = chain_json(chain, iso)
-        recent.put(user, idempotency_key, (chain.id, snapshot), digest=digest)
-        return deep_json_response(snapshot, status_code=201)
+    replayed, (chain_id, snapshot) = _RECENT.get(services.chains).run(
+        user,
+        idempotency_key,
+        body.model_dump(),
+        _create,
+        on_conflict=lambda: Refused(Sentence("Idempotency-Key was already used with different parameters"), 409),
+    )
+    if replayed and (current := services.chains.store.get_chain(chain_id)) is not None:
+        snapshot = chain_json(current, iso)
+    return deep_json_response(snapshot, status_code=201)
 
 
 @router.post("/preview", response_model=ChainPreviewResult, responses=ERRORS, summary="Dry-run cache plan showing which stages will reuse cached outputs")
