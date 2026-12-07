@@ -1,20 +1,12 @@
 /**
- * Konva view of an editor document — the only file of the app that imports
- * Konva. Three layers (each its own <canvas>, DPR-aware): the background
- * image; the edited paint layer (its raster, plus the stroke in progress
- * drawn from the scratch raster with the brush opacity / eraser mode, cropped
- * to the stroke's bounds); overlays (selection shapes, the resize frame, the
- * inpaint area). Layer opacity and the mask-blur preview are CSS on the
- * paint layer's canvas, so they cost nothing per frame. Nothing listens to
- * Konva events: input is handled on the host element (interaction.ts).
+ * Native 3-layer `<canvas>` view of an editor document (DPR-aware):
+ *   0. `base`    — background image
+ *   1. `paint`   — edited paint layer + in-progress stroke preview from scratch raster
+ *   2. `overlay` — resize frame, "Only masked" inpaint area, active rectangle/lasso shape
+ *
+ * Layer opacity and the mask-blur preview are CSS on the paint canvas so they cost nothing per
+ * frame. Input is handled on the host element (`interaction.ts`).
  */
-import Konva from "konva/lib/Core"
-import { Image as KonvaImage } from "konva/lib/shapes/Image"
-import { Line } from "konva/lib/shapes/Line"
-import { Rect as KonvaRect } from "konva/lib/shapes/Rect"
-import { Shape } from "konva/lib/Shape"
-import type { Layer as KonvaLayer } from "konva/lib/Layer"
-import type { Stage } from "konva/lib/Stage"
 import type { AspectFrame } from "../core/overlays"
 import type { Rect, View } from "../core/geometry"
 import { isEmptyRect } from "../core/geometry"
@@ -43,24 +35,39 @@ export type LayerStyle = {
 /** The default accent (`blue`, `--primary` in index.css) until the page's own is read. */
 const ACCENT = "#255d8d"
 
+const DIRTY_BASE = 1
+const DIRTY_PAINT = 2
+const DIRTY_OVERLAY = 4
+const DIRTY_ALL = DIRTY_BASE | DIRTY_PAINT | DIRTY_OVERLAY
+
+function makeLayerCanvas(): [HTMLCanvasElement, CanvasRenderingContext2D | null] {
+  const canvas = document.createElement("canvas")
+  canvas.style.position = "absolute"
+  canvas.style.top = "0"
+  canvas.style.left = "0"
+  canvas.style.pointerEvents = "none"
+  return [canvas, canvas.getContext("2d")]
+}
+
 export class Renderer {
   readonly element: HTMLDivElement
   private readonly doc: EditorDocument
-  private readonly stage: Stage
-  private readonly base: KonvaLayer
-  private readonly paint: KonvaLayer
-  private readonly overlay: KonvaLayer
-  private readonly background: KonvaImage
-  private readonly layerImage: KonvaImage
-  private readonly preview: KonvaImage
-  private readonly frame: Shape
-  private readonly area: KonvaRect
-  private readonly shape: Line
+  private readonly baseCanvas: HTMLCanvasElement
+  private readonly baseCtx: CanvasRenderingContext2D | null
+  private readonly paintCanvas: HTMLCanvasElement
+  private readonly paintCtx: CanvasRenderingContext2D | null
+  private readonly overlayCanvas: HTMLCanvasElement
+  private readonly overlayCtx: CanvasRenderingContext2D | null
+  private width = 1
+  private height = 1
+  private dpr = window.devicePixelRatio || 1
   private layerKey: string | null = null
   private view: View = { scale: 1, x: 0, y: 0 }
   private style: LayerStyle = { visible: true, opacity: 1, imageVisible: true, blur: 0 }
   private overlays: Overlays = {}
   private accent = ACCENT
+  private dirty = 0
+  private rafId: number | null = null
   private readonly unsubscribe: () => void
   private dprQuery: MediaQueryList | null = null
   private readonly onDpr = () => this.updatePixelRatio()
@@ -70,30 +77,17 @@ export class Renderer {
     this.element = document.createElement("div")
     this.element.style.position = "absolute"
     this.element.style.inset = "0"
-    Konva.pixelRatio = window.devicePixelRatio || 1
-    this.stage = new Konva.Stage({ container: this.element, width: 1, height: 1, listening: false })
-    this.base = new Konva.Layer({ listening: false })
-    this.paint = new Konva.Layer({ listening: false })
-    this.overlay = new Konva.Layer({ listening: false })
-    this.stage.add(this.base, this.paint, this.overlay)
-
-    this.background = new KonvaImage({ image: undefined, listening: false })
-    this.base.add(this.background)
-    this.layerImage = new KonvaImage({ image: undefined, listening: false })
-    this.preview = new KonvaImage({ image: undefined, listening: false, visible: false })
-    this.paint.add(this.layerImage, this.preview)
-
-    this.frame = new Shape({ listening: false, visible: false, sceneFunc: (ctx) => this.drawFrame(ctx._context) })
-    this.area = new KonvaRect({ listening: false, visible: false, strokeWidth: 1.5, dash: [6, 4], strokeScaleEnabled: false })
-    this.shape = new Line({ listening: false, visible: false, closed: true, strokeWidth: 1.5, dash: [5, 4], strokeScaleEnabled: false })
-    this.overlay.add(this.frame, this.area, this.shape)
+    ;[this.baseCanvas, this.baseCtx] = makeLayerCanvas()
+    ;[this.paintCanvas, this.paintCtx] = makeLayerCanvas()
+    ;[this.overlayCanvas, this.overlayCtx] = makeLayerCanvas()
+    this.element.append(this.baseCanvas, this.paintCanvas, this.overlayCanvas)
+    this.resizeCanvases()
 
     this.unsubscribe = doc.subscribe((event) => {
-      if (event.type === "background") this.syncBackground()
-      else if (event.type === "layer" && event.key === this.layerKey) this.syncLayer()
-      else if (event.type === "preview" && event.key === this.layerKey) this.syncPreview()
+      if (event.type === "background") this.schedule(DIRTY_ALL)
+      else if ((event.type === "layer" || event.type === "preview") && event.key === this.layerKey) this.schedule(DIRTY_PAINT)
     })
-    this.syncBackground()
+    this.schedule(DIRTY_ALL)
     this.watchPixelRatio()
   }
 
@@ -103,118 +97,159 @@ export class Renderer {
   }
 
   setSize(width: number, height: number) {
-    this.stage.size({ width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) })
-    this.stage.batchDraw()
+    const nextW = Math.max(1, Math.round(width))
+    const nextH = Math.max(1, Math.round(height))
+    if (nextW === this.width && nextH === this.height) return
+    this.width = nextW
+    this.height = nextH
+    this.resizeCanvases()
+    this.schedule(DIRTY_ALL)
   }
 
   setView(view: View) {
     this.view = view
-    this.stage.scale({ x: view.scale, y: view.scale })
-    this.stage.position({ x: view.x, y: view.y })
-    // Pixels stay crisp when zoomed in (inspecting a mask edge), smooth when zoomed out.
-    const smooth = view.scale < 2
-    this.base.imageSmoothingEnabled(smooth)
-    this.paint.imageSmoothingEnabled(smooth)
     this.applyStyle()
-    this.stage.batchDraw()
+    this.schedule(DIRTY_ALL)
   }
 
   /** Which document layer is shown (null: none). */
   setLayer(key: string | null) {
     if (key === this.layerKey) return
     this.layerKey = key
-    this.syncLayer()
-    this.syncPreview()
+    this.schedule(DIRTY_PAINT)
   }
 
   setStyle(style: LayerStyle) {
     this.style = style
-    this.base.visible(style.imageVisible)
+    this.baseCanvas.style.display = style.imageVisible ? "" : "none"
     this.applyStyle()
-    this.stage.batchDraw()
+    this.schedule(DIRTY_BASE)
   }
 
   setOverlays(overlays: Overlays) {
     this.overlays = overlays
-    const { area, shape } = overlays
-    this.frame.visible(Boolean(overlays.frame))
-    this.area.visible(Boolean(area && !isEmptyRect(area)))
-    if (area) this.area.setAttrs({ x: area.x, y: area.y, width: area.width, height: area.height, stroke: this.accent })
-    this.shape.visible(Boolean(shape && shape.length >= 4))
-    if (shape) {
-      this.shape.setAttrs({
-        points: shape,
-        stroke: overlays.shapeErase ? "#ffffff" : this.accent,
-        fill: overlays.shapeErase ? "rgba(255,255,255,0.12)" : `${this.accent}33`,
-        shadowColor: "#000",
-        shadowBlur: 2,
-        shadowOpacity: 0.6,
-        shadowForStrokeEnabled: true,
-      })
-    }
-    this.overlay.batchDraw()
+    this.schedule(DIRTY_OVERLAY)
   }
 
   /** The brand colour for overlays (a CSS colour the canvas understands). */
   setAccent(color: string) {
     this.accent = color || ACCENT
-    this.setOverlays(this.overlays)
+    this.schedule(DIRTY_OVERLAY)
   }
 
   redraw() {
-    this.stage.batchDraw()
+    this.schedule(DIRTY_ALL)
+  }
+
+  private resizeCanvases() {
+    const pw = Math.max(1, Math.round(this.width * this.dpr))
+    const ph = Math.max(1, Math.round(this.height * this.dpr))
+    const cssW = `${this.width}px`
+    const cssH = `${this.height}px`
+    for (const canvas of [this.baseCanvas, this.paintCanvas, this.overlayCanvas]) {
+      if (canvas.width !== pw) canvas.width = pw
+      if (canvas.height !== ph) canvas.height = ph
+      canvas.style.width = cssW
+      canvas.style.height = cssH
+    }
   }
 
   private applyStyle() {
-    const canvas = this.paint.getNativeCanvasElement()
-    canvas.style.opacity = String(this.style.visible ? this.style.opacity : 0)
+    this.paintCanvas.style.opacity = String(this.style.visible ? this.style.opacity : 0)
     const blur = this.style.blur * this.view.scale
-    canvas.style.filter = blur > 0.3 ? `blur(${blur.toFixed(2)}px)` : ""
+    this.paintCanvas.style.filter = blur > 0.3 ? `blur(${blur.toFixed(2)}px)` : ""
   }
 
-  private syncBackground() {
-    const doc = this.doc
-    this.background.setAttrs({ image: doc.background ?? undefined, x: 0, y: 0, width: doc.width, height: doc.height })
-    this.syncLayer()
-    this.syncPreview()
-    this.stage.batchDraw()
+  private schedule(mask: number) {
+    this.dirty |= mask
+    if (this.rafId !== null) return
+    this.rafId = requestAnimationFrame(() => {
+      this.rafId = null
+      this.flush()
+    })
   }
 
-  private syncLayer() {
-    const layer = this.layerKey ? this.doc.layer(this.layerKey) : null
-    this.layerImage.setAttrs({ image: layer?.raster.source ?? undefined, x: 0, y: 0, width: this.doc.width, height: this.doc.height })
-    this.paint.batchDraw()
+  private prepare(ctx: CanvasRenderingContext2D | null, canvas: HTMLCanvasElement, smooth?: boolean): boolean {
+    if (!ctx) return false
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    const s = this.dpr * this.view.scale
+    ctx.setTransform(s, 0, 0, s, this.dpr * this.view.x, this.dpr * this.view.y)
+    if (smooth !== undefined) ctx.imageSmoothingEnabled = smooth
+    return true
   }
 
-  private syncPreview() {
-    const preview = this.doc.preview
-    const scratch = this.doc.scratchRaster?.source
-    if (!preview || preview.key !== this.layerKey || !scratch || isEmptyRect(preview.rect)) {
-      this.preview.visible(false)
-    } else {
-      const { rect } = preview
-      this.preview.setAttrs({
-        visible: true,
-        image: scratch,
-        crop: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-        opacity: preview.opacity,
-        globalCompositeOperation: preview.erase ? "destination-out" : "source-over",
-      })
+  private flush() {
+    const flags = this.dirty
+    this.dirty = 0
+    // Pixels stay crisp when zoomed in (inspecting a mask edge), smooth when zoomed out.
+    const smooth = this.view.scale < 2
+
+    if (flags & DIRTY_BASE) {
+      if (this.prepare(this.baseCtx, this.baseCanvas, smooth) && this.style.imageVisible && this.doc.background) {
+        this.baseCtx!.drawImage(this.doc.background, 0, 0, this.doc.width, this.doc.height)
+      }
     }
-    this.paint.batchDraw()
+
+    if (flags & DIRTY_PAINT) {
+      if (this.prepare(this.paintCtx, this.paintCanvas, smooth)) {
+        const ctx = this.paintCtx!
+        const layer = this.layerKey ? this.doc.layer(this.layerKey) : null
+        if (layer?.raster.source) ctx.drawImage(layer.raster.source, 0, 0, this.doc.width, this.doc.height)
+        const preview = this.doc.preview
+        const scratch = this.doc.scratchRaster?.source
+        if (preview && preview.key === this.layerKey && scratch && !isEmptyRect(preview.rect)) {
+          const { rect } = preview
+          ctx.save()
+          ctx.globalAlpha = preview.opacity
+          ctx.globalCompositeOperation = preview.erase ? "destination-out" : "source-over"
+          ctx.drawImage(scratch, rect.x, rect.y, rect.width, rect.height, rect.x, rect.y, rect.width, rect.height)
+          ctx.restore()
+        }
+      }
+    }
+
+    if (flags & DIRTY_OVERLAY) {
+      if (this.prepare(this.overlayCtx, this.overlayCanvas)) {
+        this.drawOverlays(this.overlayCtx!)
+      }
+    }
+  }
+
+  private drawOverlays(ctx: CanvasRenderingContext2D) {
+    const { frame, area, shape, shapeErase } = this.overlays
+    const px = 1 / this.view.scale
+    if (frame) this.drawFrame(ctx, frame, px)
+    if (area && !isEmptyRect(area)) {
+      ctx.save()
+      ctx.lineWidth = 1.5 * px
+      ctx.setLineDash([6 * px, 4 * px])
+      ctx.strokeStyle = this.accent
+      ctx.strokeRect(area.x, area.y, area.width, area.height)
+      ctx.restore()
+    }
+    if (shape && shape.length >= 4) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.moveTo(shape[0]!, shape[1]!)
+      for (let i = 2; i + 1 < shape.length; i += 2) ctx.lineTo(shape[i]!, shape[i + 1]!)
+      ctx.closePath()
+      ctx.fillStyle = shapeErase ? "rgba(255,255,255,0.12)" : `${this.accent}33`
+      ctx.fill()
+      ctx.shadowColor = "rgba(0, 0, 0, 0.6)"
+      ctx.shadowBlur = 2 * this.dpr
+      ctx.lineWidth = 1.5 * px
+      ctx.setLineDash([5 * px, 4 * px])
+      ctx.strokeStyle = shapeErase ? "#ffffff" : this.accent
+      ctx.stroke()
+      ctx.restore()
+    }
   }
 
   /** The resize frame: dims what the target leaves out (crop) or adds (fill), dashed outline. */
-  private drawFrame(ctx: CanvasRenderingContext2D) {
-    const frame = this.overlays.frame
-    if (!frame) return
+  private drawFrame(ctx: CanvasRenderingContext2D, frame: AspectFrame, px: number) {
     const { width, height } = this.doc
     const { rect } = frame
-    const px = 1 / this.view.scale
     ctx.save()
     ctx.beginPath()
     if (frame.kind === "crop") {
@@ -247,18 +282,20 @@ export class Renderer {
 
   /** Moved to a screen with another density: re-render every canvas at the new ratio. */
   private updatePixelRatio() {
-    const ratio = window.devicePixelRatio || 1
-    Konva.pixelRatio = ratio
-    for (const layer of [this.base, this.paint, this.overlay]) layer.getCanvas().setPixelRatio(ratio)
+    this.dpr = window.devicePixelRatio || 1
+    this.resizeCanvases()
     this.applyStyle()
-    this.stage.batchDraw()
+    this.schedule(DIRTY_ALL)
     this.watchPixelRatio()
   }
 
   destroy() {
     this.unsubscribe()
     this.dprQuery?.removeEventListener("change", this.onDpr)
-    this.stage.destroy()
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId)
+      this.rafId = null
+    }
     this.element.remove()
   }
 }
