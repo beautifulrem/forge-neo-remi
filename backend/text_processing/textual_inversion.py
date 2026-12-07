@@ -84,8 +84,27 @@ class Embedding:
         self.step = step
         self.shape = None
         self.vectors = 0
+        self.cached_checksum = None
         self.sd_checkpoint = None
         self.sd_checkpoint_name = None
+        self.optimizer_state_dict = None
+        self.filename = None
+        self.hash = None
+        self.shorthash = None
+
+    def checksum(self):
+        if self.cached_checksum is not None:
+            return self.cached_checksum
+
+        r = 0
+        for v in self.vec.reshape(-1) * 100:
+            r = (r * 281 ^ int(v) * 997) & 0xFFFFFFFF
+        self.cached_checksum = f"{r & 0xFFFF:04x}"
+        return self.cached_checksum
+
+    def set_hash(self, v):
+        self.hash = v
+        self.shorthash = self.hash[0:12]
 
 
 class DirWithTextualInversionEmbeddings:
@@ -109,13 +128,15 @@ class DirWithTextualInversionEmbeddings:
 
 
 class EmbeddingDatabase:
-    def __init__(self, tokenizer, expected_shape=-1):
+    def __init__(self, tokenizer=None, expected_shape=-1, *, hash_embeddings=False):
         self.ids_lookup = {}
         self.word_embeddings = {}
         self.embedding_dirs = {}
         self.skipped_embeddings = {}
         self.expected_shape = expected_shape
         self.tokenizer = tokenizer
+        self.hash_embeddings = hash_embeddings
+        self.previously_displayed_embeddings = ()
         self.fixes = []
 
     def add_embedding_dir(self, path):
@@ -124,26 +145,23 @@ class EmbeddingDatabase:
     def clear_embedding_dirs(self):
         self.embedding_dirs.clear()
 
-    def register_embedding(self, embedding):
+    def register_embedding(self, embedding, model=None):
         return self.register_embedding_by_name(embedding, embedding.name)
 
     def register_embedding_by_name(self, embedding, name):
-        ids = self.tokenizer([name], truncation=False, add_special_tokens=False)["input_ids"][0]
-        first_id = ids[0]
-        if first_id not in self.ids_lookup:
-            self.ids_lookup[first_id] = []
-        if name in self.word_embeddings:
-            lookup = [x for x in self.ids_lookup[first_id] if x[1].name != name]
-        else:
-            lookup = self.ids_lookup[first_id]
-        if embedding is not None:
-            lookup += [(ids, embedding)]
-        self.ids_lookup[first_id] = sorted(lookup, key=lambda x: len(x[0]), reverse=True)
-        if embedding is None:
+        if self.tokenizer is not None:
+            ids = self.tokenizer([name], truncation=False, add_special_tokens=False)["input_ids"][0]
+            first_id = ids[0]
+            lookup = self.ids_lookup.get(first_id, [])
             if name in self.word_embeddings:
-                del self.word_embeddings[name]
-            if len(self.ids_lookup[first_id]) == 0:
+                lookup = [x for x in lookup if x[1].name != name]
+            if embedding is not None:
+                lookup = [*lookup, (ids, embedding)]
+            self.ids_lookup[first_id] = sorted(lookup, key=lambda x: len(x[0]), reverse=True)
+            if embedding is None and not self.ids_lookup[first_id]:
                 del self.ids_lookup[first_id]
+        if embedding is None:
+            self.word_embeddings.pop(name, None)
             return None
         self.word_embeddings[name] = embedding
         return embedding
@@ -172,13 +190,13 @@ class EmbeddingDatabase:
             # their vectors in a ``string_to_param`` ParameterDict (see create_embedding_from_data)
             with torch.serialization.safe_globals([torch.nn.ParameterDict, torch.nn.Parameter]):
                 data = torch.load(path, map_location="cpu")
-        elif ext in [".SAFETENSORS"]:
+        elif ext in [".SAFETENSORS", ".SFT"]:
             data = safetensors.torch.load_file(path, device="cpu")
         else:
             return
 
         if data is not None:
-            embedding = create_embedding_from_data(data, name, filename=filename, filepath=path)
+            embedding = create_embedding_from_data(data, name, filename=filename, filepath=path, compute_hash=self.hash_embeddings)
 
             if self.expected_shape == -1 or self.expected_shape == embedding.shape:
                 self.register_embedding(embedding)
@@ -204,7 +222,10 @@ class EmbeddingDatabase:
                     print(f"Error loading embedding {fn}")
                     continue
 
-    def load_textual_inversion_embeddings(self):
+    def load_textual_inversion_embeddings(self, force_reload=True, sync_with_sd_model=False):
+        if not force_reload and not any(embdir.has_changed() for embdir in self.embedding_dirs.values()):
+            return
+
         self.ids_lookup.clear()
         self.word_embeddings.clear()
         self.skipped_embeddings.clear()
@@ -213,7 +234,10 @@ class EmbeddingDatabase:
             self.load_from_dir(embdir)
             embdir.update()
 
-        return
+        # Re-sort in place so callers holding a reference to self.word_embeddings see deterministic order.
+        sorted_embeddings = {e.name: e for e in sorted(self.word_embeddings.values(), key=lambda e: e.name.lower())}
+        self.word_embeddings.clear()
+        self.word_embeddings.update(sorted_embeddings)
 
     def find_embedding_at_position(self, tokens, offset):
         token = tokens[offset]
@@ -229,7 +253,7 @@ class EmbeddingDatabase:
         return None, None
 
 
-def create_embedding_from_data(data, name, filename="unknown embedding file", filepath=None):
+def create_embedding_from_data(data, name, filename="unknown embedding file", filepath=None, *, compute_hash=False):
     if "string_to_param" in data:  # textual inversion embeddings
         param_dict = data["string_to_param"]
         param_dict = getattr(param_dict, "_parameters", param_dict)  # fix for torch 1.12.1 loading saved file from torch 1.11
@@ -263,5 +287,9 @@ def create_embedding_from_data(data, name, filename="unknown embedding file", fi
 
     if filepath:
         embedding.filename = filepath
+        if compute_hash:
+            from modules import hashes
+
+            embedding.set_hash(hashes.sha256(filepath, "textual_inversion/" + name) or "")
 
     return embedding

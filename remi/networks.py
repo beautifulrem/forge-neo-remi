@@ -384,9 +384,9 @@ def embedding_database() -> Any:
     global _embedding_db
     with _embedding_lock:
         if _embedding_db is None:
-            from modules.textual_inversion.textual_inversion import EmbeddingDatabase
+            from backend.text_processing.textual_inversion import EmbeddingDatabase
 
-            db = EmbeddingDatabase()
+            db = EmbeddingDatabase(hash_embeddings=True)
             db.add_embedding_dir(_cmd_opts().embeddings_dir)
             db.load_textual_inversion_embeddings(force_reload=True, sync_with_sd_model=False)
             _embedding_db = db

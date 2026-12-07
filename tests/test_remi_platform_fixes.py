@@ -228,6 +228,30 @@ def test_a1111_parameter_dict_embedding_loads_with_weights_only(tmp_path):
     assert registered[0].vectors == 2 and registered[0].shape == 768
 
 
+def test_unified_embedding_db_lists_on_cpu_and_hashes(tmp_path, monkeypatch):
+    import safetensors.torch
+
+    from backend.text_processing.textual_inversion import EmbeddingDatabase
+    from modules import hashes
+    from modules.textual_inversion import textual_inversion as compat
+
+    monkeypatch.setattr(hashes, "sha256", lambda path, _title: hashes.calculate_sha256_real(path))
+    safetensors.torch.save_file({"emb_params": torch.ones(2, 768)}, str(tmp_path / "zeta.sft"))
+    safetensors.torch.save_file({"emb_params": torch.zeros(1, 768)}, str(tmp_path / "alpha.safetensors"))
+
+    db = EmbeddingDatabase(hash_embeddings=True)
+    db.add_embedding_dir(str(tmp_path))
+    db.load_textual_inversion_embeddings(force_reload=True, sync_with_sd_model=False)
+    assert list(db.word_embeddings) == ["alpha", "zeta"]
+    assert db.word_embeddings["alpha"].vec.device.type == "cpu"
+    assert db.word_embeddings["zeta"].shorthash and len(db.word_embeddings["zeta"].shorthash) == 12
+    # Compat shim re-exports the unified loader with hashing enabled
+    shim_db = compat.EmbeddingDatabase()
+    shim_db.add_embedding_dir(str(tmp_path))
+    shim_db.load_textual_inversion_embeddings(force_reload=True, sync_with_sd_model=False)
+    assert list(shim_db.word_embeddings) == ["alpha", "zeta"]
+
+
 def test_image_embed_reader_does_not_use_getdata(monkeypatch):
     from backend.text_processing import textual_inversion
 
