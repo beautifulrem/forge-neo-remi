@@ -159,8 +159,21 @@ def build_models(source: str, name: str) -> types.ModuleType:
     module = types.ModuleType(name)
     module.__file__ = f"<{name}>"
     sys.modules[name] = module
-    # pi-lens-ignore: no-compile-call, eval-exec -- executes the repository's own models.py at a git revision, by design
-    exec(compile(source, module.__file__, "exec"), module.__dict__)  # noqa: S102 - the repository's own models.py at a revision
+    injected_inflection = False
+    if importlib.util.find_spec("inflection") is None and "inflection" not in sys.modules:
+        # Upstream revisions imported ``inflection.underscore``; Remi dropped that runtime dep.
+        from modules.api.models import _underscore
+
+        shim = types.ModuleType("inflection")
+        shim.underscore = _underscore  # type: ignore[attr-defined]
+        sys.modules["inflection"] = shim
+        injected_inflection = True
+    try:
+        # pi-lens-ignore: no-compile-call, eval-exec -- executes the repository's own models.py at a git revision, by design
+        exec(compile(source, module.__file__, "exec"), module.__dict__)  # noqa: S102 - the repository's own models.py at a revision
+    finally:
+        if injected_inflection:
+            sys.modules.pop("inflection", None)
     return module
 
 
