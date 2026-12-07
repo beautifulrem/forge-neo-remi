@@ -9,7 +9,6 @@ import threading
 from rich import print
 
 from modules import cache, errors, scripts, shared
-from modules.gitpython_hack import Repo
 from modules.paths_internal import extensions_builtin_dir, extensions_dir, script_path  # noqa: F401
 from modules_forge.config import always_disabled_extensions
 
@@ -153,28 +152,20 @@ class Extension:
         self.status = "unknown" if self.status == "" else self.status
 
     def do_read_info_from_repo(self):
-        repo = None
+        from remi.extensions_admin import read_repo_info
+
         try:
-            if os.path.exists(os.path.join(self.path, ".git")):
-                repo = Repo(self.path)
+            info = read_repo_info(self.path)
         except Exception:
             errors.report(f"Error reading github repository info from {self.path}", exc_info=True)
+            info = {}
 
-        if repo is None or repo.bare:
-            self.remote = None
-        else:
-            try:
-                self.remote = next(repo.remote().urls, None)
-                commit = repo.head.commit
-                self.commit_date = commit.committed_date
-                if repo.active_branch:
-                    self.branch = repo.active_branch.name
-                self.commit_hash = commit.hexsha
-                self.version = self.commit_hash[:8]
-
-            except Exception:
-                errors.report(f"Failed reading extension data from Git repository ({self.name})", exc_info=True)
-                self.remote = None
+        self.remote = info.get("remote")
+        if info.get("commit_hash"):
+            self.commit_date = info.get("commit_date")
+            self.branch = info.get("branch")
+            self.commit_hash = info["commit_hash"]
+            self.version = self.commit_hash[:8]
 
         self.have_info_from_repo = True
 

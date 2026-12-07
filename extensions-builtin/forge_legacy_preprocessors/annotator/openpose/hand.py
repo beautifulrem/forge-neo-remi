@@ -7,7 +7,6 @@ from scipy.ndimage import gaussian_filter
 import matplotlib.pyplot as plt
 import matplotlib
 import torch
-from skimage.measure import label
 
 from .model import handpose_model
 from . import util
@@ -71,7 +70,8 @@ class Hand(object):
             if np.sum(binary) == 0:
                 all_peaks.append([0, 0])
                 continue
-            label_img, label_numbers = label(binary, return_num=True, connectivity=binary.ndim)
+            num_labels, label_img = cv2.connectedComponents(binary, connectivity=8)
+            label_numbers = num_labels - 1
             max_index = np.argmax([np.sum(map_ori[label_img == i]) for i in range(1, label_numbers + 1)]) + 1
             label_img[label_img != max_index] = 0
             map_ori[label_img == 0] = 0

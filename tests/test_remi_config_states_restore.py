@@ -153,3 +153,60 @@ def test_list_config_states_skips_non_finite_and_out_of_range_timestamps(tmp_pat
     listed = config_states.list_config_states()
     assert len(listed) == 1
     assert next(iter(listed)).startswith("GoodState:")
+
+
+def test_read_repo_info_covers_normal_detached_bare_and_non_git(tmp_path):
+    from remi.extensions_admin import read_repo_info
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert read_repo_info(plain) == {"remote": None, "commit_hash": None, "commit_date": None, "branch": None}
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "f.txt").write_text("hi", encoding="utf-8")
+    _git("init", "-q", "-b", "main", cwd=repo)
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "init", cwd=repo)
+    head = _git("rev-parse", "HEAD", cwd=repo)
+
+    # Local repo without remote still reports commit + branch cleanly
+    info = read_repo_info(repo)
+    assert info["remote"] is None
+    assert info["commit_hash"] == head
+    assert isinstance(info["commit_date"], int) and info["commit_date"] > 0
+    assert info["branch"] == "main"
+
+    # Remote URL + detached HEAD
+    _git("remote", "add", "origin", "https://example.com/org/ext.git", cwd=repo)
+    _git("checkout", "-q", "--detach", "HEAD", cwd=repo)
+    detached = read_repo_info(repo)
+    assert detached["remote"] == "https://example.com/org/ext.git"
+    assert detached["commit_hash"] == head
+    assert detached["branch"] is None
+
+    # Bare repo returns empty metadata
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    _git("init", "-q", "--bare", cwd=bare)
+    (bare / ".git").write_text("gitdir: .\n", encoding="utf-8")
+    assert read_repo_info(bare) == {"remote": None, "commit_hash": None, "commit_date": None, "branch": None}
+
+
+def test_match_histograms_and_api_underscore_helpers():
+    import numpy as np
+    from PIL import Image
+
+    from modules.api.models import _underscore
+    from modules.processing import apply_color_correction, setup_color_correction
+
+    assert _underscore("DeviceType") == "device_type"
+    assert _underscore("HTMLParser") == "html_parser"
+    assert _underscore("foo-bar") == "foo_bar"
+    assert _underscore("cfg_scale") == "cfg_scale"
+
+    target_img = Image.fromarray(np.full((8, 8, 3), 200, dtype=np.uint8), mode="RGB")
+    src_img = Image.fromarray(np.full((8, 8, 3), 50, dtype=np.uint8), mode="RGB")
+    corrected = apply_color_correction(setup_color_correction(target_img), src_img)
+    assert corrected.size == (8, 8)
+    assert np.allclose(np.asarray(corrected), 200, atol=2)

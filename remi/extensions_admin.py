@@ -416,6 +416,41 @@ def reset_repo(path: str | os.PathLike, branch: str | None, commit: str | None =
     run_git(["reset", "--hard", commit or _tracking_ref(remote, branch)], cwd=path, timeout=GIT_LOCAL_TIMEOUT)
 
 
+def read_repo_info(path: str | os.PathLike) -> dict[str, Any]:
+    """Read local git metadata (remote URL, HEAD hash/timestamp, active branch)
+    without GitPython or interactive prompts."""
+
+    empty: dict[str, Any] = {"remote": None, "commit_hash": None, "commit_date": None, "branch": None}
+    if not os.path.exists(os.path.join(path, ".git")):
+        return empty
+    if run_git(["rev-parse", "--is-bare-repository"], cwd=path, timeout=GIT_LOCAL_TIMEOUT).strip() == "true":
+        return empty
+
+    remote: str | None = None
+    names = run_git(["remote"], cwd=path, timeout=GIT_LOCAL_TIMEOUT).split()
+    if names:
+        remote_name = "origin" if "origin" in names else names[0]
+        remote = run_git(["remote", "get-url", remote_name], cwd=path, timeout=GIT_LOCAL_TIMEOUT).strip() or None
+
+    commit_hash: str | None = None
+    commit_date: int | None = None
+    try:
+        log_lines = run_git(["log", "-1", "--format=%H%n%ct", "HEAD"], cwd=path, timeout=GIT_LOCAL_TIMEOUT).splitlines()
+        if len(log_lines) >= 2 and log_lines[0]:
+            commit_hash = log_lines[0].strip()
+            commit_date = int(log_lines[1].strip())
+    except (GitError, ValueError):
+        pass
+
+    branch: str | None = None
+    try:
+        branch = run_git(["symbolic-ref", "--short", "-q", "HEAD"], cwd=path, timeout=GIT_LOCAL_TIMEOUT).strip() or None
+    except GitError:
+        pass
+
+    return {"remote": remote, "commit_hash": commit_hash, "commit_date": commit_date, "branch": branch}
+
+
 # endregion
 
 # region Installed extensions

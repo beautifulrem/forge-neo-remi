@@ -8,7 +8,6 @@ import math
 import tqdm
 
 from datetime import datetime
-import git
 
 from modules import shared, extensions, errors
 from modules.paths_internal import script_path, config_states_dir
@@ -54,35 +53,18 @@ def list_config_states():
 
 
 def get_webui_config():
-    webui_repo = None
+    from remi.extensions_admin import read_repo_info
 
     try:
-        if os.path.exists(os.path.join(script_path, ".git")):
-            webui_repo = git.Repo(script_path)
+        return read_repo_info(script_path)
     except Exception:
         errors.report(f"Error reading webui git info from {script_path}", exc_info=True)
-
-    webui_remote = None
-    webui_commit_hash = None
-    webui_commit_date = None
-    webui_branch = None
-    if webui_repo and not webui_repo.bare:
-        try:
-            webui_remote = next(webui_repo.remote().urls, None)
-            head = webui_repo.head.commit
-            webui_commit_date = webui_repo.head.commit.committed_date
-            webui_commit_hash = head.hexsha
-            webui_branch = webui_repo.active_branch.name
-
-        except Exception:
-            webui_remote = None
-
-    return {
-        "remote": webui_remote,
-        "commit_hash": webui_commit_hash,
-        "commit_date": webui_commit_date,
-        "branch": webui_branch,
-    }
+        return {
+            "remote": None,
+            "commit_hash": None,
+            "commit_date": None,
+            "branch": None,
+        }
 
 
 def get_extension_config():
@@ -134,18 +116,16 @@ def restore_webui_config(config):
         return
 
     webui_commit_hash = webui_config.get("commit_hash", None)
-    webui_repo = None
 
-    try:
-        if os.path.exists(os.path.join(script_path, ".git")):
-            webui_repo = git.Repo(script_path)
-    except Exception:
-        errors.report(f"Error reading webui git info from {script_path}", exc_info=True)
+    from remi.extensions_admin import GIT_LOCAL_TIMEOUT, run_git
+
+    if not os.path.exists(os.path.join(script_path, ".git")):
+        errors.report(f"Error reading webui git info from {script_path}", exc_info=False)
         return
 
     try:
-        webui_repo.git.fetch(all=True)
-        webui_repo.git.reset(webui_commit_hash, hard=True)
+        run_git(["fetch", "--all", "--quiet"], cwd=script_path)
+        run_git(["reset", "--hard", webui_commit_hash], cwd=script_path, timeout=GIT_LOCAL_TIMEOUT)
         print(f"* Restored webui to commit {webui_commit_hash}.")
     except Exception:
         errors.report(f"Error restoring webui to commit{webui_commit_hash}")

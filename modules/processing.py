@@ -16,7 +16,6 @@ import cv2
 import numpy as np
 import torch
 from PIL import Image, ImageOps
-from skimage.exposure import match_histograms
 
 import modules.face_restoration
 import modules.paths as paths
@@ -57,13 +56,26 @@ def setup_color_correction(image: Image.Image) -> np.ndarray:
     return correction_target
 
 
+def _match_histograms_uint8(source: np.ndarray, reference: np.ndarray) -> np.ndarray:
+    matched = np.empty(source.shape, dtype=source.dtype)
+    for c in range(source.shape[2]):
+        s = source[..., c]
+        r = reference[..., c]
+        src_counts = np.bincount(s.ravel())
+        tmpl_counts = np.bincount(r.ravel())
+        tmpl_values = np.nonzero(tmpl_counts)[0]
+        src_quantiles = np.cumsum(src_counts) / s.size
+        tmpl_quantiles = np.cumsum(tmpl_counts[tmpl_values]) / r.size
+        matched[..., c] = np.interp(src_quantiles, tmpl_quantiles, tmpl_values)[s]
+    return matched
+
+
 def apply_color_correction(correction_target: np.ndarray, original_image: Image.Image):
     orig_alpha = original_image.getchannel("A") if original_image.mode == "RGBA" else None
     image = cv2.cvtColor(
-        match_histograms(
+        _match_histograms_uint8(
             cv2.cvtColor(np.asarray(original_image.convert("RGB"), dtype=np.uint8), cv2.COLOR_RGB2LAB),
             correction_target,
-            channel_axis=2,
         ),
         cv2.COLOR_Lab2RGB,
     )

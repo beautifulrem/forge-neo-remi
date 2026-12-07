@@ -1,7 +1,7 @@
 import inspect
+import re
 from typing import Any, Literal, Optional
 
-from inflection import underscore
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from modules.processing import StableDiffusionProcessingImg2Img, StableDiffusionProcessingTxt2Img
@@ -22,6 +22,12 @@ API_NOT_ALLOWED = {
     "sampler_noise_scheduler_override",
     "ddim_discretize",
 }
+
+
+def _underscore(word: str) -> str:
+    word = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", word)
+    word = re.sub(r"([a-z\d])([A-Z])", r"\1_\2", word)
+    return word.replace("-", "_").lower()
 
 
 class ModelDef(BaseModel):
@@ -66,10 +72,10 @@ class PydanticModelGenerator:
         self._model_name = model_name
         self._class_data = merge_class_params(class_instance)
 
-        self._model_def = [ModelDef(field=underscore(k), field_alias=k, field_type=field_type_generator(k, v), field_value=None if isinstance(v.default, property) else v.default) for (k, v) in self._class_data.items() if k not in API_NOT_ALLOWED]
+        self._model_def = [ModelDef(field=_underscore(k), field_alias=k, field_type=field_type_generator(k, v), field_value=None if isinstance(v.default, property) else v.default) for (k, v) in self._class_data.items() if k not in API_NOT_ALLOWED]
 
         for fields in additional_fields:
-            self._model_def.append(ModelDef(field=underscore(fields["key"]), field_alias=fields["key"], field_type=fields["type"], field_value=fields["default"], field_exclude=fields["exclude"] if "exclude" in fields else False))
+            self._model_def.append(ModelDef(field=_underscore(fields["key"]), field_alias=fields["key"], field_type=fields["type"], field_value=fields["default"], field_exclude=fields["exclude"] if "exclude" in fields else False))
 
     def generate_model(self):
         """

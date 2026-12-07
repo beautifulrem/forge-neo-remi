@@ -9,7 +9,6 @@ from operator import getitem
 import torch, gc
 import cv2
 import numpy as np
-import skimage.measure
 
 whole_size_threshold = 1600  # R_max from the paper
 pix2pixsize = 1024
@@ -61,9 +60,12 @@ def generatemask(size):
 def resizewithpool(img, size):
     i_size = img.shape[0]
     n = int(np.floor(i_size/size))
-
-    out = skimage.measure.block_reduce(img, (n, n), np.max)
-    return out
+    h, w = img.shape[:2]
+    pad_h, pad_w = (-h) % n, (-w) % n
+    if pad_h or pad_w:
+        pad = [(0, pad_h), (0, pad_w)] + [(0, 0)] * (img.ndim - 2)
+        img = np.pad(img, pad, mode="constant", constant_values=0)
+    return img.reshape((img.shape[0] // n, n, img.shape[1] // n, n) + img.shape[2:]).max(axis=(1, 3))
 
 def rgb2gray(rgb):
     # Converts rgb to gray
