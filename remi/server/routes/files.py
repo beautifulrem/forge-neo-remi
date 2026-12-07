@@ -16,7 +16,7 @@ from starlette.responses import FileResponse
 from remi.files import FileRecord
 from remi.library import gallery_for
 from remi.server import models as m
-from remi.server.deps import ServicesDep, iso, not_found, require_local_folders
+from remi.server.deps import ServicesDep, error_responses, iso, not_found, require_found, require_local_folders
 
 router = APIRouter()
 
@@ -56,7 +56,7 @@ def upload_json(record: FileRecord) -> dict[str, Any]:
     return {"id": record.id, "width": record.width, "height": record.height, "name": record.name, "mime": record.mime, "size": record.size}
 
 
-@router.post("/uploads", response_model=m.Upload, status_code=201, openapi_extra=UPLOAD_BODY, responses={400: {"model": m.Detail}, 413: {"model": m.Detail}, 415: {"model": m.Detail}, 422: {"model": m.Detail}}, summary="Upload an image or file (multipart field `file`)")
+@router.post("/uploads", response_model=m.Upload, status_code=201, openapi_extra=UPLOAD_BODY, responses=error_responses(400, 413, 415, 422), summary="Upload an image or file (multipart field `file`)")
 async def upload(request: Request, services: ServicesDep) -> dict[str, Any]:
     limit = services.files.max_upload_bytes
     too_large = HTTPException(status_code=413, detail=f"the file is larger than {limit // (1024 * 1024)} MB")
@@ -95,10 +95,7 @@ async def upload(request: Request, services: ServicesDep) -> dict[str, Any]:
 
 
 def _record(services: Any, file_id: str) -> FileRecord:
-    record = services.files.get(file_id)
-    if record is None:
-        raise not_found("no such file")
-    return record
+    return require_found(services.files.get(file_id), "no such file")
 
 
 def _output(services: Any, file_id: str) -> FileRecord:
@@ -167,7 +164,7 @@ def list_outputs(services: ServicesDep, cursor: str | None = None, q: str | None
     return {"items": [output_json(record) for record in records], "next_cursor": next_cursor, "total": total}
 
 
-@router.delete("/outputs/{file_id}", status_code=204, responses={404: {"model": m.Detail}}, summary="Remove an output from the gallery (`delete_file` also deletes it on disk)")
+@router.delete("/outputs/{file_id}", status_code=204, responses=error_responses(404), summary="Remove an output from the gallery (`delete_file` also deletes it on disk)")
 def delete_output(file_id: str, services: ServicesDep, delete_file: bool = False) -> Response:
     _output(services, file_id)
     gallery_for(services.files).delete([file_id], delete_files=delete_file)  # its star, board entries and lineage too
@@ -175,7 +172,7 @@ def delete_output(file_id: str, services: ServicesDep, delete_file: bool = False
     return Response(status_code=204)
 
 
-@router.post("/outputs/save", response_model=m.SaveResult, responses={404: {"model": m.Detail}, 415: {"model": m.Detail}}, summary='Save copies to the "Save" folder (`outdir_save`, log.csv); `zip` also packs them')
+@router.post("/outputs/save", response_model=m.SaveResult, responses=error_responses(404, 415), summary='Save copies to the "Save" folder (`outdir_save`, log.csv); `zip` also packs them')
 def save_outputs(body: m.SaveRequest, services: ServicesDep) -> dict[str, Any]:
     from remi.server.gallery import save_outputs as save
 
@@ -185,7 +182,7 @@ def save_outputs(body: m.SaveRequest, services: ServicesDep) -> dict[str, Any]:
     return {"saved": result.saved, "zip": archive.id if archive else None}
 
 
-@router.post("/outputs/open-folder", response_model=m.Ok, responses={403: {"model": m.Detail}, 404: {"model": m.Detail}}, summary="Open an output folder in the file manager of the WebUI machine")
+@router.post("/outputs/open-folder", response_model=m.Ok, responses=error_responses(403, 404), summary="Open an output folder in the file manager of the WebUI machine")
 def open_output_folder(body: m.OpenFolderRequest, request: Request) -> dict[str, Any]:
     from remi.server.gallery import open_folder, output_folder
 

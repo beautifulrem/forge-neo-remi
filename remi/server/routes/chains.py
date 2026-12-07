@@ -4,20 +4,20 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Header, Query, Response
 from pydantic import Field
 
 from remi.jobs.chains import StageSpec, chain_json, check_stages_finite, template_json
 from remi.jobs.queue import IdempotencyCache
 from remi.server import models as m
-from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, iso
+from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, error_responses, iso, require_found
 from remi.sqlite_util import AttachedStoreRegistry
 from remi.ui.errors import Refused
 from remi.ui.sentence import Sentence
 
 router = APIRouter(prefix="/chains")
 
-ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail | m.ValidationErrorBody}}
+ERRORS: Responses = {**error_responses(404, 409), 422: {"model": m.Detail | m.ValidationErrorBody}}
 
 _RECENT: AttachedStoreRegistry[Any, IdempotencyCache[tuple[str, dict[str, Any]]]] = AttachedStoreRegistry(lambda _: IdempotencyCache())
 
@@ -204,24 +204,19 @@ def create_template(body: ChainTemplateCreate, services: ServicesDep) -> Any:
 
 @router.get("/templates/{template_id}", response_model=ChainTemplateModel, responses=ERRORS, summary="Get a pipeline template")
 def get_template(template_id: str, services: ServicesDep) -> Any:
-    tmpl = services.chains.store.get_template(template_id)
-    if tmpl is None:
-        raise HTTPException(status_code=404, detail=f"no chain template {template_id!r}")
+    tmpl = require_found(services.chains.store.get_template(template_id), f"no chain template {template_id!r}")
     return deep_json_response(template_json(tmpl, iso))
 
 
 @router.delete("/templates/{template_id}", status_code=204, responses=ERRORS, summary="Delete a pipeline template")
 def delete_template(template_id: str, services: ServicesDep) -> Response:
-    if not services.chains.store.delete_template(template_id):
-        raise HTTPException(status_code=404, detail=f"no chain template {template_id!r}")
+    require_found(services.chains.store.delete_template(template_id) or None, f"no chain template {template_id!r}")
     return Response(status_code=204)
 
 
 @router.get("/{chain_id}", response_model=JobChainModel, responses=ERRORS, summary="Get a chain and all stage runs")
 def get_chain(chain_id: str, services: ServicesDep) -> Any:
-    chain = services.chains.store.get_chain(chain_id)
-    if chain is None:
-        raise HTTPException(status_code=404, detail=f"no chain {chain_id!r}")
+    chain = require_found(services.chains.store.get_chain(chain_id), f"no chain {chain_id!r}")
     return deep_json_response(chain_json(chain, iso))
 
 
@@ -255,6 +250,5 @@ def cancel_chain(chain_id: str, services: ServicesDep) -> Any:
 
 @router.delete("/{chain_id}", status_code=204, responses=ERRORS, summary="Delete a finished or paused chain")
 def delete_chain(chain_id: str, services: ServicesDep) -> Response:
-    if not services.chains.delete_chain(chain_id):
-        raise HTTPException(status_code=404, detail=f"no chain {chain_id!r}")
+    require_found(services.chains.delete_chain(chain_id) or None, f"no chain {chain_id!r}")
     return Response(status_code=204)

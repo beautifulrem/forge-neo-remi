@@ -407,10 +407,13 @@ MAX_REORDER = 500
 # region Extensions and system (remi/server/routes/extensions.py, admin.py)
 
 
-class ExtensionInfo(Model):
+class _ExtensionIdentity(Model):
     name: str
     enabled: bool
     builtin: bool
+
+
+class ExtensionInfo(_ExtensionIdentity):
     remote: str | None = Field(None, description="the git remote (a browsable URL when it is one, credentials removed)")
     remote_url: str | None = Field(None, description="https URL of the repository, when known")
     branch: str | None = None
@@ -458,10 +461,7 @@ class ExtensionErrorEntry(Model):
     timestamp: str | None = None
 
 
-class ExtensionDiagnosticItem(Model):
-    name: str
-    enabled: bool
-    builtin: bool
+class ExtensionDiagnosticItem(_ExtensionIdentity):
     health: Literal["healthy", "degraded", "error", "disabled"]
     load_time_ms: float | None = None
     hook_warnings: int = 0

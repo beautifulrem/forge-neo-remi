@@ -12,11 +12,11 @@ from remi.jobs import Job, Submission
 from remi.jobs.store import RUNNING
 from remi.realtime import JobRef, progress_snapshot
 from remi.server import models as m
-from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, iso
+from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, error_responses, iso
 
 router = APIRouter()
 
-ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}}
+ERRORS: Responses = error_responses(404, 409)
 
 
 def job_json(job: Job, *, detail: bool = False, running: JobRef | None = None, progress: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -77,7 +77,7 @@ def with_missing_outputs(items: list[dict[str, Any]], files: FileStore) -> list[
     return items
 
 
-@router.post("/jobs", response_model=m.JobCreated, status_code=201, responses={422: {"model": m.ValidationErrorBody}}, summary="Queue a generation (validated first)")
+@router.post("/jobs", response_model=m.JobCreated, status_code=201, responses=error_responses(validation=True), summary="Queue a generation (validated first)")
 def create_job(
     body: m.JobRequest,
     services: ServicesDep,
@@ -139,7 +139,7 @@ def skip_job(job_id: str, services: ServicesDep) -> Response:
     return Response(status_code=204)
 
 
-@router.post("/jobs/{job_id}/retry", response_model=m.JobCreated, status_code=201, responses={**ERRORS, 422: {"model": m.ValidationErrorBody}}, summary="Queue a finished job again")
+@router.post("/jobs/{job_id}/retry", response_model=m.JobCreated, status_code=201, responses=error_responses(404, 409, validation=True), summary="Queue a finished job again")
 def retry_job(job_id: str, services: ServicesDep, user: UserDep) -> dict[str, Any]:
     job = services.queue.retry(job_id, user=user)
     return {"job_id": job.id, "job_ids": [job.id], "seq": job.seq}

@@ -40,6 +40,21 @@ def not_found(message: str = "Not Found") -> HTTPException:
     return HTTPException(status_code=404, detail=message)
 
 
+def require_found(value: T | None, message: str = "Not Found") -> T:
+    if value is None:
+        raise not_found(message)
+    return value
+
+
+def error_responses(*codes: int, validation: bool = False) -> Responses:
+    from remi.server import models as m
+
+    res: Responses = {code: {"model": m.Detail} for code in codes}
+    if validation:
+        res[422] = {"model": m.ValidationErrorBody}
+    return res
+
+
 def deep_json_response(data: dict[str, Any], *, status_code: int = 200) -> Any:
     """Bypass Pydantic response serialization when ``data`` nests past
     ``200`` levels so ``pydantic_core``'s 255-level depth cap does not turn

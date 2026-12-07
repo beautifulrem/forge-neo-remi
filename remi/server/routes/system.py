@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 
 from remi.server import models as m
 from remi.server.auth import LOGIN_FAILURE_DELAY, client_key, reached_over_https
-from remi.server.deps import UserDep
+from remi.server.deps import UserDep, error_responses, require_found
 
 router = APIRouter()
 internal = APIRouter()
@@ -44,7 +44,7 @@ def source_url(request: Request, user: str | None) -> str:
     return source.running if user is not None or not request.app.state.auth.required else source.public
 
 
-@router.post("/auth/login", status_code=204, responses={401: {"model": m.Detail}, 429: {"model": m.Detail}}, summary="Log in (sets the session cookie)")
+@router.post("/auth/login", status_code=204, responses=error_responses(401, 429), summary="Log in (sets the session cookie)")
 async def login(body: m.LoginRequest, request: Request) -> Response:
     auth = request.app.state.auth
     client = client_key(request)
@@ -90,7 +90,7 @@ def reload_server() -> dict[str, Any]:
     return {"ok": True, "message": "reloading"}
 
 
-@router.post("/server/restart", response_model=m.Ok, responses={501: {"model": m.Detail}}, summary="Restart the WebUI process (when started by the launcher script); answers, then stops")
+@router.post("/server/restart", response_model=m.Ok, responses=error_responses(501), summary="Restart the WebUI process (when started by the launcher script); answers, then stops")
 def restart_server() -> dict[str, Any]:
     from modules import restart, shared
     from remi.server.launch import RESTART_PROGRAM
@@ -123,10 +123,7 @@ def user_assets() -> dict[str, tuple[str, str]]:
 
 @router.get("/user-assets/{name}", response_class=FileResponse, responses={200: {"content": {"text/css": {}, "audio/mpeg": {}}}, 404: {"model": m.Detail}}, summary="user.css or notification.mp3, when the user added them")
 def user_asset(name: str) -> FileResponse:
-    entry = user_assets().get(name)
-    if entry is None:
-        raise HTTPException(status_code=404, detail=f"no {name}")
-    path, media_type = entry
+    path, media_type = require_found(user_assets().get(name), f"no {name}")
     return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
 

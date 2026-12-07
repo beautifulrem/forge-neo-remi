@@ -10,13 +10,13 @@ from pydantic import Field
 from remi.image_meta import MAX_INFOTEXT_CHARS
 from remi.library import board_json, compare_outputs, gallery_for
 from remi.server import models as m
-from remi.server.deps import Responses, ServicesDep, iso
+from remi.server.deps import Responses, ServicesDep, error_responses, iso, require_found
 
 router = APIRouter()
 
-ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail}}
+ERRORS: Responses = error_responses(404, 409, 422)
 # a board name that is blank or too long is a refused value on `name`
-NAME_ERRORS: Responses = {**ERRORS, 422: {"model": m.ValidationErrorBody}}
+NAME_ERRORS: Responses = error_responses(404, 409, validation=True)
 
 
 # region Models
@@ -163,10 +163,7 @@ def create_board(body: BoardCreate, services: ServicesDep) -> dict[str, Any]:
 
 @router.get("/boards/{board_id}", response_model=BoardItem, responses=ERRORS, summary="Get a board")
 def get_board(board_id: str, services: ServicesDep) -> dict[str, Any]:
-    board = gallery_for(services.files).get_board(board_id)
-    if board is None:
-        raise HTTPException(status_code=404, detail=f"no board {board_id!r}")
-    return board_json(board, iso)
+    return board_json(require_found(gallery_for(services.files).get_board(board_id), f"no board {board_id!r}"), iso)
 
 
 @router.patch("/boards/{board_id}", response_model=BoardItem, responses=NAME_ERRORS, summary="Rename or update a board")
@@ -177,8 +174,7 @@ def update_board(board_id: str, body: BoardUpdate, services: ServicesDep) -> dic
 
 @router.delete("/boards/{board_id}", status_code=204, responses=ERRORS, summary="Delete a board (images stay in gallery)")
 def delete_board(board_id: str, services: ServicesDep) -> Response:
-    if not gallery_for(services.files).delete_board(board_id):
-        raise HTTPException(status_code=404, detail=f"no board {board_id!r}")
+    require_found(gallery_for(services.files).delete_board(board_id) or None, f"no board {board_id!r}")
     return Response(status_code=204)
 
 

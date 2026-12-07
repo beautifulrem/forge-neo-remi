@@ -152,21 +152,22 @@ def iso_utc(when: float | None) -> str | None:
     return datetime.datetime.fromtimestamp(when, datetime.UTC).isoformat().replace("+00:00", "Z")
 
 
-def parse_iso_timestamp(value: Any) -> float | None:
+def parse_iso_timestamp(value: Any, *, allow_numeric: bool = True) -> float | None:
     """Parse a numeric or ISO-8601 timestamp (naive assumed UTC) to POSIX seconds, or ``None``."""
 
     if value is None or isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
+    if allow_numeric and isinstance(value, (int, float)):
         return float(value) if math.isfinite(value) else None
     text = str(value).strip()
     if not text:
         return None
-    try:
-        parsed = float(text)
-        return parsed if math.isfinite(parsed) else None
-    except ValueError:
-        pass
+    if allow_numeric:
+        try:
+            parsed = float(text)
+            return parsed if math.isfinite(parsed) else None
+        except ValueError:
+            pass
     try:
         dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:

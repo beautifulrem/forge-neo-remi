@@ -4,7 +4,6 @@ deleted, shown in its folder) and PNG Info (all metadata of an image)."""
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -14,7 +13,8 @@ from pydantic import Field
 
 from remi.library import CATEGORIES, SORTS, GalleryQuery, gallery_for, item_json
 from remi.server import models as m
-from remi.server.deps import ServicesDep, is_local_client, iso, not_found, require_local_folders
+from remi.server.deps import ServicesDep, error_responses, is_local_client, iso, not_found, require_found, require_local_folders
+from remi.sqlite_util import parse_iso_timestamp
 
 log = logging.getLogger(__name__)
 
@@ -105,12 +105,10 @@ class ImageMetadata(m.Model):
 def _instant(value: str | None, name: str) -> float | None:
     if not value:
         return None
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=f"{name}: not an ISO date or time") from error
-    # a time without an offset is UTC, as everywhere in the API (not the server's own zone)
-    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp()
+    parsed = parse_iso_timestamp(value, allow_numeric=False)
+    if parsed is None:
+        raise HTTPException(status_code=422, detail=f"{name}: not an ISO date or time")
+    return parsed
 
 
 @router.get("/gallery", response_model=m.Page[GalleryItem], summary="Outputs for the gallery, filtered and sorted")
@@ -140,12 +138,9 @@ def gallery_facets(services: ServicesDep) -> dict[str, Any]:
     return facets
 
 
-@router.get("/gallery/{file_id}", response_model=GalleryItem, responses={404: {"model": m.Detail}}, summary="One output")
+@router.get("/gallery/{file_id}", response_model=GalleryItem, responses=error_responses(404), summary="One output")
 def gallery_item(file_id: str, services: ServicesDep) -> dict[str, Any]:
-    item = gallery_for(services.files).get(file_id)
-    if item is None:
-        raise not_found("no such output")
-    return item_json(item, iso)
+    return item_json(require_found(gallery_for(services.files).get(file_id), "no such output"), iso)
 
 
 @router.post("/gallery/star", response_model=m.Count, summary="Star or unstar outputs")
@@ -162,7 +157,7 @@ def delete_outputs(body: DeleteOutputsRequest, services: ServicesDep) -> dict[st
     return {"count": count}
 
 
-@router.post("/gallery/zip", response_model=ZipResult, responses={404: {"model": m.Detail}}, summary="Pack outputs into a zip to download (kept for an hour)")
+@router.post("/gallery/zip", response_model=ZipResult, responses=error_responses(404), summary="Pack outputs into a zip to download (kept for an hour)")
 async def zip_outputs(body: IdsRequest, services: ServicesDep) -> dict[str, Any]:
     index = gallery_for(services.files)
     try:
@@ -178,7 +173,7 @@ async def zip_outputs(body: IdsRequest, services: ServicesDep) -> dict[str, Any]
 _local = is_local_client
 
 
-@router.post("/gallery/{file_id}/reveal", response_model=m.Ok, responses={403: {"model": m.Detail}, 404: {"model": m.Detail}}, summary="Show an output in the file manager of the WebUI machine (local clients only)")
+@router.post("/gallery/{file_id}/reveal", response_model=m.Ok, responses=error_responses(403, 404), summary="Show an output in the file manager of the WebUI machine (local clients only)")
 def reveal_output(file_id: str, request: Request, services: ServicesDep) -> dict[str, Any]:
     from remi.library import reveal
 
@@ -196,13 +191,11 @@ def reveal_output(file_id: str, request: Request, services: ServicesDep) -> dict
     return {"ok": True}
 
 
-@router.post("/pnginfo", response_model=ImageMetadata, responses={404: {"model": m.Detail}, 415: {"model": m.Detail}}, summary="All metadata of an uploaded or generated image (PNG Info)")
+@router.post("/pnginfo", response_model=ImageMetadata, responses=error_responses(404, 415), summary="All metadata of an uploaded or generated image (PNG Info)")
 async def png_info(body: m.FileIdRequest, services: ServicesDep) -> dict[str, Any]:
     from remi.image_meta import image_read_error, read_metadata
 
-    record = services.files.get(body.file_id)
-    if record is None:
-        raise not_found("no such image")
+    record = require_found(services.files.get(body.file_id), "no such image")
     if not record.is_image:
         raise HTTPException(status_code=415, detail="not an image")
     try:

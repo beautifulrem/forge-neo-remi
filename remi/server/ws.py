@@ -78,15 +78,23 @@ class Client:
             self.preview = frame
             self.wake.set()
 
+    def _accepts_any(self, *names: str) -> bool:
+        return self.features is None or ("preview.binary" in self.features and any(f"preview.{name}" in self.features for name in names))
+
     def accepts_previews(self) -> bool:
-        if self.features is None:
-            return True
-        return "preview.binary" in self.features and any(f"preview.{name}" in self.features for name in FORMAT_NAMES.values())
+        return self._accepts_any(*FORMAT_NAMES.values())
 
     def accepts(self, frame: PreviewFrame) -> bool:
-        if self.features is None:
-            return True
-        return "preview.binary" in self.features and f"preview.{FORMAT_NAMES[frame.fmt]}" in self.features
+        return self._accepts_any(FORMAT_NAMES[frame.fmt])
+
+    async def _close(self, code: int) -> None:
+        await asyncio.wait_for(self.websocket.close(code=code), timeout=min(self.send_timeout, 2.0))
+
+    async def _close_if_requested(self) -> bool:
+        if self.close_code is None:
+            return False
+        await self._close(self.close_code)
+        return True
 
     async def send_loop(self) -> None:
         """Send until the socket fails (then close it and return)."""
@@ -95,20 +103,17 @@ class Client:
             while True:
                 await self.wake.wait()
                 self.wake.clear()
-                if self.close_code is not None:
-                    await asyncio.wait_for(self.websocket.close(code=self.close_code), timeout=min(self.send_timeout, 2.0))
+                if await self._close_if_requested():
                     return
                 if self.dropped:
                     await self._resync()
                 while self.events:
-                    if self.close_code is not None:
-                        await asyncio.wait_for(self.websocket.close(code=self.close_code), timeout=min(self.send_timeout, 2.0))
+                    if await self._close_if_requested():
                         return
                     await self._send(self.events.popleft())
                 frame, self.preview = self.preview, None
                 if frame is not None:
-                    if self.close_code is not None:
-                        await asyncio.wait_for(self.websocket.close(code=self.close_code), timeout=min(self.send_timeout, 2.0))
+                    if await self._close_if_requested():
                         return
                     await asyncio.wait_for(self.websocket.send_bytes(frame.pack()), timeout=self.send_timeout)
         except asyncio.CancelledError:
@@ -116,7 +121,7 @@ class Client:
         except Exception as error:
             log.debug("websocket send failed: %s", error)
             with contextlib.suppress(Exception):
-                await asyncio.wait_for(self.websocket.close(code=1011), timeout=min(self.send_timeout, 2.0))
+                await self._close(1011)
 
     async def _send(self, event: dict[str, Any]) -> None:
         try:

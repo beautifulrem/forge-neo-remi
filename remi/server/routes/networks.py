@@ -13,7 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from remi.networks import SidecarUnreadable
 from remi.server import models as m
 from remi.server import network_models as nm
-from remi.server.deps import Responses, ServicesDep, not_found, require_local_folders
+from remi.server.deps import Responses, ServicesDep, error_responses, not_found, require_local_folders
 from remi.ui.errors import ParamError, Refused
 from remi.ui.sentence import Sentence
 
@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 
 router = APIRouter()
 
-ERRORS: Responses = {404: {"model": m.Detail}}
+ERRORS: Responses = error_responses(404)
 WRITE_ERRORS: Responses = {**ERRORS, 409: {"model": m.Detail, "description": "the item has no model file to write next to"}}
 
 Folder = Annotated[str | None, Query(description="only items in this folder (relative path) and its subfolders")]
@@ -110,7 +110,7 @@ def edit_meta(kind: str, name: str, body: nm.UserMetadataPatch, services: Servic
     return result
 
 
-@router.put("/networks/{kind}/{name:path}/preview", response_model=nm.NetworkItem, responses={**WRITE_ERRORS, 422: {"model": m.Detail}}, summary="Use an uploaded or generated image as the preview")
+@router.put("/networks/{kind}/{name:path}/preview", response_model=nm.NetworkItem, responses={**WRITE_ERRORS, **error_responses(422)}, summary="Use an uploaded or generated image as the preview")
 def set_preview(kind: str, name: str, body: m.FileIdRequest, services: ServicesDep) -> dict[str, Any]:
     from PIL import Image, UnidentifiedImageError
 
@@ -134,7 +134,7 @@ def set_preview(kind: str, name: str, body: m.FileIdRequest, services: ServicesD
     return result
 
 
-@router.post("/networks/{kind}/{name:path}/open-folder", response_model=m.Ok, responses={**WRITE_ERRORS, 403: {"model": m.Detail}}, summary="Open the item's folder in the file manager of the WebUI machine")
+@router.post("/networks/{kind}/{name:path}/open-folder", response_model=m.Ok, responses={**WRITE_ERRORS, **error_responses(403)}, summary="Open the item's folder in the file manager of the WebUI machine")
 def open_folder(kind: str, name: str, services: ServicesDep, request: Request) -> dict[str, Any]:
     from remi.server.gallery import open_folder as open_path
 

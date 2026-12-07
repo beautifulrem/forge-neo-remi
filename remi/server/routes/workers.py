@@ -7,7 +7,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 
 from remi.server import models as m
-from remi.server.deps import ServicesDep, iso
+from remi.server.deps import ServicesDep, error_responses, iso, require_found
 from remi.worker.mlx_sidecar import detect_mlx_environment
 from remi.worker.pool import InProcessWorker
 from remi.worker.subprocess_worker import SubprocessWorker
@@ -87,21 +87,16 @@ def list_workers(services: ServicesDep) -> dict[str, Any]:
     }
 
 
-@router.get("/{worker_id}", response_model=WorkerStatusModel, responses={404: {"model": m.Detail}}, summary="Status of one inference worker")
+@router.get("/{worker_id}", response_model=WorkerStatusModel, responses=error_responses(404), summary="Status of one inference worker")
 def get_worker(worker_id: str, services: ServicesDep) -> dict[str, Any]:
-    worker = services.workers.get_worker(worker_id)
-    if worker is None:
-        raise HTTPException(status_code=404, detail=f"no worker {worker_id!r}")
-    return worker.status().to_status_dict(iso=iso)
+    return require_found(services.workers.get_worker(worker_id), f"no worker {worker_id!r}").status().to_status_dict(iso=iso)
 
 
-@router.post("/{worker_id}/restart", response_model=WorkerRestartResponse, responses={404: {"model": m.Detail}, 409: {"model": m.Detail}}, summary="Restart a worker cleanly")
+@router.post("/{worker_id}/restart", response_model=WorkerRestartResponse, responses=error_responses(404, 409), summary="Restart a worker cleanly")
 def restart_worker(worker_id: str, services: ServicesDep) -> dict[str, Any]:
     pool = services.workers
     dispatch_active = bool(getattr(pool, "dispatch_active", False))
-    worker = pool.get_worker(worker_id)
-    if worker is None:
-        raise HTTPException(status_code=404, detail=f"no worker {worker_id!r}")
+    worker = require_found(pool.get_worker(worker_id), f"no worker {worker_id!r}")
     if not dispatch_active and isinstance(worker, SubprocessWorker):
         raise HTTPException(
             status_code=409,

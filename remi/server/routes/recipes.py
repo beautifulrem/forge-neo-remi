@@ -9,12 +9,12 @@ from pydantic import Field
 
 from remi.recipes import RECIPE_EXPORT_VERSION, RecipeError, apply_recipe, recipe_json, recipes_for
 from remi.server import models as m
-from remi.server.deps import Responses, ServicesDep, deep_json_response, iso
+from remi.server.deps import Responses, ServicesDep, deep_json_response, error_responses, iso
 from remi.ui.sentence import Sentence
 
 router = APIRouter(prefix="/recipes")
 
-ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail}}
+ERRORS: Responses = error_responses(404, 409, 422)
 
 
 class RecipeItem(m.Model):
@@ -97,6 +97,13 @@ def _missing(recipe_id: str) -> RecipeError:
     return RecipeError(Sentence("no recipe {{id}}", id=repr(recipe_id)), status=404)
 
 
+def _require_recipe(services: ServicesDep, recipe_id: str) -> Any:
+    recipe = recipes_for(services.files).get(recipe_id)
+    if recipe is None:
+        raise _missing(recipe_id)
+    return recipe
+
+
 @router.get("", response_model=RecipeList, summary="List parameter recipes")
 def list_recipes(
     services: ServicesDep,
@@ -147,18 +154,13 @@ def import_recipes(body: RecipeImportRequest, services: ServicesDep) -> dict[str
 
 @router.get("/{recipe_id}", response_model=RecipeItem, responses=ERRORS, summary="Get one recipe")
 def get_recipe(recipe_id: str, services: ServicesDep) -> dict[str, Any]:
-    recipe = recipes_for(services.files).get(recipe_id)
-    if recipe is None:
-        raise _missing(recipe_id)
-    return recipe_json(recipe, iso)
+    return recipe_json(_require_recipe(services, recipe_id), iso)
 
 
 @router.patch("/{recipe_id}", response_model=RecipeItem, responses=ERRORS, summary="Update a recipe")
 def update_recipe(recipe_id: str, body: RecipeUpdate, services: ServicesDep) -> dict[str, Any]:
-    store = recipes_for(services.files)
     changes = {field: getattr(body, field) for field in body.model_fields_set}
-    recipe = store.update(recipe_id, changes)
-    return recipe_json(recipe, iso)
+    return recipe_json(recipes_for(services.files).update(recipe_id, changes), iso)
 
 
 @router.delete("/{recipe_id}", status_code=204, responses=ERRORS, summary="Delete a recipe")
@@ -170,9 +172,7 @@ def delete_recipe(recipe_id: str, services: ServicesDep) -> Response:
 
 @router.post("/{recipe_id}/apply", response_model=RecipeApplyResult, responses=ERRORS, summary="Apply a recipe onto form values with conflict & capability checks")
 def apply_recipe_route(recipe_id: str, body: RecipeApplyRequest, services: ServicesDep) -> Any:
-    recipe = recipes_for(services.files).get(recipe_id)
-    if recipe is None:
-        raise _missing(recipe_id)
+    recipe = _require_recipe(services, recipe_id)
     applied = apply_recipe(
         recipe,
         tab=body.tab,

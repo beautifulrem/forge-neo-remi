@@ -14,18 +14,18 @@ from remi import prompt_tools as pt
 from remi.jobs import JobError
 from remi.prompt_tools.translate import GenerationInterrupted
 from remi.server import models as m
-from remi.server.deps import Responses, ServicesDep, behind_generation
+from remi.server.deps import Responses, ServicesDep, behind_generation, error_responses
 from remi.ui import ParamError, Sentence, ValidationError
 from remi.ui.errors import Refused
 
 router = APIRouter(prefix="/prompt-tools")
 
-ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail}}
+ERRORS: Responses = error_responses(404, 409, 422)
 # a prompt tool that refuses a value lists it, as a form does (owner null: a field of the request)
-TOOL_ERRORS: Responses = {**ERRORS, 413: {"model": m.Detail}, 422: {"model": m.ValidationErrorBody}, 502: {"model": m.Detail}}
+TOOL_ERRORS: Responses = {**error_responses(404, 409, validation=True), **error_responses(413, 502)}
 # a value the store refuses is listed under its request field (a collection name that is blank or
 # too long, a favorite with nothing in it); its other refusals are sentences (pt.StoreError)
-VALUE_ERRORS: Responses = {**ERRORS, 422: {"model": m.ValidationErrorBody}}
+VALUE_ERRORS: Responses = error_responses(404, 409, validation=True)
 
 CompletionMode = Literal["tag", "lora", "embedding", "chant", "network", "wildcard", "wildcard-value"]
 CompletionType = Literal["tag", "extra", "lora", "embedding", "chant", "wildcard", "wildcard-value"]
@@ -559,7 +559,7 @@ def export_favorites(tools: ToolsDep, response: Response) -> dict[str, Any]:
     return tools.store.export_favorites()
 
 
-@router.post("/favorites-import", response_model=m.ScanResult, responses={**VALUE_ERRORS, 413: {"model": m.Detail}}, summary="Add the favorites of an export (duplicates are skipped)")
+@router.post("/favorites-import", response_model=m.ScanResult, responses={**VALUE_ERRORS, **error_responses(413)}, summary="Add the favorites of an export (duplicates are skipped)")
 def import_favorites(body: PromptFavoritesExport, tools: ToolsDep) -> dict[str, Any]:
     return {"added": tools.store.import_favorites(body.model_dump())}
 

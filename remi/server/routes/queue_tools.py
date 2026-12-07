@@ -15,12 +15,12 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import Field
 
 from remi.server import models as m
-from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response
+from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, error_responses
 from remi.server.routes.jobs import job_json
 
 router = APIRouter()
 
-ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}}
+ERRORS: Responses = error_responses(404, 409)
 ImportSource = Literal["agent-scheduler", "prompt-queue"]
 
 
@@ -82,13 +82,13 @@ def _hide_paths() -> bool:
     return bool(getattr(shared.cmd_opts, "hide_ui_dir_config", False))
 
 
-@router.post("/jobs/{job_id}/duplicate", response_model=m.JobCreated, status_code=201, responses={**ERRORS, 422: {"model": m.ValidationErrorBody}}, summary="Queue a copy of a job (right after it while it is queued)")
+@router.post("/jobs/{job_id}/duplicate", response_model=m.JobCreated, status_code=201, responses=error_responses(404, 409, validation=True), summary="Queue a copy of a job (right after it while it is queued)")
 def duplicate_job(job_id: str, services: ServicesDep, user: UserDep) -> dict[str, Any]:
     job = services.queue.duplicate(job_id, user=user)
     return {"job_id": job.id, "job_ids": [job.id], "seq": job.seq}
 
 
-@router.put("/jobs/{job_id}/params", response_model=m.JobDetail, responses={**ERRORS, 422: {"model": m.ValidationErrorBody}}, summary="Replace a queued job's parameters (validated)")
+@router.put("/jobs/{job_id}/params", response_model=m.JobDetail, responses=error_responses(404, 409, validation=True), summary="Replace a queued job's parameters (validated)")
 def update_job_params(job_id: str, body: JobParams, services: ServicesDep) -> Any:
     return deep_json_response(job_json(services.queue.update_params(job_id, body.core, body.scripts), detail=True))
 
@@ -120,7 +120,7 @@ def import_sources() -> list[dict[str, Any]]:
     return found
 
 
-@router.post("/queue/import/{source}", response_model=ImportReport, responses={404: {"model": m.Detail}, 422: {"model": m.Detail}}, summary="Import a replaced extension's queue and history (idempotent)")
+@router.post("/queue/import/{source}", response_model=ImportReport, responses=error_responses(404, 422), summary="Import a replaced extension's queue and history (idempotent)")
 async def import_queue(source: ImportSource, services: ServicesDep, user: UserDep) -> dict[str, Any]:
     from remi.jobs.importers import Importer
 

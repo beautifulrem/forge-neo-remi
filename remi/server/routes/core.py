@@ -12,7 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response
 
 from remi.server import i18n
 from remi.server import models as m
-from remi.server.deps import ServicesDep, UserDep, behind_generation, deep_json_response, is_local_client, not_found, opts, publish_options_changed
+from remi.server.deps import ServicesDep, UserDep, behind_generation, deep_json_response, error_responses, is_local_client, not_found, opts, publish_options_changed, require_found
 from remi.server.runtime import BUILTIN_TABS
 from remi.setting_values import setting
 from remi.ui.types import TabSchema
@@ -104,11 +104,9 @@ def _registered_pages() -> list[Any]:
 
 
 def _page(page_id: str) -> Any:
-    pages = _pages_module()
-    page = pages.get(page_id) if pages is not None and hasattr(pages, "get") else None
-    if page is None:
-        raise not_found(f"no page {page_id!r}")
-    return page
+    pages_mod = _pages_module()
+    page = pages_mod.get(page_id) if pages_mod is not None and hasattr(pages_mod, "get") else None
+    return require_found(page, f"no page {page_id!r}")
 
 
 # endregion
@@ -171,12 +169,11 @@ def bootstrap(request: Request, services: ServicesDep, user: UserDep) -> dict[st
     # a browser elsewhere is not offered them (the server refuses them; require_local_folders)
     if not getattr(shared.cmd_opts, "hide_ui_dir_config", False) and is_local_client(request):
         features.append("folders.open")
-    pages = [{"id": page.id, "title": page.title, "icon": getattr(page, "icon", None), "widget": getattr(page, "widget", None)} for page in _registered_pages()]
     return {
         "version": version(),
         "features": features,
         "tabs": builtin_tabs(),
-        "pages": pages,
+        "pages": pages(),
         "locales": i18n.locales(),
         "locale": i18n.default_locale(),
         "options": {key: held[key] if key in held else setting(key, opts=options) for key in BOOTSTRAP_OPTIONS if key in options.data_labels},
@@ -242,13 +239,7 @@ def _action_target(owner: str, tab: str | None) -> Any:
 @router.post(
     "/actions/{owner}/{action}",
     response_model=m.ActionPatch,
-    responses={
-        404: {"model": m.Detail},
-        409: {"model": m.Detail},
-        422: {"model": m.ValidationErrorBody},
-        503: {"model": m.Detail},
-        504: {"model": m.Detail},
-    },
+    responses={**error_responses(404, 409, validation=True), **error_responses(503, 504)},
     summary="Run an owner's action; returns a patch (schema-format.md §5)",
 )
 def run_action(owner: str, action: str, body: m.ActionRequest, request: Request, services: ServicesDep, user: UserDep) -> Any:
@@ -320,7 +311,7 @@ def _settings_action(action: str) -> dict[str, Any]:
     return refresh_setting(options, key)
 
 
-@router.post("/rules/derive", response_model=m.ActionPatch, responses={422: {"model": m.ValidationErrorBody}}, summary="Anima conflict locks for the current form values")
+@router.post("/rules/derive", response_model=m.ActionPatch, responses=error_responses(validation=True), summary="Anima conflict locks for the current form values")
 def derive_rules(body: m.RulesRequest) -> dict[str, Any]:
     from remi.core.conflicts import conflict_patch
 
@@ -365,7 +356,7 @@ def parse_infotext(body: m.InfotextRequest) -> dict[str, Any]:
     return parse(body.text, body.tab)
 
 
-@router.post("/infotext/image", response_model=m.ImageInfo, responses={404: {"model": m.Detail}, 415: {"model": m.Detail}}, summary="PNG Info of an uploaded or generated image")
+@router.post("/infotext/image", response_model=m.ImageInfo, responses=error_responses(404, 415), summary="PNG Info of an uploaded or generated image")
 def image_info(body: m.ImageInfoRequest, services: ServicesDep) -> dict[str, Any]:
     from PIL import Image
 
@@ -391,11 +382,9 @@ def image_info(body: m.ImageInfoRequest, services: ServicesDep) -> dict[str, Any
 # region i18n
 
 
-@router.get("/i18n/{locale}", response_model=dict[str, str], responses={404: {"model": m.Detail}}, summary="A merged locale catalog (English text → translation)")
+@router.get("/i18n/{locale}", response_model=dict[str, str], responses=error_responses(404), summary="A merged locale catalog (English text → translation)")
 def locale_catalog(locale: str, response: Response, if_none_match: str | None = Header(None)) -> Any:
-    name = i18n.normalize(locale)
-    if name is None:
-        raise not_found(f"no locale {locale!r}")
+    name = require_found(i18n.normalize(locale), f"no locale {locale!r}")
     data, etag = i18n.catalog(name)
     headers = {"ETag": etag, "Cache-Control": "no-cache"}
     if if_none_match == etag:
@@ -471,7 +460,7 @@ def list_styles() -> list[dict[str, Any]]:
     return _styles()
 
 
-@router.put("/styles/{name}", response_model=m.PromptStyle, responses={422: {"model": m.ValidationErrorBody}}, summary="Create or replace a style")
+@router.put("/styles/{name}", response_model=m.PromptStyle, responses=error_responses(validation=True), summary="Create or replace a style")
 def save_style(name: str, body: m.StyleBody, services: ServicesDep) -> dict[str, Any]:
     from modules import shared, styles
     from remi import ui
@@ -488,7 +477,7 @@ def save_style(name: str, body: m.StyleBody, services: ServicesDep) -> dict[str,
     return {"name": name, "prompt": body.prompt, "negative_prompt": body.negative_prompt}
 
 
-@router.delete("/styles/{name}", status_code=204, responses={404: {"model": m.Detail}}, summary="Delete a style")
+@router.delete("/styles/{name}", status_code=204, responses=error_responses(404), summary="Delete a style")
 def delete_style(name: str, services: ServicesDep) -> Response:
     from modules import shared
 
@@ -563,7 +552,7 @@ def get_options() -> dict[str, Any]:
     return _settings_schema()
 
 
-@router.patch("/options", response_model=m.SettingsSchema, responses={422: {"model": m.ValidationErrorBody}}, summary="Change settings (validated; saved; broadcast)")
+@router.patch("/options", response_model=m.SettingsSchema, responses=error_responses(validation=True), summary="Change settings (validated; saved; broadcast)")
 def patch_options(values: dict[str, Any], services: ServicesDep) -> dict[str, Any]:
     from modules import shared
     from remi.server.options import apply_values, coerce_values

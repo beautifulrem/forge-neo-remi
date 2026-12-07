@@ -203,36 +203,33 @@ class Services:
         and gallery zips, and index outputs saved outside the queue (at
         start, then hourly)."""
 
+        from remi.library import gallery_for
         from remi.server.settings import option
 
+        def _retention_seconds() -> float:
+            return _positive(option("remi_upload_retention_days", 7), 7) * 86400
+
         try:
-            days = _positive(option("remi_upload_retention_days", 7), 7)
-            self.chains.store.prune_cache(time.time() - days * 86400, files=self.files)
+            self.chains.store.prune_cache(time.time() - _retention_seconds(), files=self.files)
         except Exception:
             log.exception("pruning the pipeline stage cache")
         try:
-            days = _positive(option("remi_upload_retention_days", 7), 7)
+            age = _retention_seconds()
             referenced = self.store.referenced_strings()
-            removed = self.files.prune_uploads(days * 86400, keep=referenced)
+            removed = self.files.prune_uploads(age, keep=referenced)
             if removed:
                 log.info("Removed %d old upload(s)", removed)
-            from remi.library import gallery_for
-
             # a starred image, one on a board, one of a starred job, or an active stage_cache output is kept
-            cached = self.chains.store.cached_file_ids()
-            kept = gallery_for(self.files).kept_ids() | self.store.starred_output_ids() | cached
-            removed = self.files.prune_unsaved(days * 86400, keep=referenced | kept)
+            kept = gallery_for(self.files).kept_ids() | self.store.starred_output_ids() | self.chains.store.cached_file_ids()
+            removed = self.files.prune_unsaved(age, keep=referenced | kept)
             if removed:
                 log.info("Removed %d old unsaved output(s)", removed)
         except Exception:
             log.exception("pruning uploads")
         try:
-            from remi.library import gallery_for
-
             gallery = gallery_for(self.files)
             gallery.prune_exports()
-            days = _positive(option("remi_upload_retention_days", 7), 7)
-            gallery.prune_missing(days * 86400)
+            gallery.prune_missing(_retention_seconds())
             gallery.prune_meta()
         except Exception:
             log.exception("pruning gallery exports")

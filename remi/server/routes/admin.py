@@ -6,12 +6,12 @@ import)."""
 
 from __future__ import annotations
 
-import datetime
 import html.parser
 import logging
 import os
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException
 
 from remi.server import models as m
 from remi.server.auth import LICENSE_TEXT_ORIGIN
-from remi.server.deps import ServicesDep, gpu_slot, opts
+from remi.server.deps import ServicesDep, error_responses, gpu_slot, iso, opts
 from remi.setting_values import setting
 from remi.ui.errors import Refused
 from remi.ui.sentence import Sentence
@@ -55,7 +55,7 @@ def server_status(services: ServicesDep) -> dict[str, Any]:
 # region Models
 
 
-@router.post("/models/reload", response_model=m.Ok, responses={422: {"model": m.Detail}}, summary="Load the selected model now (behind generation; also after an unload; `force` loads it again)")
+@router.post("/models/reload", response_model=m.Ok, responses=error_responses(422), summary="Load the selected model now (behind generation; also after an unload; `force` loads it again)")
 def reload_model(services: ServicesDep, body: m.ModelReloadRequest | None = None) -> dict[str, Any]:
     from remi import model_selection
     from remi.server import runtime
@@ -142,7 +142,7 @@ class CheckpointHasher:
         finally:
             with self._lock:
                 self._state["running"] = False
-                self._state["finished_at"] = datetime.datetime.now(datetime.UTC).isoformat()
+                self._state["finished_at"] = iso(time.time())
 
 
 hasher = CheckpointHasher()
@@ -153,7 +153,7 @@ def hash_status() -> dict[str, Any]:
     return hasher.status()
 
 
-@router.post("/models/hashes", response_model=m.HashProgress, status_code=202, responses={409: {"model": m.Detail}}, summary="Hash every checkpoint (sha256, in the background; poll GET for progress)")
+@router.post("/models/hashes", response_model=m.HashProgress, status_code=202, responses=error_responses(409), summary="Hash every checkpoint (sha256, in the background; poll GET for progress)")
 def hash_checkpoints(body: m.HashRequest | None = None) -> dict[str, Any]:
     return hasher.start(body.threads if body else 1)
 
@@ -266,7 +266,7 @@ def check_sysinfo(body: m.SysinfoCheckRequest) -> dict[str, Any]:
     return {"valid": bool(sysinfo.check(body.text))}
 
 
-@router.post("/options/validate", response_model=m.Ok, responses={422: {"model": m.ValidationErrorBody}}, summary="Validate setting values without applying them (422 lists every rejected value)")
+@router.post("/options/validate", response_model=m.Ok, responses=error_responses(validation=True), summary="Validate setting values without applying them (422 lists every rejected value)")
 def validate_options(values: dict[str, Any]) -> dict[str, Any]:
     from modules import shared
     from remi.server.options import coerce_values
