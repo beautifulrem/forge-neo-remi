@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { errorText, serverText } from "@/features/errors/error-text"
 import { FIELD_BUTTON_CLASS } from "@/components/ui/select-styles"
 import { cn } from "@/lib/utils"
@@ -44,20 +44,18 @@ function PresetSelect({ className }: { className?: string }) {
   const apply = useApplyPreset()
   const presets = models.data?.presets ?? DEFAULT_PRESETS
   const value = apply.isPending ? (apply.variables ?? current) : current
-  const items = presets.map((id) => ({ value: id, label: presetLabel(id) }))
   return (
-    <Select<string> items={items} value={value} onValueChange={(next) => next && next !== current && apply.mutate(next)} disabled={apply.isPending}>
-      <SelectTrigger size="sm" aria-label={t("UI preset")} className={cn("min-w-24", className)}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false} align="start">
-        {items.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <OptionSelect
+      size="sm"
+      options={presets.map((id) => ({ value: id, label: presetLabel(id) }))}
+      value={value}
+      onValueChange={(next) => next && next !== current && apply.mutate(next)}
+      disabled={apply.isPending}
+      aria-label={t("UI preset")}
+      className={cn("min-w-24", className)}
+      alignItemWithTrigger={false}
+      align="start"
+    />
   )
 }
 
@@ -277,18 +275,18 @@ function DtypeSelect({ className }: { className?: string }) {
   const value = write.isPending ? (write.variables ?? current) : current
   const title = value === "Automatic" ? t("Automatic") : value
   return (
-    <Select<string> items={items} value={value} onValueChange={(next) => next && next !== current && write.mutate(next)} disabled={write.isPending}>
-      <SelectTrigger size="sm" aria-label={t("Diffusion in Low Bits")} title={title} className={cn("max-w-48", className)}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false} align="end">
-        {items.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <OptionSelect
+      size="sm"
+      options={items}
+      value={value}
+      onValueChange={(next) => next && next !== current && write.mutate(next)}
+      disabled={write.isPending}
+      aria-label={t("Diffusion in Low Bits")}
+      title={title}
+      className={cn("max-w-48", className)}
+      alignItemWithTrigger={false}
+      align="end"
+    />
   )
 }
 

@@ -15,7 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 import { useForm, useFormState } from "@/ui/hooks"
@@ -190,35 +190,13 @@ export default function PupUpsamplerDialog({ open, onOpenChange, value, previous
               <Label htmlFor={`${id}-family`} className="text-[0.8rem] text-foreground/85">
                 {t("Model family")}
               </Label>
-              <Select<PupFamily> items={familyItems} value={family} onValueChange={(next) => next && setFamily(next)}>
-                <SelectTrigger id={`${id}-family`} size="sm" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {familyItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <OptionSelect<PupFamily> id={`${id}-family`} size="sm" options={familyItems} value={family} onValueChange={setFamily} className="w-full" />
             </div>
             <div className="flex flex-col gap-1">
               <Label htmlFor={`${id}-mode`} className="text-[0.8rem] text-foreground/85">
                 {t("Upsample mode")}
               </Label>
-              <Select<PupMode> items={modeItems} value={mode} onValueChange={(next) => next && setMode(next)}>
-                <SelectTrigger id={`${id}-mode`} size="sm" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {modeItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <OptionSelect<PupMode> id={`${id}-mode`} size="sm" options={modeItems} value={mode} onValueChange={setMode} className="w-full" />
             </div>
           </div>
 

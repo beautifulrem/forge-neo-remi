@@ -10,7 +10,8 @@
 import { Eye, EyeOff } from "@/components/icons"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import type { WidgetProps } from "@/ui/widgets"
 import { registerWidgetCatalogs } from "../_lib/i18n"
 
@@ -22,8 +23,8 @@ export default function SecretText({ value, onChange, props, disabled, id, label
   const { t: tw } = useTranslation(NS)
   const [shown, setShown] = useState(false)
   return (
-    <InputGroup>
-      <InputGroupInput
+    <div className="relative">
+      <Input
         id={id}
         type={shown ? "text" : "password"}
         value={typeof value === "string" ? value : ""}
@@ -33,18 +34,20 @@ export default function SecretText({ value, onChange, props, disabled, id, label
         autoComplete="off"
         spellCheck={false}
         aria-label={label || undefined}
+        className="pr-8"
       />
-      <InputGroupAddon align="inline-end">
-        <InputGroupButton
-          size="icon-xs"
-          // an action named for what it does next (Show / Hide), so not a toggle as well
-          aria-label={shown ? tw("Hide") : tw("Show")}
-          disabled={disabled}
-          onClick={() => setShown((current) => !current)}
-        >
-          {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
-        </InputGroupButton>
-      </InputGroupAddon>
-    </InputGroup>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        className="absolute top-1/2 right-1 -translate-y-1/2"
+        // an action named for what it does next (Show / Hide), so not a toggle as well
+        aria-label={shown ? tw("Hide") : tw("Show")}
+        disabled={disabled}
+        onClick={() => setShown((current) => !current)}
+      >
+        {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+      </Button>
+    </div>
   )
 }

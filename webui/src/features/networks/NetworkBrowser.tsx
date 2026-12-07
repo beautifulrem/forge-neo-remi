@@ -36,8 +36,8 @@ import { FadeStrip } from "@/components/FadeStrip"
 import { FitTabsList } from "@/components/FitTabsList"
 import { useFocusAfterRetry } from "@/components/focus-after-retry"
 import { LoadFailed } from "@/components/LoadFailed"
+import { SearchInput } from "@/components/SearchInput"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -165,39 +165,20 @@ function SearchBox({ value, onChange, inputRef, count }: { value: string; onChan
   const placeholder = useFittingPlaceholder(inputRef, [t("Search names, folders, tags…"), t("Search…")])
   return (
     // on a phone the search takes its own row and the view controls wrap below it
-    <div className="relative min-w-32 flex-1 basis-48">
-      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-      <Input
-        ref={inputRef}
-        type="search"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && value) {
-            event.preventDefault()
-            event.stopPropagation()
-            onChange("")
-          }
-        }}
-        placeholder={placeholder}
-        aria-label={t("Search networks")}
-        aria-keyshortcuts="/"
-        // the toolbar's field: a flat fill at the 28 px toolbar height
-        className="h-7 pr-16 pl-8 [&::-webkit-search-cancel-button]:hidden"
-      />
-      <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-1">
-        {count !== null ? <span className="text-[0.6875rem] text-muted-foreground tabular-nums">{count.toLocaleString(i18n.language)}</span> : null}
-        {value ? (
-          <Button variant="ghost" size="icon-xs" aria-label={t("Clear search")} onClick={() => onChange("")}>
-            <X />
-          </Button>
-        ) : (
-          <kbd className="hidden h-5 items-center rounded-sm border px-1.5 font-mono text-[0.625rem] text-muted-foreground sm:inline-flex touch-only:hidden!" aria-hidden>
-            /
-          </kbd>
-        )}
-      </div>
-    </div>
+    <SearchInput
+      ref={inputRef}
+      value={value}
+      onValueChange={onChange}
+      escapeClears
+      clearLabel={t("Clear search")}
+      shortcut="/"
+      endAddon={count !== null ? <span className="text-[0.6875rem] text-muted-foreground tabular-nums">{count.toLocaleString(i18n.language)}</span> : undefined}
+      placeholder={placeholder}
+      aria-label={t("Search networks")}
+      aria-keyshortcuts="/"
+      wrapperClassName="min-w-32 flex-1 basis-48"
+      className="text-base md:text-sm"
+    />
   )
 }
 

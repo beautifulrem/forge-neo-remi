@@ -6,8 +6,7 @@
 import { RotateCcw, Sparkles } from "@/components/icons"
 import { Suspense, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { TooltipButton } from "@/components/TooltipButton"
 import { retryableLazy } from "@/lib/retryable-lazy"
 
 const PupUpsamplerDialog = retryableLazy(() => import("./PupUpsamplerDialog"))
@@ -29,43 +28,22 @@ export function PupTrigger({ value, setValue, disabled }: { value: string; setVa
   return (
     <>
       {canQuickRevert ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("Revert upsampled prompt")}
-                disabled={disabled}
-                onClick={() => {
-                  setValue(previous)
-                  setPrevious(null)
-                  setApplied(null)
-                }}
-              />
-            }
-          >
-            <RotateCcw />
-          </TooltipTrigger>
-          <TooltipContent>{t("Revert upsampled prompt")}</TooltipContent>
-        </Tooltip>
-      ) : null}
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={t("Upsample prompt (PUP)")}
-              disabled={disabled}
-              onClick={openDialog}
-            />
-          }
+        <TooltipButton
+          size="icon-xs"
+          label={t("Revert upsampled prompt")}
+          disabled={disabled}
+          onClick={() => {
+            setValue(previous)
+            setPrevious(null)
+            setApplied(null)
+          }}
         >
-          <Sparkles />
-        </TooltipTrigger>
-        <TooltipContent>{t("Upsample prompt (PUP)")}</TooltipContent>
-      </Tooltip>
+          <RotateCcw />
+        </TooltipButton>
+      ) : null}
+      <TooltipButton size="icon-xs" label={t("Upsample prompt (PUP)")} disabled={disabled} onClick={openDialog}>
+        <Sparkles />
+      </TooltipButton>
       {loaded ? (
         <Suspense fallback={null}>
           <PupUpsamplerDialog

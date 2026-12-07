@@ -11,8 +11,7 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useClientOption } from "@/api/app-options"
 import { ConfirmDialog, preloadConfirmDialog } from "@/components/ConfirmDialog"
-import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { TooltipButton } from "@/components/TooltipButton"
 import { PromptField } from "@/features/prompt-editor/PromptField"
 import { StylesField } from "@/features/prompt-editor/styles/StylesField"
 import { findByInfotext } from "@/features/send-to/result-actions"
@@ -21,17 +20,6 @@ import { useForm, useFormState } from "@/ui/hooks"
 import { Slot } from "@/ui/layout/Slot"
 import type { MultiChoiceNode, TextNode } from "@/ui/schema"
 import { usePasteParameters } from "./paste-parameters"
-
-function IconAction({ label, onClick, onIntent, disabled, children }: { label: string; onClick: () => void; onIntent?: () => void; disabled?: boolean; children: React.ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label={label} onClick={onClick} onPointerEnter={onIntent} onFocus={onIntent} disabled={disabled} />}>
-        {children}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  )
-}
 
 export function PromptsPanel({ prompt, negative, styles }: { prompt: TextNode | null; negative: TextNode | null; styles: MultiChoiceNode | null }) {
   const { t } = useTranslation()
@@ -62,16 +50,17 @@ export function PromptsPanel({ prompt, negative, styles }: { prompt: TextNode | 
           onDropImage={(file) => void paste.fromImage(file)}
           actions={
             <>
-              <IconAction
+              <TooltipButton
+                size="icon-xs"
                 label={t("Read parameters from the prompt, or from the last generation when it is empty")}
                 disabled={safeGuard && negativeFilled}
                 onClick={() => void paste.fromText(String(store.getState().values.core?.[prompt.name] ?? ""))}
               >
                 <ClipboardPaste />
-              </IconAction>
-              <IconAction label={t("Clear prompts")} onClick={() => setConfirmClear(true)} onIntent={preloadConfirmDialog}>
+              </TooltipButton>
+              <TooltipButton size="icon-xs" label={t("Clear prompts")} onClick={() => setConfirmClear(true)} onIntent={preloadConfirmDialog}>
                 <Eraser />
-              </IconAction>
+              </TooltipButton>
             </>
           }
         />

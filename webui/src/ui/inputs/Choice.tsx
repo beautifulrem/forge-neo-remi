@@ -2,7 +2,7 @@ import { useRef } from "react"
 import { SearchSelect } from "@/components/SearchSelect"
 import { Segmented } from "@/components/Segmented"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { ParamField } from "../Field"
 import { useFieldParam } from "../hooks"
 import type { ChoiceNode, ChoiceOption } from "../schema"
@@ -74,23 +74,17 @@ export function Choice({ node }: { node: ChoiceNode }) {
     )
   } else if (options.length <= PLAIN_SELECT_MAX && !node.allow_custom) {
     control = (
-      <Select<Value>
-        items={options}
+      <OptionSelect<Value>
+        id={id}
+        options={options.map((o) => ({ value: o.value, label: o.label, title: o.hint }))}
         value={value}
-        onValueChange={(next) => next !== null && param.setValue(next)}
+        onValueChange={param.setValue}
         disabled={disabled}
-      >
-        <SelectTrigger id={id} aria-label={label ? undefined : fallbackName} {...aria} className="w-full">
-          <SelectValue placeholder={t("Select…")} />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map((option) => (
-            <SelectItem key={String(option.value)} value={option.value} title={option.hint}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        placeholder={t("Select…")}
+        aria-label={label ? undefined : fallbackName}
+        {...aria}
+        className="w-full"
+      />
     )
   } else {
     // SearchSelect works on strings; map numeric values through their string form.

@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { serverText } from "@/features/errors/error-text"
 import { cn } from "@/lib/utils"
@@ -189,23 +189,13 @@ export function PipelineStageCard({
         {stage.kind === "prompt_upsample" ? (
           <label className="flex flex-col gap-1">
             <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("PUP mode")}</span>
-            <Select
-              items={pupModeItems}
+            <OptionSelect
+              size="sm"
+              options={pupModeItems}
               value={String(stage.config?.mode ?? "auto")}
               disabled={!enabled}
-              onValueChange={(value) => value && onUpdate((prev) => ({ ...prev, config: { ...prev.config, mode: value } }))}
-            >
-              <SelectTrigger size="sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {pupModeItems.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              onValueChange={(value) => onUpdate((prev) => ({ ...prev, config: { ...prev.config, mode: value } }))}
+            />
           </label>
         ) : null}
 

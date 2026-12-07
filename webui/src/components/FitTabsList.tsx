@@ -7,7 +7,7 @@
  */
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
 import { TabsList } from "@/components/ui/tabs"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 
 export type FitTabOption<V extends string | number> = { value: V; label: string; icon?: ReactNode; disabled?: boolean }
@@ -48,7 +48,6 @@ export function FitTabsList<V extends string | number>(props: {
   const slot = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const compact = useOverflows(slot, list, props.options.map((o) => o.label).join("\u0000"))
-  const items = props.options.map((o) => ({ value: o.value, label: o.label }))
   return (
     <div ref={slot} className="relative min-w-0">
       {/* invisible, not removed: hidden tabs still name their panels (aria-labelledby) */}
@@ -63,19 +62,15 @@ export function FitTabsList<V extends string | number>(props: {
         </TabsList>
       </div>
       {compact ? (
-        <Select<V> items={items} value={props.value} onValueChange={(next) => next !== null && props.onValueChange(next)}>
-          <SelectTrigger aria-label={props["aria-label"]} className="w-full max-w-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent alignItemWithTrigger={false} align="start">
-            {props.options.map((option) => (
-              <SelectItem key={String(option.value)} value={option.value} disabled={option.disabled}>
-                {option.icon}
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <OptionSelect<V>
+          options={props.options}
+          value={props.value}
+          onValueChange={props.onValueChange}
+          aria-label={props["aria-label"]}
+          className="w-full max-w-sm"
+          alignItemWithTrigger={false}
+          align="start"
+        />
       ) : null}
     </div>
   )

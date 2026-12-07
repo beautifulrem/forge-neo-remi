@@ -33,7 +33,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { SearchInput } from "@/components/SearchInput"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Toggle } from "@/components/ui/toggle"
@@ -150,18 +150,7 @@ function History({ onView }: { onView: (job: Job, index: number) => void }) {
             { value: "stopped", label: t("Stopped") },
           ]}
         />
-        <Select items={tabs} value={tab} onValueChange={(value) => value !== null && setParams({ form: value })}>
-          <SelectTrigger size="sm" aria-label={t("Form")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {tabs.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <OptionSelect size="sm" options={tabs} value={tab} onValueChange={(value) => setParams({ form: value })} aria-label={t("Form")} />
       </div>
       {/* another filter's empty page says nothing about this one's: loading until it answers */}
       {failure ? (

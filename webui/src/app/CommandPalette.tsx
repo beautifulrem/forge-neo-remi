@@ -3,7 +3,6 @@ import { type RefObject, useId, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Search } from "@/components/icons"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { InputGroup, InputGroupAddon } from "@/components/ui/input-group"
 import { type Command, formatShortcut, useCommands } from "./commands"
 
 type IndexedCommand = { command: Command; label: string; score: number; index: number }
@@ -107,7 +106,8 @@ function CommandPaletteBody({ onClose, inputRef }: { onClose: () => void; inputR
   return (
     <div data-slot="command" className="flex min-h-0 size-full flex-col overflow-hidden rounded-xl! bg-popover p-1 text-popover-foreground">
       <div data-slot="command-input-wrapper" className="p-1 pb-0">
-        <InputGroup className="h-8! rounded-md! border-transparent bg-field shadow-none! *:data-[slot=input-group-addon]:pl-2!">
+        <div className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md bg-field px-2 text-muted-foreground">
+          <Search className="size-4 shrink-0 opacity-50" aria-hidden />
           <input
             ref={inputRef}
             type="text"
@@ -125,12 +125,9 @@ function CommandPaletteBody({ onClose, inputRef }: { onClose: () => void; inputR
             }}
             onKeyDown={handleKeyDown}
             placeholder={t("Type a command or search…")}
-            className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
           />
-          <InputGroupAddon>
-            <Search className="size-4 shrink-0 opacity-50" />
-          </InputGroupAddon>
-        </InputGroup>
+        </div>
       </div>
 
       <div

@@ -9,11 +9,10 @@ import { ExternalLink, Lock, Pin, RefreshCw, Undo2 } from "@/components/icons"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useStore } from "zustand"
+import { TooltipButton } from "@/components/TooltipButton"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { MODEL_BAR_KEYS, QUICKSETTINGS_KEY, setPinned, useIsPinned } from "@/features/quicksettings/pinned"
 import { cn } from "@/lib/utils"
 import { runAction } from "@/ui/actions"
@@ -27,29 +26,6 @@ import { setSettingsMode } from "./settings-filters"
 import type { SettingItem } from "./settings-model"
 import { discardChanges, SETTINGS_FORM, SETTINGS_OWNER, settingsForm, useSettingsEditor } from "./settings-store"
 
-
-function RowAction(props: { label: string; onClick: () => void; children: React.ReactNode; pressed?: boolean; disabled?: boolean }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={props.label}
-            aria-pressed={props.pressed}
-            disabled={props.disabled}
-            onClick={props.onClick}
-            className={cn("text-muted-foreground", PRESSED_TINT_CLASS)}
-          />
-        }
-      >
-        {props.children}
-      </TooltipTrigger>
-      <TooltipContent>{props.label}</TooltipContent>
-    </Tooltip>
-  )
-}
 
 function useUnsaved(key: string): boolean {
   const value = useStore(settingsForm, (s) => s.values[SETTINGS_OWNER]?.[key])
@@ -165,31 +141,35 @@ function SettingActions({ node }: { node: SettingNode }) {
   return (
     <div className="flex shrink-0 items-center gap-0.5 pt-0.5 opacity-70 transition-opacity group-focus-within/setting:opacity-100 group-hover/setting:opacity-100">
       {unsaved ? (
-        <RowAction label={t("Revert {{label}}", { label })} onClick={() => discardChanges([key])}>
+        <TooltipButton size="icon-xs" label={t("Revert {{label}}", { label })} onClick={() => discardChanges([key])} className="text-muted-foreground">
           <Undo2 />
-        </RowAction>
+        </TooltipButton>
       ) : null}
       {node.refresh ? (
-        <RowAction
+        <TooltipButton
+          size="icon-xs"
           label={t("Refresh the choices of {{label}}", { label })}
           disabled={refreshing}
+          className="text-muted-foreground"
           onClick={() => {
             setRefreshing(true)
             void runAction({ store: settingsForm, tab: SETTINGS_FORM }, SETTINGS_OWNER, `refresh:${key}`).finally(() => setRefreshing(false))
           }}
         >
           <RefreshCw className={cn(refreshing && "animate-spin")} />
-        </RowAction>
+        </TooltipButton>
       ) : null}
       {MODEL_BAR_KEYS.has(key) ? null : (
-        <RowAction
+        <TooltipButton
+          size="icon-xs"
           // a toggle: one name, the pressed tint says the setting is pinned
           label={t("Pin {{label}} to quick settings", { label })}
           pressed={pinned}
           onClick={() => void setPinned(key, !pinned)}
+          className={cn("text-muted-foreground", PRESSED_TINT_CLASS)}
         >
           <Pin />
-        </RowAction>
+        </TooltipButton>
       )}
     </div>
   )

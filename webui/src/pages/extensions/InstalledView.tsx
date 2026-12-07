@@ -5,7 +5,7 @@
  * apart; built-in ones cannot be uninstalled.
  */
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { ArrowUpCircle, Check, ChevronDown, CircleAlert, ExternalLink, GitBranch, Loader2, Ellipsis, RefreshCw, Search, Trash2, X } from "@/components/icons"
+import { ArrowUpCircle, Check, ChevronDown, CircleAlert, ExternalLink, GitBranch, Loader2, Ellipsis, RefreshCw, Trash2, X } from "@/components/icons"
 import { useEffect, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -13,6 +13,7 @@ import { create } from "zustand"
 import { api } from "@/api/endpoints"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { queryClient } from "@/api/queries"
+import { SearchInput } from "@/components/SearchInput"
 import { Segmented } from "@/components/Segmented"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import { Badge } from "@/components/ui/badge"
@@ -21,7 +22,6 @@ import { webUrl } from "@/ui/rich-text"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
@@ -340,12 +340,14 @@ export function InstalledView() {
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <InputGroup className="h-7 min-w-44 flex-1 sm:max-w-xs">
-          <InputGroupAddon>
-            <Search aria-hidden />
-          </InputGroupAddon>
-          <InputGroupInput className="h-full" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("Filter extensions")} aria-label={t("Filter extensions")} />
-        </InputGroup>
+        <SearchInput
+          value={query}
+          onValueChange={setQuery}
+          placeholder={t("Filter extensions")}
+          aria-label={t("Filter extensions")}
+          wrapperClassName="min-w-44 flex-1 sm:max-w-xs"
+          className="text-base md:text-sm"
+        />
         <div className="flex items-center gap-2">
           <span id="disable-all-label" className="text-xs text-muted-foreground">
             {t("Disable all extensions")}

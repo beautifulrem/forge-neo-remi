@@ -12,9 +12,8 @@ import { api } from "@/api/endpoints"
 import { schemaQuery } from "@/api/queries"
 import type { Job, JobStatus } from "@/api/types"
 import { LoadMoreStatus } from "@/components/LoadMoreStatus"
+import { TooltipButton } from "@/components/TooltipButton"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { jobErrorText } from "@/features/errors/error-text"
 import { cn } from "@/lib/utils"
 import { schemaIndex } from "@/ui/tab"
@@ -32,19 +31,6 @@ const STATUS: Record<JobStatus, { label: string; icon: typeof CircleCheck; tone:
 }
 
 const THUMBS = 4
-
-function IconAction(props: { label: string; onClick: () => void; children: React.ReactNode; disabled?: boolean; pressed?: boolean; className?: string }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<Button variant="ghost" size="icon-sm" aria-label={props.label} aria-pressed={props.pressed} disabled={props.disabled} onClick={props.onClick} className={props.className} />}
-      >
-        {props.children}
-      </TooltipTrigger>
-      <TooltipContent>{props.label}</TooltipContent>
-    </Tooltip>
-  )
-}
 
 /**
  * An output thumbnail; an image deleted since (e.g. from the gallery) shows a placeholder, not a broken image.
@@ -151,18 +137,18 @@ function HistoryRow({ job, onView }: { job: Job; onView: (job: Job, index: numbe
         ) : null}
       </div>
       <div className="flex shrink-0 flex-col items-end justify-between gap-0.5 self-stretch sm:flex-row sm:items-center sm:self-auto">
-        <IconAction label={t("Star")} pressed={job.starred} onClick={() => void starJob(job, !job.starred)}>
+        <TooltipButton label={t("Star")} pressed={job.starred} onClick={() => void starJob(job, !job.starred)}>
           <Star className={cn(job.starred && "fill-star text-star")} />
-        </IconAction>
-        <IconAction label={t("Queue again")} disabled={!job.replayable} onClick={() => void requeue(job)}>
+        </TooltipButton>
+        <TooltipButton label={t("Queue again")} disabled={!job.replayable} onClick={() => void requeue(job)}>
           <RotateCw />
-        </IconAction>
-        <IconAction label={t("Open in its form")} onClick={() => void openJob(job.id)}>
+        </TooltipButton>
+        <TooltipButton label={t("Open in its form")} onClick={() => void openJob(job.id)}>
           <FileInput />
-        </IconAction>
-        <IconAction label={t("Remove from history")} className="hover:text-destructive" onClick={() => void removeJob(job)}>
+        </TooltipButton>
+        <TooltipButton label={t("Remove from history")} className="hover:text-destructive" onClick={() => void removeJob(job)}>
           <Trash2 />
-        </IconAction>
+        </TooltipButton>
       </div>
     </div>
   )

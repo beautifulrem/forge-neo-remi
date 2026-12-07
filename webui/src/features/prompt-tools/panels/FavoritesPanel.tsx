@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { type Collection, type Favorite, type FavoriteKind, type FavoritesExport, promptToolsApi } from "../api"
@@ -230,18 +230,14 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
             </span>
           ) : (
             <>
-              <Select<Filter> items={filterOptions} value={filter} onValueChange={(next) => next !== null && setFilter(next)}>
-                <SelectTrigger size="sm" aria-label={t("Collection")} className="min-w-0 flex-1">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {filterOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <OptionSelect<Filter>
+                size="sm"
+                options={filterOptions}
+                value={filter}
+                onValueChange={setFilter}
+                aria-label={t("Collection")}
+                className="min-w-0 flex-1"
+              />
               <Action label={t("New collection")} onClick={() => setCollectionForm("new")}>
                 <FolderPlus />
               </Action>

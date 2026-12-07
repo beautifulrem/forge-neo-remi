@@ -12,7 +12,7 @@ import { SearchInput } from "@/components/SearchInput"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useFittingPlaceholder } from "@/lib/use-fitting-placeholder"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { Toggle } from "@/components/ui/toggle"
 import { FIELD_BUTTON_CLASS } from "@/components/ui/select-styles"
 import { cn } from "@/lib/utils"
@@ -22,23 +22,6 @@ import { galleryFacetsQuery } from "./queries"
 import { isComposing } from "@/lib/ime"
 
 const ALL = "__all__"
-
-function PlainSelect<V extends string>(props: { value: V; onChange: (value: V) => void; options: { value: V; label: string }[]; label: string; className?: string }) {
-  return (
-    <Select<V> items={props.options} value={props.value} onValueChange={(next) => next !== null && props.onChange(next)}>
-      <SelectTrigger size="sm" aria-label={props.label} className={props.className}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {props.options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
 
 /** The search box commits 300 ms after typing stops (or on Enter). */
 function SearchBox() {
@@ -127,10 +110,11 @@ function ViewControls({ stacked = false }: { stacked?: boolean }) {
     {
       label: t("Sort"),
       control: (
-        <PlainSelect
-          label={t("Sort")}
+        <OptionSelect
+          size="sm"
+          aria-label={t("Sort")}
           value={view.sort}
-          onChange={(sort) => view.set({ sort })}
+          onValueChange={(sort) => view.set({ sort })}
           options={(Object.keys(SORT_LABELS) as GallerySort[]).map((value) => ({ value, label: t(SORT_LABELS[value]) }))}
           className={stacked ? "w-full" : undefined}
         />
@@ -217,10 +201,11 @@ export function GalleryToolbar() {
           aria-label={t("Filters")}
           className="-mx-3 flex items-center gap-1.5 px-3 *:shrink-0 @6xl/gallerybar:mx-0 @6xl/gallerybar:flex-1 @6xl/gallerybar:overflow-visible @6xl/gallerybar:px-0"
         >
-          <PlainSelect
-            label={t("Form or folder")}
+          <OptionSelect
+            size="sm"
+            aria-label={t("Form or folder")}
             value={view.category ?? ALL}
-            onChange={(value) => view.set({ category: value === ALL ? null : (value as GalleryCategory) })}
+            onValueChange={(value) => view.set({ category: value === ALL ? null : (value as GalleryCategory) })}
             options={[
               { value: ALL, label: t("All images") },
               ...categories.filter((entry) => entry.count > 0 || entry.name === view.category).map((entry) => ({ value: entry.name, label: `${t(CATEGORY_LABELS[entry.name as GalleryCategory] ?? entry.name)} · ${entry.count}` })),

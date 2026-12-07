@@ -20,7 +20,7 @@ import { useSession } from "@/api/session"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { requestServerCommand } from "@/features/server-control/server-control"
 import { cn } from "@/lib/utils"
@@ -190,18 +190,15 @@ function CheckpointHashes() {
         ) : null
       }
     >
-      <Select<number> items={THREADS.map((value) => ({ value, label: t("{{count}} at a time", { count: value }) }))} value={threads} onValueChange={(value) => value && setThreads(value)} disabled={running}>
-        <SelectTrigger size="sm" aria-label={t("Checkpoints hashed at once")} className="min-w-32">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {THREADS.map((value) => (
-            <SelectItem key={value} value={value}>
-              {t("{{count}} at a time", { count: value })}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <OptionSelect<number>
+        size="sm"
+        options={THREADS.map((value) => ({ value, label: t("{{count}} at a time", { count: value }) }))}
+        value={threads}
+        onValueChange={setThreads}
+        disabled={running}
+        aria-label={t("Checkpoints hashed at once")}
+        className="min-w-32"
+      />
       <Button variant="outline" size="sm" disabled={running || start.isPending} onClick={() => start.mutate()}>
         {running ? <Hourglass aria-hidden /> : start.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Fingerprint aria-hidden />}
         {t("Hash all checkpoints")}

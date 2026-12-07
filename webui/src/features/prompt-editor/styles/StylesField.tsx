@@ -9,8 +9,7 @@ import { Suspense, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
-import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { TooltipButton } from "@/components/TooltipButton"
 import { useForm, useFormState } from "@/ui/hooks"
 import { RenderNode } from "@/ui/Renderer"
 import type { MultiChoiceNode } from "@/ui/schema"
@@ -25,17 +24,6 @@ type StylesFieldProps = {
 }
 
 const StyleEditorDialog = retryableLazy(() => import("./StyleEditorDialog").then((m) => ({ default: m.StyleEditorDialog })))
-
-function ToolButton({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<Button variant="outline" size="icon" aria-label={label} onClick={onClick} disabled={disabled} className="shrink-0" />}>
-        {children}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  )
-}
 
 export function StylesField({ node, prompt = "prompt", negative = "negative_prompt" }: StylesFieldProps) {
   const { t } = useTranslation()
@@ -70,10 +58,13 @@ export function StylesField({ node, prompt = "prompt", negative = "negative_prom
       <div className="min-w-0 flex-1">
         <RenderNode node={node} />
       </div>
-      <ToolButton label={t("Apply the selected styles to the prompts")} onClick={() => void materialize()} disabled={count === 0}>
+      <TooltipButton variant="outline" size="icon" className="shrink-0" label={t("Apply the selected styles to the prompts")} onClick={() => void materialize()} disabled={count === 0}>
         <Stamp />
-      </ToolButton>
-      <ToolButton
+      </TooltipButton>
+      <TooltipButton
+        variant="outline"
+        size="icon"
+        className="shrink-0"
         label={t("Edit styles")}
         onClick={() => {
           setEditing(true)
@@ -81,7 +72,7 @@ export function StylesField({ node, prompt = "prompt", negative = "negative_prom
         }}
       >
         <Pencil />
-      </ToolButton>
+      </TooltipButton>
       {editorMounted ? (
         <Suspense fallback={null}>
           <StyleEditorDialog

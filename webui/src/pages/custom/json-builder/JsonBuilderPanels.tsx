@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { NumberField } from "@/components/ui/number-field"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { downloadJson } from "@/lib/download"
 import { cn } from "@/lib/utils"
@@ -109,18 +109,13 @@ export function ResolutionSection() {
           <span id={`${id}-ar`} className="text-[0.8rem] font-medium text-foreground/85">
             {t("Aspect ratio")}
           </span>
-          <Select<AspectRatio> items={ASPECT_RATIOS.map((value) => ({ value, label: value }))} value={ar} onValueChange={(next) => next !== null && set({ ar: next })}>
-            <SelectTrigger aria-labelledby={`${id}-ar`} className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ASPECT_RATIOS.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {value}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <OptionSelect<AspectRatio>
+            options={ASPECT_RATIOS.map((value) => ({ value, label: value }))}
+            value={ar}
+            onValueChange={(next) => set({ ar: next })}
+            aria-labelledby={`${id}-ar`}
+            className="w-full"
+          />
         </div>
         <Button variant="secondary" className="flex-1 basis-auto" onClick={applyMp}>
           <Ratio aria-hidden />
@@ -298,7 +293,6 @@ export function VglSettings({ id }: { id: string }) {
   const { t } = useTranslation()
   const vgl = useBuilder((s) => s.vgl)
   const setVgl = useBuilder((s) => s.setVgl)
-  const mediumItems = VGL_STYLE_MEDIUMS.map((value) => ({ value, label: value }))
 
   return (
     <div data-slot="vgl-schema-controls" className="flex flex-col gap-2.5">
@@ -313,18 +307,14 @@ export function VglSettings({ id }: { id: string }) {
           <span id={`${id}-vgl-medium`} className="text-[0.8rem] font-medium text-foreground/85">
             {t("Style medium")}
           </span>
-          <Select<string> items={mediumItems} value={vgl.styleMedium} onValueChange={(next) => next && setVgl({ styleMedium: next })}>
-            <SelectTrigger aria-labelledby={`${id}-vgl-medium`} size="sm" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {mediumItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <OptionSelect
+            size="sm"
+            options={VGL_STYLE_MEDIUMS.map((value) => ({ value, label: value }))}
+            value={vgl.styleMedium}
+            onValueChange={(next) => setVgl({ styleMedium: next })}
+            aria-labelledby={`${id}-vgl-medium`}
+            className="w-full"
+          />
         </div>
         <div className="flex min-w-0 flex-col gap-1">
           <FieldLabel htmlFor={`${id}-vgl-light`}>{t("Lighting")}</FieldLabel>

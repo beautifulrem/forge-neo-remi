@@ -5,11 +5,11 @@
  * `applicable === false` for the active model, and the selectable-script choice.
  */
 import { Collapsible } from "@base-ui/react/collapsible"
-import { ChevronDown, Info, ListFilter, RotateCcw, Search } from "@/components/icons"
+import { ChevronDown, Info, ListFilter, RotateCcw } from "@/components/icons"
 import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { SearchInput } from "@/components/SearchInput"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { FIELD_BUTTON_CLASS } from "@/components/ui/select-styles"
 import { Toggle } from "@/components/ui/toggle"
 import { cn } from "@/lib/utils"
@@ -206,17 +206,14 @@ export function ScriptsPanel({ schema, scriptChoice }: { schema: TabSchema; scri
           </div>
           <Collapsible.Panel className="flex flex-col gap-2">
             <div className="flex items-center gap-1.5">
-              <div className="relative min-w-0 flex-1">
-                <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t("Filter extensions…")}
-                  aria-label={t("Filter extensions")}
-                  className="h-8 pl-7"
-                />
-              </div>
+              <SearchInput
+                value={query}
+                onValueChange={setQuery}
+                placeholder={t("Filter extensions…")}
+                aria-label={t("Filter extensions")}
+                wrapperClassName="min-w-0 flex-1"
+                className="h-8 text-base md:text-sm"
+              />
               <Toggle
                 pressed={onlyModified}
                 onPressedChange={setOnlyModified}

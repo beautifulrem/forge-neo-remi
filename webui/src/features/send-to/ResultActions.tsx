@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { clientOption } from "@/api/app-options"
 import type { FormTab } from "@/api/types"
+import { TooltipButton } from "@/components/TooltipButton"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -18,36 +19,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { copyText, downloadFile, openInNewTab } from "@/features/gallery/files"
 import { type ResultItem, useSession } from "@/features/gallery/session-store"
 import { ON_BACKDROP } from "@/features/lightbox/tone"
 import { upscaleResult } from "@/features/progress/run-controller"
 import { applyParameters, reuseSeed, saveResults, sendToReferenceWithFeedback, sendWithFeedback } from "./result-actions"
-
-function Action(props: { label: string; shortcut?: string; onClick: () => void; disabled?: boolean; children: ReactNode; tone?: "light"; className?: string }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={props.label}
-            aria-keyshortcuts={props.shortcut}
-            onClick={props.onClick}
-            disabled={props.disabled}
-            className={cn(props.tone === "light" && ON_BACKDROP, props.className)}
-          />
-        }
-      >
-        {props.children}
-      </TooltipTrigger>
-      <TooltipContent>{props.label}</TooltipContent>
-    </Tooltip>
-  )
-}
 
 type ResultActionsProps = {
   item: ResultItem | null
@@ -123,9 +100,9 @@ export function ResultActions({ item, tab, tone, removable = true, upscalable = 
 
   return (
     <div role="toolbar" aria-label={t("Image actions")} className={cn("flex items-center gap-0.5", className)}>
-      <Action label={t("Download")} shortcut="S" tone={tone} disabled={disabled} onClick={() => item && downloadFile(item.fileId)}>
+      <TooltipButton label={t("Download")} shortcut="S" className={cn(tone === "light" && ON_BACKDROP)} disabled={disabled} onClick={() => item && downloadFile(item.fileId)}>
         <Download />
-      </Action>
+      </TooltipButton>
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -159,9 +136,15 @@ export function ResultActions({ item, tab, tone, removable = true, upscalable = 
       </DropdownMenu>
       {divider}
       {secondary.map((action) => (
-        <Action key={action.label} label={action.label} tone={tone} disabled={action.disabled} onClick={action.run} className={cn(collapsible && "hidden @[34rem]/actions:inline-flex")}>
+        <TooltipButton
+          key={action.label}
+          label={action.label}
+          disabled={action.disabled}
+          onClick={action.run}
+          className={cn(tone === "light" && ON_BACKDROP, collapsible && "hidden @[34rem]/actions:inline-flex")}
+        >
           {action.icon}
-        </Action>
+        </TooltipButton>
       ))}
       {collapsible ? (
         <DropdownMenu>
@@ -236,9 +219,9 @@ export function ResultActions({ item, tab, tone, removable = true, upscalable = 
       {removable ? (
         <>
           {divider}
-          <Action label={t("Remove from history")} tone={tone} disabled={disabled} onClick={() => item && useSession.getState().remove(item.key)}>
+          <TooltipButton label={t("Remove from history")} className={cn(tone === "light" && ON_BACKDROP)} disabled={disabled} onClick={() => item && useSession.getState().remove(item.key)}>
             <Trash2 />
-          </Action>
+          </TooltipButton>
         </>
       ) : null}
     </div>

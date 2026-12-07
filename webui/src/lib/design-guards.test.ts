@@ -138,11 +138,10 @@ describe("pressed toggles", () => {
 
 describe("button washes", () => {
   /** The kit's buttons, by component, with the variant each draws when none is given. */
-  const BUTTON_VARIANT: Record<string, string> = { Button: "default", InputGroupButton: "ghost", AlertDialogCancel: "outline" }
+  const BUTTON_VARIANT: Record<string, string> = { Button: "default", TooltipButton: "ghost", AlertDialogCancel: "outline" }
   /** The app's own buttons that pass their `className` to a kit button of one variant, by the file defining them. */
   const WRAPPERS = [
     { name: "IconButton", file: "canvas/ui/controls.tsx", variant: "ghost" },
-    { name: "Action", file: "features/send-to/ResultActions.tsx", variant: "ghost" },
   ]
   /** The variants whose kit classes carry a `dark:` wash, and which: the fill too, or the hover only. */
   const DARK_FILL = new Set(["outline", "destructive"])
@@ -223,7 +222,7 @@ describe("floating lists", () => {
     // A max-h of their own replaces the base --available-height (cn keeps the caller's): it must
     // still take that room into account, or the popup runs off a short window instead of scrolling.
     const tags = occurrences(CONTENT)
-    expect(tags.length).toBeGreaterThan(50)
+    expect(tags.length).toBeGreaterThan(35)
     const capped = tags.filter(({ match }) => /\bmax-h-[[(]/.test(match))
     expect(capped.filter(({ match }) => !match.includes("--available-height"))).toEqual([])
   })

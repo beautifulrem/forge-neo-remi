@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { usePopupTooltip } from "@/components/popup-tooltip"
+import { TooltipButton } from "@/components/TooltipButton"
 import { Spinner } from "@/components/ui/spinner"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -47,29 +48,6 @@ const LANGUAGE_NAMES: Record<string, string> = {
   de: "German",
   fr: "French",
   es: "Spanish",
-}
-
-function ToolButton({ label, pressed, disabled, onClick, children }: { label: string; pressed?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={label}
-            aria-pressed={pressed}
-            disabled={disabled}
-            onClick={onClick}
-            className={cn("text-muted-foreground", PRESSED_TINT_CLASS)}
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  )
 }
 
 /** A bar button opening a panel in a popover. */
@@ -217,12 +195,14 @@ export default function PromptToolbar(props: PromptToolbarProps) {
   return (
     <div role="group" aria-label={t("Prompt tools")} className="-mt-0.5 flex min-h-6 flex-wrap items-center gap-0.5">
       {/* a toggle: one name, the pressed tint says the tags show */}
-      <ToolButton label={t("Show as tags")} pressed={chips} onClick={() => setView(viewKey, chips ? "text" : "chips")}>
+      <TooltipButton size="icon-xs" label={t("Show as tags")} pressed={chips} onClick={() => setView(viewKey, chips ? "text" : "chips")} className={cn("text-muted-foreground", PRESSED_TINT_CLASS)}>
         <Tags />
-      </ToolButton>
-      <ToolButton
+      </TooltipButton>
+      <TooltipButton
+        size="icon-xs"
         label={t("Tidy up the separators")}
         disabled={props.disabled || !props.value.trim()}
+        className="text-muted-foreground"
         onClick={() => {
           const tidy = tidyPrompt(props.value)
           if (tidy === props.value) {
@@ -234,7 +214,7 @@ export default function PromptToolbar(props: PromptToolbarProps) {
         }}
       >
         <BrushCleaning />
-      </ToolButton>
+      </TooltipButton>
       {config.tools.groups ? (
         <PanelTool label={t("Quick tags")} icon={<LayoutGrid />} disabled={props.disabled} wide>
           {(close) => <GroupsPanel {...panel(close)} />}

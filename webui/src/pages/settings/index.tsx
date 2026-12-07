@@ -9,7 +9,7 @@
  * The search and filter also survive leaving the page (`settings-filters.ts`).
  */
 import { useQuery } from "@tanstack/react-query"
-import { Download, Ellipsis, FileUp, ListTree, Lock, RefreshCw, Search, Settings as SettingsIcon, X } from "@/components/icons"
+import { Download, Ellipsis, FileUp, ListTree, Lock, RefreshCw, Settings as SettingsIcon } from "@/components/icons"
 import { Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -19,6 +19,7 @@ import { navigate, type Route } from "@/app/router"
 import { useLoadFailure } from "@/api/load-failure"
 import { RetryButton } from "@/components/LoadFailed"
 import { PagePlaceholder } from "@/components/PagePlaceholder"
+import { SearchInput } from "@/components/SearchInput"
 import { Segmented } from "@/components/Segmented"
 import { Button } from "@/components/ui/button"
 import {
@@ -28,8 +29,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
-import { Kbd } from "@/components/ui/kbd"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { modalOpen } from "@/lib/modal-open"
@@ -281,37 +280,19 @@ export default function SettingsPage({ route }: { route: Route }) {
               <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label={t("Settings sections")} onClick={() => setNavOpen(true)}>
                 <ListTree />
               </Button>
-              <InputGroup className="h-7 max-w-md min-w-48 flex-1">
-                <InputGroupAddon>
-                  <Search aria-hidden />
-                </InputGroupAddon>
-                <InputGroupInput
-                  ref={searchRef}
-                  type="search"
-                  className="h-full [&::-webkit-search-cancel-button]:hidden"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape" && query) {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      setQuery("")
-                    }
-                  }}
-                  placeholder={searchHint}
-                  aria-label={t("Search settings")}
-                  aria-controls="settings-results"
-                />
-                <InputGroupAddon align="inline-end">
-                  {query ? (
-                    <InputGroupButton size="icon-xs" aria-label={t("Clear search")} onClick={() => setQuery("")}>
-                      <X />
-                    </InputGroupButton>
-                  ) : (
-                    <Kbd className="hidden sm:inline-flex touch-only:hidden!">/</Kbd>
-                  )}
-                </InputGroupAddon>
-              </InputGroup>
+              <SearchInput
+                ref={searchRef}
+                value={query}
+                onValueChange={setQuery}
+                escapeClears
+                clearLabel={t("Clear search")}
+                shortcut="/"
+                placeholder={searchHint}
+                aria-label={t("Search settings")}
+                aria-controls="settings-results"
+                wrapperClassName="max-w-md min-w-48 flex-1"
+                className="text-base md:text-sm"
+              />
               <Segmented options={filterOptions} value={mode} onValueChange={setMode} aria-label={t("Show")} size="sm" className="w-auto shrink-0" />
               <span className="sr-only" role="status" aria-live="polite">
                 {filtering ? t("{{count}} settings found", { count: sections.reduce((n, s) => n + s.count, 0) }) : ""}

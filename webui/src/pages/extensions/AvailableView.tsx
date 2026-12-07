@@ -7,7 +7,7 @@
  */
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Check, Download, ExternalLink, Loader2, Package, Search, Star } from "@/components/icons"
+import { Check, Download, ExternalLink, Loader2, Package, Star } from "@/components/icons"
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import type { TFunction } from "i18next"
@@ -17,13 +17,13 @@ import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
 import { LoadFailed } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
+import { SearchInput } from "@/components/SearchInput"
 import { Segmented } from "@/components/Segmented"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OptionSelect } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
 import { requestServerCommand } from "@/features/server-control/server-control"
@@ -322,24 +322,22 @@ export function AvailableView() {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="h-7 max-w-sm min-w-48 flex-1">
-              <InputGroupAddon>
-                <Search aria-hidden />
-              </InputGroupAddon>
-              <InputGroupInput className="h-full" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("Search extensions")} aria-label={t("Search extensions")} />
-            </InputGroup>
-            <Select<IndexSort> items={SORTS.map((value) => ({ value, label: t(SORT_LABELS[value]) }))} value={sort} onValueChange={(value) => value && setParams({ sort: value })}>
-              <SelectTrigger size="sm" aria-label={t("Sort order")} className="min-w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {SORTS.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {t(SORT_LABELS[value])}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchInput
+              value={query}
+              onValueChange={setQuery}
+              placeholder={t("Search extensions")}
+              aria-label={t("Search extensions")}
+              wrapperClassName="max-w-sm min-w-48 flex-1"
+              className="text-base md:text-sm"
+            />
+            <OptionSelect<IndexSort>
+              size="sm"
+              options={SORTS.map((value) => ({ value, label: t(SORT_LABELS[value]) }))}
+              value={sort}
+              onValueChange={(value) => setParams({ sort: value })}
+              aria-label={t("Sort order")}
+              className="min-w-40"
+            />
             <Toggle size="sm" pressed={recentOnly} onPressedChange={(pressed) => setParams({ recent: pressed ? "1" : "0" })} title={t("Only extensions updated after {{date}}", { date: RECENT_SINCE })} className={cn(FIELD_BUTTON_CLASS, "h-7 px-2 text-xs")}>
               {t("2025+")}
             </Toggle>

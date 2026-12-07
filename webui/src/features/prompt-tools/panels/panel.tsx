@@ -1,10 +1,8 @@
 /** Shared pieces of the prompt tools panels. */
-import { Search, X } from "@/components/icons"
 import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
+import { SearchInput } from "@/components/SearchInput"
 import { Button } from "@/components/ui/button"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
-import { cn } from "@/lib/utils"
 
 export function PanelAction({ label, onClick, children, disabled }: { label: string; onClick: () => void; children: ReactNode; disabled?: boolean }) {
   return (
@@ -26,18 +24,14 @@ export function PanelHeader({ title, children }: { title: string; children?: Rea
 export function SearchBox({ value, onChange, placeholder, className }: { value: string; onChange: (value: string) => void; placeholder: string; className?: string }) {
   const { t } = useTranslation()
   return (
-    <InputGroup className={cn("h-8", className)}>
-      <InputGroupAddon>
-        <Search aria-hidden />
-      </InputGroupAddon>
-      <InputGroupInput type="search" value={value} placeholder={placeholder} aria-label={placeholder} onChange={(event) => onChange(event.target.value)} />
-      {value ? (
-        <InputGroupAddon align="inline-end">
-          <InputGroupButton size="icon-xs" aria-label={t("Clear the search")} onClick={() => onChange("")}>
-            <X />
-          </InputGroupButton>
-        </InputGroupAddon>
-      ) : null}
-    </InputGroup>
+    <SearchInput
+      value={value}
+      onValueChange={onChange}
+      placeholder={placeholder}
+      aria-label={placeholder}
+      clearLabel={t("Clear the search")}
+      wrapperClassName={className}
+      className="h-8 text-base md:text-sm"
+    />
   )
 }

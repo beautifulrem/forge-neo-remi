@@ -215,10 +215,70 @@ function deferred<K extends keyof typeof Impl>(name: K): (typeof Impl)[K] {
 const SelectContent = deferred("SelectContent")
 const SelectItem = deferred("SelectItem")
 
+type SelectOption<V extends string | number> = {
+  value: V
+  label: string
+  icon?: React.ReactNode
+  disabled?: boolean
+  title?: string
+}
+
+type OptionSelectProps<V extends string | number> = {
+  options: readonly SelectOption<V>[]
+  value: V | null
+  onValueChange: (value: V) => void
+  size?: "sm" | "default"
+  placeholder?: React.ReactNode
+  disabled?: boolean
+  align?: "start" | "center" | "end"
+  alignItemWithTrigger?: boolean
+  id?: string
+  title?: string
+  className?: string
+  "aria-label"?: string
+  "aria-labelledby"?: string
+  "aria-describedby"?: string
+  "aria-invalid"?: boolean
+}
+
+/** Lazy `<Select>` for a flat list of `{ value, label }` options. */
+function OptionSelect<V extends string | number>({
+  options,
+  value,
+  onValueChange,
+  size = "default",
+  placeholder,
+  disabled,
+  align,
+  alignItemWithTrigger,
+  id,
+  title,
+  className,
+  ...aria
+}: OptionSelectProps<V>) {
+  return (
+    <Select<V> items={options} value={value} onValueChange={(next) => next !== null && onValueChange(next)} disabled={disabled}>
+      <SelectTrigger id={id} size={size} title={title} className={className} {...aria}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent align={align} alignItemWithTrigger={alignItemWithTrigger}>
+        {options.map((option) => (
+          <SelectItem key={String(option.value)} value={option.value} disabled={option.disabled} title={option.title}>
+            {option.icon}
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
 export {
+  OptionSelect,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  type SelectOption,
 }
