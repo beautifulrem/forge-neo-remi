@@ -418,12 +418,11 @@ class ChainStore(SqliteStore):
         assert created is not None
         return created
 
+    _CHAIN_COLS = "id, name, status, current_stage, priority, user, model_fingerprint, error, created, updated, started, finished"
+
     def get_chain(self, chain_id: str) -> JobChain | None:
         with self._lock:
-            row = self._db.execute(
-                "SELECT id, name, status, current_stage, priority, user, model_fingerprint, error, created, updated, started, finished FROM chains WHERE id = ?",
-                (chain_id,),
-            ).fetchone()
+            row = self._db.execute(f"SELECT {self._CHAIN_COLS} FROM chains WHERE id = ?", (chain_id,)).fetchone()
             return self._row_to_chain(row, self._load_stages([chain_id])[chain_id]) if row is not None else None
 
     def list_chains(self, *, status: str | None = None, cursor: str | None = None, limit: int = 50) -> tuple[list[JobChain], str | None, int]:
@@ -445,13 +444,19 @@ class ChainStore(SqliteStore):
         with self._lock:
             total = self._db.execute(f"SELECT COUNT(*) FROM chains WHERE {filters}", args).fetchone()[0]
             rows = self._db.execute(
-                f"SELECT id, name, status, current_stage, priority, user, model_fingerprint, error, created, updated, started, finished FROM chains WHERE {page_where} ORDER BY created DESC, id DESC LIMIT ?",
+                f"SELECT {self._CHAIN_COLS} FROM chains WHERE {page_where} ORDER BY created DESC, id DESC LIMIT ?",
                 [*page_args, limit + 1],
             ).fetchall()
             stages = self._load_stages([row[0] for row in rows[:limit]])
             items = [self._row_to_chain(row, stages[row[0]]) for row in rows[:limit]]
         next_cursor = encode_cursor(repr(items[-1].created), items[-1].id) if len(rows) > limit and items else None
         return items, next_cursor, int(total)
+
+    @staticmethod
+    def _build_updates(updates: Sequence[tuple[str, Any]]) -> tuple[list[str], list[Any]]:
+        sets = [f"{col} = ?" for col, val in updates if val is not ...]
+        args = [val for _col, val in updates if val is not ...]
+        return sets, args
 
     def update_chain(
         self,
@@ -464,23 +469,17 @@ class ChainStore(SqliteStore):
         started: Any = ...,
         finished: Any = ...,
     ) -> JobChain | None:
-        sets = ["updated = ?"]
-        args: list[Any] = [time.time()]
-        updates = (
+        sets, args = self._build_updates((
+            ("updated", time.time()),
             ("status", status if status is not None else ...),
             ("current_stage", int(current_stage) if current_stage is not None else ...),
             ("model_fingerprint", model_fingerprint if model_fingerprint is not None else ...),
             ("error", error),
             ("started", started),
             ("finished", finished),
-        )
-        for col, value in updates:
-            if value is not ...:
-                sets.append(f"{col} = ?")
-                args.append(value)
-        args.append(chain_id)
+        ))
         with self._lock:
-            self._db.execute(f"UPDATE chains SET {', '.join(sets)} WHERE id = ?", args)
+            self._db.execute(f"UPDATE chains SET {', '.join(sets)} WHERE id = ?", [*args, chain_id])
         return self.get_chain(chain_id)
 
     def replace_stages(self, chain_id: str, stages: Sequence[StageSpec]) -> None:
@@ -539,9 +538,7 @@ class ChainStore(SqliteStore):
         started: Any = ...,
         finished: Any = ...,
     ) -> None:
-        sets: list[str] = []
-        args: list[Any] = []
-        updates = (
+        sets, args = self._build_updates((
             ("status", status if status is not None else ...),
             ("stage_hash", stage_hash),
             ("cached", int(cached) if cached is not None else ...),
@@ -552,16 +549,11 @@ class ChainStore(SqliteStore):
             ("error", error),
             ("started", started),
             ("finished", finished),
-        )
-        for col, value in updates:
-            if value is not ...:
-                sets.append(f"{col} = ?")
-                args.append(value)
+        ))
         if not sets:
             return
-        args.extend([chain_id, int(stage_index)])
         with self._transaction():
-            self._db.execute(f"UPDATE stage_runs SET {', '.join(sets)} WHERE chain_id = ? AND stage_index = ?", args)
+            self._db.execute(f"UPDATE stage_runs SET {', '.join(sets)} WHERE chain_id = ? AND stage_index = ?", [*args, chain_id, int(stage_index)])
             self._db.execute("UPDATE chains SET updated = ? WHERE id = ?", (time.time(), chain_id))
 
     def find_stage_by_job(self, job_id: str) -> tuple[str, int] | None:

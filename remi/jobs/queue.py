@@ -25,7 +25,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from remi.core import JobContext
 from remi.files import FileStore
@@ -129,40 +129,50 @@ def submission_digest(submission: Submission) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-class RecentSubmissions:
-    """The jobs each recent keyed submission queued (``Idempotency-Key``):
-    ``(user, key)`` → ``(timestamp, digest, jobs)``, for ``ttl`` seconds and at
-    most ``limit`` entries (the oldest are forgotten first). Reusing a key with
-    different parameters raises :class:`JobError` (409). In memory: a restart
-    forgets them."""
+_T = TypeVar("_T")
+
+
+class IdempotencyCache(Generic[_T]):
+    """In-memory TTL + LRU cache for ``Idempotency-Key`` submissions:
+    ``(user, key) -> (timestamp, digest, value)``."""
 
     def __init__(self, *, ttl: float = 600.0, limit: int = 1000, clock: Callable[[], float] = time.monotonic) -> None:
         self.ttl, self.limit, self.clock = ttl, limit, clock
-        self._answers: OrderedDict[tuple[str | None, str], tuple[float, str, list[Job]]] = OrderedDict()
+        self.lock = threading.Lock()
+        self._answers: OrderedDict[tuple[str | None, str], tuple[float, str, _T]] = OrderedDict()
 
     def _expire(self) -> None:
         now = self.clock()
         while self._answers:
-            key, (recorded, _digest, _jobs) = next(iter(self._answers.items()))
+            key, (recorded, _digest, _val) = next(iter(self._answers.items()))
             if now - recorded < self.ttl:
                 break
             del self._answers[key]
 
-    def get(self, user: str | None, key: str, *, digest: str | None = None) -> list[Job] | None:
+    def lookup(self, user: str | None, key: str) -> tuple[str, _T] | None:
         self._expire()
         entry = self._answers.get((user, key))
-        if entry is None:
+        return (entry[1], entry[2]) if entry is not None else None
+
+    def put(self, user: str | None, key: str, value: _T, *, digest: str = "") -> None:
+        self._expire()
+        self._answers[(user, key)] = (self.clock(), digest, value)
+        while len(self._answers) > self.limit:
+            self._answers.popitem(last=False)
+
+
+class RecentSubmissions(IdempotencyCache[list[Job]]):
+    """The jobs each recent keyed submission queued (``Idempotency-Key``).
+    Reusing a key with different parameters raises :class:`JobError` (409)."""
+
+    def get(self, user: str | None, key: str, *, digest: str | None = None) -> list[Job] | None:
+        found = self.lookup(user, key)
+        if found is None:
             return None
-        _recorded, stored_digest, jobs = entry
+        stored_digest, jobs = found
         if digest is not None and stored_digest and stored_digest != digest:
             raise JobError(Sentence("Idempotency-Key was already used with different parameters"), status=409)
         return jobs
-
-    def put(self, user: str | None, key: str, jobs: list[Job], *, digest: str = "") -> None:
-        self._expire()
-        self._answers[(user, key)] = (self.clock(), digest, jobs)
-        while len(self._answers) > self.limit:
-            self._answers.popitem(last=False)
 
 
 class JobError(DomainError, ValueError):
@@ -323,34 +333,26 @@ class JobQueue:
         self._keyed = threading.Lock()
         """held across a keyed submission: a second one with the same key waits, then finds the answer"""
 
+    def _register_hook(self, hooks: list[Any], callback: Any) -> Callable[[], None]:
+        with self._cv:
+            hooks.append(callback)
+
+        def remove() -> None:
+            with self._cv:
+                if callback in hooks:
+                    hooks.remove(callback)
+
+        return remove
+
     def add_start_hook(self, callback: Callable[[Job], None]) -> Callable[[], None]:
         """Register a callback invoked when a job starts, on the worker thread
         under the generation lock, once the model selection it runs with is applied."""
-
-        with self._cv:
-            self._start_hooks.append(callback)
-
-        def remove() -> None:
-            with self._cv:
-                if callback in self._start_hooks:
-                    self._start_hooks.remove(callback)
-
-        return remove
+        return self._register_hook(self._start_hooks, callback)
 
     def add_busy_check(self, check: Callable[[], bool]) -> Callable[[], None]:
         """Register ``check``: work outside the queued jobs (a pipeline's
-        inline stage) that keeps the queue from counting as done
-        (``queue_completion_action`` waits for it)."""
-
-        with self._cv:
-            self._busy_checks.append(check)
-
-        def remove() -> None:
-            with self._cv:
-                if check in self._busy_checks:
-                    self._busy_checks.remove(check)
-
-        return remove
+        inline stage) that keeps the queue from counting as done."""
+        return self._register_hook(self._busy_checks, check)
 
     def _busy_elsewhere(self) -> bool:
         with self._cv:
@@ -374,16 +376,7 @@ class JobQueue:
 
     def add_completion_hook(self, callback: Callable[[Job], None]) -> Callable[[], None]:
         """Register a callback invoked whenever a job reaches a final status."""
-
-        with self._cv:
-            self._completion_hooks.append(callback)
-
-        def remove() -> None:
-            with self._cv:
-                if callback in self._completion_hooks:
-                    self._completion_hooks.remove(callback)
-
-        return remove
+        return self._register_hook(self._completion_hooks, callback)
 
     def _notify_finished(self, job: Job | None) -> None:
         if job is None:

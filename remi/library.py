@@ -764,32 +764,20 @@ class GalleryIndex(SqliteStore):
             "updated": float(updated),
         }
 
+    _BOARD_SELECT = """
+        SELECT b.id, b.name, b.description, b.color, b.created, b.updated,
+               (SELECT COUNT(*) FROM board_items bi JOIN files f ON f.id = bi.file_id WHERE bi.board_id = b.id AND f.kind = 'output'),
+               (SELECT bi.file_id FROM board_items bi JOIN files f ON f.id = bi.file_id WHERE bi.board_id = b.id AND f.kind = 'output' ORDER BY bi.added DESC LIMIT 1)
+        FROM boards b
+    """
+
     def list_boards(self) -> builtins.list[dict[str, Any]]:
         self.sync()
-        with self._lock:
-            rows = self._db.execute(
-                """
-                SELECT b.id, b.name, b.description, b.color, b.created, b.updated,
-                       (SELECT COUNT(*) FROM board_items bi JOIN files f ON f.id = bi.file_id WHERE bi.board_id = b.id AND f.kind = 'output'),
-                       (SELECT bi.file_id FROM board_items bi JOIN files f ON f.id = bi.file_id WHERE bi.board_id = b.id AND f.kind = 'output' ORDER BY bi.added DESC LIMIT 1)
-                FROM boards b
-                ORDER BY b.updated DESC, b.name ASC
-                """
-            ).fetchall()
+        rows = self._all(f"{self._BOARD_SELECT} ORDER BY b.updated DESC, b.name ASC")
         return [self._board_dict(row) for row in rows]
 
     def get_board(self, board_id: str) -> dict[str, Any] | None:
-        with self._lock:
-            row = self._db.execute(
-                """
-                SELECT b.id, b.name, b.description, b.color, b.created, b.updated,
-                       (SELECT COUNT(*) FROM board_items bi JOIN files f ON f.id = bi.file_id WHERE bi.board_id = b.id AND f.kind = 'output'),
-                       (SELECT bi.file_id FROM board_items bi JOIN files f ON f.id = bi.file_id WHERE bi.board_id = b.id AND f.kind = 'output' ORDER BY bi.added DESC LIMIT 1)
-                FROM boards b
-                WHERE b.id = ?
-                """,
-                (board_id,),
-            ).fetchone()
+        row = self._one(f"{self._BOARD_SELECT} WHERE b.id = ?", (board_id,))
         return self._board_dict(row) if row is not None else None
 
     def create_board(self, name: str, *, description: str = "", color: str | None = None) -> dict[str, Any]:
@@ -946,23 +934,8 @@ class GalleryIndex(SqliteStore):
     ) -> dict[str, Any]:
         """A lineage node from its file columns (:attr:`_NODE_COLUMNS`; None: no such file)."""
 
-        if row is None or row[0] is None:
-            return {
-                "file_id": file_id,
-                "relation": relation,
-                "depth": depth,
-                "job_id": edge_job_id,
-                "chain_id": chain_id,
-                "stage_index": stage_index,
-                "name": None,
-                "width": None,
-                "height": None,
-                "tab": None,
-                "model": None,
-                "created_at": None,
-                "exists": False,
-            }
-        fid, path, name, width, height, created, job_id, tab, model = row
+        present = row is not None and row[0] is not None
+        fid, path, name, width, height, created, job_id, tab, model = row if present else (file_id, None, None, None, None, None, None, None, None)
         return {
             "file_id": fid,
             "relation": relation,
@@ -975,8 +948,8 @@ class GalleryIndex(SqliteStore):
             "height": height,
             "tab": tab,
             "model": model,
-            "created_at": iso(created) if iso is not None else created,
-            "exists": bool(path and os.path.isfile(path)),
+            "created_at": (iso(created) if iso is not None else created) if present else None,
+            "exists": bool(path and os.path.isfile(path)) if present else False,
         }
 
     def _edges(self, ids: builtins.list[str], *, up: bool) -> dict[str, builtins.list[tuple]]:

@@ -14,7 +14,7 @@ from pydantic import Field
 
 from remi.library import CATEGORIES, SORTS, GalleryQuery, gallery_for, item_json
 from remi.server import models as m
-from remi.server.deps import LOCAL_ONLY, ServicesDep, is_local_client, iso, not_found
+from remi.server.deps import ServicesDep, is_local_client, iso, not_found, require_local_folders
 
 log = logging.getLogger(__name__)
 
@@ -180,13 +180,9 @@ _local = is_local_client
 
 @router.post("/gallery/{file_id}/reveal", response_model=m.Ok, responses={403: {"model": m.Detail}, 404: {"model": m.Detail}}, summary="Show an output in the file manager of the WebUI machine (local clients only)")
 def reveal_output(file_id: str, request: Request, services: ServicesDep) -> dict[str, Any]:
-    from modules import shared
     from remi.library import reveal
 
-    if getattr(shared.cmd_opts, "hide_ui_dir_config", False):
-        raise HTTPException(status_code=403, detail="folders are hidden (--hide-ui-dir-config)")
-    if not _local(request):
-        raise HTTPException(status_code=403, detail=LOCAL_ONLY)
+    require_local_folders(request, check_local=_local)
     record = services.files.get(file_id)
     if record is None or record.kind != "output":
         raise not_found("no such output")

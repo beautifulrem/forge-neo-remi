@@ -110,7 +110,7 @@ def is_local_client(request: Request) -> bool:
         return False
 
 
-def require_local_folders(request: Request) -> None:
+def require_local_folders(request: Request, *, check_local: Callable[[Request], bool] | None = None) -> None:
     """Folder actions: refused with ``--hide-ui-dir-config`` and for browsers
     on other machines."""
 
@@ -118,5 +118,5 @@ def require_local_folders(request: Request) -> None:
 
     if getattr(shared.cmd_opts, "hide_ui_dir_config", False):
         raise HTTPException(status_code=403, detail="folders are hidden (--hide-ui-dir-config)")
-    if not is_local_client(request):
+    if not (check_local or is_local_client)(request):
         raise HTTPException(status_code=403, detail=LOCAL_ONLY)

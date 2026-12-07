@@ -365,30 +365,55 @@ def ordered_categories() -> list[str]:
 # region Forms
 
 
-def txt2img_form(runner: ScriptRunner | None = None) -> ui.Node:
+def _generation_form(tab: str, runner: ScriptRunner | None = None) -> ui.Node:
+    is_img2img = tab == "img2img"
     together = setting("dimensions_and_batch_together", True)
     sections: list[ui.Node] = []
     for category in ordered_categories():
         if category == "prompt":
-            sections.append(_prompts("txt2img", runner))
+            sections.append(_prompts(tab, runner))
+        elif category == "image":
+            if is_img2img:
+                sections.append(ui.Group(_img2img_image(), ui.Slot(category)))
+        elif category == "inpaint":
+            if is_img2img:
+                sections.append(ui.Group(_img2img_inpaint(), ui.Slot(category)))
+        elif category == "denoising":
+            if is_img2img:
+                sections.append(ui.Group(ui.Slider("denoising_strength", 0.0, 1.0, 0.6, 0.01, label="Denoising Strength", hint=hints.DENOISING_STRENGTH, infotext="Denoising strength"), ui.Slot(category)))
         elif category == "dimensions":
-            sections.append(ui.Column(ui.Row(*_size("txt2img")), ui.Row(*_batch()) if together else None, ui.Slot(category)))
+            size_nodes: tuple[ui.Node, ...] = (
+                (
+                    ui.Choice("resize_tab", RESIZE_TABS, "Resize to", type="index", label="Resize", hidden=True),
+                    ui.Tabs(
+                        ui.Tab("Resize to", ui.Row(*_size(tab)), value="Resize to"),
+                        ui.Tab("Resize by", ui.Slider("scale_by", 0.5, 4.0, 1.0, 0.05, label="Scale"), ui.Output("scale_by_resolution", "text"), value="Resize by"),
+                        bind="resize_tab",
+                    ),
+                )
+                if is_img2img
+                else (ui.Row(*_size(tab)),)
+            )
+            sections.append(ui.Column(*size_nodes, ui.Row(*_batch()) if together else None, ui.Slot(category)))
         elif category == "cfg":
-            sections.append(ui.Row(*_cfg("txt2img"), ui.Slot(category)))
+            extra = (ui.Slider("image_cfg_scale", 0, 3.0, 1.5, 0.05, label="Image CFG Scale", infotext="Image CFG scale", hidden=True),) if is_img2img else ()
+            sections.append(ui.Row(*_cfg(tab), *extra, ui.Slot(category)))
         elif category == "accordions":
             # stacked, like the Gradio accordions row (each panel spans the form)
-            sections.append(ui.Column(_hires_fix(), ui.Slot(category)))
+            sections.append(ui.Column(*(() if is_img2img else (_hires_fix(),)), ui.Slot(category)))
         elif category == "batch":
             sections.append(ui.Row(*(() if together else _batch()), ui.Slot(category)))
         elif category == "override_settings":
             sections.append(ui.Row(_override_settings(), ui.Slot(category)))
         elif category == "scripts":
             sections.append(_script_selector(runner))
-        elif category in ("image", "inpaint", "denoising"):
-            continue  # img2img only
         else:
             sections.append(ui.Slot(category))
     return ui.Column(*sections)
+
+
+def txt2img_form(runner: ScriptRunner | None = None) -> ui.Node:
+    return _generation_form("txt2img", runner)
 
 
 def _img2img_image() -> ui.Node:
@@ -456,43 +481,7 @@ def _img2img_inpaint() -> ui.Node:
 
 
 def img2img_form(runner: ScriptRunner | None = None) -> ui.Node:
-    together = setting("dimensions_and_batch_together", True)
-    sections: list[ui.Node] = []
-    for category in ordered_categories():
-        if category == "prompt":
-            sections.append(_prompts("img2img", runner))
-        elif category == "image":
-            sections.append(ui.Group(_img2img_image(), ui.Slot(category)))
-        elif category == "inpaint":
-            sections.append(ui.Group(_img2img_inpaint(), ui.Slot(category)))
-        elif category == "dimensions":
-            sections.append(
-                ui.Column(
-                    ui.Choice("resize_tab", RESIZE_TABS, "Resize to", type="index", label="Resize", hidden=True),
-                    ui.Tabs(
-                        ui.Tab("Resize to", ui.Row(*_size("img2img")), value="Resize to"),
-                        ui.Tab("Resize by", ui.Slider("scale_by", 0.5, 4.0, 1.0, 0.05, label="Scale"), ui.Output("scale_by_resolution", "text"), value="Resize by"),
-                        bind="resize_tab",
-                    ),
-                    ui.Row(*_batch()) if together else None,
-                    ui.Slot(category),
-                )
-            )
-        elif category == "cfg":
-            sections.append(ui.Row(*_cfg("img2img"), ui.Slider("image_cfg_scale", 0, 3.0, 1.5, 0.05, label="Image CFG Scale", infotext="Image CFG scale", hidden=True), ui.Slot(category)))
-        elif category == "denoising":
-            sections.append(ui.Group(ui.Slider("denoising_strength", 0.0, 1.0, 0.6, 0.01, label="Denoising Strength", hint=hints.DENOISING_STRENGTH, infotext="Denoising strength"), ui.Slot(category)))
-        elif category == "accordions":
-            sections.append(ui.Column(ui.Slot(category)))
-        elif category == "batch":
-            sections.append(ui.Row(*(() if together else _batch()), ui.Slot(category)))
-        elif category == "override_settings":
-            sections.append(ui.Row(_override_settings(), ui.Slot(category)))
-        elif category == "scripts":
-            sections.append(_script_selector(runner))
-        else:
-            sections.append(ui.Slot(category))
-    return ui.Column(*sections)
+    return _generation_form("img2img", runner)
 
 
 def extras_form() -> ui.Node:

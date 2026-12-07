@@ -12,7 +12,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from remi.realtime import FORMAT_JPEG, FORMAT_WEBP, PreviewFrame
@@ -22,6 +22,19 @@ PROTOCOL_VERSION = 1
 WorkerState = Literal["starting", "idle", "busy", "restarting", "stopped", "error", "unavailable"]
 WorkerBackend = Literal["inprocess", "forge-pytorch", "mlx-mflux"]
 MessageType = Literal["run_job", "cancel", "heartbeat", "ping", "pong", "progress", "preview", "result", "capabilities", "shutdown", "error"]
+
+
+def _to_json_dict(obj: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for f in fields(obj):
+        val = getattr(obj, f.name)
+        if isinstance(val, dict):
+            out[f.name] = dict(val)
+        elif isinstance(val, (list, tuple)):
+            out[f.name] = list(val)
+        else:
+            out[f.name] = val
+    return out
 
 
 @dataclass(frozen=True)
@@ -37,19 +50,7 @@ class JobEnvelope:
     model_checkpoint: str | None = None
     cancel_token: str | None = None
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "job_id": self.job_id,
-            "seq": self.seq,
-            "tab": self.tab,
-            "core": dict(self.core),
-            "scripts": dict(self.scripts),
-            "meta": dict(self.meta),
-            "file_store_root": self.file_store_root,
-            "gpu_id": self.gpu_id,
-            "model_checkpoint": self.model_checkpoint,
-            "cancel_token": self.cancel_token,
-        }
+    to_dict = _to_json_dict
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> JobEnvelope:
@@ -79,18 +80,7 @@ class WorkerProgress:
     eta: float | None = None
     text: str | None = None
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "job_id": self.job_id,
-            "seq": self.seq,
-            "step": self.step,
-            "steps": self.steps,
-            "job_no": self.job_no,
-            "job_count": self.job_count,
-            "progress": self.progress,
-            "eta": self.eta,
-            "text": self.text,
-        }
+    to_dict = _to_json_dict
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorkerProgress:
@@ -115,14 +105,7 @@ class PreviewChunk:
     fmt: Literal["jpeg", "webp"] = "jpeg"
     data_b64: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "job_id": self.job_id,
-            "seq": self.seq,
-            "step": self.step,
-            "fmt": self.fmt,
-            "data_b64": self.data_b64,
-        }
+    to_dict = _to_json_dict
 
     def to_preview_frame(self) -> PreviewFrame:
         fmt_code = FORMAT_JPEG if self.fmt == "jpeg" else FORMAT_WEBP
@@ -135,8 +118,7 @@ class PreviewChunk:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> PreviewChunk:
-        fmt_raw = str(data.get("fmt", "jpeg"))
-        fmt: Literal["jpeg", "webp"] = "webp" if fmt_raw == "webp" else "jpeg"
+        fmt: Literal["jpeg", "webp"] = "webp" if str(data.get("fmt", "jpeg")) == "webp" else "jpeg"
         return cls(
             job_id=str(data["job_id"]),
             seq=int(data.get("seq", 0)),
@@ -157,17 +139,7 @@ class WorkerResult:
     errors: list[dict[str, Any]] | None = None
     warnings: list[dict[str, Any]] = field(default_factory=list)
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "job_id": self.job_id,
-            "status": self.status,
-            "output_file_ids": list(self.output_file_ids),
-            "outputs": list(self.outputs),
-            "infotext": self.infotext,
-            "error": self.error,
-            "errors": list(self.errors) if self.errors is not None else None,
-            "warnings": list(self.warnings),
-        }
+    to_dict = _to_json_dict
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorkerResult:
@@ -198,17 +170,7 @@ class WorkerCapabilities:
     loaded_model: str | None = None
     quant_formats: tuple[str, ...] = ()
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "backend": self.backend,
-            "device": self.device,
-            "gpu_name": self.gpu_name,
-            "vram_total_mb": self.vram_total_mb,
-            "vram_free_mb": self.vram_free_mb,
-            "supported_families": list(self.supported_families),
-            "loaded_model": self.loaded_model,
-            "quant_formats": list(self.quant_formats),
-        }
+    to_dict = _to_json_dict
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorkerCapabilities:
@@ -240,20 +202,12 @@ class WorkerHeartbeat:
     capabilities: WorkerCapabilities = field(default_factory=WorkerCapabilities)
 
     def to_status_dict(self, iso: Callable[[float | None], str | None] | None = None) -> dict[str, Any]:
-        caps = self.capabilities
         hb_val = iso(self.last_heartbeat) if (iso is not None and self.last_heartbeat is not None) else self.last_heartbeat
         return {
             "worker_id": self.worker_id,
             "pid": self.pid,
             "state": self.state,
-            "backend": caps.backend,
-            "device": caps.device,
-            "gpu_name": caps.gpu_name,
-            "vram_total_mb": caps.vram_total_mb,
-            "vram_free_mb": caps.vram_free_mb,
-            "loaded_model": caps.loaded_model,
-            "supported_families": list(caps.supported_families),
-            "quant_formats": list(caps.quant_formats),
+            **self.capabilities.to_dict(),
             "current_job_id": self.current_job_id,
             "jobs_completed": self.jobs_completed,
             "jobs_failed": self.jobs_failed,
@@ -270,13 +224,7 @@ class WorkerMessage:
     protocol_version: int = PROTOCOL_VERSION
     timestamp: float = field(default_factory=time.time)
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "protocol_version": self.protocol_version,
-            "type": self.type,
-            "timestamp": self.timestamp,
-            "payload": self.payload,
-        }
+    to_dict = _to_json_dict
 
 
 def encode_message(message: WorkerMessage) -> bytes:

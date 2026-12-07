@@ -105,87 +105,91 @@ def _files(directory: Callable[[], str | None], suffix: str) -> list[str]:
     return sorted(name for name in os.listdir(root) if name.lower().endswith(suffix) and os.path.isfile(os.path.join(root, name)))
 
 
-def tag_options(tag_dir: Callable[[], str | None], refresh: Callable[[], None]) -> dict[str, Any]:
+def _build_section(section: tuple[str, str, str], specs: list[tuple[Any, ...]]) -> dict[str, Any]:
     from modules.options import OptionInfo, options_section
+
+    items: dict[str, Any] = {}
+    for key, label, *rest in specs:
+        component = rest[0] if len(rest) > 0 else None
+        component_args = rest[1] if len(rest) > 1 else None
+        info_text = rest[2] if len(rest) > 2 else None
+        refresh = rest[3] if len(rest) > 3 else None
+        entry = OptionInfo(DEFAULTS[key], label, component, component_args, refresh=refresh)
+        if info_text:
+            entry = entry.info(info_text)
+        items[key] = entry
+    return options_section(section, items)
+
+
+def tag_options(tag_dir: Callable[[], str | None], refresh: Callable[[], None]) -> dict[str, Any]:
     from remi import ui
 
     csvs = lambda: ["None", *_files(tag_dir, ".csv")]  # noqa: E731
     translation_files = lambda: ["None", TAG_GROUPS_TRANSLATION, *_files(tag_dir, ".csv")]  # noqa: E731
     jsons = lambda: ["None", *_files(tag_dir, ".json")]  # noqa: E731
-    d = DEFAULTS
-    return options_section(
+    return _build_section(
         TAG_SECTION,
-        {
-            "tac_active": OptionInfo(d["tac_active"], "Enable tag autocompletion").info("in every prompt field; Tab or Enter accepts, ↑/↓ choose, Esc closes"),
-            "tac_activeIn_txt2img": OptionInfo(d["tac_activeIn_txt2img"], "Complete in txt2img"),
-            "tac_activeIn_img2img": OptionInfo(d["tac_activeIn_img2img"], "Complete in img2img"),
-            "tac_activeIn_negativePrompts": OptionInfo(d["tac_activeIn_negativePrompts"], "Complete in negative prompts"),
-            "tac_activeIn_thirdParty": OptionInfo(d["tac_activeIn_thirdParty"], "Complete in the prompt fields of extensions").info("ADetailer, MultiDiffusion, Prompt Workshop and the other prompt fields of extensions, besides the main prompts"),
-            "tac_activeIn_modelList": OptionInfo(d["tac_activeIn_modelList"], "Checkpoint list").info("checkpoint names (with or without the file extension) or hashes, separated by commas; empty: every checkpoint"),
-            "tac_activeIn_modelListMode": OptionInfo(d["tac_activeIn_modelListMode"], "The checkpoint list is", ui.Choice, {"choices": (("Without completion", "Blacklist"), ("The only ones with completion", "Whitelist")), "style": "radio"}),
-            "tac_tagFile": OptionInfo(d["tac_tagFile"], "Tag list", ui.Choice, lambda: {"choices": csvs()}, refresh=refresh).info("CSV files in the tags folder of the tag autocomplete extension"),
-            "tac_extra_extraFile": OptionInfo(d["tac_extra_extraFile"], "Extra tags", ui.Choice, lambda: {"choices": csvs()}, refresh=refresh).info("a small list of custom tags"),
-            "tac_extra_addMode": OptionInfo(d["tac_extra_addMode"], "Extra tags are listed", ui.Choice, {"choices": ("Insert before", "Insert after"), "style": "radio"}),
-            "tac_translation_translationFile": OptionInfo(d["tac_translation_translationFile"], "Tag translations", ui.Choice, lambda: {"choices": translation_files()}, refresh=refresh).info("shown next to the tags; \"Tag groups\" uses the labels of the quick tag groups"),
-            "tac_translation_searchByTranslation": OptionInfo(d["tac_translation_searchByTranslation"], "Search by translation"),
-            "tac_alias_searchByAlias": OptionInfo(d["tac_alias_searchByAlias"], "Search by alias"),
-            "tac_alias_onlyShowAlias": OptionInfo(d["tac_alias_onlyShowAlias"], "Show only the alias that matched").info("instead of the alias and the tag; the tag is still what gets inserted"),
-            "tac_maxResults": OptionInfo(d["tac_maxResults"], "Suggestions shown", ui.Slider, {"minimum": 3, "maximum": 50, "step": 1}),
-            "tac_delayTime": OptionInfo(d["tac_delayTime"], "Wait before asking for suggestions", ui.Slider, {"minimum": 0, "maximum": 500, "step": 10}).info("milliseconds after a keystroke; suggestions seen before show at once"),
-            "tac_useLoras": OptionInfo(d["tac_useLoras"], "Complete LoRA names after \"<\""),
-            "tac_useEmbeddings": OptionInfo(d["tac_useEmbeddings"], "Complete embeddings after \"<e:\""),
-            "tac_includeEmbeddingsInNormalResults": OptionInfo(d["tac_includeEmbeddingsInNormalResults"], "Also suggest embeddings among tags"),
-            "tac_showExtraNetworkPreviews": OptionInfo(d["tac_showExtraNetworkPreviews"], "Show LoRA preview images"),
-            "tac_chantFile": OptionInfo(d["tac_chantFile"], "Chants", ui.Choice, lambda: {"choices": jsons()}, refresh=refresh).info("prompt presets completed after \"<c:\""),
-            "tac_useWildcards": OptionInfo(d["tac_useWildcards"], "Complete wildcards after \"__\""),
-            "tac_sortWildcardResults": OptionInfo(d["tac_sortWildcardResults"], "Sort wildcard values alphabetically").info("off: keep the order of the file"),
-            "tac_wildcardExclusionList": OptionInfo(d["tac_wildcardExclusionList"], "Skip wildcard folders").info("folder names, separated by commas"),
-            "tac_wildcardCompletionMode": OptionInfo(d["tac_wildcardCompletionMode"], "Tab completes nested wildcards", ui.Choice, {"choices": WILDCARD_MODES}).info("Enter always inserts the whole name"),
-            "tac_frequencySort": OptionInfo(d["tac_frequencySort"], "Prefer the tags you use often").info("usage is recorded on this machine"),
-            "tac_frequencyFunction": OptionInfo(d["tac_frequencyFunction"], "Usage ranking", ui.Choice, {"choices": FREQUENCY_FUNCTIONS}),
-            "tac_frequencyMinCount": OptionInfo(d["tac_frequencyMinCount"], "Uses before a tag counts as frequent", ui.Slider, {"minimum": 1, "maximum": 20, "step": 1}),
-            "tac_frequencyMaxAge": OptionInfo(d["tac_frequencyMaxAge"], "Forget uses older than", ui.Slider, {"minimum": 0, "maximum": 365, "step": 1}).info("days; 0 keeps them forever"),
-            "tac_frequencyRecommendCap": OptionInfo(d["tac_frequencyRecommendCap"], "Most frequent tags promoted", ui.Slider, {"minimum": 0, "maximum": 50, "step": 1}).info("0: no limit"),
-            "tac_frequencyIncludeAlias": OptionInfo(d["tac_frequencyIncludeAlias"], "Promote frequent tags found by an alias too").info("off: only tags whose own name matches what you type move up"),
-            "tac_replaceUnderscores": OptionInfo(d["tac_replaceUnderscores"], "Insert spaces instead of underscores"),
-            "tac_undersocreReplacementExclusionList": OptionInfo(d["tac_undersocreReplacementExclusionList"], "Keep underscores in").info("tags separated by commas (emoticons such as ^_^)"),
-            "tac_escapeParentheses": OptionInfo(d["tac_escapeParentheses"], "Escape parentheses in inserted tags"),
-            "tac_appendComma": OptionInfo(d["tac_appendComma"], "Append a comma after a tag"),
-            "tac_appendSpace": OptionInfo(d["tac_appendSpace"], "Append a space after a tag"),
-            "tac_alwaysSpaceAtEnd": OptionInfo(d["tac_alwaysSpaceAtEnd"], "Always append a space at the end of the prompt"),
-            "tac_modelKeywordCompletion": OptionInfo(d["tac_modelKeywordCompletion"], "Insert LoRA activation text", ui.Choice, {"choices": ("Never", "Always"), "style": "radio"}).info("from the LoRA's user metadata"),
-            "tac_modelKeywordLocation": OptionInfo(d["tac_modelKeywordLocation"], "Activation text goes to", ui.Choice, {"choices": KEYWORD_LOCATIONS}),
-            "tac_animaArtistPrefix": OptionInfo(d["tac_animaArtistPrefix"], "Prefix artist tags with \"@\"", ui.Choice, {"choices": ("Off", "Auto", "Always"), "style": "radio"}).info("Auto: with Anima checkpoints (their artist tag convention)"),
-            "tac_showWikiLinks": OptionInfo(d["tac_showWikiLinks"], "Link tags to their wiki page").info("opens danbooru or e621 in a new tab"),
-        },
+        [
+            ("tac_active", "Enable tag autocompletion", None, None, "in every prompt field; Tab or Enter accepts, ↑/↓ choose, Esc closes"),
+            ("tac_activeIn_txt2img", "Complete in txt2img"),
+            ("tac_activeIn_img2img", "Complete in img2img"),
+            ("tac_activeIn_negativePrompts", "Complete in negative prompts"),
+            ("tac_activeIn_thirdParty", "Complete in the prompt fields of extensions", None, None, "ADetailer, MultiDiffusion, Prompt Workshop and the other prompt fields of extensions, besides the main prompts"),
+            ("tac_activeIn_modelList", "Checkpoint list", None, None, "checkpoint names (with or without the file extension) or hashes, separated by commas; empty: every checkpoint"),
+            ("tac_activeIn_modelListMode", "The checkpoint list is", ui.Choice, {"choices": (("Without completion", "Blacklist"), ("The only ones with completion", "Whitelist")), "style": "radio"}),
+            ("tac_tagFile", "Tag list", ui.Choice, lambda: {"choices": csvs()}, "CSV files in the tags folder of the tag autocomplete extension", refresh),
+            ("tac_extra_extraFile", "Extra tags", ui.Choice, lambda: {"choices": csvs()}, "a small list of custom tags", refresh),
+            ("tac_extra_addMode", "Extra tags are listed", ui.Choice, {"choices": ("Insert before", "Insert after"), "style": "radio"}),
+            ("tac_translation_translationFile", "Tag translations", ui.Choice, lambda: {"choices": translation_files()}, 'shown next to the tags; "Tag groups" uses the labels of the quick tag groups', refresh),
+            ("tac_translation_searchByTranslation", "Search by translation"),
+            ("tac_alias_searchByAlias", "Search by alias"),
+            ("tac_alias_onlyShowAlias", "Show only the alias that matched", None, None, "instead of the alias and the tag; the tag is still what gets inserted"),
+            ("tac_maxResults", "Suggestions shown", ui.Slider, {"minimum": 3, "maximum": 50, "step": 1}),
+            ("tac_delayTime", "Wait before asking for suggestions", ui.Slider, {"minimum": 0, "maximum": 500, "step": 10}, "milliseconds after a keystroke; suggestions seen before show at once"),
+            ("tac_useLoras", 'Complete LoRA names after "<"'),
+            ("tac_useEmbeddings", 'Complete embeddings after "<e:"'),
+            ("tac_includeEmbeddingsInNormalResults", "Also suggest embeddings among tags"),
+            ("tac_showExtraNetworkPreviews", "Show LoRA preview images"),
+            ("tac_chantFile", "Chants", ui.Choice, lambda: {"choices": jsons()}, 'prompt presets completed after "<c:"', refresh),
+            ("tac_useWildcards", 'Complete wildcards after "__"'),
+            ("tac_sortWildcardResults", "Sort wildcard values alphabetically", None, None, "off: keep the order of the file"),
+            ("tac_wildcardExclusionList", "Skip wildcard folders", None, None, "folder names, separated by commas"),
+            ("tac_wildcardCompletionMode", "Tab completes nested wildcards", ui.Choice, {"choices": WILDCARD_MODES}, "Enter always inserts the whole name"),
+            ("tac_frequencySort", "Prefer the tags you use often", None, None, "usage is recorded on this machine"),
+            ("tac_frequencyFunction", "Usage ranking", ui.Choice, {"choices": FREQUENCY_FUNCTIONS}),
+            ("tac_frequencyMinCount", "Uses before a tag counts as frequent", ui.Slider, {"minimum": 1, "maximum": 20, "step": 1}),
+            ("tac_frequencyMaxAge", "Forget uses older than", ui.Slider, {"minimum": 0, "maximum": 365, "step": 1}, "days; 0 keeps them forever"),
+            ("tac_frequencyRecommendCap", "Most frequent tags promoted", ui.Slider, {"minimum": 0, "maximum": 50, "step": 1}, "0: no limit"),
+            ("tac_frequencyIncludeAlias", "Promote frequent tags found by an alias too", None, None, "off: only tags whose own name matches what you type move up"),
+            ("tac_replaceUnderscores", "Insert spaces instead of underscores"),
+            ("tac_undersocreReplacementExclusionList", "Keep underscores in", None, None, "tags separated by commas (emoticons such as ^_^)"),
+            ("tac_escapeParentheses", "Escape parentheses in inserted tags"),
+            ("tac_appendComma", "Append a comma after a tag"),
+            ("tac_appendSpace", "Append a space after a tag"),
+            ("tac_alwaysSpaceAtEnd", "Always append a space at the end of the prompt"),
+            ("tac_modelKeywordCompletion", "Insert LoRA activation text", ui.Choice, {"choices": ("Never", "Always"), "style": "radio"}, "from the LoRA's user metadata"),
+            ("tac_modelKeywordLocation", "Activation text goes to", ui.Choice, {"choices": KEYWORD_LOCATIONS}),
+            ("tac_animaArtistPrefix", 'Prefix artist tags with "@"', ui.Choice, {"choices": ("Off", "Auto", "Always"), "style": "radio"}, "Auto: with Anima checkpoints (their artist tag convention)"),
+            ("tac_showWikiLinks", "Link tags to their wiki page", None, None, "opens danbooru or e621 in a new tab"),
+        ],
     )
 
 
 def tool_options() -> dict[str, Any]:
-    from modules.options import OptionInfo, options_section
     from remi import ui
 
-    d = DEFAULTS
-    return options_section(
+    return _build_section(
         TOOLS_SECTION,
-        {
-            "prompt_tools_history": OptionInfo(d["prompt_tools_history"], "Keep a prompt history").info("the prompts of every queued generation"),
-            "prompt_tools_history_limit": OptionInfo(d["prompt_tools_history_limit"], "Prompt history size", ui.Slider, {"minimum": 100, "maximum": 10000, "step": 100}).info("named entries are always kept"),
-            "prompt_tools_toolbar": OptionInfo(d["prompt_tools_toolbar"], "Show the prompt tools bar under", ui.Choice, {"choices": TOOLBAR_SCOPES, "style": "radio"}).info(
-                "main prompts: the prompt and negative prompt of txt2img and img2img"
-            ),
-            "prompt_tools_translation_provider": OptionInfo(d["prompt_tools_translation_provider"], "Translation", ui.Choice, {"choices": TRANSLATION_PROVIDERS}).info(
-                "nothing is translated until a provider is chosen; the offline dictionary never leaves this machine; an API key is entered in the translate menu of the prompt tools bar (stored on the server, never shown again)"
-            ),
-            "prompt_tools_translation_language": OptionInfo(d["prompt_tools_translation_language"], "Show translations in", ui.Choice, {"choices": TRANSLATION_LANGUAGES}),
-            "prompt_tools_translation_url": OptionInfo(d["prompt_tools_translation_url"], "Translation service URL").info(
-                "LibreTranslate: the server, e.g. http://127.0.0.1:5000; OpenAI-compatible: the API base, e.g. http://127.0.0.1:11434/v1; DeepL: optional"
-            ),
-            "prompt_tools_translation_model": OptionInfo(d["prompt_tools_translation_model"], "Translation model").info("OpenAI-compatible APIs only"),
-            "prompt_tools_generate_instructions": OptionInfo(d["prompt_tools_generate_instructions"], "Instructions for writing prompts", ui.Text, {"lines": 3}).info(
-                "what the OpenAI-compatible model is told before your description (the prompt tools bar's \"Write a prompt\"); empty: the built-in instructions"
-            ),
-        },
+        [
+            ("prompt_tools_history", "Keep a prompt history", None, None, "the prompts of every queued generation"),
+            ("prompt_tools_history_limit", "Prompt history size", ui.Slider, {"minimum": 100, "maximum": 10000, "step": 100}, "named entries are always kept"),
+            ("prompt_tools_toolbar", "Show the prompt tools bar under", ui.Choice, {"choices": TOOLBAR_SCOPES, "style": "radio"}, "main prompts: the prompt and negative prompt of txt2img and img2img"),
+            ("prompt_tools_translation_provider", "Translation", ui.Choice, {"choices": TRANSLATION_PROVIDERS}, "nothing is translated until a provider is chosen; the offline dictionary never leaves this machine; an API key is entered in the translate menu of the prompt tools bar (stored on the server, never shown again)"),
+            ("prompt_tools_translation_language", "Show translations in", ui.Choice, {"choices": TRANSLATION_LANGUAGES}),
+            ("prompt_tools_translation_url", "Translation service URL", None, None, "LibreTranslate: the server, e.g. http://127.0.0.1:5000; OpenAI-compatible: the API base, e.g. http://127.0.0.1:11434/v1; DeepL: optional"),
+            ("prompt_tools_translation_model", "Translation model", None, None, "OpenAI-compatible APIs only"),
+            ("prompt_tools_generate_instructions", "Instructions for writing prompts", ui.Text, {"lines": 3}, 'what the OpenAI-compatible model is told before your description (the prompt tools bar\'s "Write a prompt"); empty: the built-in instructions'),
+        ],
     )
 
 

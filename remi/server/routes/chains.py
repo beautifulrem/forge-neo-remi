@@ -5,9 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-import time
-from collections import OrderedDict
-from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from weakref import WeakKeyDictionary
 
@@ -15,6 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Response
 from pydantic import Field
 
 from remi.jobs.chains import StageSpec, chain_json, check_stages_finite, template_json
+from remi.jobs.queue import IdempotencyCache
 from remi.server import models as m
 from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, iso
 from remi.ui.errors import Refused
@@ -24,47 +22,15 @@ router = APIRouter(prefix="/chains")
 
 ERRORS: Responses = {404: {"model": m.Detail}, 409: {"model": m.Detail}, 422: {"model": m.Detail | m.ValidationErrorBody}}
 
-
-class _RecentChains:
-    """Recent keyed ``POST /chains`` submissions per runner instance."""
-
-    def __init__(self, *, ttl: float = 600.0, limit: int = 1000, clock: Callable[[], float] = time.monotonic) -> None:
-        self.ttl, self.limit, self.clock = ttl, limit, clock
-        self.lock = threading.Lock()
-        self._entries: OrderedDict[tuple[str | None, str], tuple[float, str, str, dict[str, Any]]] = OrderedDict()
-
-    def _expire(self) -> None:
-        now = self.clock()
-        while self._entries:
-            key, (recorded, _digest, _chain_id, _snapshot) = next(iter(self._entries.items()))
-            if now - recorded < self.ttl:
-                break
-            del self._entries[key]
-
-    def get(self, user: str | None, key: str) -> tuple[str, str, dict[str, Any]] | None:
-        self._expire()
-        entry = self._entries.get((user, key))
-        if entry is None:
-            return None
-        _recorded, digest, chain_id, snapshot = entry
-        return digest, chain_id, snapshot
-
-    def put(self, user: str | None, key: str, digest: str, chain_id: str, snapshot: dict[str, Any]) -> None:
-        self._expire()
-        self._entries[(user, key)] = (self.clock(), digest, chain_id, snapshot)
-        while len(self._entries) > self.limit:
-            self._entries.popitem(last=False)
-
-
 _RECENT_LOCK = threading.Lock()
-_RECENT_BY_RUNNER: WeakKeyDictionary[Any, _RecentChains] = WeakKeyDictionary()
+_RECENT_BY_RUNNER: WeakKeyDictionary[Any, IdempotencyCache[tuple[str, dict[str, Any]]]] = WeakKeyDictionary()
 
 
-def _recent_for(runner: Any) -> _RecentChains:
+def _recent_for(runner: Any) -> IdempotencyCache[tuple[str, dict[str, Any]]]:
     with _RECENT_LOCK:
         recent = _RECENT_BY_RUNNER.get(runner)
         if recent is None:
-            recent = _RECENT_BY_RUNNER[runner] = _RecentChains()
+            recent = _RECENT_BY_RUNNER[runner] = IdempotencyCache()
         return recent
 
 
@@ -219,9 +185,9 @@ def create_chain(
     digest = _request_digest(body)
     recent = _recent_for(services.chains)
     with recent.lock:
-        found = recent.get(user, idempotency_key)
+        found = recent.lookup(user, idempotency_key)
         if found is not None:
-            prev_digest, chain_id, snapshot = found
+            prev_digest, (chain_id, snapshot) = found
             if prev_digest != digest:
                 raise Refused(Sentence("Idempotency-Key was already used with different parameters"), 409)
             current = services.chains.store.get_chain(chain_id)
@@ -236,7 +202,7 @@ def create_chain(
             model_fingerprint=body.model_fingerprint,
         )
         snapshot = chain_json(chain, iso)
-        recent.put(user, idempotency_key, digest, chain.id, snapshot)
+        recent.put(user, idempotency_key, (chain.id, snapshot), digest=digest)
         return deep_json_response(snapshot, status_code=201)
 
 

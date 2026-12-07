@@ -212,42 +212,14 @@ class JobStore(SqliteStore):
     def _fetch(self, sql: str, args: tuple | list = ()) -> list[Job]:
         return [_job(row) for row in self._all(sql, args)]
 
-    def add(self, tab: str, core: dict, scripts: dict, *, priority: int = 0, layout_hash: str = "", schema_version: int = 1, summary: str = "", forever: bool = False, user: str | None = None, retry_of: str | None = None, after: str | None = None, meta: dict | None = None) -> Job:
-        """Queue a job at the end, or right after the queued job ``after``
-        (same priority, so it runs next to it)."""
-
-        job_id = secrets.token_hex(8)
-        now = time.time()
-        with self._lock, transaction(self._db):
-            cursor = self._db.execute(
-                "INSERT INTO jobs (id, tab, core, scripts, layout_hash, schema_version, priority, status, created, summary, forever, user, retry_of, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (job_id, tab, json.dumps(core), json.dumps(scripts), layout_hash, schema_version, int(priority), QUEUED, now, summary, int(forever), user, retry_of, json.dumps(meta) if meta else None),
-            )
-            seq = cursor.lastrowid
-            assert seq is not None
-            position = self._tail_position(seq, int(priority))
-            anchor = self._db.execute("SELECT position, priority FROM jobs WHERE id = ? AND status = ?", (after, QUEUED)).fetchone() if after else None
-            self._db.execute("UPDATE jobs SET position = ? WHERE seq = ?", (position, seq))
-            if anchor is not None:
-                self._db.execute("UPDATE jobs SET priority = ? WHERE seq = ?", (anchor[1], seq))
-                self._place(job_id, anchor[1], after, None)
-        created = self.get(job_id)
-        assert created is not None
-        return created
-
-    def add_record(self, job: Job, *, imported: tuple[str, str] | None = None) -> Job:
-        """Insert a job as it is (an imported one: any status, its own times
-        and outputs); a new id and sequence number are given. A job that is
-        not replayable is never stored queued (it is stored cancelled).
-        ``imported``: the ``(source, source_id)`` it came from, recorded in
-        the same transaction (a job stored without it would be imported again)."""
-
+    def _insert_job(self, job: Job, *, after: str | None = None, imported: tuple[str, str] | None = None) -> Job:
         job_id = secrets.token_hex(8)
         if job.status in (QUEUED, RUNNING) and not job.replayable:
             job = replace(job, status=CANCELLED, finished=job.finished or time.time())
         with self._lock, transaction(self._db):
+            cols = _COLUMNS.replace("id, seq, ", "", 1)
             cursor = self._db.execute(
-                f"INSERT INTO jobs ({_COLUMNS.replace('id, seq, ', '', 1)}, id) VALUES ({', '.join('?' * (len(_COLUMNS.split(', ')) - 1))})",
+                f"INSERT INTO jobs ({cols}, id) VALUES ({', '.join('?' * (len(_COLUMNS.split(', ')) - 1))})",
                 (
                     job.tab, json.dumps(job.core), json.dumps(job.scripts), job.layout_hash, job.schema_version, int(job.priority), 0.0, job.status,
                     job.created or time.time(), job.started, job.finished, json.dumps(job.outputs or []), job.infotext, job.error,
@@ -258,11 +230,34 @@ class JobStore(SqliteStore):
             seq = cursor.lastrowid
             assert seq is not None
             self._db.execute("UPDATE jobs SET position = ? WHERE seq = ?", (self._tail_position(seq, int(job.priority)), seq))
+            if after:
+                anchor = self._db.execute("SELECT position, priority FROM jobs WHERE id = ? AND status = ?", (after, QUEUED)).fetchone()
+                if anchor is not None:
+                    self._db.execute("UPDATE jobs SET priority = ? WHERE seq = ?", (anchor[1], seq))
+                    self._place(job_id, anchor[1], after, None)
             if imported is not None:
                 self._db.execute("INSERT OR REPLACE INTO imports (source, source_id, job_id) VALUES (?, ?, ?)", (*imported, job_id))
         created = self.get(job_id)
         assert created is not None
         return created
+
+    def add(self, tab: str, core: dict, scripts: dict, *, priority: int = 0, layout_hash: str = "", schema_version: int = 1, summary: str = "", forever: bool = False, user: str | None = None, retry_of: str | None = None, after: str | None = None, meta: dict | None = None) -> Job:
+        """Queue a job at the end, or right after the queued job ``after``
+        (same priority, so it runs next to it)."""
+
+        return self._insert_job(
+            Job(id="", seq=0, tab=tab, core=core, scripts=scripts, layout_hash=layout_hash, schema_version=schema_version, priority=int(priority), status=QUEUED, created=time.time(), summary=summary, forever=forever, user=user, retry_of=retry_of, meta=meta or {}),
+            after=after,
+        )
+
+    def add_record(self, job: Job, *, imported: tuple[str, str] | None = None) -> Job:
+        """Insert a job as it is (an imported one: any status, its own times
+        and outputs); a new id and sequence number are given. A job that is
+        not replayable is never stored queued (it is stored cancelled).
+        ``imported``: the ``(source, source_id)`` it came from, recorded in
+        the same transaction (a job stored without it would be imported again)."""
+
+        return self._insert_job(job, imported=imported)
 
     def _tail_position(self, seq: int, priority: int) -> float:
         """The position of a job added at the end of its priority group: its

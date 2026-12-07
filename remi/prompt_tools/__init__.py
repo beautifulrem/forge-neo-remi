@@ -264,12 +264,30 @@ def tag_source_name() -> str:
     return "danbooru"
 
 
+_TAG_BOOL_FLAGS = (
+    ("negative", "tac_activeIn_negativePrompts"),
+    ("txt2img", "tac_activeIn_txt2img"),
+    ("img2img", "tac_activeIn_img2img"),
+    ("third_party", "tac_activeIn_thirdParty"),
+    ("only_alias", "tac_alias_onlyShowAlias"),
+    ("loras", "tac_useLoras"),
+    ("embeddings", "tac_useEmbeddings"),
+    ("wildcards", "tac_useWildcards"),
+    ("replace_underscores", "tac_replaceUnderscores"),
+    ("escape_parentheses", "tac_escapeParentheses"),
+    ("append_comma", "tac_appendComma"),
+    ("append_space", "tac_appendSpace"),
+    ("always_space_at_end", "tac_alwaysSpaceAtEnd"),
+    ("previews", "tac_showExtraNetworkPreviews"),
+    ("wiki_links", "tac_showWikiLinks"),
+)
+
+
 def client_config(translation: ProviderConfig | None = None) -> dict[str, Any]:
     """What the SPA needs to complete and insert (schema: ``PromptToolsConfig``);
     ``translation``: the provider with its key (:meth:`PromptTools.translation_config`)."""
 
     o = opt.option
-    tags_on = registry.tags_enabled and bool(o("tac_active")) and checkpoint_allowed()
     prefix = str(o("tac_animaArtistPrefix"))
     translation = translation or translation_config()
     toolbar = str(o("prompt_tools_toolbar"))
@@ -277,36 +295,23 @@ def client_config(translation: ProviderConfig | None = None) -> dict[str, Any]:
         comments = bool(o("enable_prompt_comments", True))
     except Exception:
         comments = True
+    tags_cfg: dict[str, Any] = {
+        "enabled": registry.tags_enabled and bool(o("tac_active")) and checkpoint_allowed(),
+        **{field: bool(o(key)) for field, key in _TAG_BOOL_FLAGS},
+        "delay": max(0, min(_int_option("tac_delayTime"), 500)),
+        "source": tag_source_name(),
+        "max_results": max(3, min(_int_option("tac_maxResults"), 50)),
+        "chants": _tag_path(o("tac_chantFile")) is not None,
+        "wildcard_mode": str(o("tac_wildcardCompletionMode")),
+        "underscore_exclusions": [item.strip() for item in str(o("tac_undersocreReplacementExclusionList")).split(",") if item.strip()],
+        "keywords": str(o("tac_modelKeywordCompletion")) != "Never",
+        "keyword_location": str(o("tac_modelKeywordLocation")),
+        "artist_prefix": prefix == "Always" or (prefix == "Auto" and is_anima_model()),
+        "network_separator": str(o("extra_networks_add_text_separator", " ") or " "),
+        "default_weight": float(o("extra_networks_default_multiplier", 1.0) or 1.0),
+    }
     return {
-        "tags": {
-            "enabled": tags_on,
-            "negative": bool(o("tac_activeIn_negativePrompts")),
-            "txt2img": bool(o("tac_activeIn_txt2img")),
-            "img2img": bool(o("tac_activeIn_img2img")),
-            "third_party": bool(o("tac_activeIn_thirdParty")),
-            "delay": max(0, min(_int_option("tac_delayTime"), 500)),  # its slider's range
-            "only_alias": bool(o("tac_alias_onlyShowAlias")),
-            "source": tag_source_name(),
-            "max_results": max(3, min(_int_option("tac_maxResults"), 50)),
-            "loras": bool(o("tac_useLoras")),
-            "embeddings": bool(o("tac_useEmbeddings")),
-            "chants": _tag_path(o("tac_chantFile")) is not None,
-            "wildcards": bool(o("tac_useWildcards")),
-            "wildcard_mode": str(o("tac_wildcardCompletionMode")),
-            "replace_underscores": bool(o("tac_replaceUnderscores")),
-            "underscore_exclusions": [item.strip() for item in str(o("tac_undersocreReplacementExclusionList")).split(",") if item.strip()],
-            "escape_parentheses": bool(o("tac_escapeParentheses")),
-            "append_comma": bool(o("tac_appendComma")),
-            "append_space": bool(o("tac_appendSpace")),
-            "always_space_at_end": bool(o("tac_alwaysSpaceAtEnd")),
-            "keywords": str(o("tac_modelKeywordCompletion")) != "Never",
-            "keyword_location": str(o("tac_modelKeywordLocation")),
-            "artist_prefix": prefix == "Always" or (prefix == "Auto" and is_anima_model()),
-            "previews": bool(o("tac_showExtraNetworkPreviews")),
-            "wiki_links": bool(o("tac_showWikiLinks")),
-            "network_separator": str(o("extra_networks_add_text_separator", " ") or " "),
-            "default_weight": float(o("extra_networks_default_multiplier", 1.0) or 1.0),
-        },
+        "tags": tags_cfg,
         "tools": {
             "enabled": registry.tools_enabled,
             "history": registry.tools_enabled and bool(o("prompt_tools_history")),
@@ -718,18 +723,7 @@ def attach(services: Any) -> PromptTools:
 def forget(services: Any) -> None:
     """Closes the prompt tools of ``services`` (tests)."""
 
-    key = str(Path(services.root).resolve())
-    owner_id = id(services)
-    with _tools_lock:
-        owners = _tools_owners.get(key)
-        if owners is not None:
-            owners.discard(owner_id)
-            if owners:
-                return
-            _tools_owners.pop(key, None)
-        tools = _tools.pop(key, None)
-    if tools is not None:
-        tools.close()
+    _on_services_gc(str(Path(services.root).resolve()), id(services))
 
 
 def _warm_up() -> None:
