@@ -31,6 +31,7 @@ from backend.nn.anima_diffusers import (
     diffusers_primary_file,
     normalize_qwen_vl_key,
     register_dit_lora_key,
+    register_fused_dit_lora_slices,
     register_split_dit_lora_key,
 )
 
@@ -180,12 +181,9 @@ def qwen21_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
         register_dit_lora_key(key_map, bare, k)
 
         if bare.endswith(".img_mlp.gate_up"):
-            # Fused checkpoint: accept both fused ``gate_up`` LoRAs (registered
-            # above) and unfused Diffusers ``gate_layer`` / ``proj`` LoRAs.
-            half = int(sd[k].shape[0]) // 2
+            # Fused checkpoint: accept both fused ``gate_up`` LoRAs and unfused Diffusers ``gate_layer`` / ``proj`` LoRAs.
             stem = bare[: -len(".gate_up")]
-            register_dit_lora_key(key_map, f"{stem}.gate_layer", (k, (0, 0, half)))
-            register_dit_lora_key(key_map, f"{stem}.proj", (k, (0, half, half)))
+            register_fused_dit_lora_slices(key_map, k, int(sd[k].shape[0]), (f"{stem}.gate_layer", f"{stem}.proj"))
         elif bare.endswith(".img_mlp.gate_layer"):
             # Unfused Diffusers / Unsloth checkpoint: accept fused ComfyUI /
             # ai-toolkit ``img_mlp.gate_up`` LoRAs via SplitTargets.

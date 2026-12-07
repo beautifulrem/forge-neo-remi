@@ -22,6 +22,7 @@ from backend.nn.anima_diffusers import (
     diffusers_primary_file,
     normalize_qwen_vl_key,
     register_dit_lora_key,
+    register_fused_dit_lora_slices,
 )
 from backend.nn.anima_diffusers import (
     strip_diffusers_prefix as _strip_prefix,
@@ -163,13 +164,10 @@ def flux3_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
         register_dit_lora_key(key_map, native, k)
         register_dit_lora_key(key_map, diffusers_name(native), k)
         if native.endswith(".qkv"):  # fused checkpoint: split q/k/v LoRAs address thirds
-            third = sd[k].shape[0] // 3
             stem = native[: -len(".qkv")]
             diff_stem = diffusers_name(f"{stem}.attn_out")[: -len("attn.to_out.0")]
-            for i, (nat, diff) in enumerate((("q_proj", "attn.to_q"), ("k_proj", "attn.to_k"), ("v_proj", "attn.to_v"))):
-                target = (k, (0, i * third, third))
-                register_dit_lora_key(key_map, f"{stem}.{nat}", target)
-                register_dit_lora_key(key_map, f"{diff_stem}{diff}", target)
+            register_fused_dit_lora_slices(key_map, k, int(sd[k].shape[0]), (f"{stem}.q_proj", f"{stem}.k_proj", f"{stem}.v_proj"))
+            register_fused_dit_lora_slices(key_map, k, int(sd[k].shape[0]), (f"{diff_stem}attn.to_q", f"{diff_stem}attn.to_k", f"{diff_stem}attn.to_v"))
     return key_map
 
 

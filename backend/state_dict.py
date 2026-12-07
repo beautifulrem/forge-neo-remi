@@ -58,67 +58,11 @@ def load_state_dict(model: torch.nn.Module, sd: dict[str, torch.Tensor], ignore_
         print(f"{log_name} Unexpected: {unexpected}")
 
 
-def state_dict_has(sd, prefix):
-    return any(x.startswith(prefix) for x in sd.keys())
-
-
-def filter_state_dict_with_prefix(sd, prefix, new_prefix=""):
-    new_sd = {}
-
-    for k, v in list(sd.items()):
-        if k.startswith(prefix):
-            new_sd[new_prefix + k[len(prefix) :]] = v
-            del sd[k]
-
-    return new_sd
-
-
 def try_filter_state_dict(sd, prefix_list, new_prefix=""):
     for prefix in prefix_list:
-        if state_dict_has(sd, prefix):
-            return filter_state_dict_with_prefix(sd, prefix, new_prefix)
+        if any(k.startswith(prefix) for k in sd):
+            return {new_prefix + k[len(prefix) :]: sd.pop(k) for k in [k for k in sd if k.startswith(prefix)]}
     return {}
-
-
-def transformers_convert(sd, prefix_from, prefix_to, number):
-    keys_to_replace = {
-        "{}positional_embedding": "{}embeddings.position_embedding.weight",
-        "{}token_embedding.weight": "{}embeddings.token_embedding.weight",
-        "{}ln_final.weight": "{}final_layer_norm.weight",
-        "{}ln_final.bias": "{}final_layer_norm.bias",
-    }
-
-    for k in keys_to_replace:
-        x = k.format(prefix_from)
-        if x in sd:
-            sd[keys_to_replace[k].format(prefix_to)] = sd.pop(x)
-
-    resblock_to_replace = {
-        "ln_1": "layer_norm1",
-        "ln_2": "layer_norm2",
-        "mlp.c_fc": "mlp.fc1",
-        "mlp.c_proj": "mlp.fc2",
-        "attn.out_proj": "self_attn.out_proj",
-    }
-
-    for resblock in range(number):
-        for x in resblock_to_replace:
-            for y in ["weight", "bias"]:
-                k = "{}transformer.resblocks.{}.{}.{}".format(prefix_from, resblock, x, y)
-                k_to = "{}encoder.layers.{}.{}.{}".format(prefix_to, resblock, resblock_to_replace[x], y)
-                if k in sd:
-                    sd[k_to] = sd.pop(k)
-
-        for y in ["weight", "bias"]:
-            k_from = "{}transformer.resblocks.{}.attn.in_proj_{}".format(prefix_from, resblock, y)
-            if k_from in sd:
-                weights = sd.pop(k_from)
-                shape_from = weights.shape[0] // 3
-                for x in range(3):
-                    p = ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj"]
-                    k_to = "{}encoder.layers.{}.{}.{}".format(prefix_to, resblock, p[x], y)
-                    sd[k_to] = weights[shape_from * x : shape_from * (x + 1)]
-    return sd
 
 
 _CLIP_RESBLOCK_MAP = (
@@ -128,27 +72,52 @@ _CLIP_RESBLOCK_MAP = (
     ("mlp.c_proj", "mlp.fc2"),
     ("attn.out_proj", "self_attn.out_proj"),
 )
+_CLIP_BASE_KEYS = (
+    ("positional_embedding", "embeddings.position_embedding.weight"),
+    ("token_embedding.weight", "embeddings.token_embedding.weight"),
+    ("ln_final.weight", "final_layer_norm.weight"),
+    ("ln_final.bias", "final_layer_norm.bias"),
+)
+
+
+def _convert_openclip_resblocks_to_hf(sd: dict[str, torch.Tensor], oc_prefix: str, hf_prefix: str, number: int, *, optional: bool) -> None:
+    for resblock in range(number):
+        for y in ("weight", "bias"):
+            for oc_name, hf_name in _CLIP_RESBLOCK_MAP:
+                k = f"{oc_prefix}resblocks.{resblock}.{oc_name}.{y}"
+                if not optional or k in sd:
+                    sd[f"{hf_prefix}encoder.layers.{resblock}.{hf_name}.{y}"] = sd.pop(k)
+            k_from = f"{oc_prefix}resblocks.{resblock}.attn.in_proj_{y}"
+            if not optional or k_from in sd:
+                weights = sd.pop(k_from)
+                chunk = weights.shape[0] // 3
+                for i, proj in enumerate(("self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj")):
+                    sd[f"{hf_prefix}encoder.layers.{resblock}.{proj}.{y}"] = weights[chunk * i : chunk * (i + 1)]
+
+
+def transformers_convert(sd, prefix_from, prefix_to, number):
+    for oc_key, hf_key in _CLIP_BASE_KEYS:
+        src = f"{prefix_from}{oc_key}"
+        if src in sd:
+            sd[f"{prefix_to}{hf_key}"] = sd.pop(src)
+    _convert_openclip_resblocks_to_hf(sd, f"{prefix_from}transformer.", prefix_to, number, optional=True)
+    return sd
 
 
 def convert_clip_transformers_to_openclip(statedict: dict[str, torch.Tensor], prefix_from: str, prefix_to: str, number: int) -> dict[str, torch.Tensor]:
     """Convert HuggingFace CLIP ``text_model.*`` keys to OpenCLIP ``resblocks.*`` layout."""
 
-    keys_to_replace = {
-        "{}text_model.embeddings.position_embedding.weight": "{}positional_embedding",
-        "{}text_model.embeddings.token_embedding.weight": "{}token_embedding.weight",
-        "{}text_model.final_layer_norm.weight": "{}ln_final.weight",
-        "{}text_model.final_layer_norm.bias": "{}ln_final.bias",
-        "text_projection.weight": "{}text_projection",
-    }
     base_to = prefix_to[:-12]  # strip trailing "transformer."
-    for src, dst in keys_to_replace.items():
-        statedict[dst.format(base_to)] = statedict.pop(src.format(prefix_from))
+    for oc_key, hf_key in _CLIP_BASE_KEYS:
+        statedict[f"{base_to}{oc_key}"] = statedict.pop(f"{prefix_from}text_model.{hf_key}")
+    statedict[f"{base_to}text_projection"] = statedict.pop("text_projection.weight")
 
     for resblock in range(number):
         for y in ("weight", "bias"):
             for oc_name, hf_name in _CLIP_RESBLOCK_MAP:
-                k = f"{prefix_from}text_model.encoder.layers.{resblock}.{hf_name}.{y}"
-                statedict[f"{prefix_to}resblocks.{resblock}.{oc_name}.{y}"] = statedict.pop(k)
+                statedict[f"{prefix_to}resblocks.{resblock}.{oc_name}.{y}"] = statedict.pop(
+                    f"{prefix_from}text_model.encoder.layers.{resblock}.{hf_name}.{y}"
+                )
             qkv = tuple(statedict.pop(f"{prefix_from}text_model.encoder.layers.{resblock}.self_attn.{proj}.{y}") for proj in ("q_proj", "k_proj", "v_proj"))
             statedict[f"{prefix_to}resblocks.{resblock}.attn.in_proj_{y}"] = torch.cat(qkv)
     return statedict
@@ -157,33 +126,11 @@ def convert_clip_transformers_to_openclip(statedict: dict[str, torch.Tensor], pr
 def convert_clip_openclip_to_transformers(statedict: dict[str, torch.Tensor], prefix_from: str, prefix_to: str, number: int) -> dict[str, torch.Tensor]:
     """Convert OpenCLIP ``resblocks.*`` keys to HuggingFace CLIP ``text_model.*`` layout."""
 
-    keys_to_replace = {
-        "positional_embedding": "{}text_model.embeddings.position_embedding.weight",
-        "token_embedding.weight": "{}text_model.embeddings.token_embedding.weight",
-        "ln_final.weight": "{}text_model.final_layer_norm.weight",
-        "ln_final.bias": "{}text_model.final_layer_norm.bias",
-        "text_projection": "text_projection.weight",
-    }
-    for src, dst in keys_to_replace.items():
-        statedict[dst.format(prefix_to)] = statedict.pop(src)
-
-    for resblock in range(number):
-        for y in ("weight", "bias"):
-            for oc_name, hf_name in _CLIP_RESBLOCK_MAP:
-                k = f"{prefix_from}resblocks.{resblock}.{oc_name}.{y}"
-                statedict[f"{prefix_to}text_model.encoder.layers.{resblock}.{hf_name}.{y}"] = statedict.pop(k)
-            weights = statedict.pop(f"{prefix_from}resblocks.{resblock}.attn.in_proj_{y}")
-            chunk = weights.shape[0] // 3
-            for i, proj in enumerate(("self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj")):
-                statedict[f"{prefix_to}text_model.encoder.layers.{resblock}.{proj}.{y}"] = weights[chunk * i : chunk * (i + 1)]
+    for oc_key, hf_key in _CLIP_BASE_KEYS:
+        statedict[f"{prefix_to}text_model.{hf_key}"] = statedict.pop(oc_key)
+    statedict["text_projection.weight"] = statedict.pop("text_projection")
+    _convert_openclip_resblocks_to_hf(statedict, prefix_from, f"{prefix_to}text_model.", number, optional=False)
     return statedict
-
-
-def state_dict_key_replace(state_dict, keys_to_replace):
-    for x in keys_to_replace:
-        if x in state_dict:
-            state_dict[keys_to_replace[x]] = state_dict.pop(x)
-    return state_dict
 
 
 def state_dict_prefix_replace(state_dict, replace_prefix, filter_keys=False):

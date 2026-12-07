@@ -24,6 +24,7 @@ from backend.nn.anima_diffusers import (
     DiffusersDirSpec,
     diffusers_primary_file,
     register_dit_lora_key,
+    register_fused_dit_lora_slices,
     register_split_dit_lora_key,
 )
 from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip_prefix
@@ -199,10 +200,8 @@ def zimage_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
             register_dit_lora_key(key_map, native[: -len(".k_norm")] + ".norm_k", k)
         elif native.endswith(".attention.qkv"):
             # Fused NextDiT checkpoint: map split Diffusers to_q/to_k/to_v LoRAs onto thirds
-            third = int(sd[k].shape[0]) // 3
             stem = native[: -len(".qkv")]
-            for i, name in enumerate(("to_q", "to_k", "to_v")):
-                register_dit_lora_key(key_map, f"{stem}.{name}", (k, (0, i * third, third)))
+            register_fused_dit_lora_slices(key_map, k, int(sd[k].shape[0]), (f"{stem}.to_q", f"{stem}.to_k", f"{stem}.to_v"))
         elif native.endswith(".attention.to_q"):
             # Split checkpoint: map fused qkv LoRAs via SplitTargets
             prefix = k[: -len(".to_q.weight")]

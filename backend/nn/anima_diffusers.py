@@ -519,6 +519,7 @@ class DiffusersDirSpec:
     strip_prefix: bool = False
     components: tuple[tuple[str, str, Callable[[str], str] | None], ...] = ()
     vae_kwargs: Mapping[str, Any] | None = None
+    allow_standalone: bool = True
     post_transformer: Callable[[str, str, bool, dict[str, torch.Tensor], dict], None] | None = None
     post_pipeline: Callable[[str, dict[str, torch.Tensor], dict], None] | None = None
 
@@ -543,7 +544,9 @@ class DiffusersDirSpec:
 
     def load(self, directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
         root = os.fspath(directory)
-        raw, metadata, is_pipeline, transformer_dir = load_diffusers_transformer_dir(root, self.label)
+        raw, metadata, is_pipeline, transformer_dir = load_diffusers_transformer_dir(
+            root, self.label, allow_standalone=self.allow_standalone
+        )
         if self.convert_transformer is not None:
             raw = self.convert_transformer(raw)
         if self.strip_prefix:
@@ -565,25 +568,7 @@ class DiffusersDirSpec:
         return sd, metadata
 
 
-def load_anima_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """Load an Anima Diffusers folder into Forge's unified checkpoint state dict.
-
-    Produces ``model.diffusion_model.*`` (transformer + ``llm_adapter``), plus
-    bundled ``text_encoders.qwen3_06b.transformer.*`` and ``vae.*`` when present
-    (any of which may still be overridden by user-selected additional modules).
-    """
-
-    root = os.fspath(directory)
-    raw_transformer, metadata, _is_pipeline, _dir = load_diffusers_transformer_dir(root, "Anima", allow_standalone=False)
-
-    if is_diffusers_anima_transformer(raw_transformer):
-        sd = convert_diffusers_anima_transformer(raw_transformer, output_prefix="model.diffusion_model.")
-    else:
-        sd = {f"model.diffusion_model.{k}": v for k, v in raw_transformer.items()}
-    del raw_transformer
-
-    load_diffusers_component_dir(root, "text_conditioner", "model.diffusion_model.", sd, normalize=lambda k: k if k.startswith("llm_adapter.") else f"llm_adapter.{k}")
-
+def _anima_post_pipeline(root: str, sd: dict[str, torch.Tensor], _metadata: dict) -> None:
     te_dir = os.path.join(root, "text_encoder")
     if os.path.isdir(te_dir):
         te_sd, _ = _load_component_sd(te_dir)
@@ -592,11 +577,20 @@ def load_anima_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
             for key, value in te_sd.items():
                 target = key if has_model_prefix or key.startswith("lm_head.") else f"model.{key}"
                 sd[f"text_encoders.qwen3_06b.transformer.{target}"] = value
-        del te_sd
 
-    load_diffusers_vae_dir(root, sd, convert=maybe_convert_wan_vae)
 
-    return sd, metadata
+_ANIMA_DIR_SPEC = DiffusersDirSpec(
+    label="Anima",
+    class_tokens=("Anima",),
+    transformer_classes=("CosmosTransformer3DModel",),
+    allow_standalone=False,
+    convert_transformer=lambda raw: convert_diffusers_anima_transformer(raw) if is_diffusers_anima_transformer(raw) else raw,
+    components=(("text_conditioner", "model.diffusion_model.", lambda k: k if k.startswith("llm_adapter.") else f"llm_adapter.{k}"),),
+    vae_kwargs={"convert": maybe_convert_wan_vae},
+    post_pipeline=_anima_post_pipeline,
+)
+
+load_anima_diffusers_dir = _ANIMA_DIR_SPEC.load
 
 
 _DIT_LORA_PREFIXES = ("", "diffusion_model.", "transformer.", "base_model.model.", "base_model.model.diffusion_model.", "base_model.model.transformer.")
@@ -611,6 +605,19 @@ def register_dit_lora_key(key_map: dict[str, object], bare: str, target: object)
     key_map[f"lora_unet_{flat}"] = target
     key_map[f"lycoris_{flat}"] = target
     key_map[f"lora_transformer_{flat}"] = target
+
+
+def register_fused_dit_lora_slices(
+    key_map: dict[str, object],
+    tensor_key: str,
+    full_dim: int,
+    part_names: Sequence[str],
+) -> None:
+    """Map split LoRA keys onto equal slices along dim 0 of a fused checkpoint weight."""
+
+    chunk = full_dim // len(part_names)
+    for i, name in enumerate(part_names):
+        register_dit_lora_key(key_map, name, (tensor_key, (0, i * chunk, chunk)))
 
 
 def register_split_dit_lora_key(

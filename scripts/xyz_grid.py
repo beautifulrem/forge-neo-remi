@@ -156,36 +156,30 @@ def apply_override(field: str, boolean: bool = False):
 # region Validation
 
 
-def confirm_samplers(p: StableDiffusionProcessing, xs: list[str]):
+def _confirm_each(xs: list[str], predicate, error_cls, kind: str, *, allow_none: bool = False):
     for x in xs:
-        if x.lower() not in sd_samplers.samplers_map:
-            raise ValueError(f'Unknown Sampler: "{x}"')
+        if allow_none and x in (None, "None", "none"):
+            continue
+        if not predicate(x):
+            raise error_cls(f'Unknown {kind}: "{x}"')
+
+
+def confirm_samplers(p: StableDiffusionProcessing, xs: list[str]):
+    _confirm_each(xs, lambda x: x.lower() in sd_samplers.samplers_map, ValueError, "Sampler")
 
 
 def confirm_checkpoints(p: StableDiffusionProcessing, xs: list[str]):
-    for x in xs:
-        if get_closet_checkpoint_match(x) is None:
-            raise RuntimeError(f'Unknown Checkpoint: "{x}"')
+    _confirm_each(xs, lambda x: get_closet_checkpoint_match(x) is not None, RuntimeError, "Checkpoint")
 
 
 def confirm_checkpoints_or_none(p: StableDiffusionProcessing, xs: list[str]):
-    for x in xs:
-        if x in (None, "None", "none"):
-            continue
-
-        if get_closet_checkpoint_match(x) is None:
-            raise RuntimeError(f'Unknown Checkpoint: "{x}"')
+    _confirm_each(xs, lambda x: get_closet_checkpoint_match(x) is not None, RuntimeError, "Checkpoint", allow_none=True)
 
 
 def confirm_modules_or_none(p: StableDiffusionProcessing, xs: list[str]):
-    for x in xs:
-        if x in (None, "None", "none"):
-            continue
+    from modules_forge import main_entry
 
-        from modules_forge import main_entry
-
-        if x not in main_entry.module_list:
-            raise RuntimeError(f'Unknown Module: "{x}"')
+    _confirm_each(xs, lambda x: x in main_entry.module_list, RuntimeError, "Module", allow_none=True)
 
 
 def refresh_loading_params_for_xyz_grid():
@@ -414,36 +408,15 @@ def draw_xyz_grid(p, xs, ys, zs, x_labels, y_labels, z_labels, cell, draw_legend
                 cell_size = processed_result.images[0].size
             processed_result.images[idx] = Image.new(cell_mode, cell_size)
 
-    if first_axes_processed == "x":
-        for ix, x in enumerate(xs):
-            if second_axes_processed == "y":
-                for iy, y in enumerate(ys):
-                    for iz, z in enumerate(zs):
-                        process_cell(x, y, z, ix, iy, iz)
-            else:
-                for iz, z in enumerate(zs):
-                    for iy, y in enumerate(ys):
-                        process_cell(x, y, z, ix, iy, iz)
-    elif first_axes_processed == "y":
-        for iy, y in enumerate(ys):
-            if second_axes_processed == "x":
-                for ix, x in enumerate(xs):
-                    for iz, z in enumerate(zs):
-                        process_cell(x, y, z, ix, iy, iz)
-            else:
-                for iz, z in enumerate(zs):
-                    for ix, x in enumerate(xs):
-                        process_cell(x, y, z, ix, iy, iz)
-    elif first_axes_processed == "z":
-        for iz, z in enumerate(zs):
-            if second_axes_processed == "x":
-                for ix, x in enumerate(xs):
-                    for iy, y in enumerate(ys):
-                        process_cell(x, y, z, ix, iy, iz)
-            else:
-                for iy, y in enumerate(ys):
-                    for ix, x in enumerate(xs):
-                        process_cell(x, y, z, ix, iy, iz)
+    axis_lists = {"x": xs, "y": ys, "z": zs}
+    third_axis = next(a for a in ("x", "y", "z") if a not in (first_axes_processed, second_axes_processed))
+    a1, a2, a3 = first_axes_processed, second_axes_processed, third_axis
+    for i1, v1 in enumerate(axis_lists[a1]):
+        for i2, v2 in enumerate(axis_lists[a2]):
+            for i3, v3 in enumerate(axis_lists[a3]):
+                vals = {a1: v1, a2: v2, a3: v3}
+                idxs = {a1: i1, a2: i2, a3: i3}
+                process_cell(vals["x"], vals["y"], vals["z"], idxs["x"], idxs["y"], idxs["z"])
 
     if not processed_result:
         # Should never happen
@@ -864,30 +837,14 @@ class Script(scripts.Script):
         shared.state.xyz_plot_y = AxisInfo(y_opt, ys)
         shared.state.xyz_plot_z = AxisInfo(z_opt, zs)
 
-        first_axes_processed = "z"
-        second_axes_processed = "y"
-
-        # If one of the axes is very slow to change (e.g. Checkpoint),
-        # then make sure it is in the outer iteration of the nested loop.
-
-        if x_opt.cost > y_opt.cost and x_opt.cost > z_opt.cost:
-            first_axes_processed = "x"
-            if y_opt.cost > z_opt.cost:
-                second_axes_processed = "y"
-            else:
-                second_axes_processed = "z"
-        elif y_opt.cost > x_opt.cost and y_opt.cost > z_opt.cost:
-            first_axes_processed = "y"
-            if x_opt.cost > z_opt.cost:
-                second_axes_processed = "x"
-            else:
-                second_axes_processed = "z"
-        elif z_opt.cost > x_opt.cost and z_opt.cost > y_opt.cost:
-            first_axes_processed = "z"
-            if x_opt.cost > y_opt.cost:
-                second_axes_processed = "x"
-            else:
-                second_axes_processed = "y"
+        # If one axis is strictly costlier than both others, iterate it outermost.
+        costs = {"x": x_opt.cost, "y": y_opt.cost, "z": z_opt.cost}
+        first_axes_processed, second_axes_processed = "z", "y"
+        for cand, other_a, other_b in (("x", "y", "z"), ("y", "x", "z"), ("z", "x", "y")):
+            if costs[cand] > costs[other_a] and costs[cand] > costs[other_b]:
+                first_axes_processed = cand
+                second_axes_processed = other_a if costs[other_a] > costs[other_b] else other_b
+                break
 
         grid_infotext = [None] * (1 + len(zs))
 
