@@ -6,7 +6,7 @@ import { queryOptions } from "@tanstack/react-query"
 import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
 import { routeHref } from "@/app/router"
-import type { RecipeListResponse, RecipeQuery } from "./types"
+import type { RecipeListResponse, RecipeQuery } from "@/api/types"
 
 export type { RecipeQuery }
 

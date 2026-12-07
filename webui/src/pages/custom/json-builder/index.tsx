@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { failureText } from "@/features/errors/error-text"
-import { copyText } from "@/features/gallery/files"
+import { copyWithToast } from "@/features/gallery/files"
 import { deliver } from "@/features/send-to/send-to"
 import { retryableLazy } from "@/lib/retryable-lazy"
 import { usePinnedBar } from "@/lib/use-pinned-bar"
@@ -156,7 +156,7 @@ export default function JsonBuilderPage(_props: CustomPageProps) {
 
   const copy = () => {
     const prompt = compile()
-    if (prompt !== null) void copyText(prompt).then((ok) => (ok ? toast.success(t("Copied")) : toast.error(t("Could not copy"))))
+    if (prompt !== null) void copyWithToast(prompt)
   }
 
   return (

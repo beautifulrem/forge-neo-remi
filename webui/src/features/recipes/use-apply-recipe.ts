@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { queryClient, schemaQuery } from "@/api/queries"
-import type { FormTab } from "@/api/types"
+import type { FormTab, Recipe } from "@/api/types"
 import { errorText } from "@/features/errors/error-text"
 import { noteText } from "@/features/queue/notes"
 import { noteLines } from "@/lib/toast"
@@ -16,7 +16,6 @@ import { ensureSchemaLoaded, schemaSettled } from "@/pages/generate/use-form-loa
 import { getFormStore } from "@/ui/form-store"
 import { lockNote } from "@/ui/locks"
 import { appliedRecipeValues, applyRecipeEntries, conflictOverrides } from "./capture"
-import type { Recipe } from "./types"
 
 /**
  * A mutation applying a recipe: onto `target` (the form in view) when given, else onto the form the

@@ -20,7 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
-import { copyText, downloadFile, openInNewTab } from "@/features/gallery/files"
+import { copyWithToast, downloadFile, openInNewTab } from "@/features/gallery/files"
 import { type ResultItem, useSession } from "@/features/gallery/session-store"
 import { ON_BACKDROP } from "@/features/lightbox/tone"
 import { upscaleResult } from "@/features/progress/run-controller"
@@ -70,7 +70,7 @@ export function ResultActions({ item, tab, tone, removable = true, upscalable = 
       icon: <Copy />,
       disabled: !infotext,
       run: () => {
-        if (infotext) void copyText(infotext).then((ok) => (ok ? toast.success(t("Copied")) : toast.error(t("Could not copy"))))
+        if (infotext) void copyWithToast(infotext)
       },
     },
     {

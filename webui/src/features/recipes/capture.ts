@@ -4,7 +4,7 @@
  * minimal and safe to apply across models.
  */
 import { queryClient, schemaQuery } from "@/api/queries"
-import type { FormTab, ParamValues } from "@/api/types"
+import type { FormTab, ParamValues, Recipe, RecipeApplyResponse } from "@/api/types"
 import { i18n, t } from "@/i18n"
 import type { PasteEntry, PasteResult } from "@/features/infotext/paste"
 import { deliver } from "@/features/send-to/send-to"
@@ -12,7 +12,6 @@ import { ensureSchemaLoaded, schemaSettled } from "@/pages/generate/use-form-loa
 import { jsonEqual } from "@/ui/conditions"
 import { getFormStore } from "@/ui/form-store"
 import { isPersisted } from "@/ui/values"
-import type { Recipe, RecipeApplyResponse } from "./types"
 
 export type CapturedOverrides = {
   core_patch: ParamValues
@@ -141,4 +140,13 @@ export function applyRecipeEntries(
   }
   if (entries.length === 0) return Promise.resolve({ count: 0, locked: [] })
   return deliver(tab, entries, {})
+}
+
+/** A recipe's export file name: its name with what file systems reject replaced (its id when nothing is left). */
+export function recipeFileName(recipe: Pick<Recipe, "id" | "name">): string {
+  const name = recipe.name
+    // oxlint-disable-next-line no-control-regex -- control characters are what file systems reject
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-")
+    .replace(/^[\s.-]+|[\s.-]+$/g, "")
+  return `${name || recipe.id}.json`
 }

@@ -18,7 +18,7 @@
 import { Copy, CircleHelp, Library } from "@/components/icons"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
+import { copyWithToast } from "@/features/gallery/files"
 import { Segmented } from "@/components/Segmented"
 import { Button } from "@/components/ui/button"
 import { NumberField } from "@/components/ui/number-field"
@@ -85,14 +85,7 @@ export default function StageTimeline({ value, onChange, props, disabled, id, la
     shift: fmt(shift),
   })
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(templateName)
-      toast.success(tw("Copied {{name}}", { name: templateName }))
-    } catch {
-      toast.error(tw("Could not copy to the clipboard"))
-    }
-  }
+  const copy = () => void copyWithToast(templateName, tw("Copied {{name}}", { name: templateName }), tw("Could not copy to the clipboard"))
 
   return (
     <div id={id} tabIndex={-1} className="flex flex-col gap-2 outline-none" role="group" aria-labelledby={label ? labelId(id) : undefined} aria-label={label ? undefined : tw("Stage timing")}>

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { SearchInput } from "@/components/SearchInput"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { useFittingPlaceholder } from "@/lib/use-fitting-placeholder"
 import { OptionSelect } from "@/components/ui/select"
 import { Toggle } from "@/components/ui/toggle"
@@ -34,11 +35,10 @@ function SearchBox() {
     setSeen(q)
     setText(q)
   }
+  const debounced = useDebouncedValue(text, 300)
   useEffect(() => {
-    if (text === q) return
-    const timer = setTimeout(() => set({ q: text }), 300)
-    return () => clearTimeout(timer)
-  }, [text, q, set])
+    if (debounced !== q) set({ q: debounced })
+  }, [debounced, q, set])
   const input = useRef<HTMLInputElement>(null)
   const placeholder = useFittingPlaceholder(input, [t("Search prompts, parameters, file names…"), t("Search…")])
   return (

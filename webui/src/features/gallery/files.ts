@@ -1,5 +1,7 @@
 /** Output file helpers: download, open in a new tab, copy text. */
+import { toast } from "sonner"
 import { api } from "@/api/endpoints"
+import { t } from "@/i18n"
 
 /** Saves an output file through the browser (the server names it). */
 export function downloadFile(fileId: string) {
@@ -25,4 +27,11 @@ export async function copyText(text: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+export async function copyWithToast(text: string, success = t("Copied"), error = t("Could not copy")): Promise<boolean> {
+  const ok = await copyText(text)
+  if (ok) toast.success(success)
+  else toast.error(error)
+  return ok
 }

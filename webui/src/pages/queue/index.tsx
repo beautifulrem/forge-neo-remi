@@ -16,19 +16,10 @@ import type { FormTab, Job, QueueStatus } from "@/api/types"
 import { HeaderSlot, ICON_SQUARE_BELOW_SM } from "@/app/header-slot"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { currentRoute, navigate, type Route } from "@/app/router"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { FitTabsList } from "@/components/FitTabsList"
 import { LoadFailed } from "@/components/LoadFailed"
 import { Segmented } from "@/components/Segmented"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -338,38 +329,31 @@ export default function QueuePage({ route }: { route?: Route } = {}) {
 
       <ImportDialog open={importing} onOpenChange={setImporting} />
 
-      <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{confirm === "clear-history" ? t("Clear the history?") : t("Stop and cancel every queued job?")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {confirm === "clear-history"
-                ? t("Finished jobs are removed from the history. Their images stay in the gallery.")
-                : t("The running job is interrupted (its images are kept) and every waiting job is cancelled.")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {confirm === "clear-history" ? (
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={keepStarred} onCheckedChange={(checked) => setKeepStarred(checked === true)} />
-              {t("Keep starred jobs")}
-            </label>
-          ) : null}
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                const which = confirm
-                setConfirm(null)
-                if (which === "clear-history") void act(() => api.jobs.clearHistory(keepStarred), t("Could not clear the history"), t("History cleared"))
-                else void act(() => api.queue.interruptAll(true), t("Could not clear the queue"), t("Queue cleared"))
-              }}
-            >
-              {confirm === "clear-history" ? t("Clear") : t("Stop and cancel")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirm !== null}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={confirm === "clear-history" ? t("Clear the history?") : t("Stop and cancel every queued job?")}
+        description={
+          confirm === "clear-history"
+            ? t("Finished jobs are removed from the history. Their images stay in the gallery.")
+            : t("The running job is interrupted (its images are kept) and every waiting job is cancelled.")
+        }
+        confirmLabel={confirm === "clear-history" ? t("Clear") : t("Stop and cancel")}
+        destructive
+        onConfirm={() => {
+          const which = confirm
+          setConfirm(null)
+          if (which === "clear-history") void act(() => api.jobs.clearHistory(keepStarred), t("Could not clear the history"), t("History cleared"))
+          else void act(() => api.queue.interruptAll(true), t("Could not clear the queue"), t("Queue cleared"))
+        }}
+      >
+        {confirm === "clear-history" ? (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={keepStarred} onCheckedChange={(checked) => setKeepStarred(checked === true)} />
+            {t("Keep starred jobs")}
+          </label>
+        ) : null}
+      </ConfirmDialog>
 
       {viewing ? (
         <Suspense fallback={null}>

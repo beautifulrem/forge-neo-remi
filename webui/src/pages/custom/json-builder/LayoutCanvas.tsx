@@ -13,6 +13,7 @@ import { type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPoint
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
+import { useFilePicker } from "@/components/use-file-picker"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { selectedItem, useSession } from "@/features/gallery/session-store"
@@ -253,7 +254,6 @@ export function LayoutCanvas({
   const [help, setHelp] = useState(false)
   const [bg, setBg] = useState<Background | null>(null)
   const ownedUrl = useRef<string | null>(null)
-  const bgFileInput = useRef<HTMLInputElement>(null)
 
   /** Sets (or clears) the background, giving back a blob URL it replaces. */
   const setBackground = (url: string | null, owned = false) => {
@@ -264,6 +264,7 @@ export function LayoutCanvas({
     if (url && owned) ownedUrl.current = url
     setBg(url ? { url, owned } : null)
   }
+  const bgPicker = useFilePicker((file) => setBackground(URL.createObjectURL(file), true), { accept: "image/*", testId: "json-builder-background" })
   // The blob URL's lifetime is the canvas's.
   useEffect(
     () => () => {
@@ -387,25 +388,14 @@ export function LayoutCanvas({
         >
           <ImageIcon aria-hidden />
         </Button>
-        <Button size="icon-xs" variant="ghost" aria-label={t("Load a background image")} title={t("Load a background image")} onClick={() => bgFileInput.current?.click()}>
+        <Button size="icon-xs" variant="ghost" aria-label={t("Load a background image")} title={t("Load a background image")} onClick={bgPicker.open}>
           <ImagePlus aria-hidden />
         </Button>
         <Button size="icon-xs" variant="ghost" disabled={!bg} aria-label={t("Clear the background")} title={t("Clear the background")} onClick={() => setBackground(null)}>
           <Eraser aria-hidden />
         </Button>
       </div>
-      <input
-        ref={bgFileInput}
-        type="file"
-        accept="image/*"
-        hidden
-        data-testid="json-builder-background"
-        onChange={(event) => {
-          const file = event.target.files?.[0]
-          event.target.value = ""
-          if (file) setBackground(URL.createObjectURL(file), true)
-        }}
-      />
+      {bgPicker.input}
       <div className="absolute right-2 bottom-2 flex items-center gap-0.5 rounded-lg bg-popover p-0.5 shadow-sm">
         <span className="px-1.5 font-mono text-xs text-muted-foreground tabular-nums">
           {width} × {height}

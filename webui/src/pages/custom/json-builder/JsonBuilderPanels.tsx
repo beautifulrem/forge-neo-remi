@@ -4,6 +4,7 @@ import { type ReactNode, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import type { FormTab } from "@/api/types"
+import { useFilePicker } from "@/components/use-file-picker"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -212,7 +213,6 @@ function LoadPromptDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
 export function FileSection() {
   const { t } = useTranslation()
   const load = useBuilder((s) => s.load)
-  const fileInput = useRef<HTMLInputElement>(null)
   const [dialog, setDialog] = useState(false)
 
   const save = () => downloadJson(buildDraft(useBuilder.getState()), "layout.json")
@@ -225,6 +225,7 @@ export function FileSection() {
       toast.error(t("Could not load {{name}}", { name: file.name }), { description: draftErrorText(err) })
     }
   }
+  const jsonPicker = useFilePicker((file) => void open(file), { accept: ".json,application/json", testId: "json-builder-file" })
 
   /** Upstream's "Load from Prompt": the compiled prompt and the size of a generation form, back into the draft. */
   const loadFrom = (tab: "txt2img" | "img2img") => {
@@ -266,24 +267,13 @@ export function FileSection() {
             <FileDown aria-hidden />
             {t("Save JSON")}
           </Button>
-          <Button variant="outline" className="min-w-0" onClick={() => fileInput.current?.click()}>
+          <Button variant="outline" className="min-w-0" onClick={jsonPicker.open}>
             <FileUp aria-hidden />
             {t("Load JSON")}
           </Button>
         </div>
       </div>
-      <input
-        ref={fileInput}
-        type="file"
-        accept=".json,application/json"
-        hidden
-        data-testid="json-builder-file"
-        onChange={(event) => {
-          const file = event.target.files?.[0]
-          event.target.value = ""
-          if (file) void open(file)
-        }}
-      />
+      {jsonPicker.input}
       <LoadPromptDialog open={dialog} onOpenChange={setDialog} />
     </Section>
   )

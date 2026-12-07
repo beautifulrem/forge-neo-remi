@@ -3,17 +3,15 @@ import { useMutation, useQuery } from "@tanstack/react-query"
 import { Check, ChevronRight, Copy, Download, FileCheck2, Loader2, X } from "@/components/icons"
 import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import { api } from "@/api/endpoints"
+import { QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Skeleton } from "@/components/ui/skeleton"
 import { errorText } from "@/features/errors/error-text"
+import { copyWithToast } from "@/features/gallery/files"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
-import { LoadFailed } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
 
 /** Short scalar entries shown as a summary; everything else is a collapsible section. */
 const SUMMARY_KEYS = ["Platform", "Python", "Version", "Git status", "Script path", "Data path", "Extensions dir"]
@@ -95,19 +93,12 @@ function CheckFile() {
 export function SysinfoView() {
   const { t } = useTranslation()
   const info = useQuery({ queryKey: ["sysinfo"], queryFn: ({ signal }) => api.system.sysinfo(signal), staleTime: 60_000 })
-  const failure = useLoadFailure(info)
   const data = info.data
   const summary = data ? SUMMARY_KEYS.filter((key) => key in data && typeof data[key] !== "object") : []
   const sections = data ? Object.keys(data).filter((key) => !summary.includes(key) && key !== "Checksum") : []
 
-  const copy = async () => {
-    if (!data) return
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(data, null, 4))
-      toast.success(t("Copied to the clipboard"))
-    } catch {
-      toast.error(t("Could not copy to the clipboard"))
-    }
+  const copy = () => {
+    if (data) void copyWithToast(JSON.stringify(data, null, 4), t("Copied to the clipboard"), t("Could not copy to the clipboard"))
   }
 
   return (
@@ -121,37 +112,31 @@ export function SysinfoView() {
           <Download aria-hidden />
           {t("Download")}
         </a>
-        <Button variant="outline" size="sm" onClick={() => void copy()} disabled={!data}>
+        <Button variant="outline" size="sm" onClick={copy} disabled={!data}>
           <Copy aria-hidden />
           {t("Copy")}
         </Button>
       </header>
       <CheckFile />
-      {failure ? (
-        <LoadFailed error={failure.error} retrying={failure.retrying} onRetry={() => void info.refetch()} />
-      ) : info.isPending ? (
-        <div className="flex flex-col gap-2" aria-busy="true">
-          {Array.from({ length: 6 }, (_, i) => (
-            <Skeleton key={i} className="h-9 w-full" />
-          ))}
-        </div>
-      ) : (
-        <>
-          <dl className={cn("grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]", panelClass(0))}>
-            {summary.map((key) => (
-              <div key={key} className="contents">
-                <dt className="text-muted-foreground">{t(key)}</dt>
-                <dd className="min-w-0 font-mono text-xs break-all sm:pt-0.5">{formatValue(data?.[key])}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="flex flex-col gap-3">
-            {sections.map((key) => (
-              <Section key={key} name={key} value={data?.[key]} />
-            ))}
-          </div>
-        </>
-      )}
+      <QueryState query={info} loading={<SkeletonRows count={6} rowClassName="h-9 w-full" />}>
+        {() => (
+          <>
+            <dl className={cn("grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]", panelClass(0))}>
+              {summary.map((key) => (
+                <div key={key} className="contents">
+                  <dt className="text-muted-foreground">{t(key)}</dt>
+                  <dd className="min-w-0 font-mono text-xs break-all sm:pt-0.5">{formatValue(data?.[key])}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="flex flex-col gap-3">
+              {sections.map((key) => (
+                <Section key={key} name={key} value={data?.[key]} />
+              ))}
+            </div>
+          </>
+        )}
+      </QueryState>
     </div>
   )
 }

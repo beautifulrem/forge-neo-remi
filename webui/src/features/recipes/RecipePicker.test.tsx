@@ -5,9 +5,9 @@ import { tabSchema } from "@/api/mock/fixtures"
 import { queryClient } from "@/api/queries"
 import { getFormStore } from "@/ui/form-store"
 import { tabOwners } from "@/ui/tab"
+import type { Recipe } from "@/api/types"
 import { RECIPES_HREF } from "./api"
 import { RecipePicker } from "./RecipePicker"
-import type { Recipe } from "./types"
 
 const TXT: Recipe = {
   id: "r-txt",

@@ -13,6 +13,7 @@ import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { useLoadFailure } from "@/api/load-failure"
 import { LoadFailed } from "@/components/LoadFailed"
+import { NamePopover } from "@/components/NamePopover"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -25,7 +26,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { CATEGORY_LABELS } from "@/features/library/labels"
 import { errorText, failureText } from "@/features/errors/error-text"
 import { PUP_MODE_LABELS, type PupMode } from "@/features/prompt-editor/pup"
@@ -59,8 +59,6 @@ export function PipelineBuilder() {
   const [preview, setPreview] = useState<{ key: string; stages: ChainPreviewStage[] } | { key: string; error: unknown } | null>(null)
   const [previewNonce, setPreviewNonce] = useState(0)
   const [saveOpen, setSaveOpen] = useState(false)
-  // focused through the popover (`initialFocus`), not `autoFocus`, which made it the place to give the focus back to
-  const templateRef = useRef<HTMLInputElement>(null)
   const [templateName, setTemplateName] = useState("")
 
   const chains = useQuery(chainsQuery)
@@ -295,39 +293,27 @@ export function PipelineBuilder() {
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <Popover open={saveOpen} onOpenChange={setSaveOpen}>
-          <PopoverTrigger render={<Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" />}>
-            <Save className="size-3.5" aria-hidden />
-            {t("Save template")}
-          </PopoverTrigger>
-          <PopoverContent aria-label={t("Save template")} align="start" className="w-64 p-3" initialFocus={templateRef}>
-            <form
-              className="flex flex-col gap-2"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const title = (templateName || name).trim()
-                if (title && !saveTemplate.isPending) saveTemplate.mutate(title)
-              }}
-            >
-              <Input
-                value={templateName}
-                onChange={(event) => setTemplateName(event.target.value)}
-                placeholder={name || t("Pipeline name")}
-                aria-label={t("Pipeline name")}
-                className="h-7 text-xs"
-                ref={templateRef}
-              />
-              <div className="flex justify-end gap-1.5">
-                <Button type="button" variant="ghost" size="sm" className="h-7" onClick={() => setSaveOpen(false)}>
-                  {t("Cancel")}
-                </Button>
-                <Button type="submit" size="sm" className="h-7" disabled={saveTemplate.isPending}>
-                  {t("Save")}
-                </Button>
-              </div>
-            </form>
-          </PopoverContent>
-        </Popover>
+        <NamePopover
+          open={saveOpen}
+          onOpenChange={setSaveOpen}
+          ariaLabel={t("Save template")}
+          inputLabel={t("Pipeline name")}
+          placeholder={name || t("Pipeline name")}
+          value={templateName}
+          onValueChange={setTemplateName}
+          submitLabel={t("Save")}
+          submitDisabled={saveTemplate.isPending}
+          onSubmit={() => {
+            const title = (templateName || name).trim()
+            if (title && !saveTemplate.isPending) saveTemplate.mutate(title)
+          }}
+          trigger={
+            <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs">
+              <Save className="size-3.5" aria-hidden />
+              {t("Save template")}
+            </Button>
+          }
+        />
 
         {stages.length < MAX_STAGES ? (
           <DropdownMenu>

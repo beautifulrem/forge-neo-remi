@@ -11,28 +11,25 @@ import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
-import type { FormTab } from "@/api/types"
-import { Segmented } from "@/components/Segmented"
+import type { FormTab, Recipe } from "@/api/types"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
+import { LoadFailed, QueryState, SkeletonRows } from "@/components/LoadFailed"
+import { SearchInput } from "@/components/SearchInput"
+import { Segmented } from "@/components/Segmented"
+import { useFilePicker } from "@/components/use-file-picker"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { SearchInput } from "@/components/SearchInput"
 import { Input } from "@/components/ui/input"
-import { Skeleton } from "@/components/ui/skeleton"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
 import { errorText } from "@/features/errors/error-text"
+import { CATEGORY_LABELS } from "@/features/library/labels"
 import { PRESET_LABELS, presetLabel } from "@/features/model-bar/model-options"
+import { downloadJson } from "@/lib/download"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
 import { recipesQuery, refreshRecipes } from "./api"
-import { CATEGORY_LABELS } from "@/features/library/labels"
-import { type CapturedOverrides, captureTabOverrides, countRecipeParams, recipeHighlights } from "./capture"
+import { type CapturedOverrides, captureTabOverrides, countRecipeParams, recipeFileName, recipeHighlights } from "./capture"
 import { useApplyRecipe } from "./use-apply-recipe"
-import type { Recipe } from "./types"
-import { LoadFailed } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
-import { downloadJson } from "@/lib/download"
-import { recipeFileName } from "./file-name"
 
 const PRIORITY_FAMILIES = ["anima", "qwen21", "flux3", "moss", "fibo"] as const
 const FAMILIES = [
@@ -41,39 +38,44 @@ const FAMILIES = [
   ...Object.keys(PRESET_LABELS).filter((id) => !(PRIORITY_FAMILIES as readonly string[]).includes(id)),
 ] as const
 
-type RecipeFieldsProps = {
-  nameRef: React.RefObject<HTMLInputElement | null>
-  name: string
-  setName: (value: string) => void
-  description: string
-  setDescription: (value: string) => void
-  modelFamily: string
-  setModelFamily: (value: string) => void
-  tagsText: string
-  setTagsText: (value: string) => void
-}
+type RecipeDraft = { name: string; description: string; modelFamily: string; tagsText: string }
+const EMPTY_DRAFT: RecipeDraft = { name: "", description: "", modelFamily: "", tagsText: "" }
 
-function RecipeFormFields({ nameRef, name, setName, description, setDescription, modelFamily, setModelFamily, tagsText, setTagsText }: RecipeFieldsProps) {
+const parseTags = (text: string) =>
+  text
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean)
+
+function RecipeFormFields({
+  nameRef,
+  draft,
+  onPatch,
+}: {
+  nameRef: React.RefObject<HTMLInputElement | null>
+  draft: RecipeDraft
+  onPatch: (patch: Partial<RecipeDraft>) => void
+}) {
   const { t } = useTranslation()
   return (
     <>
       <label className="flex flex-col gap-1 text-xs font-medium">
         {t("Recipe name")}
-        <Input ref={nameRef} value={name} onChange={(event) => setName(event.target.value)} placeholder={t("Recipe name")} className="h-8" required />
+        <Input ref={nameRef} value={draft.name} onChange={(event) => onPatch({ name: event.target.value })} placeholder={t("Recipe name")} className="h-8" required />
       </label>
       <label className="flex flex-col gap-1 text-xs font-medium">
         {t("Description")}
-        <Input value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t("Description")} className="h-8" />
+        <Input value={draft.description} onChange={(event) => onPatch({ description: event.target.value })} placeholder={t("Description")} className="h-8" />
       </label>
       {/* one column on a phone: side by side the fields cut their placeholders */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <label className="flex flex-col gap-1 text-xs font-medium">
           {t("Model family")}
-          <Input value={modelFamily} onChange={(event) => setModelFamily(event.target.value)} placeholder="anima / qwen21 / flux3" className="h-8" />
+          <Input value={draft.modelFamily} onChange={(event) => onPatch({ modelFamily: event.target.value })} placeholder="anima / qwen21 / flux3" className="h-8" />
         </label>
         <label className="flex flex-col gap-1 text-xs font-medium">
           {t("Tags (comma-separated)")}
-          <Input value={tagsText} onChange={(event) => setTagsText(event.target.value)} placeholder="turbo, portrait" className="h-8" />
+          <Input value={draft.tagsText} onChange={(event) => onPatch({ tagsText: event.target.value })} placeholder="turbo, portrait" className="h-8" />
         </label>
       </div>
     </>
@@ -89,29 +91,27 @@ export function RecipeManager() {
   const [search, setSearch] = useRouteSearch(params.recipes, (recipes) => setParams({ recipes }))
   const family = params.family
   const setFamily = (next: string) => setParams({ family: next })
-  const [captureOpen, setCaptureOpen] = useState(false)
   // focused through the dialog (`initialFocus`), not `autoFocus`: see the JSON Builder's Load prompt
   const nameRef = useRef<HTMLInputElement>(null)
-  const [captureTab, setCaptureTab] = useState<FormTab>("txt2img")
-  const [name, setName] = useState("")
-  const [description, setDescription] = useState("")
-  const [modelFamily, setModelFamily] = useState("")
-  const [tagsText, setTagsText] = useState("")
-  const [deleting, setDeleting] = useState<Recipe | null>(null)
-  const [editing, setEditing] = useState<Recipe | null>(null)
-  const editNameRef = useRef<HTMLInputElement>(null)
-  const [editName, setEditName] = useState("")
-  const [editDescription, setEditDescription] = useState("")
-  const [editModelFamily, setEditModelFamily] = useState("")
-  const [editTagsText, setEditTagsText] = useState("")
-  const importInputRef = useRef<HTMLInputElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const [dialog, setDialog] = useState<{ kind: "capture" } | { kind: "edit"; recipe: Recipe } | null>(null)
+  const [captureTab, setCaptureTab] = useState<FormTab>("txt2img")
+  const [draft, setDraft] = useState<RecipeDraft>(EMPTY_DRAFT)
+  const [captureDraft, setCaptureDraft] = useState<RecipeDraft>(EMPTY_DRAFT)
+  const [deleting, setDeleting] = useState<Recipe | null>(null)
+
+  const patchDraft = (patch: Partial<RecipeDraft>) => {
+    setDraft((prev) => {
+      const next = { ...prev, ...patch }
+      if (dialog?.kind === "capture") setCaptureDraft(next)
+      return next
+    })
+  }
 
   const q = useDeferredValue(search.trim())
   const filtered = q !== "" || family !== ""
   // the previous list stays while a new search loads, so typing does not flash the skeleton
   const list = useQuery({ ...recipesQuery({ ...(q ? { q } : {}), ...(family ? { model_family: family } : {}) }), placeholderData: keepPreviousData })
-  const listFailure = useLoadFailure(list)
   const recipes = list.data?.items ?? []
 
   // what the capture dialog read from the source form (null while it reads: a form never opened loads its schema first)
@@ -132,24 +132,19 @@ export function RecipeManager() {
   const save = useMutation({
     mutationFn: () =>
       api.recipes.create({
-        name: name.trim(),
-        description: description.trim(),
-        model_family: modelFamily.trim(),
+        name: draft.name.trim(),
+        description: draft.description.trim(),
+        model_family: draft.modelFamily.trim(),
         tab: captureTab,
         core_patch: captured.core_patch,
         scripts_patch: captured.scripts_patch,
-        tags: tagsText
-          .split(",")
-          .map((tag) => tag.trim())
-          .filter(Boolean),
+        tags: parseTags(draft.tagsText),
       }),
     onSuccess: () => {
       refreshRecipes()
-      setCaptureOpen(false)
-      setName("")
-      setDescription("")
-      setModelFamily("")
-      setTagsText("")
+      setDialog(null)
+      setDraft(EMPTY_DRAFT)
+      setCaptureDraft(EMPTY_DRAFT)
       toast.success(t("Recipe saved"))
     },
     onError: (error) => toast.error(t("Could not save recipe"), { description: errorText(error) }),
@@ -160,7 +155,7 @@ export function RecipeManager() {
       api.recipes.update(id, body),
     onSuccess: () => {
       refreshRecipes()
-      setEditing(null)
+      setDialog(null)
       toast.success(t("Recipe saved"))
     },
     onError: (error) => toast.error(t("Could not save recipe"), { description: errorText(error) }),
@@ -215,6 +210,10 @@ export function RecipeManager() {
     }
   }
 
+  const importPicker = useFilePicker((file) => void handleImportFile(file), { accept: "application/json,.json" })
+  const isCapture = dialog?.kind === "capture"
+  const saving = isCapture ? save.isPending : update.isPending
+
   return (
     <div className="flex flex-col gap-4">
       {/* the toolbar sits above the panel; the panel's hairline separates them */}
@@ -249,21 +248,11 @@ export function RecipeManager() {
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => importInputRef.current?.click()}>
+          <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={importPicker.open}>
             <Upload className="size-3.5" aria-hidden />
             {t("Import JSON")}
           </Button>
-          <input
-            ref={importInputRef}
-            type="file"
-            accept="application/json,.json"
-            hidden
-            onChange={(event) => {
-              const file = event.target.files?.[0]
-              event.target.value = ""
-              if (file) void handleImportFile(file)
-            }}
-          />
+          {importPicker.input}
           <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" disabled={recipes.length === 0} onClick={() => void handleExport()}>
             <Download className="size-3.5" aria-hidden />
             {t("Export JSON")}
@@ -273,7 +262,8 @@ export function RecipeManager() {
             variant="secondary"
             className="h-7 gap-1.5 px-3 text-xs font-medium"
             onClick={() => {
-              setCaptureOpen(true)
+              setDraft(captureDraft)
+              setDialog({ kind: "capture" })
               readForm(captureTab)
             }}
           >
@@ -289,232 +279,192 @@ export function RecipeManager() {
           <h2 className={panelTitleClass(0)}>
             {t("Cross-model parameter recipes")}
             {/* not after a failed load: "0" would say the library is empty */}
-            {list.data && !listFailure ? <span className="ml-2 font-mono text-xs font-normal text-muted-foreground tabular-nums">{recipes.length}</span> : null}
+            {list.data && !list.isError ? <span className="ml-2 font-mono text-xs font-normal text-muted-foreground tabular-nums">{recipes.length}</span> : null}
           </h2>
         </div>
 
-        {listFailure ? (
-          <LoadFailed error={listFailure.error} retrying={listFailure.retrying} onRetry={() => void list.refetch()} />
-        ) : list.isPending ? (
-          <div className="flex flex-col gap-2 py-2" aria-busy="true">
-            {Array.from({ length: 3 }, (_, i) => (
-              <Skeleton key={i} className="h-14 w-full" />
-            ))}
-          </div>
-        ) : recipes.length === 0 && filtered ? (
-          // a placeholder: a dimmed glyph over one muted line, and the way out
-          <div className="flex flex-col items-center gap-2 py-10 text-center">
-            <BookOpen className="size-7 text-muted-foreground/45" aria-hidden />
-            <p className="text-sm text-muted-foreground">{t("No recipes match")}</p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setSearch("")
-                setParams({ recipes: "", family: "" })
-                // this button leaves with the state: the focus goes to the search, not to the page
-                searchRef.current?.focus()
-              }}
-            >
-              {t("Clear filters")}
-            </Button>
-          </div>
-        ) : recipes.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-10 text-center">
-            <BookOpen className="size-7 text-muted-foreground/45" aria-hidden />
-            <p className="text-sm font-medium">{t("No recipes yet")}</p>
-            <p className="max-w-md text-xs text-balance text-muted-foreground">
-              {t("Capture your current form tweaks as a reusable cross-model recipe, or import one from JSON.")}
-            </p>
-          </div>
-        ) : (
-          <ul className="divide-y divide-border/70">
-            {recipes.map((recipe) => {
-              const highlights = recipeHighlights(recipe, i18n.language)
-              const paramCount = countRecipeParams(recipe)
-              const metaParts = [recipe.model_family, t(CATEGORY_LABELS[recipe.tab]), t("{{count}} params", { count: paramCount })].filter(Boolean)
-              const detailParts = [...highlights, ...recipe.capabilities, ...recipe.tags.map((tag) => `#${tag}`)]
+        <QueryState query={list} loading={<SkeletonRows count={3} className="py-2" />}>
+          {() =>
+            recipes.length === 0 && filtered ? (
+              // a placeholder: a dimmed glyph over one muted line, and the way out
+              <div className="flex flex-col items-center gap-2 py-10 text-center">
+                <BookOpen className="size-7 text-muted-foreground/45" aria-hidden />
+                <p className="text-sm text-muted-foreground">{t("No recipes match")}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setSearch("")
+                    setParams({ recipes: "", family: "" })
+                    // this button leaves with the state: the focus goes to the search, not to the page
+                    searchRef.current?.focus()
+                  }}
+                >
+                  {t("Clear filters")}
+                </Button>
+              </div>
+            ) : recipes.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 py-10 text-center">
+                <BookOpen className="size-7 text-muted-foreground/45" aria-hidden />
+                <p className="text-sm font-medium">{t("No recipes yet")}</p>
+                <p className="max-w-md text-xs text-balance text-muted-foreground">
+                  {t("Capture your current form tweaks as a reusable cross-model recipe, or import one from JSON.")}
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-border/70">
+                {recipes.map((recipe) => {
+                  const highlights = recipeHighlights(recipe, i18n.language)
+                  const paramCount = countRecipeParams(recipe)
+                  const metaParts = [recipe.model_family, t(CATEGORY_LABELS[recipe.tab]), t("{{count}} params", { count: paramCount })].filter(Boolean)
+                  const detailParts = [...highlights, ...recipe.capabilities, ...recipe.tags.map((tag) => `#${tag}`)]
 
-              return (
-                <li key={recipe.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-                  <div className="min-w-0 flex-1 basis-64">
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                      <span className="truncate text-[0.8rem] font-semibold text-foreground" title={recipe.name}>
-                        {recipe.name}
-                      </span>
-                      <span className="font-mono text-xs text-muted-foreground tabular-nums">{metaParts.join(" · ")}</span>
-                    </div>
-                    {recipe.description ? (
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground" title={recipe.description}>
-                        {recipe.description}
-                      </p>
-                    ) : null}
-                    {detailParts.length > 0 ? (
-                      <p className="mt-1 truncate font-mono text-[0.6875rem] text-muted-foreground" title={detailParts.join(" · ")}>
-                        {detailParts.join(" · ")}
-                      </p>
-                    ) : null}
-                  </div>
+                  return (
+                    <li key={recipe.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+                      <div className="min-w-0 flex-1 basis-64">
+                        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                          <span className="truncate text-[0.8rem] font-semibold text-foreground" title={recipe.name}>
+                            {recipe.name}
+                          </span>
+                          <span className="font-mono text-xs text-muted-foreground tabular-nums">{metaParts.join(" · ")}</span>
+                        </div>
+                        {recipe.description ? (
+                          <p className="mt-0.5 truncate text-xs text-muted-foreground" title={recipe.description}>
+                            {recipe.description}
+                          </p>
+                        ) : null}
+                        {detailParts.length > 0 ? (
+                          <p className="mt-1 truncate font-mono text-[0.6875rem] text-muted-foreground" title={detailParts.join(" · ")}>
+                            {detailParts.join(" · ")}
+                          </p>
+                        ) : null}
+                      </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" disabled={apply.isPending} onClick={() => apply.mutate(recipe)}>
-                      <ClipboardPaste className="size-3.5" aria-hidden />
-                      {t("Apply recipe")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-7 text-muted-foreground hover:text-foreground"
-                      aria-label={t("Edit {{name}}", { name: recipe.name })}
-                      title={t("Edit")}
-                      onClick={() => {
-                        setEditing(recipe)
-                        setEditName(recipe.name)
-                        setEditDescription(recipe.description ?? "")
-                        setEditModelFamily(recipe.model_family ?? "")
-                        setEditTagsText((recipe.tags ?? []).join(", "))
-                      }}
-                    >
-                      <Pencil className="size-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-7 text-muted-foreground hover:text-foreground"
-                      aria-label={t("Export this recipe")}
-                      title={t("Export this recipe")}
-                      onClick={() => downloadJson({ version: 1, recipes: [recipe] }, recipeFileName(recipe))}
-                    >
-                      <Download className="size-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-7 text-muted-foreground hover:text-destructive"
-                      aria-label={t("Delete recipe")}
-                      title={t("Delete recipe")}
-                      onClick={() => setDeleting(recipe)}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        )}
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" disabled={apply.isPending} onClick={() => apply.mutate(recipe)}>
+                          <ClipboardPaste className="size-3.5" aria-hidden />
+                          {t("Apply recipe")}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 text-muted-foreground hover:text-foreground"
+                          aria-label={t("Edit {{name}}", { name: recipe.name })}
+                          title={t("Edit")}
+                          onClick={() => {
+                            setDraft({
+                              name: recipe.name,
+                              description: recipe.description ?? "",
+                              modelFamily: recipe.model_family ?? "",
+                              tagsText: (recipe.tags ?? []).join(", "),
+                            })
+                            setDialog({ kind: "edit", recipe })
+                          }}
+                        >
+                          <Pencil className="size-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 text-muted-foreground hover:text-foreground"
+                          aria-label={t("Export this recipe")}
+                          title={t("Export this recipe")}
+                          onClick={() => downloadJson({ version: 1, recipes: [recipe] }, recipeFileName(recipe))}
+                        >
+                          <Download className="size-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 text-muted-foreground hover:text-destructive"
+                          aria-label={t("Delete recipe")}
+                          title={t("Delete recipe")}
+                          onClick={() => setDeleting(recipe)}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )
+          }
+        </QueryState>
       </section>
 
-      <Dialog open={captureOpen} onOpenChange={setCaptureOpen}>
+      <Dialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
         <DialogContent className="sm:max-w-lg" initialFocus={nameRef}>
           <DialogHeader>
-            <DialogTitle>{t("Capture recipe")}</DialogTitle>
-            <DialogDescription>{capture?.overrides ? t("Captured overrides: {{count}}", { count: captured.count }) : capture?.error ? t("Could not read the form") : t("Reading…")}</DialogDescription>
+            <DialogTitle>{isCapture ? t("Capture recipe") : t("Edit {{name}}", { name: dialog?.kind === "edit" ? dialog.recipe.name : "" })}</DialogTitle>
+            {isCapture ? (
+              <DialogDescription>{capture?.overrides ? t("Captured overrides: {{count}}", { count: captured.count }) : capture?.error ? t("Could not read the form") : t("Reading…")}</DialogDescription>
+            ) : null}
           </DialogHeader>
           <form
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
-              if (name.trim() && !save.isPending) save.mutate()
+              if (!draft.name.trim() || saving) return
+              if (isCapture) {
+                if (capture?.overrides) save.mutate()
+              } else if (dialog?.kind === "edit") {
+                update.mutate({
+                  id: dialog.recipe.id,
+                  name: draft.name.trim(),
+                  description: draft.description.trim(),
+                  model_family: draft.modelFamily.trim() || null,
+                  tags: parseTags(draft.tagsText),
+                })
+              }
             }}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium">{t("Source form")}</span>
-              <Segmented
-                size="sm"
-                aria-label={t("Source form")}
-                value={captureTab}
-                onValueChange={(value) => readForm(value)}
-                options={[
-                  { value: "txt2img", label: t(CATEGORY_LABELS.txt2img) },
-                  { value: "img2img", label: t(CATEGORY_LABELS.img2img) },
-                  { value: "extras", label: t(CATEGORY_LABELS.extras) },
-                ]}
-              />
-            </div>
-
-            {/* one slot of one height for reading the form, its result and a failure: the dialog does not jump */}
-            <div data-capture-result className="h-28">
-              {capture === null ? (
-                <div aria-hidden className="h-full rounded-md bg-background" />
-              ) : capture.error !== undefined ? (
-                <LoadFailed error={capture.error} retrying={capture.retrying} onRetry={() => readForm(captureTab, true)} className="h-full justify-center rounded-md bg-background px-3 py-0" />
-              ) : captured.count === 0 ? (
-                <p className="flex h-full items-center justify-center rounded-md bg-background px-3 text-center text-xs text-muted-foreground">
-                  {t("No modified parameters found on {{tab}}.", { tab: t(CATEGORY_LABELS[captureTab]) })}
-                </p>
-              ) : (
-                <div className="-mx-1 h-full overflow-y-auto px-1">
-                  <pre className="min-h-full rounded-md bg-background p-2 font-mono text-[0.6875rem] text-muted-foreground">
-                    {JSON.stringify({ core: captured.core_patch, scripts: captured.scripts_patch }, null, 2)}
-                  </pre>
+            {isCapture ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium">{t("Source form")}</span>
+                  <Segmented
+                    size="sm"
+                    aria-label={t("Source form")}
+                    value={captureTab}
+                    onValueChange={(value) => readForm(value)}
+                    options={[
+                      { value: "txt2img", label: t(CATEGORY_LABELS.txt2img) },
+                      { value: "img2img", label: t(CATEGORY_LABELS.img2img) },
+                      { value: "extras", label: t(CATEGORY_LABELS.extras) },
+                    ]}
+                  />
                 </div>
-              )}
-            </div>
 
-            <RecipeFormFields
-              nameRef={nameRef}
-              name={name}
-              setName={setName}
-              description={description}
-              setDescription={setDescription}
-              modelFamily={modelFamily}
-              setModelFamily={setModelFamily}
-              tagsText={tagsText}
-              setTagsText={setTagsText}
-            />
+                {/* one slot of one height for reading the form, its result and a failure: the dialog does not jump */}
+                <div data-capture-result className="h-28">
+                  {capture === null ? (
+                    <div aria-hidden className="h-full rounded-md bg-background" />
+                  ) : capture.error !== undefined ? (
+                    <LoadFailed error={capture.error} retrying={capture.retrying} onRetry={() => readForm(captureTab, true)} className="h-full justify-center rounded-md bg-background px-3 py-0" />
+                  ) : captured.count === 0 ? (
+                    <p className="flex h-full items-center justify-center rounded-md bg-background px-3 text-center text-xs text-muted-foreground">
+                      {t("No modified parameters found on {{tab}}.", { tab: t(CATEGORY_LABELS[captureTab]) })}
+                    </p>
+                  ) : (
+                    <div className="-mx-1 h-full overflow-y-auto px-1">
+                      <pre className="min-h-full rounded-md bg-background p-2 font-mono text-[0.6875rem] text-muted-foreground">
+                        {JSON.stringify({ core: captured.core_patch, scripts: captured.scripts_patch }, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : null}
+
+            <RecipeFormFields nameRef={nameRef} draft={draft} onPatch={patchDraft} />
 
             <DialogFooter>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setCaptureOpen(false)}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setDialog(null)}>
                 {t("Cancel")}
               </Button>
-              <Button type="submit" size="sm" disabled={!name.trim() || save.isPending || !capture?.overrides}>
-                {t("Save recipe")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
-        <DialogContent className="sm:max-w-lg" initialFocus={editNameRef}>
-          <DialogHeader>
-            <DialogTitle>{t("Edit {{name}}", { name: editing?.name ?? "" })}</DialogTitle>
-          </DialogHeader>
-          <form
-            className="flex flex-col gap-3"
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (!editing || !editName.trim() || update.isPending) return
-              update.mutate({
-                id: editing.id,
-                name: editName.trim(),
-                description: editDescription.trim(),
-                model_family: editModelFamily.trim() || null,
-                tags: editTagsText
-                  .split(",")
-                  .map((tag) => tag.trim())
-                  .filter(Boolean),
-              })
-            }}
-          >
-            <RecipeFormFields
-              nameRef={editNameRef}
-              name={editName}
-              setName={setEditName}
-              description={editDescription}
-              setDescription={setEditDescription}
-              modelFamily={editModelFamily}
-              setModelFamily={setEditModelFamily}
-              tagsText={editTagsText}
-              setTagsText={setEditTagsText}
-            />
-            <DialogFooter>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(null)}>
-                {t("Cancel")}
-              </Button>
-              <Button type="submit" size="sm" disabled={!editName.trim() || update.isPending}>
-                {t("Save")}
+              <Button type="submit" size="sm" disabled={!draft.name.trim() || saving || (isCapture && !capture?.overrides)}>
+                {isCapture ? t("Save recipe") : t("Save")}
               </Button>
             </DialogFooter>
           </form>

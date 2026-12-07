@@ -11,7 +11,7 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import { request, ROOT } from "@/api/http"
-import { LoadFailed } from "@/components/LoadFailed"
+import { LoadFailed, QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
 import { useSession } from "@/api/session"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -100,7 +100,6 @@ export function LicensesView() {
   const { t } = useTranslation()
   const source = useSession((s) => s.source)
   const licenses = useQuery({ queryKey: ["licenses"], queryFn: ({ signal }) => api.system.licenses(signal), staleTime: Infinity })
-  const failure = useLoadFailure(licenses)
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6 sm:px-6">
       <header>
@@ -128,26 +127,20 @@ export function LicensesView() {
           </a>
         </p>
       </header>
-      {failure ? (
-        <LoadFailed error={failure.error} retrying={failure.retrying} onRetry={() => void licenses.refetch()} />
-      ) : !licenses.data ? (
-        <div className="flex flex-col gap-2" aria-busy="true">
-          {Array.from({ length: 5 }, (_, i) => (
-            <Skeleton key={i} className="h-14 w-full" />
-          ))}
-        </div>
-      ) : (
-        licenses.data.groups.map((group) => (
-          <section key={group.title} aria-label={t(group.title)} className={cn("flex flex-col gap-2.5", group.title && panelClass(0))}>
-            {group.title ? <h2 className={panelTitleClass(0)}>{t(group.title)}</h2> : null}
-            <ul className="flex flex-col gap-2.5">
-              {group.items.map((entry) => (
-                <LicenseEntry key={entry.id} entry={entry} depth={group.title ? 1 : 0} />
-              ))}
-            </ul>
-          </section>
-        ))
-      )}
+      <QueryState query={licenses} loading={<SkeletonRows count={5} />}>
+        {() =>
+          licenses.data?.groups.map((group) => (
+            <section key={group.title} aria-label={t(group.title)} className={cn("flex flex-col gap-2.5", group.title && panelClass(0))}>
+              {group.title ? <h2 className={panelTitleClass(0)}>{t(group.title)}</h2> : null}
+              <ul className="flex flex-col gap-2.5">
+                {group.items.map((entry) => (
+                  <LicenseEntry key={entry.id} entry={entry} depth={group.title ? 1 : 0} />
+                ))}
+              </ul>
+            </section>
+          ))
+        }
+      </QueryState>
     </div>
   )
 }

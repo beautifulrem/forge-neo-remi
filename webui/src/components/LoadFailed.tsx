@@ -1,7 +1,9 @@
 import type { ReactNode, Ref } from "react"
 import { useTranslation } from "react-i18next"
+import { useLoadFailure } from "@/api/load-failure"
 import { Loader2 } from "@/components/icons"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { useFocusAfterRetry } from "@/components/focus-after-retry"
 import { errorText } from "@/features/errors/error-text"
 import { cn } from "@/lib/utils"
@@ -37,6 +39,52 @@ export function LoadFailed({
       {children}
     </div>
   )
+}
+
+/** Vertical stack of placeholder skeletons for loading lists. */
+export function SkeletonRows({ count, rowClassName = "h-14 w-full", className }: { count: number; rowClassName?: string; className?: string }) {
+  return (
+    <div className={cn("flex flex-col gap-2", className)} aria-busy="true">
+      {Array.from({ length: count }, (_, i) => (
+        <Skeleton key={i} className={rowClassName} />
+      ))}
+    </div>
+  )
+}
+
+type GuardedQuery = Parameters<typeof useLoadFailure>[0] & {
+  isPending: boolean
+  refetch: () => unknown
+}
+
+/** Renders `<LoadFailed>` on initial failure, `loading` while pending, or `children()` once ready. */
+export function QueryState({
+  query,
+  loading,
+  message,
+  className,
+  children,
+}: {
+  query: GuardedQuery
+  loading: ReactNode
+  message?: string | ((error: unknown) => string)
+  className?: string
+  children: () => ReactNode
+}) {
+  const failure = useLoadFailure(query)
+  if (failure) {
+    return (
+      <LoadFailed
+        error={failure.error}
+        retrying={failure.retrying}
+        message={typeof message === "function" ? message(failure.error) : message}
+        onRetry={() => void query.refetch()}
+        className={className}
+      />
+    )
+  }
+  if (query.isPending) return loading
+  return children()
 }
 
 /**

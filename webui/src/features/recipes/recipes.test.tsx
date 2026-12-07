@@ -7,10 +7,9 @@ import { i18n } from "@/i18n"
 import zhCN from "@/locales/zh-CN.json"
 import { getFormStore } from "@/ui/form-store"
 import { tabOwners } from "@/ui/tab"
-import { captureFormOverrides, captureTabOverrides, countRecipeParams, recipeHighlights } from "./capture"
-import { recipeFileName } from "./file-name"
+import type { Recipe } from "@/api/types"
+import { captureFormOverrides, captureTabOverrides, countRecipeParams, recipeFileName, recipeHighlights } from "./capture"
 import { RecipeManager } from "./RecipeManager"
-import type { Recipe } from "./types"
 
 const SAMPLE_RECIPE: Recipe = {
   id: "r1",

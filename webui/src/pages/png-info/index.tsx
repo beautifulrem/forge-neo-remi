@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { errorText } from "@/features/errors/error-text"
-import { copyText } from "@/features/gallery/files"
+import { copyWithToast } from "@/features/gallery/files"
 import { InfotextPanel } from "@/features/infotext/InfotextPanel"
 import { isImageFile } from "@/features/infotext/read-image-info"
 import { ChunksTable, EntriesTable, ParametersTable } from "@/features/pnginfo/MetadataTables"
@@ -82,7 +82,7 @@ function Actions({ fileId, infotext }: { fileId: string; infotext: string | null
             size="sm"
             variant="ghost"
             disabled={!infotext}
-            onClick={() => void copyText(params).then((ok) => (ok ? toast.success(t("Copied")) : toast.error(t("Could not copy"))))}
+            onClick={() => void copyWithToast(params)}
           >
             <ClipboardCopy aria-hidden />
             {t("Copy")}

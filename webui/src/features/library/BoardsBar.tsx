@@ -12,6 +12,7 @@ import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { FadeStrip } from "@/components/FadeStrip"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
+import { NamePopover } from "@/components/NamePopover"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -65,9 +66,8 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
   const [newName, setNewName] = useState("")
   const [renaming, setRenaming] = useState<Board | null>(null)
   const [renameText, setRenameText] = useState("")
-  // the name fields are focused through their popup (`initialFocus`), not `autoFocus`, which made the
+  // the rename field is focused through its dialog (`initialFocus`), not `autoFocus`, which made the
   // field the place to give the focus back to on close
-  const newNameRef = useRef<HTMLInputElement>(null)
   const renameRef = useRef<HTMLInputElement>(null)
   const [deleting, setDeleting] = useState<Board | null>(null)
 
@@ -212,50 +212,32 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
 
         {showCount || view.q ? <span className="hidden h-3.5 w-px bg-border sm:block" aria-hidden /> : null}
 
-        <Popover open={createOpen} onOpenChange={setCreateOpen}>
-          <PopoverTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={t("New board")}
-                title={t("New board")}
-                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <Plus className="size-3.5" aria-hidden />
-                <span className="hidden sm:inline">{t("New board")}</span>
-              </Button>
-            }
-          />
-          <PopoverContent aria-label={t("New board")} align="end" className="w-64 p-3" initialFocus={newNameRef}>
-            <form
-              className="flex flex-col gap-2"
-              onSubmit={(event) => {
-                event.preventDefault()
-                submitCreate()
-              }}
+        <NamePopover
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          align="end"
+          ariaLabel={t("New board")}
+          fieldLabel={t("Board name")}
+          placeholder={t("Board name")}
+          value={newName}
+          onValueChange={setNewName}
+          submitLabel={t("Create board")}
+          submitDisabled={!newName.trim() || create.isPending}
+          onSubmit={submitCreate}
+          inputClassName="h-7 text-[0.8rem]"
+          trigger={
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={t("New board")}
+              title={t("New board")}
+              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
             >
-              <label className="flex flex-col gap-1 text-xs font-medium">
-                {t("Board name")}
-                <Input
-                  value={newName}
-                  onChange={(event) => setNewName(event.target.value)}
-                  placeholder={t("Board name")}
-                  className="h-7 text-[0.8rem]"
-                  ref={newNameRef}
-                />
-              </label>
-              <div className="flex justify-end gap-1.5">
-                <Button type="button" variant="ghost" size="sm" className="h-7" onClick={() => setCreateOpen(false)}>
-                  {t("Cancel")}
-                </Button>
-                <Button type="submit" size="sm" className="h-7" disabled={!newName.trim() || create.isPending}>
-                  {t("Create board")}
-                </Button>
-              </div>
-            </form>
-          </PopoverContent>
-        </Popover>
+              <Plus className="size-3.5" aria-hidden />
+              <span className="hidden sm:inline">{t("New board")}</span>
+            </Button>
+          }
+        />
 
         {activeBoard ? (
           <>
