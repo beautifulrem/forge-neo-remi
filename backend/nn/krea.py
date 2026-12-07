@@ -20,8 +20,8 @@ from backend.quant_ops import ck
 from backend.utils import pad_to_patch_size
 
 
-def _tensor_version(tensor: torch.Tensor) -> int:
-    return -1 if tensor.is_inference() else int(tensor._version)
+from backend.nn._cache import options_cacheable
+from backend.nn._cache import tensor_version as _tensor_version
 
 
 def _broadcast_ref_batch(ref: torch.Tensor, bs: int) -> torch.Tensor:
@@ -274,9 +274,7 @@ class SingleStreamDiT(nn.Module):
         self._ref_cache.clear()
 
     def _encode_context_cached(self, context: torch.Tensor, target_dtype: torch.dtype, transformer_options: dict) -> torch.Tensor:
-        patches = transformer_options.get("patches")
-        has_dynamic_override = bool(transformer_options.get("optimized_attention_override")) or (isinstance(patches, dict) and any(patches.values()))
-        if torch.is_grad_enabled() or has_dynamic_override:
+        if not options_cacheable(transformer_options):
             return self.txtmlp(self.txtfusion(context, mask=None, transformer_options=transformer_options))
 
         proj_w = self.txtfusion.projector.weight

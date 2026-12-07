@@ -29,15 +29,13 @@ from torch import nn
 
 from backend.args import dynamic_args
 from backend.attention import attention_function
+from backend.nn._cache import options_cacheable
+from backend.nn._cache import tensor_version as _tensor_version
 from backend.nn.flux import EmbedND, MLPEmbedder, timestep_embedding
 from backend.quant_ops import ck
 
 CONTENT_MODES = ("image", "image_cond")
 MODES = (*CONTENT_MODES, "txt")
-
-
-def _tensor_version(tensor: torch.Tensor) -> int:
-    return -1 if tensor.is_inference() else int(tensor._version)
 
 
 def _repeat_to_batch(tensor: torch.Tensor, batch: int) -> torch.Tensor:
@@ -264,12 +262,7 @@ class Flux3(nn.Module):
             yield from block.modules()
 
     def _cond_cacheable(self, transformer_options: dict) -> bool:
-        if self.flow_map or torch.is_grad_enabled():
-            return False
-        patches = transformer_options.get("patches") if isinstance(transformer_options, dict) else None
-        if isinstance(patches, dict) and any(patches.values()):
-            return False
-        if isinstance(transformer_options, dict) and transformer_options.get("optimized_attention_override"):
+        if self.flow_map or not options_cacheable(transformer_options):
             return False
         # online LoRA patches the weights at call time: nothing to key the cache on
         return not any(getattr(module, "weight_function", None) or getattr(module, "bias_function", None) for module in self._cond_modules())

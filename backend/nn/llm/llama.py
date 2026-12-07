@@ -21,7 +21,7 @@ from backend.quant_ops import ck
 
 
 @dataclass
-class Qwen3_06BConfig:
+class LlamaConfig:
     vocab_size: int = 151936
     hidden_size: int = 1024
     intermediate_size: int = 3072
@@ -37,56 +37,31 @@ class Qwen3_06BConfig:
     mlp_activation = "silu"
     qkv_bias = False
     rope_dims = None
-    q_norm = "gemma3"
-    k_norm = "gemma3"
+    q_norm = None
+    k_norm = None
     rope_scale = None
     final_norm: bool = True
 
 
 @dataclass
-class Qwen3_4BConfig:
-    vocab_size: int = 151936
+class Qwen3_06BConfig(LlamaConfig):
+    q_norm = "gemma3"
+    k_norm = "gemma3"
+
+
+@dataclass
+class Qwen3_4BConfig(Qwen3_06BConfig):
     hidden_size: int = 2560
     intermediate_size: int = 9728
     num_hidden_layers: int = 36
     num_attention_heads: int = 32
-    num_key_value_heads: int = 8
     max_position_embeddings: int = 40960
-    rms_norm_eps: float = 1e-6
-    rope_theta: float = 1000000.0
-    transformer_type: str = "llama"
-    head_dim = 128
-    rms_norm_add = False
-    mlp_activation = "silu"
-    qkv_bias = False
-    rope_dims = None
-    q_norm = "gemma3"
-    k_norm = "gemma3"
-    rope_scale = None
-    final_norm: bool = True
 
 
 @dataclass
-class Qwen3_8BConfig:
-    vocab_size: int = 151936
+class Qwen3_8BConfig(Qwen3_4BConfig):
     hidden_size: int = 4096
     intermediate_size: int = 12288
-    num_hidden_layers: int = 36
-    num_attention_heads: int = 32
-    num_key_value_heads: int = 8
-    max_position_embeddings: int = 40960
-    rms_norm_eps: float = 1e-6
-    rope_theta: float = 1000000.0
-    transformer_type: str = "llama"
-    head_dim = 128
-    rms_norm_add = False
-    mlp_activation = "silu"
-    qkv_bias = False
-    rope_dims = None
-    q_norm = "gemma3"
-    k_norm = "gemma3"
-    rope_scale = None
-    final_norm: bool = True
 
 
 @dataclass
@@ -106,30 +81,19 @@ class Qwen3VL_4BConfig(Qwen3VL_8BConfig):
 
 
 @dataclass
-class Qwen25_7BVLI_Config:
+class Qwen25_7BVLI_Config(LlamaConfig):
     vocab_size: int = 152064
     hidden_size: int = 3584
     intermediate_size: int = 18944
-    num_hidden_layers: int = 28
     num_attention_heads: int = 28
     num_key_value_heads: int = 4
     max_position_embeddings: int = 128000
-    rms_norm_eps: float = 1e-6
-    rope_theta: float = 1000000.0
-    transformer_type: str = "llama"
-    head_dim = 128
-    rms_norm_add = False
-    mlp_activation = "silu"
     qkv_bias = True
     rope_dims = [16, 24, 24]
-    q_norm = None
-    k_norm = None
-    rope_scale = None
-    final_norm: bool = True
 
 
 @dataclass
-class Gemma2_2B_Config:
+class Gemma2_2B_Config(LlamaConfig):
     vocab_size: int = 256000
     hidden_size: int = 2304
     intermediate_size: int = 9216
@@ -137,47 +101,27 @@ class Gemma2_2B_Config:
     num_attention_heads: int = 8
     num_key_value_heads: int = 4
     max_position_embeddings: int = 8192
-    rms_norm_eps: float = 1e-6
     rope_theta: float = 10000.0
     transformer_type: str = "gemma2"
     head_dim = 256
     rms_norm_add = True
     mlp_activation = "gelu_pytorch_tanh"
-    qkv_bias = False
-    rope_dims = None
-    q_norm = None
-    k_norm = None
     sliding_attention = None
-    rope_scale = None
-    final_norm: bool = True
 
 
 @dataclass
-class Ministral3_3BConfig:
+class Ministral3_3BConfig(LlamaConfig):
     vocab_size: int = 131072
     hidden_size: int = 3072
     intermediate_size: int = 9216
     num_hidden_layers: int = 26
     num_attention_heads: int = 32
-    num_key_value_heads: int = 8
     max_position_embeddings: int = 262144
     rms_norm_eps: float = 1e-5
-    rope_theta: float = 1000000.0
-    transformer_type: str = "llama"
-    head_dim = 128
-    rms_norm_add = False
-    mlp_activation = "silu"
-    qkv_bias = False
-    rope_dims = None
-    q_norm = None
-    k_norm = None
-    rope_scale = None
-    final_norm: bool = True
-
 
 
 @dataclass
-class SmolLM3_3BConfig:
+class SmolLM3_3BConfig(LlamaConfig):
     """Bria FIBO's text encoder (``SmolLM3ForCausalLM``): Llama with grouped-query attention whose
     every fourth layer has no rotary embedding (``no_rope_layers``: 1 rotates, 0 does not)."""
 
@@ -185,22 +129,11 @@ class SmolLM3_3BConfig:
     hidden_size: int = 2048
     intermediate_size: int = 11008
     num_hidden_layers: int = 36
-    num_attention_heads: int = 16
     num_key_value_heads: int = 4
     max_position_embeddings: int = 65536
-    rms_norm_eps: float = 1e-6
     rope_theta: float = 5000000.0
-    transformer_type: str = "llama"
     head_dim: int = 128
     no_rope_layers: list = field(default_factory=lambda: [0 if (i + 1) % 4 == 0 else 1 for i in range(36)])
-    rms_norm_add = False
-    mlp_activation = "silu"
-    qkv_bias = False
-    rope_dims = None
-    q_norm = None
-    k_norm = None
-    rope_scale = None
-    final_norm: bool = True
 
 def precompute_freqs_cis(head_dim, position_ids, theta, rope_scale=None, rope_dims=None, device=None, interleaved_mrope=False):
     if not isinstance(theta, list):
@@ -570,6 +503,14 @@ class Llama2_(nn.Module):
 
 
 class BaseLlama:
+    def _init_llama(self, config, config_dict):
+        for key, value in asdict(config).items():
+            if key in config_dict:
+                assert value == config_dict[key]
+        self.num_layers = config.num_hidden_layers
+        self.model = Llama2_(config)
+        return config
+
     def get_input_embeddings(self):
         return self.model.embed_tokens
 
@@ -583,17 +524,7 @@ class BaseLlama:
 class Qwen3_06B(BaseLlama, nn.Module):
     def __init__(self, config_dict):
         super().__init__()
-        config = Qwen3_06BConfig()
-
-        _config_dict = asdict(config)
-        for key, value in _config_dict.items():
-            if key in config_dict:
-                assert value == config_dict[key]
-
-        self.num_layers = config.num_hidden_layers
-
-        self.model = Llama2_(config)
-
+        self._init_llama(Qwen3_06BConfig(), config_dict)
         self.llm_adapter = LLMAdapter()
 
     def preprocess_text_embeds(self, text_embeds, text_ids):
@@ -606,46 +537,19 @@ class Qwen3_06B(BaseLlama, nn.Module):
 class Qwen3_4B(BaseLlama, nn.Module):
     def __init__(self, config_dict):
         super().__init__()
-        config = Qwen3_4BConfig()
-
-        _config_dict = asdict(config)
-        for key, value in _config_dict.items():
-            if key in config_dict:
-                assert value == config_dict[key]
-
-        self.num_layers = config.num_hidden_layers
-
-        self.model = Llama2_(config)
+        self._init_llama(Qwen3_4BConfig(), config_dict)
 
 
 class Qwen3_8B(BaseLlama, nn.Module):
     def __init__(self, config_dict):
         super().__init__()
-        config = Qwen3_8BConfig()
-
-        _config_dict = asdict(config)
-        for key, value in _config_dict.items():
-            if key in config_dict:
-                assert value == config_dict[key]
-
-        self.num_layers = config.num_hidden_layers
-
-        self.model = Llama2_(config)
+        self._init_llama(Qwen3_8BConfig(), config_dict)
 
 
 class Qwen25_7BVLI(BaseLlama, nn.Module):
     def __init__(self, config_dict):
         super().__init__()
-        config = Qwen25_7BVLI_Config()
-
-        _config_dict = asdict(config)
-        for key, value in _config_dict.items():
-            if key in config_dict:
-                assert value == config_dict[key]
-
-        self.num_layers = config.num_hidden_layers
-
-        self.model = Llama2_(config)
+        config = self._init_llama(Qwen25_7BVLI_Config(), config_dict)
         self.visual = qwen_vl.Qwen2VLVisionTransformer(hidden_size=1280, output_hidden_size=config.hidden_size)
 
     def preprocess_embed(self, embed, device):
@@ -686,31 +590,13 @@ class Qwen25_7BVLI(BaseLlama, nn.Module):
 class Gemma2_2B(BaseLlama, nn.Module):
     def __init__(self, config_dict):
         super().__init__()
-        config = Gemma2_2B_Config()
-
-        _config_dict = asdict(config)
-        for key, value in _config_dict.items():
-            if key in config_dict:
-                assert value == config_dict[key]
-
-        self.num_layers = config.num_hidden_layers
-
-        self.model = Llama2_(config)
+        self._init_llama(Gemma2_2B_Config(), config_dict)
 
 
 class Ministral3_3B(BaseLlama, nn.Module):
     def __init__(self, config_dict):
         super().__init__()
-        config = Ministral3_3BConfig()
-
-        _config_dict = asdict(config)
-        for key, value in _config_dict.items():
-            if key in config_dict:
-                assert value == config_dict[key]
-
-        self.num_layers = config.num_hidden_layers
-
-        self.model = Llama2_(config)
+        self._init_llama(Ministral3_3BConfig(), config_dict)
 
 
 
@@ -744,15 +630,7 @@ from backend.nn.llm.qwen35 import (
 class Qwen3VL(BaseLlama, nn.Module):
     def __init__(self, config_dict, *, model_type: str):
         super().__init__()
-        config = {"qwen3vl_4b": Qwen3VL_4BConfig, "qwen3vl_8b": Qwen3VL_8BConfig}[model_type]()
-
-        _config_dict = asdict(config)
-        for key, value in _config_dict.items():
-            if key in config_dict:
-                assert value == config_dict[key]
-
-        self.num_layers = config.num_hidden_layers
-        self.model = Llama2_(config)
+        config = self._init_llama({"qwen3vl_4b": Qwen3VL_4BConfig, "qwen3vl_8b": Qwen3VL_8BConfig}[model_type](), config_dict)
         vision_config = {**QWEN3VL_VISION_COMMON, **QWEN3VL_VISION[model_type], "out_hidden_size": config.hidden_size}
         self.visual = Qwen3VLVisionModel(vision_config)
 
@@ -867,16 +745,13 @@ def torch_chunk_gated_delta_rule(query, key, value, g, beta, chunk_size=64, init
 
     g = g.cumsum(dim=-1)
     decay_mask = ((g.unsqueeze(-1) - g.unsqueeze(-2)).tril().exp().float()).tril()
-    attn = -((k_beta @ key.transpose(-1, -2)) * decay_mask).masked_fill(mask, 0)
-    for i in range(1, chunk_size):
-        row = attn[..., i, :i].clone()
-        sub = attn[..., :i, :i].clone()
-        attn[..., i, :i] = row + (row.unsqueeze(-1) * sub).sum(-2)
-    attn = attn + torch.eye(chunk_size, dtype=attn.dtype, device=attn.device)
+    eye = torch.eye(chunk_size, dtype=query.dtype, device=query.device)
+    attn = ((k_beta @ key.transpose(-1, -2)) * decay_mask).masked_fill(mask, 0)
+    attn = torch.linalg.solve_triangular(eye + attn, eye.expand_as(attn), upper=False, unitriangular=True)
     value = attn @ v_beta
     k_cumdecay = attn @ (k_beta * g.exp().unsqueeze(-1))
-    last_recurrent_state = torch.zeros(batch_size, num_heads, k_head_dim, v_head_dim).to(value) if initial_state is None else initial_state.to(value)
-    core_attn_out = torch.zeros_like(value)
+    last_recurrent_state = torch.zeros(batch_size, num_heads, k_head_dim, v_head_dim, dtype=value.dtype, device=value.device) if initial_state is None else initial_state.to(value)
+    core_attn_out = torch.empty_like(value)
     mask = torch.triu(torch.ones(chunk_size, chunk_size, dtype=torch.bool, device=query.device), diagonal=1)
 
     for i in range(0, total_sequence_length // chunk_size):

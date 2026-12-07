@@ -13,7 +13,8 @@ from backend.operations import main_stream_worker, weights_manual_cast
 from backend.quant_ops import ck
 
 
-_ROPE_CACHE_MAX = 4
+from backend.nn._cache import ROPE_CACHE_MAX as _ROPE_CACHE_MAX
+from backend.nn._cache import lru_put
 """RoPE tables kept per ``ErnieImageModel``: positions depend only on the batch size, text length and latent grid,
 so every denoising step (and the CFG pass sharing a shape) reuses one table. Bounded: hires fix, a batch-size change
 or a new prompt length add an entry and evict the oldest."""
@@ -273,10 +274,7 @@ class ErnieImageModel(nn.Module):
         rotary_pos_emb = self.pos_embed(torch.cat([image_ids, text_ids], dim=1))
         if torch.is_grad_enabled():
             return rotary_pos_emb  # sampling runs under inference mode; an autograd caller (training) gets a fresh table
-        self._rope_cache[key] = rotary_pos_emb
-        while len(self._rope_cache) > _ROPE_CACHE_MAX:
-            self._rope_cache.popitem(last=False)
-        return rotary_pos_emb
+        return lru_put(self._rope_cache, key, rotary_pos_emb, _ROPE_CACHE_MAX)
 
     def forward(self, x, timesteps, context, **kwargs):
         device, dtype = x.device, x.dtype

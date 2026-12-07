@@ -782,6 +782,17 @@ class NunchakuQwenImageTransformer2DModel(NunchakuModelMixin, QwenImageTransform
         if self.offload:
             self.offload_manager.initialize(compute_stream)
 
+        _control = control if control is not None else (transformer_options.get("control", None) if isinstance(transformer_options, dict) else None)
+        if isinstance(_control, dict):
+            control_i = _control.get("input")
+            try:
+                _scale = float(_control.get("weight", _control.get("scale", 1.0)))
+            except Exception:
+                _scale = 1.0
+        else:
+            control_i = None
+            _scale = 1.0
+
         for i, block in enumerate(self.transformer_blocks):
             with torch.cuda.stream(compute_stream):
                 if self.offload:
@@ -816,16 +827,6 @@ class NunchakuQwenImageTransformer2DModel(NunchakuModelMixin, QwenImageTransform
                         timestep_zero_index=timestep_zero_index,
                     )
                 # ControlNet helpers(device/dtype-safe residual adds)
-                _control = control if control is not None else (transformer_options.get("control", None) if isinstance(transformer_options, dict) else None)
-                if isinstance(_control, dict):
-                    control_i = _control.get("input")
-                    try:
-                        _scale = float(_control.get("weight", _control.get("scale", 1.0)))
-                    except Exception:
-                        _scale = 1.0
-                else:
-                    control_i = None
-                    _scale = 1.0
                 if control_i is not None and i < len(control_i):
                     add = control_i[i]
                     if add is not None:

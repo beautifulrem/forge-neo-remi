@@ -292,9 +292,8 @@ class ControlNet(ControlBase):
         self.model_sampling_current = None
         self.manual_cast_dtype = manual_cast_dtype
 
-    def get_control(self, x_noisy, t, cond, batched_number):
+    def _prepare_control(self, x_noisy, t, cond, batched_number):
         to = self.transformer_options
-
         for conditioning_modifier in to.get("controlnet_conditioning_modifiers", []):
             x_noisy, t, cond, batched_number = conditioning_modifier(self, x_noisy, t, cond, batched_number)
 
@@ -302,12 +301,16 @@ class ControlNet(ControlBase):
         if self.previous_controlnet is not None:
             control_prev = self.previous_controlnet.get_control(x_noisy, t, cond, batched_number)
 
+        in_range = True
         if self.timestep_range is not None:
             if t[0] > self.timestep_range[0] or t[0] < self.timestep_range[1]:
-                if control_prev is not None:
-                    return control_prev
-                else:
-                    return None
+                in_range = False
+        return to, x_noisy, t, cond, batched_number, control_prev, in_range
+
+    def get_control(self, x_noisy, t, cond, batched_number):
+        to, x_noisy, t, cond, batched_number, control_prev, in_range = self._prepare_control(x_noisy, t, cond, batched_number)
+        if not in_range:
+            return control_prev
 
         dtype = self.control_model.dtype
         if self.manual_cast_dtype is not None:
@@ -318,7 +321,9 @@ class ControlNet(ControlBase):
             if self.cond_hint is not None:
                 del self.cond_hint
             self.cond_hint = None
-            self.cond_hint = image_resize.adaptive_resize(self.cond_hint_original, x_noisy.shape[3] * 8, x_noisy.shape[2] * 8, "nearest-exact", "center").to(dtype)
+            self.cond_hint = image_resize.adaptive_resize(self.cond_hint_original, x_noisy.shape[3] * 8, x_noisy.shape[2] * 8, "nearest-exact", "center").to(device=self.device, dtype=dtype)
+        elif self.cond_hint.device != self.device or self.cond_hint.dtype != dtype:
+            self.cond_hint = self.cond_hint.to(device=self.device, dtype=dtype)
         if x_noisy.shape[0] != self.cond_hint.shape[0]:
             self.cond_hint = broadcast_image_to(self.cond_hint, x_noisy.shape[0], batched_number)
 
@@ -337,7 +342,7 @@ class ControlNet(ControlBase):
             wrapper_args["inner_model"] = self.control_model
             control = controlnet_model_function_wrapper(**wrapper_args)
         else:
-            control = self.control_model(x=x_noisy.to(dtype), hint=self.cond_hint.to(self.device), timesteps=timestep.float(), context=context.to(dtype), y=y, control_type=self.control_type)
+            control = self.control_model(x=x_noisy.to(dtype), hint=self.cond_hint, timesteps=timestep.float(), context=context.to(dtype), y=y, control_type=self.control_type)
         return self.control_merge(None, control, control_prev, output_dtype)
 
     def copy(self):
@@ -478,21 +483,9 @@ class T2IAdapter(ControlBase):
         return width, height
 
     def get_control(self, x_noisy, t, cond, batched_number):
-        to = self.transformer_options
-
-        for conditioning_modifier in to.get("controlnet_conditioning_modifiers", []):
-            x_noisy, t, cond, batched_number = conditioning_modifier(self, x_noisy, t, cond, batched_number)
-
-        control_prev = None
-        if self.previous_controlnet is not None:
-            control_prev = self.previous_controlnet.get_control(x_noisy, t, cond, batched_number)
-
-        if self.timestep_range is not None:
-            if t[0] > self.timestep_range[0] or t[0] < self.timestep_range[1]:
-                if control_prev is not None:
-                    return control_prev
-                else:
-                    return None
+        to, x_noisy, t, cond, batched_number, control_prev, in_range = ControlNet._prepare_control(self, x_noisy, t, cond, batched_number)
+        if not in_range:
+            return control_prev
 
         if self.cond_hint is None or x_noisy.shape[2] * 8 != self.cond_hint.shape[2] or x_noisy.shape[3] * 8 != self.cond_hint.shape[3]:
             if self.cond_hint is not None:

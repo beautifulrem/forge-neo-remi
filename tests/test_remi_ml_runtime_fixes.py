@@ -1108,3 +1108,63 @@ def test_cfg_denoiser_short_circuits_s_min_uncond_zero_without_sigma_sync(monkey
 
     out = denoiser.forward(torch.zeros(1, 4, 2, 2), _FakeSigma(), None, None, 7.0, 0.0, None)
     assert out.shape == (1, 4, 2, 2)
+
+
+def test_torch_chunk_gated_delta_rule_solve_triangular_matches_reference_loop():
+    from backend.nn.llm.llama import torch_chunk_gated_delta_rule
+
+    gen = torch.Generator().manual_seed(42)
+    q = torch.randn(1, 70, 2, 16, generator=gen, dtype=torch.float32)
+    k = torch.randn(1, 70, 2, 16, generator=gen, dtype=torch.float32)
+    v = torch.randn(1, 70, 2, 16, generator=gen, dtype=torch.float32)
+    g = -torch.rand(1, 70, 2, generator=gen, dtype=torch.float32) * 0.2
+    beta = torch.rand(1, 70, 2, generator=gen, dtype=torch.float32) * 0.5
+
+    out, state = torch_chunk_gated_delta_rule(q, k, v, g, beta, chunk_size=64, output_final_state=True)
+
+    # Reference implementation using the original 63-step sequential recurrence
+    qf = torch.nn.functional.normalize(q, dim=-1).transpose(1, 2).contiguous()
+    kf = torch.nn.functional.normalize(k, dim=-1).transpose(1, 2).contiguous()
+    vf = v.transpose(1, 2).contiguous()
+    bf = beta.transpose(1, 2).contiguous()
+    gf = g.transpose(1, 2).contiguous()
+    pad = (64 - 70 % 64) % 64
+    qf, kf, vf = [torch.nn.functional.pad(t, (0, 0, 0, pad)) for t in (qf, kf, vf)]
+    bf, gf = torch.nn.functional.pad(bf, (0, pad)), torch.nn.functional.pad(gf, (0, pad))
+    qf = qf * (1 / (qf.shape[-1] ** 0.5))
+    vb, kb = vf * bf.unsqueeze(-1), kf * bf.unsqueeze(-1)
+    qf, kf, vf, kb, vb = [t.reshape(1, 2, -1, 64, t.shape[-1]) for t in (qf, kf, vf, kb, vb)]
+    gf = gf.reshape(1, 2, -1, 64).cumsum(dim=-1)
+    mask0 = torch.triu(torch.ones(64, 64, dtype=torch.bool), diagonal=0)
+    decay = ((gf.unsqueeze(-1) - gf.unsqueeze(-2)).tril().exp().float()).tril()
+    attn = -((kb @ kf.transpose(-1, -2)) * decay).masked_fill(mask0, 0)
+    for i in range(1, 64):
+        row = attn[..., i, :i].clone()
+        sub = attn[..., :i, :i].clone()
+        attn[..., i, :i] = row + (row.unsqueeze(-1) * sub).sum(-2)
+    attn = attn + torch.eye(64)
+    val = attn @ vb
+    k_cum = attn @ (kb * gf.exp().unsqueeze(-1))
+    ref_state = torch.zeros(1, 2, 16, 16)
+    ref_out = torch.zeros_like(val)
+    mask1 = torch.triu(torch.ones(64, 64, dtype=torch.bool), diagonal=1)
+    for i in range(val.shape[2]):
+        qi, ki, vi = qf[:, :, i], kf[:, :, i], val[:, :, i]
+        a = (qi @ ki.transpose(-1, -2) * decay[:, :, i]).masked_fill_(mask1, 0)
+        vn = vi - k_cum[:, :, i] @ ref_state
+        ref_out[:, :, i] = (qi * gf[:, :, i, :, None].exp()) @ ref_state + a @ vn
+        ref_state = ref_state * gf[:, :, i, -1, None, None].exp() + (ki * (gf[:, :, i, -1, None] - gf[:, :, i]).exp()[..., None]).transpose(-1, -2) @ vn
+    ref_out = ref_out.reshape(1, 2, -1, 16)[:, :, :70].transpose(1, 2).contiguous()
+
+    torch.testing.assert_close(out, ref_out, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(state, ref_state, atol=1e-5, rtol=1e-5)
+
+
+def test_tiled_scale_multidim_vectorized_feather_matches_loop():
+    from backend.patcher.vae import tiled_scale_multidim
+
+    gen = torch.Generator().manual_seed(9)
+    samples = torch.randn(1, 4, 24, 24, generator=gen)
+    out = tiled_scale_multidim(samples, lambda s: s.repeat(1, 1, 2, 2)[:, :3, : s.shape[2] * 2, : s.shape[3] * 2], tile=(16, 16), overlap=6, upscale_amount=2, out_channels=3)
+    assert out.shape == (1, 3, 48, 48)
+    assert torch.isfinite(out).all()

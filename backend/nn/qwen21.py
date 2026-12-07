@@ -17,13 +17,12 @@ from backend.operations_mixed_precision import linear_input_act
 from backend.quant_ops import ck
 from backend.utils import fp16_fix
 
+from backend.nn._cache import ROPE_CACHE_MAX as _ROPE_CACHE_MAX
+from backend.nn._cache import lru_get, lru_put
+from backend.nn._cache import tensor_version as _tensor_version
+
 _PREFIX_KV_CACHE_MAX = 2
-_ROPE_CACHE_MAX = 4
 _CPU_KV_CACHE_LIMIT_BYTES = 2 * 1024 * 1024 * 1024
-
-
-def _tensor_version(tensor: torch.Tensor) -> int:
-    return -1 if tensor.is_inference() else int(getattr(tensor, "_version", 0))
 
 
 def _broadcast_ref_batch(ref: torch.Tensor, batch: int) -> torch.Tensor:
@@ -310,9 +309,7 @@ class QwenImage21Transformer2DModel(nn.Module):
 
     def _target_rope(self, h: int, w: int, pos: int, device: torch.device) -> torch.Tensor:
         key = (h, w, pos, device)
-        cached = self._target_rope_cache.get(key)
-        if cached is not None:
-            self._target_rope_cache.move_to_end(key)
+        if (cached := lru_get(self._target_rope_cache, key)) is not None:
             return cached
         hh = torch.arange(h, device=device, dtype=torch.float32) - (h - h // 2)
         ww = torch.arange(w, device=device, dtype=torch.float32) - (w - w // 2)
@@ -325,10 +322,7 @@ class QwenImage21Transformer2DModel(nn.Module):
             dim=-1,
         ).flatten(0, 1)
         pe = self.pe_embedder(ids.unsqueeze(0)).transpose(1, 2).contiguous()
-        self._target_rope_cache[key] = pe
-        while len(self._target_rope_cache) > _ROPE_CACHE_MAX:
-            self._target_rope_cache.popitem(last=False)
-        return pe
+        return lru_put(self._target_rope_cache, key, pe, _ROPE_CACHE_MAX)
 
     def _build_prefix_sequence(
         self,

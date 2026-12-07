@@ -26,40 +26,13 @@ def tiled_scale_multidim(samples, function, tile=(64, 64), overlap=8, upscale_am
     if not (isinstance(index_formulas, (tuple, list))):
         index_formulas = [index_formulas] * dims
 
-    def get_upscale(dim, val):
-        up = upscale_amount[dim]
-        if callable(up):
-            return up(val)
-        else:
-            return up * val
+    def _make_scale_fn(scales):
+        if downscale:
+            return lambda dim, val: scales[dim](val) if callable(scales[dim]) else val / scales[dim]
+        return lambda dim, val: scales[dim](val) if callable(scales[dim]) else scales[dim] * val
 
-    def get_downscale(dim, val):
-        up = upscale_amount[dim]
-        if callable(up):
-            return up(val)
-        else:
-            return val / up
-
-    def get_upscale_pos(dim, val):
-        up = index_formulas[dim]
-        if callable(up):
-            return up(val)
-        else:
-            return up * val
-
-    def get_downscale_pos(dim, val):
-        up = index_formulas[dim]
-        if callable(up):
-            return up(val)
-        else:
-            return val / up
-
-    if downscale:
-        get_scale = get_downscale
-        get_pos = get_downscale_pos
-    else:
-        get_scale = get_upscale
-        get_pos = get_upscale_pos
+    get_scale = _make_scale_fn(upscale_amount)
+    get_pos = _make_scale_fn(index_formulas)
 
     def mult_list_upscale(a):
         out = []
@@ -96,12 +69,13 @@ def tiled_scale_multidim(samples, function, tile=(64, 64), overlap=8, upscale_am
 
             for d in range(2, dims + 2):
                 feather = round(get_scale(d - 2, overlap[d - 2]))
-                if feather >= mask.shape[d]:
+                if feather <= 0 or feather >= mask.shape[d]:
                     continue
-                for t in range(feather):
-                    a = (t + 1) / feather
-                    mask.narrow(d, t, 1).mul_(a)
-                    mask.narrow(d, mask.shape[d] - 1 - t, 1).mul_(a)
+                ramp = torch.arange(1, feather + 1, device=mask.device, dtype=mask.dtype) / feather
+                view_shape = [1] * mask.ndim
+                view_shape[d] = feather
+                mask.narrow(d, 0, feather).mul_(ramp.view(view_shape))
+                mask.narrow(d, mask.shape[d] - feather, feather).mul_(ramp.flip(0).view(view_shape))
 
             o = out
             o_d = out_div
@@ -235,38 +209,39 @@ class VAE:
         encode_fn = lambda a: self.first_stage_model.encode((self.process_input(a)).to(self.vae_dtype).to(self.device)).float()
         return tiled_scale_multidim(samples, encode_fn, tile=(tile_t, tile_x, tile_y), overlap=overlap, upscale_amount=self.downscale_ratio, out_channels=self.latent_channels, downscale=True, index_formulas=self.downscale_index_formula, output_device=self.output_device)
 
+    def _run_batched(self, batch_in: torch.Tensor, memory_used: float, chunk_fn, oom_message: str):
+        output = None
+        try:
+            memory_management.load_models_gpu([self.patcher], memory_required=memory_used)
+            free_memory = memory_management.get_free_memory(self.device)
+            batch_number = max(1, int(free_memory / max(1, memory_used)))
+            for x in range(0, batch_in.shape[0], batch_number):
+                out = chunk_fn(batch_in[x : x + batch_number])
+                if output is None:
+                    output = torch.empty((batch_in.shape[0],) + tuple(out.shape[1:]), device=self.output_device)
+                output[x : x + batch_number] = out
+            return output
+        except Exception as e:
+            if not memory_management.is_oom(e):
+                raise e
+            memory_management.logger.warning(oom_message)
+            memory_management.soft_empty_cache()
+            return None
+
     def decode(self, samples_in: torch.Tensor):
         if memory_management.VAE_ALWAYS_TILED:
             return self.decode_tiled(samples_in).to(self.output_device)
 
-        pixel_samples = None
-        _tile = False
-
-        try:
-            memory_used = self.memory_used_decode(samples_in.shape, self.vae_dtype)
-            memory_management.load_models_gpu([self.patcher], memory_required=memory_used)
-            free_memory = memory_management.get_free_memory(self.device)
-            batch_number = int(free_memory / memory_used)
-            batch_number = max(1, batch_number)
-
-            for x in range(0, samples_in.shape[0], batch_number):
-                samples = samples_in[x : x + batch_number].to(device=self.device, dtype=self.vae_dtype)
-                out = self.process_output(self.first_stage_model.decode(samples).to(device=self.output_device, dtype=torch.float32, copy=True))
-                if pixel_samples is None:
-                    pixel_samples = torch.empty((samples_in.shape[0],) + tuple(out.shape[1:]), device=self.output_device)
-                pixel_samples[x : x + batch_number] = out
-        except Exception as e:
-            if not memory_management.is_oom(e):
-                raise e
-            memory_management.logger.warning("Encountered Out of Memory during VAE decoding; Retrying with Tiled VAE Decoding...")
-            _tile = True
-
-        if _tile:
-            memory_management.soft_empty_cache()
+        memory_used = self.memory_used_decode(samples_in.shape, self.vae_dtype)
+        pixel_samples = self._run_batched(
+            samples_in,
+            memory_used,
+            lambda chunk: self.process_output(self.first_stage_model.decode(chunk.to(device=self.device, dtype=self.vae_dtype)).to(device=self.output_device, dtype=torch.float32, copy=True)),
+            "Encountered Out of Memory during VAE decoding; Retrying with Tiled VAE Decoding...",
+        )
+        if pixel_samples is None:
             return self.decode_tiled(samples_in).to(self.output_device)
-
-        pixel_samples = pixel_samples.to(self.output_device).movedim(1, -1)
-        return pixel_samples
+        return pixel_samples.to(self.output_device).movedim(1, -1)
 
     def decode_tiled(self, samples: torch.Tensor, tile_x: int = 64, tile_y: int = 64, overlap: int = 16):
         memory_used = self.memory_used_decode(samples.shape, self.vae_dtype)
@@ -294,30 +269,15 @@ class VAE:
         if self.is_wan and _samples.ndim < 5:
             _samples = _samples.movedim(1, 0).unsqueeze(0)
 
-        try:
-            memory_used = self.memory_used_encode(_samples.shape, self.vae_dtype)
-            memory_management.load_models_gpu([self.patcher], memory_required=memory_used)
-            free_memory = memory_management.get_free_memory(self.device)
-            batch_number = int(free_memory / max(1, memory_used))
-            batch_number = max(1, batch_number)
-            samples = None
-            for x in range(0, _samples.shape[0], batch_number):
-                pixels_in = self.process_input(_samples[x : x + batch_number]).to(self.vae_dtype).to(self.device)
-                out = self.first_stage_model.encode(pixels_in).to(self.output_device).float()
-                if samples is None:
-                    samples = torch.empty((_samples.shape[0],) + tuple(out.shape[1:]), device=self.output_device)
-                samples[x : x + batch_number] = out
-            _tile = False
-        except Exception as e:
-            if not memory_management.is_oom(e):
-                raise e
-            memory_management.logger.warning("Encountered Out of Memory during VAE Encoding; Retrying with Tiled VAE Encoding...")
-            _tile = True
-
-        if _tile:
-            memory_management.soft_empty_cache()
+        memory_used = self.memory_used_encode(_samples.shape, self.vae_dtype)
+        samples = self._run_batched(
+            _samples,
+            memory_used,
+            lambda chunk: self.first_stage_model.encode(self.process_input(chunk).to(self.vae_dtype).to(self.device)).to(self.output_device).float(),
+            "Encountered Out of Memory during VAE Encoding; Retrying with Tiled VAE Encoding...",
+        )
+        if samples is None:
             return self.encode_tiled(pixel_samples)
-
         return samples
 
     def encode_tiled(self, pixel_samples: torch.Tensor, tile_x: int = 512, tile_y: int = 512, overlap: int = 64):

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import math
 import os
-import weakref
 from collections import OrderedDict
 from collections.abc import Mapping
 
@@ -70,8 +69,11 @@ FIBO2_INT8_LINEAR_SUFFIXES: tuple[str, ...] = (
 )
 FIBO2_BLOCK_PREFIXES: tuple[str, ...] = ("layers.", "noise_refiner.", "perceiver.layers.")
 
+from backend.nn._cache import ROPE_CACHE_MAX as _ROPE_CACHE_MAX
+from backend.nn._cache import has_online_hooks, lru_get, lru_put, tensor_token, weakref_lru_get, weakref_lru_put
+from backend.nn._cache import tensor_version as _tensor_version
+
 _GIST_CACHE_MAX = 4
-_ROPE_CACHE_MAX = 4
 
 
 def gist_count(text_len: int, min_gist: int = 256, max_gist: int = 512, step: int = 64, min_text: int = 256, max_text: int = 2048) -> int:
@@ -81,10 +83,6 @@ def gist_count(text_len: int, min_gist: int = 256, max_gist: int = 512, step: in
     ratio = min(1.0, max(0.0, (float(text_len) - min_text) / (max_text - min_text)))
     raw = min_gist + ratio * (max_gist - min_gist)
     return max(min_gist, min(max_gist, int(math.ceil(raw / step)) * step))
-
-
-def _tensor_version(tensor: torch.Tensor) -> int:
-    return -1 if tensor.is_inference() else int(getattr(tensor, "_version", 0))
 
 
 def _per_token(x: torch.Tensor, noisy: torch.Tensor, clean: torch.Tensor, span: tuple[int, int] | None) -> torch.Tensor:
@@ -260,8 +258,7 @@ class Fibo2Transformer(nn.Module):
 
     def _rope(self, num_gist: int, h: int, w: int, ref_grids: tuple[tuple[int, int], ...], device) -> torch.Tensor:
         key = (num_gist, h, w, ref_grids, device)
-        if (cached := self._rope_cache.get(key)) is not None:
-            self._rope_cache.move_to_end(key)
+        if (cached := lru_get(self._rope_cache, key)) is not None:
             return cached
 
         def grid(plane: int, gh: int, gw: int) -> torch.Tensor:
@@ -276,10 +273,7 @@ class Fibo2Transformer(nn.Module):
         plane = self.max_gist_tokens + 1  # the image's plane whatever the gist count; reference k on plane + 1 + k
         parts = [gist_ids, grid(plane, h, w)] + [grid(plane + 1 + k, rh, rw) for k, (rh, rw) in enumerate(ref_grids)]
         freqs = self.rope_embedder(torch.cat(parts).unsqueeze(0)).movedim(1, 2)
-        self._rope_cache[key] = freqs
-        while len(self._rope_cache) > _ROPE_CACHE_MAX:
-            self._rope_cache.popitem(last=False)
-        return freqs
+        return lru_put(self._rope_cache, key, freqs, _ROPE_CACHE_MAX)
 
     def _gist(self, context: torch.Tensor, num_gist: int, transformer_options: dict) -> torch.Tensor:
         """The Perceiver reads the context's first bundle, not the timestep: cache its output across steps,
@@ -288,23 +282,13 @@ class Fibo2Transformer(nn.Module):
         def run():
             return self.perceiver(context[..., : self.cap_feat_dim], num_gist, transformer_options)
 
-        hooked = any(getattr(m, "weight_function", None) or getattr(m, "bias_function", None) for m in self.perceiver.modules())
-        if torch.is_grad_enabled() or hooked:
+        if torch.is_grad_enabled() or has_online_hooks(self.perceiver):
             return run()
         params = tuple((id(p), p.data_ptr(), _tensor_version(p), p.device, p.dtype) for p in self.perceiver.parameters())
-        key = (id(context), context.data_ptr(), _tensor_version(context), tuple(context.shape), context.dtype, context.device, num_gist, params)
-        entry = self._gist_cache.get(key)
-        if entry is not None and entry[0]() is context:
-            self._gist_cache.move_to_end(key)
-            return entry[1]
-        out = run()
-        try:
-            self._gist_cache[key] = (weakref.ref(context), out)
-        except TypeError:
-            return out
-        while len(self._gist_cache) > _GIST_CACHE_MAX:
-            self._gist_cache.popitem(last=False)
-        return out
+        key = (tensor_token(context), num_gist, params)
+        if (cached := weakref_lru_get(self._gist_cache, key, context)) is not None:
+            return cached
+        return weakref_lru_put(self._gist_cache, key, context, run(), _GIST_CACHE_MAX)
 
     # endregion
 

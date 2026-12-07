@@ -14,12 +14,24 @@ from backend.operations_mixed_precision import _fp16_linear_wanted, linear_input
 from backend.quant_ops import QuantizedTensor, ck
 from backend.utils import fp16_fix, resize_to_batch_size
 
+from backend.nn._cache import (
+    ROPE_CACHE_MAX as _ROPE_CACHE_MAX,
+)
+from backend.nn._cache import (
+    has_online_hooks,
+    lru_get,
+    lru_put,
+    module_state_token,
+    options_cacheable,
+    tensor_token,
+    weakref_lru_get,
+    weakref_lru_put,
+)
+from backend.nn._cache import (
+    tensor_version as _tensor_version,
+)
+
 _TEXT_EMBED_CACHE_MAX = 4
-_ROPE_CACHE_MAX = 4
-
-
-def _tensor_version(tensor: torch.Tensor) -> int:
-    return -1 if tensor.is_inference() else getattr(tensor, "_version", 0)
 
 
 def situ(hidden, gate):
@@ -186,69 +198,20 @@ class MOSSImage(nn.Module):
             dynamic_args.moss_ref_kv = None
         return super()._apply(fn)
 
-    @staticmethod
-    def _has_online_hooks(module: nn.Module) -> bool:
-        for child in module.modules():
-            if getattr(child, "weight_function", None) or getattr(child, "bias_function", None):
-                return True
-        return False
-
-    @staticmethod
-    def _module_state_token(module: nn.Module) -> tuple:
-        params = tuple((id(p), p.data_ptr(), _tensor_version(p), p.device, p.dtype) for p in module.parameters())
-        hooks = tuple(id(f) for child in module.modules() for f in (*getattr(child, "weight_function", ()), *getattr(child, "bias_function", ())))
-        return params, hooks
-
-    @staticmethod
-    def _text_options_cacheable(transformer_options: dict) -> bool:
-        if not transformer_options:
-            return True
-        if transformer_options.get("optimized_attention_override") is not None:
-            return False
-        patches = transformer_options.get("patches")
-        return not (isinstance(patches, dict) and any(patches.values()))
-
     def _cached_rope(self, h: int, w: int, text_len: int, device, ref_shapes: tuple[tuple[int, int], ...], f_offset: int) -> torch.Tensor:
         key = (h, w, text_len, ref_shapes, f_offset, device)
-        cached = self._rope_cache.get(key)
-        if cached is not None:
-            self._rope_cache.move_to_end(key)
+        if (cached := lru_get(self._rope_cache, key)) is not None:
             return cached
-        pe = self.rope(h, w, text_len, device, ref_shapes, f_offset)
-        self._rope_cache[key] = pe
-        while len(self._rope_cache) > _ROPE_CACHE_MAX:
-            self._rope_cache.popitem(last=False)
-        return pe
+        return lru_put(self._rope_cache, key, self.rope(h, w, text_len, device, ref_shapes, f_offset), _ROPE_CACHE_MAX)
 
     def _embed_text(self, context: torch.Tensor, text_pe: torch.Tensor, f_offset: int, transformer_options: dict) -> torch.Tensor:
-        if self._has_online_hooks(self.text_embedder) or not self._text_options_cacheable(transformer_options):
+        if has_online_hooks(self.text_embedder) or not options_cacheable(transformer_options, check_grad=False):
             return self.text_embedder(context, text_pe, transformer_options)
-        key = (
-            id(context),
-            context.data_ptr(),
-            _tensor_version(context),
-            tuple(context.shape),
-            context.dtype,
-            context.device,
-            f_offset,
-            self._module_state_token(self.text_embedder),
-        )
-        entry = self._text_embed_cache.get(key)
-        if entry is not None:
-            ref, txt = entry
-            if ref() is context:
-                self._text_embed_cache.move_to_end(key)
-                return txt
-            self._text_embed_cache.pop(key, None)
+        key = (tensor_token(context), f_offset, module_state_token(self.text_embedder))
+        if (cached := weakref_lru_get(self._text_embed_cache, key, context)) is not None:
+            return cached
         txt = self.text_embedder(context, text_pe, transformer_options)
-        try:
-            ctx_ref = weakref.ref(context)
-        except TypeError:
-            return txt
-        self._text_embed_cache[key] = (ctx_ref, txt)
-        while len(self._text_embed_cache) > _TEXT_EMBED_CACHE_MAX:
-            self._text_embed_cache.popitem(last=False)
-        return txt
+        return weakref_lru_put(self._text_embed_cache, key, context, txt, _TEXT_EMBED_CACHE_MAX)
 
     def compute_video_head(self, video_tokens: torch.Tensor, timestep: torch.Tensor, out_shape: tuple[int, ...]) -> torch.Tensor:
         vec = self.time_embedding(timestep_embedding(timestep, 256).to(video_tokens.dtype))
@@ -295,12 +258,13 @@ class MOSSImage(nn.Module):
         ref_latents: list[torch.Tensor] = dynamic_args.ref_latents
 
         if ref_latents and method not in ("index", "index_timestep_zero", None):
+            sentinel_layers = (self.layers[0], self.layers[-1]) if len(self.layers) > 1 else tuple(self.layers)
             ref_meta = (
                 tuple((id(r), r.data_ptr(), _tensor_version(r), tuple(r.shape)) for r in ref_latents),
                 device,
                 dtype,
-                self._module_state_token(self.layers),
-                self._module_state_token(self.video_embedder),
+                tuple(module_state_token(layer) for layer in sentinel_layers),
+                module_state_token(self.video_embedder),
             )
             refs_alive = len(self._ref_kv_refs) == len(ref_latents) and all(w() is r for w, r in zip(self._ref_kv_refs, ref_latents))
             ref_kv = dynamic_args.get("moss_ref_kv", None)
