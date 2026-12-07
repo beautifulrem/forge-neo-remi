@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { decompilePrompt } from "./decompile"
+import { decompilePrompt } from "./model"
 import { restore, useBuilder } from "./store"
 import { COMPILED } from "@/test/json-builder-fixtures"
 

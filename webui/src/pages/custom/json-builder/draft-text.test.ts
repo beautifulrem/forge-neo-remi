@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { i18n } from "@/i18n"
 import { ApiError } from "@/api/http"
-import { check, DraftError, word } from "./compile"
-import { draftErrorText } from "./draft-text"
+import { check, DraftError, word } from "./model"
+import { draftErrorText } from "./model"
 
 const thrown = (run: () => void): unknown => {
   try {

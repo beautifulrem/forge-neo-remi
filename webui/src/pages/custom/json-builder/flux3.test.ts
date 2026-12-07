@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { DraftError } from "./compile"
-import { type BuilderDraft, finalPrompt } from "./draft"
-import { CANVAS, canvasBox, citedCaption, decompileFlux3Prompt, finalFlux3Prompt, flux3Rows, isFlux3Prompt, splitFlux3Prompt } from "./flux3"
+import { DraftError } from "./model"
+import { type BuilderDraft, finalPrompt } from "./model"
+import { CANVAS, canvasBox, citedCaption, decompileFlux3Prompt, finalFlux3Prompt, flux3Rows, isFlux3Prompt, splitFlux3Prompt } from "./model"
 import { restore } from "./store"
 
 const ITEMS: BuilderDraft["items"] = [

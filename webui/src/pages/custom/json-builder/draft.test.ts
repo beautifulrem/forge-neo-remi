@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { compilePrompt, DraftError } from "./compile"
+import { compilePrompt, DraftError } from "./model"
 import { COMPILED } from "@/test/json-builder-fixtures"
-import { decompilePrompt } from "./decompile"
+import { decompilePrompt } from "./model"
 import {
   type BuilderDraft,
   buildDraft,
@@ -16,7 +16,7 @@ import {
   resolutionFor,
   round16,
   unescapeParens,
-} from "./draft"
+} from "./model"
 
 const state = (patch: Partial<BuilderDraft> = {}): BuilderDraft => ({
   width: 1024,

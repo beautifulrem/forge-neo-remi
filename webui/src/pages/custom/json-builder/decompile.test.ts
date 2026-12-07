@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { compilePrompt } from "./compile"
+import { compilePrompt } from "./model"
 import { COMPILED, DRAFT } from "@/test/json-builder-fixtures"
-import { decompilePrompt, restoreJsonParens, splitPrompt } from "./decompile"
+import { decompilePrompt, restoreJsonParens, splitPrompt } from "./model"
 
 const errorOf = (input: unknown, width = 1024, height = 768) => {
   try {

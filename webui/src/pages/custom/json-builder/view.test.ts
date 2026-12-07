@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { clampAxis, clampView, fitStage, MAX_ZOOM, MIN_ZOOM, RESET_VIEW, zoomAbout } from "./view"
+import { clampAxis, clampView, fitStage, MAX_ZOOM, MIN_ZOOM, RESET_VIEW, zoomAbout } from "./model"
 
 describe("canvas view", () => {
   it("fits the stage at the draft's aspect ratio", () => {

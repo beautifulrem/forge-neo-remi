@@ -1,30 +1,61 @@
-/** Shared section chrome, resolution controls, VGL settings, and save/load panels for JSON Builder. */
-import { Braces, FileDown, FileInput, FileUp, Ratio } from "@/components/icons"
+/** Inspector sections (resolution, save/load, VGL studio controls, items list) for JSON Builder. */
+import { Braces, Expand, FileDown, FileInput, FileUp, Pencil, Plus, Ratio, Trash2, X } from "@/components/icons"
 import { type ReactNode, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import type { FormTab } from "@/api/types"
-import { useFilePicker } from "@/components/use-file-picker"
+import { Segmented } from "@/components/Segmented"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { NumberField } from "@/components/ui/number-field"
 import { OptionSelect } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { useFilePicker } from "@/components/use-file-picker"
 import { downloadJson } from "@/lib/download"
 import { cn } from "@/lib/utils"
+import { errorTextId } from "@/ui/a11y"
+import { FieldError } from "@/ui/Field"
 import { getFormStore } from "@/ui/form-store"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
-import { decompilePrompt, splitPrompt } from "./decompile"
-import { ASPECT_RATIOS, type AspectRatio, buildDraft, resolutionFor, round16 } from "./draft"
-import { draftErrorText } from "./draft-text"
-import { decompileFlux3Prompt, isFlux3Prompt } from "./flux3"
+import {
+  ASPECT_RATIOS,
+  type AspectRatio,
+  type Box,
+  buildDraft,
+  decompileFlux3Prompt,
+  decompilePrompt,
+  decompileVglPrompt,
+  draftErrorText,
+  type EditableField,
+  isFlux3Prompt,
+  isVglPrompt,
+  type Item,
+  itemColor,
+  type Label,
+  LABEL_NAMES,
+  LABELS,
+  type Missing,
+  missingMessageId,
+  resolutionFor,
+  round16,
+  splitPrompt,
+  VGL_LICENSE,
+  VGL_STYLE_MEDIUMS,
+  type VglFields,
+} from "./model"
 import { useBuilder } from "./store"
-import { decompileVglPrompt, isVglPrompt, VGL_LICENSE, VGL_STYLE_MEDIUMS } from "./vgl"
 
 const TARGET_NAMES: Record<Extract<FormTab, "txt2img" | "img2img">, string> = { txt2img: "txt2img", img2img: "img2img" }
+const CORNERS = ["x1", "y1", "x2", "y2"] as const
+const VGL_INPUTS: readonly { key: keyof VglFields; suffix: string; label: string; span?: boolean }[] = [
+  { key: "lightingConditions", suffix: "light", label: "Lighting" },
+  { key: "backgroundSetting", suffix: "bg", label: "Background setting", span: true },
+  { key: "moodAtmosphere", suffix: "mood", label: "Mood and atmosphere" },
+  { key: "cameraAngle", suffix: "angle", label: "Camera angle" },
+  { key: "lensFocalLength", suffix: "lens", label: "Lens focal length", span: true },
+]
 
-/** Decompile a MOSS, FLUX.3, or VGL compiled prompt into the builder store. */
 function loadCompiledPrompt(text: string, width: number, height: number) {
   const { load, set, setVgl } = useBuilder.getState()
   if (isVglPrompt(text)) {
@@ -45,7 +76,6 @@ function loadCompiledPrompt(text: string, width: number, height: number) {
 
 export function Section({ title, children, className, actions }: { title: string; children: ReactNode; className?: string; actions?: ReactNode }) {
   return (
-    // an inspector panel, not a card (`ui/layout/panel.ts`)
     <section className={cn("flex flex-col gap-2.5", panelClass(0), className)}>
       <div className="flex min-h-7 items-center justify-between gap-2">
         <h2 className={panelTitleClass(0)}>{title}</h2>
@@ -97,10 +127,9 @@ export function ResolutionSection() {
   return (
     <Section title={t("Resolution")}>
       <div className="flex gap-2">
-        <SizeField id={`${id}-w`} label={t("Width")} value={width} onChange={(v, commit) => (commit ? setSize(round16(v), height, true) : setSize(v, height))} />
-        <SizeField id={`${id}-h`} label={t("Height")} value={height} onChange={(v, commit) => (commit ? setSize(width, round16(v), true) : setSize(width, v))} />
+        <SizeField id={`${id}-w`} label={t("Width")} value={width} onChange={(v, commit) => setSize(commit ? round16(v) : v, height, commit)} />
+        <SizeField id={`${id}-h`} label={t("Height")} value={height} onChange={(v, commit) => setSize(width, commit ? round16(v) : v, commit)} />
       </div>
-      {/* the button drops under the fields where the card is too narrow for all three */}
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex w-24 shrink-0 flex-col gap-1">
           <FieldLabel htmlFor={`${id}-mp`}>{t("Megapixels")}</FieldLabel>
@@ -134,23 +163,19 @@ function LoadPromptDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const height = useBuilder((s) => s.height)
   const [text, setText] = useState("")
   const [size, setSize] = useState({ width: 1024, height: 1024 })
-  // what was thrown, said at render in the language shown (`draftErrorText`)
   const [error, setError] = useState<unknown>(null)
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
     if (open) {
-      // Each opening starts empty, sized like the current canvas (upstream).
       setText("")
       setSize({ width, height })
       setError(null)
     }
   }
+  const textRef = useRef<HTMLTextAreaElement>(null)
   const submit = () => {
-    if (text.trim() === "") {
-      onOpenChange(false)
-      return
-    }
+    if (!text.trim()) return onOpenChange(false)
     try {
       loadCompiledPrompt(text, size.width, size.height)
       onOpenChange(false)
@@ -159,9 +184,6 @@ function LoadPromptDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       setError(err)
     }
   }
-  // the text box takes the focus through the dialog (`initialFocus`): `autoFocus` made it the place
-  // to give the focus back to on close, and the focus was left on the page
-  const textRef = useRef<HTMLTextAreaElement>(null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl" initialFocus={textRef}>
@@ -171,8 +193,8 @@ function LoadPromptDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         </DialogHeader>
         <form
           className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault()
+          onSubmit={(e) => {
+            e.preventDefault()
             submit()
           }}
         >
@@ -185,8 +207,8 @@ function LoadPromptDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
               value={text}
               aria-invalid={error !== null || undefined}
               aria-describedby={error !== null ? `${id}-error` : undefined}
-              onChange={(event) => {
-                setText(event.target.value)
+              onChange={(e) => {
+                setText(e.target.value)
                 setError(null)
               }}
               className="field-sizing-fixed h-64 min-w-0 flex-1 resize-none font-mono text-xs md:text-xs"
@@ -215,8 +237,6 @@ export function FileSection() {
   const load = useBuilder((s) => s.load)
   const [dialog, setDialog] = useState(false)
 
-  const save = () => downloadJson(buildDraft(useBuilder.getState()), "layout.json")
-
   const open = async (file: File) => {
     try {
       load(decompilePrompt(await file.text(), Number.NaN, Number.NaN))
@@ -227,14 +247,13 @@ export function FileSection() {
   }
   const jsonPicker = useFilePicker((file) => void open(file), { accept: ".json,application/json", testId: "json-builder-file" })
 
-  /** Upstream's "Load from Prompt": the compiled prompt and the size of a generation form, back into the draft. */
   const loadFrom = (tab: "txt2img" | "img2img") => {
     const target = t(TARGET_NAMES[tab])
     const core = getFormStore(tab).getState().values.core
     const prompt = typeof core?.prompt === "string" ? core.prompt.trim() : ""
     const w = Number(core?.width)
     const h = Number(core?.height)
-    if (prompt === "") return void toast.error(t("No prompt in {{target}} to load", { target }))
+    if (!prompt) return void toast.error(t("No prompt in {{target}} to load", { target }))
     if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(h) || h <= 0) return void toast.error(t("{{target}} has no usable size", { target }))
     try {
       loadCompiledPrompt(prompt, w, h)
@@ -250,7 +269,6 @@ export function FileSection() {
         <Braces aria-hidden />
         {t("Load prompt…")}
       </Button>
-      {/* pairs side by side only where both labels fit (the half-width column of a phone held sideways is too narrow in English): never a pair pushed out of the column */}
       <div className="@container/files flex flex-col gap-2.5">
         <div className="grid gap-2 @[22rem]/files:grid-cols-2">
           <Button variant="outline" className="min-w-0" onClick={() => loadFrom("txt2img")}>
@@ -263,7 +281,7 @@ export function FileSection() {
           </Button>
         </div>
         <div className="grid gap-2 @[22rem]/files:grid-cols-2">
-          <Button variant="outline" className="min-w-0" onClick={save}>
+          <Button variant="outline" className="min-w-0" onClick={() => downloadJson(buildDraft(useBuilder.getState()), "layout.json")}>
             <FileDown aria-hidden />
             {t("Save JSON")}
           </Button>
@@ -283,14 +301,11 @@ export function VglSettings({ id }: { id: string }) {
   const { t } = useTranslation()
   const vgl = useBuilder((s) => s.vgl)
   const setVgl = useBuilder((s) => s.setVgl)
-
   return (
     <div data-slot="vgl-schema-controls" className="flex flex-col gap-2.5">
       <div className="flex items-baseline gap-2 rounded-r-sm border-l-2 border-l-advice-warn bg-muted/45 px-2.5 py-1.5 text-xs leading-snug">
         <span className="shrink-0 font-mono text-[0.6875rem] font-semibold tracking-tight text-advice-warn">{VGL_LICENSE}</span>
-        <span className="min-w-0 flex-1 text-muted-foreground">
-          {t("Bria Fibo 2.0 VGL 2.0 JSON: non-commercial weights (CC BY-NC 4.0) unless commercially licensed.")}
-        </span>
+        <span className="min-w-0 flex-1 text-muted-foreground">{t("Bria Fibo 2.0 VGL 2.0 JSON: non-commercial weights (CC BY-NC 4.0) unless commercially licensed.")}</span>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-1">
@@ -301,32 +316,174 @@ export function VglSettings({ id }: { id: string }) {
             size="sm"
             options={VGL_STYLE_MEDIUMS.map((value) => ({ value, label: value }))}
             value={vgl.styleMedium}
-            onValueChange={(next) => setVgl({ styleMedium: next })}
+            onValueChange={(styleMedium) => setVgl({ styleMedium })}
             aria-labelledby={`${id}-vgl-medium`}
             className="w-full"
           />
         </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <FieldLabel htmlFor={`${id}-vgl-light`}>{t("Lighting")}</FieldLabel>
-          <Input id={`${id}-vgl-light`} title={vgl.lightingConditions} value={vgl.lightingConditions} onChange={(e) => setVgl({ lightingConditions: e.target.value })} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-1 sm:col-span-2">
-          <FieldLabel htmlFor={`${id}-vgl-bg`}>{t("Background setting")}</FieldLabel>
-          <Input id={`${id}-vgl-bg`} title={vgl.backgroundSetting} value={vgl.backgroundSetting} onChange={(e) => setVgl({ backgroundSetting: e.target.value })} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <FieldLabel htmlFor={`${id}-vgl-mood`}>{t("Mood and atmosphere")}</FieldLabel>
-          <Input id={`${id}-vgl-mood`} title={vgl.moodAtmosphere} value={vgl.moodAtmosphere} onChange={(e) => setVgl({ moodAtmosphere: e.target.value })} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <FieldLabel htmlFor={`${id}-vgl-angle`}>{t("Camera angle")}</FieldLabel>
-          <Input id={`${id}-vgl-angle`} title={vgl.cameraAngle} value={vgl.cameraAngle} onChange={(e) => setVgl({ cameraAngle: e.target.value })} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-1 sm:col-span-2">
-          <FieldLabel htmlFor={`${id}-vgl-lens`}>{t("Lens focal length")}</FieldLabel>
-          <Input id={`${id}-vgl-lens`} title={vgl.lensFocalLength} value={vgl.lensFocalLength} onChange={(e) => setVgl({ lensFocalLength: e.target.value })} />
-        </div>
+        {VGL_INPUTS.map(({ key, suffix, label, span }) => (
+          <div key={key} className={cn("flex min-w-0 flex-col gap-1", span && "sm:col-span-2")}>
+            <FieldLabel htmlFor={`${id}-vgl-${suffix}`}>{t(label)}</FieldLabel>
+            <Input id={`${id}-vgl-${suffix}`} title={vgl[key]} value={vgl[key]} onChange={(e) => setVgl({ [key]: e.target.value })} />
+          </div>
+        ))}
       </div>
     </div>
+  )
+}
+
+function ItemRow({
+  item,
+  index,
+  active,
+  missing,
+  onActivate,
+  onEditField,
+}: {
+  item: Item
+  index: number
+  active: boolean
+  missing: ReadonlySet<Missing>
+  onActivate: (id: number) => void
+  onEditField: (field: EditableField) => void
+}) {
+  const { t } = useTranslation()
+  const id = useId()
+  const updateItem = useBuilder((s) => s.updateItem)
+  const removeItem = useBuilder((s) => s.removeItem)
+  const edit = (field: "caption" | "text") => onEditField({ kind: "item", id: item.id, field })
+  const capMiss = missing.has(`item:${item.id}:caption`)
+  const txtMiss = missing.has(`item:${item.id}:text`)
+  return (
+    <li
+      data-item={item.id}
+      onFocusCapture={() => onActivate(item.id)}
+      onPointerDown={() => onActivate(item.id)}
+      className={cn("flex flex-col gap-1.5 rounded-md border border-transparent p-2 transition-colors hover:bg-muted/50", active && "border-primary/40 bg-primary/5 hover:bg-primary/5")}
+    >
+      <div className="flex items-center gap-1.5">
+        <span className="w-5 shrink-0 text-center text-xs font-medium tabular-nums" style={{ color: `color-mix(in oklch, ${itemColor(index)} 45%, var(--foreground))` }} aria-hidden>
+          {index + 1}
+        </span>
+        <Segmented<Label>
+          size="sm"
+          aria-label={t("Item type")}
+          className="flex-1"
+          options={LABELS.map((value) => ({ value, label: t(LABEL_NAMES[value]) }))}
+          value={item.label}
+          onValueChange={(label) => updateItem(item.id, { label })}
+        />
+        <Button size="icon-xs" variant="ghost" aria-label={t("Remove item {{n}}", { n: index + 1 })} title={t("Remove")} onClick={() => removeItem(item.id)}>
+          <X aria-hidden />
+        </Button>
+      </div>
+      <div className="flex items-start gap-1">
+        <Textarea
+          aria-label={t("Caption of item {{n}}", { n: index + 1 })}
+          placeholder={t("Caption")}
+          rows={1}
+          className="min-h-8 min-w-0 flex-1 py-1.5"
+          aria-invalid={capMiss || undefined}
+          aria-describedby={capMiss ? errorTextId(missingMessageId(`item:${item.id}:caption`)) : undefined}
+          value={item.caption}
+          onChange={(e) => updateItem(item.id, { caption: e.target.value })}
+          onDoubleClick={() => edit("caption")}
+        />
+        <Button size="icon-xs" variant="ghost" className="self-center" aria-label={t("Edit the caption of item {{n}} in the field editor", { n: index + 1 })} title={t("Open in the field editor")} onClick={() => edit("caption")}>
+          <Pencil aria-hidden />
+        </Button>
+      </div>
+      {capMiss ? <FieldError id={missingMessageId(`item:${item.id}:caption`)} message={t("Required")} /> : null}
+      {item.label === "text" ? (
+        <div className="flex items-center gap-1">
+          <Input
+            aria-label={t("Text to render of item {{n}}", { n: index + 1 })}
+            className="min-w-0 flex-1"
+            placeholder={t("Text to render")}
+            aria-invalid={txtMiss || undefined}
+            aria-describedby={txtMiss ? errorTextId(missingMessageId(`item:${item.id}:text`)) : undefined}
+            value={item.text}
+            onChange={(e) => updateItem(item.id, { text: e.target.value })}
+            onDoubleClick={() => edit("text")}
+          />
+          <Button size="icon-xs" variant="ghost" aria-label={t("Edit the text of item {{n}} in the field editor", { n: index + 1 })} title={t("Open in the field editor")} onClick={() => edit("text")}>
+            <Pencil aria-hidden />
+          </Button>
+        </div>
+      ) : null}
+      {item.label === "text" && txtMiss ? <FieldError id={missingMessageId(`item:${item.id}:text`)} message={t("Required")} /> : null}
+      <div className="grid grid-cols-4 gap-1.5" role="group" aria-label={t("Box of item {{n}}", { n: index + 1 })}>
+        {CORNERS.map((corner, i) => (
+          <div key={corner} className="flex min-w-0 items-center gap-1">
+            <label htmlFor={`${id}-${corner}`} className="text-[0.6875rem] text-muted-foreground">
+              {corner}
+            </label>
+            <NumberField
+              id={`${id}-${corner}`}
+              size="sm"
+              steppers={false}
+              className="flex-1"
+              value={item.bbox[i]!}
+              format={{ maximumFractionDigits: 2, useGrouping: false }}
+              onValueChange={(next) => {
+                if (next === null) return
+                const bbox = [...item.bbox] as Box
+                bbox[i] = next
+                updateItem(item.id, { bbox })
+              }}
+            />
+          </div>
+        ))}
+      </div>
+    </li>
+  )
+}
+
+export function ItemsSection({
+  activeId,
+  onActivate,
+  onEditField,
+  missing,
+  expanded,
+  onToggleExpand,
+}: {
+  activeId: number | null
+  onActivate: (id: number) => void
+  onEditField: (field: EditableField) => void
+  missing: ReadonlySet<Missing>
+  expanded: boolean
+  onToggleExpand: () => void
+}) {
+  const { t } = useTranslation()
+  const items = useBuilder((s) => s.items)
+  const addItem = useBuilder((s) => s.addItem)
+  const clearItems = useBuilder((s) => s.clearItems)
+  const expandLabel = expanded ? t("Collapse the item list") : t("Expand the item list")
+  return (
+    <Section
+      title={t("Items")}
+      className={cn("min-h-0", expanded ? "flex-1" : "lg:min-h-48 lg:flex-1")}
+      actions={
+        <div className="flex items-center gap-1">
+          <Button size="sm" variant="secondary" onClick={addItem}>
+            <Plus aria-hidden />
+            {t("Add item")}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={clearItems}>
+            <Trash2 aria-hidden />
+            {t("Clear all")}
+          </Button>
+          <Button size="icon-sm" variant="ghost" aria-expanded={expanded} aria-label={expandLabel} title={expandLabel} onClick={onToggleExpand}>
+            <Expand aria-hidden />
+          </Button>
+        </div>
+      }
+    >
+      <ul className="-mr-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1" aria-label={t("Items")}>
+        {items.map((item, index) => (
+          <ItemRow key={item.id} item={item} index={index} active={item.id === activeId} missing={missing} onActivate={onActivate} onEditField={onEditField} />
+        ))}
+      </ul>
+    </Section>
   )
 }

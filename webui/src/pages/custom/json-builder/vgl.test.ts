@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { DraftError } from "./compile"
-import { type BuilderDraft, finalPrompt } from "./draft"
+import { DraftError } from "./model"
+import { type BuilderDraft, finalPrompt } from "./model"
 import { restore } from "./store"
-import { buildVglDocument, decompileVglPrompt, describeBoxLocation, describeRelativeSize, finalVglPrompt, isVglPrompt } from "./vgl"
+import { buildVglDocument, decompileVglPrompt, describeBoxLocation, describeRelativeSize, finalVglPrompt, isVglPrompt } from "./model"
 
 const draft = (patch: Partial<BuilderDraft> = {}): BuilderDraft => ({
   width: 1024,
