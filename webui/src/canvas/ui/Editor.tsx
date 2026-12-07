@@ -1,14 +1,9 @@
-/**
- * The image editor (lazy chunk with Konva): binds a document to its values —
- * the background upload id and each layer's upload id — in both directions,
- * uploads new backgrounds (pick, drop, paste, blank canvas), and shows the
- * editor inline or maximised.
- */
-import { Maximize2 } from "@/components/icons"
+/** Lazy image editor shell: syncs document background/layers with form values, uploads, and fullscreen dialog. */
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useClientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
+import { Maximize2 } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { failureText } from "@/features/errors/error-text"
@@ -22,17 +17,10 @@ import { getDocument, loadImage } from "../engine/registry"
 import { type StagedCandidate, useCanvasStaging } from "../state/staging"
 import type { ImageEditorProps } from "../types"
 import { EditorBody } from "./EditorBody"
-import { useDocValue } from "./use-doc"
+import { useDocValue } from "./use-editor-hotkeys"
 
-/**
- * Why an image or upload failed. A picture the browser could not decode (`image.decode()` rejects
- * with an `EncodingError`: not an image it can read, or the file did not arrive whole) has its own
- * sentence: its message is the browser's English, and it is no failure to reach the server.
- */
-function errorText(error: unknown): string {
-  if (error instanceof DOMException && error.name === "EncodingError") return i18n.t("The image could not be read.")
-  return failureText(error)
-}
+const errorText = (error: unknown) =>
+  error instanceof DOMException && error.name === "EncodingError" ? i18n.t("The image could not be read.") : failureText(error)
 
 export default function Editor(props: ImageEditorProps) {
   const { t } = useTranslation()
@@ -44,22 +32,15 @@ export default function Editor(props: ImageEditorProps) {
   const canvasHeight = useClientOption("forge_canvas_height")
   const [uploading, setUploading] = useState(0)
   const [maximized, setMaximized] = useState(false)
-  /**
-   * A background that could not be loaded (no endless spinner): the editor shows an error with Retry,
-   * kept up, its Retry busy, while the retry loads it again.
-   */
   const [failed, setFailed] = useState<{ id: string; retrying: boolean } | null>(null)
-  /** Bumped by Retry: loads the background again. */
   const [attempt, setAttempt] = useState(0)
   const imageUrl = useUploadInfo(props.image)?.url ?? null
-  /** The background id the document holds; layers load only over their own background, and painting waits for it. */
   const loadedId = useDocValue(doc, (d) => d.imageId)
   const ready = loadedId === props.image
   const loadFailed = props.image !== null && failed?.id === props.image
   const retrying = loadFailed && failed.retrying
   const busy = uploading > 0 || (props.image !== null && !ready && !loadFailed)
 
-  // Committed layer uploads go to whoever renders the editor now.
   const handlers = useRef({ onLayerChange: props.onLayerChange, onImageChange: props.onImageChange })
   const group = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -72,7 +53,6 @@ export default function Editor(props: ImageEditorProps) {
     })
   }, [doc, t])
 
-  // Background: follow the value (also when it is set from outside, e.g. "Send to inpaint").
   useEffect(() => {
     const id = props.image
     if (id === doc.imageId) return
@@ -82,29 +62,27 @@ export default function Editor(props: ImageEditorProps) {
     }
     if (!imageUrl) return
     let cancelled = false
-    loadImage(imageUrl)
-      .then((image) => {
+    loadImage(imageUrl).then(
+      (image) => {
         if (cancelled) return
         setFailed(null)
         const size = { width: image.naturalWidth, height: image.naturalHeight }
-        // Helpers that need the source size (the "Resize by" result size) need not read it again.
         describeFile(id, size)
         doc.setBackground(image, size, id)
-      })
-      .catch((error) => {
+      },
+      (error) => {
         if (cancelled) return
-        // Never leave the old picture (and its layers) editable under the new value.
         doc.setBackground(null, { width: 0, height: 0 }, null)
         setFailed({ id, retrying: false })
         showToast("error", t("Could not load the image"), errorText(error))
-      })
+      },
+    )
     return () => {
       cancelled = true
     }
   }, [doc, props.image, imageUrl, attempt, t])
 
-  // Layers: follow their values (cleared, or set from outside) once the background is in.
-  const layerValues = JSON.stringify(Object.entries(props.layers ?? {}).map(([key, layer]) => [key, layer.kind, layer.value]))
+  const layerValues = JSON.stringify(Object.entries(props.layers ?? {}).map(([k, l]) => [k, l.kind, l.value]))
   useEffect(() => {
     if (!ready || !doc.hasImage) return
     let cancelled = false
@@ -115,13 +93,10 @@ export default function Editor(props: ImageEditorProps) {
         if (current) doc.resetLayer(key)
         continue
       }
-      loadImage(previewUrlOf(value) ?? api.fileUrl(value))
-        .then((image) => {
-          if (!cancelled && doc.layer(key)?.sync.value !== value) doc.loadLayer(key, kind, image, value)
-        })
-        .catch((error) => {
-          if (!cancelled) showToast("error", t("Could not load the image"), errorText(error))
-        })
+      loadImage(previewUrlOf(value) ?? api.fileUrl(value)).then(
+        (image) => { if (!cancelled && doc.layer(key)?.sync.value !== value) doc.loadLayer(key, kind, image, value) },
+        (error) => { if (!cancelled) showToast("error", t("Could not load the image"), errorText(error)) },
+      )
     }
     return () => {
       cancelled = true
@@ -135,7 +110,6 @@ export default function Editor(props: ImageEditorProps) {
         const info = await uploadFile(file)
         const image = await loadImage(info.url ?? api.fileUrl(info.id))
         const size = { width: image.naturalWidth, height: image.naturalHeight }
-        // The layers' last edits reach their values first, so the owner can offer to undo the replacement.
         await doc.flush().catch(() => {})
         doc.setBackground(image, size, info.id)
         await handlers.current.onImageChange?.({ id: info.id, ...size })
@@ -145,7 +119,6 @@ export default function Editor(props: ImageEditorProps) {
         setUploading((n) => n - 1)
       }
     }
-    // a submit of the form pressed while the image uploads waits for it and the value it sets
     return props.pendingKey ? pendingWrite(props.pendingKey, write) : write()
   }
 
@@ -157,15 +130,15 @@ export default function Editor(props: ImageEditorProps) {
   const onBlank = () => {
     const size = props.blankSize
     if (!size) return
-    const canvas = document.createElement("canvas")
-    canvas.width = size.width
-    canvas.height = size.height
-    const ctx = canvas.getContext("2d")
+    const c = document.createElement("canvas")
+    c.width = size.width
+    c.height = size.height
+    const ctx = c.getContext("2d")
     if (!ctx) return
     ctx.fillStyle = "#ffffff"
     ctx.fillRect(0, 0, size.width, size.height)
-    canvas.toBlob((blob) => {
-      canvas.width = canvas.height = 0
+    c.toBlob((blob) => {
+      c.width = c.height = 0
       if (blob) void uploadBackground(new File([blob], "blank.png", { type: "image/png" }))
     }, "image/png")
   }
@@ -177,7 +150,7 @@ export default function Editor(props: ImageEditorProps) {
   }
 
   const onRetry = () => {
-    setFailed((current) => current && { ...current, retrying: true })
+    setFailed((cur) => cur && { ...cur, retrying: true })
     setAttempt((n) => n + 1)
   }
 
@@ -217,7 +190,7 @@ export default function Editor(props: ImageEditorProps) {
       onFiles={onFiles}
       onBlank={onBlank}
       onRemove={() => void onRemove()}
-      onAcceptStaged={(candidate) => void onAcceptStaged(candidate)}
+      onAcceptStaged={(c) => void onAcceptStaged(c)}
     />
   )
 
@@ -234,9 +207,7 @@ export default function Editor(props: ImageEditorProps) {
         <div className="flex size-full flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground">
           <Maximize2 className="size-5 opacity-60" aria-hidden />
           <p>{t("Editing in full screen")}</p>
-          <Button variant="outline" size="sm" onClick={() => setMaximized(false)}>
-            {t("Exit full screen")}
-          </Button>
+          <Button variant="outline" size="sm" onClick={() => setMaximized(false)}>{t("Exit full screen")}</Button>
         </div>
       ) : (
         body(false)
@@ -244,8 +215,6 @@ export default function Editor(props: ImageEditorProps) {
       <Dialog open={maximized} onOpenChange={setMaximized}>
         <DialogContent
           showCloseButton={false}
-          // the button that opened full screen was replaced while it lasted: give the focus to the
-          // editor's own full screen button, mounted again by then (else it fell on the page)
           finalFocus={() => group.current?.querySelector<HTMLElement>(`button[aria-label="${CSS.escape(t("Edit in full screen"))}"]`) ?? true}
           className="top-0 left-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 gap-0 rounded-none bg-canvas p-0 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] ring-0 sm:max-w-none"
         >

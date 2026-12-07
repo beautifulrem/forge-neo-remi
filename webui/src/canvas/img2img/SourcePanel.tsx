@@ -1,15 +1,7 @@
-/**
- * The img2img source block of the parameters pane: the mode picker (tiles
- * in one row or balanced rows, never a wrapping strip of tabs), a compact line
- * for the source image (thumbnail, size, use size, replace, remove, edit on
- * the stage) and the uploaded mask, and the mode's remaining parameters
- * rendered by the schema renderer (batch inputs, resize mode, inpaint
- * options, the scripts of these categories). The image itself is edited on
- * the stage.
- */
-import { Brush, Image, ImageUp, Images, Palette, PaintbrushVertical, PencilRuler, Proportions, Upload, X, type IconComponent } from "@/components/icons"
+/** img2img Source card: mode picker tiles, compact image/mask rows, and remaining mode options. */
 import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { Brush, type IconComponent, Image, Images, ImageUp, PaintbrushVertical, Palette, PencilRuler, Proportions, Upload, X } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioItemBase } from "@/components/ui/radio-group"
 import { fieldErrorText } from "@/features/errors/error-text"
@@ -23,33 +15,15 @@ import type { EditorBinding } from "../core/modes"
 import { scaledSize } from "../core/overlays"
 import { useImageSize } from "./image-size"
 import {
-  IMAGE_LABEL,
-  IMAGE_LINE,
-  IMAGE_LINES,
-  IMAGE_TEXT,
-  IMAGE_THUMB,
-  MODE_HINT,
-  MODE_PICKER,
-  MODE_TEXT,
-  modeGrid,
-  modeLabel,
-  modeTile,
-  PAINT_HINT,
-  useModeOptions,
-  useSourceParts,
+  IMAGE_LABEL, IMAGE_LINE, IMAGE_LINES, IMAGE_TEXT, IMAGE_THUMB, MODE_HINT, MODE_PICKER, MODE_TEXT,
+  modeGrid, modeLabel, modeTile, PAINT_HINT, useModeOptions, useSourceParts,
 } from "./source-frame"
 import { ModeTileFace, SourceLayout } from "./SourceFrame"
 import { useStageView } from "./stage-view"
 import { setCoreValues, setSizeFromImage, setSourceImage, useImg2imgBinding, useModeLayers } from "./use-img2img"
 
-/** The modes' icons (`MODE_TEXT` has their labels); unknown modes take the image icon. */
 const MODE_ICONS: Record<string, IconComponent> = {
-  img2img: Image,
-  Sketch: Brush,
-  Inpaint: PaintbrushVertical,
-  "Inpaint sketch": Palette,
-  "Inpaint upload": ImageUp,
-  Batch: Images,
+  img2img: Image, Sketch: Brush, Inpaint: PaintbrushVertical, "Inpaint sketch": Palette, "Inpaint upload": ImageUp, Batch: Images,
 }
 
 function ModePicker({ tabs, modeNode }: { tabs: TabsNode; modeNode: InputNode }) {
@@ -61,17 +35,8 @@ function ModePicker({ tabs, modeNode }: { tabs: TabsNode; modeNode: InputNode })
   const grid = modeGrid(options.length)
   return (
     <div className={MODE_PICKER}>
-      <span id={labelId} className="sr-only">
-        {t("Mode")}
-      </span>
-      <RadioGroup
-        value={param.value}
-        onValueChange={(value) => param.setValue(value as string)}
-        aria-labelledby={labelId}
-        disabled={!param.enabled}
-        style={grid.style}
-        className={grid.className}
-      >
+      <span id={labelId} className="sr-only">{t("Mode")}</span>
+      <RadioGroup value={param.value} onValueChange={(v) => param.setValue(v as string)} aria-labelledby={labelId} disabled={!param.enabled} style={grid.style} className={grid.className}>
         {options.map((tab, index) => {
           const value = String(tab.value)
           const Icon = MODE_ICONS[value] ?? Image
@@ -88,56 +53,34 @@ function ModePicker({ tabs, modeNode }: { tabs: TabsNode; modeNode: InputNode })
   )
 }
 
-/** A thumbnail with the image's real size (read once it loads). */
 function Thumb({ id, onSize }: { id: string; onSize?: (size: { width: number; height: number }) => void }) {
   const info = useUploadInfo(id)
-  return info?.url ? (
-    <img
-      src={info.url}
-      alt=""
-      draggable={false}
-      onLoad={(event) => onSize?.({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
-      className="size-full object-cover"
-    />
-  ) : null
+  return info?.url ? <img src={info.url} alt="" draggable={false} onLoad={(e) => onSize?.({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })} className="size-full object-cover" /> : null
 }
 
-type ImageRowProps = {
-  label: string
-  id: string | null
-  error?: string
-  emptyText: string
-  /** Mask previews sit on a checkerboard. */
-  mask?: boolean
-  onFile: (file: File) => Promise<void> | void
-  onRemove: () => void
-  busy: boolean
-  extra?: (size: { width: number; height: number } | null) => ReactNode
-}
-
-/** One image of the source: thumbnail, size, actions; a drop target for a replacement. */
-function ImageRow({ label, id, error, emptyText, mask, onFile, onRemove, busy, extra }: ImageRowProps) {
+function ImageRow({ label, id, error, emptyText, mask, onFile, onRemove, busy, extra }: {
+  label: string; id: string | null; error?: string; emptyText: string; mask?: boolean; onFile: (file: File) => Promise<void> | void; onRemove: () => void; busy: boolean; extra?: (size: { width: number; height: number } | null) => ReactNode
+}) {
   const { t } = useTranslation()
   const input = useRef<HTMLInputElement>(null)
   const [size, setSize] = useState<{ id: string; width: number; height: number } | null>(null)
   const [dragging, setDragging] = useState(false)
   const errorId = useId()
   const known = size && size.id === id ? size : null
+  const uploadLabel = id ? t("Replace {{label}}", { label }) : t("Upload {{label}}", { label })
   return (
     <div
       className={cn(IMAGE_LINE, dragging && "border-dashed border-primary bg-primary/5", error && "border-destructive")}
-      onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes("Files")) return
-        event.preventDefault()
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return
+        e.preventDefault()
         setDragging(true)
       }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as globalThis.Node | null)) setDragging(false)
-      }}
-      onDrop={(event) => {
-        event.preventDefault()
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as globalThis.Node | null) && setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault()
         setDragging(false)
-        const [file] = imageFiles(event.dataTransfer.files)
+        const [file] = imageFiles(e.dataTransfer.files)
         if (file) void onFile(file)
       }}
     >
@@ -152,23 +95,19 @@ function ImageRow({ label, id, error, emptyText, mask, onFile, onRemove, busy, e
       </div>
       <div className="flex shrink-0 items-center">
         {extra?.(known)}
-        <Button variant="ghost" size="icon-sm" aria-label={id ? t("Replace {{label}}", { label }) : t("Upload {{label}}", { label })} title={id ? t("Replace {{label}}", { label }) : t("Upload {{label}}", { label })} aria-describedby={error ? errorId : undefined} onClick={() => input.current?.click()} disabled={busy}>
+        <Button variant="ghost" size="icon-sm" aria-label={uploadLabel} title={uploadLabel} aria-describedby={error ? errorId : undefined} onClick={() => input.current?.click()} disabled={busy}>
           {id ? <ImageUp /> : <Upload />}
         </Button>
-        {id ? (
-          <Button variant="ghost" size="icon-sm" aria-label={t("Remove {{label}}", { label })} title={t("Remove {{label}}", { label })} onClick={onRemove}>
-            <X />
-          </Button>
-        ) : null}
+        {id ? <Button variant="ghost" size="icon-sm" aria-label={t("Remove {{label}}", { label })} title={t("Remove {{label}}", { label })} onClick={onRemove}><X /></Button> : null}
       </div>
       <input
         ref={input}
         type="file"
         accept="image/*"
         hidden
-        onChange={(event) => {
-          const [file] = imageFiles(event.target.files)
-          event.target.value = ""
+        onChange={(e) => {
+          const [file] = imageFiles(e.target.files)
+          e.target.value = ""
           if (file) void onFile(file)
         }}
       />
@@ -176,7 +115,6 @@ function ImageRow({ label, id, error, emptyText, mask, onFile, onRemove, busy, e
   )
 }
 
-/** Shows the stage's editor, scrolled into view where the stage sits below the parameters (phones). */
 function showEditor(setView: (view: "source") => void) {
   setView("source")
   requestAnimationFrame(() => document.getElementById("img2img-stage-source")?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" }))
@@ -185,7 +123,6 @@ function showEditor(setView: (view: "source") => void) {
 function SourceImages({ binding }: { binding: EditorBinding }) {
   const { t, i18n } = useTranslation()
   const layers = useModeLayers(binding)
-  // One per row: uploading the mask does not mark the source as uploading.
   const source = useUploader()
   const mask = useUploader()
   const { formId } = useForm()
@@ -196,7 +133,6 @@ function SourceImages({ binding }: { binding: EditorBinding }) {
   const layerError = fieldErrorText(useFormState((s) => (active ? s.errors.core?.[active.param] : undefined)), i18n.language)
   const setView = useStageView((s) => s.setView)
 
-  // a Generate pressed while an image uploads waits for it, and for the value it sets
   const uploadTo = (uploader: ReturnType<typeof useUploader>, file: File, apply: (id: string, size: { width: number; height: number } | null) => Promise<void> | void) =>
     pendingWrite(formId, async () => {
       const [first] = await uploader.upload([file])
@@ -215,17 +151,9 @@ function SourceImages({ binding }: { binding: EditorBinding }) {
         onRemove={() => void setSourceImage(binding, null)}
         extra={(size) => (
           <>
-            <Button variant="ghost" size="icon-sm" aria-label={t("Edit on the stage")} title={t("Edit on the stage")} onClick={() => showEditor(setView)}>
-              <PencilRuler />
-            </Button>
+            <Button variant="ghost" size="icon-sm" aria-label={t("Edit on the stage")} title={t("Edit on the stage")} onClick={() => showEditor(setView)}><PencilRuler /></Button>
             {size ? (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("Use the image size ({{width}}×{{height}})", size)}
-                title={t("Use the image size ({{width}}×{{height}})", size)}
-                onClick={() => setSizeFromImage(size)}
-              >
+              <Button variant="ghost" size="icon-sm" aria-label={t("Use the image size ({{width}}×{{height}})", size)} title={t("Use the image size ({{width}}×{{height}})", size)} onClick={() => setSizeFromImage(size)}>
                 <Proportions />
               </Button>
             ) : null}
@@ -240,37 +168,19 @@ function SourceImages({ binding }: { binding: EditorBinding }) {
           mask
           emptyText={t("White (or opaque) areas are redrawn")}
           busy={mask.busy}
-          onFile={(file) =>
-            uploadTo(mask, file, (id) => {
-              const old = layerValue
-              setCoreValues({ [active.param]: id })
-              if (old) releaseUpload(old)
-            })
-          }
-          onRemove={() => {
-            const old = layerValue
-            setCoreValues({ [active.param]: null })
-            if (old) releaseUpload(old)
-          }}
+          onFile={(file) => uploadTo(mask, file, (id) => { setCoreValues({ [active.param]: id }); if (layerValue) releaseUpload(layerValue) })}
+          onRemove={() => { setCoreValues({ [active.param]: null }); if (layerValue) releaseUpload(layerValue) }}
         />
       ) : active ? (
         <p className={cn(PAINT_HINT, layerError ? "text-destructive" : "text-muted-foreground")} role={layerError ? "alert" : undefined}>
-          {layerError ? layerError : active.kind === "mask" ? t("Paint the mask on the stage.") : t("Paint on the stage.")}
-          {layerError ? (
-            <Button variant="link" size="xs" className="h-auto p-0" onClick={() => showEditor(setView)}>
-              {t("Open the editor")}
-            </Button>
-          ) : null}
+          {layerError || (active.kind === "mask" ? t("Paint the mask on the stage.") : t("Paint on the stage."))}
+          {layerError ? <Button variant="link" size="xs" className="h-auto p-0" onClick={() => showEditor(setView)}>{t("Open the editor")}</Button> : null}
         </p>
       ) : null}
     </div>
   )
 }
 
-/**
- * Fills the core form's `scale_by_resolution` output (under "Resize by"):
- * the source size and the processing size it gives, snapped like the server.
- */
 function useScaleByResolution(binding: EditorBinding | null) {
   const { t } = useTranslation()
   const { store } = useForm()
@@ -286,7 +196,6 @@ function useScaleByResolution(binding: EditorBinding | null) {
   }, [store, text, revision])
 }
 
-/** The source card's content; renders inside the form's providers (core owner). */
 export function Img2imgSourcePanel({ nodes }: { nodes: readonly Node[] }) {
   const binding = useImg2imgBinding()
   useScaleByResolution(binding)

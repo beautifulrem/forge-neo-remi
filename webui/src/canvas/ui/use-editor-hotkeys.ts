@@ -1,12 +1,63 @@
-/** Global keyboard shortcut, staging-key, and clipboard paste listeners for `EditorBody`. */
-import { type RefObject, useEffect, useRef } from "react"
+/** Editor UI hooks and a11y helpers: hotkeys, toolbar keyboard nav, and selective document subscriptions. */
+import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useRef, useSyncExternalStore } from "react"
 import { isMac } from "@/lib/platform"
 import { type Command, commandFor, isHovered, isTyping, takesEnter } from "../core/shortcuts"
+import type { EditorDocument } from "../engine/document"
 import type { Interaction, InteractionContext } from "../engine/interaction"
 import { type StagedCandidate, useCanvasStaging } from "../state/staging"
 
-/** Popups that portal outside the editor and handle their own keys. */
+const ARIA_KEYS: Record<string, string> = { "⌘": "Meta", Ctrl: "Control", "⇧": "Shift", "−": "Minus", "-": "Minus", "+": "Plus", " ": "Space" }
 const POPUPS = '[data-slot="popover-content"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
+
+export function ariaKeyShortcuts(keys: readonly string[] | undefined): string | undefined {
+  return keys && keys.length > 0 ? keys.map((k) => ARIA_KEYS[k] ?? k).join("+") : undefined
+}
+
+export function toolbarKeys(orientation: "horizontal" | "vertical") {
+  const prev = orientation === "vertical" ? "ArrowUp" : "ArrowLeft"
+  const next = orientation === "vertical" ? "ArrowDown" : "ArrowRight"
+  return (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (![prev, next, "Home", "End"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return
+    const target = event.target as HTMLElement
+    if (target.closest("[role=slider], input, textarea, [contenteditable=true]")) return
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not([disabled])")).filter((el) => el.checkVisibility?.() ?? true)
+    const index = items.indexOf(target.closest("button") as HTMLElement)
+    if (index < 0 || items.length === 0) return
+    event.preventDefault()
+    const to = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === next ? 1 : -1) + items.length) % items.length
+    items[to]?.focus()
+  }
+}
+
+export function useDocValue<T extends string | number | boolean | null>(doc: EditorDocument, select: (doc: EditorDocument) => T): T {
+  return useSyncExternalStore((listener) => doc.subscribe(listener), () => select(doc))
+}
+
+export function useLayerPending(doc: EditorDocument, key: string | null): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      let unsync = () => {}
+      let bound: unknown = null
+      const rebind = () => {
+        const sync = key ? doc.layer(key)?.sync : undefined
+        if ((sync ?? null) === bound) return
+        unsync()
+        bound = sync ?? null
+        unsync = sync ? sync.subscribe(listener) : () => {}
+      }
+      rebind()
+      const undoc = doc.subscribe(() => {
+        rebind()
+        listener()
+      })
+      return () => {
+        undoc()
+        unsync()
+      }
+    },
+    () => Boolean(key && doc.layer(key)?.sync.pending),
+  )
+}
 
 type HotkeysState = {
   docKey: string
@@ -30,9 +81,6 @@ export function useEditorHotkeys(
   })
 
   useEffect(() => {
-    // The editor takes the keys while the pointer is over it or focus is in it. Pointer
-    // enter alone misses an editor that mounts under a resting pointer (e.g. after "Send
-    // to"), so any pointer move or press inside counts too, and so does :hover.
     const isActive = () => {
       const root = rootRef.current
       return Boolean(root && (hoveredRef.current || isHovered(root) || root.contains(document.activeElement)))
@@ -42,10 +90,6 @@ export function useEditorHotkeys(
       interactionRef.current?.setSpace(false)
       interactionRef.current?.setShift(false)
     }
-    // A key pressed in a popup outside the editor (its Layers popover, portaled to the body) is the
-    // popup's: an arrow on its buttons, Escape that closes it, Space that presses a button. The
-    // dialog of the maximised editor holds the editor: its keys stay the editor's. A popup closing
-    // (Base UI's data-closed while it fades out) still holds the focus but no longer its keys.
     const inPopupOutside = (target: EventTarget | null) => {
       const popup = target instanceof Element ? target.closest(POPUPS) : null
       return popup !== null && !popup.contains(rootRef.current) && !popup.hasAttribute("data-closed")
@@ -67,19 +111,12 @@ export function useEditorHotkeys(
       const docKey = latest.current.docKey
       const activeStaging = useCanvasStaging.getState().sessions[docKey]
       if (activeStaging && activeStaging.candidates.length > 0 && plain) {
-        if (event.key === "ArrowLeft") {
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
           event.preventDefault()
-          useCanvasStaging.getState().prev(docKey)
-          return
-        }
-        if (event.key === "ArrowRight") {
-          event.preventDefault()
-          useCanvasStaging.getState().next(docKey)
+          useCanvasStaging.getState()[event.key === "ArrowLeft" ? "prev" : "next"](docKey)
           return
         }
         if (event.key === "Enter") {
-          // a focused button (Discard candidate, Remove image…) does its own thing; a busy editor
-          // (loading, uploading) waits, as the bar's disabled Accept does
           if (takesEnter(event.target) || latest.current.busy) return
           const picked = activeStaging.candidates[activeStaging.index]
           if (picked) {
@@ -89,7 +126,6 @@ export function useEditorHotkeys(
           return
         }
         if (event.key === "Escape") {
-          // what the staging bar's "Discard candidate" (Esc) says: this one, not all of them
           event.preventDefault()
           useCanvasStaging.getState().discardCurrent(docKey)
           return
@@ -107,7 +143,7 @@ export function useEditorHotkeys(
     }
     const onPaste = (event: ClipboardEvent) => {
       if (latest.current.noUpload || !isActive() || isTyping(event.target)) return
-      const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"))
+      const files = Array.from(event.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"))
       if (files.length === 0) return
       event.preventDefault()
       latest.current.onFiles(files)

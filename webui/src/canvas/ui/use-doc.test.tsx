@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import type { EditorDocument } from "../engine/document"
-import { useDocValue, useLayerPending } from "./use-doc"
+import { useDocValue, useLayerPending } from "./use-editor-hotkeys"
 
 /** A listener set, as the document and a layer's sync have. */
 class Emitter {

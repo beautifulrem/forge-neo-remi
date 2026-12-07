@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
-import { ariaKeyShortcuts, toolbarKeys } from "./a11y"
+import { ariaKeyShortcuts, toolbarKeys } from "./use-editor-hotkeys"
 
 describe("aria-keyshortcuts", () => {
   it("spells the shown keys the way the attribute wants them", () => {

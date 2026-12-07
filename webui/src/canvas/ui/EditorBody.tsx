@@ -1,19 +1,14 @@
-/**
- * One view of an editor document: the Konva surface with the brush cursor
- * and the checkerboard behind the image, the tool rail, the tool options,
- * the view bar, keyboard shortcuts, paste and drop. The inline editor and
- * the maximised one are two bodies over the same document.
- */
-import { Loader2 } from "@/components/icons"
+/** One view of an editor document: Konva surface, brush cursor, toolbars, staging overlay, hotkeys, and drop/paste. */
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { Loader2 } from "@/components/icons"
+import { isMac } from "@/lib/platform"
 import { useAppearance } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 import { usePasteTarget } from "@/ui/paste-targets"
 import { fitView, isEmptyRect, nextZoomStep, type Rect, type View, zoomAt } from "../core/geometry"
 import { aspectFrame, inpaintArea, RESIZE_MODES, scaledSize } from "../core/overlays"
 import { parseHex, toHex } from "../core/pixels"
-import { isMac } from "@/lib/platform"
 import type { Command } from "../core/shortcuts"
 import type { EditorDocument } from "../engine/document"
 import { Interaction, type InteractionContext } from "../engine/interaction"
@@ -23,29 +18,20 @@ import { type BrushSettings, stepSize, type Tool, useTools } from "../state/tool
 import type { ImageEditorProps } from "../types"
 import { EditorToolbars } from "./EditorToolbars"
 import { EmptyState } from "./EmptyState"
-import { StagingBar } from "./StagingBar"
-import { StagingOverlay } from "./StagingOverlay"
-import { useDocValue, useLayerPending } from "./use-doc"
-import { useEditorHotkeys } from "./use-editor-hotkeys"
+import { StagingBar, StagingOverlay } from "./StagingBar"
+import { useDocValue, useEditorHotkeys, useLayerPending } from "./use-editor-hotkeys"
 
 type BodyProps = {
   doc: EditorDocument
   editor: ImageEditorProps
-  /** Brush sizes in screen px (`forge_canvas_consistent_brush`). */
   screenBrush: boolean
-  /** Solid backdrop behind transparent pixels instead of the checkerboard (`forge_canvas_plain_color`). */
   plainColor: string | null
-  /** Toolbars always shown (`forge_canvas_toolbar_always`); otherwise while the pointer is over the editor. */
   toolbarAlways: boolean
   maximized: boolean
   onMaximize: (maximized: boolean) => void
-  /** The background is uploading or loading. */
   busy: boolean
-  /** The document shows the form's image (painting waits for a new one to load). */
   ready: boolean
-  /** The form's image could not be loaded: an error with Retry instead of the editor. */
   loadFailed: boolean
-  /** The failed image is being loaded again (its failure stays, the Retry busy). */
   retrying: boolean
   onRetry: () => void
   onFiles: (files: File[]) => void
@@ -54,9 +40,7 @@ type BodyProps = {
   onAcceptStaged?: (candidate: StagedCandidate) => void
 }
 
-/** How long the resize frame / inpaint previews stay after their setting changed. */
 const FLASH_MS = 2200
-
 const CURSORS = { brush: "crosshair", eraser: "crosshair", cross: "crosshair", pick: "crosshair", grab: "grab", grabbing: "grabbing", default: "default" } as const
 
 function syncLayerBox(el: HTMLElement | null, view: View, width: number, height: number) {
@@ -66,12 +50,11 @@ function syncLayerBox(el: HTMLElement | null, view: View, width: number, height:
   el.style.height = `${height * view.scale}px`
 }
 
-/** A CSS colour (e.g. the theme's oklch primary) as `#rrggbb` for the canvas overlays. */
 function cssToHex(color: string): string | null {
   if (!color) return null
-  const canvas = document.createElement("canvas")
-  canvas.width = canvas.height = 1
-  const ctx = canvas.getContext("2d")
+  const c = document.createElement("canvas")
+  c.width = c.height = 1
+  const ctx = c.getContext("2d")
   if (!ctx) return null
   ctx.fillStyle = "#000"
   ctx.fillStyle = color
@@ -80,10 +63,6 @@ function cssToHex(color: string): string | null {
   return toHex([r!, g!, b!])
 }
 
-/**
- * True for `FLASH_MS` after `key` changes from one value to another (not on
- * mount, nor when the setting appears or goes: `null`, e.g. a mode switch).
- */
 function useFlash(key: string | null): boolean {
   const [last, setLast] = useState(key)
   const [flashing, setFlashing] = useState<string | null>(null)
@@ -99,26 +78,14 @@ function useFlash(key: string | null): boolean {
   return flashing === key
 }
 
-/** The brush settings an embedding widget pins (unset ones stay the user's). */
-function withFixed(fixed: { size?: number; opacity?: number; softness?: number }): Partial<BrushSettings> {
-  const out: Partial<BrushSettings> = {}
-  if (fixed.size !== undefined) out.size = fixed.size
-  if (fixed.opacity !== undefined) out.opacity = fixed.opacity
-  if (fixed.softness !== undefined) out.softness = fixed.softness
-  return out
-}
-
-/** View operations of a mounted body (created with its renderer). */
-type ViewOps = {
-  fit: () => void
-  /** Fits again unless the user zoomed or panned since the last fit. */
-  refit: () => void
-  zoomTo: (next: (view: View) => View) => void
-  center: () => { x: number; y: number }
-}
-
-/** Whether a tool is offered: the eyedropper only on a sketch layer whose colour the user picks. */
+const withFixed = (f: { size?: number; opacity?: number; softness?: number }): Partial<BrushSettings> => ({
+  ...(f.size !== undefined ? { size: f.size } : {}),
+  ...(f.opacity !== undefined ? { opacity: f.opacity } : {}),
+  ...(f.softness !== undefined ? { softness: f.softness } : {}),
+})
 const offered = (tool: Tool, pickable: boolean) => tool !== "eyedropper" || pickable
+
+type ViewOps = { fit: () => void; refit: () => void; zoomTo: (next: (view: View) => View) => void; center: () => { x: number; y: number } }
 
 export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways, maximized, onMaximize, busy, ready, loadFailed, retrying, onRetry, onFiles, onBlank, onRemove, onAcceptStaged }: BodyProps) {
   const { t } = useTranslation()
@@ -150,7 +117,6 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   const width = useDocValue(doc, (d) => d.width)
   const height = useDocValue(doc, (d) => d.height)
   const activeKey = editor.noScribble ? null : (editor.activeLayer ?? null)
-  // Undo and redo follow the layer on screen, never a hidden one of another mode.
   const canUndo = useDocValue(doc, (d) => Boolean(activeKey) && d.canUndo(activeKey))
   const canRedo = useDocValue(doc, (d) => Boolean(activeKey) && d.canRedo(activeKey))
   const active = activeKey ? (editor.layers?.[activeKey] ?? null) : null
@@ -159,21 +125,16 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   const pending = useLayerPending(doc, activeKey)
   const paintable = Boolean(active && hasImage && ready)
   const pickable = kind === "sketch" && !editor.fixedColor
-  // A tool this layer does not offer (the eyedropper on a mask) falls back to the brush.
   const tool: Tool = paintable ? (offered(tools.tool, pickable) ? tools.tool : "brush") : "hand"
   const layerLabel = active ? (active.label ? t(active.label) : kind === "mask" ? t("Mask") : t("Sketch")) : null
   const fixed = { size: editor.fixedSize, opacity: editor.fixedOpacity, softness: editor.fixedSoftness }
 
-  // What the interaction callbacks read (they live as long as the renderer).
   const snapshot = () => ({ activeKey, kind, pickable, fixedColor: editor.fixedColor, fixed, screenBrush, paintable })
   const latest = useRef(snapshot())
   useEffect(() => {
     latest.current = snapshot()
   })
-  // A paste with no image field hovered or focused goes to the first empty one on screen (this editor while it has no image).
-  usePasteTarget(!editor.noUpload, { element: () => rootRef.current, empty: () => !hasImage, deliver: (files) => onFiles(files) })
-
-  // ------------------------------------------------------------ renderer, input, view
+  usePasteTarget(!editor.noUpload, { element: () => rootRef.current, empty: () => !hasImage, deliver: onFiles })
 
   useEffect(() => {
     const host = hostRef.current
@@ -194,7 +155,6 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
       setScale(view.scale)
     }
     const fit = () => {
-      // Room for the floating toolbars around the image.
       const pad = latest.current.paintable ? { left: 56, top: 56, right: 12, bottom: 56 } : { left: 12, top: 12, right: 12, bottom: 56 }
       const box = viewport()
       const view = fitView({ width: doc.width, height: doc.height }, { width: box.width - pad.left - pad.right, height: box.height - pad.top - pad.bottom }, { margin: 0, maxScale: 8 })
@@ -203,13 +163,8 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
     }
     opsRef.current = {
       fit,
-      refit: () => {
-        if (autoFit) fit()
-      },
-      zoomTo: (next) => {
-        autoFit = false
-        applyView(next(viewRef.current))
-      },
+      refit: () => { if (autoFit) fit() },
+      zoomTo: (next) => { autoFit = false; applyView(next(viewRef.current)) },
       center: () => ({ x: host.clientWidth / 2, y: host.clientHeight / 2 }),
     }
 
@@ -235,10 +190,7 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
       },
       view: () => viewRef.current,
       viewport,
-      setView: (view) => {
-        autoFit = false
-        applyView(view)
-      },
+      setView: (view) => { autoFit = false; applyView(view) },
       picked: (rgb, final) => {
         const s = useTools.getState()
         s.setColor(toHex(rgb))
@@ -276,9 +228,7 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
         else if (what === "opacity") set({ opacity: brush.opacity + direction * 0.05 })
         else set({ softness: brush.softness + direction * 0.05 })
       },
-      painted: (color) => {
-        if (color) useTools.getState().rememberColor(toHex(color))
-      },
+      painted: (color) => { if (color) useTools.getState().rememberColor(toHex(color)) },
     })
     interactionRef.current = interaction
 
@@ -293,58 +243,39 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
         fit()
         return
       }
-      // Keep what was in the middle in the middle (both ways: the stage also changes height).
       const view = viewRef.current
       applyView({ ...view, x: view.x + (box.width - before.width) / 2, y: view.y + (box.height - before.height) / 2 })
     })
     observer.observe(host)
     const unsubscribe = doc.subscribe((event) => {
-      if (event.type === "background" && doc.hasImage) {
-        const keep = preserveViewRef.current
-        preserveViewRef.current = null
-        if (keep && keep.width === doc.width && keep.height === doc.height) {
-          applyView(viewRef.current)
-        } else {
-          fit()
-        }
-      }
+      if (event.type !== "background" || !doc.hasImage) return
+      const keep = preserveViewRef.current
+      preserveViewRef.current = null
+      if (keep && keep.width === doc.width && keep.height === doc.height) applyView(viewRef.current)
+      else fit()
     })
     return () => {
       unsubscribe()
       observer.disconnect()
       interaction.destroy()
       renderer.destroy()
-      rendererRef.current = null
-      interactionRef.current = null
-      opsRef.current = null
+      rendererRef.current = interactionRef.current = opsRef.current = null
     }
   }, [doc, hasImage])
 
-  // ------------------------------------------------------------ layer, style, tint, accent
-
-  useEffect(() => {
-    rendererRef.current?.setLayer(activeKey)
-  }, [activeKey, hasImage])
-
-  // The tool rail and options take room around the image: fit again when they come or go.
-  useEffect(() => {
-    opsRef.current?.refit()
-  }, [paintable])
-
+  useEffect(() => { rendererRef.current?.setLayer(activeKey) }, [activeKey, hasImage])
+  useEffect(() => { opsRef.current?.refit() }, [paintable])
   useEffect(() => {
     const tint = parseHex(tools.maskColor)
     if (tint) doc.setTint(tint)
   }, [doc, tools.maskColor])
-
   useEffect(() => {
     const color = cssToHex(getComputedStyle(rootRef.current ?? document.documentElement).getPropertyValue("--primary").trim())
     if (color) rendererRef.current?.setAccent(color)
   }, [accent, hasImage])
 
-  // Inpaint previews: on while their setting is being changed, or kept on by the user.
   const inpaint = editor.inpaint ?? null
   const scaleBy = editor.frame?.scale ?? null
-  // "Resize by": the processing size follows the image.
   const scaled = scaleBy && width > 0 && height > 0 ? scaledSize({ width, height }, scaleBy.by, scaleBy.step) : null
   const targetWidth = scaled?.width ?? editor.frame?.width ?? 0
   const targetHeight = scaled?.height ?? editor.frame?.height ?? 0
@@ -357,30 +288,19 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   const showArea = Boolean(inpaint?.onlyMasked && kind && hasImage && targetWidth > 0 && (tools.previewArea || areaFlash))
 
   useEffect(() => {
-    const opacity = kind === "mask" ? tools.maskOpacity : tools.sketchOpacity
-    rendererRef.current?.setStyle({ visible: tools.layerVisible, opacity, imageVisible: tools.imageVisible, blur })
+    rendererRef.current?.setStyle({ visible: tools.layerVisible, opacity: kind === "mask" ? tools.maskOpacity : tools.sketchOpacity, imageVisible: tools.imageVisible, blur })
   }, [kind, tools.layerVisible, tools.maskOpacity, tools.sketchOpacity, tools.imageVisible, blur, hasImage])
 
-  // The "Only masked" area follows the mask while it is shown.
   const blurValue = inpaint?.blur ?? 0
   const padding = inpaint?.padding ?? 0
   const inverted = Boolean(inpaint?.inverted)
   useEffect(() => {
     if (!showArea || !activeKey) return
     const compute = () =>
-      setArea(
-        inpaintArea({
-          maskBounds: doc.contentBounds(activeKey),
-          image: { width: doc.width, height: doc.height },
-          target: { width: targetWidth, height: targetHeight },
-          blur: blurValue,
-          padding,
-          inverted,
-        }),
-      )
+      setArea(inpaintArea({ maskBounds: doc.contentBounds(activeKey), image: { width: doc.width, height: doc.height }, target: { width: targetWidth, height: targetHeight }, blur: blurValue, padding, inverted }))
     let timer = setTimeout(compute, 0)
-    const unsubscribe = doc.subscribe((event) => {
-      if (event.type !== "layer" || event.key !== activeKey) return
+    const unsubscribe = doc.subscribe((e) => {
+      if (e.type !== "layer" || e.key !== activeKey) return
       clearTimeout(timer)
       timer = setTimeout(compute, 120)
     })
@@ -398,16 +318,13 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   }, [frame, shownArea, hasImage])
 
   useEffect(() => {
-    if (!stagedCandidate || !hasImage) return
-    syncLayerBox(stagingRef.current, viewRef.current, doc.width, doc.height)
+    if (stagedCandidate && hasImage) syncLayerBox(stagingRef.current, viewRef.current, doc.width, doc.height)
   }, [doc, hasImage, stagedCandidate])
 
   const acceptStaged = (candidate: StagedCandidate) => {
     preserveViewRef.current = { width: doc.width, height: doc.height }
     onAcceptStaged?.(candidate)
   }
-
-  // ------------------------------------------------------------ commands and keys
 
   const setTool = (next: Tool) => {
     if (next === "eyedropper" && tool !== "eyedropper") toolBeforePick.current = tool
@@ -417,55 +334,25 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   const run = (command: Command) => {
     const ops = opsRef.current
     switch (command.type) {
-      case "tool":
-        if (paintable && offered(command.tool, pickable)) setTool(command.tool)
-        return
-      case "undo":
-        if (paintable && !interactionRef.current?.busy) doc.undo(activeKey)
-        return
-      case "redo":
-        if (paintable && !interactionRef.current?.busy) doc.redo(activeKey)
-        return
+      case "tool": if (paintable && offered(command.tool, pickable)) setTool(command.tool); return
+      case "undo": if (paintable && !interactionRef.current?.busy) doc.undo(activeKey); return
+      case "redo": if (paintable && !interactionRef.current?.busy) doc.redo(activeKey); return
       case "size": {
         if (editor.fixedSize !== undefined) return
         const eraser = tool === "eraser"
-        const brush = eraser ? tools.eraser : tools.brush
-        ;(eraser ? tools.setEraser : tools.setBrush)({ size: stepSize(brush.size, command.direction) })
+        ;(eraser ? tools.setEraser : tools.setBrush)({ size: stepSize((eraser ? tools.eraser : tools.brush).size, command.direction) })
         return
       }
-      case "clear":
-        if (activeKey && paintable) doc.clear(activeKey)
-        return
-      case "invert":
-        if (activeKey && kind === "mask" && paintable) doc.invert(activeKey)
-        return
-      case "fit":
-        ops?.fit()
-        return
-      case "actual":
-        ops?.zoomTo((view) => zoomAt(view, 1 / view.scale, ops.center()))
-        return
-      case "zoom":
-        ops?.zoomTo((view) => zoomAt(view, nextZoomStep(view.scale, command.direction) / view.scale, ops.center()))
-        return
-      case "maximize":
-        onMaximize(!maximized)
-        return
-      case "help":
-        setHelpOpen(true)
-        return
+      case "clear": if (activeKey && paintable) doc.clear(activeKey); return
+      case "invert": if (activeKey && kind === "mask" && paintable) doc.invert(activeKey); return
+      case "fit": ops?.fit(); return
+      case "actual": ops?.zoomTo((v) => zoomAt(v, 1 / v.scale, ops.center())); return
+      case "zoom": ops?.zoomTo((v) => zoomAt(v, nextZoomStep(v.scale, command.direction) / v.scale, ops.center())); return
+      case "maximize": onMaximize(!maximized); return
+      case "help": setHelpOpen(true); return
     }
   }
-  useEditorHotkeys(rootRef, hovered, interactionRef, adjustKey, {
-    docKey: editor.docKey,
-    busy,
-    noUpload: editor.noUpload,
-    onFiles,
-    onCommand: run,
-    onAcceptStaged: acceptStaged,
-  })
-
-  // ------------------------------------------------------------ render
+  useEditorHotkeys(rootRef, hovered, interactionRef, adjustKey, { docKey: editor.docKey, busy, noUpload: editor.noUpload, onFiles, onCommand: run, onAcceptStaged: acceptStaged })
 
   const modeName = typeof resizeMode === "number" ? (RESIZE_MODES[resizeMode] ?? "") : (resizeMode ?? "")
   const frameLabel = frame ? `${targetWidth}×${targetHeight} · ${t(modeName)}` : null
@@ -481,20 +368,18 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
       onPointerMoveCapture={() => (hovered.current = true)}
       onPointerDownCapture={() => (hovered.current = true)}
       onPointerLeave={() => (hovered.current = false)}
-      onDragOver={(event) => {
-        if (editor.noUpload || !event.dataTransfer.types.includes("Files")) return
-        event.preventDefault()
-        event.dataTransfer.dropEffect = "copy"
+      onDragOver={(e) => {
+        if (editor.noUpload || !e.dataTransfer.types.includes("Files")) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = "copy"
         setDragging(true)
       }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false)
-      }}
-      onDrop={(event) => {
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
+      onDrop={(e) => {
         if (editor.noUpload) return
-        event.preventDefault()
+        e.preventDefault()
         setDragging(false)
-        const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("image/"))
+        const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"))
         if (files.length > 0) onFiles(files)
       }}
     >
@@ -504,38 +389,14 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
           role="img"
           tabIndex={0}
           aria-label={layerLabel ? `${editorName} · ${layerLabel}` : editorName}
-          // Nothing to paint: one finger scrolls the page (two fingers pan and zoom the image).
-          className={cn(
-            "absolute inset-0 overflow-hidden outline-none select-none focus-visible:ring-3 focus-visible:ring-focus-ring focus-visible:ring-inset",
-            paintable ? "touch-none" : "touch-pan-y",
-          )}
+          className={cn("absolute inset-0 overflow-hidden outline-none select-none focus-visible:ring-3 focus-visible:ring-focus-ring focus-visible:ring-inset", paintable ? "touch-none" : "touch-pan-y")}
         >
-          <div
-            ref={backdropRef}
-            aria-hidden
-            className="pointer-events-none absolute top-0 left-0 z-0 origin-top-left bg-checker shadow-[0_0_0_1px_var(--border)]"
-            style={plainColor ? { background: plainColor } : undefined}
-          />
+          <div ref={backdropRef} aria-hidden className="pointer-events-none absolute top-0 left-0 z-0 origin-top-left bg-checker shadow-[0_0_0_1px_var(--border)]" style={plainColor ? { background: plainColor } : undefined} />
           {stagedCandidate && staging ? <StagingOverlay stagingRef={stagingRef} docKey={editor.docKey} staging={staging} candidate={stagedCandidate} /> : null}
-          <div
-            ref={cursorRef}
-            aria-hidden
-            className="pointer-events-none absolute top-0 left-0 z-[3] hidden rounded-full border border-white shadow-[0_0_0_1px_rgb(0_0_0/0.55),inset_0_0_0_1px_rgb(0_0_0/0.55)] data-[mode=eraser]:border-dashed"
-          />
+          <div ref={cursorRef} aria-hidden className="pointer-events-none absolute top-0 left-0 z-[3] hidden rounded-full border border-white shadow-[0_0_0_1px_rgb(0_0_0/0.55),inset_0_0_0_1px_rgb(0_0_0/0.55)] data-[mode=eraser]:border-dashed" />
         </div>
       ) : (
-        <EmptyState
-          busy={busy}
-          noUpload={editor.noUpload}
-          blankSize={editor.blankSize}
-          hint={editor.hint}
-          error={editor.error}
-          loadFailed={loadFailed}
-          retrying={retrying}
-          onRetry={onRetry}
-          onFiles={onFiles}
-          onBlank={onBlank}
-        />
+        <EmptyState busy={busy} noUpload={editor.noUpload} blankSize={editor.blankSize} hint={editor.hint} error={editor.error} loadFailed={loadFailed} retrying={retrying} onRetry={onRetry} onFiles={onFiles} onBlank={onBlank} />
       )}
 
       {busy && hasImage ? (
@@ -574,24 +435,9 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
         />
       ) : null}
 
-      {/* A staged candidate waits for a decision: its bar stays in view without hover (the other
-        overlays fade with `forge_canvas_toolbar_always` off). */}
       {hasImage && staging && stagedCandidate ? (
         <div className="@container/staging pointer-events-none absolute inset-x-2 bottom-14 z-20 flex justify-center">
-          <StagingBar
-            session={staging}
-            docKey={editor.docKey}
-            busy={busy}
-            onPrev={() => useCanvasStaging.getState().prev(editor.docKey)}
-            onNext={() => useCanvasStaging.getState().next(editor.docKey)}
-            onSelect={(idx) => useCanvasStaging.getState().select(editor.docKey, idx)}
-            onOpacityChange={(val) => useCanvasStaging.getState().setOpacity(editor.docKey, val)}
-            onCompareOriginalChange={(val) => useCanvasStaging.getState().setCompareOriginal(editor.docKey, val)}
-            onToggleSplit={() => useCanvasStaging.getState().toggleSplitCompare(editor.docKey)}
-            onAccept={acceptStaged}
-            onDiscardCurrent={() => useCanvasStaging.getState().discardCurrent(editor.docKey)}
-            onDiscardAll={() => useCanvasStaging.getState().discardAll(editor.docKey)}
-          />
+          <StagingBar session={staging} docKey={editor.docKey} busy={busy} onAccept={acceptStaged} />
         </div>
       ) : null}
 
