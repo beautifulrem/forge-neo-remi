@@ -13,7 +13,7 @@ def _ordered_hooks():
     return {
         node.args[0].value
         for node in ast.walk(runner)
-        if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "ordered_scripts" and node.args and isinstance(node.args[0], ast.Constant)
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", None) in ("ordered_scripts", "_dispatch_hook") and node.args and isinstance(node.args[0], ast.Constant)
     }
 
 

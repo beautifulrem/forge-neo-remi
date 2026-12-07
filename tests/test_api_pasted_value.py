@@ -3,28 +3,18 @@ infotext values into request field values. modules.api.api cannot be
 imported outside the WebUI, so the function is loaded from its source."""
 
 import ast
-import math
-import re
-from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 import pytest
+
+from remi.image_meta import sanitize_pnginfo_items as _sanitize_pnginfo_items
 
 _SOURCE = Path(__file__).resolve().parents[1] / "modules" / "api" / "api.py"
 _TREE = ast.parse(_SOURCE.read_text(encoding="utf-8"))
 _function = next(node for node in _TREE.body if getattr(node, "name", None) == "pasted_value")
-_ns = {"Any": Any, "Mapping": Mapping, "math": math, "re": re}
+_ns: dict = {}
 exec(compile(ast.Module([_function], []), str(_SOURCE), "exec"), _ns)  # noqa: S102 - our own source file
-for _name in ("_PNGINFO_SURROGATE_RE", "_sanitize_pnginfo_scalar", "_sanitize_pnginfo_items"):
-    _node = next(
-        n
-        for n in _TREE.body
-        if (isinstance(n, ast.Assign) and any(getattr(t, "id", None) == _name for t in n.targets)) or getattr(n, "name", None) == _name
-    )
-    exec(compile(ast.Module([_node], []), str(_SOURCE), "exec"), _ns)  # noqa: S102 - our own source file
 pasted_value = _ns["pasted_value"]
-_sanitize_pnginfo_items = _ns["_sanitize_pnginfo_items"]
 
 
 def test_none_sets_nothing():

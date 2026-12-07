@@ -15,13 +15,14 @@ from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from threading import Lock
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
 _PINNED_DNS: ContextVar[tuple[frozenset[str], tuple[str, ...]] | None] = ContextVar("_remi_pinned_dns", default=None)
 _PIN_HOOK_LOCK = Lock()
 _ORIG_CREATE_CONNECTION: Any = None
 _UNSET = object()
+_SOCKET_DEFAULT_TIMEOUT: Any = cast(Any, socket)._GLOBAL_DEFAULT_TIMEOUT
 
 
 def _is_global_address(address: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -114,8 +115,14 @@ def _connect_candidates(
     raise OSError("getaddrinfo returns an empty list")
 
 
+def _requests_connection() -> Any:
+    import requests
+
+    return cast(Any, requests.packages).urllib3.util.connection
+
+
 def _pinned_create_connection(address: tuple[str, int], timeout: Any = _UNSET, source_address: Any = None, socket_options: Any = None) -> socket.socket:
-    from urllib3.util import connection as urllib3_connection
+    urllib3_connection = _requests_connection()
 
     if timeout is _UNSET:
         timeout = urllib3_connection._DEFAULT_TIMEOUT
@@ -144,7 +151,7 @@ def _pinned_create_connection(address: tuple[str, int], timeout: Any = _UNSET, s
 
 
 def _ensure_dns_pin_hook() -> None:
-    from urllib3.util import connection as urllib3_connection
+    urllib3_connection = _requests_connection()
 
     global _ORIG_CREATE_CONNECTION
     with _PIN_HOOK_LOCK:
@@ -171,7 +178,7 @@ def pin_dns(pinned: tuple[frozenset[str], tuple[str, ...]] | None):
 
 def create_public_connection(
     address: tuple[str, int],
-    timeout: float = socket._GLOBAL_DEFAULT_TIMEOUT,  # type: ignore[assignment]
+    timeout: Any = _SOCKET_DEFAULT_TIMEOUT,
     source_address: tuple[str, int] | None = None,
     *,
     on_refuse: Callable[[], Exception] | None = None,
@@ -191,7 +198,7 @@ def create_public_connection(
     return _connect_candidates(
         [(family, socktype, proto, sockaddr) for family, socktype, proto, _canon, sockaddr in infos],
         timeout=timeout,
-        default_timeout=socket._GLOBAL_DEFAULT_TIMEOUT,
+        default_timeout=_SOCKET_DEFAULT_TIMEOUT,
         source_address=source_address,
     )
 
@@ -223,7 +230,7 @@ def open_public_url(
 
     class _HTTPSHandler(urllib.request.HTTPSHandler):
         def https_open(self, req: urllib.request.Request) -> Any:
-            return self.do_open(_HTTPS, req, context=self._context)
+            return self.do_open(_HTTPS, req, context=getattr(self, "_context", None))
 
     return urllib.request.build_opener(
         urllib.request.ProxyHandler({}),

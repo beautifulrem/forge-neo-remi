@@ -185,9 +185,9 @@ class _FakePath:
     ],
 )
 def test_readonly_uri_has_an_empty_authority(monkeypatch, as_uri, expected):
-    from remi import files
+    from remi import files, sqlite_util
 
-    monkeypatch.setattr(files, "Path", _FakePath(as_uri))
+    monkeypatch.setattr(sqlite_util, "Path", _FakePath(as_uri))
     assert files.readonly_uri("x.db") == expected
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import subprocess
+from typing import Any, cast
 
 
 def _wsl_path(path: str) -> str:
@@ -19,7 +20,7 @@ def open_folder(path: str) -> None:
     norm = os.path.normpath(path)
     system = platform.system()
     if system == "Windows":
-        os.startfile(norm)  # type: ignore[attr-defined]
+        cast(Any, os).startfile(norm)
     elif system == "Darwin":
         # `open` launches a folder that is a bundle (Some.app): only reveal those
         subprocess.Popen(["open", "-R", norm] if os.path.splitext(norm.rstrip("/"))[1] else ["open", norm])
