@@ -802,6 +802,16 @@ def windowed_override_patch(model, *, gate, overrides, lock, force_actual, begin
     return patched
 
 
+def form_shift(ctx, pass_name: str = "base", fallback: float = 3.0, *, clamp_range: tuple[float, float] | None = None) -> float:
+    """Read a generation pass's Shift from an action context's ``ctx.core``."""
+    for ref in CORE_SHIFT_PARAMS[pass_name]:
+        value = ctx.core.get(ref.partition(".")[2])
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            result = float(value)
+            return clamp(result, *clamp_range) if clamp_range is not None else result
+    return fallback
+
+
 _MISSING_SHOWN = 5
 
 

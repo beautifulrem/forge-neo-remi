@@ -2,7 +2,7 @@
 does to a panel's timing, and saving, combining, renaming and deleting
 templates. Pure functions over the template store; no UI toolkit."""
 
-from modules.anima_user_data import UnreadableDataFile
+from modules.anima_user_data import TemplateRefused as _Refused
 from modules.anima_support import clamp as _clamp, to_float as _to_float
 from lib_stage_scheduler.options import (
     BUILTIN_TEMPLATES,
@@ -39,24 +39,10 @@ class TemplateEdit:
 
 
 def _edit(change, renamed=None) -> TemplateEdit:
-    """Apply ``change(data)``, which returns a status (or raises
-    ``_Refused(status)``), to the custom templates. An unreadable file is
-    never overwritten with just the one change."""
+    """Apply ``change(data)`` to the custom templates; an unreadable file is never overwritten."""
 
-    def apply(data):
-        return None, change(data)
-
-    try:
-        _value, status = _TEMPLATES.edit(apply)
-    except UnreadableDataFile as error:
-        return TemplateEdit(_msg("templates_unreadable", error=error))
-    except _Refused as refused:
-        return TemplateEdit(str(refused))
-    return TemplateEdit(status, True, renamed)
-
-
-class _Refused(Exception):
-    """A refused edit; the store is left as it was."""
+    _, status, ok = _TEMPLATES.apply(lambda data: (None, change(data)), lambda error: _msg("templates_unreadable", error=error))
+    return TemplateEdit(status, ok, renamed if ok else None)
 
 
 def template_choices() -> list[tuple[str, str]]:

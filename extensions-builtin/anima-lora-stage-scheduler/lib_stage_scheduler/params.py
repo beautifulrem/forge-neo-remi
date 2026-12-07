@@ -38,7 +38,7 @@ from lib_stage_scheduler.options import (
 )
 from lib_stage_scheduler.templates import _template_names
 from lib_stage_scheduler.ui import apply_template, panel_template_after, template_choices, templates_payload
-from modules.anima_support import CORE_SHIFT_PARAMS, CORE_STEP_PARAMS, PasteKey, table_params
+from modules.anima_support import CORE_SHIFT_PARAMS, CORE_STEP_PARAMS, PasteKey, form_shift, table_params
 from remi import ui
 
 logger = logging.getLogger("anima_lora_stage_scheduler")
@@ -243,11 +243,7 @@ def bind(root):
 
 def shift_of(ctx, prefix):
     """The Shift a panel's auto timing follows: the generation form's."""
-    for ref in SHIFT_PARAMS[prefix]:
-        value = ctx.core.get(ref.partition(".")[2])
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return float(value)
-    return 3.0
+    return form_shift(ctx, PASSES[prefix], 3.0)
 
 
 def templates_patch(ctx, values, renamed=None) -> dict:

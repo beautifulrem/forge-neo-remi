@@ -8,21 +8,24 @@ from modules.anima_lora_support import (
     LORA_TAG_RE,
     LayerWeights,
     looks_like_layer_weights as _looks_like_layer_weights,
+    lora_key_factor,
     parse_layer_weights as _parse_layer_weights,
     parse_module_weights as _parse_module_weights,
     parse_targets as _parse_targets,
     split_weight_sections,
-    lora_key_factor,
 )
-from modules.anima_support import clamp as _clamp, plain_number as _plain_number, script_arguments, to_bool as _to_bool, to_float as _to_float
+from modules.anima_support import (
+    clamp as _clamp,
+    plain_number as _plain_number,
+    script_arguments,
+    to_bool as _to_bool,
+    to_float as _to_float,
+)
 from remi import ui
-
 
 logger = logging.getLogger("anima_lora_stage_scheduler")
 
-# Messages of the template actions (English catalog keys with {{name}}
-# placeholders: the SPA translates them, and the panel's labels, through
-# localizations/zh_CN.json)
+# Messages of the template actions (English catalog keys with {{name}} placeholders)
 TEXT = {
     "title": "Anima LoRA Stage Scheduler",
     "templates_unreadable": "The template file cannot be read; nothing was changed: {{error}}",
@@ -52,8 +55,6 @@ def _t(key):
 
 
 def _msg(key, **params):
-    """A message of TEXT for a toast (a dict with ``params``): the SPA
-    translates it, then fills the placeholders."""
     return ui.message(_t(key), **{name: str(value) for name, value in params.items()}) if params else _t(key)
 
 
@@ -63,18 +64,78 @@ INTRO_EN = (
 )
 
 
+def _option_tables(specs):
+    """Build ``(choices, en_map, aliases, codes)`` from ``(key, code, en)`` specs."""
+    choices = [k for k, _, _ in specs]
+    en_map = {k: en for k, _, en in specs}
+    return choices, en_map, {en: k for k, _, en in specs}, {k: code for k, code, _ in specs}
+
+
+MODE_AUTO_ANIMA, MODE_PROMPT_ALL, MODE_TARGETS = "自动识别 Anima LoRA", "提示词中的全部 LoRA", "仅目标列表"
+TARGET_MODE_CHOICES, TARGET_MODE_EN, TARGET_MODE_ALIASES, TARGET_MODE_CODES = _option_tables(
+    (
+        (MODE_AUTO_ANIMA, "auto", "Auto-detect Anima LoRA"),
+        (MODE_PROMPT_ALL, "all", "All LoRAs in prompt"),
+        (MODE_TARGETS, "targets", "Target list only"),
+    )
+)
+
+STAGE_COMPOSITION, STAGE_CHARACTER, STAGE_STYLE = "构图阶段", "人物特征阶段", "画风阶段"
+STAGE_CHOICES = [STAGE_COMPOSITION, STAGE_CHARACTER, STAGE_STYLE]
+STAGE_LABELS_EN = {STAGE_COMPOSITION: "Composition stage", STAGE_CHARACTER: "Character stage", STAGE_STYLE: "Style stage"}
+
+PART_ALLOW, PART_BAN = "allow", "ban"
+
+PRESET_STYLE_ALLOW = "仅画风阶段介入"
+PRESET_COMPOSITION_ALLOW = "仅构图阶段介入"
+PRESET_CHARACTER_ALLOW = "仅人物特征阶段介入"
+PRESET_STYLE_BAN = "仅禁止画风阶段介入"
+PRESET_COMPOSITION_BAN = "仅禁止构图阶段"
+PRESET_CHARACTER_BAN = "仅禁止人物特征阶段"
+
+_PRESET_SPECS = (
+    (PRESET_STYLE_ALLOW, STAGE_STYLE, PART_ALLOW, "单画风阶段介入", "Style stage only"),
+    (PRESET_COMPOSITION_ALLOW, STAGE_COMPOSITION, PART_ALLOW, "单构图阶段介入", "Composition stage only"),
+    (PRESET_CHARACTER_ALLOW, STAGE_CHARACTER, PART_ALLOW, "单人物特征阶段介入", "Character stage only"),
+    (PRESET_STYLE_BAN, STAGE_STYLE, PART_BAN, "单禁止画风阶段介入", "Block the style stage"),
+    (PRESET_COMPOSITION_BAN, STAGE_COMPOSITION, PART_BAN, "单禁止构图阶段", "Block the composition stage"),
+    (PRESET_CHARACTER_BAN, STAGE_CHARACTER, PART_BAN, "单禁止人物特征阶段", "Block the character stage"),
+)
+PRESET_PARTS = {name: {"stage": stage, "mode": mode} for name, stage, mode, _, _ in _PRESET_SPECS}
+BUILDER_PRESET_LABELS = {name: builder for name, _, _, builder, _ in _PRESET_SPECS}
+BUILDER_PRESET_NAMES = {builder: name for name, _, _, builder, _ in _PRESET_SPECS}
+TEMPLATE_LABELS_EN = {name: en for name, _, _, _, en in _PRESET_SPECS}
+
+CURVE_HOLD, CURVE_SMOOTH, CURVE_TRIANGLE, CURVE_FRONT, CURVE_BACK = "保持", "平滑淡入淡出", "线性三角", "前强后弱", "后强前弱"
+CURVE_CHOICES, CURVE_LABELS_EN, _, CURVE_CODES = _option_tables(
+    (
+        (CURVE_SMOOTH, "smooth", "Smooth fade in/out"),
+        (CURVE_HOLD, "hold", "Hold"),
+        (CURVE_TRIANGLE, "triangle", "Linear triangle"),
+        (CURVE_FRONT, "front", "Strong early, fading"),
+        (CURVE_BACK, "back", "Rising, strong late"),
+    )
+)
+
+DISABLE_NONE, DISABLE_ALL, DISABLE_SELECTED = "不禁用", "禁用全部 LoRA", "禁用指定完整标签"
+DISABLE_CHOICES, DISABLE_EN, DISABLE_ALIASES, DISABLE_CODES = _option_tables(
+    (
+        (DISABLE_NONE, "none", "Do not disable"),
+        (DISABLE_ALL, "all", "Disable all LoRAs"),
+        (DISABLE_SELECTED, "selected", "Disable listed full tags"),
+    )
+)
+
+
 def _target_mode_choices():
-    """``(label, value)`` pairs: the English label of each canonical choice."""
     return [(TARGET_MODE_EN[item], item) for item in TARGET_MODE_CHOICES]
 
 
-def _lookup_choice(value, codes, aliases=None):
-    """The choice ``value`` names, else None: the choice itself (a key of
-    ``codes``, which maps choices to their infotext codes), its code, or its
-    label in ``aliases`` (label -> choice). The API replays an infotext's
-    codes straight into the run (it does not run on_infotext_pasted), so the
-    run side takes codes as well as labels."""
+def _disable_choices():
+    return [(DISABLE_EN[item], item) for item in DISABLE_CHOICES]
 
+
+def _lookup_choice(value, codes, aliases=None):
     if value in codes:
         return value
     by_code = {code: choice for choice, code in codes.items()}
@@ -85,10 +146,6 @@ def _normalize_target_mode(value):
     return _lookup_choice(str(value or ""), TARGET_MODE_CODES, TARGET_MODE_ALIASES) or MODE_AUTO_ANIMA
 
 
-def _disable_choices():
-    return [(DISABLE_EN[item], item) for item in DISABLE_CHOICES]
-
-
 def _normalize_disable_mode(value):
     return _lookup_choice(str(value or ""), DISABLE_CODES, DISABLE_ALIASES) or DISABLE_NONE
 
@@ -97,80 +154,6 @@ def _normalize_curve(value):
     return _lookup_choice(str(value or ""), CURVE_CODES) or CURVE_SMOOTH
 
 
-MODE_AUTO_ANIMA = "自动识别 Anima LoRA"
-MODE_PROMPT_ALL = "提示词中的全部 LoRA"
-MODE_TARGETS = "仅目标列表"
-TARGET_MODE_CHOICES = [MODE_AUTO_ANIMA, MODE_PROMPT_ALL, MODE_TARGETS]
-TARGET_MODE_EN = {
-    MODE_AUTO_ANIMA: "Auto-detect Anima LoRA",
-    MODE_PROMPT_ALL: "All LoRAs in prompt",
-    MODE_TARGETS: "Target list only",
-}
-TARGET_MODE_ALIASES = {value: key for key, value in TARGET_MODE_EN.items()}
-
-STAGE_COMPOSITION = "构图阶段"
-STAGE_CHARACTER = "人物特征阶段"
-STAGE_STYLE = "画风阶段"
-STAGE_CHOICES = [STAGE_COMPOSITION, STAGE_CHARACTER, STAGE_STYLE]
-
-PART_ALLOW = "allow"
-PART_BAN = "ban"
-
-PRESET_STYLE_ALLOW = "仅画风阶段介入"
-PRESET_COMPOSITION_ALLOW = "仅构图阶段介入"
-PRESET_CHARACTER_ALLOW = "仅人物特征阶段介入"
-PRESET_STYLE_BAN = "仅禁止画风阶段介入"
-PRESET_COMPOSITION_BAN = "仅禁止构图阶段"
-PRESET_CHARACTER_BAN = "仅禁止人物特征阶段"
-BUILDER_PRESET_LABELS = {
-    PRESET_STYLE_ALLOW: "单画风阶段介入",
-    PRESET_COMPOSITION_ALLOW: "单构图阶段介入",
-    PRESET_CHARACTER_ALLOW: "单人物特征阶段介入",
-    PRESET_STYLE_BAN: "单禁止画风阶段介入",
-    PRESET_COMPOSITION_BAN: "单禁止构图阶段",
-    PRESET_CHARACTER_BAN: "单禁止人物特征阶段",
-}
-BUILDER_PRESET_NAMES = {value: key for key, value in BUILDER_PRESET_LABELS.items()}
-# English labels of the canonical values the panels keep (template names,
-# stages, curves stay what infotext and templates.json record)
-TEMPLATE_LABELS_EN = {
-    PRESET_STYLE_ALLOW: "Style stage only",
-    PRESET_COMPOSITION_ALLOW: "Composition stage only",
-    PRESET_CHARACTER_ALLOW: "Character stage only",
-    PRESET_STYLE_BAN: "Block the style stage",
-    PRESET_COMPOSITION_BAN: "Block the composition stage",
-    PRESET_CHARACTER_BAN: "Block the character stage",
-}
-STAGE_LABELS_EN = {STAGE_COMPOSITION: "Composition stage", STAGE_CHARACTER: "Character stage", STAGE_STYLE: "Style stage"}
-
-CURVE_HOLD = "保持"
-CURVE_SMOOTH = "平滑淡入淡出"
-CURVE_TRIANGLE = "线性三角"
-CURVE_FRONT = "前强后弱"
-CURVE_BACK = "后强前弱"
-CURVE_CHOICES = [CURVE_SMOOTH, CURVE_HOLD, CURVE_TRIANGLE, CURVE_FRONT, CURVE_BACK]
-# Each curve's window_curve_factor shape, also its value in infotext
-CURVE_CODES = {CURVE_SMOOTH: "smooth", CURVE_HOLD: "hold", CURVE_TRIANGLE: "triangle", CURVE_FRONT: "front", CURVE_BACK: "back"}
-CURVE_LABELS_EN = {CURVE_SMOOTH: "Smooth fade in/out", CURVE_HOLD: "Hold", CURVE_TRIANGLE: "Linear triangle", CURVE_FRONT: "Strong early, fading", CURVE_BACK: "Rising, strong late"}
-
-DISABLE_NONE = "不禁用"
-DISABLE_ALL = "禁用全部 LoRA"
-DISABLE_SELECTED = "禁用指定完整标签"
-DISABLE_CHOICES = [DISABLE_NONE, DISABLE_ALL, DISABLE_SELECTED]
-DISABLE_EN = {
-    DISABLE_NONE: "Do not disable",
-    DISABLE_ALL: "Disable all LoRAs",
-    DISABLE_SELECTED: "Disable listed full tags",
-}
-DISABLE_ALIASES = {value: key for key, value in DISABLE_EN.items()}
-
-# Infotext values of the choices whose labels follow the UI language, so a
-# zh UI and an en UI paste each other's images
-TARGET_MODE_CODES = {MODE_AUTO_ANIMA: "auto", MODE_PROMPT_ALL: "all", MODE_TARGETS: "targets"}
-DISABLE_CODES = {DISABLE_NONE: "none", DISABLE_ALL: "all", DISABLE_SELECTED: "selected"}
-
-# The controls of a stage panel (_stage_panel) that change the run: (name
-# after the panel's prefix, the field _panel_infotext records it under)
 PANEL_ARGS = (
     ("target_mode", "scope"),
     ("target_loras", "targets"),
@@ -194,10 +177,6 @@ def _panel_key(pass_name: str, field_name: str) -> str:
     return f"Anima LoRA stage {pass_name} {field_name}"
 
 
-# One row per argument of the old Gradio panel, in its positional order (the
-# legacy API layout, SCRIPT_ARG_NAMES): (argument name, infotext key, preset
-# name or None). ``params.PARAM_ROWS`` gives the params() inputs (PARAM_NAMES)
-# the same keys as their ``infotext`` keys, which paste each back into its control.
 SCRIPT_ARGS = (
     ("enabled", INFOTEXT_ENABLED, "lora_stage.enabled"),
     *((f"base_{name}", _panel_key("base", field), None) for name, field in PANEL_ARGS),
@@ -206,26 +185,17 @@ SCRIPT_ARGS = (
     ("hr_disable_mode", INFOTEXT_HIRES_DISABLE, None),
     ("hr_disable_tags", INFOTEXT_HIRES_DISABLE_TAGS, None),
 )
-
-
 SCRIPT_ARG_NAMES = tuple(row[0] for row in SCRIPT_ARGS)
 INFOTEXT_KEYS = tuple(row[1] for row in SCRIPT_ARGS)
 
-
-# A panel's timing controls (PANEL_ARGS names), edited together by the
-# stage-timeline widget as one value: {"auto", "start", "end", "peak",
-# "strength", "curve"}
 TIMING_ARGS = ("auto", "start", "end", "peak", "stage_strength", "curve")
 TIMING_KEYS = ("auto", "start", "end", "peak", "strength", "curve")
 
 
 def _panel_param_names(prefix: str) -> tuple[str, ...]:
-    names = [f"{prefix}_{name}" for name, _ in PANEL_ARGS if name not in TIMING_ARGS]
-    return (*names, f"{prefix}_timing")
+    return (*(f"{prefix}_{name}" for name, _ in PANEL_ARGS if name not in TIMING_ARGS), f"{prefix}_timing")
 
 
-# The params() inputs, in argument order: SCRIPT_ARGS with each panel's
-# timing controls folded into its ``<prefix>_timing``
 PARAM_NAMES = (
     "enabled",
     *_panel_param_names("base"),
@@ -234,19 +204,10 @@ PARAM_NAMES = (
     "hr_disable_mode",
     "hr_disable_tags",
 )
-
-
 SCRIPT_OWNER = "Anima LoRA stage scheduler"
 
 
 def _arguments(values) -> SimpleNamespace:
-    """The script args, one attribute per SCRIPT_ARGS name: from the
-    params() arguments (PARAM_NAMES, each panel's timing one object), or
-    from the Gradio panel's whole list of 26 (a caller handing process() all
-    of them itself). The API gives a script only its params() slots, so an
-    API request must use the params() layout: a Gradio-layout list cut to
-    those slots is refused (TypeError) by its timing slots."""
-
     values = tuple(values)
     if len(values) == len(SCRIPT_ARG_NAMES):
         return script_arguments(SCRIPT_OWNER, SCRIPT_ARG_NAMES, values)
@@ -262,17 +223,13 @@ def _arguments(values) -> SimpleNamespace:
     for name in SCRIPT_ARG_NAMES:
         prefix, _, arg = name.partition("_")
         if arg in TIMING_ARGS and prefix in ("base", "hr"):
-            timing = _timing_value(getattr(given, f"{prefix}_timing"))
-            named[name] = timing[TIMING_KEYS[TIMING_ARGS.index(arg)]]
+            named[name] = _timing_value(getattr(given, f"{prefix}_timing"))[TIMING_KEYS[TIMING_ARGS.index(arg)]]
         else:
             named[name] = getattr(given, name)
     return SimpleNamespace(**named)
 
 
 def _timing_value(value) -> dict:
-    """A panel's timing value with every key, bounded like the sliders it
-    replaces (an unknown curve reads as smooth, codes as their curve)."""
-
     if value is None:
         value = {}
     if not isinstance(value, dict):
@@ -287,41 +244,13 @@ def _timing_value(value) -> dict:
 
 
 def _default_timing(template_name: str | None = None) -> dict:
-    """The timing a panel starts with: auto timing on the default
-    template's stage window, as the sliders started."""
-
     stage = BUILTIN_TEMPLATES.get(template_name or next(iter(BUILTIN_TEMPLATES)), {}).get("stage", STAGE_CHARACTER)
     start, end, peak = STAGE_DEFAULT_TIMINGS[stage]
     return {"auto": True, "start": start, "end": end, "peak": peak, "strength": 1.0, "curve": CURVE_SMOOTH}
 
 
-STAGE_DEFAULT_CURVES = {
-    STAGE_COMPOSITION: CURVE_FRONT,
-    STAGE_CHARACTER: CURVE_SMOOTH,
-    # Remi: full strength from the window's start to the last step. Upstream's eased
-    # triangle faded the LoRA in and back out to 0, so even on the window it was
-    # mostly off (modules/anima_lora_support.stage_window)
-    STAGE_STYLE: CURVE_HOLD,
-}
-
-PRESET_PARTS = {
-    PRESET_STYLE_ALLOW: {"stage": STAGE_STYLE, "mode": PART_ALLOW},
-    PRESET_COMPOSITION_ALLOW: {"stage": STAGE_COMPOSITION, "mode": PART_ALLOW},
-    PRESET_CHARACTER_ALLOW: {"stage": STAGE_CHARACTER, "mode": PART_ALLOW},
-    PRESET_STYLE_BAN: {"stage": STAGE_STYLE, "mode": PART_BAN},
-    PRESET_COMPOSITION_BAN: {"stage": STAGE_COMPOSITION, "mode": PART_BAN},
-    PRESET_CHARACTER_BAN: {"stage": STAGE_CHARACTER, "mode": PART_BAN},
-}
-
-# Default (start, end, peak) of each stage's window, used until auto timing
-# derives it from the Shift
-STAGE_DEFAULT_TIMINGS = {
-    STAGE_STYLE: (0.05, 1.0, 0.65),
-    STAGE_COMPOSITION: (0.0, 0.32, 0.08),
-    STAGE_CHARACTER: (0.20, 0.74, 0.48),
-}
-
-# One single-part auto-timing template per preset
+STAGE_DEFAULT_CURVES = {STAGE_COMPOSITION: CURVE_FRONT, STAGE_CHARACTER: CURVE_SMOOTH, STAGE_STYLE: CURVE_HOLD}
+STAGE_DEFAULT_TIMINGS = {STAGE_STYLE: (0.05, 1.0, 0.65), STAGE_COMPOSITION: (0.0, 0.32, 0.08), STAGE_CHARACTER: (0.20, 0.74, 0.48)}
 BUILTIN_TEMPLATES = {
     name: {
         "stage": part["stage"],
@@ -359,9 +288,6 @@ class PanelWeightSpec:
         return self.numeric if self.numeric is not None else 1.0
 
     def strength_for_key(self, key, fallback, lora_blocks=None, model_blocks=None):
-        """This panel's strength for ``key``. Parts the panel does not set keep
-        ``fallback``, the strength handed down the add_patches chain (e.g. a
-        layer-weight factor)."""
         if self.numeric is not None:
             return self.numeric
         return lora_key_factor(
@@ -381,48 +307,33 @@ def _parse_panel_weight(text) -> PanelWeightSpec:
     if not raw:
         return spec
 
-    value = _plain_number(raw)  # also "０．５", "−0.5"
+    value = _plain_number(raw)
     if value is not None:
         if abs(value) > 1e-12:
             spec.numeric = value
         return spec
 
     sections = split_weight_sections(raw)
-    block_text = sections.get("blocks", "")
-    module_text = sections.get("modules", "")
-    qwen_text = sections.get("qwen", "")
-
+    block_text, module_text, qwen_text = sections.get("blocks", ""), sections.get("modules", ""), sections.get("qwen", "")
     if block_text and _looks_like_layer_weights(block_text):
-        spec.block_weights = _parse_layer_weights(block_text)
-        spec.has_block = True
+        spec.block_weights, spec.has_block = _parse_layer_weights(block_text), True
     if module_text:
         spec.module_weights = _parse_module_weights(module_text)
         spec.has_module = bool(spec.module_weights)
     if qwen_text and _looks_like_layer_weights(qwen_text):
-        spec.qwen_weights = _parse_layer_weights(qwen_text)
-        spec.has_qwen = True
-
+        spec.qwen_weights, spec.has_qwen = _parse_layer_weights(qwen_text), True
     if not spec.active:
         logger.warning("Ignored invalid Anima stage panel weight syntax: %s", raw)
     return spec
 
 
 def _parse_disable_tags(text) -> list[str]:
-    tags = []
-    for line in str(text or "").replace("\r", "\n").split("\n"):
-        tag = line.strip()
-        if tag:
-            tags.append(tag)
-    return tags
+    return [line.strip() for line in str(text or "").replace("\r", "\n").split("\n") if line.strip()]
 
 
 def _selector_names(selector: str) -> set[str]:
     value = str(selector or "").strip()
     if not value:
         return set()
-
     match = LORA_TAG_RE.fullmatch(value)
-    if match:
-        value = match.group(1)
-
-    return _parse_targets(value)
+    return _parse_targets(match.group(1) if match else value)

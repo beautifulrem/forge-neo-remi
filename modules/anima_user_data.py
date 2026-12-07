@@ -36,6 +36,10 @@ class UnreadableDataFile(ValueError):
     """The file exists but is not a JSON object; it must not be overwritten."""
 
 
+class TemplateRefused(Exception):
+    """A refused template edit; the store is left as it was."""
+
+
 def data_file(extension: str, filename: str, *, seed=None) -> Path:
     """``<data dir>/extension-data/<extension>/<filename>``. If it does not exist
     yet, ``seed`` (a default shipped with the extension, or the file an older
@@ -186,3 +190,15 @@ class TemplateStore:
             if data != before:
                 write_json_atomic(path, data)
         return result
+
+    def apply(self, change, on_unreadable):
+        """Run ``change(data)`` via :meth:`edit`, converting ``UnreadableDataFile``
+        and :class:`TemplateRefused` into ``(value, status, ok)``."""
+
+        try:
+            value, status = self.edit(change)
+        except UnreadableDataFile as error:
+            return None, on_unreadable(error), False
+        except TemplateRefused as refused:
+            return refused.args[1] if len(refused.args) > 1 else None, refused.args[0], False
+        return value, status, True

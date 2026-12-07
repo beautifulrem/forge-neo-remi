@@ -87,13 +87,14 @@ from lib_artist_mixer.schedule import (
 from modules import scripts
 from modules.anima_feature_conflicts import ARTIST_MIXER, FREEFUSE, REGIONAL, SPATIAL_GROUP, is_feature_active, set_feature_active
 from modules.anima_lora_support import model_block_set
-from modules.anima_user_data import TemplateStore, UnreadableDataFile
+from modules.anima_user_data import TemplateRefused as _Refused, TemplateStore
 from modules.anima_support import (
     CORE_SHIFT_PARAMS as SHIFT_PARAMS,
     CORE_STEP_PARAMS as STEP_PARAMS,
     PasteKey,
     clamp as _clamp,
     effective_prompt_batch,
+    form_shift,
     has_and_prompts as _has_and_prompts,
     process_ref,
     prompt_schedule,
@@ -217,21 +218,9 @@ def _resolve_template_name(value=None, choices=None):
     return choices[0] if choices else None
 
 
-class _Refused(Exception):
-    """A refused template edit; the store is left as it was."""
-
-
 def _edit_templates(edit):
-    """Apply ``edit(data)``, which returns ``(template to select, status)``
-    or raises ``_Refused(status)``, to the saved templates: ``(template to
-    select, status, done)``. An unreadable file is never replaced."""
-    try:
-        value, status = _TEMPLATES.edit(edit)
-    except UnreadableDataFile as error:
-        return None, _msg("template_file_unreadable", error=str(error)), False
-    except _Refused as refused:
-        return refused.args[1] if len(refused.args) > 1 else None, refused.args[0], False
-    return value, status, True
+    """Apply ``edit(data)`` to the saved templates: ``(template to select, status, done)``."""
+    return _TEMPLATES.apply(edit, lambda error: _msg("template_file_unreadable", error=str(error)))
 
 
 def _template_record(chain, values, shift):
@@ -699,13 +688,8 @@ class _TemplateChoice(ui.Choice):
 
 def _shifts(ctx):
     """The generation form's base and Hires Shift (an action's ``ctx.core``)."""
-
-    def number(name, fallback):
-        value = ctx.core.get(name)
-        return _clamp(float(value), 1.0, 24.0) if isinstance(value, (int, float)) and not isinstance(value, bool) else fallback
-
-    base = number("distilled_cfg_scale", 3.0)
-    return base, number("hr_distilled_cfg", base)
+    base = form_shift(ctx, "base", 3.0, clamp_range=(1.0, 24.0))
+    return base, form_shift(ctx, "hires", base, clamp_range=(1.0, 24.0))
 
 
 # endregion

@@ -25,34 +25,27 @@ from remi import ui
 
 REFERENCE_URL = "https://github.com/An1X3R/Anima-Artist-Mixer"
 
-PRESET_CUSTOM = "Custom"
-PRESET_COMPOSITION = "Composition"
-PRESET_CHARACTER = "Character"
-PRESET_STYLE = "Style"
-
-OPT_PERFORMANCE = "Performance"
-OPT_BALANCE = "Balance"
-OPT_QUALITY = "Quality"
-
-APPLY_BASE = "Base"
-APPLY_HIRES = "Hires"
-APPLY_BOTH = "Both"
+PRESET_CUSTOM, PRESET_COMPOSITION, PRESET_CHARACTER, PRESET_STYLE = "Custom", "Composition", "Character", "Style"
+OPT_PERFORMANCE, OPT_BALANCE, OPT_QUALITY = "Performance", "Balance", "Quality"
+APPLY_BASE, APPLY_HIRES, APPLY_BOTH = "Base", "Hires", "Both"
 
 MAX_ARTIST_ROWS = 32
 DEFAULT_ARTIST_ROWS = 4
 
-TABLE_HEADERS = [
-    "Enabled",
-    "Artist",
-    "Weight",
-    "Blocks",
-    "Start",
-    "End",
-    "Peak",
-    "Curve",
-    "Stage",
-    "Auto Shift",
-]
+_HEADER_SPECS = (
+    ("Enabled", "启用"),
+    ("Artist", "画师"),
+    ("Weight", "权重"),
+    ("Blocks", "层数"),
+    ("Start", "开始"),
+    ("End", "结束"),
+    ("Peak", "峰值"),
+    ("Curve", "曲线"),
+    ("Stage", "阶段"),
+    ("Auto Shift", "自动偏移"),
+)
+TABLE_HEADERS = [en for en, _ in _HEADER_SPECS]
+TABLE_HEADER_LABELS = OrderedDict((en, {"en": en, "zh": zh}) for en, zh in _HEADER_SPECS)
 # Values per artist row; a chain (base or hires) has at most MAX_ARTIST_ROWS rows
 ROW_WIDTH = len(TABLE_HEADERS)
 # The keys of a row of the artist-mix-table widget's value, in TABLE_HEADERS order
@@ -66,77 +59,57 @@ SCRIPT_ARGS_OWNER = "Anima Artist Scheduled Mixer"
 # Artists an optimization preset encodes and mixes at most
 _MAX_ARTISTS = {OPT_PERFORMANCE: 6, OPT_BALANCE: 10, OPT_QUALITY: 16}
 
-OPTION_LABELS = {
-    "optimization": OrderedDict(
-        [
-            (OPT_PERFORMANCE, {"en": "Performance", "zh": "性能", "aliases": ("Perf", "Speed", "速度")}),
-            (OPT_BALANCE, {"en": "Balance", "zh": "平衡", "aliases": ("Balanced", "均衡")}),
-            (OPT_QUALITY, {"en": "Quality", "zh": "质量", "aliases": ("High quality", "高质量")}),
-        ]
+_OPTION_SPECS = {
+    "optimization": (
+        (OPT_PERFORMANCE, "Performance", "性能", ("Perf", "Speed", "速度")),
+        (OPT_BALANCE, "Balance", "平衡", ("Balanced", "均衡")),
+        (OPT_QUALITY, "Quality", "质量", ("High quality", "高质量")),
     ),
-    "combine": OrderedDict(
-        [
-            (COMBINE_OUTPUT_AVG, {"en": "Output average", "zh": "输出平均", "aliases": ("output average", "输出平均值")}),
-            (COMBINE_CONCAT, {"en": "Token concatenation", "zh": "token拼接", "aliases": ("Token concat", "concat", "拼接", "令牌拼接")}),
-        ]
+    "combine": (
+        (COMBINE_OUTPUT_AVG, "Output average", "输出平均", ("output average", "输出平均值")),
+        (COMBINE_CONCAT, "Token concatenation", "token拼接", ("Token concat", "concat", "拼接", "令牌拼接")),
     ),
-    "fusion": OrderedDict(
-        [
-            (FUSION_INTERPOLATE, {"en": "Interpolate", "zh": "插值融合", "aliases": ("interp", "插值")}),
-            (
-                FUSION_CONCAT_WITH_BASE,
-                {"en": "Concat with base", "zh": "拼接底图条件", "aliases": ("concat base", "拼接原始条件")},
-            ),
-            (
-                FUSION_QUALITY_DELTA,
-                {
-                    "en": "Quality-safe delta",
-                    "zh": "保真增量",
-                    "aliases": ("delta", "safe delta", "quality delta", "保真差值", "质量安全增量"),
-                },
-            ),
-        ]
+    "fusion": (
+        (FUSION_INTERPOLATE, "Interpolate", "插值融合", ("interp", "插值")),
+        (FUSION_CONCAT_WITH_BASE, "Concat with base", "拼接底图条件", ("concat base", "拼接原始条件")),
+        (FUSION_QUALITY_DELTA, "Quality-safe delta", "保真增量", ("delta", "safe delta", "quality delta", "保真差值", "质量安全增量")),
     ),
-    "curve": OrderedDict(
-        [
-            (CURVE_SMOOTH, {"en": "Smooth", "zh": "平滑", "aliases": ("平滑曲线",)}),
-            (CURVE_HOLD, {"en": "Hold", "zh": "保持", "aliases": ("恒定", "全程保持")}),
-            (CURVE_TRIANGLE, {"en": "Triangle", "zh": "三角峰", "aliases": ("Triangle peak", "三角")}),
-            (CURVE_FRONT, {"en": "Front loaded", "zh": "前段强化", "aliases": ("Early", "前段")}),
-            (CURVE_BACK, {"en": "Back loaded", "zh": "后段强化", "aliases": ("Late", "后段")}),
-        ]
+    "curve": (
+        (CURVE_SMOOTH, "Smooth", "平滑", ("平滑曲线",)),
+        (CURVE_HOLD, "Hold", "保持", ("恒定", "全程保持")),
+        (CURVE_TRIANGLE, "Triangle", "三角峰", ("Triangle peak", "三角")),
+        (CURVE_FRONT, "Front loaded", "前段强化", ("Early", "前段")),
+        (CURVE_BACK, "Back loaded", "后段强化", ("Late", "后段")),
     ),
-    "stage": OrderedDict(
-        [
-            (PRESET_CUSTOM, {"en": "Custom", "zh": "自定义", "aliases": ("手动",)}),
-            (PRESET_COMPOSITION, {"en": "Composition", "zh": "构图", "aliases": ("Compose", "布局")}),
-            (PRESET_CHARACTER, {"en": "Character", "zh": "人物", "aliases": ("Subject", "角色")}),
-            (PRESET_STYLE, {"en": "Style", "zh": "画风", "aliases": ("Artist style", "风格")}),
-        ]
+    "stage": (
+        (PRESET_CUSTOM, "Custom", "自定义", ("手动",)),
+        (PRESET_COMPOSITION, "Composition", "构图", ("Compose", "布局")),
+        (PRESET_CHARACTER, "Character", "人物", ("Subject", "角色")),
+        (PRESET_STYLE, "Style", "画风", ("Artist style", "风格")),
     ),
-    "apply_target": OrderedDict(
-        [
-            (APPLY_BASE, {"en": "Base", "zh": "底图", "aliases": ("Base image", "底图设置")}),
-            (APPLY_HIRES, {"en": "Hires. fix", "zh": "高分修复", "aliases": ("Hires", "Highres", "高分")}),
-            (APPLY_BOTH, {"en": "Both", "zh": "两者", "aliases": ("All", "全部")}),
-        ]
+    "apply_target": (
+        (APPLY_BASE, "Base", "底图", ("Base image", "底图设置")),
+        (APPLY_HIRES, "Hires. fix", "高分修复", ("Hires", "Highres", "高分")),
+        (APPLY_BOTH, "Both", "两者", ("All", "全部")),
     ),
 }
-
-TABLE_HEADER_LABELS = OrderedDict(
-    [
-        ("Enabled", {"en": "Enabled", "zh": "启用"}),
-        ("Artist", {"en": "Artist", "zh": "画师"}),
-        ("Weight", {"en": "Weight", "zh": "权重"}),
-        ("Blocks", {"en": "Blocks", "zh": "层数"}),
-        ("Start", {"en": "Start", "zh": "开始"}),
-        ("End", {"en": "End", "zh": "结束"}),
-        ("Peak", {"en": "Peak", "zh": "峰值"}),
-        ("Curve", {"en": "Curve", "zh": "曲线"}),
-        ("Stage", {"en": "Stage", "zh": "阶段"}),
-        ("Auto Shift", {"en": "Auto Shift", "zh": "自动偏移"}),
-    ]
-)
+OPTION_LABELS = {
+    group: OrderedDict((key, {"en": en, "zh": zh, "aliases": aliases}) for key, en, zh, aliases in items)
+    for group, items in _OPTION_SPECS.items()
+}
+_OPTION_LOOKUP = {
+    group: {
+        str(cand).strip().casefold(): key
+        for key, labels in mapping.items()
+        for cand in (key, labels["en"], labels["zh"], *labels["aliases"])
+    }
+    for group, mapping in OPTION_LABELS.items()
+}
+_HEADER_LOOKUP = {
+    cand.strip().casefold(): key
+    for key, labels in TABLE_HEADER_LABELS.items()
+    for cand in (key, labels["en"], labels["zh"], key.lower().replace(" ", "_"))
+}
 
 # The panel's messages (English catalog keys with {{name}} placeholders: the
 # SPA translates them, and the labels, through localizations/zh_CN.json)
@@ -213,9 +186,8 @@ def _msg(key, **params):
 
 
 def _bool_label(value, language="en"):
-    if language == "zh":
-        return "是" if _to_bool(value, True) else "否"
-    return "Yes" if _to_bool(value, True) else "No"
+    yes = _to_bool(value, True)
+    return ("是" if yes else "否") if language == "zh" else ("Yes" if yes else "No")
 
 
 def _option_key(group, value, fallback=None):
@@ -227,13 +199,7 @@ def _option_key(group, value, fallback=None):
     text = str(value).strip()
     if text in mapping:
         return text
-    folded = text.casefold()
-    for key, labels in mapping.items():
-        candidates = [key, labels.get("en", ""), labels.get("zh", "")]
-        candidates.extend(labels.get("aliases", ()))
-        if folded in {str(item).strip().casefold() for item in candidates if item is not None}:
-            return key
-    return fallback
+    return _OPTION_LOOKUP.get(group, {}).get(text.casefold(), fallback)
 
 
 def _option_label(group, value, language="en"):
@@ -249,21 +215,11 @@ def _option_choices(group):
 
 def _header_key(value):
     text = str(value or "").strip()
-    if text in TABLE_HEADERS:
-        return text
-    folded = text.casefold()
-    for key, labels in TABLE_HEADER_LABELS.items():
-        candidates = [key, labels.get("en", ""), labels.get("zh", ""), key.lower().replace(" ", "_")]
-        if folded in {str(item).strip().casefold() for item in candidates if item is not None}:
-            return key
-    return text
+    return text if text in TABLE_HEADERS else _HEADER_LOOKUP.get(text.casefold(), text)
 
 
 def _default_blocks_for_optimization(optimization):
-    optimization = _option_key("optimization", optimization, OPT_BALANCE)
-    if optimization == OPT_PERFORMANCE:
-        return "10-18"
-    return "0-51"
+    return "10-18" if _option_key("optimization", optimization, OPT_BALANCE) == OPT_PERFORMANCE else "0-51"
 
 
 def _row_count(value, fallback=1):
@@ -272,25 +228,17 @@ def _row_count(value, fallback=1):
 
 
 def _rows_from_components(*values):
-    rows = []
-    for index in range(0, len(values), ROW_WIDTH):
-        chunk = list(values[index : index + ROW_WIDTH])
-        if len(chunk) < ROW_WIDTH:
-            break
-        rows.append(chunk)
-    return rows
+    return [list(values[i : i + ROW_WIDTH]) for i in range(0, len(values) - ROW_WIDTH + 1, ROW_WIDTH)]
 
 
 def _active_rows_from_components(count, shift, optimization, *values, display=False):
     rows = _rows_from_components(*values)
-    count = _row_count(count, len(rows) or 1)
-    return _normalize_rows(rows, count, shift, optimization, display=display)
+    return _normalize_rows(rows, _row_count(count, len(rows) or 1), shift, optimization, display=display)
 
 
 def _runtime_shift_from_processing(p, fallback=3.0, hires=None):
-    if getattr(p, "is_hr_pass", False) if hires is None else hires:
-        return _clamp(_to_float(getattr(p, "hr_distilled_cfg", None), fallback), 1.0, 24.0)
-    return _clamp(_to_float(getattr(p, "distilled_cfg_scale", None), fallback), 1.0, 24.0)
+    attr = "hr_distilled_cfg" if (getattr(p, "is_hr_pass", False) if hires is None else hires) else "distilled_cfg_scale"
+    return _clamp(_to_float(getattr(p, attr, None), fallback), 1.0, 24.0)
 
 
 def _split_artist_chain(chain):
@@ -303,12 +251,8 @@ def _auto_stage_values(stage, shift_value):
 
 
 def _default_rows(count=DEFAULT_ARTIST_ROWS, shift=3.0, optimization=OPT_BALANCE):
-    optimization = _option_key("optimization", optimization, OPT_BALANCE)
-    rows = []
-    for _ in range(max(0, int(count))):
-        blocks = _default_blocks_for_optimization(optimization)
-        rows.append([True, "", 1.0, blocks, 0.0, 1.0, 0.5, CURVE_HOLD, PRESET_CUSTOM, False])
-    return rows
+    blocks = _default_blocks_for_optimization(optimization)
+    return [[True, "", 1.0, blocks, 0.0, 1.0, 0.5, CURVE_HOLD, PRESET_CUSTOM, False] for _ in range(max(0, int(count)))]
 
 
 def _coerce_table(value):
@@ -317,15 +261,14 @@ def _coerce_table(value):
     if isinstance(value, dict) and "data" in value:
         value = value.get("data")
     rows = []
-    for row in value if isinstance(value, (list, tuple)) else []:
+    for row in value if isinstance(value, (list, tuple)) else ():
         if isinstance(row, dict):
             keyed = {_header_key(k): v for k, v in row.items()}
             rows.append([keyed.get(h) for h in TABLE_HEADERS])
         elif isinstance(row, (list, tuple)):
             padded = list(row)
             if len(padded) == ROW_WIDTH + 1:
-                # Older templates had a per-row Shift column before Auto Shift.
-                padded.pop(9)
+                padded.pop(9)  # Older templates had a per-row Shift column before Auto Shift.
             padded = padded[:ROW_WIDTH]
             padded += [None] * (ROW_WIDTH - len(padded))
             rows.append(padded)
@@ -335,9 +278,7 @@ def _coerce_table(value):
 def _normalize_rows(value, row_count=None, shift=3.0, optimization=OPT_BALANCE, display=True):
     optimization = _option_key("optimization", optimization, OPT_BALANCE)
     rows = _coerce_table(value)
-    if row_count is None:
-        row_count = len(rows) or 1
-    count = max(0, min(MAX_ARTIST_ROWS, int(_to_float(row_count, len(rows) or 1))))
+    count = max(0, min(MAX_ARTIST_ROWS, int(_to_float(len(rows) or 1 if row_count is None else row_count, len(rows) or 1))))
     defaults = _default_rows(count, shift, optimization)
     normalized = []
     for index in range(count):
@@ -347,53 +288,38 @@ def _normalize_rows(value, row_count=None, shift=3.0, optimization=OPT_BALANCE, 
         artist = str(raw[1] or "").strip()
         weight = _clamp(_to_float(raw[2], 1.0), -4.0, 4.0)
         blocks = str(raw[3] or defaults[index][3]).strip() or defaults[index][3]
-        start = _clamp(_to_float(raw[4], defaults[index][4]), 0.0, 1.0)
-        end = _clamp(_to_float(raw[5], defaults[index][5]), 0.0, 1.0)
-        peak = _clamp(_to_float(raw[6], defaults[index][6]), 0.0, 1.0)
-        # A row without a curve holds, as a new panel row does: Smooth starts from 0 and left a
-        # Style row 0.09 of wlop's look on Anima 2B, where Hold kept all of it (real weights)
+        start, end, peak = (_clamp(_to_float(raw[i], defaults[index][i]), 0.0, 1.0) for i in (4, 5, 6))
         curve = _option_key("curve", raw[7], defaults[index][7])
         stage = _option_key("stage", raw[8], PRESET_CUSTOM)
         auto = _to_bool(raw[9], True)
         if auto and stage != PRESET_CUSTOM:
             start, end, peak = _auto_stage_values(stage, shift)
-        enabled_value = _bool_label(enabled) if display else enabled
-        curve_value = _option_label("curve", curve) if display else curve
-        stage_value = _option_label("stage", stage) if display else stage
-        auto_value = _bool_label(auto) if display else auto
         normalized.append(
             [
-                enabled_value,
+                _bool_label(enabled) if display else enabled,
                 artist,
                 weight,
                 blocks,
                 round(start, 4),
                 round(end, 4),
                 round(peak, 4),
-                curve_value,
-                stage_value,
-                auto_value,
+                _option_label("curve", curve) if display else curve,
+                _option_label("stage", stage) if display else stage,
+                _bool_label(auto) if display else auto,
             ]
         )
     return normalized
 
 
 def _table(rows):
-    """Rows (lists in TABLE_HEADERS order) as the widget's value: one object
-    per row keyed by ROW_KEYS."""
     return [dict(zip(ROW_KEYS, row)) for row in rows]
 
 
 def _rows_of_table(value):
-    """A table value's rows as lists in TABLE_HEADERS order, at most
-    MAX_ARTIST_ROWS (objects keyed by ROW_KEYS or the headers, or lists)."""
     return _coerce_table(value)[:MAX_ARTIST_ROWS]
 
 
 def _table_value(value):
-    """Validate a table param: a list of at most MAX_ARTIST_ROWS rows, each
-    an object or a list; the rows come back as objects keyed by ROW_KEYS
-    (values as given: a run normalizes them)."""
     if value is None:
         return []
     if not isinstance(value, list):
@@ -406,19 +332,16 @@ def _table_value(value):
 
 
 def _normalized_table(rows, count=None, shift=3.0, optimization=OPT_BALANCE):
-    """``rows`` normalized (internal values, auto rows timed at ``shift``) as a table value."""
     return _table(_normalize_rows(rows, count, shift, optimization, display=False))
 
 
 def _retimed_blocks_table(table, shift, optimization):
-    """What choosing the optimization preset does to a chain: every row on
-    its default Blocks, the auto-shifted stage rows re-timed."""
     blocks = _default_blocks_for_optimization(optimization)
     rows = []
     for row in _rows_of_table(table):
         row = list(row)
         row[3] = blocks
         if _to_bool(row[9], True) and _option_key("stage", row[8], PRESET_CUSTOM) != PRESET_CUSTOM:
-            row[4], row[5], row[6] = (round(value, 4) for value in _auto_stage_values(row[8], shift))
+            row[4], row[5], row[6] = (round(v, 4) for v in _auto_stage_values(row[8], shift))
         rows.append(row)
     return _table(rows)
