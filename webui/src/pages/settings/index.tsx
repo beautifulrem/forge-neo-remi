@@ -47,7 +47,6 @@ import { SettingsList, type SettingsListHandle } from "./SettingsList"
 import { SettingsNav } from "./SettingsNav"
 import { type SettingsView, SYSTEM_VIEWS } from "./views"
 import { serverStatusQuery } from "./queries"
-import "./settings.css"
 import { retryableLazy } from "@/lib/retryable-lazy"
 
 const ServerView = retryableLazy(() => import("./system/ServerView").then((m) => ({ default: m.ServerView })))

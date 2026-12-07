@@ -624,6 +624,12 @@
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
 
+/* Search matches in the settings list (CSS Custom Highlight API, see pages/settings/highlight.ts). */
+::highlight(remi-settings-search) {
+  background-color: oklch(var(--brand-l) var(--brand-c) var(--brand-h) / 28%);
+  color: inherit;
+}
+
 /*
  * Motion: honour the OS preference everywhere, including tw-animate-css.
  * `!important` on purpose: the preference must win over every utility,

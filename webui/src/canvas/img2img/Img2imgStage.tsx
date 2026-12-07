@@ -11,7 +11,6 @@ import { Toggle } from "@/components/ui/toggle"
 import { useSession } from "@/features/gallery/session-store"
 import { cn } from "@/lib/utils"
 import { ImageEditor } from "../ImageEditor"
-import { preloadImageEditor } from "../preload"
 import { MAX_STAGED_CANDIDATES, requestStagingFocus, useCanvasStaging, wireImg2imgStaging } from "../state/staging"
 import { useImg2imgStageView } from "./stage-view"
 import { IMG2IMG, setCoreValues, setSizeFromImage, setSourceImage, useImg2imgBinding, useImg2imgEditorProps, useModeLayers } from "./use-img2img"
@@ -90,7 +89,7 @@ export function Img2imgStage({ result, actions, leading, trailing, className }: 
 
   // The editor chunk is fetched with the page, so switching to Source is instant.
   useEffect(() => {
-    void preloadImageEditor()
+    void import("../ui/Editor")
     wireImg2imgStaging()
   }, [])
 

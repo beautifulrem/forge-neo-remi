@@ -124,7 +124,7 @@ type ToastMessage = string | { text: string; params?: Record<string, unknown> }
 export type ActionToast = { level?: ToastLevel; message: ToastMessage; parts?: ToastMessage[] }
 
 /** Reserved keys of an action response (schema-format.md §5). */
-export type ActionReserved = {
+type ActionReserved = {
   __toast__?: ActionToast
   /** Values for the owner's `output` / `gallery` nodes, by name. */
   __outputs__?: Record<string, unknown>
@@ -167,7 +167,6 @@ export type ActionRequest = {
 export type Board = Schemas["BoardItem"]
 export type BoardCreate = Defaulted<Schemas["BoardCreate"], "description">
 export type BoardUpdate = Schemas["BoardUpdate"]
-export type BoardList = Schemas["Items_BoardItem_"]
 export type BoardItemsResult = Schemas["BoardItemsResult"]
 
 export type LineageNode = Schemas["LineageNode"]
@@ -266,7 +265,6 @@ export type WorkerRestartResponse = Schemas["WorkerRestartResponse"]
 
 export type ExtensionErrorEntry = Schemas["ExtensionErrorEntry"]
 export type DisabledScriptInfo = Schemas["DisabledScriptInfo"]
-export type ManifestErrorDetail = Schemas["TranslatableMessage"]
 export type ExtensionDiagnosticItem = Schemas["ExtensionDiagnosticItem"]
 export type ExtensionDiagnosticsResponse = Schemas["ExtensionDiagnosticsResponse"]
 
@@ -276,5 +274,4 @@ export type PromptUpsampleRequest = Defaulted<
   Schemas["PromptUpsampleRequest"],
   "reference_file_ids" | "reference_images" | "mode" | "current" | "negative" | "instructions" | "temperature" | "max_tokens"
 >
-export type PromptUpsampleWarning = Schemas["TranslatableMessage"]
 export type PromptUpsampled = Schemas["PromptUpsampled"]

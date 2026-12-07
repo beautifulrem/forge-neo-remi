@@ -22,7 +22,7 @@ const img2img = vi.hoisted(() => ({
   setSourceImage: vi.fn(() => Promise.resolve()),
 }))
 
-const preload = vi.hoisted(() => ({ preloadImageEditor: vi.fn(() => Promise.resolve()) }))
+const preload = vi.hoisted(() => ({ editorImported: vi.fn() }))
 
 vi.mock("./use-img2img", () => ({
   IMG2IMG: "img2img",
@@ -39,7 +39,10 @@ vi.mock("./stage-view", () => ({
   },
 }))
 
-vi.mock("../preload", () => preload)
+vi.mock("../ui/Editor", () => {
+  preload.editorImported()
+  return {}
+})
 
 vi.mock("../ImageEditor", () => ({
   ImageEditor: (props: ImageEditorProps) => {
@@ -60,12 +63,12 @@ describe("Img2imgStage", () => {
     state.canvas = true
     state.editorProps = []
     state.stageArgs = []
-    for (const fn of [...Object.values(img2img), preload.preloadImageEditor]) fn.mockClear()
+    for (const fn of Object.values(img2img)) fn.mockClear()
   })
 
-  it("shows the source editor first and preloads the editor chunk", () => {
+  it("shows the source editor first and preloads the editor chunk", async () => {
     renderStage()
-    expect(preload.preloadImageEditor).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(preload.editorImported).toHaveBeenCalledOnce())
     expect(state.stageArgs[0]).toEqual(["init_img", "mask", "sketch"])
     const source = screen.getByRole("tab", { name: "Source" })
     expect(source).toHaveAttribute("aria-selected", "true")

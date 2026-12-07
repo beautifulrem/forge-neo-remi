@@ -9,7 +9,9 @@ import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { NetworkItem, NetworkKind } from "@/api/types"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu-impl"
+import { POPUP_SURFACE_CLASS } from "@/components/ui/popup-styles"
 import { finalFocus } from "@/components/ui/final-focus"
+import { cn } from "@/lib/utils"
 import { useCollisionPadding } from "@/lib/safe-area"
 import { isEditable, type MenuAnchor } from "./items"
 
@@ -88,7 +90,7 @@ export function ItemMenu({
             // unless an item opened a dialog meanwhile (final-focus.ts)
             finalFocus={finalFocus(gridOf(lastAnchor), popupId)}
             aria-label={item?.title}
-            className="z-50 max-h-(--available-height) min-w-48 origin-(--transform-origin) overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-150 outline-none data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95"
+            className={cn("z-50 max-h-(--available-height) min-w-48 overflow-y-auto p-1 outline-none", POPUP_SURFACE_CLASS)}
           >
             {kind && kind.action !== "none" && !(kind.action === "checkpoint" && active) ? (
               <DropdownMenuItem onClick={run("apply")}>

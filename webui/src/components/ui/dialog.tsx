@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { X } from "@/components/icons"
 import { useTranslation } from "react-i18next"
 import { isFullModal, ModalRootContext, renderModalPopup } from "@/components/ui/modal-inert"
+import { MODAL_CENTER_CLASS, MODAL_OVERLAY_CLASS } from "./popup-styles"
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return (
@@ -26,10 +27,7 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
-      className={cn(
-        "fixed inset-0 isolate z-50 bg-black/35 duration-150 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-        className
-      )}
+      className={cn(MODAL_OVERLAY_CLASS, className)}
       {...props}
     />
   )
@@ -51,10 +49,7 @@ function DialogContent({
         data-slot="dialog-content"
         // the page behind is inert while it is open (modal-inert.tsx)
         render={renderModalPopup}
-        className={cn(
-          "fixed top-[calc(50%+(env(safe-area-inset-top)-env(safe-area-inset-bottom))/2)] left-[calc(50%+(env(safe-area-inset-left)-env(safe-area-inset-right))/2)] z-50 grid max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-[calc(100%-2rem-env(safe-area-inset-left)-env(safe-area-inset-right))] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-150 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-          className
-        )}
+        className={cn(MODAL_CENTER_CLASS, "max-w-[calc(100%-2rem)] text-sm sm:max-w-sm", className)}
         {...props}
       >
         {children}
