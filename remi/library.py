@@ -34,7 +34,7 @@ from typing import Any, Literal
 from remi.compare import compare_outputs, diff_parameters, parse_infotext_fields
 from remi.desktop import reveal as reveal
 from remi.files import ID_RE, FileRecord, FileStore, path_inside
-from remi.sqlite_util import AttachedStoreRegistry, SqliteStore, chunks, ensure_columns, like_terms, placeholders, transaction, walk_strings
+from remi.sqlite_util import AttachedStoreRegistry, SqliteStore, chunks, ensure_columns, like_terms, placeholders, unique_archive_name, walk_strings
 from remi.ui.errors import DomainError, ParamError, ValidationError
 from remi.ui.sentence import Sentence
 
@@ -333,8 +333,8 @@ class GalleryIndex(SqliteStore):
                 return
         restored = [(file_id,) for file_id, path in rows if os.path.isfile(path)]
         if restored:
-            with self._lock, transaction(self._db):
-                self._db.executemany("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ?", restored)
+            with self._tx() as db:
+                db.executemany("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ?", restored)
             if len(restored) == len(rows):
                 self._has_missing = False
 
@@ -388,43 +388,34 @@ class GalleryIndex(SqliteStore):
     def prune_meta(self) -> None:
         """Remove orphaned gallery metadata, board items, and lineage rows."""
 
-        with self._lock, transaction(self._db):
-            self._db.execute("DELETE FROM gallery_meta WHERE file_id NOT IN (SELECT id FROM files WHERE kind = 'output')")
-            self._db.execute("DELETE FROM board_items WHERE file_id NOT IN (SELECT id FROM files WHERE kind = 'output')")
-            self._db.execute("DELETE FROM asset_lineage WHERE child_id NOT IN (SELECT id FROM files) OR parent_id NOT IN (SELECT id FROM files)")
+        with self._tx() as db:
+            db.execute("DELETE FROM gallery_meta WHERE file_id NOT IN (SELECT id FROM files WHERE kind = 'output')")
+            db.execute("DELETE FROM board_items WHERE file_id NOT IN (SELECT id FROM files WHERE kind = 'output')")
+            db.execute("DELETE FROM asset_lineage WHERE child_id NOT IN (SELECT id FROM files) OR parent_id NOT IN (SELECT id FROM files)")
 
     def _mark_missing(self, ids: builtins.list[str]) -> None:
         """Hide temporarily vanished outputs from gallery queries without
         destroying stars, board memberships, lineage, or thumbnails."""
 
         now = time.time()
-        with self._lock, transaction(self._db):
-            self._db.executemany(
-                "UPDATE gallery_meta SET missing_since = COALESCE(missing_since, ?) WHERE file_id = ?",
-                [(now, file_id) for file_id in ids],
-            )
+        with self._tx() as db:
+            db.executemany("UPDATE gallery_meta SET missing_since = COALESCE(missing_since, ?) WHERE file_id = ?", [(now, file_id) for file_id in ids])
             self._has_missing = True
 
     def prune_missing(self, max_age: float) -> int:
         """Permanently forget outputs that stayed missing longer than ``max_age``
         seconds (while their parent directory still exists)."""
 
-        cutoff = time.time() - max_age
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT g.file_id, f.path FROM gallery_meta g JOIN files f ON f.id = g.file_id WHERE g.missing_since IS NOT NULL AND g.missing_since < ?",
-                (cutoff,),
-            ).fetchall()
-        restored: list[str] = []
-        vanished: list[str] = []
+        rows = self._all("SELECT g.file_id, f.path FROM gallery_meta g JOIN files f ON f.id = g.file_id WHERE g.missing_since IS NOT NULL AND g.missing_since < ?", (time.time() - max_age,))
+        restored, vanished = [], []
         for file_id, path in rows:
             if os.path.isfile(path):
-                restored.append(file_id)
+                restored.append((file_id,))
             elif os.path.isdir(os.path.dirname(path)):
                 vanished.append(file_id)
         if restored:
-            with self._lock, transaction(self._db):
-                self._db.executemany("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ?", [(fid,) for fid in restored])
+            with self._tx() as db:
+                db.executemany("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ?", restored)
         if vanished:
             self._forget(vanished)
         return len(vanished)
@@ -435,11 +426,12 @@ class GalleryIndex(SqliteStore):
         folder scan finds them again should they come back. The rows go in
         one transaction: none is left pointing at a file row that is gone."""
 
-        with self._lock, transaction(self._db):
-            self._db.executemany("DELETE FROM files WHERE id = ? AND kind = 'output'", [(file_id,) for file_id in ids])
-            self._db.executemany("DELETE FROM gallery_meta WHERE file_id = ?", [(file_id,) for file_id in ids])
-            self._db.executemany("DELETE FROM board_items WHERE file_id = ?", [(file_id,) for file_id in ids])
-            self._db.executemany("DELETE FROM asset_lineage WHERE child_id = ? OR parent_id = ?", [(file_id, file_id) for file_id in ids])
+        single = [(file_id,) for file_id in ids]
+        with self._tx() as db:
+            db.executemany("DELETE FROM files WHERE id = ? AND kind = 'output'", single)
+            db.executemany("DELETE FROM gallery_meta WHERE file_id = ?", single)
+            db.executemany("DELETE FROM board_items WHERE file_id = ?", single)
+            db.executemany("DELETE FROM asset_lineage WHERE child_id = ? OR parent_id = ?", [(file_id, file_id) for file_id in ids])
         for file_id in ids:
             self.files.delete_thumbnails(file_id)
 
@@ -585,16 +577,11 @@ class GalleryIndex(SqliteStore):
         return items, next_cursor, total
 
     def _count(self, where: builtins.list[str], args: builtins.list[Any]) -> int:
-        with self._lock:
-            return self._db.execute(f"SELECT COUNT(*) FROM files f JOIN gallery_meta g ON g.file_id = f.id WHERE {' AND '.join(where)}", args).fetchone()[0]
+        return int(self._scalar(f"SELECT COUNT(*) FROM files f JOIN gallery_meta g ON g.file_id = f.id WHERE {' AND '.join(where)}", args, 0))
 
     def get(self, file_id: str) -> GalleryItem | None:
         self.sync()
-        with self._lock:
-            row = self._db.execute(
-                f"SELECT {_COLUMNS}, g.model, g.category, g.starred FROM files f JOIN gallery_meta g ON g.file_id = f.id WHERE f.id = ? AND f.kind = 'output'",
-                (file_id,),
-            ).fetchone()
+        row = self._one(f"SELECT {_COLUMNS}, g.model, g.category, g.starred FROM files f JOIN gallery_meta g ON g.file_id = f.id WHERE f.id = ? AND f.kind = 'output'", (file_id,))
         if row is None:
             return None
         record = self.files._valid_record(FileRecord(*row[:12]))
@@ -646,9 +633,7 @@ class GalleryIndex(SqliteStore):
     def kept_ids(self) -> set[str]:
         """Outputs the user chose to keep: starred or on a board (housekeeping spares them)."""
 
-        with self._lock:
-            rows = self._db.execute("SELECT file_id FROM gallery_meta WHERE starred = 1 UNION SELECT file_id FROM board_items").fetchall()
-        return {file_id for (file_id,) in rows}
+        return {file_id for (file_id,) in self._all("SELECT file_id FROM gallery_meta WHERE starred = 1 UNION SELECT file_id FROM board_items")}
 
     def set_starred(self, ids: builtins.list[str], starred: bool) -> int:
         self.sync()
@@ -690,8 +675,7 @@ class GalleryIndex(SqliteStore):
                         removed += 1
                 except OSError:
                     pass
-        with self._lock:
-            rows = self._db.execute("SELECT id, path, created FROM files WHERE kind = 'export'").fetchall()
+        rows = self._all("SELECT id, path, created FROM files WHERE kind = 'export'")
         inside = os.path.realpath(exports)
         for file_id, path, created in rows:
             if created < cutoff or not os.path.isfile(path):
@@ -719,7 +703,7 @@ class GalleryIndex(SqliteStore):
             with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
                 for record in records:
                     try:
-                        archive.write(record.path, _unique(record.name, used))
+                        archive.write(record.path, unique_archive_name(record.name, used))
                     except (FileNotFoundError, PermissionError, IsADirectoryError):
                         continue  # deleted (or locked) since: raised before the entry is written
                     packed += 1
@@ -765,97 +749,65 @@ class GalleryIndex(SqliteStore):
 
     def create_board(self, name: str, *, description: str = "", color: str | None = None) -> dict[str, Any]:
         cleaned = _board_name(name)
-        board_id = secrets.token_hex(8)
-        now = time.time()
+        board_id, now = secrets.token_hex(8), time.time()
         desc = (description or "").strip()[:1000]
         clean_color = color.strip()[:32] if isinstance(color, str) and color.strip() else None
-        with self._lock:
-            try:
-                self._db.execute(
-                    "INSERT INTO boards (id, name, description, color, created, updated) VALUES (?, ?, ?, ?, ?, ?)",
-                    (board_id, cleaned, desc, clean_color, now, now),
-                )
-            except sqlite3.IntegrityError as error:
-                raise BoardError(f"a board named {cleaned!r} already exists", status=409) from error
+        self._mutate_unique(
+            "INSERT INTO boards (id, name, description, color, created, updated) VALUES (?, ?, ?, ?, ?, ?)",
+            (board_id, cleaned, desc, clean_color, now, now),
+            lambda: BoardError(f"a board named {cleaned!r} already exists", status=409),
+        )
         board = self.get_board(board_id)
         assert board is not None
         return board
 
     def update_board(self, board_id: str, *, name: str | None = None, description: str | None = None, color: Any = ...) -> dict[str, Any]:
-        with self._lock, transaction(self._db):
+        with self._tx():
             existing = self.get_board(board_id)
             if existing is None:
                 raise BoardError(f"no board {board_id!r}", status=404)
             new_name = existing["name"] if name is None else _board_name(name)
             new_desc = existing["description"] if description is None else description.strip()[:1000]
-            if color is ...:
-                new_color = existing["color"]
-            else:
-                new_color = color.strip()[:32] if isinstance(color, str) and color.strip() else None
-            now = time.time()
-            try:
-                self._db.execute(
-                    "UPDATE boards SET name = ?, description = ?, color = ?, updated = ? WHERE id = ?",
-                    (new_name, new_desc, new_color, now, board_id),
-                )
-            except sqlite3.IntegrityError as error:
-                raise BoardError(f"a board named {new_name!r} already exists", status=409) from error
+            new_color = existing["color"] if color is ... else (color.strip()[:32] if isinstance(color, str) and color.strip() else None)
+            self._mutate_unique(
+                "UPDATE boards SET name = ?, description = ?, color = ?, updated = ? WHERE id = ?",
+                (new_name, new_desc, new_color, time.time(), board_id),
+                lambda: BoardError(f"a board named {new_name!r} already exists", status=409),
+            )
             board = self.get_board(board_id)
         assert board is not None
         return board
 
     def delete_board(self, board_id: str) -> bool:
-        with self._lock, transaction(self._db):
-            self._db.execute("DELETE FROM board_items WHERE board_id = ?", (board_id,))
-            return self._db.execute("DELETE FROM boards WHERE id = ?", (board_id,)).rowcount > 0
+        with self._tx() as db:
+            db.execute("DELETE FROM board_items WHERE board_id = ?", (board_id,))
+            return db.execute("DELETE FROM boards WHERE id = ?", (board_id,)).rowcount > 0
+
+    def _board_membership(self, board_id: str, file_ids: Iterable[str], apply: Callable[[sqlite3.Connection, builtins.list[str], float], int]) -> int:
+        unique_ids = list(dict.fromkeys(fid for fid in file_ids if isinstance(fid, str) and fid))[:MAX_ZIP_FILES]
+        now = time.time()
+        with self._tx() as db:
+            if self.get_board(board_id) is None:
+                raise BoardError(f"no board {board_id!r}", status=404)
+            changed = apply(db, unique_ids, now) if unique_ids else 0
+            if changed:
+                db.execute("UPDATE boards SET updated = ? WHERE id = ?", (now, board_id))
+        return changed
 
     def add_to_board(self, board_id: str, file_ids: Iterable[str]) -> int:
-        unique_ids = list(dict.fromkeys(fid for fid in file_ids if isinstance(fid, str) and fid))[:MAX_ZIP_FILES]
-        now = time.time()
-        added = 0
-        with self._lock, transaction(self._db):
-            if self.get_board(board_id) is None:
-                raise BoardError(f"no board {board_id!r}", status=404)
-            if not unique_ids:
-                return 0
+        def apply(db: sqlite3.Connection, unique_ids: builtins.list[str], now: float) -> int:
             existing: set[str] = set()
             for chunk in chunks(unique_ids):
-                existing.update(
-                    fid
-                    for (fid,) in self._db.execute(
-                        f"SELECT id FROM files WHERE kind = 'output' AND id IN ({placeholders(len(chunk))})",
-                        chunk,
-                    ).fetchall()
-                )
-            for file_id in unique_ids:
-                if file_id not in existing:
-                    continue
-                cur = self._db.execute(
-                    "INSERT OR IGNORE INTO board_items (board_id, file_id, added) VALUES (?, ?, ?)",
-                    (board_id, file_id, now),
-                )
-                added += cur.rowcount
-            if added:
-                self._db.execute("UPDATE boards SET updated = ? WHERE id = ?", (now, board_id))
-        return added
+                existing.update(fid for (fid,) in db.execute(f"SELECT id FROM files WHERE kind = 'output' AND id IN ({placeholders(len(chunk))})", chunk).fetchall())
+            return sum(db.execute("INSERT OR IGNORE INTO board_items (board_id, file_id, added) VALUES (?, ?, ?)", (board_id, fid, now)).rowcount for fid in unique_ids if fid in existing)
+
+        return self._board_membership(board_id, file_ids, apply)
 
     def remove_from_board(self, board_id: str, file_ids: Iterable[str]) -> int:
-        unique_ids = list(dict.fromkeys(fid for fid in file_ids if isinstance(fid, str) and fid))[:MAX_ZIP_FILES]
-        now = time.time()
-        with self._lock, transaction(self._db):
-            if self.get_board(board_id) is None:
-                raise BoardError(f"no board {board_id!r}", status=404)
-            if not unique_ids:
-                return 0
-            removed = 0
-            for chunk in chunks(unique_ids):
-                removed += self._db.execute(
-                    f"DELETE FROM board_items WHERE board_id = ? AND file_id IN ({placeholders(len(chunk))})",
-                    (board_id, *chunk),
-                ).rowcount
-            if removed:
-                self._db.execute("UPDATE boards SET updated = ? WHERE id = ?", (now, board_id))
-        return removed
+        def apply(db: sqlite3.Connection, unique_ids: builtins.list[str], _now: float) -> int:
+            return sum(db.execute(f"DELETE FROM board_items WHERE board_id = ? AND file_id IN ({placeholders(len(chunk))})", (board_id, *chunk)).rowcount for chunk in chunks(unique_ids))
+
+        return self._board_membership(board_id, file_ids, apply)
 
     # endregion
 
@@ -873,14 +825,13 @@ class GalleryIndex(SqliteStore):
     ) -> None:
         if not child_id or not parent_id or child_id == parent_id:
             return
-        with self._lock:
-            self._db.execute(
-                # an edge indexed again keeps its first time (the lists sort by it); an unchanged one is not written
-                "INSERT INTO asset_lineage (child_id, parent_id, relation, job_id, chain_id, stage_index, created) VALUES (?, ?, ?, ?, ?, ?, ?)"
-                " ON CONFLICT (child_id, parent_id, relation) DO UPDATE SET job_id = excluded.job_id, chain_id = excluded.chain_id, stage_index = excluded.stage_index"
-                " WHERE job_id IS NOT excluded.job_id OR chain_id IS NOT excluded.chain_id OR stage_index IS NOT excluded.stage_index",
-                (child_id, parent_id, relation, job_id, chain_id, stage_index, time.time()),
-            )
+        self._exec(
+            # an edge indexed again keeps its first time (the lists sort by it); an unchanged one is not written
+            "INSERT INTO asset_lineage (child_id, parent_id, relation, job_id, chain_id, stage_index, created) VALUES (?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (child_id, parent_id, relation) DO UPDATE SET job_id = excluded.job_id, chain_id = excluded.chain_id, stage_index = excluded.stage_index"
+            " WHERE job_id IS NOT excluded.job_id OR chain_id IS NOT excluded.chain_id OR stage_index IS NOT excluded.stage_index",
+            (child_id, parent_id, relation, job_id, chain_id, stage_index, time.time()),
+        )
 
     def index_job_lineage(self, job: Any, output_file_ids: Iterable[str], *, job_store: Any = None) -> int:
         """Index lineage edges linking ``output_file_ids`` to all parent assets of ``job``."""
@@ -1019,8 +970,7 @@ class GalleryIndex(SqliteStore):
         ``file_id``: a few queries per level of the walk, not per node."""
 
         self.sync()
-        with self._lock:
-            row = self._db.execute(f"SELECT {self._NODE_COLUMNS} FROM files f LEFT JOIN gallery_meta g ON g.file_id = f.id WHERE f.id = ?", (file_id,)).fetchone()
+        row = self._one(f"SELECT {self._NODE_COLUMNS} FROM files f LEFT JOIN gallery_meta g ON g.file_id = f.id WHERE f.id = ?", (file_id,))
         ancestors, own_edges = self._walk(file_id, row[6] if row else None, up=True, job_store=job_store, iso=iso)
         descendants, _ = self._walk(file_id, None, up=False, job_store=None, iso=iso)
         own_job_id, own_chain_id, own_stage_index = own_edges[0][2:5] if own_edges else (None, None, None)
@@ -1031,11 +981,10 @@ class GalleryIndex(SqliteStore):
         seen_siblings: set[str] = {file_id}
         effective_job_id = item_node["job_id"]
         if effective_job_id:
-            with self._lock:
-                same_job_rows = self._db.execute(
-                    f"SELECT {self._NODE_COLUMNS} FROM files f LEFT JOIN gallery_meta g ON g.file_id = f.id WHERE f.job_id = ? AND f.kind = 'output' AND f.id != ? ORDER BY f.created ASC",
-                    (effective_job_id, file_id),
-                ).fetchall()
+            same_job_rows = self._all(
+                f"SELECT {self._NODE_COLUMNS} FROM files f LEFT JOIN gallery_meta g ON g.file_id = f.id WHERE f.job_id = ? AND f.kind = 'output' AND f.id != ? ORDER BY f.created ASC",
+                (effective_job_id, file_id),
+            )
             for sibling in same_job_rows:
                 if sibling[0] not in seen_siblings:
                     seen_siblings.add(sibling[0])
@@ -1086,16 +1035,6 @@ def _position(cursor: str | None, *, text: bool) -> tuple[Any, int] | None:
     if not all(-(2**63) <= number < 2**63 for number in (rowid, value) if isinstance(number, int)):  # SQLite binds 64-bit integers only
         return None
     return value, rowid
-
-
-def _unique(name: str, used: set[str]) -> str:
-    base, ext = os.path.splitext(name or "image")
-    candidate, index = base + ext, 1
-    while candidate.lower() in used:
-        candidate = f"{base}-{index}{ext}"
-        index += 1
-    used.add(candidate.lower())
-    return candidate
 
 
 _indexes: AttachedStoreRegistry[FileStore, GalleryIndex] = AttachedStoreRegistry(GalleryIndex)

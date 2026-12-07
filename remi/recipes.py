@@ -12,7 +12,6 @@ import builtins
 import json
 import logging
 import secrets
-import sqlite3
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -20,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from remi.files import FileStore
-from remi.sqlite_util import AttachedStoreRegistry, SqliteStore, like_pattern, like_terms, transaction
+from remi.sqlite_util import AttachedStoreRegistry, SqliteStore, like_pattern, like_terms
 from remi.ui.errors import DomainError
 from remi.ui.sentence import Sentence
 
@@ -73,14 +72,7 @@ class Recipe:
 def recipe_json(recipe: Recipe, iso: Callable[[float | None], str | None]) -> dict[str, Any]:
     return {
         "id": recipe.id,
-        "name": recipe.name,
-        "description": recipe.description,
-        "model_family": recipe.model_family,
-        "capabilities": list(recipe.capabilities),
-        "tab": recipe.tab,
-        "core_patch": dict(recipe.core_patch),
-        "scripts_patch": {k: dict(v) for k, v in recipe.scripts_patch.items()},
-        "tags": list(recipe.tags),
+        **recipe.to_export_dict(),
         "created_at": iso(recipe.created) or "",
         "updated_at": iso(recipe.updated) or "",
     }
@@ -225,13 +217,11 @@ class RecipeStore(SqliteStore):
             self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
 
     def get(self, recipe_id: str) -> Recipe | None:
-        with self._lock:
-            row = self._db.execute(f"SELECT {_COLUMNS} FROM recipes WHERE id = ?", (recipe_id,)).fetchone()
+        row = self._one(f"SELECT {_COLUMNS} FROM recipes WHERE id = ?", (recipe_id,))
         return _row_to_recipe(row) if row is not None else None
 
     def get_by_name(self, name: str) -> Recipe | None:
-        with self._lock:
-            row = self._db.execute(f"SELECT {_COLUMNS} FROM recipes WHERE name = ?", (name.strip(),)).fetchone()
+        row = self._one(f"SELECT {_COLUMNS} FROM recipes WHERE name = ?", (name.strip(),))
         return _row_to_recipe(row) if row is not None else None
 
     @staticmethod
@@ -286,11 +276,7 @@ class RecipeStore(SqliteStore):
                 if pattern.isascii():
                     where.append("(name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR model_family LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR capabilities LIKE ? ESCAPE '\\')")
                     args.extend([pattern] * 5)
-        with self._lock:
-            rows = self._db.execute(
-                f"SELECT {_COLUMNS} FROM recipes WHERE {' AND '.join(where)} ORDER BY updated DESC, name ASC",
-                args,
-            ).fetchall()
+        rows = self._all(f"SELECT {_COLUMNS} FROM recipes WHERE {' AND '.join(where)} ORDER BY updated DESC, name ASC", args)
         return self._filter_recipes([_row_to_recipe(row) for row in rows], query=query, tag=tag, capability=capability)
 
     def _serialize_fields(
@@ -329,11 +315,11 @@ class RecipeStore(SqliteStore):
     ) -> Recipe:
         vals = self._serialize_fields(name, description, model_family, capabilities, tab, core_patch, scripts_patch, tags)
         recipe_id, now = secrets.token_hex(8), time.time()
-        with self._lock:
-            try:
-                self._db.execute(f"INSERT INTO recipes ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (recipe_id, *vals, now, now))
-            except sqlite3.IntegrityError as error:
-                raise RecipeError(Sentence("a recipe named {{name}} already exists", name=repr(vals[0])), status=409) from error
+        self._mutate_unique(
+            f"INSERT INTO recipes ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (recipe_id, *vals, now, now),
+            lambda: RecipeError(Sentence("a recipe named {{name}} already exists", name=repr(vals[0])), status=409),
+        )
         created = self.get(recipe_id)
         assert created is not None
         return created
@@ -341,38 +327,31 @@ class RecipeStore(SqliteStore):
     def update(self, recipe_id: str, changes: Mapping[str, Any]) -> Recipe:
         # read, merge and write under the lock: a concurrent update of another field is kept
         with self._lock:
-            return self._update(recipe_id, changes)
-
-    def _update(self, recipe_id: str, changes: Mapping[str, Any]) -> Recipe:
-        existing = self.get(recipe_id)
-        if existing is None:
-            raise RecipeError(Sentence("no recipe {{id}}", id=repr(recipe_id)), status=404)
-        pick = lambda k, cur: changes[k] if k in changes and changes[k] is not None else cur  # noqa: E731
-        vals = self._serialize_fields(
-            pick("name", existing.name),
-            pick("description", existing.description),
-            changes.get("model_family", existing.model_family),
-            pick("capabilities", existing.capabilities),
-            pick("tab", existing.tab),
-            pick("core_patch", existing.core_patch),
-            pick("scripts_patch", existing.scripts_patch),
-            pick("tags", existing.tags),
-        )
-        with self._lock:
-            try:
-                self._db.execute(
-                    "UPDATE recipes SET name = ?, description = ?, model_family = ?, capabilities = ?, tab = ?, core_patch = ?, scripts_patch = ?, tags = ?, updated = ? WHERE id = ?",
-                    (*vals, time.time(), recipe_id),
-                )
-            except sqlite3.IntegrityError as error:
-                raise RecipeError(Sentence("a recipe named {{name}} already exists", name=repr(vals[0])), status=409) from error
-        updated = self.get(recipe_id)
-        assert updated is not None
-        return updated
+            existing = self.get(recipe_id)
+            if existing is None:
+                raise RecipeError(Sentence("no recipe {{id}}", id=repr(recipe_id)), status=404)
+            pick = lambda k, cur: changes[k] if k in changes and changes[k] is not None else cur  # noqa: E731
+            vals = self._serialize_fields(
+                pick("name", existing.name),
+                pick("description", existing.description),
+                changes.get("model_family", existing.model_family),
+                pick("capabilities", existing.capabilities),
+                pick("tab", existing.tab),
+                pick("core_patch", existing.core_patch),
+                pick("scripts_patch", existing.scripts_patch),
+                pick("tags", existing.tags),
+            )
+            self._mutate_unique(
+                "UPDATE recipes SET name = ?, description = ?, model_family = ?, capabilities = ?, tab = ?, core_patch = ?, scripts_patch = ?, tags = ?, updated = ? WHERE id = ?",
+                (*vals, time.time(), recipe_id),
+                lambda: RecipeError(Sentence("a recipe named {{name}} already exists", name=repr(vals[0])), status=409),
+            )
+            updated = self.get(recipe_id)
+            assert updated is not None
+            return updated
 
     def delete(self, recipe_id: str) -> bool:
-        with self._lock:
-            return self._db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,)).rowcount > 0
+        return self._delete_by("recipes", "id", recipe_id)
 
     def export_all(self) -> dict[str, Any]:
         return {
@@ -392,7 +371,7 @@ class RecipeStore(SqliteStore):
         if len(items) > MAX_IMPORT_RECIPES:
             raise RecipeError(Sentence("cannot import more than {{maximum}} recipes at once", maximum=MAX_IMPORT_RECIPES))
         # one transaction: an entry that fails leaves none of the earlier ones behind
-        with self._lock, transaction(self._db):
+        with self._tx():
             return self._import_entries(items, overwrite=overwrite)
 
     def _import_entries(self, items: builtins.list[Any], *, overwrite: bool) -> dict[str, Any]:

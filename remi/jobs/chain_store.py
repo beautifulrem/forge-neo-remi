@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import secrets
-import sqlite3
 import time
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,7 +15,7 @@ from remi.files import FileStore
 from remi.jobs.queue import JobError
 from remi.jobs.store import CHAIN_SCHEMA, JobStore
 from remi.setting_values import first_non_finite
-from remi.sqlite_util import SqliteStore, build_updates, parse_json_ids, placeholders, transaction
+from remi.sqlite_util import SqliteStore, build_updates, parse_json_ids, placeholders
 from remi.ui.sentence import Sentence
 
 STAGE_KINDS = ("prompt_upsample", "generate", "refine", "finish")
@@ -293,32 +291,14 @@ class ChainStore(SqliteStore):
         with self._lock:
             self._db.executescript(CHAIN_SCHEMA)
 
-    @contextlib.contextmanager
-    def _transaction(self) -> Generator[None, None, None]:
-        """Several writes that land together or not at all (the connection
-        autocommits otherwise)."""
-
-        with self._lock, transaction(self._db, "BEGIN IMMEDIATE"):
-            yield
-
     def _insert_stages(self, chain_id: str, stages: Sequence[StageSpec]) -> None:
         for idx, spec in enumerate(stages):
             self._db.execute(
-                """
-                INSERT INTO stage_runs (chain_id, stage_index, kind, name, enabled, tab, core, scripts, config, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+                "INSERT INTO stage_runs (chain_id, stage_index, kind, name, enabled, tab, core, scripts, config, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    chain_id,
-                    idx,
-                    spec.kind,
-                    spec.name,
-                    int(spec.enabled),
-                    spec.tab,
-                    json.dumps(spec.core, ensure_ascii=False),
-                    json.dumps(spec.scripts, ensure_ascii=False),
-                    json.dumps(spec.config, ensure_ascii=False),
-                    "pending" if spec.enabled else "skipped",
+                    chain_id, idx, spec.kind, spec.name, int(spec.enabled), spec.tab,
+                    json.dumps(spec.core, ensure_ascii=False), json.dumps(spec.scripts, ensure_ascii=False),
+                    json.dumps(spec.config, ensure_ascii=False), "pending" if spec.enabled else "skipped",
                 ),
             )
 
@@ -329,56 +309,23 @@ class ChainStore(SqliteStore):
         if not stages:
             return stages
         rows = self._db.execute(
-            f"""
-            SELECT chain_id, stage_index, kind, name, enabled, tab, core, scripts, config,
-                   status, stage_hash, cached, job_id, output_file_ids, output_prompt,
-                   infotext, error, started, finished
-            FROM stage_runs WHERE chain_id IN ({",".join("?" * len(stages))}) ORDER BY chain_id, stage_index ASC
-            """,
+            "SELECT chain_id, stage_index, kind, name, enabled, tab, core, scripts, config, status, stage_hash, cached, job_id, output_file_ids, output_prompt, infotext, error, started, finished "
+            f"FROM stage_runs WHERE chain_id IN ({placeholders(len(stages))}) ORDER BY chain_id, stage_index ASC",
             list(stages),
         ).fetchall()
         for row in rows:
             stages[row[0]].append(
                 StageRun(
-                    chain_id=row[0],
-                    index=int(row[1]),
-                    kind=row[2],
-                    name=row[3],
-                    enabled=bool(row[4]),
-                    tab=row[5],
-                    core=json.loads(row[6]),
-                    scripts=json.loads(row[7]),
-                    config=json.loads(row[8]),
-                    status=row[9],
-                    stage_hash=row[10],
-                    cached=bool(row[11]),
-                    job_id=row[12],
-                    output_file_ids=json.loads(row[13]),
-                    output_prompt=row[14],
-                    infotext=row[15],
-                    error=row[16],
-                    started=row[17],
-                    finished=row[18],
+                    row[0], int(row[1]), row[2], row[3], bool(row[4]), row[5],
+                    json.loads(row[6]), json.loads(row[7]), json.loads(row[8]),
+                    row[9], row[10], bool(row[11]), row[12], json.loads(row[13]),
+                    row[14], row[15], row[16], row[17], row[18],
                 )
             )
         return stages
 
     def _row_to_chain(self, row: tuple[Any, ...], stages: list[StageRun]) -> JobChain:
-        return JobChain(
-            id=row[0],
-            name=row[1],
-            status=row[2],
-            current_stage=int(row[3]),
-            priority=int(row[4]),
-            user=row[5],
-            model_fingerprint=row[6],
-            error=row[7],
-            created=float(row[8]),
-            updated=float(row[9]),
-            started=row[10],
-            finished=row[11],
-            stages=stages,
-        )
+        return JobChain(row[0], row[1], row[2], int(row[3]), stages, int(row[4]), row[5], row[6], row[7], float(row[8]), float(row[9]), row[10], row[11])
 
     def create_chain(
         self,
@@ -395,15 +342,11 @@ class ChainStore(SqliteStore):
         if len(stages) > MAX_STAGES:
             raise ChainError(Sentence("a chain may have at most {{maximum}} stages", maximum=MAX_STAGES), status=422)
         check_stages_finite(stages)
-        chain_id = secrets.token_hex(8)
-        now = time.time()
+        chain_id, now = secrets.token_hex(8), time.time()
         clean_name = (name or "").strip()[:200] or f"Pipeline {chain_id[:6]}"
-        with self._transaction():
-            self._db.execute(
-                """
-                INSERT INTO chains (id, name, status, current_stage, priority, user, model_fingerprint, error, created, updated)
-                VALUES (?, ?, ?, 0, ?, ?, ?, NULL, ?, ?)
-                """,
+        with self._tx() as db:
+            db.execute(
+                "INSERT INTO chains (id, name, status, current_stage, priority, user, model_fingerprint, error, created, updated) VALUES (?, ?, ?, 0, ?, ?, ?, NULL, ?, ?)",
                 (chain_id, clean_name, status, int(priority), user, model_fingerprint, now, now),
             )
             self._insert_stages(chain_id, stages)
@@ -451,49 +394,43 @@ class ChainStore(SqliteStore):
             ("started", started),
             ("finished", finished),
         ))
-        with self._lock:
-            self._db.execute(f"UPDATE chains SET {', '.join(sets)} WHERE id = ?", [*args, chain_id])
+        self._exec(f"UPDATE chains SET {', '.join(sets)} WHERE id = ?", [*args, chain_id])
         return self.get_chain(chain_id)
 
     def replace_stages(self, chain_id: str, stages: Sequence[StageSpec]) -> None:
         if not stages or len(stages) > MAX_STAGES:
             raise ChainError(Sentence("stages count must be between 1 and {{maximum}}", maximum=MAX_STAGES), status=422)
         check_stages_finite(stages)
-        with self._transaction():
-            self._db.execute("DELETE FROM stage_runs WHERE chain_id = ?", (chain_id,))
+        with self._tx() as db:
+            db.execute("DELETE FROM stage_runs WHERE chain_id = ?", (chain_id,))
             self._insert_stages(chain_id, stages)
 
     def reset_stages(self, chain_id: str) -> None:
         """Every stage back to pending (skipped when disabled), results cleared."""
 
-        with self._transaction():
-            self._db.execute(
-                """
-                UPDATE stage_runs SET status = CASE WHEN enabled THEN 'pending' ELSE 'skipped' END,
-                    stage_hash = NULL, cached = 0, job_id = NULL, output_file_ids = '[]', output_prompt = NULL,
-                    infotext = NULL, error = NULL, started = NULL, finished = NULL
-                WHERE chain_id = ?
-                """,
+        with self._tx() as db:
+            db.execute(
+                "UPDATE stage_runs SET status = CASE WHEN enabled THEN 'pending' ELSE 'skipped' END, "
+                "stage_hash = NULL, cached = 0, job_id = NULL, output_file_ids = '[]', output_prompt = NULL, "
+                "infotext = NULL, error = NULL, started = NULL, finished = NULL WHERE chain_id = ?",
                 (chain_id,),
             )
-            self._db.execute("UPDATE chains SET updated = ? WHERE id = ?", (time.time(), chain_id))
+            db.execute("UPDATE chains SET updated = ? WHERE id = ?", (time.time(), chain_id))
 
     def get_forced(self, chain_id: str) -> set[int]:
         """Stages a re-run must execute even when their output is cached."""
 
-        with self._lock:
-            row = self._db.execute("SELECT stages FROM chain_force WHERE chain_id = ?", (chain_id,)).fetchone()
-        return {int(i) for i in json.loads(row[0])} if row else set()
+        raw = self._scalar("SELECT stages FROM chain_force WHERE chain_id = ?", (chain_id,))
+        return {int(i) for i in json.loads(raw)} if raw else set()
 
     def set_forced(self, chain_id: str, stages: set[int]) -> None:
-        with self._lock:
-            if stages:
-                self._db.execute(
-                    "INSERT INTO chain_force (chain_id, stages) VALUES (?, ?) ON CONFLICT(chain_id) DO UPDATE SET stages = excluded.stages",
-                    (chain_id, json.dumps(sorted(stages))),
-                )
-            else:
-                self._db.execute("DELETE FROM chain_force WHERE chain_id = ?", (chain_id,))
+        if stages:
+            self._exec(
+                "INSERT INTO chain_force (chain_id, stages) VALUES (?, ?) ON CONFLICT(chain_id) DO UPDATE SET stages = excluded.stages",
+                (chain_id, json.dumps(sorted(stages))),
+            )
+        else:
+            self._delete_by("chain_force", "chain_id", chain_id)
 
     def update_stage(
         self,
@@ -525,40 +462,25 @@ class ChainStore(SqliteStore):
         ))
         if not sets:
             return
-        with self._transaction():
-            self._db.execute(f"UPDATE stage_runs SET {', '.join(sets)} WHERE chain_id = ? AND stage_index = ?", [*args, chain_id, int(stage_index)])
-            self._db.execute("UPDATE chains SET updated = ? WHERE id = ?", (time.time(), chain_id))
+        with self._tx() as db:
+            db.execute(f"UPDATE stage_runs SET {', '.join(sets)} WHERE chain_id = ? AND stage_index = ?", [*args, chain_id, int(stage_index)])
+            db.execute("UPDATE chains SET updated = ? WHERE id = ?", (time.time(), chain_id))
 
     def find_stage_by_job(self, job_id: str) -> tuple[str, int] | None:
-        with self._lock:
-            row = self._db.execute("SELECT chain_id, stage_index FROM stage_runs WHERE job_id = ?", (job_id,)).fetchone()
+        row = self._one("SELECT chain_id, stage_index FROM stage_runs WHERE job_id = ?", (job_id,))
         return (row[0], int(row[1])) if row is not None else None
 
     def delete_chain(self, chain_id: str) -> bool:
-        with self._transaction():
-            self._db.execute("DELETE FROM stage_runs WHERE chain_id = ?", (chain_id,))
-            self._db.execute("DELETE FROM chain_force WHERE chain_id = ?", (chain_id,))
-            return self._db.execute("DELETE FROM chains WHERE id = ?", (chain_id,)).rowcount > 0
+        with self._tx() as db:
+            db.execute("DELETE FROM stage_runs WHERE chain_id = ?", (chain_id,))
+            db.execute("DELETE FROM chain_force WHERE chain_id = ?", (chain_id,))
+            return db.execute("DELETE FROM chains WHERE id = ?", (chain_id,)).rowcount > 0
 
     # region Stage cache
 
     def get_cached(self, stage_hash: str) -> CachedStageOutput | None:
-        with self._lock:
-            row = self._db.execute(
-                "SELECT stage_hash, kind, output_file_ids, output_prompt, infotext, job_id, created FROM stage_cache WHERE stage_hash = ?",
-                (stage_hash,),
-            ).fetchone()
-        if row is None:
-            return None
-        return CachedStageOutput(
-            stage_hash=row[0],
-            kind=row[1],
-            output_file_ids=tuple(json.loads(row[2])),
-            output_prompt=row[3],
-            infotext=row[4],
-            job_id=row[5],
-            created=float(row[6]),
-        )
+        row = self._one("SELECT stage_hash, kind, output_file_ids, output_prompt, infotext, job_id, created FROM stage_cache WHERE stage_hash = ?", (stage_hash,))
+        return CachedStageOutput(row[0], row[1], tuple(json.loads(row[2])), row[3], row[4], row[5], float(row[6])) if row is not None else None
 
     def cached_file_ids(self) -> set[str]:
         """Output file ids currently referenced by ``stage_cache`` entries."""
@@ -576,26 +498,19 @@ class ChainStore(SqliteStore):
         job_id: str | None = None,
         max_entries: int = MAX_STAGE_CACHE_ENTRIES,
     ) -> None:
-        with self._transaction():
-            self._db.execute(
-                """
-                INSERT OR REPLACE INTO stage_cache (stage_hash, kind, output_file_ids, output_prompt, infotext, job_id, created)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
+        with self._tx() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO stage_cache (stage_hash, kind, output_file_ids, output_prompt, infotext, job_id, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (stage_hash, kind, json.dumps(list(output_file_ids), ensure_ascii=False), output_prompt, infotext, job_id, time.time()),
             )
             if max_entries > 0:
-                self._db.execute(
-                    "DELETE FROM stage_cache WHERE stage_hash NOT IN (SELECT stage_hash FROM stage_cache ORDER BY created DESC LIMIT ?)",
-                    (int(max_entries),),
-                )
+                db.execute("DELETE FROM stage_cache WHERE stage_hash NOT IN (SELECT stage_hash FROM stage_cache ORDER BY created DESC LIMIT ?)", (int(max_entries),))
 
     def touch_cached(self, stage_hash: str, when: float) -> None:
         """A pipeline reused this entry at ``when``: its ``created`` is the
         last use from now on, so :meth:`prune_cache` keeps the entries in use."""
 
-        with self._lock:
-            self._db.execute("UPDATE stage_cache SET created = ? WHERE stage_hash = ?", (when, stage_hash))
+        self._exec("UPDATE stage_cache SET created = ? WHERE stage_hash = ?", (when, stage_hash))
 
     def prune_cache(
         self,
@@ -608,39 +523,26 @@ class ChainStore(SqliteStore):
         ``max_entries``, and (when ``files`` is given) drop entries whose outputs
         were deleted from disk/index."""
 
-        with self._transaction():
-            removed = self._db.execute("DELETE FROM stage_cache WHERE created < ?", (older_than,)).rowcount
+        with self._tx() as db:
+            removed = db.execute("DELETE FROM stage_cache WHERE created < ?", (older_than,)).rowcount
             if max_entries > 0:
-                removed += self._db.execute(
-                    "DELETE FROM stage_cache WHERE stage_hash NOT IN (SELECT stage_hash FROM stage_cache ORDER BY created DESC LIMIT ?)",
-                    (int(max_entries),),
-                ).rowcount
+                removed += db.execute("DELETE FROM stage_cache WHERE stage_hash NOT IN (SELECT stage_hash FROM stage_cache ORDER BY created DESC LIMIT ?)", (int(max_entries),)).rowcount
             if files is not None:
-                rows = self._db.execute("SELECT stage_hash, kind, output_file_ids FROM stage_cache WHERE kind != 'prompt_upsample'").fetchall()
                 dead: list[tuple[str]] = []
-                all_ids: list[str] = []
                 parsed: list[tuple[str, list[str]]] = []
-                for stage_hash, _kind, raw_ids in rows:
+                for stage_hash, raw_ids in db.execute("SELECT stage_hash, output_file_ids FROM stage_cache WHERE kind != 'prompt_upsample'").fetchall():
                     try:
                         ids = json.loads(raw_ids or "[]")
                     except ValueError:
+                        ids = None
+                    if not isinstance(ids, list) or not ids or not all(isinstance(fid, str) for fid in ids):
                         dead.append((stage_hash,))
-                        continue
-                    if not isinstance(ids, list) or not ids:
-                        dead.append((stage_hash,))
-                        continue
-                    str_ids = [fid for fid in ids if isinstance(fid, str)]
-                    if len(str_ids) != len(ids):
-                        dead.append((stage_hash,))
-                        continue
-                    parsed.append((stage_hash, str_ids))
-                    all_ids.extend(str_ids)
-                present = files.get_many(all_ids) if all_ids else {}
-                for stage_hash, str_ids in parsed:
-                    if not all(fid in present for fid in str_ids):
-                        dead.append((stage_hash,))
+                    else:
+                        parsed.append((stage_hash, ids))
+                present = files.get_many([fid for _, ids in parsed for fid in ids]) if parsed else {}
+                dead.extend((stage_hash,) for stage_hash, ids in parsed if not all(fid in present for fid in ids))
                 if dead:
-                    removed += self._db.executemany("DELETE FROM stage_cache WHERE stage_hash = ?", dead).rowcount
+                    removed += db.executemany("DELETE FROM stage_cache WHERE stage_hash = ?", dead).rowcount
         return removed
 
     # endregion
@@ -648,29 +550,15 @@ class ChainStore(SqliteStore):
     # region Chain templates
 
     def _row_to_template(self, row: tuple[Any, ...]) -> ChainTemplate:
-        raw_stages = json.loads(row[4])
-        stages = [StageSpec.from_mapping(item, idx) for idx, item in enumerate(raw_stages)]
-        return ChainTemplate(
-            id=row[0],
-            name=row[1],
-            description=row[2],
-            model_family=row[3],
-            stages=stages,
-            tags=json.loads(row[5]),
-            created=float(row[6]),
-            updated=float(row[7]),
-        )
+        return ChainTemplate(row[0], row[1], row[2], row[3], [StageSpec.from_mapping(item, idx) for idx, item in enumerate(json.loads(row[4]))], json.loads(row[5]), float(row[6]), float(row[7]))
 
     _TEMPLATE_COLS = "id, name, description, model_family, stages, tags, created, updated"
 
     def list_templates(self) -> list[ChainTemplate]:
-        with self._lock:
-            rows = self._db.execute(f"SELECT {self._TEMPLATE_COLS} FROM chain_templates ORDER BY updated DESC, name ASC").fetchall()
-        return [self._row_to_template(row) for row in rows]
+        return [self._row_to_template(row) for row in self._all(f"SELECT {self._TEMPLATE_COLS} FROM chain_templates ORDER BY updated DESC, name ASC")]
 
     def get_template(self, template_id: str) -> ChainTemplate | None:
-        with self._lock:
-            row = self._db.execute(f"SELECT {self._TEMPLATE_COLS} FROM chain_templates WHERE id = ?", (template_id,)).fetchone()
+        row = self._one(f"SELECT {self._TEMPLATE_COLS} FROM chain_templates WHERE id = ?", (template_id,))
         return self._row_to_template(row) if row is not None else None
 
     def create_template(
@@ -688,36 +576,24 @@ class ChainStore(SqliteStore):
         if not stages or len(stages) > MAX_STAGES:
             raise ChainError(Sentence("template must contain 1..{{maximum}} stages", maximum=MAX_STAGES), status=422)
         check_stages_finite(stages)
-        template_id = secrets.token_hex(8)
-        now = time.time()
+        template_id, now = secrets.token_hex(8), time.time()
         clean_tags = list(dict.fromkeys(str(t).strip() for t in tags if str(t).strip()))
-        with self._lock:
-            try:
-                self._db.execute(
-                    """
-                    INSERT INTO chain_templates (id, name, description, model_family, stages, tags, created, updated)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        template_id,
-                        clean_name[:200],
-                        (description or "").strip()[:2000],
-                        model_family.strip() if isinstance(model_family, str) and model_family.strip() else None,
-                        json.dumps([spec.to_dict() for spec in stages], ensure_ascii=False),
-                        json.dumps(clean_tags, ensure_ascii=False),
-                        now,
-                        now,
-                    ),
-                )
-            except sqlite3.IntegrityError as error:
-                raise ChainError(Sentence("a chain template named {{name}} already exists", name=repr(clean_name)), status=409) from error
+        self._mutate_unique(
+            "INSERT INTO chain_templates (id, name, description, model_family, stages, tags, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                template_id, clean_name[:200], (description or "").strip()[:2000],
+                model_family.strip() if isinstance(model_family, str) and model_family.strip() else None,
+                json.dumps([spec.to_dict() for spec in stages], ensure_ascii=False),
+                json.dumps(clean_tags, ensure_ascii=False), now, now,
+            ),
+            lambda: ChainError(Sentence("a chain template named {{name}} already exists", name=repr(clean_name)), status=409),
+        )
         tmpl = self.get_template(template_id)
         assert tmpl is not None
         return tmpl
 
     def delete_template(self, template_id: str) -> bool:
-        with self._lock:
-            return self._db.execute("DELETE FROM chain_templates WHERE id = ?", (template_id,)).rowcount > 0
+        return self._delete_by("chain_templates", "id", template_id)
 
     # endregion
 

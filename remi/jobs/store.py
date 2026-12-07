@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from remi.jobs.texts import NOT_REPLAYABLE, SERVER_STOPPED
-from remi.sqlite_util import SqliteStore, ensure_columns, like_terms, parse_json_ids, place_between, placeholders, transaction, walk_strings
+from remi.sqlite_util import SqliteStore, build_updates, ensure_columns, like_terms, parse_json_ids, place_between, placeholders, walk_strings
 
 QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, INTERRUPTED = "queued", "running", "completed", "failed", "cancelled", "interrupted"
 STATUSES = (QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, INTERRUPTED)
@@ -216,10 +216,10 @@ class JobStore(SqliteStore):
         job_id = secrets.token_hex(8)
         if job.status in (QUEUED, RUNNING) and not job.replayable:
             job = replace(job, status=CANCELLED, finished=job.finished or time.time())
-        with self._lock, transaction(self._db):
+        with self._tx() as db:
             cols = _COLUMNS.replace("id, seq, ", "", 1)
-            cursor = self._db.execute(
-                f"INSERT INTO jobs ({cols}, id) VALUES ({', '.join('?' * (len(_COLUMNS.split(', ')) - 1))})",
+            cursor = db.execute(
+                f"INSERT INTO jobs ({cols}, id) VALUES ({placeholders(len(_COLUMNS.split(', ')) - 1)})",
                 (
                     job.tab, json.dumps(job.core), json.dumps(job.scripts), job.layout_hash, job.schema_version, int(job.priority), 0.0, job.status,
                     job.created or time.time(), job.started, job.finished, json.dumps(job.outputs or []), job.infotext, job.error,
@@ -229,14 +229,14 @@ class JobStore(SqliteStore):
             )
             seq = cursor.lastrowid
             assert seq is not None
-            self._db.execute("UPDATE jobs SET position = ? WHERE seq = ?", (self._tail_position(seq, int(job.priority)), seq))
+            db.execute("UPDATE jobs SET position = ? WHERE seq = ?", (self._tail_position(seq, int(job.priority)), seq))
             if after:
-                anchor = self._db.execute("SELECT position, priority FROM jobs WHERE id = ? AND status = ?", (after, QUEUED)).fetchone()
+                anchor = db.execute("SELECT position, priority FROM jobs WHERE id = ? AND status = ?", (after, QUEUED)).fetchone()
                 if anchor is not None:
-                    self._db.execute("UPDATE jobs SET priority = ? WHERE seq = ?", (anchor[1], seq))
+                    db.execute("UPDATE jobs SET priority = ? WHERE seq = ?", (anchor[1], seq))
                     self._place(job_id, anchor[1], after, None)
             if imported is not None:
-                self._db.execute("INSERT OR REPLACE INTO imports (source, source_id, job_id) VALUES (?, ?, ?)", (*imported, job_id))
+                db.execute("INSERT OR REPLACE INTO imports (source, source_id, job_id) VALUES (?, ?, ?)", (*imported, job_id))
         created = self.get(job_id)
         assert created is not None
         return created
@@ -278,8 +278,7 @@ class JobStore(SqliteStore):
         return self._fetch(f"SELECT {_COLUMNS} FROM jobs WHERE status = ? ORDER BY {_QUEUE_ORDER}", (QUEUED,))
 
     def count(self, status: str = QUEUED) -> int:
-        with self._lock:
-            return self._db.execute("SELECT COUNT(*) FROM jobs WHERE status = ?", (status,)).fetchone()[0]
+        return int(self._scalar("SELECT COUNT(*) FROM jobs WHERE status = ?", (status,), 0))
 
     def claim_next(self) -> Job | None:
         """Mark the first queued job running and return it. A queued job
@@ -287,15 +286,15 @@ class JobStore(SqliteStore):
         them cancelled) is cancelled on the way, so the queue never counts
         a job it will not run."""
 
-        with self._lock, transaction(self._db):
-            self._db.execute(
+        with self._tx() as db:
+            db.execute(
                 "UPDATE jobs SET status = ?, finished = ?, error = COALESCE(error, ?) WHERE status = ? AND replayable = 0",
                 (CANCELLED, time.time(), NOT_REPLAYABLE, QUEUED),
             )
-            row = self._db.execute(f"SELECT id FROM jobs WHERE status = ? ORDER BY {_QUEUE_ORDER} LIMIT 1", (QUEUED,)).fetchone()
+            row = db.execute(f"SELECT id FROM jobs WHERE status = ? ORDER BY {_QUEUE_ORDER} LIMIT 1", (QUEUED,)).fetchone()
             if row is None:
                 return None
-            self._db.execute("UPDATE jobs SET status = ?, started = ? WHERE id = ?", (RUNNING, time.time(), row[0]))
+            db.execute("UPDATE jobs SET status = ?, started = ? WHERE id = ?", (RUNNING, time.time(), row[0]))
             return self.get(row[0])
 
     def finish(self, job_id: str, status: str, *, outputs: list[dict] | None = None, infotext: str | None = None, error: str | None = None, errors: list[dict] | None = None, warnings: list[dict] | None = None) -> Job | None:
@@ -303,33 +302,38 @@ class JobStore(SqliteStore):
 
         if status not in FINISHED:
             raise ValueError(f"not a final status: {status}")
-        with self._lock, transaction(self._db):
-            self._db.execute(
+        with self._tx() as db:
+            db.execute(
                 "UPDATE jobs SET status = ?, finished = ?, outputs = ?, infotext = ?, error = ?, errors = ? WHERE id = ?",
                 (status, time.time(), json.dumps(outputs or []), infotext, error, json.dumps(errors) if errors else None, job_id),
             )
             if warnings:
-                row = self._db.execute("SELECT meta FROM jobs WHERE id = ?", (job_id,)).fetchone()
+                row = db.execute("SELECT meta FROM jobs WHERE id = ?", (job_id,)).fetchone()
                 meta = json.loads(row[0]) if row and row[0] else {}
-                self._db.execute("UPDATE jobs SET meta = ? WHERE id = ?", (json.dumps({**meta, "warnings": warnings}), job_id))
+                db.execute("UPDATE jobs SET meta = ? WHERE id = ?", (json.dumps({**meta, "warnings": warnings}), job_id))
         return self.get(job_id)
 
     def cancel_queued(self, job_id: str) -> bool:
-        with self._lock:
-            cursor = self._db.execute("UPDATE jobs SET status = ?, finished = ? WHERE id = ? AND status = ?", (CANCELLED, time.time(), job_id, QUEUED))
-            return cursor.rowcount > 0
+        return self._exec("UPDATE jobs SET status = ?, finished = ? WHERE id = ? AND status = ?", (CANCELLED, time.time(), job_id, QUEUED)) > 0
 
     def delete(self, job_id: str) -> bool:
-        with self._lock:
-            return self._db.execute("DELETE FROM jobs WHERE id = ? AND status != ?", (job_id, RUNNING)).rowcount > 0
+        return self._exec("DELETE FROM jobs WHERE id = ? AND status != ?", (job_id, RUNNING)) > 0
 
     def update(self, job_id: str, *, priority: int | None = None, forever: bool | None = None) -> Job | None:
-        with self._lock, transaction(self._db):
-            if priority is not None:
-                self._db.execute("UPDATE jobs SET priority = ? WHERE id = ?", (int(priority), job_id))
-            if forever is not None:
-                self._db.execute("UPDATE jobs SET forever = ? WHERE id = ?", (int(forever), job_id))
+        sets, args = build_updates((
+            ("priority", int(priority) if priority is not None else ...),
+            ("forever", int(forever) if forever is not None else ...),
+        ))
+        if sets:
+            self._exec(f"UPDATE jobs SET {', '.join(sets)} WHERE id = ?", (*args, job_id))
         return self.get(job_id)
+
+    def _requeue(self, job: Job, *, forever: bool, meta: dict | None) -> Job:
+        return self.add(
+            job.tab, job.core, job.scripts,
+            priority=job.priority, layout_hash=job.layout_hash, schema_version=job.schema_version,
+            summary=job.summary, forever=forever, user=job.user, retry_of=job.id, meta=meta,
+        )
 
     def requeue_forever(self, job_id: str) -> Job | None:
         """Queue a copy of ``job_id`` if it is still marked generate-forever
@@ -339,7 +343,7 @@ class JobStore(SqliteStore):
             job = self.get(job_id)
             if job is None or not job.forever:
                 return None
-            return self.add(job.tab, job.core, job.scripts, priority=job.priority, layout_hash=job.layout_hash, schema_version=job.schema_version, summary=job.summary, forever=True, user=job.user, retry_of=job.id, meta={"upscale_from": job.meta["upscale_from"]} if job.meta.get("upscale_from") else None)
+            return self._requeue(job, forever=True, meta={"upscale_from": job.meta["upscale_from"]} if job.meta.get("upscale_from") else None)
 
     def requeue_failed(self, job: Job, meta: dict) -> Job:
         """Queue a failed ``job`` again, marked generate-forever only if it
@@ -347,12 +351,10 @@ class JobStore(SqliteStore):
 
         with self._lock:
             current = self.get(job.id)
-            forever = bool(current and current.forever)
-            return self.add(job.tab, job.core, job.scripts, priority=job.priority, layout_hash=job.layout_hash, schema_version=job.schema_version, summary=job.summary, forever=forever, user=job.user, retry_of=job.id, meta=meta)
+            return self._requeue(job, forever=bool(current and current.forever), meta=meta)
 
     def clear_forever(self) -> int:
-        with self._lock:
-            return self._db.execute("UPDATE jobs SET forever = 0 WHERE forever = 1").rowcount
+        return self._exec("UPDATE jobs SET forever = 0 WHERE forever = 1")
 
     def reorder(self, ids: list[str]) -> None:
         """Reorder selected queued jobs within the slots they already occupy in each priority."""
@@ -360,14 +362,14 @@ class JobStore(SqliteStore):
         ids = list(dict.fromkeys(ids))[:MAX_REORDER]
         if not ids:
             return
-        with self._lock, transaction(self._db):
-            rows = self._db.execute(f"SELECT id, priority, position FROM jobs WHERE status = ? AND id IN ({','.join('?' * len(ids))}) ORDER BY position DESC", (QUEUED, *ids))
+        with self._tx() as db:
+            rows = db.execute(f"SELECT id, priority, position FROM jobs WHERE status = ? AND id IN ({placeholders(len(ids))}) ORDER BY position DESC", (QUEUED, *ids))
             priorities: dict[str, int] = {}
             positions: dict[int, list[float]] = {}
             for job_id, priority, position in rows:
                 priorities[job_id] = priority
                 positions.setdefault(priority, []).append(position)
-            self._db.executemany(
+            db.executemany(
                 "UPDATE jobs SET position = ? WHERE id = ?",
                 [(positions[priorities[job_id]].pop(), job_id) for job_id in ids if job_id in priorities],
             )
@@ -379,13 +381,13 @@ class JobStore(SqliteStore):
         started meanwhile); with neither, only the priority changes. False
         when ``job_id`` is not queued."""
 
-        with self._lock, transaction(self._db):
-            row = self._db.execute("SELECT priority FROM jobs WHERE id = ? AND status = ?", (job_id, QUEUED)).fetchone()
+        with self._tx() as db:
+            row = db.execute("SELECT priority FROM jobs WHERE id = ? AND status = ?", (job_id, QUEUED)).fetchone()
             if row is None:
                 return False
             group = row[0] if priority is None else int(priority)
             if priority is not None:
-                self._db.execute("UPDATE jobs SET priority = ? WHERE id = ?", (group, job_id))
+                db.execute("UPDATE jobs SET priority = ? WHERE id = ?", (group, job_id))
             self._place(job_id, group, after, before)
             return True
 
@@ -443,10 +445,7 @@ class JobStore(SqliteStore):
 
     def set_starred(self, ids: list[str], starred: bool) -> int:
         ids = list(dict.fromkeys(ids))[:MAX_REORDER]
-        if not ids:
-            return 0
-        with self._lock:
-            return self._db.execute(f"UPDATE jobs SET starred = ? WHERE id IN ({placeholders(len(ids))})", (int(starred), *ids)).rowcount
+        return self._exec(f"UPDATE jobs SET starred = ? WHERE id IN ({placeholders(len(ids))})", (int(starred), *ids)) if ids else 0
 
     def starred_output_ids(self) -> set[str]:
         """The output file ids of the starred jobs (kept, saved or not, by the
@@ -457,11 +456,10 @@ class JobStore(SqliteStore):
     def update_params(self, job_id: str, core: dict, scripts: dict, *, layout_hash: str, schema_version: int, summary: str) -> Job | None:
         """Replace a queued job's parameters; None when it is not queued (any more)."""
 
-        with self._lock:
-            changed = self._db.execute(
-                "UPDATE jobs SET core = ?, scripts = ?, layout_hash = ?, schema_version = ?, summary = ? WHERE id = ? AND status = ?",
-                (json.dumps(core), json.dumps(scripts), layout_hash, schema_version, summary, job_id, QUEUED),
-            ).rowcount
+        changed = self._exec(
+            "UPDATE jobs SET core = ?, scripts = ?, layout_hash = ?, schema_version = ?, summary = ? WHERE id = ? AND status = ?",
+            (json.dumps(core), json.dumps(scripts), layout_hash, schema_version, summary, job_id, QUEUED),
+        )
         return self.get(job_id) if changed else None
 
     def clear_finished(self, *, keep_starred: bool = True, before: float | None = None) -> int:
@@ -469,27 +467,21 @@ class JobStore(SqliteStore):
         with ``before``, only those that finished before that time)."""
 
         args: list[Any] = sorted(FINISHED)
-        with self._lock:
-            sql = f"DELETE FROM jobs WHERE status IN ({','.join('?' * len(FINISHED))})"
-            if keep_starred:
-                sql += " AND starred = 0"
-            if before is not None:
-                sql += " AND COALESCE(finished, created) < ?"
-                args.append(before)
-            return self._db.execute(sql, tuple(args)).rowcount
+        sql = f"DELETE FROM jobs WHERE status IN ({placeholders(len(FINISHED))})" + (" AND starred = 0" if keep_starred else "")
+        if before is not None:
+            sql += " AND COALESCE(finished, created) < ?"
+            args.append(before)
+        return self._exec(sql, args)
 
     def imported_job(self, source: str, source_id: str) -> str | None:
         """The job an importer made of ``source_id`` (while it exists)."""
 
-        with self._lock:
-            row = self._db.execute("SELECT imports.job_id FROM imports JOIN jobs ON jobs.id = imports.job_id WHERE source = ? AND source_id = ?", (source, source_id)).fetchone()
-        return row[0] if row else None
+        return self._scalar("SELECT imports.job_id FROM imports JOIN jobs ON jobs.id = imports.job_id WHERE source = ? AND source_id = ?", (source, source_id))
 
     def recover(self) -> int:
         """Mark jobs left running by a previous process interrupted."""
 
-        with self._lock:
-            return self._db.execute("UPDATE jobs SET status = ?, finished = ?, error = ? WHERE status = ?", (INTERRUPTED, time.time(), SERVER_STOPPED, RUNNING)).rowcount
+        return self._exec("UPDATE jobs SET status = ?, finished = ?, error = ? WHERE status = ?", (INTERRUPTED, time.time(), SERVER_STOPPED, RUNNING))
 
     def referenced_strings(self) -> set[str]:
         """Every string value in the queued jobs' parameters, the unfinished
@@ -499,11 +491,9 @@ class JobStore(SqliteStore):
         found: set[str] = set()
         for job in self._fetch(f"SELECT {_COLUMNS} FROM jobs WHERE status IN (?, ?)", (QUEUED, RUNNING)):
             found.update(walk_strings((job.core, job.scripts, job.meta.get("upscale_from"))))
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT sr.core, sr.scripts, sr.config, sr.output_file_ids FROM stage_runs sr JOIN chains c ON c.id = sr.chain_id WHERE c.status IN ('queued', 'running', 'paused')"
-            ).fetchall()
-            rows += self._db.execute("SELECT stages FROM chain_templates").fetchall()
+        rows = self._all(
+            "SELECT sr.core, sr.scripts, sr.config, sr.output_file_ids FROM stage_runs sr JOIN chains c ON c.id = sr.chain_id WHERE c.status IN ('queued', 'running', 'paused')"
+        ) + self._all("SELECT stages FROM chain_templates")
         for row in rows:
             for raw in row:
                 try:

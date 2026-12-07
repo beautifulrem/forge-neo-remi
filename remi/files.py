@@ -115,37 +115,34 @@ class Sniffed:
     ext: str
 
 
+_MAGIC_PREFIXES: tuple[tuple[bytes | tuple[bytes, ...], Sniffed], ...] = (
+    (b"\x89PNG\r\n\x1a\n", Sniffed("image", "image/png", ".png")),
+    (b"\xff\xd8\xff", Sniffed("image", "image/jpeg", ".jpg")),
+    ((b"GIF87a", b"GIF89a"), Sniffed("image", "image/gif", ".gif")),
+    (b"BM", Sniffed("image", "image/bmp", ".bmp")),
+    ((b"II*\x00", b"MM\x00*"), Sniffed("image", "image/tiff", ".tif")),
+    ((b"\xff\x0a", b"\x00\x00\x00\x0cJXL \r\n\x87\n"), Sniffed("image", "image/jxl", ".jxl")),
+    (b"\x1aE\xdf\xa3", Sniffed("video", "video/webm", ".webm")),
+)
+_RIFF_TYPES = {b"WEBP": Sniffed("image", "image/webp", ".webp"), b"AVI ": Sniffed("video", "video/x-msvideo", ".avi")}
+_FTYP_BRANDS = {
+    **dict.fromkeys((b"avif", b"avis"), Sniffed("image", "image/avif", ".avif")),
+    **dict.fromkeys((b"heic", b"heix", b"mif1", b"msf1"), Sniffed("image", "image/heic", ".heic")),
+    b"qt  ": Sniffed("video", "video/quicktime", ".mov"),
+}
+
+
 def sniff(head: bytes, name: str = "") -> Sniffed | None:
     """The content type of a file from its first bytes (``name`` only
     disambiguates plain text). None: not a type the WebUI accepts."""
 
-    if head.startswith(b"\x89PNG\r\n\x1a\n"):
-        return Sniffed("image", "image/png", ".png")
-    if head.startswith(b"\xff\xd8\xff"):
-        return Sniffed("image", "image/jpeg", ".jpg")
-    if head[:6] in (b"GIF87a", b"GIF89a"):
-        return Sniffed("image", "image/gif", ".gif")
-    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return Sniffed("image", "image/webp", ".webp")
-    if head[:4] == b"RIFF" and head[8:12] == b"AVI ":
-        return Sniffed("video", "video/x-msvideo", ".avi")
-    if head.startswith(b"BM"):
-        return Sniffed("image", "image/bmp", ".bmp")
-    if head[:4] in (b"II*\x00", b"MM\x00*"):
-        return Sniffed("image", "image/tiff", ".tif")
-    if head.startswith((b"\xff\x0a", b"\x00\x00\x00\x0cJXL \r\n\x87\n")):
-        return Sniffed("image", "image/jxl", ".jxl")
+    if head[:4] == b"RIFF" and (riff := _RIFF_TYPES.get(head[8:12])):
+        return riff
+    for prefix, sniffed in _MAGIC_PREFIXES:
+        if head.startswith(prefix):
+            return sniffed
     if head[4:8] == b"ftyp":
-        brand = head[8:12]
-        if brand in (b"avif", b"avis"):
-            return Sniffed("image", "image/avif", ".avif")
-        if brand in (b"heic", b"heix", b"mif1", b"msf1"):
-            return Sniffed("image", "image/heic", ".heic")
-        if brand == b"qt  ":
-            return Sniffed("video", "video/quicktime", ".mov")
-        return Sniffed("video", "video/mp4", ".mp4")
-    if head.startswith(b"\x1aE\xdf\xa3"):
-        return Sniffed("video", "video/webm", ".webm")
+        return _FTYP_BRANDS.get(head[8:12], Sniffed("video", "video/mp4", ".mp4"))
     if len(head) >= 9 and head[8:9] == b"{" and int.from_bytes(head[:8], "little") < 100 * 1024 * 1024:
         return Sniffed("model", "application/octet-stream", ".safetensors")
     ext = os.path.splitext(name)[1].lower()
@@ -262,9 +259,7 @@ class FileStore(SqliteStore):
 
         if not isinstance(file_id, str) or not ID_RE.match(file_id):
             return None
-        with self._lock:
-            record = self._record(self._db.execute(f"SELECT {_COLUMNS} FROM files WHERE id = ?", (file_id,)).fetchone())
-        return self._valid_record(record)
+        return self._valid_record(self._record(self._one(f"SELECT {_COLUMNS} FROM files WHERE id = ?", (file_id,))))
 
     def get_many(self, file_ids: Iterable[str]) -> dict[str, FileRecord]:
         """The records of those ``file_ids`` whose files still exist (as
@@ -290,8 +285,7 @@ class FileStore(SqliteStore):
         return record
 
     def _by_path(self, kind: str, path: str) -> FileRecord | None:
-        with self._lock:
-            return self._record(self._db.execute(f"SELECT {_COLUMNS} FROM files WHERE kind = ? AND path = ?", (kind, path)).fetchone())
+        return self._record(self._one(f"SELECT {_COLUMNS} FROM files WHERE kind = ? AND path = ?", (kind, path)))
 
     def _output_at(self, path: str) -> FileRecord | None:
         """The output record of the file at ``path``, also when it is stored
@@ -302,15 +296,13 @@ class FileStore(SqliteStore):
         record = self._by_path("output", path)
         if record is not None:
             return record
-        with self._lock:
-            rows = self._db.execute(f"SELECT {_COLUMNS} FROM files WHERE path = ? COLLATE NOCASE AND kind = 'output'", (path,)).fetchall()
+        rows = self._all(f"SELECT {_COLUMNS} FROM files WHERE path = ? COLLATE NOCASE AND kind = 'output'", (path,))
         return next((record for record in map(self._record, rows) if record is not None and _same_file(record.path, path)), None)
 
     def _removed_as(self, path: str) -> list[str]:
         """The ``removed`` rows naming the file at ``path``, under its spelling or another."""
 
-        with self._lock:
-            rows = [row[0] for row in self._db.execute("SELECT path FROM removed WHERE path = ? COLLATE NOCASE", (path,)).fetchall()]
+        rows = [row[0] for row in self._all("SELECT path FROM removed WHERE path = ? COLLATE NOCASE", (path,))]
         return [row for row in rows if row == path or _same_file(row, path)]
 
     def delete(self, file_id: str, *, delete_file: bool = False, created_before: float | None = None) -> bool:
@@ -319,11 +311,11 @@ class FileStore(SqliteStore):
         from now on). ``created_before``: only if still that old (a prune;
         a re-upload refreshes the time)."""
 
-        with self._lock, transaction(self._db):
-            row = self._db.execute("SELECT path, kind, created FROM files WHERE id = ?", (file_id,)).fetchone()
+        with self._tx() as db:
+            row = db.execute("SELECT path, kind, created FROM files WHERE id = ?", (file_id,)).fetchone()
             if row is None or (created_before is not None and row[2] >= created_before):
                 return False
-            self._db.execute("DELETE FROM files WHERE id = ?", (file_id,))
+            db.execute("DELETE FROM files WHERE id = ?", (file_id,))
             self._files_rev += 1
             for sql, params in (
                 ("DELETE FROM gallery_meta WHERE file_id = ?", (file_id,)),
@@ -334,11 +326,11 @@ class FileStore(SqliteStore):
             path, kind, _ = row
             remove = delete_file or kind == "upload" or self._unsaved(path, self._outputs_real())
             if kind == "output" and not remove:
-                self._db.execute("INSERT OR IGNORE INTO removed (path) VALUES (?)", (path,))
+                db.execute("INSERT OR IGNORE INTO removed (path) VALUES (?)", (path,))
             if kind == "upload":
                 # Under the lock: an upload of the same content writes this very path. Kept
                 # while that content is still uploaded under another name
-                if self._db.execute("SELECT 1 FROM files WHERE kind = 'upload' AND path = ? LIMIT 1", (path,)).fetchone() is None:
+                if db.execute("SELECT 1 FROM files WHERE kind = 'upload' AND path = ? LIMIT 1", (path,)).fetchone() is None:
                     Path(path).unlink(missing_ok=True)
                 remove = False
         if remove:
@@ -415,32 +407,34 @@ class FileStore(SqliteStore):
 
     def _touch(self, record: FileRecord) -> FileRecord:
         now = time.time()
-        with self._lock:
-            self._db.execute("UPDATE files SET created = ? WHERE id = ?", (now, record.id))
+        self._exec("UPDATE files SET created = ? WHERE id = ?", (now, record.id))
         return dataclasses.replace(record, created=now)
 
     def _upload_by_sha(self, sha: str, name: str | None = None) -> FileRecord | None:
         """An upload of this content (``name``: under that name) whose file still exists."""
 
         query = f"SELECT {_COLUMNS} FROM files WHERE kind = 'upload' AND sha256 = ?" + (" AND name = ?" if name is not None else "")
-        with self._lock:
-            record = self._record(self._db.execute(query, (sha, name) if name is not None else (sha,)).fetchone())
-        return self._valid_record(record)
+        return self._valid_record(self._record(self._one(query, (sha, name) if name is not None else (sha,))))
 
-    def resolve_upload(self, node: Any, file_id: str) -> Any:
-        """``remi.ui`` upload resolver: a PIL image for image inputs (with
-        the original name as ``image.filename``), the path for ``File``."""
-
+    def _validated_upload(self, node: Any, file_id: str) -> tuple[FileRecord, bool]:
         from remi.ui import ParamError, Sentence
         from remi.ui.nodes import File
 
         record = self.get(file_id)
         if record is None or record.kind not in ("upload", "output"):
             raise ParamError(Sentence("unknown upload {{id}}", id=repr(file_id)))
-        if isinstance(node, File):
-            return record.path
-        if not record.is_image:
+        is_file = isinstance(node, File)
+        if not is_file and not record.is_image:
             raise ParamError("the upload is not an image")
+        return record, is_file
+
+    def resolve_upload(self, node: Any, file_id: str) -> Any:
+        """``remi.ui`` upload resolver: a PIL image for image inputs (with
+        the original name as ``image.filename``), the path for ``File``."""
+
+        record, is_file = self._validated_upload(node, file_id)
+        if is_file:
+            return record.path
         from modules import images
 
         image = images.read(record.path)
@@ -455,31 +449,25 @@ class FileStore(SqliteStore):
     def check_upload(self, node: Any, file_id: str) -> str:
         """Upload resolver for validation only: the id, if it names a file."""
 
-        from remi.ui import ParamError, Sentence
-        from remi.ui.nodes import File
-
-        record = self.get(file_id)
-        if record is None or record.kind not in ("upload", "output"):
-            raise ParamError(Sentence("unknown upload {{id}}", id=repr(file_id)))
-        if not isinstance(node, File) and not record.is_image:
-            raise ParamError("the upload is not an image")
+        self._validated_upload(node, file_id)
         return file_id
+
+    @staticmethod
+    def _unlink_older(directory: Path, pattern: str, cutoff: float) -> None:
+        if directory.is_dir():
+            for partial in directory.glob(pattern):
+                with contextlib.suppress(OSError):
+                    if partial.stat().st_mtime < cutoff:
+                        partial.unlink()
 
     def prune_uploads(self, max_age: float, keep: set[str] | frozenset[str] = frozenset()) -> int:
         """Delete uploads older than ``max_age`` seconds, except ``keep``, and
         partial uploads (``.incoming-*``) a killed process left that long ago."""
 
         cutoff = time.time() - max_age
-        with self._lock:
-            rows = self._db.execute("SELECT id FROM files WHERE kind = 'upload' AND created < ?", (cutoff,)).fetchall()
-        removed = 0
-        for (file_id,) in rows:
-            if file_id not in keep and self.delete(file_id, created_before=cutoff):
-                removed += 1
-        for partial in self.uploads_dir.glob(".incoming-*"):
-            with contextlib.suppress(OSError):  # finished or removed meanwhile
-                if partial.stat().st_mtime < cutoff:
-                    partial.unlink()
+        rows = self._all("SELECT id FROM files WHERE kind = 'upload' AND created < ?", (cutoff,))
+        removed = sum(1 for (file_id,) in rows if file_id not in keep and self.delete(file_id, created_before=cutoff))
+        self._unlink_older(self.uploads_dir, ".incoming-*", cutoff)
         return removed
 
     def prune_unsaved(self, max_age: float, keep: set[str] | frozenset[str] = frozenset()) -> int:
@@ -488,16 +476,10 @@ class FileStore(SqliteStore):
         ``keep`` (ids a queued job still reads), and stale thumbnail temps."""
 
         cutoff = time.time() - max_age
-        with self._lock:
-            rows = self._db.execute("SELECT id, path FROM files WHERE kind = 'output' AND created < ?", (cutoff,)).fetchall()
+        rows = self._all("SELECT id, path FROM files WHERE kind = 'output' AND created < ?", (cutoff,))
         outputs = self._outputs_real()
         removed = sum(1 for file_id, path in rows if file_id not in keep and self._unsaved(path, outputs) and self.delete(file_id))
-        thumb_cutoff = time.time() - min(max_age, 3600.0)
-        if self.thumbs_dir.is_dir():
-            for partial in self.thumbs_dir.glob("*.tmp"):
-                with contextlib.suppress(OSError):
-                    if partial.stat().st_mtime < thumb_cutoff:
-                        partial.unlink()
+        self._unlink_older(self.thumbs_dir, "*.tmp", time.time() - min(max_age, 3600.0))
         return removed
 
     def _outputs_real(self) -> str:

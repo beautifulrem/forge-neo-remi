@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import datetime
 import logging
 import math
 import os
@@ -130,6 +131,61 @@ def readonly_uri(path: str | os.PathLike) -> str:
     if uri.startswith("file://") and not uri.startswith("file:///"):
         uri = "file:////" + uri[len("file://") :]
     return uri + "?mode=ro"
+
+
+@contextlib.contextmanager
+def readonly_connection(path: str | os.PathLike, *, timeout: float = 30) -> Generator[sqlite3.Connection, None, None]:
+    """Open ``path`` read-only and close the connection on exit."""
+
+    db = sqlite3.connect(readonly_uri(path), uri=True, timeout=timeout)
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def iso_utc(when: float | None) -> str | None:
+    """Format a POSIX timestamp as an ISO-8601 UTC string ending in ``Z``."""
+
+    if when is None:
+        return None
+    return datetime.datetime.fromtimestamp(when, datetime.UTC).isoformat().replace("+00:00", "Z")
+
+
+def parse_iso_timestamp(value: Any) -> float | None:
+    """Parse a numeric or ISO-8601 timestamp (naive assumed UTC) to POSIX seconds, or ``None``."""
+
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(value) else None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        parsed = float(text)
+        return parsed if math.isfinite(parsed) else None
+    except ValueError:
+        pass
+    try:
+        dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.UTC)
+    return dt.timestamp()
+
+
+def unique_archive_name(name: str, used: set[str], fallback: str = "image") -> str:
+    """Return a case-insensitively unique filename within ``used`` and record it."""
+
+    base, ext = os.path.splitext(name or fallback)
+    candidate, index = base + ext, 1
+    while candidate.lower() in used:
+        candidate = f"{base}-{index}{ext}"
+        index += 1
+    used.add(candidate.lower())
+    return candidate
 
 
 @contextlib.contextmanager
@@ -335,6 +391,24 @@ class SqliteStore:
     def _one(self, sql: str, params: Sequence[Any] = ()) -> Any:
         with self._lock:
             return self._db.execute(sql, params).fetchone()
+
+    def _scalar(self, sql: str, params: Sequence[Any] = (), default: Any = None) -> Any:
+        row = self._one(sql, params)
+        return default if row is None else row[0]
+
+    def _exec(self, sql: str, params: Sequence[Any] = ()) -> int:
+        with self._lock:
+            return self._db.execute(sql, params).rowcount
+
+    def _delete_by(self, table: str, column: str, value: Any) -> bool:
+        return self._exec(f"DELETE FROM {table} WHERE {column} = ?", (value,)) > 0
+
+    def _mutate_unique(self, sql: str, params: Sequence[Any], on_conflict: Callable[[], BaseException]) -> int:
+        with self._lock:
+            try:
+                return self._db.execute(sql, params).rowcount
+            except sqlite3.IntegrityError as error:
+                raise on_conflict() from error
 
     def _schema_ready(self, tables: set[str] | frozenset[str], indexes: set[str] | frozenset[str], obsolete: set[str] | frozenset[str] = frozenset()) -> bool:
         rows = self._db.execute("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')").fetchall()

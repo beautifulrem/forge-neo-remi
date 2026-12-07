@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from remi.sqlite_util import SqliteStore, chunks, like_terms, place_between, placeholders, readonly_uri
+from remi.sqlite_util import SqliteStore, chunks, like_terms, place_between, placeholders, readonly_connection
 from remi.ui.errors import ParamError, Refused, ValidationError
 from remi.ui.sentence import Sentence
 
@@ -86,6 +86,12 @@ def _new_id() -> str:
     return uuid.uuid4().hex[:16]
 
 
+_TEXT_LIMIT_MESSAGES = {
+    "prompt": "a prompt must be at most {{maximum}} characters",
+    "negative_prompt": "a negative prompt must be at most {{maximum}} characters",
+}
+
+
 def _clean_text(text: str, param: str) -> str:
     """``text`` as it is kept; one that is not a string, or too long, is a refused value on the
     request field ``param``: ``text`` (a favorite's), ``prompt`` or ``negative_prompt`` (a history
@@ -94,11 +100,8 @@ def _clean_text(text: str, param: str) -> str:
     if not isinstance(text, str):
         raise ValidationError([ParamError("must be text", param=param)])
     if len(text) > MAX_TEXT:
-        if param == "prompt":
-            raise ValidationError([ParamError(Sentence("a prompt must be at most {{maximum}} characters", maximum=MAX_TEXT), param=param)])
-        if param == "negative_prompt":
-            raise ValidationError([ParamError(Sentence("a negative prompt must be at most {{maximum}} characters", maximum=MAX_TEXT), param=param)])
-        raise ValidationError([ParamError(Sentence("a favorite must be at most {{maximum}} characters", maximum=MAX_TEXT), param=param)])
+        template = _TEXT_LIMIT_MESSAGES.get(param, "a favorite must be at most {{maximum}} characters")
+        raise ValidationError([ParamError(Sentence(template, maximum=MAX_TEXT), param=param)])
     return text
 
 
@@ -221,16 +224,9 @@ class PromptToolsStore(SqliteStore):
 
     @staticmethod
     def _history_item(row: sqlite3.Row) -> dict[str, Any]:
-        return {
-            "id": row["id"],
-            "tab": row["tab"],
-            "prompt": row["prompt"],
-            "negative_prompt": row["negative"],
-            "name": row["name"],
-            "created": row["created"],
-            "last_used": row["last_used"],
-            "uses": row["uses"],
-        }
+        item = dict(row)
+        item["negative_prompt"] = item.pop("negative")
+        return item
 
     def history(self, *, query: str | None = None, field: str | None = None, tab: str | None = None, cursor: str | None = None, limit: int = 50) -> tuple[list[dict[str, Any]], str | None, int]:
         """Newest first. ``field`` ``prompt`` / ``negative``: one item per
@@ -306,36 +302,33 @@ class PromptToolsStore(SqliteStore):
         rows = self._all(
             "SELECT c.id, c.name, c.created, COUNT(f.id) AS count FROM collections c LEFT JOIN favorites f ON f.collection_id = c.id GROUP BY c.id ORDER BY lower(c.name)"
         )
-        unsorted_row = self._one("SELECT COUNT(*) AS n FROM favorites WHERE collection_id IS NULL")
-        assert unsorted_row is not None
-        unsorted = unsorted_row["n"]
-        return [{"id": None, "name": "", "created": 0.0, "count": int(unsorted)}, *({"id": row["id"], "name": row["name"], "created": row["created"], "count": row["count"]} for row in rows)]
+        unsorted = int(self._scalar("SELECT COUNT(*) FROM favorites WHERE collection_id IS NULL", (), 0))
+        return [{"id": None, "name": "", "created": 0.0, "count": unsorted}, *(dict(row) for row in rows)]
 
     def create_collection(self, name: str) -> dict[str, Any]:
         name = _collection_name(name)
-        collection_id = _new_id()
-        now = time.time()
-        try:
-            with self._tx() as db:
-                db.execute("INSERT INTO collections (id, name, created) VALUES (?, ?, ?)", (collection_id, name, now))
-        except sqlite3.IntegrityError as error:
-            raise StoreError(Sentence("a collection named {{name}} already exists", name=name), 409) from error
+        collection_id, now = _new_id(), time.time()
+        self._mutate_unique(
+            "INSERT INTO collections (id, name, created) VALUES (?, ?, ?)",
+            (collection_id, name, now),
+            lambda: StoreError(Sentence("a collection named {{name}} already exists", name=name), 409),
+        )
         return {"id": collection_id, "name": name, "created": now, "count": 0}
 
     def rename_collection(self, collection_id: str, name: str) -> None:
         name = _collection_name(name)
-        try:
-            with self._tx() as db:
-                if db.execute("UPDATE collections SET name = ? WHERE id = ?", (name, collection_id)).rowcount == 0:
-                    raise StoreError(Sentence("no such collection"), 404)
-        except sqlite3.IntegrityError as error:
-            raise StoreError(Sentence("a collection named {{name}} already exists", name=name), 409) from error
+        changed = self._mutate_unique(
+            "UPDATE collections SET name = ? WHERE id = ?",
+            (name, collection_id),
+            lambda: StoreError(Sentence("a collection named {{name}} already exists", name=name), 409),
+        )
+        if changed == 0:
+            raise StoreError(Sentence("no such collection"), 404)
 
     def delete_collection(self, collection_id: str) -> bool:
         """Deletes the collection and its favorites."""
 
-        with self._tx() as db:
-            return db.execute("DELETE FROM collections WHERE id = ?", (collection_id,)).rowcount > 0
+        return self._delete_by("collections", "id", collection_id)
 
     def _check_collection(self, db: sqlite3.Connection, collection_id: str | None) -> None:
         if collection_id is not None and db.execute("SELECT 1 FROM collections WHERE id = ?", (collection_id,)).fetchone() is None:
@@ -343,7 +336,7 @@ class PromptToolsStore(SqliteStore):
 
     @staticmethod
     def _favorite_item(row: sqlite3.Row) -> dict[str, Any]:
-        return {"id": row["id"], "collection_id": row["collection_id"], "kind": row["kind"], "text": row["text"], "name": row["name"], "created": row["created"], "position": row["position"]}
+        return dict(row)
 
     def _favorite_query(self, *, collection_id: str | None, all_collections: bool, kinds: Iterable[str] | str | None, query: str | None) -> tuple[str, list[Any]]:
         where: list[str] = []
@@ -491,8 +484,7 @@ class PromptToolsStore(SqliteStore):
         return pos
 
     def delete_favorite(self, favorite_id: str) -> bool:
-        with self._tx() as db:
-            return db.execute("DELETE FROM favorites WHERE id = ?", (favorite_id,)).rowcount > 0
+        return self._delete_by("favorites", "id", favorite_id)
 
     def export_favorites(self) -> dict[str, Any]:
         """Every favorite (with its collection's name), in order."""
@@ -568,11 +560,8 @@ class PromptToolsStore(SqliteStore):
         if self.meta("imported:tag_frequency") or not os.path.isfile(path):
             return 0
         try:
-            source = sqlite3.connect(readonly_uri(path), uri=True, timeout=30)
-            try:
+            with readonly_connection(path) as source:
                 rows = source.execute("SELECT name, type, count_pos, count_neg, last_used FROM tag_frequency").fetchall()
-            finally:
-                source.close()
         except sqlite3.Error:
             return 0
         added = 0
