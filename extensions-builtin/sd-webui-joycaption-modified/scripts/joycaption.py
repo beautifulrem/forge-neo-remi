@@ -248,6 +248,27 @@ def _folders_hidden() -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _task_button(action: str, label: str):
+    return ui.Custom(action, "task-runner", None, props={"action": action, "label": label}, label="", persist=False, submit=False)
+
+
+def _send_button(name: str, mode: str, label: str, *, variant: str | None = None):
+    props = {"to": "prompt", "source": "combined", "target": "txt2img", "mode": mode, "label": label}
+    if variant:
+        props["variant"] = variant
+    return ui.Custom(name, "send-button", None, props=props, label="", persist=False, submit=False)
+
+
+def _run_with_engine(resolved: dict, fn):
+    eng = jcm.get_engine()
+    try:
+        return fn(eng)
+    finally:
+        # Also on an error or Cancel: the model holds gigabytes
+        if not resolved["keep_loaded"]:
+            eng.unload()
+
+
 class JoyCaptionPage(pages.Page):
     def params(self):
         quants = _available_quantizations()
@@ -262,7 +283,7 @@ class JoyCaptionPage(pages.Page):
             ui.Row(
                 ui.Choice("quant", quants, quants[0], label="Precision"),
                 ui.Toggle("keep_loaded", True, label="Keep model loaded after captioning"),
-                ui.Custom("load", "task-runner", None, props={"action": "load", "label": "Load model"}, label="", persist=False, submit=False),
+                _task_button("load", "Load model"),
                 ui.Button("Unload (free VRAM)", "unload"),
             ),
             ui.Markdown(note) if (note := _quantization_note()) else None,
@@ -339,7 +360,7 @@ class JoyCaptionPage(pages.Page):
                         ui.Row(
                             ui.Column(
                                 ui.Image("image", label="Image", on_change="image_changed"),
-                                ui.Custom("caption", "task-runner", None, props={"action": "caption", "label": "Caption image"}, label="", persist=False, submit=False),
+                                _task_button("caption", "Caption image"),
                             ),
                             ui.Column(
                                 ui.Text("caption_out", "", lines=10, label="Caption"),
@@ -355,24 +376,8 @@ class JoyCaptionPage(pages.Page):
                             placeholder="Auto-fills from the image's PNG-info prompt (if any) when you load an image, then appends the generated caption.",
                         ),
                         ui.Row(
-                            ui.Custom(
-                                "send_append",
-                                "send-button",
-                                None,
-                                props={"to": "prompt", "source": "combined", "target": "txt2img", "mode": "append", "label": "→ Append to txt2img Prompt (does not replace)", "variant": "primary"},
-                                label="",
-                                persist=False,
-                                submit=False,
-                            ),
-                            ui.Custom(
-                                "send_replace",
-                                "send-button",
-                                None,
-                                props={"to": "prompt", "source": "combined", "target": "txt2img", "mode": "replace", "label": "↻ Replace txt2img Prompt (overwrites existing)"},
-                                label="",
-                                persist=False,
-                                submit=False,
-                            ),
+                            _send_button("send_append", "append", "→ Append to txt2img Prompt (does not replace)", variant="primary"),
+                            _send_button("send_replace", "replace", "↻ Replace txt2img Prompt (overwrites existing)"),
                         ),
                     ],
                 ),
@@ -390,7 +395,7 @@ class JoyCaptionPage(pages.Page):
                             ui.Text("suffix", "", label="Suffix (optional)"),
                             ui.Choice("save_ext", [".txt", ".caption", ".tags"], ".txt", label="Save as"),
                         ),
-                        ui.Custom("batch", "task-runner", None, props={"action": "batch", "label": "Run batch"}, label="", persist=False, submit=False),
+                        _task_button("batch", "Run batch"),
                         ui.Output("log", kind="text", label="Log"),
                     ],
                 ),
@@ -515,17 +520,15 @@ class JoyCaptionPage(pages.Page):
         image_prompt = _image_prompt(ctx, values.get("image"))
 
         def work(task):
-            eng = jcm.get_engine()
             prompt = _build_prompt(resolved)
-            try:
+
+            def run(eng):
                 _ensure_loaded(task, resolved["quant"])
                 task.check()
                 task.progress(0.5, "Generating…")
-                caption = _caption(eng, image, prompt, resolved)
-            finally:
-                # Also on an error or Cancel: the model holds gigabytes
-                if not resolved["keep_loaded"]:
-                    eng.unload()
+                return _caption(eng, image, prompt, resolved)
+
+            caption = _run_with_engine(resolved, run)
             # The combined box is rebuilt from scratch on each caption: the
             # image's own prompt, then the new caption.
             return {
@@ -552,13 +555,7 @@ class JoyCaptionPage(pages.Page):
             return ui.toast(ui.message("❗ No images found in: {{folder}}", folder=folder), "warning")
 
         def work(task):
-            eng = jcm.get_engine()
-            try:
-                result = run(task, eng)
-            finally:
-                # Also on an error or Cancel: the model holds gigabytes
-                if not resolved["keep_loaded"]:
-                    eng.unload()
+            result = _run_with_engine(resolved, lambda eng: run(task, eng))
             result["__outputs__"]["status"] = _status()
             return result
 

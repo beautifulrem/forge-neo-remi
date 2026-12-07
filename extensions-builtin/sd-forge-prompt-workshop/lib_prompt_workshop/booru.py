@@ -95,69 +95,53 @@ def _finish_grab_post(
 
 
 
-def _parse_danbooru_family_post(source: str,
-                                post: dict,
-                                blacklist_tags: set,
-                                blacklist_categories: List[str],
-                                count_filter_enabled: bool = False,
-                                count_op: str = "≥",
-                                count_threshold_low: int = 0,
-                                count_threshold_high: int = 0,
-                                count_target_categories: List[str] = None):
-    """
-    Convert a Danbooru-family (Danbooru, Aibooru) post JSON into the
-    (consolidated, q, s, c, ser, a, g, info_line, post_url) tuple. Shared
-    between random-grab and grab-by-id so they produce identical output.
-
-    `source` is a key into _BOORU_SOURCES; used for the post URL and the
-    /tags.json lookup base.
-
-    If `count_filter_enabled`, also drops any tag whose post_count fails
-    the comparator. Looks counts up via a single batch /tags.json call to
-    the appropriate API base. The filter can be limited to specific
-    `count_target_categories` (internal keys like 'artist'); empty list
-    means apply to all.
-    """
-    cfg = _BOORU_SOURCES[source]
-    api_base = cfg["api_base"]
-
-    general_tags   = [_normalize_tag(t) for t in post.get("tag_string_general",   "").split() if t]
-    character_tags = [_normalize_tag(t) for t in post.get("tag_string_character", "").split() if t]
-    series_tags    = [_normalize_tag(t) for t in post.get("tag_string_copyright", "").split() if t]
-    artist_tags    = [_normalize_tag(t) for t in post.get("tag_string_artist",    "").split() if t]
-    meta_tags      = [_normalize_tag(t) for t in post.get("tag_string_meta",      "").split() if t]
-
-    rating = post.get("rating", "")
-    rating_text = _DANBOORU_RATING_MAP.get(rating, "")
-
-    post_id  = post.get("id", "?")
-    post_url = cfg["post_url"](post_id)
-    image_url = (post.get("file_url") or post.get("large_file_url")
-                 or post.get("preview_file_url") or "")
+def _build_post_meta(source: str, post: dict, image_url: str) -> tuple[str, str]:
+    post_id = post.get("id", "?")
+    post_url = _BOORU_SOURCES[source]["post_url"](post_id)
     info_line = f"{source} post #{post_id} → {post_url}"
     if image_url:
         info_line += f"\nImage: {image_url}"
+    return info_line, post_url
 
-    counts = None
-    if count_filter_enabled:
-        # Look up counts for every booru tag this post has, in one batch.
-        wire_tags = []
-        for field in ("tag_string_general", "tag_string_character",
-                      "tag_string_copyright", "tag_string_artist",
-                      "tag_string_meta"):
-            wire_tags.extend(t for t in post.get(field, "").split() if t)
-        counts = _danbooru_lookup_tag_counts(wire_tags, api_base)
+
+def _validated_post_id(source: str, post_id: str):
+    pid = (post_id or "").strip()
+    return (pid, None) if pid.isdigit() else (None, _grab_error(f"[invalid {source} post ID: {post_id!r}]"))
+
+
+def _range_text(count_op: str, lo: int, hi: int) -> str:
+    return f"{count_op} {lo}{('..' + str(hi)) if count_op in ('between', 'not between') else ''}"
+
+
+def _danbooru_get_json(url: str, params: dict | None = None):
+    r = _http_get(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=20)
+    r.raise_for_status()
+    return r.json()
+
+
+def _parse_danbooru_family_post(
+    source: str, post: dict, blacklist_tags: set, blacklist_categories: List[str],
+    count_filter_enabled: bool = False, count_op: str = "≥",
+    count_threshold_low: int = 0, count_threshold_high: int = 0,
+    count_target_categories: List[str] = None,
+):
+    """Convert a Danbooru-family post JSON into the 9-tuple shared by random-grab and grab-by-id."""
+    api_base = _BOORU_SOURCES[source]["api_base"]
+    fields = ("tag_string_general", "tag_string_character", "tag_string_copyright", "tag_string_artist", "tag_string_meta")
+    raw_by_field = [[t for t in post.get(f, "").split() if t] for f in fields]
+    general_tags, character_tags, series_tags, artist_tags, meta_tags = (
+        [_normalize_tag(t) for t in raw] for raw in raw_by_field
+    )
+    rating_text = _DANBOORU_RATING_MAP.get(post.get("rating", ""), "")
+    image_url = post.get("file_url") or post.get("large_file_url") or post.get("preview_file_url") or ""
+    info_line, post_url = _build_post_meta(source, post, image_url)
+    counts = _danbooru_lookup_tag_counts([t for raw in raw_by_field for t in raw], api_base) if count_filter_enabled else None
 
     return _finish_grab_post(
-        rating_text, meta_tags, general_tags,
-        character_tags, series_tags, artist_tags,
-        blacklist_tags, blacklist_categories,
-        info_line, post_url,
-        counts=counts,
-        count_op=count_op,
-        count_threshold_low=count_threshold_low,
-        count_threshold_high=count_threshold_high,
-        count_target_categories=count_target_categories,
+        rating_text, meta_tags, general_tags, character_tags, series_tags, artist_tags,
+        blacklist_tags, blacklist_categories, info_line, post_url,
+        counts=counts, count_op=count_op, count_threshold_low=count_threshold_low,
+        count_threshold_high=count_threshold_high, count_target_categories=count_target_categories,
     )
 
 
@@ -242,10 +226,7 @@ def grab_danbooru_family(source: str,
         params["tags"] = " ".join(query_tags)
 
     try:
-        r = _http_get(url, params=params,
-                      headers={"User-Agent": USER_AGENT}, timeout=20)
-        r.raise_for_status()
-        post = r.json()
+        post = _danbooru_get_json(url, params=params)
     except Exception as e:
         msg = f"[error fetching from {source}: {e}]"
         print(f"{EXT_TAG} {msg}")
@@ -253,38 +234,27 @@ def grab_danbooru_family(source: str,
 
     # Empty dict or no id field = no matching posts.
     if not post or not post.get("id"):
-        msg = (f"[no {source} posts matched that search — try different tags "
-               "or a less restrictive rating filter]")
-        return _grab_error(msg)
+        return _grab_error(f"[no {source} posts matched that search — try different tags or a less restrictive rating filter]")
 
-    blacklist_tags, blacklist_cats = _resolve_blacklists(
-        blacklist_tag_str, blacklist_cat_labels)
-
+    blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
     return _parse_danbooru_family_post(
         source, post, blacklist_tags, blacklist_cats,
-        count_filter_enabled, count_op,
-        count_threshold_low, count_threshold_high,
-        count_targets,
+        count_filter_enabled, count_op, count_threshold_low, count_threshold_high, count_targets,
     )
 
 
-def grab_danbooru_family_by_id(source: str,
-                               post_id: str,
-                               blacklist_tag_str: str,
-                               blacklist_cat_labels: List[str],
-                               count_filter_enabled: bool = False,
-                               count_op: str = "≥",
-                               count_threshold_low: int = 0,
-                               count_threshold_high: int = 0,
-                               count_target_labels: List[str] = None):
-    """Fetch a specific Danbooru-family post by ID. No rating filter, no
-    search (you've already chosen the post). Hunt mode doesn't apply here."""
-    pid = (post_id or "").strip()
-    if not pid.isdigit():
-        return _grab_error(f"[invalid {source} post ID: {post_id!r}]")
+def grab_danbooru_family_by_id(
+    source: str, post_id: str, blacklist_tag_str: str, blacklist_cat_labels: List[str],
+    count_filter_enabled: bool = False, count_op: str = "≥",
+    count_threshold_low: int = 0, count_threshold_high: int = 0,
+    count_target_labels: List[str] = None,
+):
+    """Fetch a specific Danbooru-family post by ID. No rating filter, no search, no hunt."""
+    pid, err = _validated_post_id(source, post_id)
+    if err:
+        return err
 
-    cfg = _BOORU_SOURCES[source]
-    url = f"{cfg['api_base'].rstrip('/')}/posts/{pid}.json"
+    url = f"{_BOORU_SOURCES[source]['api_base'].rstrip('/')}/posts/{pid}.json"
     try:
         r = _http_get(url, headers={"User-Agent": USER_AGENT}, timeout=20)
         if r.status_code == 404:
@@ -296,14 +266,11 @@ def grab_danbooru_family_by_id(source: str,
         print(f"{EXT_TAG} {msg}")
         return _grab_error(msg)
 
-    blacklist_tags, blacklist_cats = _resolve_blacklists(
-        blacklist_tag_str, blacklist_cat_labels)
-    count_targets = _resolve_count_targets(count_target_labels or [])
+    blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
     return _parse_danbooru_family_post(
         source, post, blacklist_tags, blacklist_cats,
-        count_filter_enabled, count_op,
-        count_threshold_low, count_threshold_high,
-        count_targets,
+        count_filter_enabled, count_op, count_threshold_low, count_threshold_high,
+        _resolve_count_targets(count_target_labels or []),
     )
 
 
@@ -369,9 +336,7 @@ def _collect_danbooru_hunt_candidates(
                 "limit": "1000",
             }
             try:
-                r = _http_get(tag_url, params=params, headers={"User-Agent": USER_AGENT}, timeout=20)
-                r.raise_for_status()
-                data = r.json()
+                data = _danbooru_get_json(tag_url, params=params)
             except Exception as e:
                 print(f"{EXT_TAG} hunt: {source} tag query failed: {e}")
                 continue
@@ -380,15 +345,12 @@ def _collect_danbooru_hunt_candidates(
     return candidates
 
 
-def _hunt_danbooru_family(source: str,
-                          rating_tag: str,
-                          search_tags: List[str],
-                          blacklist_tag_str: str,
-                          blacklist_cat_labels: List[str],
-                          count_op: str,
-                          count_threshold_low: int,
-                          count_threshold_high: int,
-                          count_target_labels: List[str]):
+def _hunt_danbooru_family(
+    source: str, rating_tag: str, search_tags: List[str],
+    blacklist_tag_str: str, blacklist_cat_labels: List[str],
+    count_op: str, count_threshold_low: int, count_threshold_high: int,
+    count_target_labels: List[str],
+):
     """
     Hunt mode for Danbooru-family sources: query /tags.json for target-category
     tags whose post_count satisfies the comparator, pick one randomly, and
@@ -397,8 +359,7 @@ def _hunt_danbooru_family(source: str,
     import random as _random
 
     cfg = _BOORU_SOURCES[source]
-    api_base = cfg["api_base"]
-    anon_limit = cfg.get("anon_tag_limit")
+    api_base, anon_limit = cfg["api_base"], cfg.get("anon_tag_limit")
     count_targets = _resolve_count_targets(count_target_labels)
 
     lo, hi = _normalize_count_op_args(count_op, count_threshold_low, count_threshold_high)
@@ -415,19 +376,17 @@ def _hunt_danbooru_family(source: str,
     if not candidate_tag_names:
         return _grab_error(
             f"[hunt: no {source} tags in {count_target_labels} "
-            f"satisfy {count_op} {lo}{'..' + str(hi) if count_op in ('between', 'not between') else ''} — "
+            f"satisfy {_range_text(count_op, lo, hi)} — "
             "try a wider range or different category]"
         )
 
     _random.shuffle(candidate_tag_names)
     url = f"{api_base.rstrip('/')}/posts/random.json"
     for candidate in candidate_tag_names[:8]:
-        query_tags = list(search_tags) + [candidate]
-        if rating_tag:
-            query_tags.append(rating_tag)
+        query_tags = [*search_tags, candidate, *([rating_tag] if rating_tag else [])]
         if anon_limit is not None and len(query_tags) > anon_limit:
             if rating_tag and len(query_tags) - 1 <= anon_limit:
-                query_tags = list(search_tags) + [candidate]
+                query_tags = [*search_tags, candidate]
             else:
                 return _grab_error(
                     f"[hunt: too many tags for {source}'s anonymous "
@@ -435,24 +394,20 @@ def _hunt_danbooru_family(source: str,
                     "for the candidate; reduce search tags.]"
                 )
         try:
-            r = _http_get(url, params={"tags": " ".join(query_tags)}, headers={"User-Agent": USER_AGENT}, timeout=20)
-            r.raise_for_status()
-            post = r.json()
+            post = _danbooru_get_json(url, params={"tags": " ".join(query_tags)})
         except Exception as e:
             print(f"{EXT_TAG} hunt: {source} post fetch failed for {candidate}: {e}")
             continue
         if not post or not post.get("id"):
             continue
 
-        result = _parse_danbooru_family_post(
-            source, post, blacklist_tags, blacklist_cats,
-            count_filter_enabled=True,
-            count_op=count_op,
-            count_threshold_low=count_threshold_low,
-            count_threshold_high=count_threshold_high,
-            count_target_categories=count_targets,
+        return _tag_hunt_hit(
+            _parse_danbooru_family_post(
+                source, post, blacklist_tags, blacklist_cats,
+                True, count_op, count_threshold_low, count_threshold_high, count_targets,
+            ),
+            candidate,
         )
-        return _tag_hunt_hit(result, candidate)
 
     return _grab_error(
         f"[hunt: found {len(candidate_tag_names)} matching tag(s) on "
@@ -461,56 +416,27 @@ def _hunt_danbooru_family(source: str,
     )
 
 
-
-def _danbooru_lookup_tag_counts(tag_names: List[str],
-                                api_base: str = "https://danbooru.donmai.us"
-                                ) -> Dict[str, int]:
-    """
-    Batch-lookup post_count for each tag via the booru's /tags.json endpoint.
-    Returns {tag_name: count}. Tags not returned by the API (deprecated,
-    aliased, or otherwise missing) are simply absent -- callers should treat
-    a missing key as count=0.
-
-    `api_base` lets this work for both Danbooru and its forks (Aibooru,
-    etc) without duplicating the lookup logic.
-
-    Danbooru-family /tags.json supports search[name_comma]=a,b,c for batch
-    lookup and is available anonymously, so no credentials are needed.
-    """
+def _danbooru_lookup_tag_counts(tag_names: List[str], api_base: str = "https://danbooru.donmai.us") -> Dict[str, int]:
+    """Batch-lookup post_count for each tag via /tags.json; missing keys default to 0."""
     out: Dict[str, int] = {}
     if not tag_names:
         return out
 
     url = f"{api_base.rstrip('/')}/tags.json"
-
-    # Danbooru caps /tags.json results at 1000 per page (limit param), which
-    # is plenty for one post's tag list. Chunk anyway to keep URLs reasonable.
-    chunk_size = 100
-    for i in range(0, len(tag_names), chunk_size):
-        chunk = tag_names[i:i + chunk_size]
-        params = {
-            "search[name_comma]": ",".join(chunk),
-            "limit": str(len(chunk)),
-        }
+    for i in range(0, len(tag_names), 100):
+        chunk = tag_names[i:i + 100]
         try:
-            r = _http_get(url, params=params,
-                          headers={"User-Agent": USER_AGENT}, timeout=20)
-            r.raise_for_status()
-            data = r.json()
+            data = _danbooru_get_json(url, params={"search[name_comma]": ",".join(chunk), "limit": str(len(chunk))})
         except Exception as e:
             print(f"{EXT_TAG} {api_base} tag-count lookup failed: {e}")
             continue
-
         if not isinstance(data, list):
             continue
         for t in data:
-            name = t.get("name", "")
-            if not name:
-                continue
-            try:
-                count = int(t.get("post_count", 0))
-            except (TypeError, ValueError):
-                count = 0
-            out[name] = count
+            if name := t.get("name", ""):
+                try:
+                    out[name] = int(t.get("post_count", 0))
+                except (TypeError, ValueError):
+                    out[name] = 0
     return out
 

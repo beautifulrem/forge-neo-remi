@@ -421,52 +421,27 @@ class ControlNetForForgeOfficial(scripts.Script):
             img = Image.fromarray(np.ascontiguousarray(img.clip(0, 255).astype(np.uint8)).copy())
             images.save_image(img, detectmap_dir, module)
 
+        def _pack_cond(items, target_h, target_w, *, is_high_res=False, is_mask=False):
+            fill_border = preprocessor.fill_mask_with_one_when_resize_and_fill if is_mask else False
+            tensors = []
+            for item in items:
+                resized = crop_and_resize_image(item, resize_mode, target_h, target_w, fill_border) if is_mask else crop_and_resize_image(item, resize_mode, target_h, target_w)
+                attach_extra_result_image(resized if is_mask else external_code.visualize_inpaint_mask(resized), is_high_res=is_high_res)
+                t = numpy_to_pytorch(resized).movedim(-1, 1)
+                tensors.append(t[:, :1] if is_mask else t)
+            return torch.cat(tensors, dim=0)[alignment_indices].contiguous()
+
         if preprocessor_output_is_image:
-            params.control_cond = []
-            params.control_cond_for_hr_fix = []
-
-            for preprocessor_output in preprocessor_outputs:
-                control_cond = crop_and_resize_image(preprocessor_output, resize_mode, h, w)
-                attach_extra_result_image(external_code.visualize_inpaint_mask(control_cond))
-                params.control_cond.append(numpy_to_pytorch(control_cond).movedim(-1, 1))
-
-            params.control_cond = torch.cat(params.control_cond, dim=0)[alignment_indices].contiguous()
-
-            if has_high_res_fix:
-                for preprocessor_output in preprocessor_outputs:
-                    control_cond_for_hr_fix = crop_and_resize_image(preprocessor_output, resize_mode, hr_y, hr_x)
-                    attach_extra_result_image(external_code.visualize_inpaint_mask(control_cond_for_hr_fix), is_high_res=True)
-                    params.control_cond_for_hr_fix.append(numpy_to_pytorch(control_cond_for_hr_fix).movedim(-1, 1))
-                params.control_cond_for_hr_fix = torch.cat(params.control_cond_for_hr_fix, dim=0)[alignment_indices].contiguous()
-            else:
-                params.control_cond_for_hr_fix = params.control_cond
+            params.control_cond = _pack_cond(preprocessor_outputs, h, w)
+            params.control_cond_for_hr_fix = _pack_cond(preprocessor_outputs, hr_y, hr_x, is_high_res=True) if has_high_res_fix else params.control_cond
         else:
             params.control_cond = preprocessor_output
             params.control_cond_for_hr_fix = preprocessor_output
             attach_extra_result_image(input_image)
 
-        if len(control_masks) > 0:
-            params.control_mask = []
-            params.control_mask_for_hr_fix = []
-
-            for input_mask in control_masks:
-                fill_border = preprocessor.fill_mask_with_one_when_resize_and_fill
-                control_mask = crop_and_resize_image(input_mask, resize_mode, h, w, fill_border)
-                attach_extra_result_image(control_mask)
-                control_mask = numpy_to_pytorch(control_mask).movedim(-1, 1)[:, :1]
-                params.control_mask.append(control_mask)
-
-                if has_high_res_fix:
-                    control_mask_for_hr_fix = crop_and_resize_image(input_mask, resize_mode, hr_y, hr_x, fill_border)
-                    attach_extra_result_image(control_mask_for_hr_fix, is_high_res=True)
-                    control_mask_for_hr_fix = numpy_to_pytorch(control_mask_for_hr_fix).movedim(-1, 1)[:, :1]
-                    params.control_mask_for_hr_fix.append(control_mask_for_hr_fix)
-
-            params.control_mask = torch.cat(params.control_mask, dim=0)[alignment_indices].contiguous()
-            if has_high_res_fix:
-                params.control_mask_for_hr_fix = torch.cat(params.control_mask_for_hr_fix, dim=0)[alignment_indices].contiguous()
-            else:
-                params.control_mask_for_hr_fix = params.control_mask
+        if control_masks:
+            params.control_mask = _pack_cond(control_masks, h, w, is_mask=True)
+            params.control_mask_for_hr_fix = _pack_cond(control_masks, hr_y, hr_x, is_high_res=True, is_mask=True) if has_high_res_fix else params.control_mask
 
         if preprocessor.do_not_need_model:
             model_filename = "Not Needed"
@@ -724,78 +699,23 @@ class ControlNetForForgeOfficial(scripts.Script):
 
 
 def on_ui_settings():
-    section = ("control_net", "ControlNet")
-    category_id = "sd"
-
-    shared.opts.add_option(
-        "control_net_models_path",
-        shared.OptionInfo(
-            "",
-            "Extra Path to look for ControlNet Models",
-            section=section,
-            category_id=category_id,
-        ).info("e.g. training output directory"),
+    opts = dict(section=("control_net", "ControlNet"), category_id="sd")
+    specs = (
+        ("control_net_models_path", "", "Extra Path to look for ControlNet Models", None, None, "e.g. training output directory", False),
+        ("control_net_unit_count", 3, "Number of ControlNet Units", ui.Slider, {"minimum": 1, "maximum": 5, "step": 1}, None, True),
+        ("control_net_model_cache_size", 1, "Number of Models to Cache in Memory", ui.Slider, {"minimum": 0, "maximum": 10, "step": 1}, None, True),
+        ("control_net_sync_field_args", True, "Read ControlNet parameters from Infotext", None, None, None, True),
+        ("control_net_no_detectmap", False, "Do not append DetectMap to output Gallery", None, None, None, False),
+        ("control_net_detectmap_autosaving", False, "Save DetectMap to disk", None, None, None, False),
+        ("control_net_detectedmap_dir", "detected_maps", "Directory to save DetectMap", None, None, None, False),
     )
-    shared.opts.add_option(
-        "control_net_unit_count",
-        shared.OptionInfo(
-            3,
-            "Number of ControlNet Units",
-            ui.Slider,
-            {"minimum": 1, "maximum": 5, "step": 1},
-            section=section,
-            category_id=category_id,
-        ).needs_reload_ui(),
-    )
-    shared.opts.add_option(
-        "control_net_model_cache_size",
-        shared.OptionInfo(
-            1,
-            "Number of Models to Cache in Memory",
-            ui.Slider,
-            {"minimum": 0, "maximum": 10, "step": 1},
-            section=section,
-            category_id=category_id,
-        ).needs_reload_ui(),
-    )
-    shared.opts.add_option(
-        "control_net_sync_field_args",
-        shared.OptionInfo(
-            True,
-            "Read ControlNet parameters from Infotext",
-            section=section,
-            category_id=category_id,
-        ).needs_reload_ui(),
-    )
-    shared.opts.add_option(
-        "control_net_no_detectmap",
-        shared.OptionInfo(
-            False,
-            "Do not append DetectMap to output Gallery",
-            section=section,
-            category_id=category_id,
-        ),
-    )
-
-    shared.opts.add_option(
-        "control_net_detectmap_autosaving",
-        shared.OptionInfo(
-            False,
-            "Save DetectMap to disk",
-            section=section,
-            category_id=category_id,
-        ),
-    )
-
-    shared.opts.add_option(
-        "control_net_detectedmap_dir",
-        shared.OptionInfo(
-            "detected_maps",
-            "Directory to save DetectMap",
-            section=section,
-            category_id=category_id,
-        ),
-    )
+    for key, default, label, comp, comp_args, info, reload_ui in specs:
+        entry = shared.OptionInfo(default, label, comp, comp_args, **opts)
+        if info:
+            entry = entry.info(info)
+        if reload_ui:
+            entry = entry.needs_reload_ui()
+        shared.opts.add_option(key, entry)
 
 
 script_callbacks.on_ui_settings(on_ui_settings)

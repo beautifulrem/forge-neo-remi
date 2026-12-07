@@ -6,14 +6,17 @@ from typing import Dict, List, Tuple
 import requests
 
 from lib_prompt_workshop.booru import (
+    _build_post_meta,
     _finish_grab_post,
     _get_credentials,
     _grab_error,
     _http_get,
     _hunt_validation_error,
+    _range_text,
     _resolve_blacklists,
     _resolve_count_targets,
     _tag_hunt_hit,
+    _validated_post_id,
 )
 from lib_prompt_workshop.tags import (
     EXT_TAG,
@@ -348,145 +351,89 @@ def _gelbooru_request(url: str, params: Dict[str, str], timeout: int = 20,
     return data
 
 
-def _parse_gelbooru_family_post(source: str,
-                                post: dict,
-                                blacklist_tags: set,
-                                blacklist_categories: List[str],
-                                count_filter_enabled: bool = False,
-                                count_op: str = "≥",
-                                count_threshold_low: int = 0,
-                                count_threshold_high: int = 0,
-                                count_target_categories: List[str] = None,
-                                tag_info_override: Dict[str, Tuple[str, int]] = None):
-    """
-    Shared parser for both random and by-id grabs on Gelbooru-family sources
-    (Gelbooru, Rule34).
+def _dapi_try(url: str, params: Dict[str, str], source: str, label: str):
+    try:
+        return _gelbooru_request(url, params, source=source), None
+    except Exception as e:
+        msg = f"[error fetching {label}: {e}]"
+        print(f"{EXT_TAG} {msg}")
+        return None, _grab_error(msg)
 
-    `tag_info_override` lets the hunt-mode batch lookup reuse the tag info
-    it already fetched instead of paying for it twice (the hunt code looks
-    up info on many candidate posts at once).
 
-    Gelbooru-family per-post JSON returns count and category in the same
-    tag-info response, so the count filter doesn't cost an extra API call.
-    """
-    cfg = _BOORU_SOURCES[source]
-
+def _parse_gelbooru_family_post(
+    source: str, post: dict, blacklist_tags: set, blacklist_categories: List[str],
+    count_filter_enabled: bool = False, count_op: str = "≥",
+    count_threshold_low: int = 0, count_threshold_high: int = 0,
+    count_target_categories: List[str] = None,
+    tag_info_override: Dict[str, Tuple[str, int]] = None,
+):
+    """Shared parser for random, by-id, and hunt grabs on Gelbooru-family sources."""
     raw_tags = [t for t in post.get("tags", "").split() if t]
-    rating = post.get("rating", "")
     rating_map = _RULE34_RATING_MAP if source == "Rule34" else _GELBOORU_RATING_MAP
-    rating_text = rating_map.get(rating, "")
-
-    post_id  = post.get("id", "?")
-    post_url = cfg["post_url"](post_id)
-    image_url = post.get("file_url", "")
-    info_line = f"{source} post #{post_id} → {post_url}"
-    if image_url:
-        info_line += f"\nImage: {image_url}"
+    rating_text = rating_map.get(post.get("rating", ""), "")
+    info_line, post_url = _build_post_meta(source, post, post.get("file_url", ""))
 
     inline_info, _ = _inline_tag_info(post)
     if tag_info_override is not None:
         tag_info = tag_info_override
     elif inline_info is not None:
-        # Rule34 with fields=tag_info: categories and counts came with the
-        # post, no extra request.
         tag_info = inline_info
     elif source == "Rule34":
-        # Rule34's `s=tag` endpoint ignores `names`; without inline tag
-        # info, recover categories from the post's HTML page instead.
-        # Counts come back as 0 across the board in that case.
-        tag_info = _rule34_scrape_tag_categories(str(post_id))
+        tag_info = _rule34_scrape_tag_categories(str(post.get("id", "?")))
     else:
         tag_info = _gelbooru_lookup_tag_info(raw_tags, source=source)
 
-    general_tags, character_tags, series_tags = [], [], []
-    artist_tags, meta_tags = [], []
+    buckets: dict[str, list[str]] = {"artist": [], "character": [], "copyright": [], "metadata": [], "general": []}
     for raw in raw_tags:
         cat, _ = tag_info.get(raw, ("general", 0))
-        norm = _normalize_tag(raw)
-        if   cat == "artist":    artist_tags.append(norm)
-        elif cat == "character": character_tags.append(norm)
-        elif cat == "copyright": series_tags.append(norm)
-        elif cat == "metadata":  meta_tags.append(norm)
-        else:                    general_tags.append(norm)
+        buckets.get(cat, buckets["general"]).append(_normalize_tag(raw))
 
     counts = {n: info[1] for n, info in tag_info.items()} if count_filter_enabled else None
     return _finish_grab_post(
-        rating_text, meta_tags, general_tags,
-        character_tags, series_tags, artist_tags,
-        blacklist_tags, blacklist_categories,
-        info_line, post_url,
-        counts=counts,
-        count_op=count_op,
-        count_threshold_low=count_threshold_low,
-        count_threshold_high=count_threshold_high,
-        count_target_categories=count_target_categories,
+        rating_text, buckets["metadata"], buckets["general"],
+        buckets["character"], buckets["copyright"], buckets["artist"],
+        blacklist_tags, blacklist_categories, info_line, post_url,
+        counts=counts, count_op=count_op, count_threshold_low=count_threshold_low,
+        count_threshold_high=count_threshold_high, count_target_categories=count_target_categories,
     )
 
 
-def _gelbooru_family_creds_check(source: str
-                                 ) -> Tuple[bool, str, str, str]:
-    """
-    Returns (ok, api_key, user_id, error_msg). ok==False means error_msg is
-    a user-facing string explaining what to do; api_key/user_id are empty
-    in that case.
-
-    Some Gelbooru-family sources don't need credentials (none currently in
-    the registry, but kept for future-proofing). When creds_key is None,
-    this always returns (True, "", "", "").
-    """
-    cfg = _BOORU_SOURCES[source]
-    if not cfg["creds_key"]:
+def _gelbooru_family_creds_check(source: str) -> Tuple[bool, str, str, str]:
+    """Returns ``(ok, api_key, user_id, error_msg)``."""
+    creds_key = _BOORU_SOURCES[source]["creds_key"]
+    if not creds_key:
         return True, "", "", ""
-    api_key, user_id = _get_credentials(cfg["creds_key"])
+    api_key, user_id = _get_credentials(creds_key)
     if not api_key or not user_id:
-        creds_link = {
-            "gelbooru": "https://gelbooru.com/index.php?page=account&s=options",
-            "rule34":   "https://rule34.xxx/index.php?page=account&s=options",
-        }.get(cfg["creds_key"], "the site's account/options page")
-        msg = (f"[{source} API credentials not set — open the "
-               f"'{source} API credentials' section above, enter your "
-               f"api_key and user_id (free from {creds_link}), "
-               "and click Save.]")
+        creds_link = _CREDENTIALS_PAGES.get(source, "the site's account/options page")
+        msg = (
+            f"[{source} API credentials not set — open the '{source} API credentials' section above, "
+            f"enter your api_key and user_id (free from {creds_link}), and click Save.]"
+        )
         return False, "", "", msg
     return True, api_key, user_id, ""
 
 
-def grab_gelbooru_family(source: str,
-                         rating_choice: str,
-                         search_tag: str,
-                         blacklist_tag_str: str,
-                         blacklist_cat_labels: List[str],
-                         count_filter_enabled: bool = False,
-                         count_op: str = "≥",
-                         count_threshold_low: int = 0,
-                         count_threshold_high: int = 0,
-                         count_target_labels: List[str] = None,
-                         hunt_mode: bool = False):
-    """
-    Fetch one random post from a Gelbooru-family source (Gelbooru, Rule34).
-    Two-step random workaround (count, then random pid) same as before.
-
-    If `hunt_mode`, instead scan pages of candidate posts and return the
-    first one with a target-category tag that satisfies the comparator.
-    Gelbooru-family APIs don't support direct tag-by-count search, so we
-    can't do the Danbooru-style "find tag first, then post"; see
-    _hunt_gelbooru_family for the scan and its request budget.
-    """
-    import random as _random  # local import keeps top-of-file imports lean
+def grab_gelbooru_family(
+    source: str, rating_choice: str, search_tag: str,
+    blacklist_tag_str: str, blacklist_cat_labels: List[str],
+    count_filter_enabled: bool = False, count_op: str = "≥",
+    count_threshold_low: int = 0, count_threshold_high: int = 0,
+    count_target_labels: List[str] = None, hunt_mode: bool = False,
+):
+    """Fetch one random post from a Gelbooru-family source (Gelbooru, Rule34)."""
+    import random as _random
 
     count_targets = _resolve_count_targets(count_target_labels or [])
-    rating_tag_map = _RULE34_RATING_TAG if source == "Rule34" else _GELBOORU_RATING_TAG
-    rating_tag = rating_tag_map.get(rating_choice, "")
+    rating_tag = (_RULE34_RATING_TAG if source == "Rule34" else _GELBOORU_RATING_TAG).get(rating_choice, "")
     search_tags = _parse_search_tags(search_tag)
 
     if hunt_mode:
         if err := _hunt_validation_error(count_filter_enabled, count_targets):
             return err
         return _hunt_gelbooru_family(
-            source, rating_tag, search_tags,
-            blacklist_tag_str, blacklist_cat_labels,
-            count_op, count_threshold_low, count_threshold_high,
-            count_target_labels,
+            source, rating_tag, search_tags, blacklist_tag_str, blacklist_cat_labels,
+            count_op, count_threshold_low, count_threshold_high, count_target_labels,
         )
 
     ok, api_key, user_id, err = _gelbooru_family_creds_check(source)
@@ -495,131 +442,76 @@ def grab_gelbooru_family(source: str,
 
     cfg = _BOORU_SOURCES[source]
     url = cfg["api_base"]
-
-    query_tags = list(search_tags)
-    if rating_tag:
-        query_tags.append(rating_tag)
+    query_tags = [*search_tags, *([rating_tag] if rating_tag else [])]
     base_params = _dapi_base_params(source, api_key, user_id, tags=" ".join(query_tags))
 
-    # ---- Step 1: head probe to confirm the search has any matches at all,
-    # and read @attributes.count on Gelbooru (Rule34 doesn't return a real
-    # total -- _gelbooru_request synthesises count=len(page), which is only
-    # the size of this page, not the total).
-    try:
-        head = _gelbooru_request(url, {**base_params, "limit": "1"},
-                                 source=source)
-    except Exception as e:
-        msg = f"[error fetching from {source} (count): {e}]"
-        print(f"{EXT_TAG} {msg}")
-        return _grab_error(msg)
-
+    head, err_res = _dapi_try(url, {**base_params, "limit": "1"}, source, f"from {source} (count)")
+    if err_res:
+        return err_res
     if not _dapi_posts(head):
-        msg = (f"[no {source} posts matched that search — try different tags "
-               "or a less restrictive rating filter]")
-        return _grab_error(msg)
-
-    # ---- Step 2: pick a random pid and fetch one post there ------------
-    # Two strategies depending on whether the source exposes a true match
-    # count:
-    #   * Gelbooru: @attributes.count is the total -- pick a uniformly
-    #     random pid in [0, count), within the source's paging wall
-    #     (max_offset: Gelbooru serves offsets up to 1000 only).
-    #   * Rule34: no real total, so blindly pick a pid in [0, BLIND_CAP].
-    #     If that page comes back empty (too far into the tail), fall back
-    #     to pid=0 to guarantee we return something rather than a confusing
-    #     "try again" error.
-    RULE34_BLIND_CAP = 200    # bounded random walk for Rule34 (≈first 200 posts)
+        return _grab_error(f"[no {source} posts matched that search — try different tags or a less restrictive rating filter]")
 
     if source == "Rule34":
-        pid = _random.randint(0, RULE34_BLIND_CAP)
-        try:
-            data = _gelbooru_request(
-                url, {**base_params, "limit": "1", "pid": str(pid)},
-                source=source)
-        except Exception as e:
-            msg = f"[error fetching from {source} (pid={pid}): {e}]"
-            print(f"{EXT_TAG} {msg}")
-            return _grab_error(msg)
-        # If the random pid landed past the end of the result set, fall
-        # back to pid=0 (the head probe already confirmed at least 1 post).
+        pid = _random.randint(0, 200)
+        data, err_res = _dapi_try(url, {**base_params, "limit": "1", "pid": str(pid)}, source, f"from {source} (pid={pid})")
+        if err_res:
+            return err_res
         if not _dapi_posts(data):
             data = head
     else:
-        count = 0
         attrs = head.get("@attributes", {})
-        if isinstance(attrs, dict):
-            try:
-                count = int(attrs.get("count", 0))
-            except (TypeError, ValueError):
-                count = 0
+        try:
+            count = int(attrs.get("count", 0)) if isinstance(attrs, dict) else 0
+        except (TypeError, ValueError):
+            count = 0
         if count <= 1:
             data = head
         else:
-            max_pid = min(count - 1, _BOORU_SOURCES[source].get("max_offset", _DAPI_OFFSET_CAP))
-            pid = _random.randint(0, max(max_pid, 0))
-            try:
-                data = _gelbooru_request(
-                    url, {**base_params, "limit": "1", "pid": str(pid)},
-                    source=source)
-            except Exception as e:
-                msg = f"[error fetching from {source} (pid={pid}): {e}]"
-                print(f"{EXT_TAG} {msg}")
-                return _grab_error(msg)
+            pid = _random.randint(0, max(min(count - 1, cfg.get("max_offset", _DAPI_OFFSET_CAP)), 0))
+            data, err_res = _dapi_try(url, {**base_params, "limit": "1", "pid": str(pid)}, source, f"from {source} (pid={pid})")
+            if err_res:
+                return err_res
 
     posts = _dapi_posts(data)
     if not posts:
         return _grab_error(f"[no posts returned from {source} — try again]")
-    post = posts[0]
 
-    blacklist_tags, blacklist_cats = _resolve_blacklists(
-        blacklist_tag_str, blacklist_cat_labels)
+    blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
     return _parse_gelbooru_family_post(
-        source, post, blacklist_tags, blacklist_cats,
-        count_filter_enabled, count_op,
-        count_threshold_low, count_threshold_high,
-        count_targets,
+        source, posts[0], blacklist_tags, blacklist_cats,
+        count_filter_enabled, count_op, count_threshold_low, count_threshold_high, count_targets,
     )
 
 
-def grab_gelbooru_family_by_id(source: str,
-                               post_id: str,
-                               blacklist_tag_str: str,
-                               blacklist_cat_labels: List[str],
-                               count_filter_enabled: bool = False,
-                               count_op: str = "≥",
-                               count_threshold_low: int = 0,
-                               count_threshold_high: int = 0,
-                               count_target_labels: List[str] = None):
+def grab_gelbooru_family_by_id(
+    source: str, post_id: str, blacklist_tag_str: str, blacklist_cat_labels: List[str],
+    count_filter_enabled: bool = False, count_op: str = "≥",
+    count_threshold_low: int = 0, count_threshold_high: int = 0,
+    count_target_labels: List[str] = None,
+):
     """Fetch a specific Gelbooru-family post by ID. Hunt mode N/A here."""
-    pid = (post_id or "").strip()
-    if not pid.isdigit():
-        return _grab_error(f"[invalid {source} post ID: {post_id!r}]")
+    pid, err_res = _validated_post_id(source, post_id)
+    if err_res:
+        return err_res
 
     ok, api_key, user_id, err = _gelbooru_family_creds_check(source)
     if not ok:
         return _grab_error(err)
 
     url = _BOORU_SOURCES[source]["api_base"]
-    params = _dapi_base_params(source, api_key, user_id, id=pid)
-    try:
-        data = _gelbooru_request(url, params, source=source)
-    except Exception as e:
-        msg = f"[error fetching {source} post #{pid}: {e}]"
-        print(f"{EXT_TAG} {msg}")
-        return _grab_error(msg)
+    data, err_res = _dapi_try(url, _dapi_base_params(source, api_key, user_id, id=pid), source, f"{source} post #{pid}")
+    if err_res:
+        return err_res
 
     posts = _dapi_posts(data)
     if not posts:
         return _grab_error(f"[{source} post #{pid} not found]")
 
-    blacklist_tags, blacklist_cats = _resolve_blacklists(
-        blacklist_tag_str, blacklist_cat_labels)
-    count_targets = _resolve_count_targets(count_target_labels or [])
+    blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
     return _parse_gelbooru_family_post(
         source, posts[0], blacklist_tags, blacklist_cats,
-        count_filter_enabled, count_op,
-        count_threshold_low, count_threshold_high,
-        count_targets,
+        count_filter_enabled, count_op, count_threshold_low, count_threshold_high,
+        _resolve_count_targets(count_target_labels or []),
     )
 
 
@@ -809,7 +701,7 @@ def _hunt_gelbooru_family(source: str,
     if op_fn is None:
         return _grab_error(f"[invalid comparator for hunt: {count_op!r}]")
     lo, hi = _normalize_count_op_args(count_op, count_threshold_low, count_threshold_high)
-    range_text = f"{count_op} {lo}{('..' + str(hi)) if count_op in ('between', 'not between') else ''}"
+    range_text = _range_text(count_op, lo, hi)
     blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
 
     cfg = _BOORU_SOURCES[source]
@@ -863,34 +755,16 @@ def _hunt_gelbooru_family(source: str,
                 scanned += 1
                 hits = _find_gelbooru_post_hits(post, tag_info, counted, count_targets, blacklist_cats, blacklist_tags, op_fn, lo, hi)
                 if hits:
-                    return _hunt_gelbooru_hit(
-                        source, post, _random.choice(hits), tag_info,
-                        blacklist_tags, blacklist_cats, count_op,
-                        count_threshold_low, count_threshold_high, sorted(count_targets),
+                    result = _parse_gelbooru_family_post(
+                        source, post, blacklist_tags, blacklist_cats,
+                        True, count_op, count_threshold_low, count_threshold_high,
+                        sorted(count_targets), tag_info_override=tag_info,
                     )
+                    return _tag_hunt_hit(result, _random.choice(hits))
         if stop_reason:
             break
 
     return _format_gelbooru_hunt_miss(
         source, inline, scanned, counted, tag_info, lookup_errors, pages_scanned, count_target_labels, range_text, stop_reason,
     )
-
-
-def _hunt_gelbooru_hit(source, post, matched_tag, tag_info,
-                       blacklist_tags, blacklist_cats, count_op,
-                       count_threshold_low, count_threshold_high,
-                       count_targets):
-    """Parse a Gelbooru-family hunt hit like any grab (count filter on,
-    already-fetched tag info reused) and say which tag hit, exactly as the
-    Danbooru hunt does."""
-    result = _parse_gelbooru_family_post(
-        source, post, blacklist_tags, blacklist_cats,
-        count_filter_enabled=True,
-        count_op=count_op,
-        count_threshold_low=count_threshold_low,
-        count_threshold_high=count_threshold_high,
-        count_target_categories=count_targets,
-        tag_info_override=tag_info,
-    )
-    return _tag_hunt_hit(result, matched_tag)
 

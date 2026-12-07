@@ -18,126 +18,49 @@ DEFAULT_MAX_MODELS = 4
 
 
 def on_ui_settings() -> None:
-    args = {"section": ("ADetailer", "ADetailer"), "category_id": "postprocessing"}
+    section = {"section": ("ADetailer", "ADetailer"), "category_id": "postprocessing"}
 
-    shared.opts.add_option(
-        "ad_max_models",
-        shared.OptionInfo(
-            default=DEFAULT_MAX_MODELS,
-            label="Max Tabs",
-            component=ui.Slider,
-            component_args={"minimum": 1, "maximum": MAX_MODELS, "step": 1},
-            **args,
-        ).needs_reload_ui(),
+    def add(key, default, label, component=None, component_args=None, *, info=(), choice_info=None, reload_ui=False):
+        opt = shared.OptionInfo(default, label, component, component_args, **section)
+        for text in info:
+            opt = opt.info(text)
+        if choice_info:
+            opt = opt.choice_info(choice_info)
+        if reload_ui:
+            opt = opt.needs_reload_ui()
+        shared.opts.add_option(key, opt)
+
+    add("ad_max_models", DEFAULT_MAX_MODELS, "Max Tabs", ui.Slider, {"minimum": 1, "maximum": MAX_MODELS, "step": 1}, reload_ui=True)
+    add(
+        "ad_extra_models_dir", "", "Extra paths to scan ADetailer models separated by vertical bars",
+        ui.Text, {"placeholder": "path/to/models|another/path/to/models"},
+        info=("<b>i.e.</b> <code> | </code> ",), reload_ui=True,
     )
-
-    shared.opts.add_option(
-        "ad_extra_models_dir",
-        shared.OptionInfo(
-            default="",
-            label="Extra paths to scan ADetailer models separated by vertical bars",
-            component=ui.Text,
-            component_args={"placeholder": "path/to/models|another/path/to/models"},
-            **args,
-        )
-        .info("<b>i.e.</b> <code> | </code> ")
-        .needs_reload_ui(),
-    )
-
-    shared.opts.add_option(
-        "ad_save_images_dir",
-        shared.OptionInfo(
-            default="",
-            label="Output directory for ADetailer images",
-            component=ui.Text,
-            **args,
+    add("ad_save_images_dir", "", "Output directory for ADetailer images", ui.Text)
+    add("ad_save_previews", False, "Save mask previews")
+    add("ad_save_images_before", False, "Save images before ADetailer")
+    add("ad_only_selected_scripts", True, "Apply only selected scripts to ADetailer")
+    add("ad_script_names", SCRIPT_DEFAULT, "Names of Script to apply to ADetailer", ui.Text, {"placeholder": "comma-separated list of script names"})
+    add("ad_bbox_sortby", "None", "Sort bounding boxes by", ui.Choice, {"choices": BBOX_SORTBY, "style": "radio"})
+    add("ad_same_seed_for_each_tab", False, "Use the same Seed for every tab")
+    add(
+        "ad_dynamic_denoise_power", 0, "Power Scaling for Dynamic Denoising Strength",
+        ui.Slider, {"minimum": -10, "maximum": 10, "step": 0.05},
+        info=(
+            "Smaller areas get higher denoising, vice versa",
+            'Maximum denoising strength is set by "Inpaint denoising strength"',
+            "0 = disabled; 1 = linear; 2 - 4 = recommended",
         ),
     )
-
-    shared.opts.add_option(
-        "ad_save_previews",
-        shared.OptionInfo(False, label="Save mask previews", **args),
-    )
-
-    shared.opts.add_option(
-        "ad_save_images_before",
-        shared.OptionInfo(False, label="Save images before ADetailer", **args),
-    )
-
-    shared.opts.add_option(
-        "ad_only_selected_scripts",
-        shared.OptionInfo(
-            True,
-            label="Apply only selected scripts to ADetailer",
-            **args,
-        ),
-    )
-
-    shared.opts.add_option(
-        "ad_script_names",
-        shared.OptionInfo(
-            default=SCRIPT_DEFAULT,
-            label="Names of Script to apply to ADetailer",
-            component=ui.Text,
-            component_args={"placeholder": "comma-separated list of script names"},
-            **args,
-        ),
-    )
-
-    shared.opts.add_option(
-        "ad_bbox_sortby",
-        shared.OptionInfo(
-            default="None",
-            label="Sort bounding boxes by",
-            component=ui.Choice,
-            component_args={"choices": BBOX_SORTBY, "style": "radio"},
-            **args,
-        ),
-    )
-
-    shared.opts.add_option(
-        "ad_same_seed_for_each_tab",
-        shared.OptionInfo(False, label="Use the same Seed for every tab", **args),
-    )
-
-    shared.opts.add_option(
-        "ad_dynamic_denoise_power",
-        shared.OptionInfo(
-            default=0,
-            label="Power Scaling for Dynamic Denoising Strength",
-            component=ui.Slider,
-            component_args={"minimum": -10, "maximum": 10, "step": 0.05},
-            **args,
-        )
-        .info("Smaller areas get higher denoising, vice versa")
-        .info('Maximum denoising strength is set by "Inpaint denoising strength"')
-        .info("0 = disabled; 1 = linear; 2 - 4 = recommended"),
-    )
-
-    shared.opts.add_option(
-        "ad_hd_yolo",
-        shared.OptionInfo(
-            False,
-            label="Use 1024x1024 resolution for Ultralytics models",
-            **args,
-        ).info("default is 640x640"),
-    )
-
-    shared.opts.add_option(
-        "ad_match_inpaint_bbox_size",
-        shared.OptionInfo(
-            default=InpaintBBoxMatchMode.STRICT.value,
-            component=ui.Choice,
-            component_args={"choices": INPAINT_BBOX_MATCH_MODES, "style": "radio"},
-            label="Automatically match the inpainting resolution to the size of bounding box",
-            **args,
-        )
-        .info('only affects when "Use separate Width/Height" is off')
-        .choice_info(
-            {
-                InpaintBBoxMatchMode.OFF.value: "Use the original generation resolution",
-                InpaintBBoxMatchMode.STRICT.value: "Use the bounding box aspect ratio at 1 MP",
-                InpaintBBoxMatchMode.FREE.value: "Use the bounding box aspect ratio at the original resolution",
-            }
-        ),
+    add("ad_hd_yolo", False, "Use 1024x1024 resolution for Ultralytics models", info=("default is 640x640",))
+    add(
+        "ad_match_inpaint_bbox_size", InpaintBBoxMatchMode.STRICT.value,
+        "Automatically match the inpainting resolution to the size of bounding box",
+        ui.Choice, {"choices": INPAINT_BBOX_MATCH_MODES, "style": "radio"},
+        info=('only affects when "Use separate Width/Height" is off',),
+        choice_info={
+            InpaintBBoxMatchMode.OFF.value: "Use the original generation resolution",
+            InpaintBBoxMatchMode.STRICT.value: "Use the bounding box aspect ratio at 1 MP",
+            InpaintBBoxMatchMode.FREE.value: "Use the bounding box aspect ratio at the original resolution",
+        },
     )

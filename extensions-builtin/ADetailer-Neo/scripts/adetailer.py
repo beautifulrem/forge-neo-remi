@@ -304,15 +304,12 @@ class AfterDetailerScript(scripts.Script):
         params["ADetailer Version"] = __version__
         return params
 
-    def prompt_blank_replacement(
-        self, all_prompts: list[str], i: int, default: str
-    ) -> str:
-        if not all_prompts:
-            return default
-        if i < len(all_prompts):
-            return all_prompts[i]
-        j = i % len(all_prompts)
-        return all_prompts[j]
+    @staticmethod
+    def _pick_at(items: Sequence[Any], i: int, default: Any) -> Any:
+        return items[i % len(items)] if items else default
+
+    def prompt_blank_replacement(self, all_prompts: list[str], i: int, default: str) -> str:
+        return self._pick_at(all_prompts, i, default)
 
     def _get_prompt(
         self,
@@ -356,24 +353,7 @@ class AfterDetailerScript(scripts.Script):
 
     def get_seed(self, p: "P") -> tuple[int, int]:
         i = get_i(p)
-
-        if not p.all_seeds:
-            seed = p.seed
-        elif i < len(p.all_seeds):
-            seed = p.all_seeds[i]
-        else:
-            j = i % len(p.all_seeds)
-            seed = p.all_seeds[j]
-
-        if not p.all_subseeds:
-            subseed = p.subseed
-        elif i < len(p.all_subseeds):
-            subseed = p.all_subseeds[i]
-        else:
-            j = i % len(p.all_subseeds)
-            subseed = p.all_subseeds[j]
-
-        return seed, subseed
+        return self._pick_at(p.all_seeds, i, p.seed), self._pick_at(p.all_subseeds, i, p.subseed)
 
     def get_width_height(self, p: "P", args: ADetailerArgs) -> tuple[int, int]:
         if args.ad_use_inpaint_width_height:
@@ -556,12 +536,7 @@ class AfterDetailerScript(scripts.Script):
         if not opts.data.get(condition, False):
             return
 
-        i = get_i(p)
-        if p.all_prompts:
-            i %= len(p.all_prompts)
-            save_prompt = p.all_prompts[i]
-        else:
-            save_prompt = p.prompt
+        save_prompt = self._pick_at(p.all_prompts, get_i(p), p.prompt)
         seed, _ = self.get_seed(p)
 
         ad_save_images_dir: str = opts.data.get("ad_save_images_dir", "")

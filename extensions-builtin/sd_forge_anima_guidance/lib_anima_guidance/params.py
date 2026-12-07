@@ -99,6 +99,21 @@ def _mode_is(mode: str):
     return ui.param("guidance_mode", eq=mode)
 
 
+def _pct(name: str, default: float, label: str, *, info: str = MODEL_TIME_INFO) -> ui.Slider:
+    return ui.Slider(name, 0.0, 1.0, default, 0.01, label=label, info=info)
+
+
+def _artifact_row(mode_name: str, path_name: str, mode_label: str, path_label: str, *, hide_local_paths: bool) -> ui.Row:
+    return ui.Row(
+        ui.Choice(mode_name, list(ARTIFACT_MODES), ARTIFACT_MODES[0], label=mode_label),
+        # Server paths are privileged: not shown under --hide-ui-dir-config
+        ui.Text(
+            path_name, "", label=path_label, info="Inside the models folder (absolute, or relative to it).",
+            hidden=hide_local_paths, visible_if=ui.param(mode_name, eq=LOCAL_FILE),
+        ),
+    )
+
+
 def guidance_params(title: str, *, hide_local_paths: bool) -> ui.Section:
     """The panel's ``params()`` tree. Inputs are named as in SCRIPT_ARGS
     (whose order is the positional one); settings of a switch or a CFG mode
@@ -111,18 +126,12 @@ def guidance_params(title: str, *, hide_local_paths: bool) -> ui.Section:
         title,
         enable=ui.Toggle("enable", False, label=title),
         children=[
-            ui.Markdown(
-                "Only applies to Anima. Guidance patches are installed on a cloned "
-                "model for the current generation and recorded in PNG metadata."
-            ),
+            ui.Markdown("Only applies to Anima. Guidance patches are installed on a cloned model for the current generation and recorded in PNG metadata."),
             ui.Markdown(COMPATIBILITY_FDG, visible_if=fdg),
             ui.Markdown(COMPATIBILITY_MOMENTUM, visible_if=momentum_on),
             ui.Markdown(COMPATIBILITY_DCW, visible_if=dcw_on),
             ui.Choice(
-                "guidance_mode",
-                list(GUIDANCE_MODES),
-                STANDARD_GUIDANCE,
-                label="CFG guidance mode",
+                "guidance_mode", list(GUIDANCE_MODES), STANDARD_GUIDANCE, label="CFG guidance mode",
                 info="SMC-CFG, CFG-Zero*, APG, TCFG and FDG are mutually exclusive combine modes. Skimmed CFG is applied before the selected combine. TCFG has no settings: it drops the part of the negative prediction that does not lie along the direction it shares with the positive one.",
             ),
             ui.Row(
@@ -131,12 +140,7 @@ def guidance_params(title: str, *, hide_local_paths: bool) -> ui.Section:
                 visible_if=_mode_is(SMC_GUIDANCE),
             ),
             ui.Slider(
-                "cfg_zero_init_steps",
-                0,
-                10,
-                1,
-                1,
-                label="CFG-Zero* zero-init steps",
+                "cfg_zero_init_steps", 0, 10, 1, 1, label="CFG-Zero* zero-init steps",
                 info="Used only by CFG-Zero*. The first N sampler steps output zero velocity (the latent is left unchanged) when the pass starts from pure noise; hires and img2img passes are not zeroed. 0 keeps only the optimized scale.",
                 visible_if=_mode_is(CFG_ZERO_STAR_GUIDANCE),
             ),
@@ -147,22 +151,13 @@ def guidance_params(title: str, *, hide_local_paths: bool) -> ui.Section:
                 visible_if=_mode_is(APG_GUIDANCE),
             ),
             ui.Slider(
-                "fdg_high_scale",
-                0.0,
-                30.0,
-                12.0,
-                0.1,
-                label="FDG detail guidance",
+                "fdg_high_scale", 0.0, 30.0, 12.0, 0.1, label="FDG detail guidance",
                 info="Used only by FDG: the guidance scale of the high-frequency band (the low band uses CFG). Keep it above CFG; below CFG it weakens detail guidance. FDG and DCW exclude each other: in this panel the one turned on last wins and locks the other; in API calls with both on, FDG wins. FDG is disabled with the CNS sampler.",
                 visible_if=fdg,
             ),
             ui.Group(
                 "Advanced Anima guidance",
-                ui.Markdown(
-                    "NAG modifies cross-attention; Momentum modifies the final flow velocity. "
-                    "NAG guides the base prompt path while synthetic Regional/Artist branches stay isolated. "
-                    "Momentum is limited to single-evaluation Euler samplers and requires the Standard CFG mode."
-                ),
+                ui.Markdown("NAG modifies cross-attention; Momentum modifies the final flow velocity. NAG guides the base prompt path while synthetic Regional/Artist branches stay isolated. Momentum is limited to single-evaluation Euler samplers and requires the Standard CFG mode."),
                 ui.Toggle("nag_enable", False, label="Enable NAG attention guidance"),
                 ui.Row(
                     ui.Slider("nag_scale", 0.0, 8.0, 2.0, 0.05, label="NAG scale"),
@@ -170,11 +165,7 @@ def guidance_params(title: str, *, hide_local_paths: bool) -> ui.Section:
                     ui.Slider("nag_alpha", 0.0, 1.0, 0.5, 0.01, label="NAG blend alpha"),
                     visible_if=ui.param("nag_enable"),
                 ),
-                ui.Row(
-                    ui.Slider("nag_start", 0.0, 1.0, 0.0, 0.01, label="NAG start", info=MODEL_TIME_INFO),
-                    ui.Slider("nag_end", 0.0, 1.0, 0.5, 0.01, label="NAG end", info=MODEL_TIME_INFO),
-                    visible_if=ui.param("nag_enable"),
-                ),
+                ui.Row(_pct("nag_start", 0.0, "NAG start"), _pct("nag_end", 0.5, "NAG end"), visible_if=ui.param("nag_enable")),
                 ui.Toggle("momentum_enable", False, label="Enable Momentum Guidance"),
                 ui.Row(
                     ui.Slider("momentum_strength", 0.0, 1.5, 0.5, 0.01, label="Momentum strength"),
@@ -182,11 +173,7 @@ def guidance_params(title: str, *, hide_local_paths: bool) -> ui.Section:
                     visible_if=ui.param("momentum_enable"),
                 ),
                 ui.Toggle("guidance_range_enable", False, label="Limit CFG to a sampling range"),
-                ui.Row(
-                    ui.Slider("guidance_range_start", 0.0, 1.0, 0.0, 0.01, label="CFG range start", info=MODEL_TIME_INFO),
-                    ui.Slider("guidance_range_end", 0.0, 1.0, 1.0, 0.01, label="CFG range end", info=MODEL_TIME_INFO),
-                    visible_if=ui.param("guidance_range_enable"),
-                ),
+                ui.Row(_pct("guidance_range_start", 0.0, "CFG range start"), _pct("guidance_range_end", 1.0, "CFG range end"), visible_if=ui.param("guidance_range_enable")),
                 open=False,
             ),
             ui.Toggle("skim_enable", False, label="Skimmed CFG anti-burn"),
@@ -197,17 +184,9 @@ def guidance_params(title: str, *, hide_local_paths: bool) -> ui.Section:
                 visible_if=ui.param("skim_enable"),
             ),
             ui.Row(
-                ui.Slider("start_percent", 0.0, 1.0, 0.0, 0.01, label="Skim start", info=MODEL_TIME_INFO),
-                ui.Slider("end_percent", 0.0, 1.0, 1.0, 0.01, label="Skim end", info=MODEL_TIME_INFO),
-                ui.Slider(
-                    "flip_percent",
-                    0.0,
-                    1.0,
-                    0.0,
-                    0.01,
-                    label="Filter flip point",
-                    info="0 disables timed inversion of the flipping filter. A model (sigma) time fraction, like Skim start/end.",
-                ),
+                _pct("start_percent", 0.0, "Skim start"),
+                _pct("end_percent", 1.0, "Skim end"),
+                _pct("flip_percent", 0.0, "Filter flip point", info="0 disables timed inversion of the flipping filter. A model (sigma) time fraction, like Skim start/end."),
                 visible_if=ui.param("skim_enable"),
             ),
             ui.Group(
@@ -216,28 +195,14 @@ def guidance_params(title: str, *, hide_local_paths: bool) -> ui.Section:
                 ui.Row(
                     ui.Slider("dcw_lambda", -0.1, 0.1, -0.015, 0.001, label="DCW lambda", info="Anima LL-band starting point: -0.015."),
                     ui.Choice("dcw_schedule", ["one_minus_sigma", "sigma", "constant"], "one_minus_sigma", label="DCW schedule"),
-                    ui.Choice(
-                        "dcw_bands",
-                        ["LL", "LH", "HL", "HH", "LH+HL+HH", "all"],
-                        "LL",
-                        label="DCW frequency bands",
-                        info="LL is the Anima-tuned default; all reproduces broadband correction.",
-                    ),
+                    ui.Choice("dcw_bands", ["LL", "LH", "HL", "HH", "LH+HL+HH", "all"], "LL", label="DCW frequency bands", info="LL is the Anima-tuned default; all reproduces broadband correction."),
                     visible_if=ui.param("dcw_enable"),
                 ),
                 open=False,
             ),
             ui.Group(
                 "CNS colored-noise sampler",
-                ui.Slider(
-                    "cns_strength",
-                    0.0,
-                    1.0,
-                    1.0,
-                    0.05,
-                    label="Anima ER SDE CNS strength",
-                    info="Used only by the Anima ER SDE CNS sampler. 0 is stock ER-SDE noise; 1 is full calibrated recoloring.",
-                ),
+                ui.Slider("cns_strength", 0.0, 1.0, 1.0, 0.05, label="Anima ER SDE CNS strength", info="Used only by the Anima ER SDE CNS sampler. 0 is stock ER-SDE noise; 1 is full calibrated recoloring."),
                 open=False,
             ),
             ui.Group(
@@ -261,66 +226,27 @@ def guidance_params(title: str, *, hide_local_paths: bool) -> ui.Section:
             ),
             ui.Group(
                 "CLIP modulation guidance",
-                ui.Markdown(
-                    "Adds the official-style CLIP pooled modulation path to Anima. "
-                    "The first automatic use downloads a pinned 163 MiB adapter and 235 MiB CLIP-L encoder."
-                ),
+                ui.Markdown("Adds the official-style CLIP pooled modulation path to Anima. The first automatic use downloads a pinned 163 MiB adapter and 235 MiB CLIP-L encoder."),
                 ui.Toggle("modulation_enable", False, label="Enable CLIP modulation guidance"),
                 ui.Group(
                     ui.Row(
                         ui.Slider(
-                            "modulation_weight",
-                            -20.0,
-                            20.0,
-                            3.0,
-                            0.05,
-                            label="Direction weight",
+                            "modulation_weight", -20.0, 20.0, 3.0, 0.05, label="Direction weight",
                             info="proj(base) + weight x (proj(positive direction) - proj(negative direction)), where proj is the adapter's projection of the CLIP-L pooled vector.",
                         ),
                         ui.Slider("modulation_start", 0, 63, 0, 1, label="Start block"),
                         ui.Slider(
-                            "modulation_end",
-                            -1,
-                            63,
-                            -1,
-                            1,
-                            label="End block",
+                            "modulation_end", -1, 63, -1, 1, label="End block",
                             info="-1 means the final block. Start/end count the adapter's blocks (the pinned one has Anima 2B's 28); on 2.9B/3.8B they select the same original blocks.",
                         ),
                     ),
-                    ui.Text(
-                        "modulation_base",
-                        "",
-                        label="Base CLIP prompt override",
-                        info="Empty uses each image's normal positive prompt. The normal negative prompt is used for unconditional rows.",
-                    ),
+                    ui.Text("modulation_base", "", label="Base CLIP prompt override", info="Empty uses each image's normal positive prompt. The normal negative prompt is used for unconditional rows."),
                     ui.Row(
                         ui.Text("modulation_positive", "high quality, detailed, accurate anatomy", label="Positive modulation direction"),
                         ui.Text("modulation_negative", "low quality, artifacts, bad anatomy", label="Negative modulation direction"),
                     ),
-                    ui.Row(
-                        ui.Choice("adapter_mode", list(ARTIFACT_MODES), ARTIFACT_MODES[0], label="Modulation adapter"),
-                        # Server paths are privileged: not shown under --hide-ui-dir-config
-                        ui.Text(
-                            "adapter_path",
-                            "",
-                            label="Local adapter .pt path",
-                            info="Inside the models folder (absolute, or relative to it).",
-                            hidden=hide_local_paths,
-                            visible_if=ui.param("adapter_mode", eq=LOCAL_FILE),
-                        ),
-                    ),
-                    ui.Row(
-                        ui.Choice("clip_mode", list(ARTIFACT_MODES), ARTIFACT_MODES[0], label="CLIP-L encoder"),
-                        ui.Text(
-                            "clip_path",
-                            "",
-                            label="Local CLIP-L .safetensors path",
-                            info="Inside the models folder (absolute, or relative to it).",
-                            hidden=hide_local_paths,
-                            visible_if=ui.param("clip_mode", eq=LOCAL_FILE),
-                        ),
-                    ),
+                    _artifact_row("adapter_mode", "adapter_path", "Modulation adapter", "Local adapter .pt path", hide_local_paths=hide_local_paths),
+                    _artifact_row("clip_mode", "clip_path", "CLIP-L encoder", "Local CLIP-L .safetensors path", hide_local_paths=hide_local_paths),
                     visible_if=ui.param("modulation_enable"),
                 ),
                 open=False,
