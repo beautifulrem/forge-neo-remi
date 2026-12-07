@@ -257,7 +257,12 @@ def make_oneformer_model(
         output_auxiliary_logits=False,
     )
     model = OneFormerForUniversalSegmentation(cfg)
-    raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    try:
+        raw = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    except Exception:
+        from modules import safe
+
+        raw = torch.load(ckpt_path, map_location="cpu", weights_only=False, pickle_module=safe)
     raw_sd = raw.get("model", raw) if isinstance(raw, dict) else raw
     model.load_state_dict(remap_oneformer_state_dict(raw_sd), strict=True)
     model.eval()

@@ -210,3 +210,20 @@ def test_match_histograms_and_api_underscore_helpers():
     corrected = apply_color_correction(setup_color_correction(target_img), src_img)
     assert corrected.size == (8, 8)
     assert np.allclose(np.asarray(corrected), 200, atol=2)
+
+
+def test_reset_repo_and_restore_webui_reject_flag_injection(tmp_path, monkeypatch):
+    import pytest
+
+    from modules import config_states
+    from remi import extensions_admin as admin
+
+    monkeypatch.setattr(admin, "_remote_name", lambda _p: "origin")
+    with pytest.raises(admin.GitError, match="invalid git ref"):
+        admin.reset_repo(tmp_path, "main", "--upload-pack=evil")
+
+    called = []
+    monkeypatch.setattr(admin, "run_git", lambda *a, **kw: called.append(a))
+    config_states.restore_webui_config({"webui": {"commit_hash": None}})
+    config_states.restore_webui_config({"webui": {"commit_hash": "--evil"}})
+    assert called == []

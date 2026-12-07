@@ -511,6 +511,9 @@ def to_bool(value, fallback: bool = False) -> bool:
         return value
     if value is None:
         return fallback
+    if isinstance(value, numbers.Real):
+        num = float(value)
+        return (num != 0.0) if math.isfinite(num) else fallback
     text = str(value).strip().lower()
     if text in _TRUE_STRINGS:
         return True

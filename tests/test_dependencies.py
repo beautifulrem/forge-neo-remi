@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CODE = ("webui.py", "launch.py", "modules", "modules_forge", "remi", "scripts", "extensions-builtin")
-SKIPPED = ("modules_forge/packages", "extensions-builtin/forge_legacy_preprocessors", "/tests/", "/install.py", "/preload.py")
+SKIPPED = ("modules_forge/packages", "extensions-builtin/forge_legacy_preprocessors", "/tests/", "/conftest.py", "/install.py", "/preload.py")
 # Installed by the launcher itself (modules/launch_utils.py), not by requirements.txt
 LAUNCHER = {"torch", "torchvision"}
 # Modules imported only on a path that needs them, each with the reason

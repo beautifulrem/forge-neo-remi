@@ -177,7 +177,12 @@ class UPerNetSegmentor(nn.Module):
 
 def init_uniformer_segmentor(checkpoint_path: str, device: torch.device | str) -> UPerNetSegmentor:
     model = UPerNetSegmentor()
-    ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    try:
+        ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    except Exception:
+        from modules import safe
+
+        ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False, pickle_module=safe)
     state_dict = ckpt.get("state_dict", ckpt) if isinstance(ckpt, dict) else ckpt
     filtered = {k: v for k, v in state_dict.items() if not k.startswith("auxiliary_head.")}
     model.load_state_dict(filtered, strict=True)

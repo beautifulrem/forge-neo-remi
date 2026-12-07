@@ -226,7 +226,7 @@ step env:gradio-free gradio_free
 
 # Which rules apply to which file is pyproject.toml's business (strict for Remi's files).
 step ruff:remi "${RUFF[@]}" check remi tools webui/tools docs tests/remi_*.py tests/test_remi_*.py modules/extra_networks_pages.py modules/redact.py
-step ruff:tests "${RUFF[@]}" check tests extensions-builtin/*/tests
+step ruff:tests "${RUFF[@]}" check tests extensions-builtin/conftest.py extensions-builtin/*/tests
 # also the modules at an extension's root (install.py, preload.py, sd_forge_lora/networks.py, ...) and joycaption_lib/
 step ruff:extensions "${RUFF[@]}" check extensions-builtin/*/scripts extensions-builtin/*/lib_* extensions-builtin/*/*.py extensions-builtin/sd-webui-joycaption-modified/joycaption_lib
 # The upstream-origin runtime Remi edits (legacy rules); modules_forge/packages is vendored as is.

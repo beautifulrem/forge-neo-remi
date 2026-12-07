@@ -514,10 +514,14 @@ _FP8_UNIT_SCALE: dict[torch.device, torch.Tensor] = {}
 
 
 def _fp8_unit_scale(device: torch.device) -> torch.Tensor:
+    if torch.compiler.is_compiling():
+        return torch.ones((), device=device, dtype=torch.float32)
     scale = _FP8_UNIT_SCALE.get(device)
     if scale is None:
-        scale = torch.ones((), device=device, dtype=torch.float32)
-        _FP8_UNIT_SCALE[device] = scale
+        with torch.inference_mode(False):
+            scale = torch.ones((), device=device, dtype=torch.float32)
+        if type(scale) is torch.Tensor:
+            _FP8_UNIT_SCALE[device] = scale
     return scale
 
 

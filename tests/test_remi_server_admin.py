@@ -472,8 +472,10 @@ def test_index_redirects_are_checked_per_hop(monkeypatch):
 
 def test_public_hosts_are_global_addresses():
     assert not admin.host_is_public("127.0.0.1") and not admin.host_is_public("10.0.0.1") and not admin.host_is_public("::1")
+    assert not admin.host_is_public("64:ff9b::127.0.0.1") and not admin.host_is_public("64:ff9b::169.254.169.254")
+    assert not admin.host_is_public("224.0.0.1") and not admin.host_is_public("ff02::1")
     assert not admin.host_is_public("") and not admin.host_is_public(None)
-    assert admin.host_is_public("8.8.8.8")
+    assert admin.host_is_public("8.8.8.8") and admin.host_is_public("2606:4700:4700::1111")
 
 
 def test_open_public_url_pins_validated_ip_against_dns_rebinding(monkeypatch):

@@ -202,7 +202,7 @@ class ZoeDetector:
             bin_configurations=[{"n_bins": 64, "min_depth": 0.001, "max_depth": 10.0}],
         )
         model = ZoeDepthForDepthEstimation(cfg)
-        raw = torch.load(modelpath, map_location="cpu", weights_only=False)
+        raw = torch.load(modelpath, map_location="cpu", weights_only=True)
         raw_sd = raw["model"] if isinstance(raw, dict) and "model" in raw else raw
         model.load_state_dict(remap_zoedepth_state_dict(raw_sd), strict=True)
         model.eval()

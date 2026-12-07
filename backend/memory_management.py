@@ -700,7 +700,7 @@ def load_models_gpu(models: list["ModelPatcher"], memory_required: float = 0, fo
     models_to_load: list["LoadedModel"] = []
 
     for x in models:
-        loaded = next((m for m in current_loaded_models if m.model == x), None)
+        loaded = next((m for m in current_loaded_models if m.model is x), None)
         if loaded is not None:
             loaded.currently_used = True
             models_to_load.append(loaded)

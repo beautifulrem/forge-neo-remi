@@ -400,7 +400,9 @@ class ModelPatcher:
     def add_patches(self, patches: dict, strength_patch: float = 1.0, strength_model: float = 1.0, *, filename: str | None = None, online_mode: bool | None = None):
         p = set()
         if isinstance(self.model, torch.nn.Module):
-            model_keys = {k for k, _ in self.model.named_parameters()} | {k for k, _ in self.model.named_buffers()}
+            model_keys = {k for k, _ in self.model.named_parameters(remove_duplicate=False)} | {
+                k for k, _ in self.model.named_buffers(remove_duplicate=False)
+            }
         else:
             model_keys = self.model.state_dict()
         for k in patches:

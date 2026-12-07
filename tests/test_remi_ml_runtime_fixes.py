@@ -1168,3 +1168,52 @@ def test_tiled_scale_multidim_vectorized_feather_matches_loop():
     out = tiled_scale_multidim(samples, lambda s: s.repeat(1, 1, 2, 2)[:, :3, : s.shape[2] * 2, : s.shape[3] * 2], tile=(16, 16), overlap=6, upscale_amount=2, out_channels=3)
     assert out.shape == (1, 3, 48, 48)
     assert torch.isfinite(out).all()
+
+
+def test_fp8_unit_scale_avoids_inference_and_compile_cache_poisoning(monkeypatch):
+    from backend import operations
+
+    dev = torch.device("cpu")
+    operations._FP8_UNIT_SCALE.pop(dev, None)
+    with torch.inference_mode():
+        scale = operations._fp8_unit_scale(dev)
+    assert not scale.is_inference()
+    assert operations._FP8_UNIT_SCALE.get(dev) is scale
+
+    # Under torch.compiler.is_compiling(), returns a fresh tensor without mutating cache
+    operations._FP8_UNIT_SCALE.pop(dev, None)
+    monkeypatch.setattr(torch.compiler, "is_compiling", lambda: True)
+    compiling_scale = operations._fp8_unit_scale(dev)
+    assert compiling_scale.item() == 1.0
+    assert dev not in operations._FP8_UNIT_SCALE
+
+
+def test_model_patcher_add_patches_preserves_tied_parameter_aliases():
+    from backend.patcher.base import ModelPatcher
+
+    class TiedModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.shared = torch.nn.Linear(4, 4, bias=False)
+            self.alias = self.shared
+
+    m = TiedModel()
+    patcher = ModelPatcher(m, load_device=torch.device("cpu"), offload_device=torch.device("cpu"))
+    added = patcher.add_patches(
+        {
+            "shared.weight": ("diff", (torch.zeros(4, 4),)),
+            "alias.weight": ("diff", (torch.zeros(4, 4),)),
+        },
+        strength_patch=1.0,
+    )
+    assert set(added) == {"shared.weight", "alias.weight"}
+
+
+def test_to_bool_handles_numeric_reals():
+    from modules.anima_support import to_bool
+
+    assert to_bool(1.0) is True
+    assert to_bool(2) is True
+    assert to_bool(0.0) is False
+    assert to_bool(float("nan"), fallback=True) is True
+    assert to_bool(float("inf"), fallback=False) is False

@@ -1614,9 +1614,8 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
                 image = np.moveaxis(image, 2, 0)
                 batch_images.append(image)
 
-            decoded_samples = torch.from_numpy(np.array(batch_images))
+            decoded_samples = torch.from_numpy(np.array(batch_images)).to(shared.device, dtype=torch.float32)
             samples = self._encode_images_tensor(decoded_samples)
-            decoded_samples = decoded_samples.to(shared.device, dtype=torch.float32)
             self.sd_model.ini_latent = None  # Edit Model
 
             image_conditioning = self.img2img_image_conditioning(decoded_samples, samples)

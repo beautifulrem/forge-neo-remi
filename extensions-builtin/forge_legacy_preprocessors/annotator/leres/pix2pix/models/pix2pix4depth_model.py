@@ -19,7 +19,7 @@ class Pix2Pix4DepthModel:
 
     def load_networks(self, epoch):
         load_path = os.path.join(self.save_dir, f"{epoch}_net_G.pth")
-        state_dict = torch.load(load_path, map_location="cpu", weights_only=False)
+        state_dict = torch.load(load_path, map_location="cpu", weights_only=True)
         if hasattr(state_dict, "_metadata"):
             del state_dict._metadata
         if state_dict and all(k.startswith("module.") for k in state_dict):

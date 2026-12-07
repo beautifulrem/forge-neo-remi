@@ -27,7 +27,8 @@ _SOCKET_DEFAULT_TIMEOUT: Any = cast(Any, socket)._GLOBAL_DEFAULT_TIMEOUT
 
 def _is_global_address(address: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     ip = ipaddress.ip_address(address) if isinstance(address, str) else address
-    return bool((getattr(ip, "ipv4_mapped", None) or ip).is_global)
+    unwrapped = getattr(ip, "ipv4_mapped", None) or ip
+    return bool(unwrapped.is_global and not unwrapped.is_multicast and not unwrapped.is_reserved)
 
 
 def addresses_are_public(addresses: Iterable[str | ipaddress.IPv4Address | ipaddress.IPv6Address]) -> bool:

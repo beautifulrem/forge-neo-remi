@@ -111,9 +111,6 @@ class AdminError(DomainError):
         self.params = {key: str(value) for key, value in sentence.params.items()}
         super().__init__(sentence, status)
 
-    def to_json(self) -> dict[str, Any]:
-        return {"detail": str(self), "template": self.template, "params": self.params}
-
 
 class AccessDenied(AdminError):
     status = 403
@@ -412,8 +409,11 @@ def reset_repo(path: str | os.PathLike, branch: str | None, commit: str | None =
     remote's tip of ``branch``)."""
 
     remote = _remote_name(path)
+    target = commit or _tracking_ref(remote, branch)
+    if not isinstance(target, str) or not target.strip() or target.startswith("-"):
+        raise GitError("invalid git ref {{ref}}", ref=target)
     run_git(["fetch", "--all", "--quiet"], cwd=path)
-    run_git(["reset", "--hard", commit or _tracking_ref(remote, branch)], cwd=path, timeout=GIT_LOCAL_TIMEOUT)
+    run_git(["reset", "--hard", target], cwd=path, timeout=GIT_LOCAL_TIMEOUT)
 
 
 def read_repo_info(path: str | os.PathLike) -> dict[str, Any]:

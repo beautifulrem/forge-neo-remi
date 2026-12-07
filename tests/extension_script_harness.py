@@ -30,6 +30,13 @@ _LEGACY_SCRIPT_HOOKS = {"ui", "on_before_component", "on_after_component", "befo
 sys.modules.setdefault("extension_script_harness", sys.modules[__name__])
 
 
+def add_sys_path(path: Path | str | None) -> None:
+    """Insert ``path`` at the front of ``sys.path`` if not already present (without touching ``sys.argv``)."""
+
+    if path is not None and str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+
 def prepare_imports(extension_root: Path | str | None = None) -> None:
     """Make the WebUI modules importable outside the WebUI (idempotent): the
     WebUI modules parse ``sys.argv`` on first import, so pytest's own
@@ -37,8 +44,7 @@ def prepare_imports(extension_root: Path | str | None = None) -> None:
 
     sys.argv = sys.argv[:1]
     for path in (REPO / "modules_forge" / "packages", REPO, extension_root):
-        if path is not None and str(path) not in sys.path:
-            sys.path.insert(0, str(path))
+        add_sys_path(path)
 
 
 prepare_webui_imports = prepare_imports

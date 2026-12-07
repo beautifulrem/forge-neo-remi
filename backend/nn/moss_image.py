@@ -258,12 +258,11 @@ class MOSSImage(nn.Module):
         ref_latents: list[torch.Tensor] = dynamic_args.ref_latents
 
         if ref_latents and method not in ("index", "index_timestep_zero", None):
-            sentinel_layers = (self.layers[0], self.layers[-1]) if len(self.layers) > 1 else tuple(self.layers)
             ref_meta = (
                 tuple((id(r), r.data_ptr(), _tensor_version(r), tuple(r.shape)) for r in ref_latents),
                 device,
                 dtype,
-                tuple(module_state_token(layer) for layer in sentinel_layers),
+                module_state_token(self.layers),
                 module_state_token(self.video_embedder),
             )
             refs_alive = len(self._ref_kv_refs) == len(ref_latents) and all(w() is r for w, r in zip(self._ref_kv_refs, ref_latents))
