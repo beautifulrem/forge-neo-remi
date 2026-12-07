@@ -17,7 +17,7 @@ import {
   stagedCount,
   stageUpdate,
 } from "./extensions-model"
-import { runChecks } from "./update-check"
+import { runChecks } from "./extensions-model"
 
 const entry = (name: string, extra: Partial<IndexEntry> = {}): IndexEntry => ({ name, url: `https://github.com/x/${name}`, description: "", tags: [], stars: 0, order: 0, installed: false, ...extra })
 

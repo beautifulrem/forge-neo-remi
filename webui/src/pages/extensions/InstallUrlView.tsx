@@ -1,4 +1,4 @@
-/** Install an extension from a git URL, optionally a branch and a folder name. */
+/** Install an extension from a git URL, optional branch, and optional folder name. */
 import { useMutation } from "@tanstack/react-query"
 import { CircleCheck, Download, Loader2 } from "@/components/icons"
 import { useId, useState } from "react"
@@ -9,8 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { requestServerCommand } from "@/features/server-control/server-control"
 import { FieldError } from "@/ui/Field"
-import { adminErrorMessage, dirnameFromUrl, isGitUrl, isValidDirname } from "./extensions-model"
-import { extensionKeys } from "./queries"
+import { adminErrorMessage, dirnameFromUrl, extensionKeys, isGitUrl, isValidDirname } from "./extensions-model"
 
 export function InstallUrlView({ access }: { access: boolean }) {
   const { t } = useTranslation()
@@ -32,57 +31,26 @@ export function InstallUrlView({ access }: { access: boolean }) {
   const valid = isGitUrl(url) && Boolean(folder) && !folderError
 
   return (
-    <form
-      className="flex max-w-xl flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        setTouched(true)
-        if (valid) install.mutate()
-      }}
-    >
+    <form className="flex max-w-xl flex-col gap-4" onSubmit={(e) => { e.preventDefault(); setTouched(true); if (valid) install.mutate() }}>
       <div className="flex flex-col gap-1.5">
-        <label htmlFor={`${id}-url`} className="text-sm font-medium">
-          {t("Repository URL")}
-        </label>
+        <label htmlFor={`${id}-url`} className="text-sm font-medium">{t("Repository URL")}</label>
         <Input
-          id={`${id}-url`}
-          value={url}
-          onChange={(event) => {
-            setUrl(event.target.value)
-            install.reset()
-          }}
-          onBlur={() => setTouched(true)}
-          placeholder="https://github.com/user/sd-webui-extension"
-          className="font-mono text-xs"
-          required
-          disabled={!access}
-          aria-invalid={urlError ? true : undefined}
-          aria-describedby={urlError ? `${id}-url-error` : undefined}
-          autoComplete="off"
-          spellCheck={false}
+          id={`${id}-url`} value={url} onChange={(e) => { setUrl(e.target.value); install.reset() }} onBlur={() => setTouched(true)}
+          placeholder="https://github.com/user/sd-webui-extension" className="font-mono text-xs" required disabled={!access}
+          aria-invalid={urlError ? true : undefined} aria-describedby={urlError ? `${id}-url-error` : undefined} autoComplete="off" spellCheck={false}
         />
         {urlError ? <FieldError id={`${id}-url`} message={urlError} /> : null}
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-1.5">
-          <label htmlFor={`${id}-branch`} className="text-sm font-medium">
-            {t("Branch")}
-          </label>
-          <Input id={`${id}-branch`} value={branch} onChange={(event) => setBranch(event.target.value)} placeholder={t("Default branch")} disabled={!access} spellCheck={false} />
+          <label htmlFor={`${id}-branch`} className="text-sm font-medium">{t("Branch")}</label>
+          <Input id={`${id}-branch`} value={branch} onChange={(e) => setBranch(e.target.value)} placeholder={t("Default branch")} disabled={!access} spellCheck={false} />
         </div>
         <div className="flex flex-col gap-1.5">
-          <label htmlFor={`${id}-dir`} className="text-sm font-medium">
-            {t("Folder name")}
-          </label>
+          <label htmlFor={`${id}-dir`} className="text-sm font-medium">{t("Folder name")}</label>
           <Input
-            id={`${id}-dir`}
-            value={dirname}
-            onChange={(event) => setDirname(event.target.value)}
-            placeholder={dirnameFromUrl(url) || t("From the URL")}
-            disabled={!access}
-            spellCheck={false}
-            aria-invalid={folderError ? true : undefined}
-            aria-describedby={folderError ? `${id}-dir-error` : undefined}
+            id={`${id}-dir`} value={dirname} onChange={(e) => setDirname(e.target.value)} placeholder={dirnameFromUrl(url) || t("From the URL")}
+            disabled={!access} spellCheck={false} aria-invalid={folderError ? true : undefined} aria-describedby={folderError ? `${id}-dir-error` : undefined}
           />
           {folderError ? <FieldError id={`${id}-dir`} message={folderError} /> : null}
         </div>
@@ -98,9 +66,7 @@ export function InstallUrlView({ access }: { access: boolean }) {
             <span className="flex flex-wrap items-center gap-2">
               <CircleCheck className="size-4 text-success" aria-hidden />
               {t("{{name}} is installed.", { name: install.data.name })}
-              <Button type="button" size="sm" variant="outline" onClick={() => requestServerCommand("reload")}>
-                {t("Reload UI")}
-              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => requestServerCommand("reload")}>{t("Reload UI")}</Button>
             </span>
           ) : install.isError ? (
             <span className="text-destructive">{adminErrorMessage(install.error, t)}</span>

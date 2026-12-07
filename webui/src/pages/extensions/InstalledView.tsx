@@ -1,24 +1,20 @@
-/**
- * Installed extensions: enable switches and update marks are staged, then
- * applied together ("Apply and reload UI" saves them, updates the marked
- * extensions and reloads). User extensions and built-in ones are listed
- * apart; built-in ones cannot be uninstalled.
- */
+/** Installed extensions tab: stage enable/update switches, check updates, uninstall, apply & reload. */
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { ArrowUpCircle, Check, ChevronDown, CircleAlert, ExternalLink, GitBranch, Loader2, Ellipsis, RefreshCw, Trash2, X } from "@/components/icons"
-import { useEffect, useId, useState } from "react"
+import { ArrowUpCircle, Check, ChevronDown, CircleAlert, Ellipsis, ExternalLink, GitBranch, Loader2, RefreshCw, Trash2, X } from "@/components/icons"
+import { type ReactNode, useEffect, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { create } from "zustand"
 import { api } from "@/api/endpoints"
-import { useRouteParams, useRouteSearch } from "@/app/route-params"
+import { useLoadFailure } from "@/api/load-failure"
 import { queryClient } from "@/api/queries"
+import { useRouteParams, useRouteSearch } from "@/app/route-params"
+import { ConfirmDialogView } from "@/components/ConfirmDialogView"
+import { LoadFailed, SkeletonRows } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
 import { Segmented } from "@/components/Segmented"
-import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { webUrl } from "@/ui/rich-text"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -26,132 +22,66 @@ import { Progress } from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
 import { requestServerCommand, runServerCommandAfterApply } from "@/features/server-control/server-control"
 import { useUnsaved } from "@/features/server-control/unsaved"
+import { usePinnedBar } from "@/lib/use-pinned-bar"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
+import { webUrl } from "@/ui/rich-text"
 import {
-  adminErrorMessage,
-  disabledList,
-  type ExtensionInfo,
-  type ExtensionList,
-  formatDate,
-  isEnabled,
-  NO_CHANGES,
-  pruneStaged,
-  type Staged,
-  stageEnabled,
-  stagedCount,
-  stageUpdate,
+  adminErrorMessage, checkForUpdates, disabledList, extensionKeys, type ExtensionInfo, formatDate, installedQuery, isEnabled, NO_CHANGES,
+  pruneStaged, putExtension, stageEnabled, stagedCount, stageUpdate, type Staged, stopUpdateCheck, useUpdateCheck,
 } from "./extensions-model"
-import { extensionKeys, installedQuery } from "./queries"
-import { checkForUpdates, stopUpdateCheck, useUpdateCheck } from "./update-check"
-import { LoadFailed, SkeletonRows } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
-import { usePinnedBar } from "@/lib/use-pinned-bar"
 
-/** Staged changes survive switching tabs (not a page reload: the shell asks first). */
 const useStaged = create<{ staged: Staged; set: (staged: Staged) => void }>()((set) => ({ staged: NO_CHANGES, set: (staged) => set({ staged }) }))
-
-const DISABLE_ALL = [
-  { value: "none", label: "None" },
-  { value: "extra", label: "Extra" },
-  { value: "all", label: "All" },
-] as const
+const DISABLE_ALL = [{ value: "none", label: "None" }, { value: "extra", label: "Extra" }, { value: "all", label: "All" }] as const
+const INSTALLED_PARAMS = { q: "" }
 
 function StatusBadge({ ext, checking }: { ext: ExtensionInfo; checking: boolean }) {
   const { t } = useTranslation()
-  if (checking) {
-    return (
-      <Badge variant="outline" className="gap-1">
-        <Loader2 className="animate-spin" aria-hidden />
-        {t("Checking…")}
-      </Badge>
-    )
-  }
-  if (ext.can_update) {
-    return (
-      <Badge variant="secondary" className="gap-1">
-        <ArrowUpCircle className="text-primary" aria-hidden />
-        {t(ext.status === "behind HEAD" ? "Behind HEAD" : "Update available")}
-      </Badge>
-    )
-  }
-  if (ext.status === "latest") {
-    return (
-      <Badge variant="secondary" className="gap-1">
-        <Check aria-hidden />
-        {t("Up to date")}
-      </Badge>
-    )
-  }
-  if (ext.status?.startsWith("unknown (")) {
-    return (
-      <Badge variant="destructive" className="gap-1">
-        <CircleAlert aria-hidden />
-        {t("Check failed")}
-      </Badge>
-    )
-  }
+  if (checking) return <Badge variant="outline" className="gap-1"><Loader2 className="animate-spin" aria-hidden />{t("Checking…")}</Badge>
+  if (ext.can_update) return <Badge variant="secondary" className="gap-1"><ArrowUpCircle className="text-primary" aria-hidden />{t(ext.status === "behind HEAD" ? "Behind HEAD" : "Update available")}</Badge>
+  if (ext.status === "latest") return <Badge variant="secondary" className="gap-1"><Check aria-hidden />{t("Up to date")}</Badge>
+  if (ext.status?.startsWith("unknown (")) return <Badge variant="destructive" className="gap-1"><CircleAlert aria-hidden />{t("Check failed")}</Badge>
   return null
 }
 
-function ExtensionRow(props: { ext: ExtensionInfo; staged: Staged; access: boolean; checking: boolean; onUninstall: (ext: ExtensionInfo) => void }) {
+function ExtensionRow({ ext, staged, access, checking, onUninstall }: { ext: ExtensionInfo; staged: Staged; access: boolean; checking: boolean; onUninstall: (ext: ExtensionInfo) => void }) {
   const { t, i18n } = useTranslation()
-  const { ext, staged, access } = props
   const set = useStaged((s) => s.set)
   const enabled = isEnabled(ext, staged)
   const changed = Object.hasOwn(staged.enabled, ext.name)
   const marked = staged.update.includes(ext.name)
   const check = useMutation({
     mutationFn: () => api.extensions.check(ext.name),
-    onSuccess: (info) => queryClient.setQueryData<ExtensionList>(extensionKeys.installed, (list) => (list ? { ...list, items: list.items.map((item) => (item.name === info.name ? info : item)) } : list)),
-    onError: (error) => toast.error(t("Could not check {{name}}", { name: ext.name }), { description: adminErrorMessage(error, t) }),
+    onSuccess: putExtension,
+    onError: (err) => toast.error(t("Could not check {{name}}", { name: ext.name }), { description: adminErrorMessage(err, t) }),
   })
-  // Folder names may contain spaces: ids from useId stay valid for aria references.
   const switchId = useId()
+  const remoteWeb = webUrl(ext.remote_url)
+  const commitWeb = webUrl(ext.commit_url)
+
   return (
     <li className={cn("flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg px-3 py-2.5 transition-colors hover:bg-muted/40", changed && "bg-primary/[0.06]")}>
       <Switch id={switchId} checked={enabled} disabled={!access} onCheckedChange={(on) => set(stageEnabled(staged, ext, on))} aria-describedby={`${switchId}-meta`} />
       <div className="min-w-0 flex-1 basis-48">
-        <label htmlFor={switchId} title={ext.name} className={cn("block truncate text-sm font-medium", !enabled && "text-muted-foreground line-through decoration-muted-foreground/50")}>
-          {ext.name}
-        </label>
+        <label htmlFor={switchId} title={ext.name} className={cn("block truncate text-sm font-medium", !enabled && "text-muted-foreground line-through decoration-muted-foreground/50")}>{ext.name}</label>
         <p id={`${switchId}-meta`} className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          {ext.remote_url && webUrl(ext.remote_url) ? (
-            <a href={webUrl(ext.remote_url)!} title={ext.remote_url} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-72 min-w-0 items-center gap-0.5 hover:text-foreground hover:underline">
-              {/* the text in its own box: a flex container does not ellipsize its text */}
-              <span className="truncate">{ext.remote_url.replace(/^https:\/\/(www\.)?/, "")}</span>
+          {remoteWeb ? (
+            <a href={remoteWeb} title={ext.remote_url ?? undefined} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-72 min-w-0 items-center gap-0.5 hover:text-foreground hover:underline">
+              <span className="truncate">{ext.remote_url!.replace(/^https:\/\/(www\.)?/, "")}</span>
               <ExternalLink className="size-3 shrink-0" aria-hidden />
             </a>
           ) : ext.remote_url ? (
-            // not a web address (an SSH remote): shown, not linked
-            <span title={ext.remote_url} className="max-w-72 min-w-0 truncate font-mono">
-              {ext.remote_url}
-            </span>
-          ) : ext.builtin ? (
-            <span>{t("Built-in")}</span>
+            <span title={ext.remote_url} className="max-w-72 min-w-0 truncate font-mono">{ext.remote_url}</span>
           ) : (
-            <span>{t("Local folder")}</span>
+            <span>{ext.builtin ? t("Built-in") : t("Local folder")}</span>
           )}
-          {ext.branch ? (
-            <span className="inline-flex items-center gap-0.5">
-              <GitBranch className="size-3" aria-hidden />
-              {ext.branch}
-            </span>
-          ) : null}
-          {ext.version ? (
-            webUrl(ext.commit_url) ? (
-              <a href={webUrl(ext.commit_url)!} target="_blank" rel="noreferrer noopener" className="font-mono hover:text-foreground hover:underline">
-                {ext.version}
-              </a>
-            ) : (
-              <span className="font-mono">{ext.version}</span>
-            )
-          ) : null}
+          {ext.branch ? <span className="inline-flex items-center gap-0.5"><GitBranch className="size-3" aria-hidden />{ext.branch}</span> : null}
+          {ext.version ? (commitWeb ? <a href={commitWeb} target="_blank" rel="noreferrer noopener" className="font-mono hover:text-foreground hover:underline">{ext.version}</a> : <span className="font-mono">{ext.version}</span>) : null}
           {ext.commit_date ? <span className="tabular-nums">{formatDate(ext.commit_date, i18n.language)}</span> : null}
           {changed ? <span className="font-medium text-primary">{enabled ? t("Will be enabled") : t("Will be disabled")}</span> : null}
         </p>
       </div>
-      <StatusBadge ext={ext} checking={props.checking || check.isPending} />
+      <StatusBadge ext={ext} checking={checking || check.isPending} />
       {ext.can_update ? (
         <label className="flex items-center gap-1.5 text-xs">
           <Checkbox checked={marked} disabled={!access} onCheckedChange={(on) => set(stageUpdate(staged, ext.name, Boolean(on)))} />
@@ -159,27 +89,14 @@ function ExtensionRow(props: { ext: ExtensionInfo; staged: Staged; access: boole
         </label>
       ) : null}
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("Actions for {{name}}", { name: ext.name })} />}>
-          <Ellipsis />
-        </DropdownMenuTrigger>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("Actions for {{name}}", { name: ext.name })} />}><Ellipsis /></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
-          <DropdownMenuItem disabled={!access || !ext.remote || check.isPending} onClick={() => check.mutate()}>
-            <RefreshCw aria-hidden />
-            {t("Check for updates")}
-          </DropdownMenuItem>
-          {webUrl(ext.remote_url) ? (
-            <DropdownMenuItem render={<a href={webUrl(ext.remote_url)!} target="_blank" rel="noreferrer noopener" />}>
-              <ExternalLink aria-hidden />
-              {t("Open repository")}
-            </DropdownMenuItem>
-          ) : null}
+          <DropdownMenuItem disabled={!access || !ext.remote || check.isPending} onClick={() => check.mutate()}><RefreshCw aria-hidden />{t("Check for updates")}</DropdownMenuItem>
+          {remoteWeb ? <DropdownMenuItem render={<a href={remoteWeb} target="_blank" rel="noreferrer noopener" />}><ExternalLink aria-hidden />{t("Open repository")}</DropdownMenuItem> : null}
           {!ext.builtin ? (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" disabled={!access} onClick={() => props.onUninstall(ext)}>
-                <Trash2 aria-hidden />
-                {t("Uninstall…")}
-              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" disabled={!access} onClick={() => onUninstall(ext)}><Trash2 aria-hidden />{t("Uninstall…")}</DropdownMenuItem>
             </>
           ) : null}
         </DropdownMenuContent>
@@ -188,61 +105,25 @@ function ExtensionRow(props: { ext: ExtensionInfo; staged: Staged; access: boole
   )
 }
 
-function Group(props: { title: string; count: number; defaultOpen: boolean; filtering: boolean; children: React.ReactNode }) {
+function Group({ title, count, defaultOpen, filtering, children }: { title: string; count: number; defaultOpen: boolean; filtering: boolean; children: ReactNode }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(props.defaultOpen || props.filtering)
-  // Typing a filter opens the group so its matches show.
-  const [wasFiltering, setWasFiltering] = useState(props.filtering)
-  if (wasFiltering !== props.filtering) {
-    setWasFiltering(props.filtering)
-    if (props.filtering && props.count > 0) setOpen(true)
+  const [open, setOpen] = useState(defaultOpen || filtering)
+  const [wasFiltering, setWasFiltering] = useState(filtering)
+  if (wasFiltering !== filtering) {
+    setWasFiltering(filtering)
+    if (filtering && count > 0) setOpen(true)
   }
   return (
-    // an inspector panel like the form sections (`ui/layout/panel.ts`), not a card
     <Collapsible open={open} onOpenChange={setOpen} className={panelClass(0)}>
       <CollapsibleTrigger className={cn("flex min-h-8 w-full items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-focus-ring", panelTitleClass(0))}>
-        {t(props.title)}
-        <span className="text-xs font-normal text-muted-foreground tabular-nums">{props.count}</span>
+        {t(title)}
+        <span className="text-xs font-normal text-muted-foreground tabular-nums">{count}</span>
         <ChevronDown className={cn("ml-auto size-4 text-muted-foreground transition-transform duration-150", !open && "-rotate-90")} aria-hidden />
       </CollapsibleTrigger>
-      <CollapsibleContent>
-        {/* rows keep their hover fill's padding; the list bleeds it so their text sits on the column's edge */}
-        <ul className="-mx-3 flex flex-col pt-1">{props.children}</ul>
-      </CollapsibleContent>
+      <CollapsibleContent><ul className="-mx-3 flex flex-col pt-1">{children}</ul></CollapsibleContent>
     </Collapsible>
   )
 }
-
-function UninstallDialog({ ext, onClose }: { ext: ExtensionInfo | null; onClose: () => void }) {
-  const { t } = useTranslation()
-  const remove = useMutation({
-    mutationFn: (name: string) => api.extensions.uninstall(name),
-    onSuccess: (_data, name) => {
-      toast.success(t("{{name}} was uninstalled", { name }), {
-        description: t("Reload the UI to unload its scripts."),
-        action: { label: t("Reload UI"), onClick: () => requestServerCommand("reload") },
-      })
-      onClose()
-    },
-    onError: (error) => toast.error(t("Could not uninstall"), { description: adminErrorMessage(error, t) }),
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: ["extensions"] }),
-  })
-  return (
-    <ConfirmDialogView
-      open={ext !== null}
-      onOpenChange={(open) => !open && onClose()}
-      title={t("Uninstall {{name}}?", { name: ext?.name ?? "" })}
-      description={t("Its folder is deleted, with any files it keeps there. This cannot be undone.")}
-      confirmLabel={t("Uninstall")}
-      destructive
-      pending={remove.isPending}
-      onConfirm={() => ext && remove.mutate(ext.name)}
-    />
-  )
-}
-
-/** The filter in the address (`#/extensions?q=lora`): a reload and Back keep it, like the other views'. */
-const INSTALLED_PARAMS = { q: "" }
 
 export function InstalledView() {
   const { t } = useTranslation()
@@ -261,12 +142,11 @@ export function InstalledView() {
   const setUnsaved = useUnsaved((s) => s.set)
   useEffect(() => setUnsaved("extensions", count), [count, setUnsaved])
 
-  // A refetched list can make staged changes moot (applied elsewhere, extension removed).
   useEffect(() => {
-    if (list.data) {
-      const pruned = pruneStaged(useStaged.getState().staged, list.data.items)
-      if (stagedCount(pruned) !== stagedCount(useStaged.getState().staged)) setStaged(pruned)
-    }
+    if (!list.data) return
+    const cur = useStaged.getState().staged
+    const pruned = pruneStaged(cur, list.data.items)
+    if (stagedCount(pruned) !== stagedCount(cur)) setStaged(pruned)
   }, [list.data, setStaged])
 
   const disableAll = useMutation({
@@ -275,14 +155,14 @@ export function InstalledView() {
       queryClient.setQueryData(extensionKeys.installed, data)
       toast.success(t("Saved. Reload the UI to apply it."), { action: { label: t("Reload UI"), onClick: () => requestServerCommand("reload") } })
     },
-    onError: (error) => toast.error(t("Could not save"), { description: adminErrorMessage(error, t) }),
+    onError: (err) => toast.error(t("Could not save"), { description: adminErrorMessage(err, t) }),
   })
 
   const apply = useMutation({
     mutationFn: async (reload: boolean) => {
       const disabled = disabledList(items, staged)
       if (disabled) queryClient.setQueryData(extensionKeys.installed, await api.extensions.configure({ disabled }))
-      if (staged.update.length > 0) queryClient.setQueryData(extensionKeys.installed, await api.extensions.update(staged.update))
+      if (staged.update.length) queryClient.setQueryData(extensionKeys.installed, await api.extensions.update(staged.update))
       return reload
     },
     onSuccess: (reload) => {
@@ -291,30 +171,42 @@ export function InstalledView() {
       if (reload) runServerCommandAfterApply("reload")
       else toast.success(t("Saved. The changes load with the next Reload UI."))
     },
-    onError: (error) => {
-      toast.error(t("The changes were not applied"), { description: adminErrorMessage(error, t) })
+    onError: (err) => {
+      toast.error(t("The changes were not applied"), { description: adminErrorMessage(err, t) })
       void queryClient.invalidateQueries({ queryKey: extensionKeys.installed })
     },
   })
 
+  const uninstall = useMutation({
+    mutationFn: (name: string) => api.extensions.uninstall(name),
+    onSuccess: (_d, name) => {
+      toast.success(t("{{name}} was uninstalled", { name }), {
+        description: t("Reload the UI to unload its scripts."),
+        action: { label: t("Reload UI"), onClick: () => requestServerCommand("reload") },
+      })
+      setUninstalling(null)
+    },
+    onError: (err) => toast.error(t("Could not uninstall"), { description: adminErrorMessage(err, t) }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ["extensions"] }),
+  })
+
   const check = async () => {
-    const result = await checkForUpdates(items)
-    if (result.busy) return
-    if (result.total === 0) toast.info(t("No user extensions to check"), { description: t("Only enabled extensions installed from a Git repository are checked; built-in ones update with the WebUI.") })
-    else if (result.failed.length > 0) toast.warning(t("{{count}} extensions could not be checked", { count: result.failed.length }), { description: result.failed.join(", ") })
-    else if (result.checked > 0) toast.success(result.available > 0 ? t("{{count}} updates available", { count: result.available }) : t("Everything is up to date"))
+    const res = await checkForUpdates(items)
+    if (res.busy) return
+    if (!res.total) toast.info(t("No user extensions to check"), { description: t("Only enabled extensions installed from a Git repository are checked; built-in ones update with the WebUI.") })
+    else if (res.failed.length) toast.warning(t("{{count}} extensions could not be checked", { count: res.failed.length }), { description: res.failed.join(", ") })
+    else if (res.checked > 0) toast.success(res.available > 0 ? t("{{count}} updates available", { count: res.available }) : t("Everything is up to date"))
   }
 
-  // a failed refetch keeps the list on screen; only a first load that failed has nothing to show
   if (failure) return <LoadFailed error={failure.error} retrying={failure.retrying} message={adminErrorMessage(failure.error, t)} onRetry={() => void list.refetch()} />
   if (list.isPending) return <SkeletonRows count={6} />
 
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const visible = terms.length ? items.filter((ext) => terms.every((term) => `${ext.name} ${ext.remote ?? ""}`.toLowerCase().includes(term))) : items
-  const user = visible.filter((ext) => !ext.builtin)
-  const builtin = visible.filter((ext) => ext.builtin)
+  const visible = terms.length ? items.filter((e) => terms.every((term) => `${e.name} ${e.remote ?? ""}`.toLowerCase().includes(term))) : items
+  const user = visible.filter((e) => !e.builtin)
+  const builtin = visible.filter((e) => e.builtin)
   const checking = new Set(progress?.current ?? [])
-  const updatable = items.filter((ext) => ext.can_update).map((ext) => ext.name)
+  const updatable = items.filter((e) => e.can_update).map((e) => e.name)
   const row = (ext: ExtensionInfo) => <ExtensionRow key={ext.name} ext={ext} staged={staged} access={access} checking={checking.has(ext.name)} onUninstall={setUninstalling} />
 
   return (
@@ -331,25 +223,13 @@ export function InstalledView() {
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <SearchInput
-          value={query}
-          onValueChange={setQuery}
-          placeholder={t("Filter extensions")}
-          aria-label={t("Filter extensions")}
-          wrapperClassName="min-w-44 flex-1 sm:max-w-xs"
-          className="text-base md:text-sm"
-        />
+        <SearchInput value={query} onValueChange={setQuery} placeholder={t("Filter extensions")} aria-label={t("Filter extensions")} wrapperClassName="min-w-44 flex-1 sm:max-w-xs" className="text-base md:text-sm" />
         <div className="flex items-center gap-2">
-          <span id="disable-all-label" className="text-xs text-muted-foreground">
-            {t("Disable all extensions")}
-          </span>
+          <span id="disable-all-label" className="text-xs text-muted-foreground">{t("Disable all extensions")}</span>
           <Segmented
-            size="sm"
-            aria-labelledby="disable-all-label"
-            options={DISABLE_ALL.map((option) => ({ value: option.value, label: t(option.label) }))}
+            size="sm" aria-labelledby="disable-all-label" options={DISABLE_ALL.map((o) => ({ value: o.value, label: t(o.label) }))}
             value={(disableAll.isPending ? disableAll.variables : list.data?.disable_all) as "none" | "extra" | "all"}
-            onValueChange={(value) => disableAll.mutate(value)}
-            disabled={!access || disableAll.isPending}
+            onValueChange={(v) => disableAll.mutate(v)} disabled={!access || disableAll.isPending}
           />
         </div>
         <div className="ml-auto flex items-center gap-2">
@@ -359,15 +239,9 @@ export function InstalledView() {
             </Button>
           ) : null}
           {progress ? (
-            <Button variant="outline" size="sm" onClick={stopUpdateCheck}>
-              <X aria-hidden />
-              {t("Stop")}
-            </Button>
+            <Button variant="outline" size="sm" onClick={stopUpdateCheck}><X aria-hidden />{t("Stop")}</Button>
           ) : (
-            <Button variant="outline" size="sm" disabled={!access} onClick={() => void check()}>
-              <RefreshCw aria-hidden />
-              {t("Check for updates")}
-            </Button>
+            <Button variant="outline" size="sm" disabled={!access} onClick={() => void check()}><RefreshCw aria-hidden />{t("Check for updates")}</Button>
           )}
         </div>
       </div>
@@ -376,36 +250,22 @@ export function InstalledView() {
         <Progress value={progress.total ? (progress.done / progress.total) * 100 : 0} aria-label={t("Checking for updates")} className="gap-1.5">
           <span className="w-full text-xs text-muted-foreground tabular-nums">
             {t("Checked {{done}} of {{total}}", { done: progress.done, total: progress.total })}
-            {progress.current.length > 0 ? ` · ${progress.current.join(", ")}` : ""}
+            {progress.current.length ? ` · ${progress.current.join(", ")}` : ""}
           </span>
         </Progress>
       ) : null}
 
       <Group title="Installed" count={user.length} defaultOpen filtering={terms.length > 0}>
-        {user.length > 0 ? (
-          user.map(row)
-        ) : terms.length ? (
+        {user.length ? user.map(row) : terms.length ? (
           <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-4 text-sm text-muted-foreground">
             {t("No extension matches.")}
-            {/* the address too, at once: the field writes it only after a pause */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setQuery("")
-                setParams({ q: "" })
-              }}
-            >
-              {t("Clear filters")}
-            </Button>
+            <Button variant="outline" size="sm" onClick={() => { setQuery(""); setParams({ q: "" }) }}>{t("Clear filters")}</Button>
           </li>
         ) : (
           <li className="px-3 py-4 text-sm text-muted-foreground">{t("No extensions installed yet. Find some under Available.")}</li>
         )}
       </Group>
-      <Group title="Built-in" count={builtin.length} defaultOpen={false} filtering={terms.length > 0}>
-        {builtin.map(row)}
-      </Group>
+      <Group title="Built-in" count={builtin.length} defaultOpen={false} filtering={terms.length > 0}>{builtin.map(row)}</Group>
 
       {count > 0 ? (
         <div ref={pendingBarRef} role="region" aria-label={t("Pending extension changes")} className="sticky bottom-3 z-10 flex justify-center md:bottom-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))]">
@@ -413,20 +273,21 @@ export function InstalledView() {
             <p className="min-w-0 flex-1 text-sm" aria-live="polite">
               {t("{{toggles}} switched, {{updates}} to update", { toggles: Object.keys(staged.enabled).length, updates: staged.update.length })}
             </p>
-            <Button variant="ghost" size="sm" disabled={apply.isPending} onClick={() => setStaged(NO_CHANGES)}>
-              {t("Discard")}
-            </Button>
-            <Button variant="outline" size="sm" disabled={apply.isPending} onClick={() => apply.mutate(false)}>
-              {t("Save")}
-            </Button>
+            <Button variant="ghost" size="sm" disabled={apply.isPending} onClick={() => setStaged(NO_CHANGES)}>{t("Discard")}</Button>
+            <Button variant="outline" size="sm" disabled={apply.isPending} onClick={() => apply.mutate(false)}>{t("Save")}</Button>
             <Button size="sm" disabled={apply.isPending} onClick={() => apply.mutate(true)}>
-              {apply.isPending ? <Loader2 className="animate-spin" aria-hidden /> : null}
-              {t("Apply and reload UI")}
+              {apply.isPending ? <Loader2 className="animate-spin" aria-hidden /> : null}{t("Apply and reload UI")}
             </Button>
           </div>
         </div>
       ) : null}
-      <UninstallDialog ext={uninstalling} onClose={() => setUninstalling(null)} />
+      <ConfirmDialogView
+        open={uninstalling !== null} onOpenChange={(o) => !o && setUninstalling(null)}
+        title={t("Uninstall {{name}}?", { name: uninstalling?.name ?? "" })}
+        description={t("Its folder is deleted, with any files it keeps there. This cannot be undone.")}
+        confirmLabel={t("Uninstall")} destructive pending={uninstall.isPending}
+        onConfirm={() => uninstalling && uninstall.mutate(uninstalling.name)}
+      />
     </div>
   )
 }
