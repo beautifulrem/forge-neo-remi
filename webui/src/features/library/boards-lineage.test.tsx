@@ -11,10 +11,10 @@ import zhCN from "@/locales/zh-CN.json"
 import { getFormStore } from "@/ui/form-store"
 import { tabOwners } from "@/ui/tab"
 import { Lightbox } from "@/features/lightbox/Lightbox"
-import { type Board } from "./boards-api"
+import { type Board } from "./queries"
 import { BoardsBar } from "./BoardsBar"
 import { useGalleryView } from "./filters"
-import { LineageStrip } from "./LineageStrip"
+import { LineageStrip } from "./GalleryDetails"
 
 const ITEM: GalleryItem = {
   id: "cur-1",

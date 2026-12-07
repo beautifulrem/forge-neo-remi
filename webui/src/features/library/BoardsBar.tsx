@@ -1,63 +1,42 @@
-/**
- * Gallery Boards architectural tab-strip & assignment popover:
- * sleek 32px hairline tab-strip with 2px `--primary` active underline,
- * right-folded image count readout (reclaiming a full vertical row above
- * the contact sheet), and ImageStitch bulk-send.
- */
+/** Gallery Boards hairline tab-strip, inline image count readout, and board assignment popover. */
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { Check, Folder, FolderPlus, Images, Ellipsis, Pencil, Plus, Trash2, X } from "@/components/icons"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
-import { FadeStrip } from "@/components/FadeStrip"
+import { useLoadFailure } from "@/api/load-failure"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
+import { FadeStrip } from "@/components/FadeStrip"
+import { useFocusAfterRetry } from "@/components/focus-after-retry"
+import { Check, Ellipsis, Folder, FolderPlus, Images, Pencil, Plus, Trash2, X } from "@/components/icons"
+import { LoadFailed } from "@/components/LoadFailed"
 import { NamePopover } from "@/components/NamePopover"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { useFocusAfterRetry } from "@/components/focus-after-retry"
-import { LoadFailed } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
 import { errorText } from "@/features/errors/error-text"
 import { ON_BACKDROP } from "@/features/lightbox/tone"
 import { sendToReferenceWithFeedback } from "@/features/send-to/result-actions"
 import type { SendItem } from "@/features/send-to/send-to"
 import { cn } from "@/lib/utils"
-import { type Board, boardsQuery, refreshBoards } from "./boards-api"
 import { refreshGallery } from "./cache"
 import { activeFilters, useGalleryView } from "./filters"
-import { galleryFacetsQuery } from "./queries"
+import { type Board, boardsQuery, galleryFacetsQuery, refreshBoards } from "./queries"
 
-type BoardsBarProps = {
-  /** Currently visible items (for bulk-sending the active board to ImageStitch). */
-  activeItems: readonly SendItem[]
-  /** Loaded item count for the inline gallery status readout. */
-  count?: number
-  /** Total matching images for the inline gallery status readout (`null` while loading). */
-  total?: number | null
-  /** Suppresses the count readout when the gallery failed to load. */
-  failed?: boolean
-}
+const TAB_CLS = (active: boolean) =>
+  cn(
+    "relative inline-flex h-8 items-center gap-1.5 px-2 text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-focus-ring",
+    active ? "font-medium text-foreground after:absolute after:inset-x-0.5 after:bottom-0 after:h-0.5 after:bg-primary" : "text-muted-foreground hover:text-foreground",
+  )
 
-export function BoardsBar({ activeItems, count, total, failed = false }: BoardsBarProps) {
+export function BoardsBar({ activeItems, count, total, failed = false }: { activeItems: readonly SendItem[]; count?: number; total?: number | null; failed?: boolean }) {
   const { t, i18n } = useTranslation()
   const view = useGalleryView()
-  const boardId = view.boardId
-  const setView = view.set
+  const { boardId, set: setView } = view
   const boardsList = useQuery(boardsQuery)
   const boardsFailure = useLoadFailure(boardsList)
-  // the boards a retry brought take the focus its button had
   const focusAfterRetry = useFocusAfterRetry<HTMLButtonElement>(boardsFailure?.retrying ?? false)
   const boards = boardsList.data ?? []
   const facets = useQuery({ ...galleryFacetsQuery, enabled: count !== undefined })
@@ -66,21 +45,17 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
   const [newName, setNewName] = useState("")
   const [renaming, setRenaming] = useState<Board | null>(null)
   const [renameText, setRenameText] = useState("")
-  // the rename field is focused through its dialog (`initialFocus`), not `autoFocus`, which made the
-  // field the place to give the focus back to on close
   const renameRef = useRef<HTMLInputElement>(null)
   const [deleting, setDeleting] = useState<Board | null>(null)
 
-  const activeBoard = boardId ? boards.find((board) => board.id === boardId) ?? null : null
-  // A remembered board that is gone (deleted in another tab or on another device) selects All
-  // boards, not nothing. Only a settled list decides: while it refetches (a board just created)
-  // it may not have the new board yet.
+  const activeBoard = boardId ? (boards.find((b) => b.id === boardId) ?? null) : null
   const boardGone = Boolean(boardId) && boardsList.isSuccess && !boardsList.isFetching && activeBoard === null
   useEffect(() => {
     if (boardGone) setView({ boardId: null })
   }, [boardGone, setView])
   const filtered = activeFilters(view)
   const showCount = count !== undefined && !failed
+  const dupError = (error: unknown) => ({ description: errorText(error, { 409: t("A board with this name already exists.") }) })
 
   const create = useMutation({
     mutationFn: (name: string) => api.boards.create({ name }),
@@ -91,7 +66,7 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
       setView({ boardId: board.id })
       toast.success(t("Board created"))
     },
-    onError: (error) => toast.error(t("Could not create board"), { description: errorText(error, { 409: t("A board with this name already exists.") }) }),
+    onError: (error) => toast.error(t("Could not create board"), dupError(error)),
   })
 
   const rename = useMutation({
@@ -101,7 +76,7 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
       setRenaming(null)
       toast.success(t("Board renamed"))
     },
-    onError: (error) => toast.error(t("Could not rename board"), { description: errorText(error, { 409: t("A board with this name already exists.") }) }),
+    onError: (error) => toast.error(t("Could not rename board"), dupError(error)),
   })
 
   const remove = useMutation({
@@ -116,40 +91,12 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
     onError: (error) => toast.error(t("Could not delete board"), { description: errorText(error) }),
   })
 
-  const submitCreate = () => {
-    const trimmed = newName.trim()
-    if (!trimmed || create.isPending) return
-    create.mutate(trimmed)
-  }
-
-  const submitRename = () => {
-    const trimmed = renameText.trim()
-    if (!renaming || !trimmed || rename.isPending) return
-    rename.mutate({ id: renaming.id, name: trimmed })
-  }
-
   return (
     <div className="flex h-8 items-center gap-2 border-b border-border bg-background px-3">
-      <FadeStrip
-        role="tablist"
-        aria-label={t("Boards")}
-        className="-mx-1 flex min-w-0 flex-1 items-stretch gap-1 px-1 *:shrink-0"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={boardId === null}
-          onClick={() => setView({ boardId: null })}
-          className={cn(
-            "relative inline-flex h-8 items-center gap-1.5 px-2 text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-focus-ring",
-            boardId === null
-              ? "font-medium text-foreground after:absolute after:inset-x-0.5 after:bottom-0 after:h-0.5 after:bg-primary"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
+      <FadeStrip role="tablist" aria-label={t("Boards")} className="-mx-1 flex min-w-0 flex-1 items-stretch gap-1 px-1 *:shrink-0">
+        <button type="button" role="tab" aria-selected={boardId === null} onClick={() => setView({ boardId: null })} className={TAB_CLS(boardId === null)}>
           {t("All boards")}
         </button>
-
         {boards.map((board) => {
           const selected = boardId === board.id
           return (
@@ -160,12 +107,7 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
               aria-selected={selected}
               title={board.description || board.name}
               onClick={() => setView({ boardId: selected ? null : board.id })}
-              className={cn(
-                "relative inline-flex h-8 max-w-48 items-center gap-1.5 px-2 text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-focus-ring",
-                selected
-                  ? "font-medium text-foreground after:absolute after:inset-x-0.5 after:bottom-0 after:h-0.5 after:bg-primary"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
+              className={cn(TAB_CLS(selected), "max-w-48")}
             >
               <span title={board.name} className="truncate">{board.name}</span>
               <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">{board.item_count}</span>
@@ -177,11 +119,8 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
             ref={focusAfterRetry}
             type="button"
             title={errorText(boardsFailure.error, {}, i18n.language)}
-            // while the retry runs: busy but focusable, so the focus stays on it
             aria-disabled={boardsFailure.retrying || undefined}
-            onClick={() => {
-              if (!boardsFailure.retrying) void boardsList.refetch()
-            }}
+            onClick={() => !boardsFailure.retrying && void boardsList.refetch()}
             className="inline-flex h-8 items-center gap-1 px-2 text-xs text-destructive outline-none hover:underline focus-visible:ring-3 focus-visible:ring-focus-ring"
           >
             {t("Could not load boards. Retry")}
@@ -191,26 +130,27 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
 
       <div className="flex shrink-0 items-center gap-1.5">
         {showCount || view.q ? (
-          <p className="hidden items-center gap-1.5 font-mono text-xs text-muted-foreground tabular-nums sm:flex" aria-live="polite">
-            {showCount ? (
-              <>
-                {total === null || total === undefined
-                  ? t("Loading…")
-                  : filtered > 0
-                    ? t("{{count}} of {{total}} match", { count: total, total: facets.data?.total ?? total })
-                    : t("Images: {{count}}", { count: total })}
-                {total != null && count < total ? <span className="hidden lg:inline">· {t("{{count}} loaded", { count })}</span> : null}
-              </>
-            ) : null}
-            {view.q ? (
-              <button type="button" className="inline-flex items-center gap-0.5 rounded-sm px-1 font-sans hover:bg-muted" onClick={() => setView({ q: "" })}>
-                “{view.q}” <X className="size-3" aria-label={t("Clear search")} />
-              </button>
-            ) : null}
-          </p>
+          <>
+            <p className="hidden items-center gap-1.5 font-mono text-xs text-muted-foreground tabular-nums sm:flex" aria-live="polite">
+              {showCount ? (
+                <>
+                  {total === null || total === undefined
+                    ? t("Loading…")
+                    : filtered > 0
+                      ? t("{{count}} of {{total}} match", { count: total, total: facets.data?.total ?? total })
+                      : t("Images: {{count}}", { count: total })}
+                  {total != null && count < total ? <span className="hidden lg:inline">· {t("{{count}} loaded", { count })}</span> : null}
+                </>
+              ) : null}
+              {view.q ? (
+                <button type="button" className="inline-flex items-center gap-0.5 rounded-sm px-1 font-sans hover:bg-muted" onClick={() => setView({ q: "" })}>
+                  “{view.q}” <X className="size-3" aria-label={t("Clear search")} />
+                </button>
+              ) : null}
+            </p>
+            <span className="hidden h-3.5 w-px bg-border sm:block" aria-hidden />
+          </>
         ) : null}
-
-        {showCount || view.q ? <span className="hidden h-3.5 w-px bg-border sm:block" aria-hidden /> : null}
 
         <NamePopover
           open={createOpen}
@@ -223,16 +163,13 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
           onValueChange={setNewName}
           submitLabel={t("Create board")}
           submitDisabled={!newName.trim() || create.isPending}
-          onSubmit={submitCreate}
+          onSubmit={() => {
+            const name = newName.trim()
+            if (name && !create.isPending) create.mutate(name)
+          }}
           inputClassName="h-7 text-[0.8rem]"
           trigger={
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={t("New board")}
-              title={t("New board")}
-              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-            >
+            <Button variant="ghost" size="sm" aria-label={t("New board")} title={t("New board")} className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground">
               <Plus className="size-3.5" aria-hidden />
               <span className="hidden sm:inline">{t("New board")}</span>
             </Button>
@@ -254,25 +191,16 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
               <span className="hidden md:inline">{t("Send board to Reference Images")}</span>
             </Button>
             <DropdownMenu>
-              <DropdownMenuTrigger
-                render={<Button variant="ghost" size="icon-sm" className="size-7" aria-label={t("Board actions")} />}
-              >
+              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" className="size-7" aria-label={t("Board actions")} />}>
                 <Ellipsis />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-44">
-                <DropdownMenuItem
-                  onClick={() => {
-                    setRenaming(activeBoard)
-                    setRenameText(activeBoard.name)
-                  }}
-                >
-                  <Pencil />
-                  {t("Rename board")}
+                <DropdownMenuItem onClick={() => { setRenaming(activeBoard); setRenameText(activeBoard.name) }}>
+                  <Pencil />{t("Rename board")}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onClick={() => setDeleting(activeBoard)}>
-                  <Trash2 />
-                  {t("Delete board")}
+                  <Trash2 />{t("Delete board")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -282,27 +210,19 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
 
       <AlertDialog open={renaming !== null} onOpenChange={(open) => !open && setRenaming(null)}>
         <AlertDialogContent initialFocus={renameRef}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Rename board")}</AlertDialogTitle>
-          </AlertDialogHeader>
+          <AlertDialogHeader><AlertDialogTitle>{t("Rename board")}</AlertDialogTitle></AlertDialogHeader>
           <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              submitRename()
+            onSubmit={(e) => {
+              e.preventDefault()
+              const name = renameText.trim()
+              if (renaming && name && !rename.isPending) rename.mutate({ id: renaming.id, name })
             }}
             className="flex flex-col gap-3"
           >
-            <Input
-              value={renameText}
-              onChange={(event) => setRenameText(event.target.value)}
-              aria-label={t("Board name")}
-              ref={renameRef}
-            />
+            <Input value={renameText} onChange={(e) => setRenameText(e.target.value)} aria-label={t("Board name")} ref={renameRef} />
             <AlertDialogFooter>
               <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-              <AlertDialogAction type="submit" disabled={!renameText.trim() || rename.isPending}>
-                {t("Save")}
-              </AlertDialogAction>
+              <AlertDialogAction type="submit" disabled={!renameText.trim() || rename.isPending}>{t("Save")}</AlertDialogAction>
             </AlertDialogFooter>
           </form>
         </AlertDialogContent>
@@ -322,16 +242,7 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
   )
 }
 
-type AssignBoardPopoverProps = {
-  fileIds: readonly string[]
-  /** If currently filtered to a board, also offer removing from it. */
-  activeBoardId?: string | null
-  trigger?: ReactNode
-  tone?: "light" | "default"
-}
-
-/** Popover to assign one or more gallery images to an existing or newly created Board. */
-export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "default" }: AssignBoardPopoverProps) {
+export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "default" }: { fileIds: readonly string[]; activeBoardId?: string | null; trigger?: ReactNode; tone?: "light" | "default" }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [quickName, setQuickName] = useState("")
@@ -339,30 +250,16 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
   const boardsFailure = useLoadFailure(boardsList)
   const boards = boardsList.data ?? []
 
-  const assign = useMutation({
-    mutationFn: async (board: Board) => {
-      await api.boards.addItems(board.id, fileIds)
-      return board
+  const mutateItems = useMutation({
+    mutationFn: async ({ board, remove }: { board: Board; remove?: boolean }) => {
+      await (remove ? api.boards.removeItems : api.boards.addItems)(board.id, fileIds)
+      return { board, remove }
     },
-    onSuccess: (board) => {
+    onSuccess: ({ board, remove }) => {
       refreshBoards()
       refreshGallery()
       setOpen(false)
-      toast.success(t("Added {{count}} images to “{{name}}”", { count: fileIds.length, name: board.name }))
-    },
-    onError: (error) => toast.error(t("Could not update board items"), { description: errorText(error) }),
-  })
-
-  const unassign = useMutation({
-    mutationFn: async (board: Board) => {
-      await api.boards.removeItems(board.id, fileIds)
-      return board
-    },
-    onSuccess: (board) => {
-      refreshBoards()
-      refreshGallery()
-      setOpen(false)
-      toast.success(t("Removed from “{{name}}”", { name: board.name }))
+      toast.success(remove ? t("Removed from “{{name}}”", { name: board.name }) : t("Added {{count}} images to “{{name}}”", { count: fileIds.length, name: board.name }))
     },
     onError: (error) => toast.error(t("Could not update board items"), { description: errorText(error) }),
   })
@@ -383,20 +280,14 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
     onError: (error) => toast.error(t("Could not create board"), { description: errorText(error, { 409: t("A board with this name already exists.") }) }),
   })
 
-  const activeBoard = activeBoardId ? boards.find((b) => b.id === activeBoardId) ?? null : null
+  const activeBoard = activeBoardId ? (boards.find((b) => b.id === activeBoardId) ?? null) : null
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
           (trigger as React.ReactElement | undefined) ?? (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("Add to board")}
-              title={t("Add to board")}
-              className={cn(tone === "light" && ON_BACKDROP)}
-            >
+            <Button variant="ghost" size="icon-sm" aria-label={t("Add to board")} title={t("Add to board")} className={cn(tone === "light" && ON_BACKDROP)}>
               <FolderPlus />
             </Button>
           )
@@ -406,14 +297,13 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
         <div className="flex flex-col gap-2">
           <p className="px-1 text-xs font-semibold">{t("Add to board")}</p>
           {boards.length > 0 ? (
-            // 4 px of room around the rows for their focus rings, above the first and below the last too
             <ul className="-m-1 flex max-h-50 flex-col gap-0.5 overflow-y-auto p-1">
               {boards.map((board) => (
                 <li key={board.id}>
                   <button
                     type="button"
-                    disabled={assign.isPending}
-                    onClick={() => assign.mutate(board)}
+                    disabled={mutateItems.isPending}
+                    onClick={() => mutateItems.mutate({ board })}
                     className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-focus-ring"
                   >
                     <Folder className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -426,7 +316,6 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
           ) : boardsFailure ? (
             <LoadFailed error={boardsFailure.error} retrying={boardsFailure.retrying} onRetry={() => void boardsList.refetch()} className="px-1 py-1 text-xs" />
           ) : boardsList.isPending ? (
-            // the list is on its way, not empty
             <p role="status" className="px-1 text-xs text-muted-foreground">{t("Loading…")}</p>
           ) : (
             <p className="px-1 text-xs text-muted-foreground">{t("No boards yet")}</p>
@@ -436,8 +325,8 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
               variant="ghost"
               size="sm"
               className="h-7 justify-start px-2 text-xs text-destructive hover:text-destructive"
-              disabled={unassign.isPending}
-              onClick={() => unassign.mutate(activeBoard)}
+              disabled={mutateItems.isPending}
+              onClick={() => mutateItems.mutate({ board: activeBoard, remove: true })}
             >
               <Trash2 className="size-3.5" aria-hidden />
               {t("Remove from “{{name}}”", { name: activeBoard.name })}
@@ -445,19 +334,13 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
           ) : null}
           <form
             className="flex items-center gap-1 border-t border-border/70 pt-2"
-            onSubmit={(event) => {
-              event.preventDefault()
+            onSubmit={(e) => {
+              e.preventDefault()
               const name = quickName.trim()
               if (name && !createAndAssign.isPending) createAndAssign.mutate(name)
             }}
           >
-            <Input
-              value={quickName}
-              onChange={(event) => setQuickName(event.target.value)}
-              placeholder={t("New board")}
-              aria-label={t("New board")}
-              className="h-7 flex-1 text-xs"
-            />
+            <Input value={quickName} onChange={(e) => setQuickName(e.target.value)} placeholder={t("New board")} aria-label={t("New board")} className="h-7 flex-1 text-xs" />
             <Button type="submit" size="icon-sm" className="h-7 w-7 shrink-0" disabled={!quickName.trim() || createAndAssign.isPending} aria-label={t("Create board")}>
               <Check className="size-3.5" aria-hidden />
             </Button>

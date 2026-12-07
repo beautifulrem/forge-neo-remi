@@ -1,24 +1,25 @@
-/** Gallery data: paged outputs per filter set, facets, and the actions on outputs. */
+/** Gallery queries, boards & lineage APIs, multi-selection logic, and output actions. */
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
-import type { GalleryItem, GalleryQuery } from "@/api/types"
+import type { Board, GalleryItem, GalleryQuery, LineageNode, LineageResponse } from "@/api/types"
 import { navigate } from "@/app/router"
+import { errorText } from "@/features/errors/error-text"
 import { downloadFile } from "@/features/gallery/files"
 import type { ResultItem } from "@/features/gallery/session-store"
 import { t } from "@/i18n"
-import { applyRemoved, applyStars, batches, galleryKeys, MAX_BATCH, PAGE_SIZE, refreshFacets, refreshGallery } from "./cache"
-import { errorText } from "@/features/errors/error-text"
-import { refreshBoards } from "./boards-api"
+import { applyRemoved, applyStars, batches, boardKeys, galleryKeys, MAX_BATCH, PAGE_SIZE, refreshBoards, refreshFacets, refreshGallery } from "./cache"
 
-export { galleryKeys }
+export type { Board, LineageNode, LineageResponse }
+export { boardKeys, galleryKeys, refreshBoards }
+
+const absent = (error: unknown) => error instanceof ApiError && error.status === 404
 
 export const galleryListQuery = (query: GalleryQuery) =>
   infiniteQueryOptions({
     queryKey: galleryKeys.list(query),
-    queryFn: ({ pageParam, signal }) =>
-      api.gallery.list({ ...query, limit: PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) }, signal),
+    queryFn: ({ pageParam, signal }) => api.gallery.list({ ...query, limit: PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) }, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     staleTime: 15_000,
@@ -26,22 +27,42 @@ export const galleryListQuery = (query: GalleryQuery) =>
 
 export const galleryFacetsQuery = queryOptions({ queryKey: galleryKeys.facets, queryFn: ({ signal }) => api.gallery.facets(signal), staleTime: 30_000 })
 
-/** A gallery item as the viewer / result actions see it. */
-export function asResult(item: GalleryItem): ResultItem {
-  return {
-    key: item.id,
-    fileId: item.id,
-    jobId: item.job_id ?? "",
-    tab: item.tab === "img2img" || item.tab === "extras" ? item.tab : "txt2img",
-    index: 0,
-    infotext: item.infotext ?? null,
-    width: item.width ?? undefined,
-    height: item.height ?? undefined,
-    createdAt: Date.parse(item.created_at) || 0,
+export async function listBoards(signal?: AbortSignal): Promise<Board[]> {
+  try {
+    const data = await api.boards.list(signal)
+    return Array.isArray(data?.items) ? data.items : []
+  } catch (error) {
+    if (absent(error)) return []
+    throw error
   }
 }
 
-/** Stars or unstars outputs (in batches the server takes), updating the cached pages right away. */
+export async function fetchLineage(fileId: string, signal?: AbortSignal): Promise<LineageResponse | null> {
+  try {
+    const data = await api.gallery.lineage(fileId, signal)
+    if (!data || typeof data !== "object" || !Array.isArray(data.ancestors) || !Array.isArray(data.descendants)) return null
+    return { file_id: data.file_id ?? fileId, item: data.item ?? null, ancestors: data.ancestors, siblings: data.siblings ?? [], descendants: data.descendants }
+  } catch (error) {
+    if (absent(error)) return null
+    throw error
+  }
+}
+
+export const boardsQuery = queryOptions({ queryKey: boardKeys.all, queryFn: ({ signal }) => listBoards(signal), staleTime: 30_000 })
+export const lineageQuery = (fileId: string) => queryOptions({ queryKey: boardKeys.lineage(fileId), queryFn: ({ signal }) => fetchLineage(fileId, signal), staleTime: 30_000 })
+
+export const asResult = (item: GalleryItem): ResultItem => ({
+  key: item.id,
+  fileId: item.id,
+  jobId: item.job_id ?? "",
+  tab: item.tab === "img2img" || item.tab === "extras" ? item.tab : "txt2img",
+  index: 0,
+  infotext: item.infotext ?? null,
+  width: item.width ?? undefined,
+  height: item.height ?? undefined,
+  createdAt: Date.parse(item.created_at) || 0,
+})
+
 export async function starOutputs(ids: readonly string[], starred: boolean) {
   applyStars(ids, starred)
   try {
@@ -53,7 +74,6 @@ export async function starOutputs(ids: readonly string[], starred: boolean) {
   }
 }
 
-/** Removes outputs from the gallery (and deletes the files with `deleteFiles`), in batches the server takes. */
 export async function removeOutputs(ids: readonly string[], deleteFiles: boolean): Promise<boolean> {
   const id = toast.loading(deleteFiles ? t("Deleting…") : t("Removing…"))
   let count = 0
@@ -75,7 +95,6 @@ export async function removeOutputs(ids: readonly string[], deleteFiles: boolean
   }
 }
 
-/** Packs outputs into a zip and downloads it (at most `MAX_BATCH`: the first ones selected). */
 export async function downloadZip(ids: readonly string[]) {
   const packed = ids.slice(0, MAX_BATCH)
   if (ids.length > MAX_BATCH) toast.warning(t("A zip holds at most {{count}} images: the first {{count}} selected are packed.", { count: MAX_BATCH }))
@@ -89,7 +108,6 @@ export async function downloadZip(ids: readonly string[]) {
   }
 }
 
-/** Shows the file in the file manager of the WebUI machine. */
 export async function revealOutput(fileId: string) {
   try {
     await api.gallery.reveal(fileId)
@@ -99,7 +117,38 @@ export async function revealOutput(fileId: string) {
   }
 }
 
-/** Opens an output in PNG Info. */
-export function openInPngInfo(fileId: string) {
-  navigate({ name: "png-info", query: new URLSearchParams({ file: fileId }) })
+export const openInPngInfo = (fileId: string) => navigate({ name: "png-info", query: new URLSearchParams({ file: fileId }) })
+
+export type Selection = { ids: ReadonlySet<string>; anchor: string | null }
+export type SelectMode = "toggle" | "range" | "only"
+export const EMPTY_SELECTION: Selection = { ids: new Set(), anchor: null }
+
+export function select(selection: Selection, order: readonly string[], id: string, mode: SelectMode): Selection {
+  if (mode === "only") return { ids: new Set([id]), anchor: id }
+  if (mode === "range" && selection.anchor !== null) {
+    const from = order.indexOf(selection.anchor)
+    const to = order.indexOf(id)
+    if (from !== -1 && to !== -1) {
+      const [low, high] = from < to ? [from, to] : [to, from]
+      const ids = new Set(selection.ids)
+      for (const item of order.slice(low, high + 1)) ids.add(item)
+      return { ids, anchor: selection.anchor }
+    }
+  }
+  const ids = new Set(selection.ids)
+  if (ids.has(id)) ids.delete(id)
+  else ids.add(id)
+  return { ids, anchor: id }
 }
+
+export const modeOf = (e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }): SelectMode => (e.shiftKey ? "range" : "toggle")
+export const selectAll = (order: readonly string[]): Selection => ({ ids: new Set(order), anchor: order[0] ?? null })
+
+export function prune(selection: Selection, order: readonly string[]): Selection {
+  const listed = new Set(order)
+  const ids = new Set([...selection.ids].filter((id) => listed.has(id)))
+  if (ids.size === selection.ids.size) return selection
+  return { ids, anchor: selection.anchor && ids.has(selection.anchor) ? selection.anchor : null }
+}
+
+export const ordered = (selection: Selection, order: readonly string[]): string[] => order.filter((id) => selection.ids.has(id))

@@ -1,31 +1,13 @@
-/**
- * Keeping the cached gallery pages current without refetching every loaded
- * page (an infinite query refetches all its pages, one after another).
- *
- * - New outputs (`job.completed`): newest-first lists merge the fresh first
- *   page in front; other sorts refetch when only one page is loaded, else
- *   are marked stale. Lists not on screen are dropped (they start again at
- *   their first page).
- * - Changes made here (star, remove) patch the pages in place; the server's
- *   `outputs.changed` echo of them is ignored.
- * - Changes made elsewhere: a few ids are fetched one by one and patched,
- *   more refresh the lists.
- *
- * Small on purpose: the WebSocket bridge (main bundle) imports it.
- */
+/** Cached gallery page updates (new outputs, star/remove patches, remote sync); kept tiny for ws-bridge. */
 import type { InfiniteData, Query } from "@tanstack/react-query"
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
 import { queryClient } from "@/api/queries"
 import type { GalleryItem, GalleryQuery, Page } from "@/api/types"
-import { refreshBoards } from "./boards-api"
 
 export const PAGE_SIZE = 120
-/** Ids the server takes per star / delete / zip request. */
 export const MAX_BATCH = 2000
-/** Remote changes patched item by item (more refresh the lists). */
 const PATCH_LIMIT = 20
-/** The server lists at most this many ids in `outputs.changed`. */
 const EVENT_IDS = 200
 const ECHO_MS = 10_000
 
@@ -36,29 +18,33 @@ export const galleryKeys = {
   facets: ["gallery", "facets"] as const,
 }
 
+export const boardKeys = {
+  all: ["gallery", "boards"] as const,
+  lineage: (fileId: string) => ["gallery", "lineage", fileId] as const,
+}
+
+export const refreshBoards = () => void queryClient.invalidateQueries({ queryKey: boardKeys.all })
+export const refreshFacets = () => void queryClient.invalidateQueries({ queryKey: galleryKeys.facets })
+export const refreshGallery = () => void queryClient.invalidateQueries({ queryKey: galleryKeys.all })
+
 type ListData = InfiniteData<Page<GalleryItem>, string | null>
 type ListQuery = Query<ListData, Error, ListData, readonly unknown[]>
 const appliedRefreshes = new WeakMap<ListQuery, number>()
 let nextRefresh = 0
 
-function lists(): ListQuery[] {
-  return queryClient.getQueryCache().findAll({ queryKey: galleryKeys.lists }) as ListQuery[]
-}
+const lists = () => queryClient.getQueryCache().findAll({ queryKey: galleryKeys.lists }) as ListQuery[]
+const queryOf = (q: ListQuery) => (q.queryKey[2] ?? {}) as GalleryQuery
 
-const queryOf = (query: ListQuery) => (query.queryKey[2] ?? {}) as GalleryQuery
-
-/** Splits ids into requests the server accepts. */
 export function batches<T>(items: readonly T[], size = MAX_BATCH): T[][] {
   const out: T[][] = []
-  for (let start = 0; start < items.length; start += size) out.push(items.slice(start, start + size))
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))
   return out
 }
 
-/** Rewrites the items of every cached list (`edit` returns null to drop an item, which the total follows). */
 function patch(edit: (item: GalleryItem, query: GalleryQuery) => GalleryItem | null) {
-  for (const query of lists()) {
-    const filters = queryOf(query)
-    queryClient.setQueryData<ListData>(query.queryKey, (data) => {
+  for (const q of lists()) {
+    const filters = queryOf(q)
+    queryClient.setQueryData<ListData>(q.queryKey, (data) => {
       if (!data) return data
       let dropped = 0
       const pages = data.pages.map((page) => {
@@ -76,7 +62,6 @@ function patch(edit: (item: GalleryItem, query: GalleryQuery) => GalleryItem | n
   }
 }
 
-// Ids changed from this tab: the server's outputs.changed echo of them needs no refresh.
 const recent = new Map<string, number>()
 function remember(ids: readonly string[]) {
   const until = Date.now() + ECHO_MS
@@ -85,76 +70,60 @@ function remember(ids: readonly string[]) {
 }
 const isEcho = (ids: readonly string[]) => ids.length > 0 && ids.every((id) => (recent.get(id) ?? 0) > Date.now())
 
-/** Shows a star change in the cached pages (a starred-only list drops what was unstarred). */
 export function applyStars(ids: readonly string[], starred: boolean) {
   remember(ids)
   const wanted = new Set(ids)
-  patch((item, query) => (wanted.has(item.id) ? (query.starred && !starred ? null : { ...item, starred }) : item))
+  patch((item, q) => (wanted.has(item.id) ? (q.starred && !starred ? null : { ...item, starred }) : item))
 }
 
-/** Drops removed outputs from the cached pages. */
 export function applyRemoved(ids: readonly string[]) {
   remember(ids)
   const gone = new Set(ids)
   patch((item) => (gone.has(item.id) ? null : item))
 }
 
-export function refreshFacets() {
-  void queryClient.invalidateQueries({ queryKey: galleryKeys.facets })
-}
-
-/** Refetches every gallery query (after a failed change: the cache may be wrong). */
-export function refreshGallery() {
-  void queryClient.invalidateQueries({ queryKey: galleryKeys.all })
-}
-
-/** New outputs were made: bring them into the lists without refetching every page. */
 export async function onNewOutputs() {
   refreshFacets()
   const refresh = ++nextRefresh
   await Promise.all(
-    lists().map(async (query) => {
-      const data = query.state.data
-      if (!query.isActive() || !data) {
-        queryClient.removeQueries({ queryKey: query.queryKey, exact: true })
+    lists().map(async (q) => {
+      const data = q.state.data
+      if (!q.isActive() || !data) {
+        queryClient.removeQueries({ queryKey: q.queryKey, exact: true })
         return
       }
-      const filters = queryOf(query)
+      const filters = queryOf(q)
       if ((filters.sort ?? "newest") !== "newest") {
-        await queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: data.pages.length <= 1 ? "active" : "none" })
+        await queryClient.invalidateQueries({ queryKey: q.queryKey, exact: true, refetchType: data.pages.length <= 1 ? "active" : "none" })
         return
       }
       let first: Page<GalleryItem>
       try {
         first = await api.gallery.list({ ...filters, limit: PAGE_SIZE })
       } catch {
-        return // the next change or visit catches up
+        return
       }
-      // Ignore replies for an evicted list or ones that arrive after a newer refresh was applied.
-      if (queryClient.getQueryCache().get(query.queryHash) !== query || (appliedRefreshes.get(query) ?? 0) > refresh) return
-      appliedRefreshes.set(query, refresh)
-      queryClient.setQueryData<ListData>(query.queryKey, (current) => {
-        if (!current) return current
-        const known = new Set(current.pages.flatMap((page) => page.items.map((item) => item.id)))
-        const overlap = first.items.findIndex((item) => known.has(item.id))
-        // Nothing in common: more new outputs than a page; start over from the fresh page.
-        if (overlap === -1) return first.items.length ? { pages: [first], pageParams: [null] } : current
-        const fresh = first.items.slice(0, overlap)
-        const [head, ...rest] = current.pages
-        if (!head) return current
-        return { ...current, pages: [{ ...head, items: [...fresh, ...head.items], total: first.total ?? head.total }, ...rest] }
+      if (queryClient.getQueryCache().get(q.queryHash) !== q || (appliedRefreshes.get(q) ?? 0) > refresh) return
+      appliedRefreshes.set(q, refresh)
+      queryClient.setQueryData<ListData>(q.queryKey, (cur) => {
+        if (!cur) return cur
+        const known = new Set(cur.pages.flatMap((p) => p.items.map((i) => i.id)))
+        const overlap = first.items.findIndex((i) => known.has(i.id))
+        if (overlap === -1) return first.items.length ? { pages: [first], pageParams: [null] } : cur
+        const [head, ...rest] = cur.pages
+        if (!head) return cur
+        return { ...cur, pages: [{ ...head, items: [...first.items.slice(0, overlap), ...head.items], total: first.total ?? head.total }, ...rest] }
       })
     }),
   )
 }
 
-/** `outputs.changed` from the server: patch what another tab or client changed. */
 export async function onOutputsChanged(ids: readonly string[] | undefined) {
   if (ids && isEcho(ids)) return
   refreshFacets()
   refreshBoards()
   if (!ids || ids.length === 0 || ids.length >= EVENT_IDS) return refreshGallery()
-  const cached = new Set(lists().flatMap((query) => query.state.data?.pages.flatMap((page) => page.items.map((item) => item.id)) ?? []))
+  const cached = new Set(lists().flatMap((q) => q.state.data?.pages.flatMap((p) => p.items.map((i) => i.id)) ?? []))
   const shown = ids.filter((id) => cached.has(id))
   if (shown.length === 0) return
   if (shown.length > PATCH_LIMIT) return refreshGallery()
@@ -168,9 +137,9 @@ export async function onOutputsChanged(ids: readonly string[] | undefined) {
       }
     }),
   )
-  patch((item, query) => {
+  patch((item, q) => {
     if (!fresh.has(item.id)) return item
     const next = fresh.get(item.id) ?? null
-    return next && !(query.starred && !next.starred) ? next : null
+    return next && !(q.starred && !next.starred) ? next : null
   })
 }

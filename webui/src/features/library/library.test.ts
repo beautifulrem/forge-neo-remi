@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { activeFilters, galleryQuery, localDayStart, NO_FILTERS } from "./filters"
 import { aspectOf, justifiedNeighbor, justifiedRows, masonryColumns, rowOf } from "./layout"
-import { EMPTY_SELECTION, ordered, prune, select, selectAll } from "./selection"
+import { EMPTY_SELECTION, ordered, prune, select, selectAll } from "./queries"
 
 describe("justified layout", () => {
   it("fills each row to the container width", () => {

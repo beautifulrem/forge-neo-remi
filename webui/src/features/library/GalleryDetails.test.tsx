@@ -6,7 +6,7 @@ import type { GalleryItem } from "@/api/types"
 import { bootstrapWith } from "@/test/api-fixtures"
 
 const actions = vi.hoisted(() => ({ starOutputs: vi.fn(() => Promise.resolve()), openInPngInfo: vi.fn(), revealOutput: vi.fn(() => Promise.resolve()) }))
-vi.mock("./queries", () => actions)
+vi.mock("./queries", async (original) => ({ ...(await original<typeof import("./queries")>()), ...actions }))
 
 const { GalleryDetails } = await import("./GalleryDetails")
 
