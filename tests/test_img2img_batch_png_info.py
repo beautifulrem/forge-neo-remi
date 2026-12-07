@@ -6,13 +6,7 @@ import types
 import pytest
 from PIL import Image
 
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module", autouse=True)
-def webui():
-    with webui_state() as state:
-        yield state
+pytestmark = pytest.mark.usefixtures("webui")
 
 
 def test_a_parse_error_restores_infotext_styles(monkeypatch):

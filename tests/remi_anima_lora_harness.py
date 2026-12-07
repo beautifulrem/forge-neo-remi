@@ -16,7 +16,6 @@ layout is compared with it by :func:`describe` / :func:`assert_parity`.
 from __future__ import annotations
 
 import importlib.util
-import json
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -35,33 +34,20 @@ prepare_imports = _shared.prepare_imports
 load_script = _shared.load_script
 
 
-def script_layout(script, tab: str = "txt2img"):
-    """``script``'s ``ScriptLayout`` on ``tab``, built as the runner builds it
-    (owner id = slug of the title, ``param_order``)."""
-
-    from modules.scripts import script_slug
-    from remi.ui import ScriptLayout
-
-    script.tabname = tab
-    script.is_img2img = tab == "img2img"
-    script.is_txt2img = not script.is_img2img
-    root = script.params(script.is_img2img)
-    return ScriptLayout(root, owner=script_slug(script.title()), order=script.param_order)
+script_layout = _shared.script_layout
 
 
 def schema_json(layout) -> dict:
     """The exported layout tree, through strict JSON."""
 
-    from remi.ui import to_schema
-
-    return json.loads(json.dumps(to_schema(layout.root), allow_nan=False, ensure_ascii=False))
+    return _shared.schema_json(layout, ensure_ascii=False)
 
 
 # region Legacy contract
 
 
 def legacy_snapshot(extension_root: Path | str, tab: str) -> dict:
-    return json.loads((Path(extension_root) / "tests" / "fixtures" / f"legacy_ui_{tab}.json").read_text(encoding="utf8"))
+    return _shared.load_json(Path(extension_root) / "tests" / "fixtures" / f"legacy_ui_{tab}.json")
 
 
 def describe(layout) -> list[dict[str, Any]]:

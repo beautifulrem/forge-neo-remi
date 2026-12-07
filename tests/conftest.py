@@ -77,6 +77,19 @@ def clean_pages_registry():
     pages.clear()
 
 
+_DYNAMIC_ARG_FLAGS = ("kontext", "edit", "qwen21", "nunchaku", "klein", "wan", "pid", "anima", "krea2", "moss", "flux3", "fibo", "zimage_omni")
+
+
+@pytest.fixture
+def clean_dynamic_args(monkeypatch):
+    from backend.args import dynamic_args
+
+    monkeypatch.setattr(dynamic_args, "ref_latents", [])
+    for flag in _DYNAMIC_ARG_FLAGS:
+        monkeypatch.setattr(dynamic_args, flag, False)
+    yield
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield

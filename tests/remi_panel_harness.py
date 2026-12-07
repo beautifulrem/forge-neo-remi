@@ -42,13 +42,7 @@ assert_ported = _shared.assert_no_gradio_script_hooks
 def script_layout(script, tab="txt2img"):
     """``script``'s ``ScriptLayout`` on ``tab``, as the runner builds it."""
 
-    from remi.ui import ScriptLayout
-
-    is_img2img = tab == "img2img"
-    script.tabname = tab
-    script.is_img2img = is_img2img
-    script.is_txt2img = not is_img2img
-    return ScriptLayout(script.params(is_img2img), owner="panel", order=script.param_order)
+    return _shared.script_layout(script, tab, owner="panel")
 
 
 def layout_contract(layout) -> list[dict]:
@@ -73,8 +67,7 @@ def layout_contract(layout) -> list[dict]:
     return entries
 
 
-def load_fixture(path) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf8"))
+load_fixture = _shared.load_json
 
 
 def contract_differences(legacy: dict, layout) -> dict:

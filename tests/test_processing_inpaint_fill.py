@@ -9,13 +9,7 @@ and stalled sampling.
 import pytest
 import torch
 
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module", autouse=True)
-def webui():
-    with webui_state() as state:
-        yield state
+pytestmark = pytest.mark.usefixtures("webui")
 
 
 def _masks(channels, h, w, ndim):

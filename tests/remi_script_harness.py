@@ -43,24 +43,10 @@ def script_layout(script, tab: str = "txt2img"):
     """``script``'s layout on ``tab`` (None when it is not shown there), built
     like ``ScriptRunner.build_layouts``: owner id from the title."""
 
-    from modules.scripts import script_slug
-    from remi.ui import ScriptLayout
-
-    is_img2img = tab == "img2img"
-    script.tabname = tab
-    script.is_img2img = is_img2img
-    if not script.show(is_img2img):
-        return None
-    root = script.params(is_img2img)
-    return ScriptLayout(root, owner=script_slug(script.title()), order=script.param_order)
+    return _shared.script_layout(script, tab, check_show=True)
 
 
-def schema_json(layout) -> dict:
-    """The exported layout tree, through JSON (it must serialize as is)."""
-
-    from remi.ui import to_schema
-
-    return json.loads(json.dumps(to_schema(layout.root), allow_nan=False))
+schema_json = _shared.schema_json
 
 
 def _entry(schema: Mapping) -> dict:
@@ -84,7 +70,7 @@ def contract(layout) -> list[dict]:
 
 
 def legacy_snapshot(extension_root: Path | str, tab: str) -> dict:
-    return json.loads((Path(extension_root) / "tests" / "fixtures" / f"legacy_ui_{tab}.json").read_text(encoding="utf-8"))
+    return _shared.load_json(Path(extension_root) / "tests" / "fixtures" / f"legacy_ui_{tab}.json")
 
 
 def legacy_contract(extension_root: Path | str, tab: str) -> list[dict]:

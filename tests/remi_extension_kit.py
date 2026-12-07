@@ -58,16 +58,9 @@ def prepare_imports() -> None:
 def layout_of(script_class, tab: str = "txt2img", *, filename: str = "script.py"):
     """``(script, ScriptLayout)`` for ``tab``, built as ``ScriptRunner.build_layouts`` does."""
 
-    from modules.scripts import script_slug
-    from remi.ui import ScriptLayout
-
     script = script_class()
     script.filename = filename
-    script.is_img2img = tab == "img2img"
-    script.is_txt2img = not script.is_img2img
-    script.tabname = tab
-    layout = ScriptLayout(script.params(script.is_img2img), owner=script_slug(script.title()), order=script.param_order)
-    return script, layout
+    return script, port._shared.script_layout(script, tab)
 
 
 # region Strings and localization

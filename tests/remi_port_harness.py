@@ -47,12 +47,7 @@ load_script = _shared.load_script
 def script_layout(script, tab: str = "txt2img"):
     """``script``'s layout for ``tab``, built as ``ScriptRunner.build_layouts`` does."""
 
-    from remi.ui import ScriptLayout
-
-    script.tabname = tab
-    script.is_img2img = tab == "img2img"
-    script.is_txt2img = not script.is_img2img
-    return ScriptLayout(script.params(script.is_img2img), owner="script", order=script.param_order)
+    return _shared.script_layout(script, tab, owner="script")
 
 
 def ui_strings(schema: Any) -> set[str]:
@@ -161,7 +156,7 @@ def fixture_path(script_path: str | Path, tab: str) -> Path:
 
 
 def load_snapshot(script_path: str | Path, tab: str) -> list[dict[str, Any]]:
-    return json.loads(fixture_path(script_path, tab).read_text(encoding="utf8"))
+    return _shared.load_json(fixture_path(script_path, tab))
 
 
 def assert_matches_snapshot(layout, snapshot: list[dict[str, Any]], changes: Mapping[int, Mapping[str, Any]] | None = None, *, ctx=None) -> None:

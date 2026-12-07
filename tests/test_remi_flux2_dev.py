@@ -20,13 +20,7 @@ from backend.args import dynamic_args
 
 HIDDEN, CTX = 256, 64  # 2 heads of 128 (axes 32 x 4)
 
-
-@pytest.fixture(autouse=True)
-def _clean_dynamic_args(monkeypatch):
-    monkeypatch.setattr(dynamic_args, "ref_latents", [])
-    for flag in ("kontext", "edit", "qwen21", "nunchaku", "klein", "wan", "pid", "anima", "krea2", "moss", "flux3", "fibo", "zimage_omni"):
-        monkeypatch.setattr(dynamic_args, flag, getattr(dynamic_args, flag, False))  # forge_loader sets them: restored afterwards
-    yield
+pytestmark = pytest.mark.usefixtures("clean_dynamic_args")
 
 
 def _flux2_config(*, guidance=True, hidden=HIDDEN, ctx=CTX, depth=1, single=2):

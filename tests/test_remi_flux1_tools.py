@@ -13,17 +13,10 @@ import torch
 from einops import rearrange
 
 from backend import operations
-from backend.args import dynamic_args
 
 HIDDEN, CTX, VEC = 256, 64, 32  # 2 heads of 128 (axes 16 + 56 + 56)
 
-
-@pytest.fixture(autouse=True)
-def _clean_dynamic_args(monkeypatch):
-    monkeypatch.setattr(dynamic_args, "ref_latents", [])
-    for flag in ("kontext", "edit", "qwen21", "nunchaku", "klein", "wan", "pid", "anima", "krea2", "moss", "flux3", "fibo", "zimage_omni"):
-        monkeypatch.setattr(dynamic_args, flag, False)
-    yield
+pytestmark = pytest.mark.usefixtures("clean_dynamic_args")
 
 
 def _config(in_channels=16, *, hidden=HIDDEN, ctx=CTX, depth=1, single=1):

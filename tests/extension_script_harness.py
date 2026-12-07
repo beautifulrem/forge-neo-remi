@@ -44,6 +44,20 @@ def prepare_imports(extension_root: Path | str | None = None) -> None:
 prepare_webui_imports = prepare_imports
 
 
+def load_harness(name: str):
+    """Load ``tests/<name>.py`` once and register it under ``name`` in ``sys.modules``."""
+
+    module = sys.modules.get(name)
+    if module is not None and getattr(module, "__file__", None):
+        return module
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().with_name(f"{name}.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def load_script(path: Path | str, name: str):
     """Import one extension script the way Forge does, without the full WebUI."""
 
@@ -53,6 +67,33 @@ def load_script(path: Path | str, name: str):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def script_layout(script, tab: str = "txt2img", *, owner: str | None = None, check_show: bool = False):
+    """``script``'s ``ScriptLayout`` on ``tab``, built as ``ScriptRunner.build_layouts`` does."""
+
+    from modules.scripts import script_slug
+    from remi.ui import ScriptLayout
+
+    is_img2img = tab == "img2img"
+    script.tabname = tab
+    script.is_img2img = is_img2img
+    script.is_txt2img = not is_img2img
+    if check_show and not script.show(is_img2img):
+        return None
+    return ScriptLayout(script.params(is_img2img), owner=owner or script_slug(script.title()), order=script.param_order)
+
+
+def schema_json(layout, *, ensure_ascii: bool = True) -> dict:
+    """The exported layout tree, round-tripped through strict JSON."""
+
+    from remi.ui import to_schema
+
+    return json.loads(json.dumps(to_schema(layout.root), allow_nan=False, ensure_ascii=ensure_ascii))
+
+
+def load_json(path: Path | str):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def assert_no_gradio_script_hooks(path: Path | str) -> None:

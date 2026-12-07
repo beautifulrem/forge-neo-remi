@@ -13,7 +13,6 @@ import pytest
 import torch
 
 from backend import operations
-from backend.args import dynamic_args
 
 CFG = {
     "in_channels": 16, "out_channels": 16, "vec_in_dim": 32, "context_in_dim": 64, "hidden_size": 256, "mlp_ratio": 4.0, "num_heads": 2,
@@ -21,12 +20,7 @@ CFG = {
 }  # fmt: skip
 COMPUTE = torch.bfloat16
 
-
-@pytest.fixture(autouse=True)
-def _clean_dynamic_args(monkeypatch):
-    monkeypatch.setattr(dynamic_args, "ref_latents", [])
-    for flag in ("kontext", "edit", "qwen21", "nunchaku", "klein", "wan", "pid", "anima", "krea2", "moss", "flux3", "fibo", "zimage_omni"):
-        monkeypatch.setattr(dynamic_args, flag, False)
+pytestmark = pytest.mark.usefixtures("clean_dynamic_args")
 
 
 def _dit(storage):

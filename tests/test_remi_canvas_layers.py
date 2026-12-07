@@ -10,13 +10,7 @@ import io
 import pytest
 from PIL import Image
 
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module", autouse=True)
-def webui():
-    with webui_state() as state:
-        yield state
+pytestmark = pytest.mark.usefixtures("webui")
 
 
 def _upright_needed(size=(100, 50)) -> Image.Image:

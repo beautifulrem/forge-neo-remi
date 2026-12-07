@@ -4,13 +4,7 @@ import types
 
 import pytest
 
-from remi.testing import webui_state
-
-
-@pytest.fixture(scope="module", autouse=True)
-def webui():
-    with webui_state() as state:
-        yield state
+pytestmark = pytest.mark.usefixtures("webui")
 
 
 @pytest.mark.parametrize(

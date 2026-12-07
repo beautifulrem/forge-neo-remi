@@ -7,13 +7,8 @@ from pathlib import Path
 import pytest
 
 from remi import networks
-from remi.testing import webui_state
 
-
-@pytest.fixture(scope="module", autouse=True)
-def webui():
-    with webui_state() as state:
-        yield state
+pytestmark = pytest.mark.usefixtures("webui")
 
 
 def test_a_registered_page_becomes_a_network_kind(tmp_path, monkeypatch):

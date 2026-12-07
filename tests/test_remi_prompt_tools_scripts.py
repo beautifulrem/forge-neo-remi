@@ -16,17 +16,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from remi.testing import webui_state
-
 REPO = Path(__file__).resolve().parents[1]
 PROMPT_TOOLS = REPO / "extensions-builtin" / "sd-webui-prompt-all-in-one-neo"
 TAG_COMPLETE = REPO / "extensions-builtin" / "sd-webui-tagcomplete-neo"
 
-
-@pytest.fixture(scope="module", autouse=True)
-def webui():
-    with webui_state() as state:
-        yield state
+pytestmark = pytest.mark.usefixtures("webui")
 
 
 @pytest.fixture

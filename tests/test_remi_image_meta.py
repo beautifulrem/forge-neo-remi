@@ -15,13 +15,8 @@ import pytest
 from PIL import Image, PngImagePlugin
 
 from remi import image_meta
-from remi.testing import webui_state
 
-
-@pytest.fixture(scope="module", autouse=True)
-def webui():
-    with webui_state() as state:
-        yield state
+pytestmark = pytest.mark.usefixtures("webui")
 
 
 def chunk(kind: bytes, data: bytes = b"") -> bytes:
