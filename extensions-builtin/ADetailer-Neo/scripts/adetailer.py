@@ -3,9 +3,8 @@ import re
 from collections.abc import Sequence
 from copy import copy
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -23,7 +22,6 @@ from lib_adetailer import (
 from lib_adetailer.args import (
     BBOX_SORTBY,
     BUILTIN_SCRIPT,
-    INPAINT_BBOX_MATCH_MODES,
     MASK_MERGE_INVERT,
     SCRIPT_DEFAULT,
     ADetailerArgs,
@@ -42,6 +40,7 @@ from lib_adetailer.mask import (
     sort_bboxes,
 )
 from lib_adetailer.opts import OptimalCropSize, dynamic_denoise_strength
+from lib_adetailer.settings import DEFAULT_MAX_MODELS, on_ui_settings
 from lib_adetailer.ui import (
     MAX_MODELS,
     MODEL_CHANGED_ACTION,
@@ -54,6 +53,13 @@ from lib_adetailer.ui import (
     param_order,
     suffix,
     world_flags,
+)
+from lib_adetailer.xyz import (
+    PromptSR as PromptSR,
+    _grid_reference as _grid_reference,
+    make_axis_on_xyz_grid as _make_axis_on_xyz_grid,
+    search_and_replace_prompt as search_and_replace_prompt,
+    set_value as set_value,
 )
 from lib_adetailer.utils import ensure_pil_image, print
 from lib_adetailer.utils.helper import (
@@ -104,10 +110,6 @@ model_mapping = scan_models(download=False)
 """Detector models by name; replaced (never emptied) by the Refresh button."""
 
 print(f"Initialized - Version: {__version__} ; {len(model_mapping)} Models")
-
-
-DEFAULT_MAX_MODELS = 4
-"""The ``ad_max_models`` default (also before on_ui_settings registers it)."""
 
 
 def num_models() -> int:
@@ -923,257 +925,11 @@ class AfterDetailerScript(scripts.Script):
             self.write_params_txt(params_txt_content)
 
 
-# region Settings
-
-
-def on_ui_settings():
-    args = {"section": ("ADetailer", "ADetailer"), "category_id": "postprocessing"}
-
-    shared.opts.add_option(
-        "ad_max_models",
-        shared.OptionInfo(
-            default=DEFAULT_MAX_MODELS,
-            label="Max Tabs",
-            component=ui.Slider,
-            component_args={"minimum": 1, "maximum": MAX_MODELS, "step": 1},
-            **args,
-        ).needs_reload_ui(),
-    )
-
-    shared.opts.add_option(
-        "ad_extra_models_dir",
-        shared.OptionInfo(
-            default="",
-            label="Extra paths to scan ADetailer models separated by vertical bars",
-            component=ui.Text,
-            component_args={"placeholder": "path/to/models|another/path/to/models"},
-            **args,
-        )
-        .info("<b>i.e.</b> <code> | </code> ")
-        .needs_reload_ui(),
-    )
-
-    shared.opts.add_option(
-        "ad_save_images_dir",
-        shared.OptionInfo(
-            default="",
-            label="Output directory for ADetailer images",
-            component=ui.Text,
-            **args,
-        ),
-    )
-
-    shared.opts.add_option(
-        "ad_save_previews",
-        shared.OptionInfo(False, label="Save mask previews", **args),
-    )
-
-    shared.opts.add_option(
-        "ad_save_images_before",
-        shared.OptionInfo(False, label="Save images before ADetailer", **args),
-    )
-
-    shared.opts.add_option(
-        "ad_only_selected_scripts",
-        shared.OptionInfo(
-            True,
-            label="Apply only selected scripts to ADetailer",
-            **args,
-        ),
-    )
-
-    shared.opts.add_option(
-        "ad_script_names",
-        shared.OptionInfo(
-            default=SCRIPT_DEFAULT,
-            label="Names of Script to apply to ADetailer",
-            component=ui.Text,
-            component_args={"placeholder": "comma-separated list of script names"},
-            **args,
-        ),
-    )
-
-    shared.opts.add_option(
-        "ad_bbox_sortby",
-        shared.OptionInfo(
-            default="None",
-            label="Sort bounding boxes by",
-            component=ui.Choice,
-            component_args={"choices": BBOX_SORTBY, "style": "radio"},
-            **args,
-        ),
-    )
-
-    shared.opts.add_option(
-        "ad_same_seed_for_each_tab",
-        shared.OptionInfo(False, label="Use the same Seed for every tab", **args),
-    )
-
-    shared.opts.add_option(
-        "ad_dynamic_denoise_power",
-        shared.OptionInfo(
-            default=0,
-            label="Power Scaling for Dynamic Denoising Strength",
-            component=ui.Slider,
-            component_args={"minimum": -10, "maximum": 10, "step": 0.05},
-            **args,
-        )
-        .info("Smaller areas get higher denoising, vice versa")
-        .info('Maximum denoising strength is set by "Inpaint denoising strength"')
-        .info("0 = disabled; 1 = linear; 2 - 4 = recommended"),
-    )
-
-    shared.opts.add_option(
-        "ad_hd_yolo",
-        shared.OptionInfo(
-            False,
-            label="Use 1024x1024 resolution for Ultralytics models",
-            **args,
-        ).info("default is 640x640"),
-    )
-
-    shared.opts.add_option(
-        "ad_match_inpaint_bbox_size",
-        shared.OptionInfo(
-            default=InpaintBBoxMatchMode.STRICT.value,
-            component=ui.Choice,
-            component_args={"choices": INPAINT_BBOX_MATCH_MODES, "style": "radio"},
-            label="Automatically match the inpainting resolution to the size of bounding box",
-            **args,
-        )
-        .info('only affects when "Use separate Width/Height" is off')
-        .choice_info(
-            {
-                InpaintBBoxMatchMode.OFF.value: "Use the original generation resolution",
-                InpaintBBoxMatchMode.STRICT.value: "Use the bounding box aspect ratio at 1 MP",
-                InpaintBBoxMatchMode.FREE.value: "Use the bounding box aspect ratio at the original resolution",
-            }
-        ),
-    )
-
-
 # region X/Y/Z Grid
 
 
-class PromptSR(NamedTuple):
-    s: str
-    r: str
-
-
-def set_value(p: "P", x: Any, xs: list[Any], *, field: str):
-    if not hasattr(p, "_ad_xyz"):
-        p._ad_xyz = {}
-    p._ad_xyz[field] = x
-
-
-def search_and_replace_prompt(p: "P", x: str, xs: list[str], *, replace_main: bool):
-    if replace_main:
-        p.prompt = p.prompt.replace(xs[0], x)
-        p.negative_prompt = p.negative_prompt.replace(xs[0], x)
-
-    if not hasattr(p, "_ad_xyz_prompt_sr"):
-        p._ad_xyz_prompt_sr = []
-    p._ad_xyz_prompt_sr.append(PromptSR(s=xs[0], r=x))
-
-
-def _grid_reference():
-    for data in scripts.scripts_data:
-        if data.script_class.__module__ in (
-            "scripts.xyz_grid",
-            "xyz_grid.py",
-        ) and hasattr(data, "module"):
-            return data.module
-
-    raise SystemError("Could not find X/Y/Z Plot...")
-
-
 def make_axis_on_xyz_grid():
-    xyz_grid = _grid_reference()
-    if any(x.label.startswith("[ADetailer]") for x in xyz_grid.axis_options):
-        return
-
-    xyz_samplers = [sampler.name for sampler in ALL_SAMPLERS]
-    xyz_schedulers = [scheduler.label for scheduler in ALL_SCHEDULERS]
-
-    axis = [
-        xyz_grid.AxisOption(
-            "[ADetailer] ADetailer Detector",
-            str,
-            partial(set_value, field="ad_model"),
-            choices=lambda: ["None", *model_mapping],
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] ADetailer Prompt",
-            str,
-            partial(set_value, field="ad_prompt"),
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] ADetailer Negative Prompt",
-            str,
-            partial(set_value, field="ad_negative_prompt"),
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] Prompt S/R",
-            str,
-            partial(search_and_replace_prompt, replace_main=False),
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] Prompt S/R (+ main prompt)",
-            str,
-            partial(search_and_replace_prompt, replace_main=True),
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] Mask Dilation / Erosion",
-            int,
-            partial(set_value, field="ad_dilate_erode"),
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] Inpaint Denoising Strength",
-            float,
-            partial(set_value, field="ad_denoising_strength"),
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] CFG Scale",
-            float,
-            partial(set_value, field="ad_cfg_scale"),
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] Inpaint Only Masked",
-            str,
-            partial(set_value, field="ad_inpaint_only_masked"),
-            choices=lambda: ["True", "False"],
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] Inpaint Only masked padding",
-            int,
-            partial(set_value, field="ad_inpaint_only_masked_padding"),
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] ADetailer Sampler",
-            str,
-            partial(set_value, field="ad_sampler"),
-            choices=lambda: xyz_samplers,
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] ADetailer Scheduler",
-            str,
-            partial(set_value, field="ad_scheduler"),
-            choices=lambda: xyz_schedulers,
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] Noise Multiplier",
-            float,
-            partial(set_value, field="ad_noise_multiplier"),
-        ),
-        xyz_grid.AxisOption(
-            "[ADetailer] ControlNet Model",
-            str,
-            partial(set_value, field="ad_controlnet_model"),
-            choices=lambda: get_cn_models(),
-        ),
-    ]
-
-    xyz_grid.axis_options.extend(axis)
+    return _make_axis_on_xyz_grid(lambda: ["None", *model_mapping], get_cn_models)
 
 
 def on_before_ui():
