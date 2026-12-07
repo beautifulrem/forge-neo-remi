@@ -9,10 +9,8 @@ import zhCN from "@/locales/zh-CN.json"
 import { FakeSocket } from "@/test/fake-socket"
 import { getFormStore } from "@/ui/form-store"
 import { tabOwners } from "@/ui/tab"
-import { defaultStage, firstExecuteStage, planPipelineCache } from "./cache-hash"
-import { usePipelineDraft } from "./draft-store"
+import { type ChainStatus, defaultStage, firstExecuteStage, type JobChain, planPipelineCache, type StageSpec, usePipelineDraft } from "./cache-hash"
 import { PipelineBuilder } from "./PipelineBuilder"
-import type { ChainStatus, JobChain, StageSpec } from "./types"
 
 const initialDraft = usePipelineDraft.getState()
 

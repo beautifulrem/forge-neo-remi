@@ -6,7 +6,7 @@ import { queryClient } from "@/api/queries"
 import { getFormStore } from "@/ui/form-store"
 import { tabOwners } from "@/ui/tab"
 import type { Recipe } from "@/api/types"
-import { RECIPES_HREF } from "./api"
+import { RECIPES_HREF } from "./capture"
 import { RecipePicker } from "./RecipePicker"
 
 const TXT: Recipe = {

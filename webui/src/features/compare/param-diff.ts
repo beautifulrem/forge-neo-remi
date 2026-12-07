@@ -1,201 +1,97 @@
-/**
- * Structured Parameter Diff engine for CompareDialog:
- * - Parses two infotexts locally (deterministic fallback + instant mock/unit support)
- * - Calls `POST /api/v2/gallery/compare` when backed by a live server
- * - Diffs Prompt & Negative Prompt tokens, Core sampling params, LoRAs, and
- *   Active Extensions, and builds a one-click patch to adopt A's or B's deltas.
- */
+/** Structured parameter diff engine (`POST /api/v2/gallery/compare` + deterministic local infotext diff fallback). */
 import { api } from "@/api/endpoints"
 import { isAbort } from "@/api/http"
 import type {
-  AdoptPatch,
-  CompareDiffKind,
-  CompareResult,
-  CoreParamDiff,
-  ExtensionParamDiff,
-  FormTab,
-  LoraDiff as ApiLoraDiff,
-  ParamValues,
-  PromptTokenDiff,
+  AdoptPatch, CompareDiffKind, CompareResult, CoreParamDiff, ExtensionParamDiff,
+  FormTab, LoraDiff as ApiLoraDiff, ParamValues, PromptTokenDiff,
 } from "@/api/types"
 import { splitInfotext } from "@/features/infotext/display"
-import { type PasteEntry, type PasteResult } from "@/features/infotext/paste"
+import type { PasteEntry, PasteResult } from "@/features/infotext/paste"
 import { deliver } from "@/features/send-to/send-to"
 
 export type DiffKind = CompareDiffKind
-
 export type TokenDiff = PromptTokenDiff
-
 export type FieldDiff = CoreParamDiff
-
 export type LoraDiff = ApiLoraDiff
-
 export type ExtensionDiff = ExtensionParamDiff
-
 export type CompareDiffResult = Omit<CompareResult, "infotext_a" | "infotext_b" | "adopt_a_patch" | "adopt_b_patch"> & {
-  infotext_a?: string | null
-  infotext_b?: string | null
-  /** Every parsed param from both sides so "Show all" can render unchanged rows too. */
+  infotext_a?: string | null; infotext_b?: string | null
   all_core?: { key: string; a?: unknown; b?: unknown; changed: boolean }[]
-  adopt_a_patch?: AdoptPatch
-  adopt_b_patch?: AdoptPatch
+  adopt_a_patch?: AdoptPatch; adopt_b_patch?: AdoptPatch
 }
-
 export type LocalCompareDiffResult = CompareDiffResult & {
   adopt_a_patch: AdoptPatch & { raw_params: Record<string, string> }
   adopt_b_patch: AdoptPatch & { raw_params: Record<string, string> }
 }
 
 const CORE_PARAM_KEYS = new Set([
-  "Steps",
-  "Sampler",
-  "Schedule type",
-  "CFG scale",
-  "Distilled CFG Scale",
-  "Seed",
-  "Variation seed",
-  "Variation seed strength",
-  "Size",
-  "Model",
-  "Model hash",
-  "VAE",
-  "VAE hash",
-  "Denoising strength",
-  "Clip skip",
-  "Hires upscale",
-  "Hires resize",
-  "Hires steps",
-  "Hires upscaler",
-  "Hires checkpoint",
-  "Hires sampler",
-  "Hires schedule type",
-  "Refiner",
-  "Refiner switch at",
-  "ENSD",
-  "RNG",
-  "Schedule max sigma",
-  "Schedule min sigma",
-  "Schedule rho",
-  "Shift",
+  "Steps", "Sampler", "Schedule type", "CFG scale", "Distilled CFG Scale", "Seed", "Variation seed", "Variation seed strength",
+  "Size", "Model", "Model hash", "VAE", "VAE hash", "Denoising strength", "Clip skip", "Hires upscale", "Hires resize",
+  "Hires steps", "Hires upscaler", "Hires checkpoint", "Hires sampler", "Hires schedule type", "Refiner", "Refiner switch at",
+  "ENSD", "RNG", "Schedule max sigma", "Schedule min sigma", "Schedule rho", "Shift",
 ])
 
-const EXTENSION_PREFIXES: [prefix: string, group: string][] = [
-  ["ADetailer ", "ADetailer"],
-  ["ControlNet ", "ControlNet"],
-  ["Anima ", "Anima"],
-  ["FreeFuse ", "FreeFuse"],
-  ["NAG ", "NAG"],
-  ["DAVE ", "DAVE"],
-  ["Regional ", "Regional"],
-  ["Spectrum ", "Spectrum"],
-  ["Dynamic Thresholding ", "Dynamic Thresholding"],
-  ["MultiDiffusion ", "MultiDiffusion"],
-  ["Tiled Diffusion ", "Tiled Diffusion"],
-  ["Tiled VAE ", "Tiled VAE"],
-  ["SAG ", "SAG"],
-  ["PAG ", "PAG"],
-  ["APG ", "APG"],
-  ["TCFG ", "TCFG"],
-  ["SPEED ", "SPEED"],
-  ["ImageStitch ", "ImageStitch"],
-  ["Forge Couple ", "Forge Couple"],
+const EXTENSION_GROUPS = [
+  "ADetailer", "ControlNet", "Anima", "FreeFuse", "NAG", "DAVE", "Regional", "Spectrum",
+  "Dynamic Thresholding", "MultiDiffusion", "Tiled Diffusion", "Tiled VAE", "SAG", "PAG", "APG", "TCFG", "SPEED", "ImageStitch", "Forge Couple",
 ]
-
-// a tag never spans another "<": "<lora:a<lora:a…" tried every "<" to the end of the text
 const LORA_TAG = /<(?:lora|lyco):([^:<>]+):([^<>]+)>/gi
 
-/** Splits a prompt string into normalized comma/newline tokens (excluding `<lora:...>` tags handled separately). */
-export function tokenizePrompt(prompt: string): string[] {
-  return prompt
-    .replace(LORA_TAG, "")
-    .split(/[,\n]+/)
-    .map((part) => part.trim())
-    .filter(Boolean)
-}
+export const tokenizePrompt = (prompt: string) => prompt.replace(LORA_TAG, "").split(/[,\n]+/).map((p) => p.trim()).filter(Boolean)
 
-/** Computes added, removed and unchanged tokens preserving original order (multiset-aware). */
 export function diffPromptTokens(aText: string, bText: string): TokenDiff {
   const aTokens = tokenizePrompt(aText)
   const bTokens = tokenizePrompt(bText)
-
   const bCounts = new Map<string, number>()
   for (const tok of bTokens) bCounts.set(tok, (bCounts.get(tok) ?? 0) + 1)
-
   const unchanged: string[] = []
   const removed: string[] = []
-  const matchedInB = new Map<string, number>()
-
+  const matched = new Map<string, number>()
   for (const tok of aTokens) {
-    const remaining = (bCounts.get(tok) ?? 0) - (matchedInB.get(tok) ?? 0)
-    if (remaining > 0) {
-      unchanged.push(tok)
-      matchedInB.set(tok, (matchedInB.get(tok) ?? 0) + 1)
-    } else {
-      removed.push(tok)
-    }
+    if ((bCounts.get(tok) ?? 0) - (matched.get(tok) ?? 0) > 0) { unchanged.push(tok); matched.set(tok, (matched.get(tok) ?? 0) + 1) }
+    else removed.push(tok)
   }
-
   const added: string[] = []
   for (const tok of bTokens) {
-    const used = matchedInB.get(tok) ?? 0
-    if (used > 0) matchedInB.set(tok, used - 1)
+    const used = matched.get(tok) ?? 0
+    if (used > 0) matched.set(tok, used - 1)
     else added.push(tok)
   }
-
   return { a: aText, b: bText, added, removed, unchanged }
 }
 
-/** Extracts `<lora:name:weight>` / `<lyco:name:weight>` weights from prompt text plus `Lora hashes` if present. */
 export function extractLoras(prompt: string, params: ReadonlyMap<string, string>): Map<string, string> {
   const map = new Map<string, string>()
-  for (const match of prompt.matchAll(LORA_TAG)) {
-    const name = match[1]!.trim()
-    const weight = match[2]!.trim()
-    if (name) map.set(name, weight)
+  for (const m of prompt.matchAll(LORA_TAG)) {
+    const name = m[1]!.trim()
+    if (name) map.set(name, m[2]!.trim())
   }
   const hashes = params.get("Lora hashes")
   if (hashes) {
     for (const pair of hashes.split(",")) {
       const idx = pair.indexOf(":")
-      if (idx === -1) continue
-      const name = pair.slice(0, idx).trim()
+      const name = idx > 0 ? pair.slice(0, idx).trim() : ""
       if (name && !map.has(name)) map.set(name, "loaded")
     }
   }
   return map
 }
 
-function extensionGroupOf(key: string): string | null {
-  for (const [prefix, group] of EXTENSION_PREFIXES) {
-    if (key.startsWith(prefix)) return group
-  }
-  return null
-}
+const diffKind = (a: string | null, b: string | null): DiffKind => (a === null ? "added" : b === null ? "removed" : "changed")
 
-function diffKind(a: string | null, b: string | null): DiffKind {
-  if (a === null) return "added"
-  if (b === null) return "removed"
-  return "changed"
-}
-
-/** Pure client-side structured parameter diff from two infotext strings. */
 export function diffInfotext(infotextA: string | null | undefined, infotextB: string | null | undefined): LocalCompareDiffResult {
   const aRaw = infotextA?.trim() ?? ""
   const bRaw = infotextB?.trim() ?? ""
   const aParts = aRaw ? splitInfotext(aRaw) : { prompt: "", negative: "", params: [] }
   const bParts = bRaw ? splitInfotext(bRaw) : { prompt: "", negative: "", params: [] }
-
   const prompt_diff = diffPromptTokens(aParts.prompt, bParts.prompt)
   const negative_diff = diffPromptTokens(aParts.negative, bParts.negative)
-
   const mapA = new Map<string, string>(aParts.params)
   const mapB = new Map<string, string>(bParts.params)
-
   const loraA = extractLoras(aParts.prompt, mapA)
   const loraB = extractLoras(bParts.prompt, mapB)
-  const loraNames = new Set([...loraA.keys(), ...loraB.keys()])
   const lora_diffs: LoraDiff[] = []
-  for (const name of loraNames) {
+  for (const name of new Set([...loraA.keys(), ...loraB.keys()])) {
     const va = loraA.get(name) ?? null
     const vb = loraB.get(name) ?? null
     if (va !== vb) lora_diffs.push({ name, a: va, b: vb, kind: diffKind(va, vb) })
@@ -203,11 +99,9 @@ export function diffInfotext(infotextA: string | null | undefined, infotextB: st
 
   const allKeys = new Set([...mapA.keys(), ...mapB.keys()])
   allKeys.delete("Lora hashes")
-
   const core_diffs: FieldDiff[] = []
   const extension_diffs: ExtensionDiff[] = []
   const all_core: { key: string; a: string | null; b: string | null; changed: boolean }[] = []
-
   const adoptARaw: Record<string, string> = {}
   const adoptBRaw: Record<string, string> = {}
 
@@ -215,72 +109,38 @@ export function diffInfotext(infotextA: string | null | undefined, infotextB: st
     const a = mapA.get(key) ?? null
     const b = mapB.get(key) ?? null
     const changed = a !== b
-    const prefix = extensionGroupOf(key)
-    const core = !prefix && (CORE_PARAM_KEYS.has(key) || !key.includes(" "))
+    const group = EXTENSION_GROUPS.find((g) => key.startsWith(`${g} `)) ?? null
+    const core = !group && (CORE_PARAM_KEYS.has(key) || !key.includes(" "))
     if (core) all_core.push({ key, a, b, changed })
     if (!changed) continue
-
     const row = { key, a, b, kind: diffKind(a, b) }
     if (core) core_diffs.push(row)
-    else extension_diffs.push({ group: prefix ?? key.split(" ")[0] ?? "Extension", ...row })
+    else extension_diffs.push({ group: group ?? key.split(" ")[0] ?? "Extension", ...row })
     if (a !== null) adoptARaw[key] = a
     if (b !== null) adoptBRaw[key] = b
   }
 
-  const identical =
-    prompt_diff.added.length === 0 &&
-    prompt_diff.removed.length === 0 &&
-    negative_diff.added.length === 0 &&
-    negative_diff.removed.length === 0 &&
-    core_diffs.length === 0 &&
-    lora_diffs.length === 0 &&
-    extension_diffs.length === 0
-
+  const identical = !prompt_diff.added.length && !prompt_diff.removed.length && !negative_diff.added.length && !negative_diff.removed.length && !core_diffs.length && !lora_diffs.length && !extension_diffs.length
   return {
-    infotext_a: aRaw || null,
-    infotext_b: bRaw || null,
-    identical,
-    prompt_diff,
-    negative_diff,
-    core_diffs,
-    lora_diffs,
-    extension_diffs,
-    all_core,
+    infotext_a: aRaw || null, infotext_b: bRaw || null, identical, prompt_diff, negative_diff, core_diffs, lora_diffs, extension_diffs, all_core,
     adopt_a_patch: { core: {}, scripts: {}, raw_params: adoptARaw },
     adopt_b_patch: { core: {}, scripts: {}, raw_params: adoptBRaw },
   }
 }
 
-/** Total number of structured differences (prompts + core + LoRAs + extensions). */
-export function totalDiffCount(diff: CompareDiffResult): number {
-  const promptDelta = diff.prompt_diff.added.length > 0 || diff.prompt_diff.removed.length > 0 ? 1 : 0
-  const negDelta = diff.negative_diff.added.length > 0 || diff.negative_diff.removed.length > 0 ? 1 : 0
-  return promptDelta + negDelta + diff.core_diffs.length + diff.lora_diffs.length + diff.extension_diffs.length
-}
+export const totalDiffCount = (diff: CompareDiffResult) =>
+  (diff.prompt_diff.added.length || diff.prompt_diff.removed.length ? 1 : 0) +
+  (diff.negative_diff.added.length || diff.negative_diff.removed.length ? 1 : 0) +
+  diff.core_diffs.length + diff.lora_diffs.length + diff.extension_diffs.length
 
-/** Calls `POST /api/v2/gallery/compare`; falls back cleanly to client-side `diffInfotext`. */
-export async function fetchCompareDiff(
-  a: { id?: string; infotext?: string | null },
-  b: { id?: string; infotext?: string | null },
-  signal?: AbortSignal,
-): Promise<CompareDiffResult> {
+export async function fetchCompareDiff(a: { id?: string; infotext?: string | null }, b: { id?: string; infotext?: string | null }, signal?: AbortSignal): Promise<CompareDiffResult> {
   try {
     const server = await api.gallery.compare(
-      {
-        ...(a.id ? { id_a: a.id } : {}),
-        ...(b.id ? { id_b: b.id } : {}),
-        ...(a.infotext ? { infotext_a: a.infotext } : {}),
-        ...(b.infotext ? { infotext_b: b.infotext } : {}),
-      },
+      { ...(a.id ? { id_a: a.id } : {}), ...(b.id ? { id_b: b.id } : {}), ...(a.infotext ? { infotext_a: a.infotext } : {}), ...(b.infotext ? { infotext_b: b.infotext } : {}) },
       signal,
     )
     if (server && typeof server === "object" && "prompt_diff" in server && "core_diffs" in server) {
-      // Use server-supplied `all_core` directly when populated; fall back to client-side parsing for older/minimal payloads.
-      const allCore =
-        server.all_core && server.all_core.length > 0
-          ? server.all_core
-          : diffInfotext(server.infotext_a ?? a.infotext, server.infotext_b ?? b.infotext).all_core
-      return { ...server, all_core: allCore }
+      return { ...server, all_core: server.all_core?.length ? server.all_core : diffInfotext(server.infotext_a ?? a.infotext, server.infotext_b ?? b.infotext).all_core }
     }
   } catch (err) {
     if (signal?.aborted || isAbort(err) || (err instanceof Error && err.name === "AbortError")) throw err
@@ -288,53 +148,29 @@ export async function fetchCompareDiff(
   return diffInfotext(a.infotext, b.infotext)
 }
 
-/** Converts an `AdoptPatch` (`{core, scripts}`) into `PasteEntry[]` for `deliver()`. */
 export function patchToEntries(patch: AdoptPatch | undefined): PasteEntry[] {
   if (!patch) return []
-  const entries: PasteEntry[] = []
-  if (patch.core && Object.keys(patch.core).length > 0) entries.push({ owner: "core", values: patch.core })
-  for (const [owner, values] of Object.entries(patch.scripts ?? {})) {
-    if (values && Object.keys(values).length > 0) entries.push({ owner, values })
-  }
-  return entries
+  const out: PasteEntry[] = []
+  if (patch.core && Object.keys(patch.core).length) out.push({ owner: "core", values: patch.core })
+  for (const [owner, values] of Object.entries(patch.scripts ?? {})) if (values && Object.keys(values).length) out.push({ owner, values })
+  return out
 }
 
-/**
- * Applies ONLY the differing parameters of side `"a"` or `"b"` into `tab`:
- * uses the server's `adopt_*_patch` when populated, else parses the chosen
- * side's infotext and keeps only parameters whose keys differ from the other side.
- * Resolves with the params set and the ones a lock kept.
- */
 export async function applyCompareDiffToForm(diff: CompareDiffResult, side: "a" | "b", tab: FormTab = "txt2img"): Promise<PasteResult> {
-  const targetTab: FormTab = tab === "extras" ? "txt2img" : tab
-  const serverPatch = side === "a" ? diff.adopt_a_patch : diff.adopt_b_patch
-  const direct = patchToEntries(serverPatch)
-  if (direct.length > 0) return deliver(targetTab, direct, {})
+  const target: FormTab = tab === "extras" ? "txt2img" : tab
+  const direct = patchToEntries(side === "a" ? diff.adopt_a_patch : diff.adopt_b_patch)
+  if (direct.length) return deliver(target, direct, {})
 
-  const chosenInfotext = side === "a" ? diff.infotext_a : diff.infotext_b
-  const otherInfotext = side === "a" ? diff.infotext_b : diff.infotext_a
-  if (!chosenInfotext) return { count: 0, locked: [] }
+  const chosen = side === "a" ? diff.infotext_a : diff.infotext_b
+  const other = side === "a" ? diff.infotext_b : diff.infotext_a
+  if (!chosen) return { count: 0, locked: [] }
 
-  const [parsedChosen, parsedOther] = await Promise.all([
-    api.parseInfotext(chosenInfotext, targetTab),
-    otherInfotext ? api.parseInfotext(otherInfotext, targetTab).catch(() => null) : Promise.resolve(null),
-  ])
-
-  const entries: PasteEntry[] = []
-  const diffValues = (chosen: ParamValues | undefined, other: ParamValues | undefined): ParamValues => {
-    const out: ParamValues = {}
-    for (const [k, v] of Object.entries(chosen ?? {})) {
-      if (!other || JSON.stringify(other[k]) !== JSON.stringify(v)) out[k] = v
-    }
-    return out
-  }
-
-  const coreDiff = diffValues(parsedChosen.core, parsedOther?.core)
-  if (Object.keys(coreDiff).length > 0) entries.push({ owner: "core", values: coreDiff })
-  for (const [owner, values] of Object.entries(parsedChosen.scripts ?? {})) {
-    const scriptDiff = diffValues(values, parsedOther?.scripts?.[owner])
-    if (Object.keys(scriptDiff).length > 0) entries.push({ owner, values: scriptDiff })
-  }
-  if (entries.length === 0) return { count: 0, locked: [] }
-  return deliver(targetTab, entries, {})
+  const [parsedChosen, parsedOther] = await Promise.all([api.parseInfotext(chosen, target), other ? api.parseInfotext(other, target).catch(() => null) : Promise.resolve(null)])
+  const delta = (c: ParamValues | undefined, o: ParamValues | undefined): ParamValues =>
+    Object.fromEntries(Object.entries(c ?? {}).filter(([k, v]) => !o || JSON.stringify(o[k]) !== JSON.stringify(v)))
+  const entries = patchToEntries({
+    core: delta(parsedChosen.core, parsedOther?.core),
+    scripts: Object.fromEntries(Object.entries(parsedChosen.scripts ?? {}).map(([owner, v]) => [owner, delta(v, parsedOther?.scripts?.[owner])])),
+  })
+  return entries.length ? deliver(target, entries, {}) : { count: 0, locked: [] }
 }

@@ -1,17 +1,15 @@
 /** Lazy-loaded body of Generate's Recipes picker popover. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { Loader2 } from "@/components/icons"
 import { type RefObject, useDeferredValue, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { FormTab, Recipe } from "@/api/types"
+import { Loader2 } from "@/components/icons"
 import { QueryState, SkeletonRows } from "@/components/LoadFailed"
-import { Button } from "@/components/ui/button"
 import { SearchInput } from "@/components/SearchInput"
+import { Button } from "@/components/ui/button"
 import { CATEGORY_LABELS } from "@/features/library/labels"
 import { cn } from "@/lib/utils"
-import { RECIPES_HREF, recipesQuery } from "./api"
-import { countRecipeParams } from "./capture"
-import { useApplyRecipe } from "./use-apply-recipe"
+import { countRecipeParams, RECIPES_HREF, recipesQuery, useApplyRecipe } from "./capture"
 
 export function RecipePickerList({ tab, onApplied, searchRef }: { tab: FormTab; onApplied: () => void; searchRef: RefObject<HTMLInputElement | null> }) {
   const { t } = useTranslation()
@@ -23,20 +21,12 @@ export function RecipePickerList({ tab, onApplied, searchRef }: { tab: FormTab; 
   const list = useQuery({ ...recipesQuery(q ? { q } : {}), placeholderData: keepPreviousData })
   const apply = useApplyRecipe(tab)
   const recipes = list.data?.items ?? []
-  // this form's recipes first: a recipe captured on the other form applies too, its own params skipped
-  const ordered = [...recipes.filter((recipe) => recipe.tab === tab), ...recipes.filter((recipe) => recipe.tab !== tab)]
-
+  const ordered = [...recipes.filter((r) => r.tab === tab), ...recipes.filter((r) => r.tab !== tab)]
   const choose = (recipe: Recipe) => apply.mutate(recipe, { onSuccess: onApplied })
 
   return (
     <div className="flex flex-col gap-2">
-      <SearchInput
-        ref={searchRef}
-        value={search}
-        onValueChange={setSearch}
-        placeholder={t("Search recipes…")}
-        aria-label={t("Search recipes…")}
-      />
+      <SearchInput ref={searchRef} value={search} onValueChange={setSearch} placeholder={t("Search recipes…")} aria-label={t("Search recipes…")} />
       <QueryState query={list} loading={<SkeletonRows count={3} rowClassName="h-9 w-full" className="gap-1.5" />}>
         {() =>
           ordered.length === 0 ? (
