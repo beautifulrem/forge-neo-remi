@@ -30,13 +30,18 @@ from backend.nn.dit_advice import (
     QWEN21_MAX_REFERENCES,
     AdviceItem,
     _call_advice_fn,
+    _ernie_structured_advice,
     _evaluate_anima_advice,
     _evaluate_flux3_advice,
     _evaluate_krea2_advice,
     _evaluate_moss_advice,
     _evaluate_qwen21_advice,
     _extract_form_state,
+    _fibo1_structured_advice,
+    _fibo_structured_advice,
     _resolve_opts,
+    _sd3_structured_advice,
+    _zimage_structured_advice,
     anima_structured_advice,
     flux3_structured_advice,
     flux3_workflow_advice,
@@ -838,5 +843,198 @@ register_dit_capability(
         max_references=4,
     )
 )
+
+
+_ZIMAGE_INT8_SUFFIXES = (".attention.qkv.weight", ".attention.out.weight", ".feed_forward.w1.weight", ".feed_forward.w2.weight", ".feed_forward.w3.weight")
+_ERNIE_INT8_SUFFIXES = (".self_attention.to_q.weight", ".self_attention.to_k.weight", ".self_attention.to_v.weight", ".self_attention.to_out.0.weight", ".mlp.gate_proj.weight", ".mlp.up_proj.weight", ".mlp.linear_fc2.weight")
+_FIBO2_INT8_SUFFIXES = (".attention.qkv.weight", ".attention.out.weight", ".cross_attention.to_q.weight", ".cross_attention.to_kv.weight", ".cross_attention.to_out.weight", ".self_attention.to_q.weight", ".self_attention.to_kv.weight", ".self_attention.to_out.weight", ".feed_forward.w13.weight", ".feed_forward.w2.weight")
+_FIBO2_BLOCK_PREFIXES = ("layers.", "noise_refiner.", "perceiver.layers.")
+_FIBO1_BLOCK_PREFIXES = ("transformer_blocks.", "single_transformer_blocks.")
+_STD_ATTN = ("sdpa", "flash", "sage")
+_DIT_QUANTS = ("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf")
+
+
+def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
+    """Idempotently register ``zimage``, ``ernie``, ``fibo``, ``fibo1``, ``sd3``,
+    ``flux1_tools``, and ``flux1_diffusers`` in ``dit_registry``."""
+
+    zimage_cap = register_dit_capability(
+        DiTCapability(
+            name="zimage",
+            dit_cls_name="ZImageTransformer2DModel",
+            model_type_name="NextDiT",
+            engine_label="Z-Image",
+            sensitive_prefixes=("x_embedder.", "t_embedder.", "cap_embedder.", "final_layer.", "clip_text_pooled_proj.", "time_text_embed.", "x_pad_token", "cap_pad_token", "siglip_embedder.", "siglip_pad_token"),
+            sensitive_module_types=("RMSNorm",),
+            matches_state_dict=_lazy("backend.nn.zimage_diffusers", "is_zimage_state_dict"),
+            block_linear_filter=lambda k: k.startswith(("layers.", "noise_refiner.", "context_refiner.")) and k.endswith(".weight"),
+            fp8_rowwise=True,
+            int8_convrot_filter=lambda k: k.startswith(("layers.", "noise_refiner.", "context_refiner.")) and k.endswith(_ZIMAGE_INT8_SUFFIXES),
+            diffusers_arch="z-image/diffusers",
+            is_diffusers_dir=_lazy("backend.nn.zimage_diffusers", "is_zimage_checkpoint_dir"),
+            diffusers_primary_file=_lazy("backend.nn.zimage_diffusers", "zimage_diffusers_primary_file"),
+            load_diffusers_dir=_lazy("backend.nn.zimage_diffusers", "load_zimage_diffusers_dir"),
+            is_diffusers_single_file=_lazy("backend.nn.zimage_diffusers", "is_diffusers_zimage_transformer"),
+            convert_diffusers_single_file=_lazy("backend.nn.zimage_diffusers", "convert_diffusers_zimage_transformer"),
+            block_attr="layers",
+            compile_preset="Z-Image per-block",
+            matches_engine=lambda model: bool(getattr(model, "is_zimage_engine", False) or type(model).__name__ == "ZImage"),
+            non_matching_engine_reason="Z-Image per-block ignored: non-Z-Image model",
+            spectrum_required_attrs=("zimage_final_input", "final_layer", "t_embedder", "compute_zimage_final"),
+            spectrum_capture_attr="zimage_final_input",
+            spectrum_fast_forward=_lazy("backend.nn.zimage_diffusers", "fast_forward_zimage"),
+            workflow_advice=_lazy("backend.nn.zimage_diffusers", "zimage_workflow_advice"),
+            capabilities=frozenset({"multi_reference", "control_blocks", "distilled_cfg1", "per_block_compile", "spectrum"}),
+            preset_arch="zit",
+            max_references=4,
+            supports_control_blocks=True,
+            attention_backends=_STD_ATTN,
+            quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "svdq_w4a4", "gguf"),
+            structured_advice=_zimage_structured_advice,
+        )
+    )
+    ernie_cap = register_dit_capability(
+        DiTCapability(
+            name="ernie",
+            dit_cls_name="ErnieImageTransformer2DModel",
+            model_type_name="ErnieImageModel",
+            engine_label="ERNIE-Image",
+            sensitive_prefixes=("x_embedder.", "text_proj.", "time_proj.", "time_embedding.", "adaLN_modulation.", "final_norm.", "final_linear."),
+            sensitive_module_types=("RMSNorm",),
+            matches_state_dict=_lazy("backend.nn.ernie_diffusers", "is_ernie_state_dict"),
+            block_linear_filter=lambda k: k.startswith("layers.") and k.endswith(".weight"),
+            fp8_rowwise=True,
+            int8_convrot_filter=lambda k: k.startswith("layers.") and k.endswith(_ERNIE_INT8_SUFFIXES),
+            diffusers_arch="ernie-image/diffusers",
+            is_diffusers_dir=_lazy("backend.nn.ernie_diffusers", "is_ernie_checkpoint_dir"),
+            diffusers_primary_file=_lazy("backend.nn.ernie_diffusers", "ernie_diffusers_primary_file"),
+            load_diffusers_dir=_lazy("backend.nn.ernie_diffusers", "load_ernie_diffusers_dir"),
+            block_attr="layers",
+            compile_preset="ERNIE-Image per-block",
+            matches_engine=lambda model: bool(getattr(model, "is_ernie_engine", False) or type(model).__name__ == "ErnieImage"),
+            non_matching_engine_reason="ERNIE-Image per-block ignored: non-ERNIE-Image model",
+            spectrum_required_attrs=("final_norm", "final_linear", "time_proj", "time_embedding", "layers"),
+            spectrum_capture_attr="final_norm",
+            spectrum_fast_forward=_lazy("backend.nn.ernie_diffusers", "fast_forward_ernie"),
+            workflow_advice=_lazy("backend.nn.ernie_diffusers", "ernie_workflow_advice"),
+            capabilities=frozenset({"distilled_cfg1", "per_block_compile", "spectrum"}),
+            preset_arch="ernie",
+            attention_backends=_STD_ATTN,
+            quant_formats=_DIT_QUANTS,
+            structured_advice=_ernie_structured_advice,
+        )
+    )
+    fibo_cap = register_dit_capability(
+        DiTCapability(
+            name="fibo",
+            dit_cls_name="BriaFibo2Transformer2DModel",
+            model_type_name="Fibo2Transformer",
+            engine_label="Bria Fibo 2.0",
+            sensitive_prefixes=("x_embedder.", "t_embedder.", "final_layer.", "perceiver.latent_queries", "perceiver.norm_out."),
+            sensitive_module_types=("RMSNorm",),
+            matches_state_dict=_lazy("backend.nn.fibo", "is_fibo_state_dict"),
+            block_linear_filter=lambda k: k.startswith(_FIBO2_BLOCK_PREFIXES) and k.endswith(".weight"),
+            fp8_rowwise=True,
+            int8_convrot_filter=lambda k: k.startswith(_FIBO2_BLOCK_PREFIXES) and k.endswith(_FIBO2_INT8_SUFFIXES),
+            diffusers_arch="fibo-2.0/diffusers",
+            is_diffusers_dir=_lazy("backend.nn.fibo", "is_fibo_checkpoint_dir"),
+            diffusers_primary_file=_lazy("backend.nn.fibo", "fibo_diffusers_primary_file"),
+            load_diffusers_dir=_lazy("backend.nn.fibo", "load_fibo_diffusers_dir"),
+            is_diffusers_single_file=_lazy("backend.nn.fibo2", "is_diffusers_fibo2_transformer"),
+            convert_diffusers_single_file=_lazy("backend.nn.fibo2", "convert_diffusers_fibo2_transformer"),
+            block_attr="layers",
+            compile_preset="Fibo-2.0 per-block",
+            matches_engine=lambda model: bool(getattr(model, "is_fibo_engine", False) or type(model).__name__ == "Fibo2"),
+            non_matching_engine_reason="Fibo-2.0 per-block ignored: non-Bria Fibo 2.0 model",
+            spectrum_required_attrs=("fibo_final_input", "final_layer", "t_embedder", "compute_fibo_final"),
+            spectrum_capture_attr="fibo_final_input",
+            spectrum_fast_forward=_lazy("backend.nn.fibo2", "fast_forward_fibo2"),
+            workflow_advice=_lazy("backend.nn.fibo", "fibo_workflow_advice"),
+            capabilities=frozenset({"multi_reference", "structured_layout", "distilled_cfg1", "per_block_compile", "spectrum"}),
+            preset_arch="fibo",
+            max_references=5,
+            reference_slot_format="image_{i}",
+            attention_backends=_STD_ATTN,
+            quant_formats=_DIT_QUANTS,
+            structured_advice=_fibo_structured_advice,
+        )
+    )
+    fibo1_cap = register_dit_capability(
+        DiTCapability(
+            name="fibo1",
+            dit_cls_name="BriaFiboTransformer2DModel",
+            model_type_name="Fibo1Transformer",
+            engine_label="Bria FIBO",
+            sensitive_prefixes=("x_embedder.", "time_embed.", "norm_out.", "proj_out.", "context_embedder."),
+            sensitive_module_types=("RMSNorm",),
+            matches_state_dict=_lazy("backend.nn.fibo1", "is_fibo1_state_dict"),
+            block_linear_filter=lambda k: k.startswith(_FIBO1_BLOCK_PREFIXES) and k.endswith(".weight") and ".norm" not in k,
+            fp8_rowwise=True,
+            diffusers_arch="fibo/diffusers",
+            is_diffusers_dir=_lazy("backend.nn.fibo1", "is_fibo1_checkpoint_dir"),
+            diffusers_primary_file=_lazy("backend.nn.fibo1", "fibo1_diffusers_primary_file"),
+            load_diffusers_dir=_lazy("backend.nn.fibo1", "load_fibo1_diffusers_dir"),
+            matches_engine=lambda model: bool(getattr(model, "is_fibo1_engine", False)),
+            workflow_advice=_lazy("backend.nn.fibo1", "fibo1_workflow_advice"),
+            capabilities=frozenset({"structured_layout", "multi_reference", "distilled_cfg1"}),
+            max_references=4,
+            attention_backends=_STD_ATTN,
+            quant_formats=("bf16", "fp8", "scaled_fp8", "gguf"),
+            structured_advice=_fibo1_structured_advice,
+        )
+    )
+    sd3_cap = register_dit_capability(
+        DiTCapability(
+            name="sd3",
+            dit_cls_name="SD3Transformer2DModel",
+            model_type_name="MMDiTX",
+            engine_label="Stable Diffusion 3",
+            sensitive_prefixes=("x_embedder.", "t_embedder.", "y_embedder.", "context_embedder.", "final_layer.", "pos_embed"),
+            sensitive_module_types=("RMSNorm", "LayerNorm"),
+            matches_state_dict=_lazy("backend.nn.sd3", "is_sd3_state_dict"),
+            block_linear_filter=lambda k: k.startswith("joint_blocks.") and k.endswith(".weight") and ".ln_" not in k,
+            fp8_rowwise=True,
+            diffusers_arch="stable-diffusion-v3/diffusers",
+            is_diffusers_dir=_lazy("backend.nn.sd3", "is_sd3_checkpoint_dir"),
+            diffusers_primary_file=_lazy("backend.nn.sd3", "sd3_diffusers_primary_file"),
+            load_diffusers_dir=_lazy("backend.nn.sd3", "load_sd3_diffusers_dir"),
+            is_diffusers_single_file=_lazy("backend.nn.sd3", "is_diffusers_sd3_transformer"),
+            convert_diffusers_single_file=_lazy("backend.nn.sd3", "convert_diffusers_sd3_transformer"),
+            matches_engine=lambda model: bool(getattr(model, "is_sd3_engine", False)),
+            workflow_advice=_lazy("backend.nn.sd3", "sd3_workflow_advice"),
+            capabilities=frozenset({"distilled_cfg1"}),
+            preset_arch="sd3",
+            attention_backends=_STD_ATTN,
+            quant_formats=("bf16", "fp16", "fp8", "scaled_fp8", "gguf"),
+            structured_advice=_sd3_structured_advice,
+        )
+    )
+    # FLUX.1 Fill / Depth / Canny: advice only (sentinel class names match no model, file or preset)
+    register_dit_capability(
+        DiTCapability(
+            name="flux1_tools",
+            dit_cls_name="Flux1ToolsAdvice",
+            model_type_name="Flux1ToolsAdvice",
+            engine_label="FLUX.1 Tools",
+            workflow_advice=_lazy("backend.nn.flux_tools", "flux_tools_workflow_advice"),
+        )
+    )
+    # FLUX.1 Diffusers folders ([dev], [schnell], Fill, Depth, Canny, Kontext): loading only
+    register_dit_capability(
+        DiTCapability(
+            name="flux1_diffusers",
+            dit_cls_name="FluxTransformer2DModel (Diffusers layout)",
+            model_type_name="FluxTransformer2DModel (Diffusers layout)",
+            engine_label="FLUX.1",
+            diffusers_arch="flux-1/diffusers",
+            is_diffusers_dir=_lazy("backend.nn.flux1_diffusers", "is_flux1_checkpoint_dir"),
+            diffusers_primary_file=_lazy("backend.nn.flux1_diffusers", "flux1_diffusers_primary_file"),
+            load_diffusers_dir=_lazy("backend.nn.flux1_diffusers", "load_flux1_diffusers_dir"),
+        )
+    )
+    return (zimage_cap, ernie_cap, fibo_cap, fibo1_cap, sd3_cap)
+
+
+register_extended_dit_capabilities()
 
 # endregion

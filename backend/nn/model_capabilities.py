@@ -94,19 +94,19 @@ class _PresetBaseline:
     quant_formats: tuple[str, ...] = ("bf16", "fp8", "gguf")
 
 
-# All 16 PresetArch presets in modules_forge/presets.py
+# Fallback baselines strictly for the 7 PresetArch presets without a registered DiTCapability.
+# The other 9 PresetArch presets (anima, ernie, flux3, klein, krea, moss, qwen21, sd3, zit)
+# derive authoritatively from backend.nn.dit_registry.
 _PRESET_BASELINES: dict[str, _PresetBaseline] = {
     "sd": _PresetBaseline(
         preset="sd",
         engine_label="SD 1.5",
-        capabilities=frozenset(),
         attention_backends=("sdpa", "flash", "sage", "xformers"),
         quant_formats=("fp16", "bf16", "fp8", "gguf"),
     ),
     "xl": _PresetBaseline(
         preset="xl",
         engine_label="SDXL",
-        capabilities=frozenset(),
         attention_backends=("sdpa", "flash", "sage", "xformers"),
         quant_formats=("fp16", "bf16", "fp8", "gguf"),
     ),
@@ -117,12 +117,6 @@ _PRESET_BASELINES: dict[str, _PresetBaseline] = {
         max_references=1,
         quant_formats=("bf16", "fp8", "gguf", "svdq", "nvfp4"),
     ),
-    "klein": _PresetBaseline(
-        preset="klein",
-        engine_label="FLUX.2 Klein",
-        capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
-        max_references=4,
-    ),
     "qwen": _PresetBaseline(
         preset="qwen",
         engine_label="Qwen-Image",
@@ -131,95 +125,9 @@ _PRESET_BASELINES: dict[str, _PresetBaseline] = {
         reference_slot_format="Picture {i}",
         reference_slot_start=1,  # Remi: QwenImageEditPlusPipeline's "Picture 1: <vision>..."
     ),
-    "lumina": _PresetBaseline(
-        preset="lumina",
-        engine_label="Lumina-Image-2.0",
-        capabilities=frozenset(),
-    ),
-    "zit": _PresetBaseline(
-        preset="zit",
-        engine_label="Z-Image",
-        dit_alias="zimage",
-        capabilities=frozenset({"multi_reference", "control_blocks", "distilled_cfg1", "per_block_compile", "spectrum"}),
-        max_references=4,
-        supports_control_blocks=True,
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
-    ),
-    "wan": _PresetBaseline(
-        preset="wan",
-        engine_label="Wan 2.2",
-        capabilities=frozenset({"multi_reference", "video"}),
-        max_references=1,
-    ),
-    "anima": _PresetBaseline(
-        preset="anima",
-        engine_label="Anima",
-        dit_alias="anima",
-        capabilities=frozenset({"anima_hooks", "multi_reference", "rgba_output", "control_blocks", "per_block_compile", "spectrum"}),
-        max_references=4,
-        supports_rgba=True,
-        supports_control_blocks=True,
-        attention_backends=("sdpa", "flash", "sage", "masked_sdpa"),
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
-    ),
-    "ernie": _PresetBaseline(
-        preset="ernie",
-        engine_label="ERNIE-Image",
-        dit_alias="ernie",
-        capabilities=frozenset({"distilled_cfg1", "per_block_compile", "spectrum"}),
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
-    ),
-    "pid": _PresetBaseline(
-        preset="pid",
-        engine_label="PiD",
-        capabilities=frozenset({"distilled_cfg1"}),
-        quant_formats=("bf16", "fp8"),
-    ),
-    "krea": _PresetBaseline(
-        preset="krea",
-        engine_label="Krea 2",
-        dit_alias="krea2",
-        capabilities=frozenset({"multi_reference", "distilled_cfg1", "per_block_compile", "spectrum"}),
-        max_references=4,
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
-    ),
-    "qwen21": _PresetBaseline(
-        preset="qwen21",
-        engine_label="Qwen-Image-2.1",
-        dit_alias="qwen21",
-        capabilities=frozenset({"multi_reference", "rgba_output", "control_blocks", "distilled_cfg1", "prefix_kv_cache", "per_block_compile", "spectrum"}),
-        max_references=10,
-        reference_slot_format="<image_{i}>",
-        reference_slot_start=1,
-        supports_rgba=True,
-        supports_control_blocks=True,
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
-    ),
-    "moss": _PresetBaseline(
-        preset="moss",
-        engine_label="MOSS-Image",
-        dit_alias="moss",
-        capabilities=frozenset({"multi_reference", "structured_layout", "distilled_cfg1", "per_block_compile", "spectrum"}),
-        max_references=4,
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
-    ),
-    "flux3": _PresetBaseline(
-        preset="flux3",
-        engine_label="FLUX.3",
-        dit_alias="flux3",
-        capabilities=frozenset({"multi_reference", "structured_layout", "distilled_cfg1", "per_block_compile", "spectrum"}),
-        max_references=10,
-        reference_slot_format="ref_image_{i}",
-        reference_slot_start=0,
-        quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "gguf"),
-    ),
-    "sd3": _PresetBaseline(
-        preset="sd3",
-        engine_label="Stable Diffusion 3",
-        dit_alias="sd3",
-        capabilities=frozenset({"distilled_cfg1"}),  # SD 3.5 Large Turbo
-        quant_formats=("bf16", "fp16", "fp8", "scaled_fp8", "gguf"),
-    ),
+    "lumina": _PresetBaseline(preset="lumina", engine_label="Lumina-Image-2.0"),
+    "wan": _PresetBaseline(preset="wan", engine_label="Wan 2.2", capabilities=frozenset({"multi_reference", "video"}), max_references=1),
+    "pid": _PresetBaseline(preset="pid", engine_label="PiD", capabilities=frozenset({"distilled_cfg1"}), quant_formats=("bf16", "fp8")),
 }
 
 _PRESET_ALIASES: dict[str, str] = {

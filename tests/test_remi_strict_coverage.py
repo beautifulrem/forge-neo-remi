@@ -137,13 +137,12 @@ def test_flux3_and_fibo_diffusion_engines_lifecycle(monkeypatch):
 
 def test_dit_capabilities_ext_structured_advice_and_dir_loaders(tmp_path, monkeypatch):
     from backend.nn import dit_capabilities_ext as ext
+    from backend.nn import ernie_diffusers, fibo, zimage_diffusers
 
-    # register before patching: a capability keeps the workflow_advice function it was
-    # registered with, so a registration made under the patch would outlive this test
     caps = {cap.name: cap for cap in ext.register_extended_dit_capabilities()}
-    monkeypatch.setattr(ext, "zimage_workflow_advice", lambda p, opts=None: ["Z-Image-Turbo detected mismatch", "Z-Image Base detected low", "Z-Image info"])
-    monkeypatch.setattr(ext, "ernie_workflow_advice", lambda p, opts=None: ["ERNIE-Image Turbo mismatch", "ERNIE-Image Base low"])
-    monkeypatch.setattr(ext, "fibo_workflow_advice", lambda p, opts=None: ["Bria Fibo 2.0 Edit Turbo", "Bria Fibo 2.0 Dev detected", "Bria Fibo 2.0 VGL note"])
+    monkeypatch.setattr(zimage_diffusers, "zimage_workflow_advice", lambda p, opts=None: ["Z-Image-Turbo detected mismatch", "Z-Image Base detected low", "Z-Image info"])
+    monkeypatch.setattr(ernie_diffusers, "ernie_workflow_advice", lambda p, opts=None: ["ERNIE-Image Turbo mismatch", "ERNIE-Image Base low"])
+    monkeypatch.setattr(fibo, "fibo_workflow_advice", lambda p, opts=None: ["Bria Fibo 2.0 Edit Turbo", "Bria Fibo 2.0 Dev detected", "Bria Fibo 2.0 VGL note"])
 
     assert [i.code for i in ext._zimage_structured_advice(None)] == ["zimage.turbo_mismatch", "zimage.base_low_steps", "zimage.info"]
     assert [i.code for i in ext._ernie_structured_advice(None)] == ["ernie.turbo_mismatch", "ernie.base_low_steps"]

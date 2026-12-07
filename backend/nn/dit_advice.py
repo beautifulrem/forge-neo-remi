@@ -117,6 +117,89 @@ def _workflow_messages(structured_fn: Callable[..., list[AdviceItem]]) -> Callab
     return _advice
 
 
+def _too_many_refs_item(code: str, message: Sentence) -> AdviceItem:
+    return AdviceItem(code=code, severity="warning", message=message, patch=None)
+
+
+def _rgba_jpeg_item(code: str, message: Sentence) -> AdviceItem:
+    return AdviceItem(code=code, severity="warning", message=message, patch={"__options__": {"samples_format": "png"}}, action_label="Switch Output to PNG")
+
+
+def _structured_advice_from_messages(
+    messages: list[Any],
+    rules: tuple[tuple[str, str, Literal["info", "warning", "error"], dict[str, Any] | None], ...],
+    default: tuple[str, Literal["info", "warning", "error"], dict[str, Any] | None],
+) -> list[AdviceItem]:
+    items: list[AdviceItem] = []
+    for msg in messages:
+        for needle, code, severity, patch in rules:
+            if needle in msg:
+                items.append(AdviceItem(code=code, severity=severity, message=msg, patch=dict(patch) if patch else None))
+                break
+        else:
+            code, severity, patch = default
+            items.append(AdviceItem(code=code, severity=severity, message=msg, patch=dict(patch) if patch else None))
+    return items
+
+
+def _zimage_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    from backend.nn.zimage_diffusers import zimage_workflow_advice
+    from backend.nn.zimage_variant import SAMPLING as ZIMAGE_SAMPLING
+
+    rules = (
+        ("Z-Image-Turbo detected", "zimage.turbo_mismatch", "warning", {"sampler.steps": {"value": ZIMAGE_SAMPLING["turbo"]["steps"]}, "cfg_scale": {"value": ZIMAGE_SAMPLING["turbo"]["cfg"]}}),
+        ("Z-Image Base detected", "zimage.base_low_steps", "warning", {"sampler.steps": {"value": ZIMAGE_SAMPLING["base"]["steps"]}, "cfg_scale": {"value": ZIMAGE_SAMPLING["base"]["cfg"]}, "distilled_cfg_scale": {"value": ZIMAGE_SAMPLING["base"]["shift"]}}),
+        ("Omni / Edit models run", "zimage.omni_low_steps", "warning", {"sampler.steps": {"value": ZIMAGE_SAMPLING["omni"]["steps"]}, "cfg_scale": {"value": ZIMAGE_SAMPLING["omni"]["cfg"]}}),
+        ("[Z-Image] Enable Reference is off", "zimage.ref_disabled", "warning", {"__options__": {"zimage_do_reference": True}}),
+    )
+    return _structured_advice_from_messages(zimage_workflow_advice(p, opts=opts), rules, ("zimage.info", "info", None))
+
+
+def _ernie_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    from backend.nn.ernie_diffusers import ernie_workflow_advice
+
+    return _structured_advice_from_messages(
+        ernie_workflow_advice(p, opts=opts),
+        (("Turbo", "ernie.turbo_mismatch", "warning", {"sampler.steps": {"value": 8}, "cfg_scale": {"value": 1.0}}),),
+        ("ernie.base_low_steps", "warning", {"sampler.steps": {"value": 32}, "cfg_scale": {"value": 4.0}}),
+    )
+
+
+def _fibo_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    from backend.nn.fibo import fibo_workflow_advice
+
+    rules = (
+        ("Edit Turbo", "fibo.turbo_mismatch", "warning", {"sampler.steps": {"value": 4}, "cfg_scale": {"value": 1.0}}),
+        ("Dev detected", "fibo.dev_low_steps", "warning", {"sampler.steps": {"value": 30}, "cfg_scale": {"value": 5.0}}),
+    )
+    return _structured_advice_from_messages(fibo_workflow_advice(p, opts=opts), rules, ("fibo.vgl_or_ref", "warning", None))
+
+
+def _fibo1_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    from backend.nn.fibo1 import FIBO1_SAMPLING, fibo1_workflow_advice
+
+    rules = (
+        ("Fibo-Edit 1.5 Turbo detected", "fibo1.turbo_mismatch", "warning", {"sampler.steps": {"value": FIBO1_SAMPLING["edit-turbo"]["steps"]}, "cfg_scale": {"value": 1.0}}),
+        ("FIBO 1.5 detected", "fibo1.v15_mismatch", "warning", {"sampler.steps": {"value": FIBO1_SAMPLING["1.5"]["steps"]}, "cfg_scale": {"value": 1.0}}),
+        ("Fibo-lite detected", "fibo1.lite_mismatch", "warning", {"sampler.steps": {"value": FIBO1_SAMPLING["lite"]["steps"]}, "cfg_scale": {"value": 1.0}}),
+        ("undistilled checkpoint", "fibo1.low_steps", "warning", {"sampler.steps": {"value": FIBO1_SAMPLING["base"]["steps"]}, "cfg_scale": {"value": FIBO1_SAMPLING["base"]["cfg"]}}),
+        ("Enable Reference is off", "fibo1.ref_disabled", "warning", {"__options__": {"fibo1_do_reference": True}}),
+        ("edits from noise", "fibo1.denoise", "warning", {"denoising_strength": {"value": 1.0}}),
+        ("Fibo-Edit 1.0 edits one image", "fibo1.edit10_one_image", "warning", None),
+    )
+    return _structured_advice_from_messages(fibo1_workflow_advice(p, opts=opts), rules, ("fibo1.info", "info", None))
+
+
+def _sd3_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    """One-click patches to the detected release's model-card steps and CFG (backend.nn.sd3.SD3_SAMPLING)."""
+
+    from backend.nn.sd3 import SD3_SAMPLING, sd3_workflow_advice
+
+    rec = SD3_SAMPLING.get(getattr(getattr(p, "sd_model", None), "sd3_variant", None) or "sd3.5-large", SD3_SAMPLING["sd3.5-large"])
+    patch = {"sampler.steps": {"value": rec["steps"]}, "cfg_scale": {"value": rec["cfg"]}}
+    return [AdviceItem(code="sd3.turbo_mismatch" if "distilled" in msg else "sd3.low_steps", severity="warning", message=msg, patch=dict(patch)) for msg in sd3_workflow_advice(p, opts=opts)]
+
+
 def _is_white_color(value: object) -> bool:
     if isinstance(value, str):
         text = value.strip().lower()
@@ -208,10 +291,7 @@ def _evaluate_anima_advice(
             AdviceItem(
                 code="anima.edit_ref_disabled",
                 severity="warning",
-                message=(
-                    "Anima Edit model/LoRA detected with an input or reference image while '[Anima] Enable Reference' "
-                    "(anima_do_reference) is off: enable it so Anima stacks the reference frame instead of running plain img2img."
-                ),
+                message="Anima Edit model/LoRA detected with an input or reference image while '[Anima] Enable Reference' (anima_do_reference) is off: enable it so Anima stacks the reference frame instead of running plain img2img.",
                 patch={"__options__": {"anima_do_reference": True}},
                 action_label="Enable Anima Reference",
             )
@@ -224,9 +304,7 @@ def _evaluate_anima_advice(
                 AdviceItem(
                     code="anima.rgba_non_white_bg",
                     severity="warning",
-                    message=(
-                        Sentence("Anima RGBA (4-channel) VAE with a transparent img2img input and img2img_background_color={{color}}: set img2img_background_color to #ffffff (white) to avoid dark-fringe alpha artifacts.", color=repr(bg))
-                    ),
+                    message=Sentence("Anima RGBA (4-channel) VAE with a transparent img2img input and img2img_background_color={{color}}: set img2img_background_color to #ffffff (white) to avoid dark-fringe alpha artifacts.", color=repr(bg)),
                     patch={"__options__": {"img2img_background_color": "#ffffff"}},
                     action_label="Set White Background (#ffffff)",
                 )
@@ -236,14 +314,9 @@ def _evaluate_anima_advice(
     wants_rgba = vae_is_rgba or "rgba" in lower_ckpt or (isinstance(prompt, str) and bool(_RGBA_PROMPT_RE.search(prompt)))
     if wants_rgba and samples_format in ("jpg", "jpeg"):
         items.append(
-            AdviceItem(
-                code="anima.rgba_jpeg_format",
-                severity="warning",
-                message=(
-                    Sentence("Anima RGBA transparent setup detected while samples_format={{format}}: JPEG drops the alpha channel; switch the output format to PNG or WebP to keep transparency.", format=repr(samples_format))
-                ),
-                patch={"__options__": {"samples_format": "png"}},
-                action_label="Switch Output to PNG",
+            _rgba_jpeg_item(
+                "anima.rgba_jpeg_format",
+                Sentence("Anima RGBA transparent setup detected while samples_format={{format}}: JPEG drops the alpha channel; switch the output format to PNG or WebP to keep transparency.", format=repr(samples_format)),
             )
         )
     return items
@@ -306,10 +379,7 @@ def _evaluate_moss_advice(
             AdviceItem(
                 code="moss.ref_disabled",
                 severity="warning",
-                message=(
-                    "MOSS-Image: reference images are attached while [Moss-Image] Reference Method is 'Disable'; "
-                    "switch it to 'Moss-Image-Edit' (for chinoll/Edit-HQ LoRAs) or 'ai-toolkit' (for vision+latent Edit LoRAs)."
-                ),
+                message="MOSS-Image: reference images are attached while [Moss-Image] Reference Method is 'Disable'; switch it to 'Moss-Image-Edit' (for chinoll/Edit-HQ LoRAs) or 'ai-toolkit' (for vision+latent Edit LoRAs).",
                 patch={"__options__": {"moss_do_reference": "Moss-Image-Edit"}},
                 action_label="Enable Moss-Image-Edit",
             )
@@ -340,10 +410,7 @@ def _evaluate_moss_advice(
             AdviceItem(
                 code="moss.edit_lora_ref_disabled",
                 severity="info",
-                message=(
-                    "MOSS-Image Edit LoRA detected while [Moss-Image] Reference Method is 'Disable'; "
-                    "enable 'Moss-Image-Edit' or 'ai-toolkit' in Settings when supplying reference images."
-                ),
+                message="MOSS-Image Edit LoRA detected while [Moss-Image] Reference Method is 'Disable'; enable 'Moss-Image-Edit' or 'ai-toolkit' in Settings when supplying reference images.",
                 patch={"__options__": {"moss_do_reference": "Moss-Image-Edit"}},
                 action_label="Enable Moss-Image-Edit",
             )
@@ -389,10 +456,7 @@ def _evaluate_krea2_advice(
             AdviceItem(
                 code="krea2.ref_disabled",
                 severity="warning",
-                message=(
-                    "Krea 2: reference images are attached while [Krea2] Enable Reference is off; "
-                    "enable it in Settings when using a Krea 2 Edit LoRA."
-                ),
+                message="Krea 2: reference images are attached while [Krea2] Enable Reference is off; enable it in Settings when using a Krea 2 Edit LoRA.",
                 patch={"__options__": {"krea2_do_reference": True}},
                 action_label="Enable Krea 2 Reference",
             )
@@ -432,10 +496,7 @@ def _evaluate_krea2_advice(
             AdviceItem(
                 code="krea2.edit_lora_ref_disabled",
                 severity="info",
-                message=(
-                    "Krea 2 Edit LoRA detected while [Krea2] Enable Reference is off; "
-                    "enable [Krea2] Enable Reference in Settings when supplying reference images."
-                ),
+                message="Krea 2 Edit LoRA detected while [Krea2] Enable Reference is off; enable [Krea2] Enable Reference in Settings when supplying reference images.",
                 patch={"__options__": {"krea2_do_reference": True}},
                 action_label="Enable Krea 2 Reference",
             )
@@ -527,14 +588,7 @@ def _evaluate_flux3_advice(
             )
         )
     if ref_count > FLUX3_MAX_REFERENCES:
-        items.append(
-            AdviceItem(
-                code="flux3.too_many_refs",
-                severity="warning",
-                message=Sentence("FLUX.3 was trained with at most {{max}} reference images; {{count}} are attached.", max=FLUX3_MAX_REFERENCES, count=ref_count),
-                patch=None,
-            )
-        )
+        items.append(_too_many_refs_item("flux3.too_many_refs", Sentence("FLUX.3 was trained with at most {{max}} reference images; {{count}} are attached.", max=FLUX3_MAX_REFERENCES, count=ref_count)))
 
     if isinstance(prompt, str) and (not require_non_empty_prompt_for_short or prompt.strip()) and len(re.findall(r"[\w']+", prompt)) < 8 and "[" not in prompt:
         items.append(
@@ -622,26 +676,14 @@ def _evaluate_qwen21_advice(
             )
         )
     if ref_count > QWEN21_MAX_REFERENCES:
-        items.append(
-            AdviceItem(
-                code="qwen21.too_many_refs",
-                severity="warning",
-                message=Sentence("Qwen-Image-2.1 was trained with at most {{max}} reference images; {{count}} are attached.", max=QWEN21_MAX_REFERENCES, count=ref_count),
-                patch=None,
-            )
-        )
+        items.append(_too_many_refs_item("qwen21.too_many_refs", Sentence("Qwen-Image-2.1 was trained with at most {{max}} reference images; {{count}} are attached.", max=QWEN21_MAX_REFERENCES, count=ref_count)))
 
     samples_format = str(getattr(opts, "samples_format", "png") or "png").lower() if opts is not None else "png"
     if isinstance(prompt, str) and _QWEN21_RGBA_PROMPT_RE.search(prompt) and samples_format in ("jpg", "jpeg"):
         items.append(
-            AdviceItem(
-                code="qwen21.rgba_jpeg_format",
-                severity="warning",
-                message=(
-                    Sentence("Qwen-Image-2.1 RGBA transparent prompt detected while samples_format={{format}}: JPEG drops the alpha channel; switch the output format to PNG or WebP to keep transparency.", format=repr(samples_format))
-                ),
-                patch={"__options__": {"samples_format": "png"}},
-                action_label="Switch Output to PNG",
+            _rgba_jpeg_item(
+                "qwen21.rgba_jpeg_format",
+                Sentence("Qwen-Image-2.1 RGBA transparent prompt detected while samples_format={{format}}: JPEG drops the alpha channel; switch the output format to PNG or WebP to keep transparency.", format=repr(samples_format)),
             )
         )
     return items
