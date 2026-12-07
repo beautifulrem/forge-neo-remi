@@ -9,7 +9,8 @@ import { useSession, wireSessionResults } from "@/features/gallery/session-store
 import { dispatchRun, persistKey, resetRunControllers, upscaleResult, useRuns, wireRunControllers } from "./run-controller"
 import { phaseOf } from "./run-machine"
 import { created, jobOf } from "@/test/api-fixtures"
-import type { JobCreated } from "@/api/types"
+import type { components } from "@/api/gen/schema"
+type JobCreated = components["schemas"]["JobCreated"]
 
 async function socket() {
   useWs.getState().connect()

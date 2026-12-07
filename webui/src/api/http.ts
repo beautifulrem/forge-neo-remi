@@ -3,7 +3,7 @@
  * /openapi.json (`gen/schema.d.ts`, `pnpm gen:api`) and the error mapping.
  * Callers use the functions in `endpoints.ts`, never URLs.
  */
-import createClient from "openapi-fetch"
+import createClient, { type ClientPathsWithMethod, type MaybeOptionalInit, type MethodResponse } from "openapi-fetch"
 import type { RefusedValue, SentenceParams, ValidationError } from "@/ui/schema"
 import type { paths } from "./gen/schema"
 import { sessionRefused } from "./session"
@@ -84,23 +84,24 @@ export function idempotencyKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-export type Query = Record<string, string | number | boolean | null | undefined>
+export type QueryValue = string | number | boolean | null | undefined
+export type Query = Record<string, QueryValue | readonly QueryValue[]>
+
+/** Drops unset query values (`undefined`, `null`, `""`) and encodes scalars or repeated arrays. */
+function encodeQuery(query: Query): string {
+  const params = new URLSearchParams()
+  for (const [key, raw] of Object.entries(query)) {
+    for (const value of Array.isArray(raw) ? raw : [raw]) {
+      if (value !== undefined && value !== null && value !== "") params.append(key, String(value))
+    }
+  }
+  return params.toString()
+}
 
 /** An API URL for `<img>`, `<a>` and `<audio>` (`path` is relative to /api/v2). */
 export function apiUrl(path: string, query?: Query): string {
-  let url = `${API_BASE}${path}`
-  const qs = query ? new URLSearchParams(compactQuery(query)).toString() : ""
-  if (qs) url += `?${qs}`
-  return url
-}
-
-/** Drops unset query values (`undefined`, `null`, `""`) and stringifies the rest. */
-function compactQuery(query: Query): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [key, value] of Object.entries(query)) {
-    if (value !== undefined && value !== null && value !== "") out[key] = String(value)
-  }
-  return out
+  const qs = query ? encodeQuery(query) : ""
+  return qs ? `${API_BASE}${path}?${qs}` : `${API_BASE}${path}`
 }
 
 async function transport(sent: Request): Promise<Response> {
@@ -121,7 +122,7 @@ export const client = createClient<paths>({
   baseUrl: typeof location === "undefined" ? ROOT : `${location.origin}${ROOT}`,
   headers: { Accept: "application/json" },
   fetch: transport,
-  querySerializer: (query) => new URLSearchParams(compactQuery((query ?? {}) as Query)).toString(),
+  querySerializer: (query) => encodeQuery((query ?? {}) as Query),
 })
 
 type Result<T> = { data?: T; error?: unknown; response: Response }
@@ -138,6 +139,21 @@ export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
   if (!response.ok) throw new ApiError(response.status, errorMessage(response.status, error), error)
   return data as T
 }
+
+type HttpVerb = "get" | "post" | "put" | "patch" | "delete"
+type UnwrapMethod<M extends HttpVerb> = <
+  P extends ClientPathsWithMethod<typeof client, M>,
+  I extends MaybeOptionalInit<paths[P], M & keyof paths[P]>,
+>(
+  url: P,
+  ...init: undefined extends I ? [I?] : [I]
+) => Promise<MethodResponse<typeof client, M, P, I>>
+
+const wrap = <M extends Uppercase<HttpVerb>>(m: M) =>
+  ((url: never, ...init: never[]) => unwrap((client[m] as (...a: unknown[]) => Promise<Result<unknown>>)(url, ...init))) as UnwrapMethod<Lowercase<M>>
+
+/** Unwrapped typed client wrappers delegating to `client.GET/POST/PUT/PATCH/DELETE`. */
+export const req = { GET: wrap("GET"), POST: wrap("POST"), PUT: wrap("PUT"), PATCH: wrap("PATCH"), DELETE: wrap("DELETE") }
 
 /** A rejected value as the server sends it: `owner` and `param` are null when it names no single field. */
 type SentError = Omit<ValidationError, "owner" | "param"> & { owner: string | null; param: string | null }

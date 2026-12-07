@@ -1,6 +1,8 @@
 /** Complete API models for tests (the generated types require every field the server always sends). */
 import { handleMockRequest } from "@/api/mock/server"
-import type { Bootstrap, Job, JobCreated, JobDetail, JobOutput } from "@/api/types"
+import type { components } from "@/api/gen/schema"
+import type { Bootstrap, Job, JobDetail, JobOutput } from "@/api/types"
+type JobCreated = components["schemas"]["JobCreated"]
 
 /** Dispatches an `/api/v2${path}` request directly to the in-process mock server (`handleMockRequest`). */
 export async function callMockApi(method: string, path: string, body?: unknown, headers?: Record<string, string>) {

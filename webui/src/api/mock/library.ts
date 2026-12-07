@@ -1,5 +1,8 @@
 /** Mock routes for Gallery, PNG Info, and Queue tools. */
-import type { GalleryItem, GalleryQuery, ImageMetadata, ImportReport, ImportSourceInfo, OutputItem } from "../types"
+import type { components } from "../gen/schema"
+import type { GalleryItem, GalleryQuery, ImageMetadata, ImportReport } from "../types"
+type ImportSourceInfo = components["schemas"]["ImportSourceInfo"]
+type OutputItem = components["schemas"]["OutputItem"]
 import { countBy, findOr404, type MockRoute, paginate, route } from "./router"
 import { broadcast } from "./socket"
 import { mockBoardItemIds, mockBoardsVersion } from "./workbench"

@@ -1,12 +1,13 @@
 /** "Write a prompt" popover using the configured OpenAI-compatible provider. */
 import { Loader2, Sparkles } from "@/components/icons"
-import { useEffect, useId, useRef, useState } from "react"
+import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { serviceFailureText } from "@/features/errors/error-text"
+import { useAbortable } from "@/lib/use-abortable"
 import { promptToolsApi } from "../api"
 import { appendText, type PanelProps } from "./helpers"
 import { PanelHeader } from "./panel"
@@ -17,28 +18,13 @@ export default function GeneratePanel({ value, setValue, kind, disabled, close }
   const [description, setDescription] = useState("")
   const [buildOn, setBuildOn] = useState(false)
   const [result, setResult] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState<{ error: unknown } | null>(null)
   const negative = kind === "negative"
-  const request = useRef<AbortController | null>(null)
-  useEffect(() => () => request.current?.abort(), [])
+  const { busy, failed, run: runRequest } = useAbortable<string>()
 
-  const run = async () => {
-    if (!description.trim() || busy) return
-    setBusy(true)
-    setFailed(null)
-    request.current?.abort()
-    const controller = new AbortController()
-    request.current = controller
-    try {
-      const written = await promptToolsApi.generate({ description: description.trim(), prompt: buildOn ? value : "", negative }, controller.signal)
-      if (!controller.signal.aborted) setResult(written)
-    } catch (error) {
-      if (!controller.signal.aborted) setFailed({ error })
-    } finally {
-      if (request.current === controller) request.current = null
-      if (!controller.signal.aborted) setBusy(false)
-    }
+  const run = () => {
+    const trimmed = description.trim()
+    if (!trimmed) return
+    void runRequest((signal) => promptToolsApi.generate({ description: trimmed, prompt: buildOn ? value : "", negative }, signal), setResult)
   }
 
   const applyText = (text: string) => { setValue(text); close() }

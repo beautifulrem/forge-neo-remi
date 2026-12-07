@@ -1,6 +1,6 @@
 /** Lazy Multimodal Prompt Upsampler (PUP) dialog: family/mode selection, ref attachments, token diff, Apply/Revert. */
 import { Check, Loader2, RotateCcw, Sparkles, TriangleAlert } from "@/components/icons"
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { useId, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { useClientOption } from "@/api/app-options"
@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label"
 import { OptionSelect } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { serviceFailureText } from "@/features/errors/error-text"
+import { useAbortable } from "@/lib/use-abortable"
 import { cn } from "@/lib/utils"
 import { useForm, useFormState } from "@/ui/hooks"
 import { sentenceText } from "@/ui/messages"
@@ -69,8 +70,7 @@ export default function PupUpsamplerDialog({ open, onOpenChange, value, previous
   const [attachRefs, setAttachRefs] = useState(true)
   const [includeRatio, setIncludeRatio] = useState(true)
   const [instructions, setInstructions] = useState("")
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState<{ error: unknown } | null>(null)
+  const { busy, failed, clearError, run: runRequest } = useAbortable<PupResponse>(open)
   const [result, setResult] = useState<PupResponse | null>(null)
   const [edited, setEdited] = useState("")
   const [editing, setEditing] = useState(false)
@@ -79,43 +79,31 @@ export default function PupUpsamplerDialog({ open, onOpenChange, value, previous
     setLastOpen(open)
     if (open) {
       setFamily(detectedFamily)
-      setFailed(null)
+      clearError()
       if (result && result.original_prompt !== value.trim()) { setResult(null); setEdited(""); setEditing(false) }
     }
   }
 
-  const request = useRef<AbortController | null>(null)
-  useEffect(() => { if (!open) request.current?.abort() }, [open])
-  useEffect(() => () => request.current?.abort(), [])
-
   const diff = useMemo(() => (result ? diffPromptTokens(result.original_prompt, edited) : []), [result, edited])
 
-  const run = async () => {
+  const run = () => {
     const prompt = value.trim()
-    if (!prompt || busy) return
-    setBusy(true)
-    setFailed(null)
-    request.current?.abort()
-    const controller = new AbortController()
-    request.current = controller
-    try {
-      const refs = attachRefs ? collectFormReferenceIds(store.getState()) : []
-      const answer = await upsamplePromptRequest({
-        prompt, model_family: family, mode,
-        reference_file_ids: refs.length ? refs : undefined,
-        aspect_ratio: includeRatio ? aspectRatio : undefined,
-        instructions: instructions.trim() || undefined,
-      }, controller.signal)
-      if (controller.signal.aborted) return
-      setResult(answer)
-      setEdited(answer.prompt)
-      setEditing(false)
-    } catch (error) {
-      if (!controller.signal.aborted) setFailed({ error })
-    } finally {
-      if (request.current === controller) request.current = null
-      setBusy(false)
-    }
+    if (!prompt) return
+    void runRequest(
+      (signal) => {
+        const refs = attachRefs ? collectFormReferenceIds(store.getState()) : []
+        return upsamplePromptRequest(
+          {
+            prompt, model_family: family, mode,
+            reference_file_ids: refs.length ? refs : undefined,
+            aspect_ratio: includeRatio ? aspectRatio : undefined,
+            instructions: instructions.trim() || undefined,
+          },
+          signal,
+        )
+      },
+      (answer) => { setResult(answer); setEdited(answer.prompt); setEditing(false) },
+    )
   }
 
   const effectiveFamily = family === "auto" ? detectedFamily : family

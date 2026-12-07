@@ -1,25 +1,25 @@
 /** `/api/v2/prompt-tools` client endpoints and TanStack Query keys/config loader. */
 import { queryOptions, useQuery } from "@tanstack/react-query"
 import type { components } from "@/api/gen/schema"
-import { apiUrl, client, unwrap } from "@/api/http"
+import { apiUrl, req } from "@/api/http"
 import { queryClient } from "@/api/queries"
 
-type Schemas = components["schemas"]
+type S = components["schemas"]
 
-export type PromptToolsConfig = Schemas["PromptToolsConfig"]
-export type TagSettings = Schemas["PromptToolsTagSettings"]
-export type CompletionItem = Schemas["PromptCompletionItem"]
+export type PromptToolsConfig = S["PromptToolsConfig"]
+export type TagSettings = S["PromptToolsTagSettings"]
+export type CompletionItem = S["PromptCompletionItem"]
 export type CompletionMode = "tag" | "lora" | "embedding" | "chant" | "network" | "wildcard" | "wildcard-value"
 export type CompletionType = CompletionItem["type"]
-export type TagInfo = Schemas["PromptTagInfo"]
-export type TagCategory = Schemas["PromptTagCategory"]
-export type HistoryItem = Schemas["PromptHistoryItem"]
-export type Collection = Schemas["PromptCollection"]
-export type Favorite = Schemas["PromptFavorite"]
-export type FavoritesPage = Schemas["Page_PromptFavorite_"]
+export type TagInfo = S["PromptTagInfo"]
+export type TagCategory = S["PromptTagCategory"]
+export type HistoryItem = S["PromptHistoryItem"]
+export type Collection = S["PromptCollection"]
+export type Favorite = S["PromptFavorite"]
+export type FavoritesPage = S["Page_PromptFavorite_"]
 export type FavoriteKind = Favorite["kind"]
-export type FavoritePatch = Schemas["PromptFavoritePatch"]
-export type FavoritesExport = Schemas["PromptFavoritesExport"]
+export type FavoritePatch = S["PromptFavoritePatch"]
+export type FavoritesExport = S["PromptFavoritesExport"]
 export type CompletionQuery = { mode: CompletionMode; q: string; negative?: boolean; limit?: number; wildcard?: string }
 export type HistoryField = "prompt" | "negative"
 
@@ -32,63 +32,61 @@ export function chunks<T>(items: readonly T[], size: number): T[][] {
   return out
 }
 
-function repeatedQuery(query: Record<string, unknown>): string {
-  const params = new URLSearchParams()
-  for (const [k, v] of Object.entries(query)) {
-    for (const item of Array.isArray(v) ? v : [v]) if (item !== undefined && item !== null && item !== "") params.append(k, String(item))
-  }
-  return params.toString()
-}
+const by = <P extends Record<string, unknown>>(path: P) => ({ params: { path } })
 
 export const promptToolsApi = {
-  config: (signal?: AbortSignal) => unwrap(client.GET("/api/v2/prompt-tools/config", { signal })),
+  config: (signal?: AbortSignal) => req.GET("/api/v2/prompt-tools/config", { signal }),
   complete: (query: CompletionQuery, signal?: AbortSignal) =>
-    unwrap(client.GET("/api/v2/prompt-tools/complete", { params: { query: { negative: false, ...query } }, signal })).then((r) => r.items),
-  recordUse: (body: { name: string; type: CompletionType; negative: boolean }) => unwrap(client.POST("/api/v2/prompt-tools/usage", { body })),
+    req.GET("/api/v2/prompt-tools/complete", { params: { query: { negative: false, ...query } }, signal }).then((r) => r.items),
+  recordUse: (body: { name: string; type: CompletionType; negative: boolean }) => req.POST("/api/v2/prompt-tools/usage", { body }),
   lookup: async (tags: string[], signal?: AbortSignal): Promise<Record<string, TagInfo>> => {
-    const parts = await Promise.all(chunks(tags, LOOKUP_CHUNK).map((t) => unwrap(client.POST("/api/v2/prompt-tools/lookup", { body: { tags: t }, signal })).then((r) => r.tags)))
+    const parts = await Promise.all(
+      chunks(tags, LOOKUP_CHUNK).map((t) => req.POST("/api/v2/prompt-tools/lookup", { body: { tags: t }, signal }).then((r) => r.tags)),
+    )
     return Object.assign({}, ...parts) as Record<string, TagInfo>
   },
   translate: async (texts: string[], target: string): Promise<{ provider: string; translations: (string | null)[] }> => {
-    const parts = await Promise.all(chunks(texts, TRANSLATE_CHUNK).map((t) => unwrap(client.POST("/api/v2/prompt-tools/translate", { body: { texts: t, target } }))))
+    const parts = await Promise.all(
+      chunks(texts, TRANSLATE_CHUNK).map((t) => req.POST("/api/v2/prompt-tools/translate", { body: { texts: t, target } })),
+    )
     return { provider: parts[0]?.provider ?? "", translations: parts.flatMap((r) => r.translations) }
   },
   generate: (body: { description: string; prompt?: string; negative?: boolean }, signal?: AbortSignal) =>
-    unwrap(client.POST("/api/v2/prompt-tools/generate", { body: { prompt: "", negative: false, ...body }, signal })).then((r) => r.prompt),
-  setTranslationKey: (key: string) => unwrap(client.PUT("/api/v2/prompt-tools/translation-key", { body: { key } })),
+    req.POST("/api/v2/prompt-tools/generate", { body: { prompt: "", negative: false, ...body }, signal }).then((r) => r.prompt),
+  setTranslationKey: (key: string) => req.PUT("/api/v2/prompt-tools/translation-key", { body: { key } }),
   groups: (locale: string, signal?: AbortSignal) =>
-    unwrap(client.GET("/api/v2/prompt-tools/groups", { params: { query: { locale } }, signal })).then((r) => r.categories),
+    req.GET("/api/v2/prompt-tools/groups", { params: { query: { locale } }, signal }).then((r) => r.categories),
 
   history: {
     list: (query: { q?: string; field?: HistoryField; cursor?: string | null; limit?: number }, signal?: AbortSignal) =>
-      unwrap(client.GET("/api/v2/prompt-tools/history", { params: { query }, signal })),
+      req.GET("/api/v2/prompt-tools/history", { params: { query }, signal }),
     add: (body: { prompt?: string; negative_prompt?: string; tab?: string }) =>
-      unwrap(client.POST("/api/v2/prompt-tools/history", { body: { prompt: "", negative_prompt: "", tab: "", ...body } })),
+      req.POST("/api/v2/prompt-tools/history", { body: { prompt: "", negative_prompt: "", tab: "", ...body } }),
     rename: (id: string, name: string, field?: HistoryField) =>
-      unwrap(client.PATCH("/api/v2/prompt-tools/history/{entry_id}", { params: { path: { entry_id: id } }, body: { name, field: field ?? null } })),
+      req.PATCH("/api/v2/prompt-tools/history/{entry_id}", { ...by({ entry_id: id }), body: { name, field: field ?? null } }),
     remove: (id: string, field?: HistoryField) =>
-      unwrap(client.DELETE("/api/v2/prompt-tools/history/{entry_id}", { params: { path: { entry_id: id }, query: { field } } })),
-    clear: () => unwrap(client.DELETE("/api/v2/prompt-tools/history", { params: { query: { keep_named: true } } })),
+      req.DELETE("/api/v2/prompt-tools/history/{entry_id}", { params: { path: { entry_id: id }, query: { field } } }),
+    clear: () => req.DELETE("/api/v2/prompt-tools/history", { params: { query: { keep_named: true } } }),
   },
 
   collections: {
-    list: (signal?: AbortSignal) => unwrap(client.GET("/api/v2/prompt-tools/collections", { signal })),
-    create: (name: string) => unwrap(client.POST("/api/v2/prompt-tools/collections", { body: { name } })),
+    list: (signal?: AbortSignal) => req.GET("/api/v2/prompt-tools/collections", { signal }),
+    create: (name: string) => req.POST("/api/v2/prompt-tools/collections", { body: { name } }),
     rename: (id: string, name: string) =>
-      unwrap(client.PATCH("/api/v2/prompt-tools/collections/{collection_id}", { params: { path: { collection_id: id } }, body: { name } })),
-    remove: (id: string) => unwrap(client.DELETE("/api/v2/prompt-tools/collections/{collection_id}", { params: { path: { collection_id: id } } })),
+      req.PATCH("/api/v2/prompt-tools/collections/{collection_id}", { ...by({ collection_id: id }), body: { name } }),
+    remove: (id: string) => req.DELETE("/api/v2/prompt-tools/collections/{collection_id}", by({ collection_id: id })),
   },
 
   favorites: {
     list: (query: { collection?: string; kind?: FavoriteKind[]; q?: string; cursor?: string | null; limit?: number }, signal?: AbortSignal) =>
-      unwrap(client.GET("/api/v2/prompt-tools/favorites", { params: { query }, querySerializer: repeatedQuery, signal })),
+      req.GET("/api/v2/prompt-tools/favorites", { params: { query }, signal }),
     add: (body: { text: string; kind: FavoriteKind; name?: string; collection_id?: string | null }) =>
-      unwrap(client.POST("/api/v2/prompt-tools/favorites", { body: { name: "", collection_id: null, ...body } })),
+      req.POST("/api/v2/prompt-tools/favorites", { body: { name: "", collection_id: null, ...body } }),
     update: (id: string, body: FavoritePatch) =>
-      unwrap(client.PATCH("/api/v2/prompt-tools/favorites/{favorite_id}", { params: { path: { favorite_id: id } }, body })),
-    remove: (id: string) => unwrap(client.DELETE("/api/v2/prompt-tools/favorites/{favorite_id}", { params: { path: { favorite_id: id } } })),
+      req.PATCH("/api/v2/prompt-tools/favorites/{favorite_id}", { ...by({ favorite_id: id }), body }),
+    remove: (id: string) => req.DELETE("/api/v2/prompt-tools/favorites/{favorite_id}", by({ favorite_id: id })),
     exportUrl: () => apiUrl("/prompt-tools/favorites-export"),
-    import: (data: FavoritesExport) => unwrap(client.POST("/api/v2/prompt-tools/favorites-import", { body: data })),
+    import: (data: FavoritesExport) => req.POST("/api/v2/prompt-tools/favorites-import", { body: data }),
   },
 }
 

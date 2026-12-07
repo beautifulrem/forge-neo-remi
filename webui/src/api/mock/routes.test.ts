@@ -95,7 +95,7 @@ it("answers every route the SPA calls", async () => {
   const unread: string[] = []
   let read = 0
   for (const source of Object.values(sources)) {
-    for (const m of source.matchAll(/client\.(GET|POST|PUT|PATCH|DELETE)\("(\/api\/v2\/[^"]+)"/g)) calls.add(`${m[1]} ${m[2]}`)
+    for (const m of source.matchAll(/(?:client|req)\.(GET|POST|PUT|PATCH|DELETE)\("(\/api\/v2\/[^"]+)"/g)) calls.add(`${m[1]} ${m[2]}`)
     const workbench = workbenchCalls(source)
     for (const call of workbench.calls) calls.add(call)
     read += workbench.calls.length

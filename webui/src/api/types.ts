@@ -1,102 +1,59 @@
 /**
- * API models for /api/v2. Server models are the types generated from the
- * server's /openapi.json (`gen/schema.d.ts`, regenerate with `pnpm gen:api`
- * after `tools/export_openapi.py`); only the free-form JSON the server types
- * as `dict` (schemas, param values, action patches) is refined here.
+ * API models for /api/v2. Server models come from the generated OpenAPI schema
+ * (`gen/schema.d.ts`, `pnpm gen:api`); only free-form JSON dicts (schemas, param
+ * values, action patches) and client-defaulted request fields are refined here.
  */
 import type { AdviceItem, ChoiceOption, ModelCapabilitySummary, PageSchema, SettingsSchema, TabSchema } from "@/ui/schema"
 import type { components, paths } from "./gen/schema"
 
 export type { PageSchema, SettingsSchema, TabSchema }
 
-type Schemas = components["schemas"]
-
-/** A request model: the fields the server defaults may be left out. */
+type S = components["schemas"]
 type Defaulted<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>
+type GetQuery<P extends keyof paths> = NonNullable<paths[P] extends { get: { parameters: { query?: infer Q } } } ? Q : never>
+type WithCoreScripts<T> = Omit<T, "core" | "scripts"> & { core: ParamValues; scripts: Record<string, ParamValues> }
 
-/** An extension page (former `on_ui_tabs`); `icon` is a kebab-case lucide name, `widget` a dedicated view. */
-export type PageInfo = Schemas["PageInfo"]
-export type LocaleInfo = Schemas["LocaleInfo"]
-export type QueueStatus = Schemas["QueueStatus"]
-export type AuthStatus = Schemas["AuthStatus"]
-
-/** `GET /app`: what the shell needs at startup (`options` is the subset it reads). */
-export type Bootstrap = Schemas["Bootstrap"]
-
-export type Models = Schemas["Models"]
-
-/** A prompt style (styles.csv row). */
-export type PromptStyle = Schemas["PromptStyle"]
-
-/** `POST /prompt/tokens`: count the tokens of one prompt the way the loaded model would. */
-export type TokenCountRequest = Defaulted<Schemas["TokenCountRequest"], "steps" | "styles" | "negative">
-
-/** Token count and the chunked limit ("12/75"); `null` while no model is loaded. */
-export type TokenCount = Schemas["TokenCount"]
-
-/** `POST /jobs` answer: the first job, every job (`repeat` > 1) and the first job's preview sequence. */
-export type JobCreated = Schemas["JobCreated"]
-
-/** A form submitted as a job (the generation tabs and extras). */
-export type FormTab = Schemas["Job"]["tab"]
-
-/** Param values for one owner: `{param: value}`. */
+export type PageInfo = S["PageInfo"]
+export type LocaleInfo = S["LocaleInfo"]
+export type QueueStatus = S["QueueStatus"]
+export type AuthStatus = S["AuthStatus"]
+export type Bootstrap = S["Bootstrap"]
+export type Models = S["Models"]
+export type PromptStyle = S["PromptStyle"]
+export type TokenCountRequest = Defaulted<S["TokenCountRequest"], "steps" | "styles" | "negative">
+export type TokenCount = S["TokenCount"]
+export type FormTab = S["Job"]["tab"]
 export type ParamValues = Record<string, unknown>
 
-export type JobRequest = Defaulted<Omit<Schemas["JobRequest"], "core" | "scripts">, "priority" | "repeat" | "forever"> & {
-  core: ParamValues
-  scripts: Record<string, ParamValues>
-}
-
-export type JobStatus = Schemas["Job"]["status"]
-
-/** A job output: file id for /files/{id} and /thumbs/{id}. */
-export type JobOutput = Schemas["JobOutput"]
-
-export type Job = Schemas["Job"]
-export type JobDetail = Schemas["JobDetail"]
-
+export type JobRequest = Defaulted<WithCoreScripts<S["JobRequest"]>, "priority" | "repeat" | "forever">
+export type JobStatus = S["Job"]["status"]
+export type JobOutput = S["JobOutput"]
+export type Job = S["Job"]
+export type JobDetail = S["JobDetail"]
 export type Page<T> = { items: T[]; next_cursor?: string | null; total?: number | null }
+export type JobsQuery = GetQuery<"/api/v2/jobs">
 
-/** `GET /jobs` query: cursor, statuses (comma-separated), search, stars, form. */
-export type JobsQuery = NonNullable<paths["/api/v2/jobs"]["get"]["parameters"]["query"]>
+export type ImportSource = S["ImportSourceInfo"]["id"]
+export type ImportReport = S["ImportReport"]
+export type ImportItem = S["ImportItem"]
+export type JobNote = S["Note"]
 
-export type ImportSource = Schemas["ImportSourceInfo"]["id"]
-export type ImportSourceInfo = Schemas["ImportSourceInfo"]
-/** What an import did, per record (`outcome`) and in total. */
-export type ImportReport = Schemas["ImportReport"]
-export type ImportItem = Schemas["ImportItem"]
-/** A translatable importer note: an English message with `{{name}}` placeholders and their values. */
-export type JobNote = Schemas["Note"]
-
-/** One output in the Gallery (`category`: the form or folder it came from). */
-export type GalleryItem = Schemas["GalleryItem"]
+export type GalleryItem = S["GalleryItem"]
 export type GalleryCategory = GalleryItem["category"]
-/** `GET /gallery` query: search, filters (dates as ISO strings), sort and cursor. */
-export type GalleryQuery = NonNullable<paths["/api/v2/gallery"]["get"]["parameters"]["query"]>
+export type GalleryQuery = GetQuery<"/api/v2/gallery">
 export type GallerySort = NonNullable<GalleryQuery["sort"]>
+export type ImageMetadata = S["ImageMetadata"]
+export type MetadataEntry = S["MetadataEntry"]
+export type Upload = S["Upload"]
 
-/** `POST /pnginfo`: an image's generation parameters, metadata entries and PNG chunks. */
-export type ImageMetadata = Schemas["ImageMetadata"]
-export type MetadataEntry = Schemas["MetadataEntry"]
+export type NetworkItem = S["NetworkItem"]
+export type NetworkMeta = S["NetworkMeta"]
+export type NetworkKind = S["NetworkKind"]
+export type NetworkFolder = S["NetworkFolder"]
+export type NetworkQuery = GetQuery<"/api/v2/networks/{kind}">
 
-export type Upload = Schemas["Upload"]
-
-export type OutputItem = Schemas["OutputItem"]
-
-export type NetworkItem = Schemas["NetworkItem"]
-export type NetworkMeta = Schemas["NetworkMeta"]
-export type NetworkKind = Schemas["NetworkKind"]
-export type NetworkFolder = Schemas["NetworkFolder"]
-/** `GET /networks/{kind}` query: search, filters, sort and cursor. */
-export type NetworkQuery = NonNullable<paths["/api/v2/networks/{kind}"]["get"]["parameters"]["query"]>
-
-/** GET/PATCH /options: settings values and layout (schema-format.md §6). */
 export type OptionsResponse = SettingsSchema
-
-export type InfotextParsed = Defaulted<Omit<Schemas["InfotextParsed"], "scripts">, "params" | "problems"> & {
-  scripts: Record<string, ParamValues>
-}
+export type InfotextParsed = Defaulted<Omit<S["InfotextParsed"], "scripts">, "params" | "problems"> & { scripts: Record<string, ParamValues> }
 
 /** Per-param patch returned by an action; `null` label / info clears the text. */
 export type ParamPatch = {
@@ -113,160 +70,88 @@ export type ParamPatch = {
 }
 
 export type ToastLevel = "info" | "success" | "warning" | "error"
-
 type ToastMessage = string | { text: string; params?: Record<string, unknown> }
-
-/**
- * `message`: a text, or a `{ text, params }` message (`remi.ui.message`) translated with its placeholders filled.
- * `parts`: a toast merged from several (`remi.ui.merge_patches`) lists each one's message; `message` is then their
- * English text joined, which no catalog has, and the parts are what is translated.
- */
 export type ActionToast = { level?: ToastLevel; message: ToastMessage; parts?: ToastMessage[] }
 
 /** Reserved keys of an action response (schema-format.md §5). */
 type ActionReserved = {
   __toast__?: ActionToast
-  /** Values for the owner's `output` / `gallery` nodes, by name. */
   __outputs__?: Record<string, unknown>
-  /** Settings the action already stored on the server; the client only updates its cache. */
   __settings__?: Record<string, unknown>
-  /** Pre-submit workflow advice items (`__advice__`). */
   __advice__?: AdviceItem[]
-  /** Updated active model capability summary (`__capabilities__`). */
   __capabilities__?: ModelCapabilitySummary
 }
 
-/**
- * An action's patch: `{param | "owner.param": ParamPatch}` plus the reserved
- * keys. `ui/actions.ts` validates and splits it (unknown `__keys__` ignored).
- */
 export type ActionResponse = ActionReserved & { [param: string]: ParamPatch | ActionReserved[keyof ActionReserved] }
 
-/** Arguments of the built-in core actions (schema-format.md §5). */
-export type ActionExtra =
-  /** `__conflicts__`: the `"owner.param"` the user just changed (absent after a bulk reset). */
-  | { selected?: string }
-  /** `__preset__`: the Anima preset label. */
-  | { label: string }
-  /** `__forge_preset__` / `__advice__`: the UI preset. */
-  | { preset?: string }
+export type ActionExtra = { selected?: string } | { label: string } | { preset?: string }
+export type ActionRequest = { tab?: string; values: ParamValues; core?: ParamValues; scripts?: Record<string, ParamValues> } & ActionExtra
 
-export type ActionRequest = {
-  /** The form that invoked the action: txt2img / img2img / extras, or `page:<id>`. */
-  tab?: string
-  /** The calling owner's current values. */
-  values: ParamValues
-  /** The generation form's values (when the owner is not `core`). */
-  core?: ParamValues
-  /** Every other non-core owner's values in the form, by owner id (cross-owner actions). */
-  scripts?: Record<string, ParamValues>
-} & ActionExtra
-
-// ---------------------------------------------------------------- Boards, Lineage & Compare
-
-export type Board = Schemas["BoardItem"]
-export type BoardCreate = Defaulted<Schemas["BoardCreate"], "description">
-export type BoardUpdate = Schemas["BoardUpdate"]
-
-export type LineageNode = Schemas["LineageNode"]
-export type LineageResponse = Schemas["AssetLineage"]
-
-export type CompareRequest = Schemas["CompareRequest"]
-export type CompareDiffKind = Schemas["CoreParamDiff"]["kind"]
-export type PromptTokenDiff = Schemas["PromptTokenDiff"]
-export type CoreParamDiff = Schemas["CoreParamDiff"]
-export type LoraDiff = Schemas["LoraDiff"]
-export type ExtensionParamDiff = Schemas["ExtensionParamDiff"]
-export type AdoptPatch = Defaulted<Omit<Schemas["AdoptPatch"], "core" | "scripts">, "raw_params"> & {
-  core: ParamValues
-  scripts: Record<string, ParamValues>
-}
-export type CompareResult = Defaulted<Omit<Schemas["CompareResult"], "adopt_a_patch" | "adopt_b_patch">, "all_core"> & {
+// Boards, Lineage & Compare
+export type Board = S["BoardItem"]
+export type BoardCreate = Defaulted<S["BoardCreate"], "description">
+export type BoardUpdate = S["BoardUpdate"]
+export type LineageNode = S["LineageNode"]
+export type LineageResponse = S["AssetLineage"]
+export type CompareRequest = S["CompareRequest"]
+export type CompareDiffKind = S["CoreParamDiff"]["kind"]
+export type PromptTokenDiff = S["PromptTokenDiff"]
+export type CoreParamDiff = S["CoreParamDiff"]
+export type LoraDiff = S["LoraDiff"]
+export type ExtensionParamDiff = S["ExtensionParamDiff"]
+export type AdoptPatch = Defaulted<WithCoreScripts<S["AdoptPatch"]>, "raw_params">
+export type CompareResult = Defaulted<Omit<S["CompareResult"], "adopt_a_patch" | "adopt_b_patch">, "all_core"> & {
   adopt_a_patch: AdoptPatch
   adopt_b_patch: AdoptPatch
 }
 
-// ---------------------------------------------------------------- Multi-stage Chains
-
-export type StageKind = Schemas["StageSpecModel"]["kind"]
-export type StageStatus = Schemas["StageRunModel"]["status"]
-export type ChainStatus = Schemas["JobChainModel"]["status"]
-
-export type StageSpec = Defaulted<Omit<Schemas["StageSpecModel"], "index" | "tab" | "core" | "scripts">, "name" | "enabled" | "config"> & {
+// Multi-stage Chains
+export type StageKind = S["StageSpecModel"]["kind"]
+export type StageStatus = S["StageRunModel"]["status"]
+export type ChainStatus = S["JobChainModel"]["status"]
+export type StageSpec = Defaulted<Omit<S["StageSpecModel"], "index" | "tab" | "core" | "scripts">, "name" | "enabled" | "config"> & {
   index?: number
   tab?: FormTab
   core?: ParamValues
   scripts?: Record<string, ParamValues>
 }
+export type StageRun = WithCoreScripts<Omit<S["StageRunModel"], "tab">> & { tab: FormTab }
+export type JobChain = Omit<S["JobChainModel"], "stages"> & { stages: StageRun[] }
+export type ChainListResponse = Omit<S["Page_JobChainModel_"], "items"> & { items: JobChain[] }
+export type ChainPreviewStage = S["StageCachePlan"]
+export type ChainPreviewRequest = Omit<S["ChainPreviewRequest"], "stages"> & { stages: readonly StageSpec[] }
+export type ChainPreviewResponse = S["ChainPreviewResult"]
+export type ChainCreateRequest = Defaulted<Omit<S["ChainCreateRequest"], "stages">, "name" | "run_now" | "priority"> & { stages: readonly StageSpec[] }
+export type ChainRerunRequest = Defaulted<Omit<S["ChainRerunRequest"], "stages">, "force_stages"> & { stages?: readonly StageSpec[] | null }
+export type ChainTemplate = Omit<S["ChainTemplateModel"], "stages"> & { stages: StageSpec[] }
+export type ChainTemplateCreate = Defaulted<Omit<S["ChainTemplateCreate"], "stages">, "description" | "tags"> & { stages: readonly StageSpec[] }
 
-export type StageRun = Omit<Schemas["StageRunModel"], "tab" | "core" | "scripts"> & {
-  tab: FormTab
-  core: ParamValues
-  scripts: Record<string, ParamValues>
-}
-
-export type JobChain = Omit<Schemas["JobChainModel"], "stages"> & {
-  stages: StageRun[]
-}
-
-export type ChainListQuery = NonNullable<paths["/api/v2/chains"]["get"]["parameters"]["query"]>
-export type ChainListResponse = Omit<Schemas["Page_JobChainModel_"], "items"> & { items: JobChain[] }
-export type ChainPreviewStage = Schemas["StageCachePlan"]
-export type ChainPreviewRequest = Omit<Schemas["ChainPreviewRequest"], "stages"> & { stages: readonly StageSpec[] }
-export type ChainPreviewResponse = Schemas["ChainPreviewResult"]
-export type ChainCreateRequest = Defaulted<Omit<Schemas["ChainCreateRequest"], "stages">, "name" | "run_now" | "priority"> & {
-  stages: readonly StageSpec[]
-}
-export type ChainRerunRequest = Defaulted<Omit<Schemas["ChainRerunRequest"], "stages">, "force_stages"> & {
-  stages?: readonly StageSpec[] | null
-}
-export type ChainTemplate = Omit<Schemas["ChainTemplateModel"], "stages"> & { stages: StageSpec[] }
-export type ChainTemplateCreate = Defaulted<Omit<Schemas["ChainTemplateCreate"], "stages">, "description" | "tags"> & {
-  stages: readonly StageSpec[]
-}
-export type ChainTemplateList = Omit<Schemas["Items_ChainTemplateModel_"], "items"> & { items: ChainTemplate[] }
-
-// ---------------------------------------------------------------- Recipes
-
-export type Recipe = Omit<Schemas["RecipeItem"], "core_patch" | "scripts_patch"> & {
-  core_patch: ParamValues
-  scripts_patch: Record<string, ParamValues>
-}
-export type RecipeQuery = NonNullable<paths["/api/v2/recipes"]["get"]["parameters"]["query"]>
-export type RecipeCreate = Defaulted<Omit<Schemas["RecipeCreate"], "core_patch" | "scripts_patch">, "description" | "capabilities" | "tab" | "tags"> & {
+// Recipes
+export type Recipe = Omit<S["RecipeItem"], "core_patch" | "scripts_patch"> & { core_patch: ParamValues; scripts_patch: Record<string, ParamValues> }
+export type RecipeQuery = GetQuery<"/api/v2/recipes">
+export type RecipeCreate = Defaulted<Omit<S["RecipeCreate"], "core_patch" | "scripts_patch">, "description" | "capabilities" | "tab" | "tags"> & {
   core_patch?: ParamValues
   scripts_patch?: Record<string, ParamValues>
 }
-export type RecipeUpdate = Omit<Schemas["RecipeUpdate"], "core_patch" | "scripts_patch"> & {
+export type RecipeUpdate = Omit<S["RecipeUpdate"], "core_patch" | "scripts_patch"> & {
   core_patch?: ParamValues | null
   scripts_patch?: Record<string, ParamValues> | null
 }
-export type RecipeListResponse = Omit<Schemas["RecipeList"], "items"> & { items: Recipe[] }
-export type RecipeExportBundle = Omit<Schemas["RecipeExport"], "recipes"> & { recipes: Recipe[] }
-export type RecipeImportRequest = Defaulted<Schemas["RecipeImportRequest"], "version" | "overwrite">
-export type RecipeImportResponse = Omit<Schemas["RecipeImportResult"], "items"> & { items: Recipe[] }
-export type RecipeApplyRequest = Defaulted<Omit<Schemas["RecipeApplyRequest"], "core" | "scripts">, "check_conflicts"> & {
+export type RecipeListResponse = Omit<S["RecipeList"], "items"> & { items: Recipe[] }
+export type RecipeImportRequest = Defaulted<S["RecipeImportRequest"], "version" | "overwrite">
+export type RecipeApplyRequest = Defaulted<Omit<S["RecipeApplyRequest"], "core" | "scripts">, "check_conflicts"> & {
   core?: ParamValues
   scripts?: Record<string, ParamValues>
 }
-export type RecipeApplyResponse = Omit<Schemas["RecipeApplyResult"], "recipe" | "core" | "scripts"> & {
-  recipe: Recipe
-  core: ParamValues
-  scripts: Record<string, ParamValues>
-}
+export type RecipeApplyResponse = WithCoreScripts<Omit<S["RecipeApplyResult"], "recipe">> & { recipe: Recipe }
 
-// ---------------------------------------------------------------- Workers & Diagnostics
-
-export type WorkerInfo = Schemas["WorkerStatusModel"]
-export type MlxStatus = Schemas["MlxEnvironmentModel"]
-export type WorkersResponse = Schemas["WorkersResponse"]
-
-export type ExtensionDiagnosticItem = Schemas["ExtensionDiagnosticItem"]
-
-// ---------------------------------------------------------------- Prompt Tools (PUP)
-
+// Workers, Diagnostics & Prompt Tools (PUP)
+export type WorkerInfo = S["WorkerStatusModel"]
+export type MlxStatus = S["MlxEnvironmentModel"]
+export type WorkersResponse = S["WorkersResponse"]
+export type ExtensionDiagnosticItem = S["ExtensionDiagnosticItem"]
 export type PromptUpsampleRequest = Defaulted<
-  Schemas["PromptUpsampleRequest"],
+  S["PromptUpsampleRequest"],
   "reference_file_ids" | "reference_images" | "mode" | "current" | "negative" | "instructions" | "temperature" | "max_tokens"
 >
-export type PromptUpsampled = Schemas["PromptUpsampled"]
+export type PromptUpsampled = S["PromptUpsampled"]
