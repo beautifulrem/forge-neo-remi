@@ -117,8 +117,17 @@ class _DiTBase(BASE):
     _model_type = ModelType.FLOW
     _clip_target_map: dict[str, str] | None = None
 
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if "_model_type" in cls.__dict__:
+            mt = cls._model_type
+            cls.model_type = lambda self, state_dict, _mt=mt: _mt
+        if "_clip_target_map" in cls.__dict__ and cls._clip_target_map is not None:
+            cm = cls._clip_target_map
+            cls.clip_target = lambda self, state_dict=None, _cm=cm: dict(_cm)
+
     def model_type(self, state_dict):
-        return self._model_type
+        return ModelType.FLOW
 
     def clip_target(self, state_dict=None):
         return dict(self._clip_target_map) if self._clip_target_map is not None else {}

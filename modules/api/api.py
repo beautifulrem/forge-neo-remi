@@ -390,9 +390,11 @@ class Api:
 
     def _read_api_auth(self):
         if shared.cmd_opts.api_auth:
-            from remi.server.auth import parse_credentials
-
-            self.credentials = parse_credentials([shared.cmd_opts.api_auth])
+            self.credentials = {}
+            for auth in shared.cmd_opts.api_auth.split(","):
+                user, sep, password = auth.strip().partition(":")
+                if sep and user:
+                    self.credentials[user] = password
 
     def _add_server_stop_routes(self):
         self.add_api_route("/sdapi/v1/server-kill", self.kill_webui, methods=["POST"])
