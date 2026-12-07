@@ -61,6 +61,31 @@ def extra_options_to_module_prefix(extra_options: dict) -> str:
     return module_pfx
 
 
+def crop_cond_tiles(cond: torch.Tensor, bboxes: list[list[int]], opt_f: int, PH: int, PW: int, batch_size: int, x_dtype: torch.dtype) -> torch.Tensor:
+    """Resize/repeat ``cond`` to ``(batch_size, C, PH, PW)`` and stack tile crops for MultiDiffusion."""
+
+    if cond.shape[-2] != PH or cond.shape[-1] != PW:
+        cond_resized = adaptive_resize(cond.float(), PW, PH, "nearest-exact", "center").to(device=cond.device, dtype=x_dtype)
+    else:
+        cond_resized = cond
+
+    if cond_resized.shape[0] < batch_size:
+        B = cond_resized.shape[0]
+        if B == 1:
+            cond_repeat = cond_resized.expand(batch_size, -1, -1, -1)
+        else:
+            cond_repeat = cond_resized.repeat((batch_size + B - 1) // B, 1, 1, 1)[:batch_size]
+    else:
+        cond_repeat = cond_resized[:batch_size]
+
+    h_lim, w_lim = cond_repeat.shape[2], cond_repeat.shape[3]
+    tiles = [
+        cond_repeat[:, :, max(0, min(b[1] * opt_f, h_lim)) : max(0, min(b[3] * opt_f, h_lim)), max(0, min(b[0] * opt_f, w_lim)) : max(0, min(b[2] * opt_f, w_lim))]
+        for b in bboxes
+    ]
+    return torch.cat(tiles, dim=0) if len(tiles) > 1 else tiles[0]
+
+
 def load_control_net_lllite_patch(ctrl_sd: dict, cond_image: torch.Tensor, multiplier: float, num_steps: int, start_percent: float, end_percent: float, *, model_dtype: torch.dtype, progress=None):
     start_step = math.floor(num_steps * start_percent) if start_percent > 0 else 0
     end_step = math.floor(num_steps * end_percent) if end_percent > 0 else num_steps
@@ -157,46 +182,8 @@ def load_control_net_lllite_patch(ctrl_sd: dict, cond_image: torch.Tensor, multi
         def _get_tiled_cond(self, bboxes: list[list[int]], opt_f: int, PH: int, PW: int, batch_size: int, batch_id: int, x_dtype: torch.dtype, tuple_key: tuple):
             if batch_id in (cache_for_key := self._lllite_tiled_cache.get(tuple_key, {})):
                 return cache_for_key[batch_id]
-
-            cond = self._cond_image_original
-
-            if cond.shape[-2] != PH or cond.shape[-1] != PW:
-                resized = adaptive_resize(cond.float(), PW, PH, "nearest-exact", "center").to(dtype=x_dtype)
-                cond_resized = resized.to(device=cond.device, dtype=x_dtype)
-            else:
-                cond_resized = cond
-
-            if cond_resized.shape[0] < batch_size:
-                B = cond_resized.shape[0]
-                if B == 1:
-                    cond_repeat = cond_resized.expand(batch_size, -1, -1, -1)
-                else:
-                    n = (batch_size + B - 1) // B
-                    cond_repeat = cond_resized.repeat(n, 1, 1, 1)[:batch_size]
-            else:
-                cond_repeat = cond_resized[:batch_size]
-
-            tiles = []
-
-            for bbox in bboxes:
-                x1 = bbox[0] * opt_f
-                x2 = bbox[2] * opt_f
-                y1 = bbox[1] * opt_f
-                y2 = bbox[3] * opt_f
-
-                x1 = max(0, min(x1, cond_repeat.shape[3]))
-                x2 = max(0, min(x2, cond_repeat.shape[3]))
-                y1 = max(0, min(y1, cond_repeat.shape[2]))
-                y2 = max(0, min(y2, cond_repeat.shape[2]))
-
-                tile = cond_repeat[:, :, y1:y2, x1:x2]
-                tiles.append(tile)
-
-            tiled = torch.cat(tiles, dim=0) if len(tiles) > 1 else tiles[0]
-
-            _cache = self._lllite_tiled_cache.setdefault(tuple_key, {})
-            _cache[batch_id] = tiled
-
+            tiled = crop_cond_tiles(self._cond_image_original, bboxes, opt_f, PH, PW, batch_size, x_dtype)
+            self._lllite_tiled_cache.setdefault(tuple_key, {})[batch_id] = tiled
             return tiled
 
         def to(self, device):

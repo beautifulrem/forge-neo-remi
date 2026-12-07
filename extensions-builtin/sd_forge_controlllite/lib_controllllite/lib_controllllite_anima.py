@@ -10,11 +10,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from backend.args import dynamic_args
-from backend.misc.image_resize import adaptive_resize
 from backend.nn import anima_layout
 from backend.nn.anima import Anima
 from backend.state_dict import load_state_dict
-from lib_controllllite.lib_controllllite import step_active
+from lib_controllllite.lib_controllllite import crop_cond_tiles, step_active
 
 logger = logging.getLogger("ControlNet")
 
@@ -375,50 +374,10 @@ class ControlNetLLLiteDiT(nn.Module):
                 m.cond_emb = cache_for_key[batch_id]
             return
 
-        cond = self._cond_image_original
-
-        if cond.shape[-2] != PH or cond.shape[-1] != PW:
-            resized = adaptive_resize(cond.float(), PW, PH, "nearest-exact", "center").to(dtype=x_dtype)
-            cond_resized = resized.to(device=cond.device, dtype=x_dtype)
-        else:
-            cond_resized = cond
-
-        if cond_resized.shape[0] < batch_size:
-            B = cond_resized.shape[0]
-            if B == 1:
-                cond_repeat = cond_resized.expand(batch_size, -1, -1, -1)
-            else:
-                n = (batch_size + B - 1) // B
-                cond_repeat = cond_resized.repeat(n, 1, 1, 1)[:batch_size]
-        else:
-            cond_repeat = cond_resized[:batch_size]
-
-        tiles = []
-
-        for bbox in bboxes:
-            x1 = bbox[0] * opt_f
-            x2 = bbox[2] * opt_f
-            y1 = bbox[1] * opt_f
-            y2 = bbox[3] * opt_f
-
-            x1 = max(0, min(x1, cond_repeat.shape[3]))
-            x2 = max(0, min(x2, cond_repeat.shape[3]))
-            y1 = max(0, min(y1, cond_repeat.shape[2]))
-            y2 = max(0, min(y2, cond_repeat.shape[2]))
-
-            tile = cond_repeat[:, :, y1:y2, x1:x2]
-            tiles.append(tile)
-
-        tiled = torch.cat(tiles, dim=0) if len(tiles) > 1 else tiles[0]
-
-        device = self.conditioning1.conv1.weight.device
-        dtype = self.conditioning1.conv1.weight.dtype
-
+        tiled = crop_cond_tiles(self._cond_image_original, bboxes, opt_f, PH, PW, batch_size, x_dtype)
+        device, dtype = self.conditioning1.conv1.weight.device, self.conditioning1.conv1.weight.dtype
         cx_tiled = self.conditioning1(tiled.to(device=device, dtype=dtype))
-
-        _cache = self._lllite_tiled_cache.setdefault(tuple_key, {})
-        _cache[batch_id] = cx_tiled
-
+        self._lllite_tiled_cache.setdefault(tuple_key, {})[batch_id] = cx_tiled
         for m in self.lllite_modules:
             m.cond_emb = cx_tiled
 
