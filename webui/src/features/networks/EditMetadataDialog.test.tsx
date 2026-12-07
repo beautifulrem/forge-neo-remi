@@ -7,7 +7,7 @@ import { ApiError } from "@/api/http"
 import { bootstrap, models } from "@/api/mock/fixtures"
 import { keys, queryClient } from "@/api/queries"
 import type { NetworkItem, NetworkKind, NetworkMeta } from "@/api/types"
-import { EditMetadataDialog, PreferredModules } from "./EditMetadataDialog"
+import { EditMetadataDialog, PreferredModules } from "./MetadataDialog"
 
 function renderModules(value: string[] = []) {
   render(

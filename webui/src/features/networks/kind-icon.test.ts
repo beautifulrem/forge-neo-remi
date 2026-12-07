@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Sparkles } from "@/components/icons"
-import { KIND_ICON } from "./kind-icon"
+import { KIND_ICON } from "./actions"
 
 describe("network kind glyphs", () => {
   // Sparkles is the Generate button's wand: a VAE without a preview read as "generate".

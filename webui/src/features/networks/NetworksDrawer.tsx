@@ -15,7 +15,7 @@ import { useIsDesktop } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
 import type { GenerateTab } from "@/features/progress/run-controller"
 import { type BrowserHandle, NetworkBrowser } from "./NetworkBrowser"
-import { DRAWER_ID } from "./shortcut"
+import { DRAWER_ID } from "./NetworksDrawerHost"
 import { DRAWER_WIDTH, useNetworksUi } from "./store"
 import { FormTargetSwitch, PromptTargetSwitch } from "./TargetSwitch"
 

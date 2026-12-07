@@ -13,14 +13,11 @@ import { useState } from "react"
 import { api } from "@/api/endpoints"
 import { type LoadFailure, useLoadFailure } from "@/api/load-failure"
 import type { NetworkItem, NetworkQuery } from "@/api/types"
+import { NETWORK_OPTION_KEYS, networksFollowOptions, SORT_KEYS, SORT_ORDERS, type SortKey, type SortOrder } from "./store"
 
 /** Items per window: about two screens of cards. */
 export const PAGE_SIZE = 100
-
-export const SORT_KEYS = ["name", "date", "created", "size", "path"] as const
-export type SortKey = (typeof SORT_KEYS)[number]
-export const SORT_ORDERS = ["asc", "desc"] as const
-export type SortOrder = (typeof SORT_ORDERS)[number]
+export { NETWORK_OPTION_KEYS, networksFollowOptions, SORT_KEYS, SORT_ORDERS, type SortKey, type SortOrder }
 
 /** What the browser asks for (the window is added per page). */
 export type ListParams = {
@@ -32,7 +29,6 @@ export type ListParams = {
   order: SortOrder
 }
 
-export { NETWORK_OPTION_KEYS, networksFollowOptions } from "./option-keys"
 
 function toQuery(params: Partial<ListParams>): NetworkQuery {
   const query: NetworkQuery = {}

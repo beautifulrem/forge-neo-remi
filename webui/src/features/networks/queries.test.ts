@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { api } from "@/api/endpoints"
-import { isEditable, thumbWidth } from "./items"
+import { isEditable, thumbWidth } from "./actions"
 import { networksFollowOptions, PAGE_SIZE, pagesFor } from "./queries"
 
 describe("network queries", () => {

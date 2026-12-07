@@ -1,22 +1,13 @@
-/**
- * One network as a grid card (preview, name, badges, hover actions) or a list
- * row. The card itself is an `option` of the browser's listbox (selected = on:
- * in the prompt, the loaded model). The hover buttons are pointer shortcuts
- * drawn over it as a sibling, outside the accessibility tree (an option may
- * not contain buttons); the keyboard reaches the same actions through the
- * item menu (see NetworkGrid).
- */
-import { TriangleAlert, Check, ImagePlus, Info, Layers, Ellipsis, Pencil } from "@/components/icons"
-import { type CSSProperties, memo, type MouseEvent, type ReactNode, useState } from "react"
+/** Network browser grid card and list row, plus shared preview/item helpers. */
+import { Check, Ellipsis, ImagePlus, Info, Layers, Pencil, TriangleAlert } from "@/components/icons"
+import { memo, type MouseEvent, type ReactNode, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import type { NetworkItem, NetworkKind } from "@/api/types"
 import { formatBytes } from "@/features/model-bar/model-options"
 import { useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
-import { isEditable, type MenuAnchor, thumbWidth } from "./items"
-import { KIND_ICON } from "./kind-icon"
-import { useArchLabel } from "./labels"
+import { isEditable, KIND_ICON, type MenuAnchor, thumbWidth, useArchLabel } from "./actions"
 
 export type ItemAction = "metadata" | "edit" | "preview" | "menu"
 
@@ -27,29 +18,18 @@ export type CardProps = {
   index: number
   active: boolean
   cursor: boolean
-  /** The item was made for another architecture than the current preset's. */
   mismatch: boolean
   width: number
   onApply: (item: NetworkItem, index: number) => void
   onAction: (action: ItemAction, item: NetworkItem, index: number, anchor: MenuAnchor) => void
 }
 
-/** A hue from the name, for previews that are missing. */
 function hueOf(text: string): number {
   let hash = 7
   for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) % 360
   return hash
 }
 
-const gradient = (hue: number): CSSProperties => ({
-  backgroundImage: `linear-gradient(135deg, oklch(0.62 0.09 ${hue}), oklch(0.34 0.06 ${(hue + 70) % 360}))`,
-})
-
-/**
- * The preview with its blurred placeholder underneath (a muted loop for video
- * previews, still when the user prefers reduced motion); a tinted monogram
- * without one.
- */
 export function Preview({ item, width, className, rounded = "" }: { item: NetworkItem; width: number; className?: string; rounded?: string }) {
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -57,8 +37,9 @@ export function Preview({ item, width, className, rounded = "" }: { item: Networ
   const dpr = typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 2)
   if (!item.preview || failed) {
     const Icon = KIND_ICON[item.kind] ?? Layers
+    const hue = hueOf(item.name)
     return (
-      <div aria-hidden className={cn("flex items-center justify-center text-white/80", rounded, className)} style={gradient(hueOf(item.name))}>
+      <div aria-hidden className={cn("flex items-center justify-center text-white/80", rounded, className)} style={{ backgroundImage: `linear-gradient(135deg, oklch(0.62 0.09 ${hue}), oklch(0.34 0.06 ${(hue + 70) % 360}))` }}>
         <Icon className="size-[28%] max-h-12 max-w-12 opacity-70" strokeWidth={1.5} />
       </div>
     )
@@ -68,41 +49,14 @@ export function Preview({ item, width, className, rounded = "" }: { item: Networ
     <div aria-hidden className={cn("relative overflow-hidden bg-muted", rounded, className)}>
       {item.placeholder && !loaded ? <img src={item.placeholder} alt="" className="absolute inset-0 size-full scale-110 object-cover blur-md" draggable={false} /> : null}
       {item.preview_type === "video" ? (
-        <video
-          src={api.fileUrl(item.preview)}
-          muted
-          loop
-          playsInline
-          autoPlay={!still}
-          preload={still ? "metadata" : "auto"}
-          disablePictureInPicture
-          data-loaded={loaded || undefined}
-          onLoadedData={() => setLoaded(true)}
-          onError={() => setFailed(true)}
-          className={media}
-        />
+        <video src={api.fileUrl(item.preview)} muted loop playsInline autoPlay={!still} preload={still ? "metadata" : "auto"} disablePictureInPicture data-loaded={loaded || undefined} onLoadedData={() => setLoaded(true)} onError={() => setFailed(true)} className={media} />
       ) : (
-        <img
-          src={api.thumbUrl(item.preview, thumbWidth(width * dpr))}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          data-loaded={loaded || undefined}
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
-          className={media}
-        />
+        <img src={api.thumbUrl(item.preview, thumbWidth(width * dpr))} alt="" loading="lazy" decoding="async" draggable={false} data-loaded={loaded || undefined} onLoad={() => setLoaded(true)} onError={() => setFailed(true)} className={media} />
       )}
     </div>
   )
 }
 
-/**
- * What a card or row says only to a screen reader, after the text it shows: its state. The item
- * is named by its own content (no `aria-label`), so its name always holds the words on the screen
- * (WCAG 2.5.3, Label in Name), in the order they are shown.
- */
 function StateText({ active, kind, mismatch }: { active: boolean; kind: NetworkKind | undefined; mismatch: boolean }) {
   const { t } = useTranslation()
   const parts: string[] = []
@@ -111,7 +65,6 @@ function StateText({ active, kind, mismatch }: { active: boolean; kind: NetworkK
   return parts.length > 0 ? <span className="sr-only">{`, ${parts.join(", ")}`}</span> : null
 }
 
-/** The pointer shortcuts of a card or row (aria-hidden, out of the tab order: the item menu has them all). */
 function HoverActions({ item, kind, index, onAction, variant, className }: Pick<CardProps, "item" | "kind" | "index" | "onAction"> & { variant: "card" | "row"; className?: string }) {
   const { t } = useTranslation()
   const editable = isEditable(item)
@@ -123,34 +76,30 @@ function HoverActions({ item, kind, index, onAction, variant, className }: Pick<
   ]
   return (
     <div aria-hidden className={className}>
-      {buttons.map((button) => (
+      {buttons.map((b) => (
         <button
-          key={button.action}
+          key={b.action}
           type="button"
           tabIndex={-1}
-          title={button.label}
-          onClick={(event: MouseEvent<HTMLButtonElement>) => {
-            event.stopPropagation()
-            onAction(button.action, item, index, event.currentTarget)
-          }}
+          title={b.label}
+          onClick={(e: MouseEvent<HTMLButtonElement>) => { e.stopPropagation(); onAction(b.action, item, index, e.currentTarget) }}
           className={cn(
             variant === "card"
               ? "grid size-7 place-items-center rounded-md bg-black/45 text-white transition-colors outline-none hover:bg-black/70 [&_svg]:size-3.5"
               : "grid size-7 place-items-center rounded-md text-muted-foreground outline-none hover:bg-background hover:text-foreground [&_svg]:size-3.5",
-            // a touch screen cannot hover, so a card keeps only its menu button showing (the menu has every action): the preview stays clear
-            variant === "card" && button.action !== "menu" && "[@media(hover:none)]:hidden",
+            variant === "card" && b.action !== "menu" && "[@media(hover:none)]:hidden",
           )}
         >
-          {button.icon}
+          {b.icon}
         </button>
       ))}
     </div>
   )
 }
 
-const contextMenu = (onAction: CardProps["onAction"], item: NetworkItem, index: number) => (event: MouseEvent<HTMLElement>) => {
-  event.preventDefault()
-  onAction("menu", item, index, { x: event.clientX, y: event.clientY, element: event.currentTarget })
+const onCtx = (onAction: CardProps["onAction"], item: NetworkItem, index: number) => (e: MouseEvent<HTMLElement>) => {
+  e.preventDefault()
+  onAction("menu", item, index, { x: e.clientX, y: e.clientY, element: e.currentTarget })
 }
 
 function CardView({ item, kind, id, index, active, cursor, mismatch, width, onApply, onAction }: CardProps) {
@@ -161,20 +110,14 @@ function CardView({ item, kind, id, index, active, cursor, mismatch, width, onAp
         id={id}
         role="option"
         aria-selected={active}
-        // the caption sits under a pointer-events-none overlay and clamps: the full name and folder on hover
         title={item.folder ? `${item.title}\n${item.folder}` : item.title}
         data-index={index}
         data-cursor={cursor || undefined}
         data-active={active || undefined}
         onClick={() => onApply(item, index)}
-        onContextMenu={contextMenu(onAction, item, index)}
+        onContextMenu={onCtx(onAction, item, index)}
         className={cn(
-          "relative size-full cursor-pointer overflow-hidden rounded-md bg-card ring-1 ring-border transition-shadow select-none",
-          "group-hover/card:ring-foreground/30",
-          "data-active:ring-2 data-active:ring-primary",
-          // the cursor is an outline on a layer over the image (after:), inside the tile: the image cannot
-          // cover it, the scroller (no top padding) cannot clip it, and the applied ring stays visible outside.
-          // A keyboard cursor: drawn while the grid has the keyboard focus, not on a card a click chose
+          "relative size-full cursor-pointer overflow-hidden rounded-md bg-card ring-1 ring-border transition-shadow select-none group-hover/card:ring-foreground/30 data-active:ring-2 data-active:ring-primary",
           "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] group-focus-visible/grid:data-cursor:after:outline-3 group-focus-visible/grid:data-cursor:after:-outline-offset-3 group-focus-visible/grid:data-cursor:after:outline-solid group-focus-visible/grid:data-cursor:after:outline-focus-ring",
         )}
       >
@@ -200,30 +143,17 @@ function CardView({ item, kind, id, index, active, cursor, mismatch, width, onAp
         ) : null}
       </div>
       <HoverActions
-        item={item}
-        kind={kind}
-        index={index}
-        onAction={onAction}
-        variant="card"
-        className={cn(
-          "absolute top-1.5 right-1.5 flex flex-col gap-1 opacity-0 transition-opacity duration-150",
-          // invisible buttons must not take clicks meant for the card
-          "pointer-events-none group-hover/card:pointer-events-auto group-hover/card:opacity-100 group-focus-visible/grid:group-data-cursor/card:pointer-events-auto group-focus-visible/grid:group-data-cursor/card:opacity-100",
-          "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
-        )}
+        item={item} kind={kind} index={index} onAction={onAction} variant="card"
+        className="pointer-events-none absolute top-1.5 right-1.5 flex flex-col gap-1 opacity-0 transition-opacity duration-150 group-hover/card:pointer-events-auto group-hover/card:opacity-100 group-focus-visible/grid:group-data-cursor/card:pointer-events-auto group-focus-visible/grid:group-data-cursor/card:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
       />
     </div>
   )
 }
 
-function formatDate(seconds: number | null | undefined, locale: string): string | null {
-  if (!seconds) return null
-  return new Date(seconds * 1000).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" })
-}
-
 function RowView({ item, kind, id, index, active, cursor, mismatch, onApply, onAction }: CardProps) {
   const { i18n } = useTranslation()
   const archLabel = useArchLabel()
+  const date = item.mtime ? new Date(item.mtime * 1000).toLocaleDateString(i18n.language, { year: "numeric", month: "short", day: "numeric" }) : ""
   return (
     <div role="none" data-cursor={cursor || undefined} className="group/row relative size-full">
       <div
@@ -234,13 +164,8 @@ function RowView({ item, kind, id, index, active, cursor, mismatch, onApply, onA
         data-cursor={cursor || undefined}
         data-active={active || undefined}
         onClick={() => onApply(item, index)}
-        onContextMenu={contextMenu(onAction, item, index)}
-        className={cn(
-          "flex size-full cursor-pointer items-center gap-3 rounded-lg px-2 transition-colors select-none group-hover/row:bg-muted",
-          // inset: the first row sits on the scroller's top edge, which would clip a ring outside it; a keyboard
-          // cursor, drawn while the grid has the keyboard focus
-          "group-focus-visible/grid:data-cursor:bg-accent group-focus-visible/grid:data-cursor:ring-3 group-focus-visible/grid:data-cursor:ring-focus-ring group-focus-visible/grid:data-cursor:ring-inset",
-        )}
+        onContextMenu={onCtx(onAction, item, index)}
+        className="flex size-full cursor-pointer items-center gap-3 rounded-lg px-2 transition-colors select-none group-hover/row:bg-muted group-focus-visible/grid:data-cursor:bg-accent group-focus-visible/grid:data-cursor:ring-3 group-focus-visible/grid:data-cursor:ring-focus-ring group-focus-visible/grid:data-cursor:ring-inset"
       >
         <div className="relative size-10 shrink-0">
           <Preview item={item} width={48} rounded="rounded-md" className={cn("absolute inset-0", mismatch && "opacity-70 saturate-50")} />
@@ -263,30 +188,16 @@ function RowView({ item, kind, id, index, active, cursor, mismatch, onApply, onA
           ) : null}
         </div>
         <span className="hidden w-16 shrink-0 text-right text-xs text-muted-foreground tabular-nums @lg:block">{formatBytes(item.size) ?? ""}</span>
-        <span className="hidden w-24 shrink-0 text-right text-xs text-muted-foreground tabular-nums @xl:block">{formatDate(item.mtime, i18n.language) ?? ""}</span>
+        <span className="hidden w-24 shrink-0 text-right text-xs text-muted-foreground tabular-nums @xl:block">{date}</span>
         <StateText active={active} kind={kind} mismatch={mismatch} />
       </div>
       <HoverActions
-        item={item}
-        kind={kind}
-        index={index}
-        onAction={onAction}
-        variant="row"
-        // over the size and date columns, like mail rows: hover shows the actions in their place
-        className={cn(
-          "pointer-events-none absolute inset-y-1 right-1 flex items-center gap-0.5 rounded-md bg-muted pl-1.5 opacity-0 transition-opacity",
-          "group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-visible/grid:group-data-cursor/row:pointer-events-auto group-focus-visible/grid:group-data-cursor/row:bg-accent group-focus-visible/grid:group-data-cursor/row:opacity-100",
-          "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100",
-        )}
+        item={item} kind={kind} index={index} onAction={onAction} variant="row"
+        className="pointer-events-none absolute inset-y-1 right-1 flex items-center gap-0.5 rounded-md bg-muted pl-1.5 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-visible/grid:group-data-cursor/row:pointer-events-auto group-focus-visible/grid:group-data-cursor/row:bg-accent group-focus-visible/grid:group-data-cursor/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100"
       />
     </div>
   )
 }
 
-/*
- * Memoised: the virtualized grid renders again on every scroll frame, and only the cards of
- * rows coming into view are new; the others keep their props (NetworkGrid passes stable
- * callbacks) and are skipped.
- */
 export const NetworkCard = memo(CardView)
 export const NetworkRow = memo(RowView)

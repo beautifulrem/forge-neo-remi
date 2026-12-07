@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetMockNetworks } from "@/api/mock/networks"
 import { queryClient } from "@/api/queries"
 import { getFormStore } from "@/ui/form-store"
-import { gridLayout, MAX_MOUNTED, moveIndex } from "./grid-layout"
+import { gridLayout, MAX_MOUNTED, moveIndex } from "./actions"
 import { DEFAULT_SURFACE, useNetworksUi } from "./store"
 import { layout, listCalls, mockApi, renderBrowser, seedBootstrap, slow } from "@/test/networks-helpers"
 

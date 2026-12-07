@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { draftFrom, patchFrom } from "./metadata-draft"
+import { draftFrom, patchFrom } from "./actions"
 
 const ALL = ["description", "sd version", "vae_te", "activation text", "preferred weight", "negative text", "tags", "notes"]
 

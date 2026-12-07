@@ -13,7 +13,7 @@ import { POPUP_SURFACE_CLASS } from "@/components/ui/popup-styles"
 import { finalFocus } from "@/components/ui/final-focus"
 import { cn } from "@/lib/utils"
 import { useCollisionPadding } from "@/lib/safe-area"
-import { isEditable, type MenuAnchor } from "./items"
+import { isEditable, type MenuAnchor } from "./actions"
 
 export type MenuCommand = "apply" | "metadata" | "edit" | "preview" | "copy" | "folder"
 

@@ -3,7 +3,7 @@ import { useState } from "react"
 import { describe, expect, it, vi } from "vitest"
 import type { NetworkItem, NetworkKind } from "@/api/types"
 import { ItemMenu } from "./ItemMenu"
-import type { MenuAnchor } from "./items"
+import type { MenuAnchor } from "./actions"
 
 const KIND: NetworkKind = { id: "lora", title: "LoRA", action: "prompt", negative: true, fields: ["description"], builtin: true }
 const item = (extra: Partial<NetworkItem> = {}): NetworkItem => ({ name: "ink", title: "ink", kind: "lora", path: "ink.safetensors", folder: "", tags: [], preferred_modules: [], search_terms: [], editable: true, hidden: false, ...extra })
