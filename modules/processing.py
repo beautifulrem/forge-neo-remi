@@ -261,9 +261,6 @@ class StableDiffusionProcessing:
 
     is_api: bool = field(default=False, init=False)
 
-    latents_after_sampling = []
-    pixels_after_sampling = []
-
     def clear_prompt_cache(self):
         self.cached_c = [None, None, None]
         self.cached_uc = [None, None, None]
@@ -349,14 +346,21 @@ class StableDiffusionProcessing:
         self.is_using_inpainting_conditioning = self.sd_model.is_inpaint
         return txt2img_image_conditioning(self.sd_model, x, width or self.width, height or self.height)
 
-    def depth2img_image_conditioning(self, *args, **kwargs):
-        raise NotImplementedError
+    def _prepare_before_sampling(self, x, noise, conditioning, unconditional_conditioning, *, for_hr: bool = False):
+        self.sd_model.forge_objects = self.sd_model.forge_objects_after_applying_lora.shallow_copy()
+        apply_token_merging(self.sd_model, self.get_token_merging_ratio(for_hr=for_hr))
+        if self.scripts is not None:
+            self.scripts.process_before_every_sampling(self, x=x, noise=noise, c=conditioning, uc=unconditional_conditioning)
+        if self.modified_noise is not None:
+            noise = self.modified_noise
+            self.modified_noise = None
+        return noise
 
-    def edit_image_conditioning(self, *args, **kwargs):
-        raise NotImplementedError
-
-    def unclip_image_conditioning(self, *args, **kwargs):
-        raise NotImplementedError
+    def _encode_images_tensor(self, image_tensor: torch.Tensor, *, sd_model=None):
+        image_tensor = image_tensor.to(shared.device, dtype=torch.float32)
+        if opts.sd_vae_encode_method != "Full":
+            self.extra_generation_params["VAE Encoder"] = opts.sd_vae_encode_method
+        return images_tensor_to_samples(image_tensor, approximation_indexes.get(opts.sd_vae_encode_method), sd_model)
 
     def inpainting_image_conditioning(self, source_image, latent_image, image_mask=None, round_image_mask=True):
         self.is_using_inpainting_conditioning = True
@@ -648,6 +652,22 @@ class Processed:
 
     def get_token_merging_ratio(self, for_hr=False):
         return self.token_merging_ratio_hr if for_hr else self.token_merging_ratio
+
+
+def _stack_decoded_to_unit_range(samples) -> torch.Tensor:
+    return torch.clamp((torch.stack(samples).float() + 1.0) / 2.0, min=0.0, max=1.0)
+
+
+def _tensor_to_uint8_hwc(x_sample: torch.Tensor) -> np.ndarray:
+    return (255.0 * np.moveaxis(x_sample.cpu().numpy(), 0, 2)).astype(np.uint8)
+
+
+def _resize_latent(latent: torch.Tensor, size: tuple[int, int], *, mode: str, antialias: bool = False) -> torch.Tensor:
+    is_5d = latent.ndim == 5
+    if is_5d:
+        latent = latent.squeeze(2)
+    latent = torch.nn.functional.interpolate(latent, size=size, mode=mode, antialias=antialias)
+    return latent.unsqueeze(2) if is_5d else latent
 
 
 def create_random_tensors(shape, seeds, subseeds=None, subseed_strength=0.0, seed_resize_from_h=0, seed_resize_from_w=0, p=None):
@@ -1092,7 +1112,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                 shared.state.job = f"Batch {n+1} out of {p.n_iter}"
 
             sigmas_backup = None
-            if (opts.sd_noise_schedule == "Zero Terminal SNR" or getattr(p.sd_model.model_config, "ztsnr", False)) and p is not None:
+            if opts.sd_noise_schedule == "Zero Terminal SNR" or getattr(p.sd_model.model_config, "ztsnr", False):
                 p.extra_generation_params["Noise Schedule"] = "Zero Terminal SNR"
                 sigmas_backup = p.sd_model.forge_objects.unet.model.predictor.sigmas
                 p.sd_model.forge_objects.unet.model.predictor.set_sigmas(rescale_zero_terminal_snr_sigmas(p.sd_model.forge_objects.unet.model.predictor.sigmas))
@@ -1117,8 +1137,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                     p.extra_generation_params["VAE Decoder"] = opts.sd_vae_decode_method
                 x_samples_ddim = decode_latent_batch(p.sd_model, samples_ddim, target_device=devices.cpu, check_for_nans=True)
 
-            x_samples_ddim = torch.stack(x_samples_ddim).float()
-            x_samples_ddim = torch.clamp((x_samples_ddim + 1.0) / 2.0, min=0.0, max=1.0)
+            x_samples_ddim = _stack_decoded_to_unit_range(x_samples_ddim)
 
             if len(x_samples_ddim.shape) == 5:
                 x_samples_ddim = x_samples_ddim.reshape(-1, *x_samples_ddim.shape[-3:])
@@ -1154,8 +1173,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
 
             for i, x_sample in enumerate(x_samples_ddim):
                 p.batch_index = i
-                x_sample = 255.0 * np.moveaxis(x_sample.cpu().numpy(), 0, 2)
-                x_sample = x_sample.astype(np.uint8)
+                x_sample = _tensor_to_uint8_hwc(x_sample)
                 if _is_video:
                     frames.append(x_sample)
 
@@ -1208,10 +1226,10 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                     p.scripts.postprocess_image_after_composite(p, pp)
                     image = pp.image
 
-                if save_samples:
-                    images.save_image(image, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=infotext(i), p=p)
-
                 text = infotext(i)
+                if save_samples:
+                    images.save_image(image, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=text, p=p)
+
                 infotexts.append(text)
                 if opts.enable_pnginfo:
                     image.info["parameters"] = text
@@ -1221,14 +1239,14 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                     if opts.return_mask or opts.save_mask:
                         image_mask = mask_for_overlay.convert("RGB")
                         if save_samples and opts.save_mask:
-                            images.save_image(image_mask, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=infotext(i), p=p, suffix="-mask")
+                            images.save_image(image_mask, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=text, p=p, suffix="-mask")
                         if opts.return_mask:
                             output_images.append(image_mask)
 
                     if opts.return_mask_composite or opts.save_mask_composite:
                         image_mask_composite = Image.composite(original_denoised_image.convert("RGBA").convert("RGBa"), Image.new("RGBa", image.size), images.resize_image(2, mask_for_overlay, image.width, image.height).convert("L")).convert("RGBA")
                         if save_samples and opts.save_mask_composite:
-                            images.save_image(image_mask_composite, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=infotext(i), p=p, suffix="-mask-composite")
+                            images.save_image(image_mask_composite, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=text, p=p, suffix="-mask-composite")
                         if opts.return_mask_composite:
                             output_images.append(image_mask_composite)
 
@@ -1238,15 +1256,15 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
 
             del x_samples_ddim
 
-            devices.torch_gc()
+            if n + 1 < p.n_iter:
+                devices.torch_gc()
 
             if n == 0 and not cmd_opts.no_prompt_history:
                 with open(os.path.join(paths.data_path, "params.txt"), "w", encoding="utf8") as file:
-                    processed = Processed(p, [])
-                    file.write(processed.infotext(p, 0))
+                    file.write(create_infotext(p, p.all_prompts, p.all_seeds, p.all_subseeds, comments=[], position_in_batch=0, iteration=0))
 
         if not infotexts:
-            infotexts.append(Processed(p, []).infotext(p, 0))
+            infotexts.append(create_infotext(p, p.all_prompts, p.all_seeds, p.all_subseeds, comments=[], position_in_batch=0, iteration=0))
 
         p.color_corrections = None
 
@@ -1254,16 +1272,16 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
         unwanted_grid_because_of_img_count = len(output_images) < 2 and opts.grid_only_if_multiple
         if (opts.return_grid or opts.grid_save) and not p.do_not_save_grid and not unwanted_grid_because_of_img_count:
             grid = images.image_grid(output_images, p.batch_size)
+            grid_text = infotext(use_main_prompt=True)
 
             if opts.return_grid:
-                text = infotext(use_main_prompt=True)
-                infotexts.insert(0, text)
+                infotexts.insert(0, grid_text)
                 if opts.enable_pnginfo:
-                    grid.info["parameters"] = text
+                    grid.info["parameters"] = grid_text
                 output_images.insert(0, grid)
                 index_of_first_image = 1
             if opts.grid_save:
-                images.save_image(grid, p.outpath_grids, "grid", p.all_seeds[0], p.all_prompts[0], opts.grid_format, info=infotext(use_main_prompt=True), short_filename=not opts.grid_extended_filename, p=p, grid=True)
+                images.save_image(grid, p.outpath_grids, "grid", p.all_seeds[0], p.all_prompts[0], opts.grid_format, info=grid_text, short_filename=not opts.grid_extended_filename, p=p, grid=True)
 
     if not p.disable_extra_networks and p.extra_network_data:
         extra_networks.deactivate(p, p.extra_network_data)
@@ -1427,7 +1445,7 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
                 self.hr_scheduler = self.scheduler
 
             self.latent_scale_mode = shared.latent_upscale_modes.get(self.hr_upscaler, None) if self.hr_upscaler is not None else shared.latent_upscale_modes.get(shared.latent_upscale_default_mode, "nearest")
-            if self.enable_hr and self.latent_scale_mode is None:
+            if self.latent_scale_mode is None:
                 if not any(x.name == self.hr_upscaler for x in shared.sd_upscalers):
                     raise ValueError(f'Could not find upscaler named "{self.hr_upscaler}"')
 
@@ -1450,25 +1468,14 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
 
         if self.firstpass_image is not None and self.enable_hr:
             # here we don't need to generate image, we just take self.firstpass_image and prepare it for hires fix
+            image = np.moveaxis(np.array(self.firstpass_image).astype(np.float32) / 255.0, 2, 0)
+            image_batch = torch.from_numpy(np.expand_dims(image, axis=0))
 
             if self.latent_scale_mode is None:
-                image = np.array(self.firstpass_image).astype(np.float32) / 255.0 * 2.0 - 1.0
-                image = np.moveaxis(image, 2, 0)
-
                 samples = None
-                decoded_samples = torch.asarray(np.expand_dims(image, 0))
-                decoded_samples = torch.clamp((decoded_samples + 1.0) / 2.0, min=0.0, max=1.0)
-
+                decoded_samples = torch.clamp(image_batch, min=0.0, max=1.0)
             else:
-                image = np.array(self.firstpass_image).astype(np.float32) / 255.0
-                image = np.moveaxis(image, 2, 0)
-                image = torch.from_numpy(np.expand_dims(image, axis=0))
-                image = image.to(shared.device, dtype=torch.float32)
-
-                if opts.sd_vae_encode_method != "Full":
-                    self.extra_generation_params["VAE Encoder"] = opts.sd_vae_encode_method
-
-                samples = images_tensor_to_samples(image, approximation_indexes.get(opts.sd_vae_encode_method), self.sd_model)
+                samples = self._encode_images_tensor(image_batch, sd_model=self.sd_model)
                 self.sd_model.ini_latent = None  # Edit Model
                 decoded_samples = None
                 devices.torch_gc()
@@ -1480,15 +1487,7 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
             if shared.sd_model.is_wan and args.dynamic_args.wan:  # enforce batch_size of 1
                 x = x[0].unsqueeze(0)
 
-            self.sd_model.forge_objects = self.sd_model.forge_objects_after_applying_lora.shallow_copy()
-            apply_token_merging(self.sd_model, self.get_token_merging_ratio())
-
-            if self.scripts is not None:
-                self.scripts.process_before_every_sampling(self, x=x, noise=x, c=conditioning, uc=unconditional_conditioning)
-
-            if self.modified_noise is not None:
-                x = self.modified_noise
-                self.modified_noise = None
+            x = self._prepare_before_sampling(x, x, conditioning, unconditional_conditioning)
 
             samples = self.sampler.sample(self, x, conditioning, unconditional_conditioning, image_conditioning=self.txt2img_image_conditioning(x))
             del x
@@ -1499,9 +1498,7 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
             devices.torch_gc()
 
             if self.latent_scale_mode is None:
-                decoded_samples = decode_latent_batch(self.sd_model, samples, target_device=devices.cpu, check_for_nans=True)
-                decoded_samples = torch.stack(decoded_samples).float()
-                decoded_samples = torch.clamp((decoded_samples + 1.0) / 2.0, min=0.0, max=1.0)
+                decoded_samples = _stack_decoded_to_unit_range(decode_latent_batch(self.sd_model, samples, target_device=devices.cpu, check_for_nans=True))
             else:
                 decoded_samples = None
 
@@ -1582,13 +1579,7 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
             for i in range(samples.shape[0]):
                 save_intermediate(samples, i)
 
-            if _5d := (len(samples.shape) == 5):
-                samples = samples.squeeze(2)
-
-            samples = torch.nn.functional.interpolate(samples, size=(target_height // opt_f, target_width // opt_f), mode=self.latent_scale_mode["mode"], antialias=self.latent_scale_mode["antialias"])
-
-            if _5d:
-                samples = samples.unsqueeze(2)
+            samples = _resize_latent(samples, (target_height // opt_f, target_width // opt_f), mode=self.latent_scale_mode["mode"], antialias=self.latent_scale_mode["antialias"])
 
             # Avoid making the inpainting conditioning unless necessary as
             # this does need some extra compute to decode / encode the image again.
@@ -1602,9 +1593,7 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
 
             batch_images = []
             for i, x_sample in enumerate(decoded_samples):
-                x_sample = 255.0 * np.moveaxis(x_sample.cpu().numpy(), 0, 2)
-                x_sample = x_sample.astype(np.uint8)
-                image = Image.fromarray(x_sample)
+                image = Image.fromarray(_tensor_to_uint8_hwc(x_sample))
 
                 save_intermediate(image, i)
 
@@ -1614,14 +1603,9 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
                 batch_images.append(image)
 
             decoded_samples = torch.from_numpy(np.array(batch_images))
+            samples = self._encode_images_tensor(decoded_samples)
             decoded_samples = decoded_samples.to(shared.device, dtype=torch.float32)
-
-            if opts.sd_vae_encode_method != "Full":
-                self.extra_generation_params["VAE Encoder"] = opts.sd_vae_encode_method
-
-            samples = images_tensor_to_samples(decoded_samples, approximation_indexes.get(opts.sd_vae_encode_method))
             self.sd_model.ini_latent = None  # Edit Model
-            devices.torch_gc()
 
             image_conditioning = self.img2img_image_conditioning(decoded_samples, samples)
 
@@ -1647,15 +1631,7 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
         if self.scripts is not None:
             self.scripts.before_hr(self)
 
-        self.sd_model.forge_objects = self.sd_model.forge_objects_after_applying_lora.shallow_copy()
-        apply_token_merging(self.sd_model, self.get_token_merging_ratio(for_hr=True))
-
-        if self.scripts is not None:
-            self.scripts.process_before_every_sampling(self, x=samples, noise=noise, c=self.hr_c, uc=self.hr_uc)
-
-        if self.modified_noise is not None:
-            noise = self.modified_noise
-            self.modified_noise = None
+        noise = self._prepare_before_sampling(samples, noise, self.hr_c, self.hr_uc, for_hr=True)
 
         samples = self.sampler.sample_img2img(self, samples, noise, self.hr_c, self.hr_uc, steps=self.hr_second_pass_steps or self.steps, image_conditioning=image_conditioning)
 
@@ -1899,10 +1875,9 @@ class StableDiffusionProcessingImg2Img(StableDiffusionProcessing):
         imgs = []
 
         for img in self.init_images:
-            self.init_img_hash = hashlib.md5(img.tobytes()).hexdigest()
-
-            # Save init image
+            # Save init image (MD5 hash is only used when save_init_img is enabled)
             if opts.save_init_img:
+                self.init_img_hash = hashlib.md5(img.tobytes()).hexdigest()
                 images.save_image(img, path=opts.outdir_init_images, basename=None, forced_filename=self.init_img_hash, save_to_dirs=False, existing_info=img.info)
 
             preserve_rgba = bool(args.dynamic_args.qwen21) and (img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info))
@@ -1971,11 +1946,7 @@ class StableDiffusionProcessingImg2Img(StableDiffusionProcessing):
         else:
             raise RuntimeError(f"bad number of images passed: {len(imgs)}; expecting {self.batch_size} or less")
 
-        image = torch.from_numpy(batch_images)
-        image = image.to(shared.device, dtype=torch.float32)
-
-        if opts.sd_vae_encode_method != "Full":
-            self.extra_generation_params["VAE Encoder"] = opts.sd_vae_encode_method
+        image = torch.from_numpy(batch_images).to(shared.device, dtype=torch.float32)
 
         if callable(set_edit_mask := getattr(self.sd_model, "set_edit_mask", None)):
             # Fibo-Edit's native mask: the masked area of the image to edit, painted gray before the VAE
@@ -1984,21 +1955,16 @@ class StableDiffusionProcessingImg2Img(StableDiffusionProcessing):
                 edit_mask = images.resize_image(2, edit_mask.resize(_image_size).crop(crop_region), self.width, self.height)
             set_edit_mask(None if edit_mask is None else torch.from_numpy(np.array(edit_mask, dtype=np.float32) / 255.0))
 
-        self.init_latent = images_tensor_to_samples(image, approximation_indexes.get(opts.sd_vae_encode_method), self.sd_model)
+        self.init_latent = self._encode_images_tensor(image, sd_model=self.sd_model)
         devices.torch_gc()
 
         if self.resize_mode == 3:
-            if _5d := (self.init_latent.ndim == 5):
-                self.init_latent = self.init_latent.squeeze(2)
-            self.init_latent = torch.nn.functional.interpolate(self.init_latent, size=(self.height // opt_f, self.width // opt_f), mode="bilinear")
-            if _5d:
-                self.init_latent = self.init_latent.unsqueeze(2)
+            self.init_latent = _resize_latent(self.init_latent, (self.height // opt_f, self.width // opt_f), mode="bilinear")
 
         if image_mask is not None:
             init_mask = latent_mask
-            latmask = init_mask.convert("RGB").resize((self.init_latent.shape[-1], self.init_latent.shape[-2]))
-            latmask = np.moveaxis(np.array(latmask, dtype=np.float32), 2, 0) / 255
-            latmask = latmask[0]
+            mask_plane = init_mask.getchannel(0) if init_mask.mode in ("RGB", "RGBA") else init_mask.convert("L")
+            latmask = np.array(mask_plane.resize((self.init_latent.shape[-1], self.init_latent.shape[-2])), dtype=np.float32) / 255.0
             if self.mask_round:
                 latmask = np.around(latmask)
             latmask = np.tile(latmask[None], (self.init_latent.shape[1], 1, 1))
@@ -2041,15 +2007,7 @@ class StableDiffusionProcessingImg2Img(StableDiffusionProcessing):
             self.extra_generation_params["Noise multiplier"] = self.initial_noise_multiplier
             x *= self.initial_noise_multiplier
 
-        self.sd_model.forge_objects = self.sd_model.forge_objects_after_applying_lora.shallow_copy()
-        apply_token_merging(self.sd_model, self.get_token_merging_ratio())
-
-        if self.scripts is not None:
-            self.scripts.process_before_every_sampling(self, x=self.init_latent, noise=x, c=conditioning, uc=unconditional_conditioning)
-
-        if self.modified_noise is not None:
-            x = self.modified_noise
-            self.modified_noise = None
+        x = self._prepare_before_sampling(self.init_latent, x, conditioning, unconditional_conditioning)
 
         samples = self.sampler.sample_img2img(self, self.init_latent, x, conditioning, unconditional_conditioning, image_conditioning=self.image_conditioning)
 

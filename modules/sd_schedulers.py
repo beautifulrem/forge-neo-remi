@@ -65,11 +65,7 @@ def uniform(n, sigma_min, sigma_max, inner_model, device):
 
 
 def sgm_uniform(n, sigma_min, sigma_max, inner_model, device):
-    start = inner_model.sigma_to_t(torch.tensor(sigma_max))
-    end = inner_model.sigma_to_t(torch.tensor(sigma_min))
-    sigs = [inner_model.t_to_sigma(ts) for ts in torch.linspace(start, end, n + 1)[:-1]]
-    sigs += [0.0]
-    return torch.FloatTensor(sigs).to(device)
+    return normal_scheduler(n, sigma_min, sigma_max, inner_model, device, sgm=True)
 
 
 def _loglinear_interp(t_steps, num_steps):
@@ -88,7 +84,7 @@ def get_align_your_steps_sigmas(n, sigma_min, sigma_max, device):
     """https://research.nvidia.com/labs/toronto-ai/AlignYourSteps/howto.html"""
 
     if shared.sd_model.is_sdxl:
-        sigmas = sigmas = [sigma_max, sigma_max / 2.314, sigma_max / 3.875, sigma_max / 6.701, sigma_max / 10.89, sigma_max / 16.954, sigma_max / 26.333, sigma_max / 38.46, sigma_max / 62.457, sigma_max / 129.336, 0.029]
+        sigmas = [sigma_max, sigma_max / 2.314, sigma_max / 3.875, sigma_max / 6.701, sigma_max / 10.89, sigma_max / 16.954, sigma_max / 26.333, sigma_max / 38.46, sigma_max / 62.457, sigma_max / 129.336, 0.029]
     else:
         # Default to SD 1.5 sigmas.
         sigmas = [sigma_max, sigma_max / 2.257, sigma_max / 3.785, sigma_max / 5.418, sigma_max / 7.749, sigma_max / 10.469, sigma_max / 15.176, sigma_max / 22.415, sigma_max / 36.629, sigma_max / 96.151, 0.029]

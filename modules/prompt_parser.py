@@ -44,6 +44,57 @@ def is_json_object_prompt(prompt: str) -> bool:
     return isinstance(value, dict)
 
 
+class _CollectSteps(lark.Visitor):
+    def __init__(self, steps: int, int_offset: int, flt_offset: float, res: list[int]):
+        self.steps = steps
+        self.int_offset = int_offset
+        self.flt_offset = flt_offset
+        self.res = res
+
+    def scheduled(self, tree):
+        s = tree.children[-2]
+        v = float(s)
+        if "." in s:
+            v = (v - self.flt_offset) * self.steps
+        else:
+            v = v - self.int_offset
+        tree.children[-2] = min(self.steps, int(v))
+        if tree.children[-2] >= 1:
+            self.res.append(tree.children[-2])
+
+    def alternate(self, tree):
+        self.res.extend(range(1, self.steps + 1))
+
+
+class _AtStep(lark.Transformer):
+    def __init__(self, step: int):
+        self.step = step
+
+    def scheduled(self, args):
+        before, after, _, when, _ = args
+        yield before or () if self.step <= when else after
+
+    def alternate(self, args):
+        args = ["" if not arg else arg for arg in args]
+        yield args[(self.step - 1) % len(args)]
+
+    def start(self, args):
+        def flatten(x):
+            if isinstance(x, str):
+                yield x
+            else:
+                for gen in x:
+                    yield from flatten(gen)
+
+        return "".join(flatten(args))
+
+    def plain(self, args):
+        yield args[0].value
+
+    def __default__(self, data, children, meta):
+        yield from children
+
+
 def get_learned_conditioning_prompt_schedules(prompts: SdConditioning | list[str], base_steps: int, hires_steps: int = None):
     r"""
     >>> g = lambda p: get_learned_conditioning_prompt_schedules([p], 10)[0]
@@ -89,68 +140,16 @@ def get_learned_conditioning_prompt_schedules(prompts: SdConditioning | list[str
         flt_offset = 1.0
         steps = hires_steps
 
-    def collect_steps(steps, tree):
-        res = [steps]
-
-        class CollectSteps(lark.Visitor):
-            def scheduled(self, tree):
-                s = tree.children[-2]
-                v = float(s)
-                if "." in s:
-                    v = (v - flt_offset) * steps
-                else:
-                    v = v - int_offset
-                tree.children[-2] = min(steps, int(v))
-                if tree.children[-2] >= 1:
-                    res.append(tree.children[-2])
-
-            def alternate(self, tree):
-                res.extend(range(1, steps + 1))
-
-        CollectSteps().visit(tree)
-        return sorted(set(res))
-
-    def at_step(step, tree):
-        class AtStep(lark.Transformer):
-            def scheduled(self, args):
-                before, after, _, when, _ = args
-                yield before or () if step <= when else after
-
-            def alternate(self, args):
-                args = ["" if not arg else arg for arg in args]
-                yield args[(step - 1) % len(args)]
-
-            def start(self, args):
-                def flatten(x):
-                    if isinstance(x, str):
-                        yield x
-                    else:
-                        for gen in x:
-                            yield from flatten(gen)
-
-                return "".join(flatten(args))
-
-            def plain(self, args):
-                yield args[0].value
-
-            def __default__(self, data, children, meta):
-                for child in children:
-                    yield child
-
-        return AtStep().transform(tree)
-
     def get_schedule(prompt):
-        if is_json_object_prompt(prompt):
+        if "[" not in prompt or is_json_object_prompt(prompt):
             return [[steps, prompt]]
         try:
             tree = schedule_parser.parse(prompt)
         except lark.exceptions.LarkError:
-            if 0:
-                import traceback
-
-                traceback.print_exc()
             return [[steps, prompt]]
-        return [[t, at_step(t, tree)] for t in collect_steps(steps, tree)]
+        res = [steps]
+        _CollectSteps(steps, int_offset, flt_offset, res).visit(tree)
+        return [[t, _AtStep(t).transform(tree)] for t in sorted(set(res))]
 
     promptdict = {prompt: get_schedule(prompt) for prompt in set(prompts)}
     return [promptdict[prompt] for prompt in prompts]

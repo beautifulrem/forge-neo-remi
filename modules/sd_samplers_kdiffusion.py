@@ -1,4 +1,3 @@
-import inspect
 import logging
 
 import k_diffusion
@@ -177,12 +176,40 @@ class KDiffusionSampler(sd_samplers_common.Sampler):
 
         return sigmas.cpu()
 
+    def _run_sampling(self, p, unet_patcher, x_in, x_noise_ref, sigmas, extra_params_kwargs, launch_steps, conditioning, unconditional_conditioning, image_conditioning):
+        if self.config.options.get("brownian_noise", False):
+            extra_params_kwargs["noise_sampler"] = self.create_noise_sampler(x_noise_ref, sigmas, p)
+
+        if self.config.options.get("solver_type", None) == "heun":
+            extra_params_kwargs["solver_type"] = "heun"
+
+        self.sampler_extra_args = {
+            "cond": conditioning,
+            "image_cond": image_conditioning,
+            "uncond": unconditional_conditioning,
+            "cond_scale": p.cfg_scale,
+            "s_min_uncond": self.s_min_uncond,
+        }
+
+        p.sd_model.forge_objects.unet.model_options["transformer_options"]["sampling_sigmas"] = sigmas
+
+        samples = self.launch_sampling(
+            launch_steps,
+            lambda: self.func(self.model_wrap_cfg, x_in, extra_args=self.sampler_extra_args, disable=False, callback=self.callback_state, **extra_params_kwargs),
+        )
+
+        self.add_infotext(p)
+
+        sampling_cleanup(unet_patcher)
+
+        return samples
+
     def sample_img2img(self, p, x, noise, conditioning, unconditional_conditioning, steps=None, image_conditioning=None):
         if getattr(p, "denoising_strength", 1.0) <= 0:
             return x
 
         unet_patcher = self.model_wrap.inner_model.forge_objects.unet
-        sampling_prepare(self.model_wrap.inner_model.forge_objects.unet, x=x)
+        sampling_prepare(unet_patcher, x=x)
 
         steps, t_enc = sd_samplers_common.setup_img2img_steps(p, steps)
 
@@ -203,7 +230,7 @@ class KDiffusionSampler(sd_samplers_common.Sampler):
             xi += noise * opts.img2img_extra_noise
 
         extra_params_kwargs = self.initialize(p)
-        parameters = inspect.signature(self.func).parameters
+        parameters = self._func_parameters()
 
         if "sigma_min" in parameters:
             ## last sigma is zero which isn't allowed by DPM Fast & Adaptive so taking value before last
@@ -217,38 +244,12 @@ class KDiffusionSampler(sd_samplers_common.Sampler):
         if "sigmas" in parameters:
             extra_params_kwargs["sigmas"] = sigma_sched
 
-        if self.config.options.get("brownian_noise", False):
-            noise_sampler = self.create_noise_sampler(x, sigmas, p)
-            extra_params_kwargs["noise_sampler"] = noise_sampler
-
-        if self.config.options.get("solver_type", None) == "heun":
-            extra_params_kwargs["solver_type"] = "heun"
-
         self.model_wrap_cfg.init_latent = x
-        self.sampler_extra_args = {
-            "cond": conditioning,
-            "image_cond": image_conditioning,
-            "uncond": unconditional_conditioning,
-            "cond_scale": p.cfg_scale,
-            "s_min_uncond": self.s_min_uncond,
-        }
-
-        p.sd_model.forge_objects.unet.model_options["transformer_options"]["sampling_sigmas"] = sigmas
-
-        samples = self.launch_sampling(
-            t_enc + 1,
-            lambda: self.func(self.model_wrap_cfg, xi, extra_args=self.sampler_extra_args, disable=False, callback=self.callback_state, **extra_params_kwargs),
-        )
-
-        self.add_infotext(p)
-
-        sampling_cleanup(unet_patcher)
-
-        return samples
+        return self._run_sampling(p, unet_patcher, xi, x, sigmas, extra_params_kwargs, t_enc + 1, conditioning, unconditional_conditioning, image_conditioning)
 
     def sample(self, p, x, conditioning, unconditional_conditioning, steps=None, image_conditioning=None):
         unet_patcher = self.model_wrap.inner_model.forge_objects.unet
-        sampling_prepare(self.model_wrap.inner_model.forge_objects.unet, x=x)
+        sampling_prepare(unet_patcher, x=x)
 
         steps = steps or p.steps
 
@@ -260,7 +261,7 @@ class KDiffusionSampler(sd_samplers_common.Sampler):
         x = self.model_wrap.predictor.noise_scaling(sigmas[0], x, torch.zeros_like(x), max_denoise=opts.sgm_noise_multiplier)
 
         extra_params_kwargs = self.initialize(p)
-        parameters = inspect.signature(self.func).parameters
+        parameters = self._func_parameters()
 
         if "n" in parameters:
             extra_params_kwargs["n"] = steps
@@ -272,30 +273,4 @@ class KDiffusionSampler(sd_samplers_common.Sampler):
         if "sigmas" in parameters:
             extra_params_kwargs["sigmas"] = sigmas
 
-        if self.config.options.get("brownian_noise", False):
-            noise_sampler = self.create_noise_sampler(x, sigmas, p)
-            extra_params_kwargs["noise_sampler"] = noise_sampler
-
-        if self.config.options.get("solver_type", None) == "heun":
-            extra_params_kwargs["solver_type"] = "heun"
-
-        self.sampler_extra_args = {
-            "cond": conditioning,
-            "image_cond": image_conditioning,
-            "uncond": unconditional_conditioning,
-            "cond_scale": p.cfg_scale,
-            "s_min_uncond": self.s_min_uncond,
-        }
-
-        p.sd_model.forge_objects.unet.model_options["transformer_options"]["sampling_sigmas"] = sigmas
-
-        samples = self.launch_sampling(
-            steps,
-            lambda: self.func(self.model_wrap_cfg, x, extra_args=self.sampler_extra_args, disable=False, callback=self.callback_state, **extra_params_kwargs),
-        )
-
-        self.add_infotext(p)
-
-        sampling_cleanup(unet_patcher)
-
-        return samples
+        return self._run_sampling(p, unet_patcher, x, x, sigmas, extra_params_kwargs, steps, conditioning, unconditional_conditioning, image_conditioning)

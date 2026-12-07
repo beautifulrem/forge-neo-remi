@@ -465,6 +465,13 @@ class Sampler:
     def number_of_needed_noises(self, p):
         return p.steps
 
+    def _func_parameters(self):
+        cached = getattr(self, "_cached_func_params", None)
+        if cached is None or cached[0] is not self.func:
+            cached = (self.func, inspect.signature(self.func).parameters)
+            self._cached_func_params = cached
+        return cached[1]
+
     def initialize(self, p) -> dict:
         self.p = p
         self.model_wrap_cfg.p = p
@@ -477,12 +484,13 @@ class Sampler:
 
         k_diffusion.sampling.torch = TorchHijack(p)
 
+        func_params = self._func_parameters()
         extra_params_kwargs = {}
         for param_name in self.extra_params:
-            if hasattr(p, param_name) and param_name in inspect.signature(self.func).parameters:
+            if hasattr(p, param_name) and param_name in func_params:
                 extra_params_kwargs[param_name] = getattr(p, param_name)
 
-        if "eta" in inspect.signature(self.func).parameters:
+        if "eta" in func_params:
             if self.eta != self.eta_default:
                 p.extra_generation_params[self.eta_infotext_field] = self.eta
 
