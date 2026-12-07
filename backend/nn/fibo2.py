@@ -480,27 +480,9 @@ def fibo2_unet_config(state_dict: Mapping[str, torch.Tensor], key_prefix: str = 
 
 # region Diffusers folders
 
+from backend.nn.anima_diffusers import DiffusersDirSpec, diffusers_primary_file, normalize_qwen_vl_key
 
-def is_fibo2_diffusers_dir(path: os.PathLike | str) -> bool:
-    from backend.nn.anima_diffusers import is_pipeline_diffusers_dir
-
-    return is_pipeline_diffusers_dir(path, class_tokens=DIFFUSERS_PIPELINE_CLASSES, transformer_class=DIFFUSERS_CLASS)
-
-
-def is_sharded_fibo2_transformer_dir(path: os.PathLike | str) -> bool:
-    from backend.nn.anima_diffusers import is_sharded_transformer_dir
-
-    return is_sharded_transformer_dir(path, transformer_class=DIFFUSERS_CLASS, weight_map_pred=lambda wm: "perceiver.latent_queries" in wm)
-
-
-def is_fibo2_checkpoint_dir(path: os.PathLike | str) -> bool:
-    return is_fibo2_diffusers_dir(path) or is_sharded_fibo2_transformer_dir(path)
-
-
-def fibo2_diffusers_primary_file(path: os.PathLike | str) -> str | None:
-    from backend.nn.anima_diffusers import diffusers_primary_file
-
-    return diffusers_primary_file(path)
+fibo2_diffusers_primary_file = diffusers_primary_file
 
 
 def is_fibo2_turbo_path(path: os.PathLike | str) -> bool:
@@ -514,35 +496,32 @@ def is_fibo2_turbo_path(path: os.PathLike | str) -> bool:
     return bool(parts) and "turbo" in parts[-1].lower()
 
 
-def load_fibo2_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """A ``briaai/Fibo-2.0-*`` Diffusers folder (or its ``transformer`` folder alone): the
-    transformer in the native layout, plus Qwen3-VL-4B and the FLUX.2 VAE when present."""
-
-    from backend.nn.anima_diffusers import load_diffusers_component_dir, load_diffusers_transformer_dir, load_diffusers_vae_dir
+def _fibo2_post_transformer(root: str, _transformer_dir: str, _is_pipeline: bool, _sd: dict[str, torch.Tensor], metadata: dict) -> None:
     from backend.nn.fibo import FIBO_COMMERCIAL_USE, FIBO_LICENSE, FIBO_LICENSE_NOTICE
-    from backend.nn.krea_diffusers import normalize_qwen3vl_key
 
-    root = os.fspath(directory)
-    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "Bria Fibo 2.0")
-    native = convert_diffusers_fibo2_transformer(raw) if is_diffusers_fibo2_transformer(raw) else {_strip_prefix(k): v for k, v in raw.items()}
-    del raw
-    sd: dict[str, torch.Tensor] = {f"model.diffusion_model.{k}": v for k, v in native.items()}
-    del native
-
-    metadata = dict(metadata or {})
     metadata.setdefault("license", FIBO_LICENSE)
     metadata.setdefault("license_notice", FIBO_LICENSE_NOTICE)
     metadata.setdefault("commercial_use", str(FIBO_COMMERCIAL_USE).lower())
     if is_fibo2_turbo_path(root):
         metadata["fibo_variant"] = "edit_turbo"
 
-    if not is_pipeline:
-        return sd, metadata
 
-    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen3vl_4b.transformer.", sd, normalize=normalize_qwen3vl_key)
-    load_diffusers_vae_dir(root, sd, convert_sd_vae=True, unwrap_quant_conv=True)
+_DIR_SPEC = DiffusersDirSpec(
+    label="Bria Fibo 2.0",
+    class_tokens=DIFFUSERS_PIPELINE_CLASSES,
+    transformer_classes=(DIFFUSERS_CLASS,),
+    weight_map_pred=lambda wm: "perceiver.latent_queries" in wm,
+    convert_transformer=lambda raw: convert_diffusers_fibo2_transformer(raw) if is_diffusers_fibo2_transformer(raw) else raw,
+    strip_prefix=True,
+    components=(("text_encoder", "text_encoders.qwen3vl_4b.transformer.", normalize_qwen_vl_key),),
+    vae_kwargs={"convert_sd_vae": True, "unwrap_quant_conv": True},
+    post_transformer=_fibo2_post_transformer,
+)
 
-    return sd, metadata
+is_fibo2_diffusers_dir = _DIR_SPEC.is_pipeline
+is_sharded_fibo2_transformer_dir = _DIR_SPEC.is_sharded
+is_fibo2_checkpoint_dir = _DIR_SPEC.is_checkpoint
+load_fibo2_diffusers_dir = _DIR_SPEC.load
 
 
 # endregion

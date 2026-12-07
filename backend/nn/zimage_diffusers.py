@@ -16,18 +16,13 @@ Covers the full Z-Image family (6B Apache-2.0):
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 
 import torch
 
 from backend.nn.anima_diffusers import (
+    DiffusersDirSpec,
     diffusers_primary_file,
-    is_pipeline_diffusers_dir,
-    is_sharded_transformer_dir,
-    load_diffusers_component_dir,
-    load_diffusers_transformer_dir,
-    load_diffusers_vae_dir,
     register_dit_lora_key,
     register_split_dit_lora_key,
 )
@@ -145,55 +140,31 @@ def convert_diffusers_zimage_transformer(state_dict: Mapping[str, torch.Tensor],
 zimage_diffusers_primary_file = diffusers_primary_file
 
 
-def is_zimage_diffusers_dir(path: os.PathLike | str) -> bool:
-    """True for a local Z-Image / Z-Image-Turbo / Z-Image-Omni Diffusers folder."""
-
-    return is_pipeline_diffusers_dir(path, class_tokens=(*DIFFUSERS_PIPELINE_CLASSES, "ZImage"), transformer_class=DIFFUSERS_CLASS)
-
-
-def is_sharded_zimage_transformer_dir(path: os.PathLike | str) -> bool:
-    """True for a standalone sharded Z-Image transformer directory."""
-
-    return is_sharded_transformer_dir(
-        path,
-        transformer_class=DIFFUSERS_CLASS,
-        weight_map_pred=lambda wm: "all_x_embedder.2-1.weight" in wm or ("cap_embedder.1.weight" in wm and "layers.0.adaLN_modulation.0.weight" in wm),
-    )
-
-
-def is_zimage_checkpoint_dir(path: os.PathLike | str) -> bool:
-    return is_zimage_diffusers_dir(path) or is_sharded_zimage_transformer_dir(path)
-
-
-def load_zimage_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """Load a Z-Image Diffusers pipeline directory or standalone sharded
-    transformer directory into Forge's unified checkpoint state dict."""
-
-    root = os.fspath(directory)
-    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "Z-Image")
-
-    if is_diffusers_zimage_transformer(raw):
-        sd = convert_diffusers_zimage_transformer(raw, output_prefix="model.diffusion_model.")
-    else:
-        sd = {(k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v for k, v in raw.items()}
-    del raw
-
-    if not is_pipeline:
-        return sd, metadata
-
+def _zimage_post_pipeline(root: str, _sd: dict[str, torch.Tensor], metadata: dict) -> None:
     from backend.nn.zimage_variant import siglip_dirs, variant_from_diffusers_dir
 
     # Base and Turbo both declare ``ZImagePipeline``: the scheduler's shift (or an Omni SigLIP branch) tells them apart
-    metadata = dict(metadata or {})
     if variant := variant_from_diffusers_dir(root):
         metadata["zimage_variant"] = variant
     if dirs := siglip_dirs(root):
         metadata["zimage_siglip_dir"], metadata["zimage_siglip_processor_dir"] = dirs
 
-    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen3_4b.transformer.", sd, normalize=lambda k: k if k.startswith("model.") else f"model.{k}")
-    load_diffusers_vae_dir(root, sd, convert_sd_vae=True)
 
-    return sd, metadata
+_DIR_SPEC = DiffusersDirSpec(
+    label="Z-Image",
+    class_tokens=(*DIFFUSERS_PIPELINE_CLASSES, "ZImage"),
+    transformer_classes=(DIFFUSERS_CLASS,),
+    weight_map_pred=lambda wm: "all_x_embedder.2-1.weight" in wm or ("cap_embedder.1.weight" in wm and "layers.0.adaLN_modulation.0.weight" in wm),
+    convert_transformer=lambda raw: convert_diffusers_zimage_transformer(raw) if is_diffusers_zimage_transformer(raw) else raw,
+    components=(("text_encoder", "text_encoders.qwen3_4b.transformer.", lambda k: k if k.startswith("model.") else f"model.{k}"),),
+    vae_kwargs={"convert_sd_vae": True},
+    post_pipeline=_zimage_post_pipeline,
+)
+
+is_zimage_diffusers_dir = _DIR_SPEC.is_pipeline
+is_sharded_zimage_transformer_dir = _DIR_SPEC.is_sharded
+is_zimage_checkpoint_dir = _DIR_SPEC.is_checkpoint
+load_zimage_diffusers_dir = _DIR_SPEC.load
 
 
 # endregion

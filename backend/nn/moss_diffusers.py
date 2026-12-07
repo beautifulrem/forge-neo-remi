@@ -12,19 +12,14 @@ Handles:
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Mapping
 
 import torch
 
 from backend.nn.anima_diffusers import (
+    DiffusersDirSpec,
     diffusers_primary_file,
-    is_pipeline_diffusers_dir,
-    is_sharded_transformer_dir,
-    load_diffusers_component_dir,
-    load_diffusers_transformer_dir,
-    load_diffusers_vae_dir,
     normalize_qwen_vl_key,
     register_dit_lora_key,
     register_split_dit_lora_key,
@@ -37,39 +32,19 @@ from backend.nn.dit_registry import (  # noqa: F401 -- backward-compat re-export
 moss_diffusers_primary_file = diffusers_primary_file
 normalize_qwen35_9b_key = normalize_qwen_vl_key
 
+_DIR_SPEC = DiffusersDirSpec(
+    label="MOSS-Image",
+    class_tokens=("MOSSImage",),
+    transformer_classes=("MOSSImageTransformer",),
+    sharded_transformer_classes=(),
+    weight_map_pred=lambda wm: any(k.endswith("shared_block_modulation.weight") for k in wm) and any(k.endswith("layers.0.proj.ffn_up_gate.weight") for k in wm),
+    components=(("text_encoder", "text_encoders.qwen35_9b.transformer.", normalize_qwen35_9b_key),),
+    vae_kwargs={"unwrap_quant_conv": True},
+)
 
-def is_moss_diffusers_dir(path: os.PathLike | str) -> bool:
-    """True when ``path`` is a local Diffusers folder for a MOSS-Image pipeline."""
-
-    return is_pipeline_diffusers_dir(path, class_tokens=("MOSSImage",), transformer_class="MOSSImageTransformer")
-
-
-def is_sharded_moss_transformer_dir(path: os.PathLike | str) -> bool:
-    """True when ``path`` is a standalone sharded MOSS-Image transformer folder
-    (e.g. ``lodestones/MOSS-Image-SFT-8-steps-dmd/transformer``)."""
-
-    return is_sharded_transformer_dir(
-        path,
-        weight_map_pred=lambda wm: any(k.endswith("shared_block_modulation.weight") for k in wm) and any(k.endswith("layers.0.proj.ffn_up_gate.weight") for k in wm),
-    )
-
-
-def load_moss_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """Load an ``OpenMOSS-Team/MOSS-Image-*`` Diffusers folder or standalone sharded
-    transformer folder into Forge's unified checkpoint state dict."""
-
-    root = os.fspath(directory)
-    raw_transformer, metadata, is_pipeline_dir, _dir = load_diffusers_transformer_dir(root, "MOSS-Image")
-    sd: dict[str, torch.Tensor] = {
-        (k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v for k, v in raw_transformer.items()
-    }
-    del raw_transformer
-    if not is_pipeline_dir:
-        return sd, metadata
-
-    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen35_9b.transformer.", sd, normalize=normalize_qwen35_9b_key)
-    load_diffusers_vae_dir(root, sd, unwrap_quant_conv=True)
-    return sd, metadata
+is_moss_diffusers_dir = _DIR_SPEC.is_pipeline
+is_sharded_moss_transformer_dir = _DIR_SPEC.is_sharded
+load_moss_diffusers_dir = _DIR_SPEC.load
 
 
 # region Kromoss & 8-step DMD/DMD2 detection and LoRA key mapping

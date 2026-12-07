@@ -13,6 +13,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import safetensors
@@ -498,6 +499,72 @@ def load_diffusers_vae_dir(
         sd[f"{prefix}{target}"] = value
 
 
+def maybe_convert_wan_vae(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Convert Diffusers Wan/QwenImage VAE keys when detected, else return as-is."""
+
+    return convert_diffusers_wan_vae(state_dict) if is_diffusers_wan_vae(state_dict) else state_dict
+
+
+@dataclass(frozen=True, slots=True)
+class DiffusersDirSpec:
+    """Declarative detector and loader for a Diffusers pipeline or sharded transformer folder."""
+
+    label: str
+    class_tokens: tuple[str, ...]
+    transformer_classes: tuple[str, ...] = ()
+    sharded_transformer_classes: tuple[str, ...] | None = None
+    weight_map_pred: Callable[[dict], bool] | None = None
+    strict_index_transformer_class: bool = False
+    convert_transformer: Callable[[dict[str, torch.Tensor]], dict[str, torch.Tensor]] | None = None
+    strip_prefix: bool = False
+    components: tuple[tuple[str, str, Callable[[str], str] | None], ...] = ()
+    vae_kwargs: Mapping[str, Any] | None = None
+    post_transformer: Callable[[str, str, bool, dict[str, torch.Tensor], dict], None] | None = None
+    post_pipeline: Callable[[str, dict[str, torch.Tensor], dict], None] | None = None
+
+    def is_pipeline(self, path: os.PathLike | str) -> bool:
+        if not any(is_pipeline_diffusers_dir(path, class_tokens=self.class_tokens, transformer_class=cls) for cls in self.transformer_classes):
+            return False
+        if self.strict_index_transformer_class:
+            index = _read_json(os.path.join(os.fspath(path), "model_index.json")) or {}
+            entry = index.get("transformer")
+            if isinstance(entry, list) and len(entry) > 1 and entry[1] not in self.transformer_classes:
+                return False
+        return True
+
+    def is_sharded(self, path: os.PathLike | str) -> bool:
+        classes = self.transformer_classes if self.sharded_transformer_classes is None else self.sharded_transformer_classes
+        if not classes:
+            return is_sharded_transformer_dir(path, weight_map_pred=self.weight_map_pred)
+        return any(is_sharded_transformer_dir(path, transformer_class=cls, weight_map_pred=self.weight_map_pred) for cls in classes)
+
+    def is_checkpoint(self, path: os.PathLike | str) -> bool:
+        return self.is_pipeline(path) or self.is_sharded(path)
+
+    def load(self, directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
+        root = os.fspath(directory)
+        raw, metadata, is_pipeline, transformer_dir = load_diffusers_transformer_dir(root, self.label)
+        if self.convert_transformer is not None:
+            raw = self.convert_transformer(raw)
+        if self.strip_prefix:
+            sd: dict[str, torch.Tensor] = {f"model.diffusion_model.{strip_diffusers_prefix(k)}": v for k, v in raw.items()}
+        else:
+            sd = {(k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v for k, v in raw.items()}
+        del raw
+        metadata = dict(metadata or {})
+        if self.post_transformer is not None:
+            self.post_transformer(root, transformer_dir, is_pipeline, sd, metadata)
+        if not is_pipeline:
+            return sd, metadata
+        if self.post_pipeline is not None:
+            self.post_pipeline(root, sd, metadata)
+        for subdir, prefix, normalize in self.components:
+            load_diffusers_component_dir(root, subdir, prefix, sd, normalize=normalize)
+        if self.vae_kwargs is not None:
+            load_diffusers_vae_dir(root, sd, **self.vae_kwargs)
+        return sd, metadata
+
+
 def load_anima_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
     """Load an Anima Diffusers folder into Forge's unified checkpoint state dict.
 
@@ -527,7 +594,7 @@ def load_anima_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, to
                 sd[f"text_encoders.qwen3_06b.transformer.{target}"] = value
         del te_sd
 
-    load_diffusers_vae_dir(root, sd, convert=lambda v: convert_diffusers_wan_vae(v) if is_diffusers_wan_vae(v) else v)
+    load_diffusers_vae_dir(root, sd, convert=maybe_convert_wan_vae)
 
     return sd, metadata
 

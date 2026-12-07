@@ -303,7 +303,87 @@ def _instantiate_from_normalized_sd(cls, sd: Mapping[str, torch.Tensor], metadat
     return model.eval().requires_grad_(False)
 
 
-class Qwen21FunControlNet(nn.Module):
+class _FunControlNetBase(nn.Module):
+    """Shared scaffolding for Fun ControlNet-Union modules (Qwen21, ZImage, ZImageVX)."""
+
+    control_blocks: nn.ModuleList
+
+    def _init_common(
+        self,
+        *,
+        control_in_dim: int,
+        latent_channels: int,
+        num_base_layers: int,
+        control_layers: list[int] | None,
+        control_context_scale: float,
+    ) -> None:
+        self.control_in_dim = int(control_in_dim)
+        self.latent_channels = int(latent_channels)
+        self.num_base_layers = int(num_base_layers)
+        self.control_context_scale = float(control_context_scale)
+        self.control_layers = list(range(0, self.num_base_layers, 2)) if control_layers is None else [int(i) for i in control_layers]
+
+    @staticmethod
+    def _forge_ops(_device: torch.device | None, _dtype: torch.dtype | None):
+        return using_forge_operations(
+            device=_device if _device is not None else torch.device("cpu"),
+            dtype=_dtype if _dtype is not None else torch.float32,
+            manual_cast_enabled=True,
+        )
+
+    def init_zero_weights(self) -> None:
+        for cb in self.control_blocks:
+            cb.init_zero_weights()
+
+    def target_layers_for_dit(self, num_dit_layers: int) -> list[int]:
+        return _target_layers_for_dit(self.control_layers, num_dit_layers)
+
+    def _param(self) -> torch.Tensor:
+        return next(self.parameters())
+
+    def _param_device_dtype(self) -> tuple[torch.device, torch.dtype]:
+        param = self._param()
+        return param.device, param.dtype
+
+    def _run_control_blocks(
+        self,
+        c: torch.Tensor,
+        x_base: torch.Tensor,
+        *block_args,
+        target_layers: list[int] | None = None,
+        **block_kwargs,
+    ) -> dict[int, torch.Tensor]:
+        layers = self.control_layers if target_layers is None else target_layers
+        hints: dict[int, torch.Tensor] = {}
+        for ctrl_idx, cb in enumerate(self.control_blocks):
+            hint, c = cb(c, x_base, *block_args, **block_kwargs)
+            base_idx = layers[ctrl_idx]
+            if base_idx >= 0:
+                hints[base_idx] = hint
+        return hints
+
+    @classmethod
+    def from_state_dict(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None):
+        return _instantiate_from_normalized_sd(cls, cls.normalize_state_dict(state_dict), metadata)
+
+
+def _infer_control_block_layout(sd: Mapping[str, torch.Tensor], meta: Mapping[str, Any], *, name: str, default_even_count: int) -> dict[str, Any]:
+    ctrl_indices = _control_block_indices(sd)
+    if not ctrl_indices:
+        raise ValueError(f"{name} checkpoint contains no control_blocks")
+    n_ctrl = len(ctrl_indices)
+    num_base_layers = int(meta.get("control_num_base_layers", max(default_even_count * 2, n_ctrl * 2) if n_ctrl == default_even_count else n_ctrl * 2))
+    return {
+        "num_base_layers": num_base_layers,
+        "control_layers": _parse_control_layers(meta, n_ctrl=n_ctrl, num_base_layers=num_base_layers),
+        "use_before_proj": "control_blocks.0.before_proj.weight" in sd,
+        "use_after_proj": "control_blocks.0.after_proj.weight" in sd,
+        "proj_bias": "control_blocks.0.after_proj.bias" in sd or "control_blocks.0.before_proj.bias" in sd,
+        "control_context_scale": float(meta.get("control_context_scale", 1.0)),
+    }
+
+
+class Qwen21FunControlNet(_FunControlNetBase):
     """``Qwen-Image-2.1-Fun-Controlnet-Union`` branch.
 
     Default architecture: 16 even-layer zero-gated ``control_blocks`` targeting
@@ -339,20 +419,15 @@ class Qwen21FunControlNet(nn.Module):
         self.inner_dim = int(inner_dim)
         self.num_attention_heads = int(num_attention_heads)
         self.attention_head_dim = int(attention_head_dim)
-        self.control_in_dim = int(control_in_dim)
-        self.latent_channels = int(latent_channels)
-        self.num_base_layers = int(num_base_layers)
-        self.control_context_scale = float(control_context_scale)
-        if control_layers is None:
-            self.control_layers = list(range(0, self.num_base_layers, 2))
-        else:
-            self.control_layers = [int(i) for i in control_layers]
+        self._init_common(
+            control_in_dim=control_in_dim,
+            latent_channels=latent_channels,
+            num_base_layers=num_base_layers,
+            control_layers=control_layers,
+            control_context_scale=control_context_scale,
+        )
 
-        with using_forge_operations(
-            device=_device if _device is not None else torch.device("cpu"),
-            dtype=_dtype if _dtype is not None else torch.float32,
-            manual_cast_enabled=True,
-        ):
+        with self._forge_ops(_device, _dtype):
             self.control_img_in = nn.Linear(self.control_in_dim, self.inner_dim, bias=img_in_bias)
             self.control_blocks = nn.ModuleList(
                 [
@@ -375,20 +450,19 @@ class Qwen21FunControlNet(nn.Module):
                 ]
             )
 
-    def init_zero_weights(self) -> None:
-        for cb in self.control_blocks:
-            cb.init_zero_weights()
-
     @staticmethod
-    def infer_config(state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        sd = _normalize_control_block_sd(strip_control_prefix(state_dict))
+    def normalize_state_dict(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        return _normalize_control_block_sd(strip_control_prefix(state_dict))
+
+    @classmethod
+    def infer_config(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        sd = cls.normalize_state_dict(state_dict)
         meta = metadata or {}
 
         img_in_w = sd.get("control_img_in.weight")
         if img_in_w is None:
             raise ValueError("Qwen21FunControlNet checkpoint is missing control_img_in.weight")
-        inner_dim = int(img_in_w.shape[0])
-        control_in_dim = int(img_in_w.shape[1])
+        inner_dim, control_in_dim = int(img_in_w.shape[0]), int(img_in_w.shape[1])
 
         norm_q = sd.get("control_blocks.0.block.attn.norm_q.weight")
         head_dim = int(norm_q.shape[0]) if norm_q is not None else 128
@@ -402,20 +476,7 @@ class Qwen21FunControlNet(nn.Module):
         else:
             mlp_ratio = 3
 
-        ctrl_indices = _control_block_indices(sd)
-        if not ctrl_indices:
-            raise ValueError("Qwen21FunControlNet checkpoint contains no control_blocks")
-        n_ctrl = len(ctrl_indices)
-        num_base_layers = int(meta.get("control_num_base_layers", max(32, n_ctrl * 2) if n_ctrl == 16 else n_ctrl * 2))
-        control_layers = _parse_control_layers(meta, n_ctrl=n_ctrl, num_base_layers=num_base_layers)
-
         latent_channels = (control_in_dim - 1) // 2 if control_in_dim % 2 == 1 and control_in_dim > 1 else control_in_dim
-        use_before_proj = "control_blocks.0.before_proj.weight" in sd
-        use_after_proj = "control_blocks.0.after_proj.weight" in sd
-        proj_bias = "control_blocks.0.after_proj.bias" in sd or "control_blocks.0.before_proj.bias" in sd
-        img_in_bias = "control_img_in.bias" in sd
-        scale = float(meta.get("control_context_scale", 1.0))
-
         return {
             "inner_dim": inner_dim,
             "num_attention_heads": num_heads,
@@ -424,19 +485,9 @@ class Qwen21FunControlNet(nn.Module):
             "fused_mlp": fused_mlp,
             "control_in_dim": control_in_dim,
             "latent_channels": latent_channels,
-            "num_base_layers": num_base_layers,
-            "control_layers": control_layers,
-            "use_before_proj": use_before_proj,
-            "use_after_proj": use_after_proj,
-            "proj_bias": proj_bias,
-            "img_in_bias": img_in_bias,
-            "control_context_scale": scale,
+            "img_in_bias": "control_img_in.bias" in sd,
+            **_infer_control_block_layout(sd, meta, name="Qwen21FunControlNet", default_even_count=16),
         }
-
-    @classmethod
-    def from_state_dict(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> Qwen21FunControlNet:
-        sd = _normalize_control_block_sd(strip_control_prefix(state_dict))
-        return _instantiate_from_normalized_sd(cls, sd, metadata)
 
     def build_control_input(
         self,
@@ -460,9 +511,6 @@ class Qwen21FunControlNet(nn.Module):
             return _assemble_inpaint_control(control_latent, mask=mask, masked_latent=masked_latent)
         raise ValueError(f"Control latent channels {c} incompatible with control_in_dim={self.control_in_dim}")
 
-    def target_layers_for_dit(self, num_dit_layers: int) -> list[int]:
-        return _target_layers_for_dit(self.control_layers, num_dit_layers)
-
     def forward(
         self,
         control_input: torch.Tensor,
@@ -474,9 +522,7 @@ class Qwen21FunControlNet(nn.Module):
     ) -> dict[int, torch.Tensor]:
         """Run the 16 even-layer control blocks and return ``{base_layer_idx: hint}``."""
 
-        param = next(self.parameters())
-        device, dtype = param.device, param.dtype
-
+        device, dtype = self._param_device_dtype()
         ctrl_tokens = self.control_img_in(control_input.flatten(2).transpose(1, 2).to(device=device, dtype=dtype))
         x_base = x_target_tokens.to(device=device, dtype=dtype)
         pe = pe_target.to(device=device)
@@ -490,16 +536,7 @@ class Qwen21FunControlNet(nn.Module):
             (gate2[1].to(device=device, dtype=dtype), gate2[1].to(device=device, dtype=dtype)),
             zero.to(device=device, dtype=dtype),
         )
-
-        layers = self.control_layers if target_layers is None else target_layers
-        hints: dict[int, torch.Tensor] = {}
-        c = ctrl_tokens
-        for ctrl_idx, cb in enumerate(self.control_blocks):
-            hint, c = cb(c, x_base, t_mod, pe, None, 0, {})
-            base_idx = layers[ctrl_idx]
-            if base_idx >= 0:
-                hints[base_idx] = hint
-        return hints
+        return self._run_control_blocks(ctrl_tokens, x_base, t_mod, pe, None, 0, {}, target_layers=target_layers)
 
     def forward_joint(
         self,
@@ -519,8 +556,7 @@ class Qwen21FunControlNet(nn.Module):
         block attends over the prefix with the base blocks' own modulation rows and block-causal
         attention, and each ``{base_layer_idx: hint}`` spans the whole joint stream."""
 
-        param = next(self.parameters())
-        device, dtype = param.device, param.dtype
+        device, dtype = self._param_device_dtype()
         x = x_joint.to(device=device, dtype=dtype)
         ctrl_tokens = self.control_img_in(control_input.flatten(2).transpose(1, 2).to(device=device, dtype=dtype))
         c = torch.zeros_like(x)
@@ -532,15 +568,7 @@ class Qwen21FunControlNet(nn.Module):
 
         scale1, gate1, scale2, gate2, zero = mod
         j_mod = (cast(scale1), cast(gate1), cast(scale2), cast(gate2), zero.to(device=device, dtype=dtype))
-
-        layers = self.control_layers if target_layers is None else target_layers
-        hints: dict[int, torch.Tensor] = {}
-        for ctrl_idx, cb in enumerate(self.control_blocks):
-            hint, c = cb(c, x, j_mod, pe, attn_fn, prefix_len, {})
-            base_idx = layers[ctrl_idx]
-            if base_idx >= 0:
-                hints[base_idx] = hint
-        return hints
+        return self._run_control_blocks(c, x, j_mod, pe, attn_fn, prefix_len, {}, target_layers=target_layers)
 
 
 def normalize_zimage_control_state_dict(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -584,7 +612,7 @@ def normalize_zimage_control_state_dict(state_dict: Mapping[str, torch.Tensor]) 
     return _normalize_control_block_sd(out)
 
 
-class ZImageFunControlNet(nn.Module):
+class ZImageFunControlNet(_FunControlNetBase):
     """``Z-Image-Turbo-Fun-Controlnet-Union`` branch for ``NextDiT`` (Z-Image)."""
 
     family = "zimage"
@@ -615,20 +643,15 @@ class ZImageFunControlNet(nn.Module):
         self.dim = int(dim)
         self.n_heads = int(n_heads)
         self.patch_size = int(patch_size)
-        self.control_in_dim = int(control_in_dim)
-        self.latent_channels = int(latent_channels)
-        self.num_base_layers = int(num_base_layers)
-        self.control_context_scale = float(control_context_scale)
-        if control_layers is None:
-            self.control_layers = list(range(0, self.num_base_layers, 2))
-        else:
-            self.control_layers = [int(i) for i in control_layers]
+        self._init_common(
+            control_in_dim=control_in_dim,
+            latent_channels=latent_channels,
+            num_base_layers=num_base_layers,
+            control_layers=control_layers,
+            control_context_scale=control_context_scale,
+        )
 
-        with using_forge_operations(
-            device=_device if _device is not None else torch.device("cpu"),
-            dtype=_dtype if _dtype is not None else torch.float32,
-            manual_cast_enabled=True,
-        ):
+        with self._forge_ops(_device, _dtype):
             self.control_img_in = nn.Linear(self.control_in_dim, self.dim, bias=True)
             self.control_blocks = nn.ModuleList(
                 [
@@ -655,51 +678,31 @@ class ZImageFunControlNet(nn.Module):
                 ]
             )
 
-    def init_zero_weights(self) -> None:
-        for cb in self.control_blocks:
-            cb.init_zero_weights()
+    normalize_state_dict = staticmethod(normalize_zimage_control_state_dict)
 
-    @staticmethod
-    def infer_config(state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        sd = normalize_zimage_control_state_dict(state_dict)
+    @classmethod
+    def infer_config(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        sd = cls.normalize_state_dict(state_dict)
         meta = metadata or {}
 
         img_in_w = sd.get("control_img_in.weight")
         if img_in_w is None:
             raise ValueError("ZImageFunControlNet checkpoint is missing control_img_in.weight")
-        dim = int(img_in_w.shape[0])
-        control_in_dim = int(img_in_w.shape[1])
+        dim, control_in_dim = int(img_in_w.shape[0]), int(img_in_w.shape[1])
 
         qk_norm = "control_blocks.0.block.attention.q_norm.weight" in sd
-        if qk_norm:
-            head_dim = int(sd["control_blocks.0.block.attention.q_norm.weight"].shape[0])
-            n_heads = max(1, dim // head_dim)
-        else:
-            n_heads = max(1, dim // 128)
+        head_dim = int(sd["control_blocks.0.block.attention.q_norm.weight"].shape[0]) if qk_norm else 128
+        n_heads = max(1, dim // head_dim)
 
         w1 = sd.get("control_blocks.0.block.feed_forward.w1.weight")
         if w1 is not None:
-            ffn_hidden = int(w1.shape[0])
-            ffn_dim_multiplier = float(ffn_hidden) / float(dim)
-            multiple_of = 1
+            ffn_dim_multiplier, multiple_of = float(w1.shape[0]) / float(dim), 1
         else:
-            ffn_dim_multiplier = 8.0 / 3.0
-            multiple_of = 256
+            ffn_dim_multiplier, multiple_of = 8.0 / 3.0, 256
 
         patch_size = int(meta.get("control_patch_size", 2))
         per_patch = control_in_dim // max(1, patch_size * patch_size)
         latent_channels = (per_patch - 1) // 2 if per_patch % 2 == 1 and per_patch > 1 else per_patch
-
-        ctrl_indices = _control_block_indices(sd)
-        if not ctrl_indices:
-            raise ValueError("ZImageFunControlNet checkpoint contains no control_blocks")
-        n_ctrl = len(ctrl_indices)
-        num_base_layers = int(meta.get("control_num_base_layers", max(30, n_ctrl * 2) if n_ctrl == 15 else n_ctrl * 2))
-        control_layers = _parse_control_layers(meta, n_ctrl=n_ctrl, num_base_layers=num_base_layers)
-
-        use_before_proj = "control_blocks.0.before_proj.weight" in sd
-        use_after_proj = "control_blocks.0.after_proj.weight" in sd
-        proj_bias = "control_blocks.0.after_proj.bias" in sd or "control_blocks.0.before_proj.bias" in sd
 
         return {
             "dim": dim,
@@ -710,17 +713,8 @@ class ZImageFunControlNet(nn.Module):
             "patch_size": patch_size,
             "control_in_dim": control_in_dim,
             "latent_channels": latent_channels,
-            "num_base_layers": num_base_layers,
-            "control_layers": control_layers,
-            "use_before_proj": use_before_proj,
-            "use_after_proj": use_after_proj,
-            "proj_bias": proj_bias,
-            "control_context_scale": float(meta.get("control_context_scale", 1.0)),
+            **_infer_control_block_layout(sd, meta, name="ZImageFunControlNet", default_even_count=15),
         }
-
-    @classmethod
-    def from_state_dict(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> ZImageFunControlNet:
-        return _instantiate_from_normalized_sd(cls, normalize_zimage_control_state_dict(state_dict), metadata)
 
     def build_control_input(
         self,
@@ -744,9 +738,6 @@ class ZImageFunControlNet(nn.Module):
 
         return combined.view(b, combined.shape[1], h // p, p, w // p, p).permute(0, 2, 4, 3, 5, 1).flatten(3).flatten(1, 2)
 
-    def target_layers_for_dit(self, num_dit_layers: int) -> list[int]:
-        return _target_layers_for_dit(self.control_layers, num_dit_layers)
-
     def forward(
         self,
         control_patches: torch.Tensor,
@@ -756,22 +747,12 @@ class ZImageFunControlNet(nn.Module):
         *,
         target_layers: list[int] | None = None,
     ) -> dict[int, torch.Tensor]:
-        param = next(self.parameters())
-        device, dtype = param.device, param.dtype
-
+        device, dtype = self._param_device_dtype()
         c = self.control_img_in(control_patches.to(device=device, dtype=dtype))
         x_base = x_image_tokens.to(device=device, dtype=dtype)
         freqs = freqs_cis_img.to(device=device, dtype=dtype)
         adaln = adaln_input.to(device=device, dtype=dtype)
-
-        layers = self.control_layers if target_layers is None else target_layers
-        hints: dict[int, torch.Tensor] = {}
-        for ctrl_idx, cb in enumerate(self.control_blocks):
-            hint, c = cb(c, x_base, None, freqs, adaln, transformer_options={})
-            base_idx = layers[ctrl_idx]
-            if base_idx >= 0:
-                hints[base_idx] = hint
-        return hints
+        return self._run_control_blocks(c, x_base, None, freqs, adaln, target_layers=target_layers, transformer_options={})
 
 
 class _VXControlBlock(JointTransformerBlock):
@@ -790,7 +771,7 @@ class _VXControlBlock(JointTransformerBlock):
             self.after_proj = nn.Linear(self.dim, self.dim, bias=True)
 
 
-class ZImageFunVXControlNet(nn.Module):
+class ZImageFunVXControlNet(_FunControlNetBase):
     """``Z-Image-Turbo-Fun-Controlnet-Union`` as alibaba-pai releases it (1.0, 2.0/2.1, 2.1-lite).
 
     Port of VideoX-Fun ``ZImageControlTransformer2DModel``: the control latent (16 ch, or 33 =
@@ -825,23 +806,21 @@ class ZImageFunVXControlNet(nn.Module):
         super().__init__()
         self.dim = int(dim)
         self.patch_size = int(patch_size)
-        self.control_in_dim = int(control_in_dim)
-        self.latent_channels = int(latent_channels)
-        self.num_base_layers = int(num_base_layers)
         self.refiner_gated = bool(refiner_gated)
-        self.control_context_scale = float(control_context_scale)
         if control_layers is None:
             # VideoX-Fun configs: 6 -> [0, 5, ..., 25], 15 -> [0, 2, ..., 28], 3 (lite) -> [0, 10, 20]
-            step = max(1, self.num_base_layers // max(1, int(n_control_layers)))
+            step = max(1, int(num_base_layers) // max(1, int(n_control_layers)))
             control_layers = [i * step for i in range(int(n_control_layers))]
-        self.control_layers = [int(i) for i in control_layers]
+        self._init_common(
+            control_in_dim=control_in_dim,
+            latent_channels=latent_channels,
+            num_base_layers=num_base_layers,
+            control_layers=control_layers,
+            control_context_scale=control_context_scale,
+        )
 
         block_kwargs = {"dim": self.dim, "n_heads": int(n_heads), "n_kv_heads": int(n_heads), "multiple_of": int(multiple_of), "ffn_dim_multiplier": ffn_dim_multiplier, "norm_eps": norm_eps, "qk_norm": qk_norm, "modulation": True, "z_image_modulation": True}
-        with using_forge_operations(
-            device=_device if _device is not None else torch.device("cpu"),
-            dtype=_dtype if _dtype is not None else torch.float32,
-            manual_cast_enabled=True,
-        ):
+        with self._forge_ops(_device, _dtype):
             self.control_img_in = nn.Linear(self.control_in_dim, self.dim, bias=True)
             self.control_noise_refiner = nn.ModuleList([_VXControlBlock(i, self.refiner_gated, layer_id=1000 + i, **block_kwargs) for i in range(int(n_refiner_layers))])
             self.control_layers_blocks = nn.ModuleList([_VXControlBlock(i, True, layer_id=place, **block_kwargs) for i, place in enumerate(self.control_layers)])
@@ -887,10 +866,6 @@ class ZImageFunVXControlNet(nn.Module):
             "control_context_scale": float(meta.get("control_context_scale", 1.0)),
         }
 
-    @classmethod
-    def from_state_dict(cls, state_dict: Mapping[str, torch.Tensor], metadata: Mapping[str, Any] | None = None) -> ZImageFunVXControlNet:
-        return _instantiate_from_normalized_sd(cls, cls.normalize_state_dict(state_dict), metadata)
-
     def build_control_input(self, control_latent: torch.Tensor, *, mask: torch.Tensor | None = None, masked_latent: torch.Tensor | None = None) -> torch.Tensor:
         # VideoX-Fun's mask channel is 1 where the image is kept (1 - inpaint mask)
         keep = None if mask is None else 1.0 - mask.float()
@@ -898,9 +873,6 @@ class ZImageFunVXControlNet(nn.Module):
 
     def target_layers_for_dit(self, num_dit_layers: int) -> list[int]:
         return [i for i in self.control_layers if 0 <= i < num_dit_layers]
-
-    def _param(self) -> torch.Tensor:
-        return next(self.parameters())
 
     def _run_vx_blocks(
         self,
@@ -911,11 +883,11 @@ class ZImageFunVXControlNet(nn.Module):
         freqs: torch.Tensor,
         adaln: torch.Tensor,
     ) -> tuple[torch.Tensor, list[torch.Tensor]]:
-        param = self._param()
-        c = c.to(device=param.device, dtype=param.dtype)
-        x = x.to(device=param.device, dtype=param.dtype)
-        freqs = freqs.to(device=param.device)
-        t = adaln.to(device=param.device, dtype=param.dtype)
+        device, dtype = self._param_device_dtype()
+        c = c.to(device=device, dtype=dtype)
+        x = x.to(device=device, dtype=dtype)
+        freqs = freqs.to(device=device)
+        t = adaln.to(device=device, dtype=dtype)
         hints: list[torch.Tensor] = []
         for block in blocks:
             if block.gated and block.block_id == 0:

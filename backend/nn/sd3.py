@@ -263,57 +263,36 @@ def convert_diffusers_sd3_transformer(state_dict: Mapping[str, torch.Tensor], ou
 
 # region Diffusers folders
 
+from backend.nn.anima_diffusers import DiffusersDirSpec, _read_json, diffusers_primary_file
 
-def is_sd3_diffusers_dir(path: os.PathLike | str) -> bool:
-    """A ``StableDiffusion3Pipeline`` Diffusers folder (SD3 Medium, SD 3.5 Large / Turbo / Medium)."""
-
-    from backend.nn.anima_diffusers import is_pipeline_diffusers_dir
-
-    return is_pipeline_diffusers_dir(path, class_tokens=(_DIFFUSERS_PIPELINE,), transformer_class=_DIFFUSERS_TRANSFORMER)
+sd3_diffusers_primary_file = diffusers_primary_file
 
 
-def is_sharded_sd3_transformer_dir(path: os.PathLike | str) -> bool:
-    """An SD3 ``transformer`` folder alone (its config, or ``pos_embed.proj`` in its shard index)."""
-
-    from backend.nn.anima_diffusers import is_sharded_transformer_dir
-
-    return is_sharded_transformer_dir(path, transformer_class=_DIFFUSERS_TRANSFORMER, weight_map_pred=lambda wm: "pos_embed.proj.weight" in wm and "transformer_blocks.0.attn.add_q_proj.weight" in wm)
-
-
-def is_sd3_checkpoint_dir(path: os.PathLike | str) -> bool:
-    return is_sd3_diffusers_dir(path) or is_sharded_sd3_transformer_dir(path)
-
-
-def sd3_diffusers_primary_file(path: os.PathLike | str) -> str | None:
-    from backend.nn.anima_diffusers import diffusers_primary_file
-
-    return diffusers_primary_file(path)
-
-
-def load_sd3_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """An SD3 Diffusers folder as one checkpoint: the transformer converted to the native layout,
-    plus CLIP-L, CLIP-G, T5-XXL and the VAE when the folder has them (each may still be replaced
-    by an additional module)."""
-
-    from backend.nn.anima_diffusers import _read_json, load_diffusers_component_dir, load_diffusers_transformer_dir, load_diffusers_vae_dir
-
-    root = os.fspath(directory)
-    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "SD3")
-    sd = convert_diffusers_sd3_transformer(raw, output_prefix="model.diffusion_model.")
-    del raw
-
-    metadata = dict(metadata or {})
+def _sd3_post_transformer(root: str, _transformer_dir: str, is_pipeline: bool, _sd: dict[str, torch.Tensor], metadata: dict) -> None:
     index = (_read_json(os.path.join(root, "model_index.json")) or {}) if is_pipeline else {}
     if index.get("_name_or_path"):
         metadata.setdefault("sd3_name_or_path", str(index["_name_or_path"]))
-    if not is_pipeline:
-        return sd, metadata
 
-    for component, prefix in (("text_encoder", "text_encoders.clip_l.transformer."), ("text_encoder_2", "text_encoders.clip_g.transformer."), ("text_encoder_3", "text_encoders.t5xxl.transformer.")):
-        load_diffusers_component_dir(root, component, prefix, sd)
-    load_diffusers_vae_dir(root, sd, prefix="first_stage_model.", convert_sd_vae=True)
 
-    return sd, metadata
+_DIR_SPEC = DiffusersDirSpec(
+    label="SD3",
+    class_tokens=(_DIFFUSERS_PIPELINE,),
+    transformer_classes=(_DIFFUSERS_TRANSFORMER,),
+    weight_map_pred=lambda wm: "pos_embed.proj.weight" in wm and "transformer_blocks.0.attn.add_q_proj.weight" in wm,
+    convert_transformer=convert_diffusers_sd3_transformer,
+    components=(
+        ("text_encoder", "text_encoders.clip_l.transformer.", None),
+        ("text_encoder_2", "text_encoders.clip_g.transformer.", None),
+        ("text_encoder_3", "text_encoders.t5xxl.transformer.", None),
+    ),
+    vae_kwargs={"prefix": "first_stage_model.", "convert_sd_vae": True},
+    post_transformer=_sd3_post_transformer,
+)
+
+is_sd3_diffusers_dir = _DIR_SPEC.is_pipeline
+is_sharded_sd3_transformer_dir = _DIR_SPEC.is_sharded
+is_sd3_checkpoint_dir = _DIR_SPEC.is_checkpoint
+load_sd3_diffusers_dir = _DIR_SPEC.load
 
 
 # endregion

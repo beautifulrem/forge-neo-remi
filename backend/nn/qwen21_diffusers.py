@@ -24,15 +24,12 @@ import torch
 
 from backend.nn.anima_diffusers import (
     _DIFFUSERS_INDEX_FILES,
+    DiffusersDirSpec,
     _map_wan_resnet,
     _map_wan_vae_common_key,
     _read_json,
     diffusers_primary_file,
-    is_pipeline_diffusers_dir,
-    is_sharded_transformer_dir,
-    load_diffusers_component_dir,
-    load_diffusers_transformer_dir,
-    load_diffusers_vae_dir,
+    normalize_qwen_vl_key,
     register_dit_lora_key,
     register_split_dit_lora_key,
 )
@@ -133,61 +130,33 @@ def convert_diffusers_qwen21_vae(state_dict: dict[str, torch.Tensor]) -> dict[st
 qwen21_diffusers_primary_file = diffusers_primary_file
 
 
-def is_qwen21_diffusers_dir(path: os.PathLike | str) -> bool:
-    """True for a local Diffusers pipeline folder for Qwen-Image-2.1 (Base or Turbo)."""
-
-    return is_pipeline_diffusers_dir(path, class_tokens=(DIFFUSERS_PIPELINE_CLASS,), transformer_class=DIFFUSERS_CLASS)
-
-
-def is_sharded_qwen21_transformer_dir(path: os.PathLike | str) -> bool:
-    """True for a standalone (sharded) Qwen-Image-2.1 transformer folder."""
-
-    return is_sharded_transformer_dir(
-        path,
-        transformer_class=DIFFUSERS_CLASS,
-        weight_map_pred=lambda wm: "txt_in.text_norm.weight" in wm
-        and "modulation.1.weight" in wm
-        and ("transformer_blocks.0.img_mlp.proj.weight" in wm or "transformer_blocks.0.img_mlp.gate_up.weight" in wm),
-    )
-
-
-def is_qwen21_checkpoint_dir(path: os.PathLike | str) -> bool:
-    return is_qwen21_diffusers_dir(path) or is_sharded_qwen21_transformer_dir(path)
-
-
-def load_qwen21_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """Load a ``Qwen/Qwen-Image-2.1*`` / ``unsloth/Qwen-Image-2.1*`` Diffusers
-    folder or standalone sharded transformer folder into Forge's unified
-    checkpoint state dict."""
-
-    from backend.nn.krea_diffusers import normalize_qwen3vl_key
-
-    root = os.fspath(directory)
-    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "Qwen-Image-2.1")
-    sd: dict[str, torch.Tensor] = {
-        (k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v
-        for k, v in raw.items()
-    }
-    del raw
-
-    if not is_pipeline:
-        return sd, metadata
-
-    metadata = dict(metadata or {})
+def _qwen21_post_pipeline(root: str, _sd: dict[str, torch.Tensor], metadata: dict) -> None:
     for index_name in _DIFFUSERS_INDEX_FILES:
         index = _read_json(os.path.join(root, index_name))
         if index and isinstance(index.get("sample_sigmas"), list) and index["sample_sigmas"]:
             metadata["qwen21_sample_sigmas"] = json.dumps(index["sample_sigmas"])
             break
-
     sched_cfg = _read_json(os.path.join(root, "scheduler", "scheduler_config.json"))
     if sched_cfg and "use_dynamic_shifting" in sched_cfg:
         metadata["qwen21_dynamic_shifting"] = str(bool(sched_cfg["use_dynamic_shifting"])).lower()
 
-    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen3vl_8b.transformer.", sd, normalize=normalize_qwen3vl_key)
-    load_diffusers_vae_dir(root, sd, convert=lambda v: convert_diffusers_qwen21_vae(v) if is_diffusers_qwen21_vae(v) else v)
 
-    return sd, metadata
+_DIR_SPEC = DiffusersDirSpec(
+    label="Qwen-Image-2.1",
+    class_tokens=(DIFFUSERS_PIPELINE_CLASS,),
+    transformer_classes=(DIFFUSERS_CLASS,),
+    weight_map_pred=lambda wm: "txt_in.text_norm.weight" in wm
+    and "modulation.1.weight" in wm
+    and ("transformer_blocks.0.img_mlp.proj.weight" in wm or "transformer_blocks.0.img_mlp.gate_up.weight" in wm),
+    components=(("text_encoder", "text_encoders.qwen3vl_8b.transformer.", normalize_qwen_vl_key),),
+    vae_kwargs={"convert": lambda v: convert_diffusers_qwen21_vae(v) if is_diffusers_qwen21_vae(v) else v},
+    post_pipeline=_qwen21_post_pipeline,
+)
+
+is_qwen21_diffusers_dir = _DIR_SPEC.is_pipeline
+is_sharded_qwen21_transformer_dir = _DIR_SPEC.is_sharded
+is_qwen21_checkpoint_dir = _DIR_SPEC.is_checkpoint
+load_qwen21_diffusers_dir = _DIR_SPEC.load
 
 
 # endregion

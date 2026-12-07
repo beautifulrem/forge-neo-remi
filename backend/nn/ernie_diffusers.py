@@ -14,20 +14,15 @@ Supports:
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Mapping
 
 import torch
 
 from backend.nn.anima_diffusers import (
+    DiffusersDirSpec,
     diffusers_primary_file,
     dit_lora_key_map,
-    is_pipeline_diffusers_dir,
-    is_sharded_transformer_dir,
-    load_diffusers_component_dir,
-    load_diffusers_transformer_dir,
-    load_diffusers_vae_dir,
 )
 from backend.nn.anima_diffusers import (
     strip_diffusers_prefix as _strip_prefix,
@@ -73,45 +68,20 @@ def is_ernie_state_dict(state_dict: Mapping[str, torch.Tensor]) -> bool:
 
 ernie_diffusers_primary_file = diffusers_primary_file
 
+_DIR_SPEC = DiffusersDirSpec(
+    label="ERNIE-Image",
+    class_tokens=(DIFFUSERS_PIPELINE_CLASS, "ErnieImage"),
+    transformer_classes=(DIFFUSERS_CLASS,),
+    weight_map_pred=lambda wm: "layers.0.adaLN_sa_ln.weight" in wm and "layers.0.mlp.linear_fc2.weight" in wm,
+    components=(("text_encoder", "text_encoders.ministral3_3b.transformer.", lambda k: k.removeprefix("language_model.")),),
+    vae_kwargs={"convert_sd_vae": True, "unwrap_quant_conv": True},
+    post_pipeline=lambda _root, _sd, meta: meta.setdefault("license", ERNIE_LICENSE),
+)
 
-def is_ernie_diffusers_dir(path: os.PathLike | str) -> bool:
-    """True for a local ``baidu/ERNIE-Image*`` Diffusers pipeline folder."""
-
-    return is_pipeline_diffusers_dir(path, class_tokens=(DIFFUSERS_PIPELINE_CLASS, "ErnieImage"), transformer_class=DIFFUSERS_CLASS)
-
-
-def is_sharded_ernie_transformer_dir(path: os.PathLike | str) -> bool:
-    """True for a standalone sharded ERNIE-Image transformer folder."""
-
-    return is_sharded_transformer_dir(
-        path,
-        transformer_class=DIFFUSERS_CLASS,
-        weight_map_pred=lambda wm: "layers.0.adaLN_sa_ln.weight" in wm and "layers.0.mlp.linear_fc2.weight" in wm,
-    )
-
-
-def is_ernie_checkpoint_dir(path: os.PathLike | str) -> bool:
-    return is_ernie_diffusers_dir(path) or is_sharded_ernie_transformer_dir(path)
-
-
-def load_ernie_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """Load a ``baidu/ERNIE-Image*`` Diffusers folder or standalone sharded
-    transformer folder into Forge's unified checkpoint state dict."""
-
-    root = os.fspath(directory)
-    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "ERNIE-Image")
-    sd: dict[str, torch.Tensor] = {
-        (k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v for k, v in raw.items()
-    }
-    del raw
-    if not is_pipeline:
-        return sd, metadata
-
-    metadata = dict(metadata or {})
-    metadata.setdefault("license", ERNIE_LICENSE)
-    load_diffusers_component_dir(root, "text_encoder", "text_encoders.ministral3_3b.transformer.", sd, normalize=lambda k: k.removeprefix("language_model."))
-    load_diffusers_vae_dir(root, sd, convert_sd_vae=True, unwrap_quant_conv=True)
-    return sd, metadata
+is_ernie_diffusers_dir = _DIR_SPEC.is_pipeline
+is_sharded_ernie_transformer_dir = _DIR_SPEC.is_sharded
+is_ernie_checkpoint_dir = _DIR_SPEC.is_checkpoint
+load_ernie_diffusers_dir = _DIR_SPEC.load
 
 
 # endregion

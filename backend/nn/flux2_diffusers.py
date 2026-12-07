@@ -17,15 +17,13 @@ from collections.abc import Mapping
 import torch
 
 from backend.nn.anima_diffusers import (
+    DiffusersDirSpec,
     _component_weight_source,
     _load_component_sd,
     diffusers_primary_file,
-    is_pipeline_diffusers_dir,
-    is_sharded_transformer_dir,
-    load_diffusers_transformer_dir,
-    load_diffusers_vae_dir,
     load_sharded_safetensors,
 )
+from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip
 
 DIFFUSERS_CLASS = "Flux2Transformer2DModel"
 PIPELINE_CLASS_TOKENS = ("Flux2Pipeline", "Flux2KleinPipeline")
@@ -63,13 +61,6 @@ _SINGLE = {
     "attn.norm_k": "norm.key_norm",
 }
 _BLOCK_RE = re.compile(r"^(transformer_blocks|single_transformer_blocks)\.(\d+)\.(.+)\.([^.]+)$")
-
-
-def _strip(key: str) -> str:
-    for prefix in ("model.diffusion_model.", "diffusion_model.", "transformer."):
-        if key.startswith(prefix):
-            return key[len(prefix) :]
-    return key
 
 
 def is_diffusers_flux2_transformer(sd: Mapping[str, torch.Tensor]) -> bool:
@@ -132,20 +123,6 @@ def convert_diffusers_flux2_transformer(sd: Mapping[str, torch.Tensor], output_p
 flux2_diffusers_primary_file = diffusers_primary_file
 
 
-def is_flux2_diffusers_dir(path: os.PathLike | str) -> bool:
-    """True for a local ``Flux2Pipeline`` ([dev]) or ``Flux2KleinPipeline`` folder."""
-
-    return is_pipeline_diffusers_dir(path, class_tokens=PIPELINE_CLASS_TOKENS, transformer_class=DIFFUSERS_CLASS)
-
-
-def is_sharded_flux2_transformer_dir(path: os.PathLike | str) -> bool:
-    return is_sharded_transformer_dir(path, transformer_class=DIFFUSERS_CLASS, weight_map_pred=lambda wm: "double_stream_modulation_img.linear.weight" in wm and "x_embedder.weight" in wm)
-
-
-def is_flux2_checkpoint_dir(path: os.PathLike | str) -> bool:
-    return is_flux2_diffusers_dir(path) or is_sharded_flux2_transformer_dir(path)
-
-
 def _load_text_encoder(te_dir: str) -> dict[str, torch.Tensor]:
     """The folder's text encoder under ``text_encoders.*``: Mistral Small 3.x (layers
     0..29 only, never reading the vision tower or the rest) or Qwen3 4B / 8B."""
@@ -180,25 +157,27 @@ def _load_text_encoder(te_dir: str) -> dict[str, torch.Tensor]:
     return out
 
 
-def load_flux2_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """Load a FLUX.2 Diffusers pipeline folder (or a standalone sharded transformer
-    folder) into Forge's unified checkpoint state dict."""
-
-    root = os.fspath(directory)
-    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "FLUX.2")
-    if is_diffusers_flux2_transformer(raw):
-        raw = convert_diffusers_flux2_transformer(raw)
-    sd: dict[str, torch.Tensor] = {f"model.diffusion_model.{_strip(k)}": v for k, v in raw.items()}
-    del raw
-    if not is_pipeline:
-        return sd, metadata
-
+def _flux2_post_pipeline(root: str, sd: dict[str, torch.Tensor], _metadata: dict) -> None:
     te_dir = os.path.join(root, "text_encoder")
     if os.path.isdir(te_dir):
         sd.update(_load_text_encoder(te_dir))
-    load_diffusers_vae_dir(root, sd, convert_sd_vae=True, unwrap_quant_conv=True)
 
-    return sd, dict(metadata or {})
+
+_DIR_SPEC = DiffusersDirSpec(
+    label="FLUX.2",
+    class_tokens=PIPELINE_CLASS_TOKENS,
+    transformer_classes=(DIFFUSERS_CLASS,),
+    weight_map_pred=lambda wm: "double_stream_modulation_img.linear.weight" in wm and "x_embedder.weight" in wm,
+    convert_transformer=lambda raw: convert_diffusers_flux2_transformer(raw) if is_diffusers_flux2_transformer(raw) else raw,
+    strip_prefix=True,
+    vae_kwargs={"convert_sd_vae": True, "unwrap_quant_conv": True},
+    post_pipeline=_flux2_post_pipeline,
+)
+
+is_flux2_diffusers_dir = _DIR_SPEC.is_pipeline
+is_sharded_flux2_transformer_dir = _DIR_SPEC.is_sharded
+is_flux2_checkpoint_dir = _DIR_SPEC.is_checkpoint
+load_flux2_diffusers_dir = _DIR_SPEC.load
 
 
 # endregion

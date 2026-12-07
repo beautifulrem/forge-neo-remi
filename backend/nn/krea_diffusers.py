@@ -19,15 +19,10 @@ import torch
 
 from backend.nn.anima_diffusers import (
     _DIFFUSERS_INDEX_FILES,
+    DiffusersDirSpec,
     _read_json,
-    convert_diffusers_wan_vae,
     diffusers_primary_file,
-    is_diffusers_wan_vae,
-    is_pipeline_diffusers_dir,
-    is_sharded_transformer_dir,
-    load_diffusers_component_dir,
-    load_diffusers_transformer_dir,
-    load_diffusers_vae_dir,
+    maybe_convert_wan_vae,
     normalize_qwen_vl_key,
 )
 from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip_diffusers_prefix
@@ -137,50 +132,27 @@ normalize_qwen3vl_key = normalize_qwen_vl_key
 krea2_diffusers_primary_file = diffusers_primary_file
 
 
-def is_krea2_diffusers_dir(path: os.PathLike | str) -> bool:
-    """True when ``path`` is a local Diffusers folder for a Krea 2 pipeline
-    (``krea/Krea-2-Raw``, ``krea/Krea-2-Turbo``, ``unsloth/Krea-2-Turbo``)."""
-
-    return is_pipeline_diffusers_dir(path, class_tokens=("Krea2",), transformer_class="Krea2Transformer2DModel")
-
-
-def is_sharded_krea2_transformer_dir(path: os.PathLike | str) -> bool:
-    """True when ``path`` is a standalone sharded Krea 2 transformer folder."""
-
-    return is_sharded_transformer_dir(
-        path,
-        weight_map_pred=lambda wm: ("text_fusion.projector.weight" in wm and "transformer_blocks.0.scale_shift_table" in wm)
-        or ("txtfusion.projector.weight" in wm and "blocks.0.mod.lin" in wm),
-    )
-
-
-def load_krea2_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """Load a ``krea/Krea-2-*`` / ``unsloth/Krea-2-*`` Diffusers folder or
-    standalone sharded transformer folder into Forge's unified checkpoint state dict."""
-
-    root = os.fspath(directory)
-    raw_transformer, metadata, is_pipeline_dir, _dir = load_diffusers_transformer_dir(root, "Krea 2")
-
-    if is_diffusers_krea2_transformer(raw_transformer):
-        sd = convert_diffusers_krea2_transformer(raw_transformer, output_prefix="model.diffusion_model.")
-    else:
-        sd = {
-            (k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v
-            for k, v in raw_transformer.items()
-        }
-    del raw_transformer
-
-    if not is_pipeline_dir:
-        return sd, metadata
-
+def _krea2_post_pipeline(root: str, _sd: dict[str, torch.Tensor], metadata: dict) -> None:
     for index_name in _DIFFUSERS_INDEX_FILES:
         index = _read_json(os.path.join(root, index_name))
         if index and "is_distilled" in index:
-            metadata = dict(metadata or {})
             metadata["krea2_is_distilled"] = str(bool(index["is_distilled"])).lower()
             break
 
-    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen3vl_4b.transformer.", sd, normalize=normalize_qwen3vl_key)
-    load_diffusers_vae_dir(root, sd, convert=lambda v: convert_diffusers_wan_vae(v) if is_diffusers_wan_vae(v) else v)
 
-    return sd, metadata
+_DIR_SPEC = DiffusersDirSpec(
+    label="Krea 2",
+    class_tokens=("Krea2",),
+    transformer_classes=("Krea2Transformer2DModel",),
+    sharded_transformer_classes=(),
+    weight_map_pred=lambda wm: ("text_fusion.projector.weight" in wm and "transformer_blocks.0.scale_shift_table" in wm)
+    or ("txtfusion.projector.weight" in wm and "blocks.0.mod.lin" in wm),
+    convert_transformer=lambda raw: convert_diffusers_krea2_transformer(raw) if is_diffusers_krea2_transformer(raw) else raw,
+    components=(("text_encoder", "text_encoders.qwen3vl_4b.transformer.", normalize_qwen3vl_key),),
+    vae_kwargs={"convert": maybe_convert_wan_vae},
+    post_pipeline=_krea2_post_pipeline,
+)
+
+is_krea2_diffusers_dir = _DIR_SPEC.is_pipeline
+is_sharded_krea2_transformer_dir = _DIR_SPEC.is_sharded
+load_krea2_diffusers_dir = _DIR_SPEC.load

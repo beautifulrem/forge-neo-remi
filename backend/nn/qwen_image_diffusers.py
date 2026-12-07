@@ -21,14 +21,11 @@ import torch
 
 from backend.nn.anima_diffusers import (
     _DIFFUSERS_INDEX_FILES,
+    DiffusersDirSpec,
     _dir_primary_safetensors,
     _read_json,
-    convert_diffusers_wan_vae,
     diffusers_primary_file,
-    is_diffusers_wan_vae,
-    load_diffusers_component_dir,
-    load_diffusers_transformer_dir,
-    load_diffusers_vae_dir,
+    maybe_convert_wan_vae,
 )
 
 TRANSFORMER_CLASS = "QwenImageTransformer2DModel"
@@ -84,22 +81,17 @@ def is_qwen_image_edit_dir(path: os.PathLike | str) -> bool:
     return os.path.isdir(os.fspath(path)) and pipeline_class(path) in EDIT_PIPELINE_CLASSES
 
 
-def load_qwen_image_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """Load a Qwen-Image(-Edit) Diffusers folder or standalone transformer folder into the ComfyUI layout."""
-
-    root = os.fspath(directory)
-    raw, metadata, is_pipeline, transformer_dir = load_diffusers_transformer_dir(root, "Qwen-Image")
-    sd: dict[str, torch.Tensor] = {(k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v for k, v in raw.items()}
-    del raw
+def _qwen_image_post_transformer(_root: str, transformer_dir: str, _is_pipeline: bool, sd: dict[str, torch.Tensor], _metadata: dict) -> None:
     cfg = _read_json(os.path.join(transformer_dir, "config.json")) or {}
     if cfg.get("zero_cond_t"):  # Qwen-Image-Edit-2511: references at timestep 0
         sd.setdefault(f"model.diffusion_model.{TIMESTEP_ZERO_MARKER}", torch.empty(0))
-    metadata = dict(metadata or {})
 
-    if not is_pipeline:
-        return sd, metadata
 
-    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen25_7b.", sd)
-    load_diffusers_vae_dir(root, sd, convert=lambda v: convert_diffusers_wan_vae(v) if is_diffusers_wan_vae(v) else v)
-
-    return sd, metadata
+load_qwen_image_diffusers_dir = DiffusersDirSpec(
+    label="Qwen-Image",
+    class_tokens=PIPELINE_CLASSES,
+    transformer_classes=(TRANSFORMER_CLASS,),
+    components=(("text_encoder", "text_encoders.qwen25_7b.", None),),
+    vae_kwargs={"convert": maybe_convert_wan_vae},
+    post_transformer=_qwen_image_post_transformer,
+).load

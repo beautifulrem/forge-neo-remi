@@ -15,17 +15,12 @@ Native keys follow the BFL layout used by ``backend/nn/flux3.py``.
 
 from __future__ import annotations
 
-import os
-
 import torch
 
 from backend.nn.anima_diffusers import (
+    DiffusersDirSpec,
     diffusers_primary_file,
-    is_pipeline_diffusers_dir,
-    is_sharded_transformer_dir,
-    load_diffusers_component_dir,
-    load_diffusers_transformer_dir,
-    load_diffusers_vae_dir,
+    normalize_qwen_vl_key,
     register_dit_lora_key,
 )
 from backend.nn.anima_diffusers import (
@@ -76,21 +71,32 @@ def _split_param(key: str) -> tuple[str, str]:
     return key, ""
 
 
-def diffusers_to_native_module(module: str) -> str:
-    """A Diffusers module path (no parameter name) as its native FLUX.3 path."""
-
-    if module in _EXACT:
-        return _EXACT[module]
-    for src, dst in _PREFIX:
+def _translate_module(
+    module: str,
+    exact: dict[str, str],
+    prefixes: tuple[tuple[str, str], ...],
+    mod_src: str,
+    mod_dst: str,
+    blocks: tuple[tuple[str, str], ...],
+) -> str:
+    if module in exact:
+        return exact[module]
+    for src, dst in prefixes:
         if (module + ".").startswith(src):
             module = (dst + (module + ".")[len(src) :])[:-1]
             break
-    if module.startswith(("early_stream_modulations.", "single_stream_modulations.")) and module.endswith(".linear"):
-        return module[: -len(".linear")] + ".lin"
-    for src, dst in _BLOCK:
+    if module.startswith(("early_stream_modulations.", "single_stream_modulations.")) and module.endswith(mod_src):
+        return module[: -len(mod_src)] + mod_dst
+    for src, dst in blocks:
         if module.endswith("." + src):
             return module[: -len(src)] + dst
     return module
+
+
+def diffusers_to_native_module(module: str) -> str:
+    """A Diffusers module path (no parameter name) as its native FLUX.3 path."""
+
+    return _translate_module(module, _EXACT, _PREFIX, ".linear", ".lin", _BLOCK)
 
 
 def convert_diffusers_flux3_transformer(state_dict: dict[str, torch.Tensor], output_prefix: str = "") -> dict[str, torch.Tensor]:
@@ -116,57 +122,29 @@ def convert_diffusers_flux3_transformer(state_dict: dict[str, torch.Tensor], out
 
 flux3_diffusers_primary_file = diffusers_primary_file
 
+_DIR_SPEC = DiffusersDirSpec(
+    label="FLUX.3",
+    class_tokens=("Flux3",),
+    transformer_classes=(DIFFUSERS_CLASS,),
+    weight_map_pred=lambda wm: any(k in wm for k in ("early_stream_modulations.image.linear.weight", "early_stream_modulations.image.lin.weight")),
+    convert_transformer=lambda raw: convert_diffusers_flux3_transformer(raw) if is_diffusers_flux3_transformer(raw) else raw,
+    components=(("text_encoder", "text_encoders.qwen3vl_4b.transformer.", normalize_qwen_vl_key),),
+    vae_kwargs={"convert_sd_vae": True, "unwrap_quant_conv": True},
+)
 
-def is_flux3_diffusers_dir(path: os.PathLike | str) -> bool:
-    """True for a local FLUX.3 Diffusers pipeline folder."""
-
-    return is_pipeline_diffusers_dir(path, class_tokens=("Flux3",), transformer_class=DIFFUSERS_CLASS)
-
-
-def is_sharded_flux3_transformer_dir(path: os.PathLike | str) -> bool:
-    """True for a standalone (sharded) FLUX.3 transformer folder."""
-
-    return is_sharded_transformer_dir(
-        path,
-        transformer_class=DIFFUSERS_CLASS,
-        weight_map_pred=lambda wm: any(k in wm for k in ("early_stream_modulations.image.linear.weight", "early_stream_modulations.image.lin.weight")),
-    )
-
-
-def is_flux3_checkpoint_dir(path: os.PathLike | str) -> bool:
-    return is_flux3_diffusers_dir(path) or is_sharded_flux3_transformer_dir(path)
-
-
-def load_flux3_diffusers_dir(directory: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
-    """A FLUX.3 Diffusers folder (or standalone transformer folder) as Forge's
-    unified checkpoint state dict."""
-
-    from backend.nn.krea_diffusers import normalize_qwen3vl_key
-
-    root = os.fspath(directory)
-    raw, metadata, is_pipeline, _dir = load_diffusers_transformer_dir(root, "FLUX.3")
-    if is_diffusers_flux3_transformer(raw):
-        sd = convert_diffusers_flux3_transformer(raw, output_prefix="model.diffusion_model.")
-    else:
-        sd = {(k if k.startswith("model.diffusion_model.") else f"model.diffusion_model.{k}"): v for k, v in raw.items()}
-    del raw
-    if not is_pipeline:
-        return sd, metadata
-
-    load_diffusers_component_dir(root, "text_encoder", "text_encoders.qwen3vl_4b.transformer.", sd, normalize=normalize_qwen3vl_key)
-    load_diffusers_vae_dir(root, sd, convert_sd_vae=True, unwrap_quant_conv=True)
-    return sd, metadata
+is_flux3_diffusers_dir = _DIR_SPEC.is_pipeline
+is_sharded_flux3_transformer_dir = _DIR_SPEC.is_sharded
+is_flux3_checkpoint_dir = _DIR_SPEC.is_checkpoint
+load_flux3_diffusers_dir = _DIR_SPEC.load
 
 
 # endregion
 
 # region LoRA
 
-
-def _native_to_diffusers_modules() -> list[tuple[str, str]]:
-    """(native suffix, Diffusers suffix) pairs for block internals."""
-
-    return [(dst, src) for src, dst in _BLOCK if src != "attn.to_qkv"]
+_NATIVE_TO_DIFF_EXACT = {dst: src for src, dst in _EXACT.items()}
+_NATIVE_TO_DIFF_PREFIX = tuple((dst, src) for src, dst in _PREFIX)
+_NATIVE_TO_DIFF_BLOCK = tuple((dst, src) for src, dst in _BLOCK if src != "attn.to_qkv")
 
 
 def flux3_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
@@ -174,22 +152,9 @@ def flux3_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
     ``diffusion_model.*`` weights (or slices of a fused ``qkv``)."""
 
     key_map: dict[str, object] = {}
-    native_to_diff_prefix = [(dst, src) for src, dst in _PREFIX]
-    native_to_diff_exact = {dst: src for src, dst in _EXACT.items()}
 
     def diffusers_name(native: str) -> str:
-        if native in native_to_diff_exact:
-            return native_to_diff_exact[native]
-        for src, dst in native_to_diff_prefix:
-            if (native + ".").startswith(src):
-                native = (dst + (native + ".")[len(src) :])[:-1]
-                break
-        if native.startswith(("early_stream_modulations.", "single_stream_modulations.")) and native.endswith(".lin"):
-            return native[: -len(".lin")] + ".linear"
-        for src, dst in _native_to_diffusers_modules():
-            if native.endswith("." + src):
-                return native[: -len(src)] + dst
-        return native
+        return _translate_module(native, _NATIVE_TO_DIFF_EXACT, _NATIVE_TO_DIFF_PREFIX, ".lin", ".linear", _NATIVE_TO_DIFF_BLOCK)
 
     for k in sd:
         if not (k.startswith("diffusion_model.") and k.endswith(".weight")):
