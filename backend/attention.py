@@ -100,11 +100,7 @@ if memory_management.ck_enabled():
             q, k, v = _reshape_qkv_to_heads(q, k, v, b, heads, dim_head, enable_gqa, expand_kv=False)
             q, k, v = map(lambda t: t.transpose(1, 2), (q, k, v))
 
-        if mask is not None:
-            if mask.ndim == 2:
-                mask = mask.unsqueeze(0)
-            if mask.ndim == 3:
-                mask = mask.unsqueeze(1)
+        mask = _normalize_attn_mask(mask, b, q.shape[2], k.shape[2])
 
         return q, k, v, mask, b, dim_head
 
@@ -132,16 +128,30 @@ def _heads_from_dim(tensor, dim_head):
     return inner_dim // dim_head
 
 
+def _normalize_attn_mask(mask: torch.Tensor | None, b: int, q_len: int, k_len: int) -> torch.Tensor | None:
+    if mask is None:
+        return None
+    if mask.ndim == 2:
+        if mask.shape == (q_len, k_len) and mask.shape[0] != b:
+            return mask.unsqueeze(0).unsqueeze(0)
+        if mask.shape[0] == b and mask.shape[1] == k_len:
+            return mask.unsqueeze(1).unsqueeze(1)
+        return mask.unsqueeze(0).unsqueeze(0)
+    if mask.ndim == 3:
+        return mask.unsqueeze(1)
+    return mask
+
+
 def _reshape_qkv_to_heads(q, k, v, b, heads, dim_head, enable_gqa=False, expand_kv=True):
-    q = q.unsqueeze(3).reshape(b, -1, heads, dim_head)
+    q = q.reshape(b, -1, heads, dim_head)
     if enable_gqa:
         key_heads = _heads_from_dim(k, dim_head)
         value_heads = _heads_from_dim(v, dim_head)
     else:
         key_heads = heads
         value_heads = heads
-    k = k.unsqueeze(3).reshape(b, -1, key_heads, dim_head)
-    v = v.unsqueeze(3).reshape(b, -1, value_heads, dim_head)
+    k = k.reshape(b, -1, key_heads, dim_head)
+    v = v.reshape(b, -1, value_heads, dim_head)
     if enable_gqa and expand_kv:
         k, v = operations.repeat_kv_for_gqa(k, v, heads, -2)
     return q, k, v
@@ -210,9 +220,9 @@ def attention_basic(q, k, v, heads, mask=None, attn_precision=None, skip_reshape
     out = einsum("b i j, b j d -> b i d", sim.to(v.dtype), v)
 
     if skip_output_reshape:
-        out = out.unsqueeze(0).reshape(b, heads, -1, dim_head)
+        out = out.reshape(b, heads, -1, dim_head)
     else:
-        out = out.unsqueeze(0).reshape(b, heads, -1, dim_head).permute(0, 2, 1, 3).reshape(b, -1, heads * dim_head)
+        out = out.reshape(b, heads, -1, dim_head).permute(0, 2, 1, 3).reshape(b, -1, heads * dim_head)
 
     return out
 
@@ -239,15 +249,13 @@ def attention_xformers(q, k, v, heads, mask=None, attn_precision=None, skip_resh
         )
 
     if mask is not None:
-        if mask.ndim == 2:
-            mask = mask.unsqueeze(0)
-        if mask.ndim == 3:
-            mask = mask.unsqueeze(1)
-        pad = 8 - mask.shape[-1] % 8
-        mask_out = torch.empty([mask.shape[0], mask.shape[1], q.shape[1], mask.shape[-1] + pad], dtype=q.dtype, device=q.device)
-        mask_out[..., : mask.shape[-1]] = mask
-        mask = mask_out[..., : mask.shape[-1]]
-        mask = mask.expand(b, heads, -1, -1)
+        mask = _normalize_attn_mask(mask, b, q.shape[1], k.shape[1])
+        pad = (-mask.shape[-1]) % 8
+        if pad or not mask.is_contiguous() or mask.dtype != q.dtype or mask.device != q.device:
+            mask_out = torch.empty([mask.shape[0], mask.shape[1], q.shape[1], mask.shape[-1] + pad], dtype=q.dtype, device=q.device)
+            mask_out[..., : mask.shape[-1]] = mask
+            mask = mask_out[..., : mask.shape[-1]]
+        mask = mask.expand(b, heads, q.shape[1], -1)
 
     try:
         out = xformers.ops.memory_efficient_attention(q, k, v, attn_bias=mask)
@@ -285,24 +293,13 @@ def attention_pytorch(q, k, v, heads, mask=None, attn_precision=None, skip_resha
         q, k, v = _reshape_qkv_to_heads(q, k, v, b, heads, dim_head, kwargs.get("enable_gqa", False), expand_kv=False)
         q, k, v = map(lambda t: t.transpose(1, 2), (q, k, v))
 
-    if mask is not None:
-        if mask.ndim == 2:
-            q_len = q.shape[2]
-            k_len = k.shape[2]
-            if mask.shape == (q_len, k_len) and mask.shape[0] != b:
-                mask = mask.unsqueeze(0).unsqueeze(0)
-            elif mask.shape[0] == b and mask.shape[1] == k_len:
-                mask = mask.unsqueeze(1).unsqueeze(1)
-            else:
-                mask = mask.unsqueeze(0).unsqueeze(0)
-        elif mask.ndim == 3:
-            mask = mask.unsqueeze(1)
+    mask = _normalize_attn_mask(mask, b, q.shape[2], k.shape[2])
 
-    sdpa_keys = ("scale", "enable_gqa")
-    sdpa_extra = {k: v for k, v in kwargs.items() if k in sdpa_keys}
+    scale = kwargs.get("scale")
+    enable_gqa = kwargs.get("enable_gqa", False)
 
     if SDP_BATCH_LIMIT >= b:
-        out = operations.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=0.0, is_causal=False, **sdpa_extra)
+        out = operations.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=0.0, is_causal=False, scale=scale, enable_gqa=enable_gqa)
         if not skip_output_reshape:
             out = out.transpose(1, 2).reshape(b, -1, heads * dim_head)
     else:
@@ -313,7 +310,7 @@ def attention_pytorch(q, k, v, heads, mask=None, attn_precision=None, skip_resha
                 if mask.shape[0] > 1:
                     m = mask[i : i + SDP_BATCH_LIMIT]
 
-            out[i : i + SDP_BATCH_LIMIT] = operations.scaled_dot_product_attention(q[i : i + SDP_BATCH_LIMIT], k[i : i + SDP_BATCH_LIMIT], v[i : i + SDP_BATCH_LIMIT], attn_mask=m, dropout_p=0.0, is_causal=False, **sdpa_extra).transpose(1, 2).reshape(-1, q.shape[2], heads * dim_head)
+            out[i : i + SDP_BATCH_LIMIT] = operations.scaled_dot_product_attention(q[i : i + SDP_BATCH_LIMIT], k[i : i + SDP_BATCH_LIMIT], v[i : i + SDP_BATCH_LIMIT], attn_mask=m, dropout_p=0.0, is_causal=False, scale=scale, enable_gqa=enable_gqa).transpose(1, 2).reshape(-1, q.shape[2], heads * dim_head)
 
     return out
 
@@ -337,11 +334,9 @@ def attention_sage(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=
         )
         tensor_layout = "NHD"
 
-    if mask is not None:
-        if mask.ndim == 2:
-            mask = mask.unsqueeze(0)
-        if mask.ndim == 3:
-            mask = mask.unsqueeze(1)
+    q_len = q.shape[2] if tensor_layout == "HND" else q.shape[1]
+    k_len = k.shape[2] if tensor_layout == "HND" else k.shape[1]
+    mask = _normalize_attn_mask(mask, b, q_len, k_len)
 
     _fallback: bool = ((not IS_SAGE_1) and dim_head > 128) or (IS_SAGE_1 and (dim_head not in (64, 96, 128)))
 
@@ -376,41 +371,36 @@ def attention_sage(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=
 @torch.compiler.disable
 def attention_flash(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
     if skip_reshape:
-        b, _, _, dim_head = q.shape
+        b, _, q_len, dim_head = q.shape
+        k_len = k.shape[2]
+        q_bshd, k_bshd, v_bshd = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
     else:
-        b, _, dim_head = q.shape
+        b, q_len, dim_head = q.shape
+        k_len = k.shape[1]
         dim_head //= heads
-        q, k, v = map(
-            lambda t: t.view(b, -1, heads, dim_head).transpose(1, 2),
-            (q, k, v),
-        )
+        q_bshd, k_bshd, v_bshd = (t.view(b, -1, heads, dim_head) for t in (q, k, v))
 
-    if mask is not None:
-        if mask.ndim == 2:
-            mask = mask.unsqueeze(0)
-        if mask.ndim == 3:
-            mask = mask.unsqueeze(1)
+    mask = _normalize_attn_mask(mask, b, q_len, k_len)
 
     try:
         causal = kwargs.get("causal", False)
         assert mask is None or causal
-        out = flash_attn_wrapper(
-            q.transpose(1, 2),
-            k.transpose(1, 2),
-            v.transpose(1, 2),
-            dropout_p=0.0,
-            causal=causal,
-        ).transpose(1, 2)
+        out = flash_attn_wrapper(q_bshd, k_bshd, v_bshd, dropout_p=0.0, causal=causal)
         _fallback = False
     except Exception as e:
         logger.error(f"Error running flash_attn: {e}")
         _fallback = True
 
     if _fallback:
+        if not skip_reshape:
+            q, k, v = q_bshd.transpose(1, 2), k_bshd.transpose(1, 2), v_bshd.transpose(1, 2)
         out = operations.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=0.0, is_causal=False)
-
-    if not skip_output_reshape:
-        out = out.transpose(1, 2).reshape(b, -1, heads * dim_head)
+        if not skip_output_reshape:
+            out = out.transpose(1, 2).reshape(b, -1, heads * dim_head)
+    elif skip_output_reshape:
+        out = out.transpose(1, 2)
+    else:
+        out = out.reshape(b, -1, heads * dim_head)
 
     return out
 
@@ -454,7 +444,7 @@ else:
 
 
 def slice_attention_vae(q, k, v):
-    r1 = torch.zeros_like(k, device=q.device)
+    r1 = torch.empty_like(k, device=q.device)
     scale = int(q.shape[-1]) ** (-0.5)
 
     mem_free_total = memory_management.get_free_memory(q.device)

@@ -24,6 +24,9 @@ from backend.sampling.condition import (
 from modules import shared
 
 
+_CondObj = collections.namedtuple("cond_obj", ["input_x", "mult", "conditioning", "area", "control", "patches", "batch_indices"])
+
+
 def get_area_and_mult(conds, x_in, timestep_in):
     batch_size = x_in.shape[0]
     batch_indices = conds.get("batch_indices")
@@ -87,9 +90,7 @@ def get_area_and_mult(conds, x_in, timestep_in):
 
     control = conds.get("control", None)
 
-    patches = None
-    cond_obj = collections.namedtuple("cond_obj", ["input_x", "mult", "conditioning", "area", "control", "patches", "batch_indices"])
-    return cond_obj(input_x, mult, conditioning, area, control, patches, batch_indices)
+    return _CondObj(input_x, mult, conditioning, area, control, None, batch_indices)
 
 
 _ANIMA_SEMANTIC_KEYS = frozenset({"anima_source", "anima_ids", "anima_weights", "anima_semantic", "anima_semantic_mask"})
@@ -190,8 +191,7 @@ def compute_cond_mark(cond_or_uncond, sigmas):
     for cx in cond_or_uncond:
         cond_mark += [cx] * cond_or_uncond_size
 
-    cond_mark = torch.Tensor(cond_mark).to(sigmas)
-    return cond_mark
+    return torch.tensor(cond_mark, device=sigmas.device, dtype=sigmas.dtype)
 
 
 def compute_cond_indices(cond_or_uncond, sigmas):
@@ -221,10 +221,10 @@ def merges_by_free_memory(device: torch.device) -> bool:
 
 def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
     out_cond = torch.zeros_like(x_in)
-    out_count = torch.ones_like(x_in) * 1e-37
+    out_count = torch.full_like(x_in, 1e-37)
 
     out_uncond = torch.zeros_like(x_in)
-    out_uncond_count = torch.ones_like(x_in) * 1e-37
+    out_uncond_count = torch.full_like(x_in, 1e-37) if uncond is not None else None
 
     COND = 0
     UNCOND = 1
@@ -244,6 +244,9 @@ def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
 
             to_run += [(p, UNCOND)]
 
+    can_merge_by_mem = merges_by_free_memory(x_in.device)
+    check_gpu_warning = (not args.disable_gpu_warning) and x_in.device.type == "cuda"
+
     while len(to_run) > 0:
         first = to_run[0]
         first_shape = first[0][0].shape
@@ -258,25 +261,28 @@ def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
         if memory_management.signal_empty_cache:
             memory_management.soft_empty_cache()
 
-        free_memory = memory_management.get_free_memory(x_in.device)
+        need_merge = can_merge_by_mem and len(to_batch_temp) > 1
+        if need_merge or check_gpu_warning:
+            free_memory = memory_management.get_free_memory(x_in.device)
 
-        if (not args.disable_gpu_warning) and x_in.device.type == "cuda":
-            free_memory_mb = free_memory / (1024.0 * 1024.0)
-            safe_memory_mb = 1536.0
-            if free_memory_mb < safe_memory_mb:
-                logger = memory_management.logger
+            if check_gpu_warning:
+                free_memory_mb = free_memory / (1024.0 * 1024.0)
+                safe_memory_mb = 1536.0
+                if free_memory_mb < safe_memory_mb:
+                    logger = memory_management.logger
 
-                logger.warning("The current free memory for GPU is {:.2f} MB".format(free_memory_mb))
-                logger.warning("This number is lower than the safe threshold ; This may cause extreme slow performance")
-                logger.warning('You can add "--reserve-vram 2" to keep a larger headroom')
-                logger.warning('You can also (not recommended) add "--disable-gpu-warning" to remove this warning')
+                    logger.warning("The current free memory for GPU is {:.2f} MB".format(free_memory_mb))
+                    logger.warning("This number is lower than the safe threshold ; This may cause extreme slow performance")
+                    logger.warning('You can add "--reserve-vram 2" to keep a larger headroom')
+                    logger.warning('You can also (not recommended) add "--disable-gpu-warning" to remove this warning')
 
-        for i in range(1, len(to_batch_temp) + 1) if merges_by_free_memory(x_in.device) else ():
-            batch_amount = to_batch_temp[: len(to_batch_temp) // i]
-            input_shape = [len(batch_amount) * first_shape[0]] + list(first_shape)[1:]
-            if model.memory_required(input_shape) < free_memory:
-                to_batch = batch_amount
-                break
+            if need_merge:
+                for i in range(1, len(to_batch_temp) + 1):
+                    batch_amount = to_batch_temp[: len(to_batch_temp) // i]
+                    input_shape = [len(batch_amount) * first_shape[0]] + list(first_shape)[1:]
+                    if model.memory_required(input_shape) < free_memory:
+                        to_batch = batch_amount
+                        break
 
         input_x = []
         mult = []
@@ -284,7 +290,6 @@ def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
         cond_or_uncond = []
         area = []
         control = None
-        patches = None
         for x in to_batch:
             o = to_run.pop(x)
             p = o[0]
@@ -294,7 +299,6 @@ def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
             area.append(p.area)
             cond_or_uncond.append(o[1])
             control = p.control
-            patches = p.patches
 
         batch_chunks = len(cond_or_uncond)
         input_x = torch.cat(input_x)
@@ -306,17 +310,6 @@ def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
         transformer_options = {}
         if "transformer_options" in model_options:
             transformer_options = model_options["transformer_options"].copy()
-
-        if patches is not None:
-            if "patches" in transformer_options:
-                cur_patches = transformer_options["patches"].copy()
-                for p in patches:
-                    if p in cur_patches:
-                        cur_patches[p] = cur_patches[p] + patches[p]
-                    else:
-                        cur_patches[p] = patches[p]
-            else:
-                transformer_options["patches"] = patches
 
         transformer_options["cond_or_uncond"] = cond_or_uncond[:]
         # The image rows of this call (None: all of them), for per-image state
@@ -358,8 +351,9 @@ def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
 
     out_cond /= out_count
     del out_count
-    out_uncond /= out_uncond_count
-    del out_uncond_count
+    if out_uncond_count is not None:
+        out_uncond /= out_uncond_count
+        del out_uncond_count
     return out_cond, out_uncond
 
 

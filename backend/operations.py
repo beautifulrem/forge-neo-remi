@@ -147,13 +147,8 @@ def weights_manual_cast(
     weight_has_function: bool = len(layer.weight_function) > 0 or weight_fn is not None
     bias_has_function: bool = len(layer.bias_function) > 0 or bias_fn is not None
 
-    weight_args = dict(device=target_device, dtype=dtype or target_dtype, non_blocking=non_blocking)
-    if skip_weight_dtype or weight_has_function:
-        weight_args.pop("dtype")
-
-    bias_args = dict(device=target_device, dtype=bias_dtype or target_dtype, non_blocking=non_blocking)
-    if skip_bias_dtype or bias_has_function:
-        bias_args.pop("dtype")
+    weight_dtype = None if (skip_weight_dtype or weight_has_function) else (dtype or target_dtype)
+    bias_target_dtype = None if (skip_bias_dtype or bias_has_function) else (bias_dtype or target_dtype)
 
     # Resident weights are cast on the main stream; only an actual transfer needs the
     # offload stream (and its three cross-stream waits per layer call)
@@ -169,7 +164,9 @@ def weights_manual_cast(
     if layer.weight is not None:
         weight = memory_management.cast_to(
             layer.weight,
-            **weight_args,
+            dtype=weight_dtype,
+            device=target_device,
+            non_blocking=non_blocking,
             copy=weight_has_function,
             context=context if layer.weight.device != target_device else None,
         )
@@ -177,7 +174,9 @@ def weights_manual_cast(
     if layer.bias is not None:
         bias = memory_management.cast_to(
             layer.bias,
-            **bias_args,
+            dtype=bias_target_dtype,
+            device=target_device,
+            non_blocking=non_blocking,
             copy=bias_has_function,
             context=context if layer.bias.device != target_device else None,
         )
@@ -233,17 +232,19 @@ class ForgeWeights:
     bias_function = []
 
 
+class _ForgeLayerMixin(ForgeWeights):
+    def __init__(self, *args, **kwargs):
+        kwargs["device"] = current_device
+        kwargs["dtype"] = current_dtype
+        super().__init__(*args, **kwargs)
+        self.parameters_manual_cast = current_manual_cast_enabled
+
+    def reset_parameters(self):
+        return None
+
+
 class ForgeOperations:
-    class Linear(torch.nn.Linear, ForgeWeights):
-        def __init__(self, *args, **kwargs):
-            kwargs["device"] = current_device
-            kwargs["dtype"] = current_dtype
-            super().__init__(*args, **kwargs)
-            self.parameters_manual_cast = current_manual_cast_enabled
-
-        def reset_parameters(self):
-            return None
-
+    class Linear(_ForgeLayerMixin, torch.nn.Linear):
         def forward(self, x):
             if self.parameters_manual_cast:
                 weight, bias, signal = weights_manual_cast(self, x)
@@ -253,17 +254,7 @@ class ForgeOperations:
                 weight, bias = get_weight_and_bias(self)
                 return torch.nn.functional.linear(x, weight, bias)
 
-    class Conv1d(torch.nn.Conv1d, ForgeWeights):
-
-        def __init__(self, *args, **kwargs):
-            kwargs["device"] = current_device
-            kwargs["dtype"] = current_dtype
-            super().__init__(*args, **kwargs)
-            self.parameters_manual_cast = current_manual_cast_enabled
-
-        def reset_parameters(self):
-            return None
-
+    class Conv1d(_ForgeLayerMixin, torch.nn.Conv1d):
         def forward(self, x):
             if self.parameters_manual_cast:
                 weight, bias, signal = weights_manual_cast(self, x)
@@ -273,17 +264,7 @@ class ForgeOperations:
                 weight, bias = get_weight_and_bias(self)
                 return super()._conv_forward(x, weight, bias)
 
-    class Conv2d(torch.nn.Conv2d, ForgeWeights):
-
-        def __init__(self, *args, **kwargs):
-            kwargs["device"] = current_device
-            kwargs["dtype"] = current_dtype
-            super().__init__(*args, **kwargs)
-            self.parameters_manual_cast = current_manual_cast_enabled
-
-        def reset_parameters(self):
-            return None
-
+    class Conv2d(_ForgeLayerMixin, torch.nn.Conv2d):
         def forward(self, x):
             if self.parameters_manual_cast:
                 weight, bias, signal = weights_manual_cast(self, x)
@@ -293,17 +274,7 @@ class ForgeOperations:
                 weight, bias = get_weight_and_bias(self)
                 return super()._conv_forward(x, weight, bias)
 
-    class Conv3d(torch.nn.Conv3d, ForgeWeights):
-
-        def __init__(self, *args, **kwargs):
-            kwargs["device"] = current_device
-            kwargs["dtype"] = current_dtype
-            super().__init__(*args, **kwargs)
-            self.parameters_manual_cast = current_manual_cast_enabled
-
-        def reset_parameters(self):
-            return None
-
+    class Conv3d(_ForgeLayerMixin, torch.nn.Conv3d):
         def _conv_forward(self, input, weight, bias, autopad=None, *args, **kwargs):
             if autopad == "causal_zero":
                 weight = weight[:, :, -input.shape[2] :, :, :]
@@ -324,17 +295,7 @@ class ForgeOperations:
                 weight, bias = get_weight_and_bias(self)
                 return super()._conv_forward(x, weight, bias)
 
-    class GroupNorm(torch.nn.GroupNorm, ForgeWeights):
-
-        def __init__(self, *args, **kwargs):
-            kwargs["device"] = current_device
-            kwargs["dtype"] = current_dtype
-            super().__init__(*args, **kwargs)
-            self.parameters_manual_cast = current_manual_cast_enabled
-
-        def reset_parameters(self):
-            return None
-
+    class GroupNorm(_ForgeLayerMixin, torch.nn.GroupNorm):
         def forward(self, x):
             if self.parameters_manual_cast:
                 weight, bias, signal = weights_manual_cast(self, x)
@@ -343,17 +304,7 @@ class ForgeOperations:
             else:
                 return super().forward(x)
 
-    class LayerNorm(torch.nn.LayerNorm, ForgeWeights):
-
-        def __init__(self, *args, **kwargs):
-            kwargs["device"] = current_device
-            kwargs["dtype"] = current_dtype
-            super().__init__(*args, **kwargs)
-            self.parameters_manual_cast = current_manual_cast_enabled
-
-        def reset_parameters(self):
-            return None
-
+    class LayerNorm(_ForgeLayerMixin, torch.nn.LayerNorm):
         def forward(self, x):
             if self.parameters_manual_cast:
                 weight, bias, signal = weights_manual_cast(self, x)
@@ -362,13 +313,9 @@ class ForgeOperations:
             else:
                 return super().forward(x)
 
-    class RMSNorm(torch.nn.RMSNorm, ForgeWeights):
-
+    class RMSNorm(_ForgeLayerMixin, torch.nn.RMSNorm):
         def __init__(self, *args, add=False, **kwargs):
-            kwargs["device"] = current_device
-            kwargs["dtype"] = current_dtype
             super().__init__(*args, **kwargs)
-            self.parameters_manual_cast = current_manual_cast_enabled
             self.bias = None
             self.add = add  # used by llama.py
 
@@ -392,7 +339,6 @@ class ForgeOperations:
                 return super().forward(x)
 
     class Embedding(torch.nn.Embedding, ForgeWeights):
-
         def __init__(self, *args, **kwargs):
             kwargs["device"] = current_device
             super().__init__(*args, **kwargs)
@@ -449,39 +395,50 @@ def _gguf_nvfp4_to_tensorcore(weight, device, dtype):
     return QuantizedTensor(qdata, "TensorCoreNVFP4Layout", params)
 
 
+class _ForgeGGUFMixin(ForgeWeights):
+    def _init_gguf_state(self):
+        self._initial_device = current_device
+        self._computation_dtype = current_dtype if current_dtype in (torch.float16, torch.bfloat16) else torch.float16
+        self.weight = None
+        self.bias = None
+
+    def _load_gguf_params(self, state_dict, prefix, *, load_bias: bool = True, convert_nvfp4: bool = False):
+        if prefix + "weight" in state_dict:
+            weight = state_dict[prefix + "weight"].to(device=self._initial_device)
+            weight.computation_dtype = self._computation_dtype
+            if convert_nvfp4 and memory_management.supports_nvfp4_compute(memory_management.get_torch_device()):
+                quantized_weight = _gguf_nvfp4_to_tensorcore(weight, weight.device, self._computation_dtype)
+                if quantized_weight is not None:
+                    weight = quantized_weight
+            self.weight = utils.tensor2parameter(weight)
+        if load_bias and prefix + "bias" in state_dict:
+            self.bias = utils.tensor2parameter(state_dict[prefix + "bias"].to(device=self._initial_device))
+            self.bias.computation_dtype = self._computation_dtype
+        self._initial_device = None
+
+    def _apply(self, fn, recurse=True):
+        for k, p in self.named_parameters(recurse=False, remove_duplicate=True):
+            setattr(self, k, utils.tensor2parameter(fn(p)))
+        return self
+
+    def _ensure_dense_param_dtype(self, dtype: torch.dtype):
+        if self.bias is not None and self.bias.dtype != dtype:
+            self.bias = utils.tensor2parameter(dequantize_tensor(self.bias).to(dtype))
+        if self.weight is not None and self.weight.dtype != dtype and getattr(self.weight, "gguf_cls", None) is None:
+            self.weight = utils.tensor2parameter(self.weight.to(dtype))
+
+
 class ForgeOperationsGGUF(ForgeOperations):
-    class Linear(torch.nn.Module, ForgeWeights):
+    class Linear(_ForgeGGUFMixin, torch.nn.Module):
         def __init__(self, *args, **kwargs):
             super().__init__()
-            self._initial_device = current_device
-            self._computation_dtype = current_dtype if current_dtype in (torch.float16, torch.bfloat16) else torch.float16
-            self.weight = None
-            self.bias = None
+            self._init_gguf_state()
 
         def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-            if prefix + "weight" in state_dict:
-                weight = state_dict[prefix + "weight"].to(device=self._initial_device)
-                weight.computation_dtype = self._computation_dtype
-                if memory_management.supports_nvfp4_compute(memory_management.get_torch_device()):
-                    quantized_weight = _gguf_nvfp4_to_tensorcore(weight, weight.device, self._computation_dtype)
-                    if quantized_weight is not None:
-                        weight = quantized_weight
-                self.weight = utils.tensor2parameter(weight)
-            if prefix + "bias" in state_dict:
-                self.bias = utils.tensor2parameter(state_dict[prefix + "bias"].to(device=self._initial_device))
-                self.bias.computation_dtype = self._computation_dtype
-            self._initial_device = None
-
-        def _apply(self, fn, recurse=True):
-            for k, p in self.named_parameters(recurse=False, remove_duplicate=True):
-                setattr(self, k, utils.tensor2parameter(fn(p)))
-            return self
+            self._load_gguf_params(state_dict, prefix, convert_nvfp4=True)
 
         def forward(self, x):
-            if self.bias is not None and self.bias.dtype != x.dtype:
-                self.bias = utils.tensor2parameter(dequantize_tensor(self.bias).to(x.dtype))
-            if self.weight is not None and self.weight.dtype != x.dtype and getattr(self.weight, "gguf_cls", None) is None:
-                self.weight = utils.tensor2parameter(self.weight.to(x.dtype))
+            self._ensure_dense_param_dtype(x.dtype)
 
             if isinstance(self.weight, QuantizedTensor) and not self.weight_function and not self.bias_function and x.ndim >= 2:
                 input_shape = x.shape
@@ -504,62 +461,33 @@ class ForgeOperationsGGUF(ForgeOperations):
             with main_stream_worker(weight, bias, signal):
                 return torch.nn.functional.linear(x, weight, bias)
 
-    class Conv2d(torch.nn.Conv2d, ForgeWeights):
+    class Conv2d(_ForgeGGUFMixin, torch.nn.Conv2d):
         def __init__(self, *args, **kwargs):
             kwargs["device"] = current_device
             kwargs["dtype"] = current_dtype
             super().__init__(*args, **kwargs)
-            self._initial_device = current_device
-            self._computation_dtype = current_dtype if current_dtype in (torch.float16, torch.bfloat16) else torch.float16
-            self.weight = None
-            self.bias = None
+            self._init_gguf_state()
 
         def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-            if prefix + "weight" in state_dict:
-                self.weight = utils.tensor2parameter(state_dict[prefix + "weight"].to(device=self._initial_device))
-                self.weight.computation_dtype = self._computation_dtype
-            if prefix + "bias" in state_dict:
-                self.bias = utils.tensor2parameter(state_dict[prefix + "bias"].to(device=self._initial_device))
-                self.bias.computation_dtype = self._computation_dtype
-            self._initial_device = None
-
-        def _apply(self, fn, recurse=True):
-            for k, p in self.named_parameters(recurse=False, remove_duplicate=True):
-                setattr(self, k, utils.tensor2parameter(fn(p)))
-            return self
+            self._load_gguf_params(state_dict, prefix)
 
         def forward(self, x):
-            if self.bias is not None and self.bias.dtype != x.dtype:
-                self.bias = utils.tensor2parameter(dequantize_tensor(self.bias).to(x.dtype))
-            if self.weight is not None and self.weight.dtype != x.dtype and getattr(self.weight, "gguf_cls", None) is None:
-                self.weight = utils.tensor2parameter(self.weight.to(x.dtype))
+            self._ensure_dense_param_dtype(x.dtype)
 
             weight, bias, signal = weights_manual_cast(self, x, weight_fn=dequantize_tensor, skip_bias_dtype=True)
             with main_stream_worker(weight, bias, signal):
                 return super()._conv_forward(x, weight, bias)
 
-    class Embedding(torch.nn.Embedding, ForgeWeights):
+    class Embedding(_ForgeGGUFMixin, torch.nn.Embedding):
         def __init__(self, *args, **kwargs):
             kwargs["device"] = current_device
             kwargs["dtype"] = current_dtype
             super().__init__(*args, **kwargs)
-            self._initial_device = current_device
-            self._computation_dtype = current_dtype if current_dtype in (torch.float16, torch.bfloat16) else torch.float16
-            self.weight = None
-            self.bias = None
-
+            self._init_gguf_state()
             self._dtype = current_dtype
 
         def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-            if prefix + "weight" in state_dict:
-                self.weight = utils.tensor2parameter(state_dict[prefix + "weight"].to(device=self._initial_device))
-                self.weight.computation_dtype = self._computation_dtype
-            self._initial_device = None
-
-        def _apply(self, fn, recurse=True):
-            for k, p in self.named_parameters(recurse=False, remove_duplicate=True):
-                setattr(self, k, utils.tensor2parameter(fn(p)))
-            return self
+            self._load_gguf_params(state_dict, prefix, load_bias=False)
 
         def reset_parameters(self):
             self.bias = None
@@ -582,6 +510,17 @@ from backend.operations_mixed_precision import (
 )
 
 
+_FP8_UNIT_SCALE: dict[torch.device, torch.Tensor] = {}
+
+
+def _fp8_unit_scale(device: torch.device) -> torch.Tensor:
+    scale = _FP8_UNIT_SCALE.get(device)
+    if scale is None:
+        scale = torch.ones((), device=device, dtype=torch.float32)
+        _FP8_UNIT_SCALE[device] = scale
+    return scale
+
+
 def fp8_linear(self: torch.nn.Linear, input: torch.Tensor):
     # https://github.com/Comfy-Org/ComfyUI/blob/v0.16.4/comfy/ops.py#L615
     dtype = self.weight.dtype
@@ -602,8 +541,7 @@ def fp8_linear(self: torch.nn.Linear, input: torch.Tensor):
     if reshaped_nd:
         input = input.reshape(-1, input_shape[-1])
 
-    scale_weight = torch.ones((), device=input.device, dtype=torch.float32)
-    scale_input = torch.ones((), device=input.device, dtype=torch.float32)
+    unit_scale = _fp8_unit_scale(input.device)
 
     w, bias, signal = weights_manual_cast(self, input, dtype=dtype)
 
@@ -612,10 +550,10 @@ def fp8_linear(self: torch.nn.Linear, input: torch.Tensor):
         # a text context shared by every block's K/V projection
         input = torch.clamp(input, min=-448, max=448)
         input_fp8 = input.to(dtype).contiguous()
-        layout_params_input = TensorCoreFP8Layout.Params(scale=scale_input, orig_dtype=input_dtype, orig_shape=tuple(input_fp8.shape))
+        layout_params_input = TensorCoreFP8Layout.Params(scale=unit_scale, orig_dtype=input_dtype, orig_shape=tuple(input_fp8.shape))
         quantized_input = QuantizedTensor(input_fp8, "TensorCoreFP8Layout", layout_params_input)
 
-        layout_params_weight = TensorCoreFP8Layout.Params(scale=scale_weight, orig_dtype=input_dtype, orig_shape=tuple(w.shape))
+        layout_params_weight = TensorCoreFP8Layout.Params(scale=unit_scale, orig_dtype=input_dtype, orig_shape=tuple(w.shape))
         quantized_weight = QuantizedTensor(w, "TensorCoreFP8Layout", layout_params_weight)
         o = torch.nn.functional.linear(quantized_input, quantized_weight, bias)
 

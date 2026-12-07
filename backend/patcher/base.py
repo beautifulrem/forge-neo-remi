@@ -163,6 +163,9 @@ def low_vram_patch_estimate_vram(model, key):
     return weight.numel() * model_dtype.itemsize * LOWVRAM_PATCH_ESTIMATE_MATH_FACTOR
 
 
+_BackupWeight = collections.namedtuple("Dimension", ["weight", "inplace_update"])
+
+
 def get_key_weight(model: torch.nn.Linear, key: str) -> tuple[torch.nn.Parameter, Callable, Callable]:
     set_func = None
     convert_func = None
@@ -171,19 +174,9 @@ def get_key_weight(model: torch.nn.Linear, key: str) -> tuple[torch.nn.Parameter
         weight = utils.get_attr(model, key)
     else:
         op = utils.get_attr(model, op_keys[0])
-        try:
-            set_func = getattr(op, "set_{}".format(op_keys[1]))
-        except AttributeError:
-            pass
-
-        try:
-            convert_func = getattr(op, "convert_{}".format(op_keys[1]))
-        except AttributeError:
-            pass
-
+        set_func = getattr(op, f"set_{op_keys[1]}", None)
+        convert_func = getattr(op, f"convert_{op_keys[1]}", None)
         weight = getattr(op, op_keys[1])
-        if convert_func is not None:
-            weight = utils.get_attr(model, key)
 
     return weight, set_func, convert_func
 
@@ -368,71 +361,37 @@ class ModelPatcher:
             else:
                 return utils.get_attr(self.model, name)
 
-    def model_patches_to(self, device):
+    def _iter_model_patch_slots(self):
         to = self.model_options["transformer_options"]
-        if "patches" in to:
-            patches = to["patches"]
-            for name in patches:
-                patch_list = patches[name]
-                for i in range(len(patch_list)):
-                    if hasattr(patch_list[i], "to"):
-                        patch_list[i] = patch_list[i].to(device)
-        if "patches_replace" in to:
-            patches = to["patches_replace"]
-            for name in patches:
-                patch_list = patches[name]
-                for k in patch_list:
-                    if hasattr(patch_list[k], "to"):
-                        patch_list[k] = patch_list[k].to(device)
+        for patch_list in to.get("patches", {}).values():
+            for i in range(len(patch_list)):
+                yield patch_list, i
+        for patch_map in to.get("patches_replace", {}).values():
+            for k in patch_map:
+                yield patch_map, k
         if "model_function_wrapper" in self.model_options:
-            wrap_func = self.model_options["model_function_wrapper"]
-            if hasattr(wrap_func, "to"):
-                self.model_options["model_function_wrapper"] = wrap_func.to(device)
+            yield self.model_options, "model_function_wrapper"
+
+    def model_patches_to(self, device):
+        for container, key in self._iter_model_patch_slots():
+            obj = container[key]
+            if hasattr(obj, "to"):
+                container[key] = obj.to(device)
 
     def model_patches_models(self):
-        to = self.model_options["transformer_options"]
         models = []
-        if "patches" in to:
-            patches = to["patches"]
-            for name in patches:
-                patch_list = patches[name]
-                for i in range(len(patch_list)):
-                    if hasattr(patch_list[i], "models"):
-                        models += patch_list[i].models()
-        if "patches_replace" in to:
-            patches = to["patches_replace"]
-            for name in patches:
-                patch_list = patches[name]
-                for k in patch_list:
-                    if hasattr(patch_list[k], "models"):
-                        models += patch_list[k].models()
-        if "model_function_wrapper" in self.model_options:
-            wrap_func = self.model_options["model_function_wrapper"]
-            if hasattr(wrap_func, "models"):
-                models += wrap_func.models()
-
+        for container, key in self._iter_model_patch_slots():
+            obj = container[key]
+            if hasattr(obj, "models"):
+                models += obj.models()
         return models
 
-    def model_patches_call_function(self, function_name="cleanup", arguments={}):
-        to = self.model_options["transformer_options"]
-        if "patches" in to:
-            patches = to["patches"]
-            for name in patches:
-                patch_list = patches[name]
-                for i in range(len(patch_list)):
-                    if hasattr(patch_list[i], function_name):
-                        getattr(patch_list[i], function_name)(**arguments)
-        if "patches_replace" in to:
-            patches = to["patches_replace"]
-            for name in patches:
-                patch_list = patches[name]
-                for k in patch_list:
-                    if hasattr(patch_list[k], function_name):
-                        getattr(patch_list[k], function_name)(**arguments)
-        if "model_function_wrapper" in self.model_options:
-            wrap_func = self.model_options["model_function_wrapper"]
-            if hasattr(wrap_func, function_name):
-                getattr(wrap_func, function_name)(**arguments)
+    def model_patches_call_function(self, function_name="cleanup", arguments=None):
+        kwargs = {} if arguments is None else arguments
+        for container, key in self._iter_model_patch_slots():
+            obj = container[key]
+            if hasattr(obj, function_name):
+                getattr(obj, function_name)(**kwargs)
 
     def model_dtype(self):
         if hasattr(self.model, "get_dtype"):
@@ -440,7 +399,10 @@ class ModelPatcher:
 
     def add_patches(self, patches: dict, strength_patch: float = 1.0, strength_model: float = 1.0, *, filename: str | None = None, online_mode: bool | None = None):
         p = set()
-        model_sd = self.model.state_dict()
+        if isinstance(self.model, torch.nn.Module):
+            model_keys = {k for k, _ in self.model.named_parameters()} | {k for k, _ in self.model.named_buffers()}
+        else:
+            model_keys = self.model.state_dict()
         for k in patches:
             offset = None
             function = None
@@ -452,7 +414,7 @@ class ModelPatcher:
                 if len(k) > 2:
                     function = k[2]
 
-            if key in model_sd:
+            if key in model_keys:
                 p.add(k)
 
                 if online_mode:
@@ -493,7 +455,7 @@ class ModelPatcher:
         inplace_update = self.weight_inplace_update or inplace_update
 
         if key not in self.backup and not return_weight:
-            self.backup[key] = collections.namedtuple("Dimension", ["weight", "inplace_update"])(weight.to(device=self.offload_device, copy=inplace_update), inplace_update)
+            self.backup[key] = _BackupWeight(weight.to(device=self.offload_device, copy=inplace_update), inplace_update)
 
         temp_dtype = _lora_temp_dtype(device_to, weight.dtype) if key in self.patches else None
         if device_to is not None:
@@ -561,6 +523,22 @@ class ModelPatcher:
                 loading.append((module_offload_mem, module_mem, n, m, params))
         return loading
 
+    def _apply_lowvram_patches(self, m, weight_key: str, bias_key: str, force_patch_weights: bool, *, replace: bool) -> int:
+        count = 0
+        for key, attr in ((weight_key, "weight_function"), (bias_key, "bias_function")):
+            if key not in self.patches:
+                continue
+            if force_patch_weights:
+                self.patch_weight_to_device(key)
+            else:
+                patch = LowVramPatch(key, self.patches, _lowvram_storage_dtype(self.model, key))
+                if replace:
+                    setattr(m, attr, [patch])
+                else:
+                    getattr(m, attr).append(patch)
+                count += 1
+        return count
+
     def load(self, device_to=None, lowvram_model_memory=0, force_patch_weights=False, full_load=False):
         mem_counter = 0
         patch_counter = 0
@@ -599,18 +577,7 @@ class ModelPatcher:
                     m.weight_function = []
                     m.bias_function = []
 
-                if weight_key in self.patches:
-                    if force_patch_weights:
-                        self.patch_weight_to_device(weight_key)
-                    else:
-                        m.weight_function = [LowVramPatch(weight_key, self.patches, _lowvram_storage_dtype(self.model, weight_key))]
-                        patch_counter += 1
-                if bias_key in self.patches:
-                    if force_patch_weights:
-                        self.patch_weight_to_device(bias_key)
-                    else:
-                        m.bias_function = [LowVramPatch(bias_key, self.patches, _lowvram_storage_dtype(self.model, bias_key))]
-                        patch_counter += 1
+                patch_counter += self._apply_lowvram_patches(m, weight_key, bias_key, force_patch_weights, replace=True)
 
                 cast_weight = True
                 offloaded.append((module_mem, n, m, params))
@@ -635,26 +602,33 @@ class ModelPatcher:
                 m.bias_function.extend(self.weight_wrapper_patches[bias_key])
 
         load_completely.sort(reverse=True)
+        debug_enabled = logger.isEnabledFor(logging.DEBUG)
+        patched_any = False
         for x in load_completely:
             n = x[1]
             m = x[2]
             params = x[3]
-            if hasattr(m, "forge_patched_weights"):
-                if m.forge_patched_weights == True:
-                    continue
+            if getattr(m, "forge_patched_weights", False) is True:
+                continue
 
             for param in params.keys():
                 key = key_param_name_to_key(n, param)
-                self.unpin_weight(key)
+                if key in self.pinned:
+                    self.unpin_weight(key)
+                    patched_any = True
+                if key in self.patches:
+                    patched_any = True
                 self.patch_weight_to_device(key, device_to=device_to)
 
+            if debug_enabled:
+                logger.debug("lowvram: loaded module regularly %s %s", n, m)
+            m.forge_patched_weights = True
+
+        if patched_any:
             if memory_management.is_device_cuda(device_to):
                 torch.cuda.synchronize()
             elif memory_management.is_device_xpu(device_to):
                 torch.xpu.synchronize()
-
-            logger.debug("lowvram: loaded module regularly {} {}".format(n, m))
-            m.forge_patched_weights = True
 
         for x in load_completely:
             x[2].to(device_to)
@@ -776,18 +750,7 @@ class ModelPatcher:
                     cast_weight = self.force_cast_weights
                     m.to(device_to)
                     if lowvram_possible:
-                        if weight_key in self.patches:
-                            if force_patch_weights:
-                                self.patch_weight_to_device(weight_key)
-                            else:
-                                m.weight_function.append(LowVramPatch(weight_key, self.patches, _lowvram_storage_dtype(self.model, weight_key)))
-                                patch_counter += 1
-                        if bias_key in self.patches:
-                            if force_patch_weights:
-                                self.patch_weight_to_device(bias_key)
-                            else:
-                                m.bias_function.append(LowVramPatch(bias_key, self.patches, _lowvram_storage_dtype(self.model, bias_key)))
-                                patch_counter += 1
+                        patch_counter += self._apply_lowvram_patches(m, weight_key, bias_key, force_patch_weights, replace=False)
                         cast_weight = True
 
                     if cast_weight and hasattr(m, "parameters_manual_cast"):

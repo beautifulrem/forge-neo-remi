@@ -1042,3 +1042,69 @@ def test_load_state_dict_ignore_start_string_does_not_split_into_chars(capsys):
     encoded = encode_comfy_quant({"format": "float8_e4m3fn"})
     assert encoded.dtype == torch.uint8
     assert json.loads(encoded.numpy().tobytes()) == {"format": "float8_e4m3fn"}
+
+
+def test_string_to_seed_matches_reference_crc32_for_ascii_bytes_and_unicode():
+    from backend.patcher.lora import string_to_seed
+
+    def _ref(data):
+        crc = 0xFFFFFFFF
+        for byte in data:
+            if isinstance(byte, str):
+                byte = ord(byte)
+            crc ^= byte
+            for _ in range(8):
+                crc = ((crc >> 1) ^ 0xEDB88320) if (crc & 1) else (crc >> 1)
+        return crc ^ 0xFFFFFFFF
+
+    for sample in ("", "diffusion_model.blocks.0.attn.to_q.weight", b"raw-bytes\x00\xff", "日本語_key"):
+        assert string_to_seed(sample) == _ref(sample)
+
+
+def test_model_patcher_add_patches_avoids_state_dict_on_nn_module():
+    from backend.patcher.base import ModelPatcher
+
+    class _GuardedModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.linear = torch.nn.Linear(4, 4, bias=False)
+
+        def state_dict(self, *args, **kwargs):
+            raise AssertionError("add_patches must not serialize state_dict() on nn.Module")
+
+    patcher = ModelPatcher(_GuardedModel(), torch.device("cpu"), torch.device("cpu"))
+    added = patcher.add_patches({"linear.weight": ("diff", (torch.zeros(4, 4),)), "missing.weight": ("diff", (torch.zeros(4, 4),))})
+    assert added == ["linear.weight"]
+
+
+def test_cfg_denoiser_short_circuits_s_min_uncond_zero_without_sigma_sync(monkeypatch):
+    from modules import prompt_parser, sd_samplers_cfg_denoiser, sd_samplers_common
+
+    class _NoCompareScalar:
+        def __gt__(self, _other):
+            raise AssertionError("sigma[0] compared even though s_min_uncond == 0")
+
+        def __lt__(self, _other):
+            raise AssertionError("sigma[0] compared even though s_min_uncond == 0")
+
+    class _FakeSigma:
+        def __getitem__(self, idx):
+            return _NoCompareScalar()
+
+    denoiser = sd_samplers_cfg_denoiser.CFGDenoiser(SimpleNamespace(sampler_extra_args={}))
+    denoiser.step = 1
+    denoiser.total_steps = 10
+    denoiser.p = SimpleNamespace(is_hr_pass=False, refiner_cfg=None, extra_generation_params={}, scripts=None)
+
+    monkeypatch.setattr(sd_samplers_cfg_denoiser, "state", SimpleNamespace(interrupted=False, skipped=False, sampling_step=1, sampling_steps=10))
+    monkeypatch.setattr(sd_samplers_cfg_denoiser, "opts", SimpleNamespace(skip_early_cond=0.0, s_min_uncond_all=False))
+    monkeypatch.setattr(sd_samplers_common, "apply_refiner", lambda *a, **kw: False)
+    monkeypatch.setattr(sd_samplers_common, "store_latent", lambda *a, **kw: None)
+    monkeypatch.setattr(prompt_parser, "reconstruct_multicond_batch", lambda c, s: ([], c))
+    monkeypatch.setattr(prompt_parser, "reconstruct_cond_batch", lambda u, s: u)
+    monkeypatch.setattr(sd_samplers_cfg_denoiser, "cfg_denoiser_callback", lambda *a, **kw: None)
+    monkeypatch.setattr(sd_samplers_cfg_denoiser, "cfg_after_cfg_callback", lambda *a, **kw: None)
+    monkeypatch.setattr(sd_samplers_cfg_denoiser, "sampling_function", lambda *a, **kw: (torch.zeros(1, 4, 2, 2), None, None))
+
+    out = denoiser.forward(torch.zeros(1, 4, 2, 2), _FakeSigma(), None, None, 7.0, 0.0, None)
+    assert out.shape == (1, 4, 2, 2)

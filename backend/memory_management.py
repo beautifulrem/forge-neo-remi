@@ -630,7 +630,9 @@ def minimum_inference_memory() -> float:
     return (1024 * 1024 * 1024) * 0.8 + extra_reserved_memory()
 
 
-def free_memory(memory_required: float, device: torch.device, keep_loaded: list["LoadedModel"] = []):
+def free_memory(memory_required: float, device: torch.device, keep_loaded: list["LoadedModel"] | None = None):
+    if keep_loaded is None:
+        keep_loaded = ()
     if torch.cuda.is_available():
         torch.cuda.synchronize()
     elif torch.xpu.is_available():
@@ -669,11 +671,10 @@ def free_memory(memory_required: float, device: torch.device, keep_loaded: list[
 
     if len(unloaded_model) > 0:
         soft_empty_cache()
-    else:
-        if vram_state is not VRAMState.HIGH_VRAM:
-            mem_free_total, mem_free_torch = get_free_memory(device, torch_free_too=True)
-            if mem_free_torch > mem_free_total * 0.25:
-                soft_empty_cache()
+    elif vram_state is not VRAMState.HIGH_VRAM:
+        mem_free_total, mem_free_torch = get_free_memory(device, torch_free_too=True)
+        if mem_free_torch > mem_free_total * 0.25:
+            soft_empty_cache(sync=False)
     return unloaded_models
 
 
@@ -699,20 +700,14 @@ def load_models_gpu(models: list["ModelPatcher"], memory_required: float = 0, fo
     models_to_load: list["LoadedModel"] = []
 
     for x in models:
-        loaded_model = LoadedModel(x)
-        try:
-            loaded_model_index = current_loaded_models.index(loaded_model)
-        except Exception:
-            loaded_model_index = None
-
-        if loaded_model_index is not None:
-            loaded = current_loaded_models[loaded_model_index]
+        loaded = next((m for m in current_loaded_models if m.model == x), None)
+        if loaded is not None:
             loaded.currently_used = True
             models_to_load.append(loaded)
         else:
             if hasattr(x, "model"):
                 logger.info(f"Requested to load {x.model.__class__.__name__}")
-            models_to_load.append(loaded_model)
+            models_to_load.append(LoadedModel(x))
 
     for loaded_model in models_to_load:
         to_unload = []
@@ -730,11 +725,11 @@ def load_models_gpu(models: list["ModelPatcher"], memory_required: float = 0, fo
         total_memory_required[dev_key] = total_memory_required.get(dev_key, 0) + loaded_model.model_memory_required(dev_key)
 
     for device in total_memory_required:
-        if device != torch.device("cpu"):
+        if not is_device_cpu(device):
             free_memory(total_memory_required[device] * 1.1 + extra_mem, device)
 
     for device in total_memory_required:
-        if device != torch.device("cpu"):
+        if not is_device_cpu(device):
             free_mem = get_free_memory(device)
             if free_mem < minimum_memory_required:
                 models_l = free_memory(minimum_memory_required, device)
@@ -856,7 +851,11 @@ def maximum_vram_for_weights(device: torch.device = None) -> float:
     return get_total_memory(device) * 0.88 - minimum_inference_memory()
 
 
-def unet_dtype(device: torch.device = None, model_params: int = 0, supported_dtypes: list[torch.dtype] = [torch.float16, torch.bfloat16, torch.float32], weight_dtype: torch.dtype = None) -> torch.dtype:
+_DEFAULT_SUPPORTED_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
+_DEFAULT_VAE_DTYPES = (torch.bfloat16, torch.float32)
+
+
+def unet_dtype(device: torch.device = None, model_params: int = 0, supported_dtypes: tuple[torch.dtype, ...] | list[torch.dtype] = _DEFAULT_SUPPORTED_DTYPES, weight_dtype: torch.dtype = None) -> torch.dtype:
     if model_params < 0:
         model_params = 1e32
     if args.fp32_unet:
@@ -886,24 +885,20 @@ def unet_dtype(device: torch.device = None, model_params: int = 0, supported_dty
 
     for dt in supported_dtypes:
         if dt == torch.float16 and should_use_fp16(device=device, model_params=model_params):
-            if torch.float16 in supported_dtypes:
-                return torch.float16
+            return torch.float16
         if dt == torch.bfloat16 and should_use_bf16(device, model_params=model_params):
-            if torch.bfloat16 in supported_dtypes:
-                return torch.bfloat16
+            return torch.bfloat16
 
     for dt in supported_dtypes:
         if dt == torch.float16 and should_use_fp16(device=device, model_params=model_params, manual_cast=True):
-            if torch.float16 in supported_dtypes:
-                return torch.float16
+            return torch.float16
         if dt == torch.bfloat16 and should_use_bf16(device, model_params=model_params, manual_cast=True):
-            if torch.bfloat16 in supported_dtypes:
-                return torch.bfloat16
+            return torch.bfloat16
 
     return torch.float32
 
 
-def inference_cast(weight_dtype: torch.dtype, inference_device: torch.device, supported_dtypes: list[torch.dtype] = [torch.float16, torch.bfloat16, torch.float32]) -> torch.dtype:
+def inference_cast(weight_dtype: torch.dtype, inference_device: torch.device, supported_dtypes: tuple[torch.dtype, ...] | list[torch.dtype] = _DEFAULT_SUPPORTED_DTYPES) -> torch.dtype:
     if weight_dtype == torch.float32:
         return weight_dtype
 
@@ -992,7 +987,7 @@ def vae_offload_device() -> torch.device:
     return get_torch_device() if args.gpu_only else cpu
 
 
-def vae_dtype(device: torch.device = None, allowed_dtypes: list[torch.dtype] = [torch.bfloat16, torch.float32]) -> torch.dtype:
+def vae_dtype(device: torch.device = None, allowed_dtypes: tuple[torch.dtype, ...] | list[torch.dtype] = _DEFAULT_VAE_DTYPES) -> torch.dtype:
     if args.fp16_vae:
         return torch.float16
     if args.bf16_vae:
@@ -1158,14 +1153,17 @@ def pytorch_attention_flash_attention() -> bool:
     return False
 
 
-def force_upcast_attention_dtype() -> dict[torch.dtype, torch.dtype]:
-    upcast: bool = args.force_upcast_attention
+_UPCAST_ATTENTION_DTYPE: dict[torch.dtype, torch.dtype] = {torch.float16: torch.float32}
+_NO_UPCAST_ATTENTION_DTYPE: dict[torch.dtype, torch.dtype] = {}
 
+
+def force_upcast_attention_dtype() -> dict[torch.dtype, torch.dtype]:
+    if args.force_upcast_attention:
+        return _UPCAST_ATTENTION_DTYPE
     macos_version = mac_version()
     if macos_version is not None and macos_version >= (14, 5):
-        upcast = True
-
-    return {torch.float16: torch.float32} if upcast else {}
+        return _UPCAST_ATTENTION_DTYPE
+    return _NO_UPCAST_ATTENTION_DTYPE
 
 
 def get_free_memory(dev: torch.device = None, torch_free_too: bool = False) -> int | tuple[int, int]:
@@ -1201,8 +1199,7 @@ def get_free_memory(dev: torch.device = None, torch_free_too: bool = False) -> i
 
             if PYNVML_IS_AVAILABLE:
                 nvml_mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
-                torch_reserved = torch.cuda.memory_reserved(dev)
-                external = nvml_mem.used - torch_reserved
+                external = nvml_mem.used - mem_reserved
                 mem_free_total -= external
 
     if torch_free_too:
@@ -1459,7 +1456,7 @@ def _clear_registered_caches() -> int:
     return freed
 
 
-def soft_empty_cache(force=False):
+def soft_empty_cache(force=False, *, sync=True):
     global signal_empty_cache
     freed_cache_bytes = _clear_registered_caches()
     if cpu_state is CPUState.MPS:
@@ -1470,10 +1467,12 @@ def soft_empty_cache(force=False):
         if should_flush:
             torch.mps.empty_cache()
     elif is_intel_xpu():
-        torch.xpu.synchronize()
+        if sync:
+            torch.xpu.synchronize()
         torch.xpu.empty_cache()
     elif torch.cuda.is_available():
-        torch.cuda.synchronize()
+        if sync:
+            torch.cuda.synchronize()
         torch.cuda.empty_cache()
         torch.cuda.ipc_collect()
 
@@ -1541,24 +1540,13 @@ def get_offload_stream(device: torch.device):
         stream_counter = (stream_counter + 1) % len(ss)
         stream_counters[device] = stream_counter
         return ss[stream_counter]
-    elif is_device_cuda(device):
-        ss = []
-        for _ in range(NUM_STREAMS):
-            s1 = torch.cuda.Stream(device=device, priority=0)
-            ss.append(s1)
+
+    stream_cls = torch.cuda.Stream if is_device_cuda(device) else (torch.xpu.Stream if is_device_xpu(device) else None)
+    if stream_cls is not None:
+        ss = [stream_cls(device=device, priority=0) for _ in range(NUM_STREAMS)]
         STREAMS[device] = ss
-        s = ss[stream_counter]
         stream_counters[device] = stream_counter
-        return s
-    elif is_device_xpu(device):
-        ss = []
-        for _ in range(NUM_STREAMS):
-            s1 = torch.xpu.Stream(device=device, priority=0)
-            ss.append(s1)
-        STREAMS[device] = ss
-        s = ss[stream_counter]
-        stream_counters[device] = stream_counter
-        return s
+        return ss[stream_counter]
 
     return None
 

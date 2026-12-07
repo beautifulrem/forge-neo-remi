@@ -275,16 +275,19 @@ def _handle_rowwise_fp8_linear(qt, args, kwargs):
     return _rowwise_fp8_linear(input_tensor, weight, bias, out_dtype=kwargs.get("out_dtype"))
 
 
+def _untranspose_rowwise_fp8(b: QuantizedTensor) -> QuantizedTensor:
+    return QuantizedTensor(
+        b._qdata,
+        b._layout_cls,
+        RowWiseFP8LayoutBase.Params(scale=b._params.scale, orig_dtype=b._params.orig_dtype, orig_shape=tuple(b._qdata.shape), transposed=False),
+    )
+
+
 @register_layout_op(torch.ops.aten.mm.default, RowWiseFP8LayoutBase)
 def _handle_rowwise_fp8_mm(qt, args, kwargs):
     a, b = args[0], args[1]
     if isinstance(b, QuantizedTensor) and getattr(b._params, "transposed", False):
-        untransposed = QuantizedTensor(
-            b._qdata,
-            b._layout_cls,
-            RowWiseFP8LayoutBase.Params(scale=b._params.scale, orig_dtype=b._params.orig_dtype, orig_shape=tuple(b._qdata.shape), transposed=False),
-        )
-        return _rowwise_fp8_linear(a, untransposed, None, out_dtype=kwargs.get("out_dtype"))
+        return _rowwise_fp8_linear(a, _untranspose_rowwise_fp8(b), None, out_dtype=kwargs.get("out_dtype"))
     return torch.mm(*dequantize_args(args))
 
 
@@ -292,12 +295,7 @@ def _handle_rowwise_fp8_mm(qt, args, kwargs):
 def _handle_rowwise_fp8_addmm(qt, args, kwargs):
     bias, a, b = args[0], args[1], args[2]
     if isinstance(b, QuantizedTensor) and getattr(b._params, "transposed", False):
-        untransposed = QuantizedTensor(
-            b._qdata,
-            b._layout_cls,
-            RowWiseFP8LayoutBase.Params(scale=b._params.scale, orig_dtype=b._params.orig_dtype, orig_shape=tuple(b._qdata.shape), transposed=False),
-        )
-        return _rowwise_fp8_linear(a, untransposed, bias, out_dtype=kwargs.get("out_dtype"))
+        return _rowwise_fp8_linear(a, _untranspose_rowwise_fp8(b), bias, out_dtype=kwargs.get("out_dtype"))
     return torch.addmm(*dequantize_args(args))
 
 

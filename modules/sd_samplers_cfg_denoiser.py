@@ -113,7 +113,7 @@ class CFGDenoiser(torch.nn.Module):
             else:
                 _sigma = sigma[:, None, None, None]
 
-            noisy_initial_latent = predictor.noise_scaling(_sigma, torch.randn_like(self.init_latent).to(self.init_latent), self.init_latent, max_denoise=False)
+            noisy_initial_latent = predictor.noise_scaling(_sigma, torch.randn_like(self.init_latent), self.init_latent, max_denoise=False)
             x = x * self.nmask + noisy_initial_latent * self.mask
 
         denoiser_params = CFGDenoiserParams(x, image_cond, sigma, state.sampling_step, state.sampling_steps, cond, uncond, self)
@@ -127,7 +127,7 @@ class CFGDenoiser(torch.nn.Module):
         if 0 < self.step / self.total_steps <= opts.skip_early_cond:
             cond_scale = 1.0
             self.p.extra_generation_params["Skip Early CFG"] = opts.skip_early_cond
-        elif (self.step % 2 or opts.s_min_uncond_all) and (0 < sigma[0] < s_min_uncond):
+        elif s_min_uncond > 0 and (self.step % 2 or opts.s_min_uncond_all) and (0 < sigma[0] < s_min_uncond):
             cond_scale = 1.0
             self.p.extra_generation_params["NGMS"] = s_min_uncond
             if opts.s_min_uncond_all:

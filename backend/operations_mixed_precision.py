@@ -204,11 +204,13 @@ def mps_dequant_cache_stats() -> dict[str, int]:
     return _mps_dequant_cache.stats()
 
 
-def _convrot_rotate_input(module: torch.nn.Linear, x: torch.Tensor) -> bool:
+def _convrot_rotate_input(module: torch.nn.Linear, x: torch.Tensor, *, mps_unsupported: bool | None = None) -> bool:
     weight = module.weight
+    if not isinstance(weight, QuantizedTensor):
+        return False
+    mps_unsup = _mps_unsupported_quant(weight, x.device) if mps_unsupported is None else mps_unsupported
     return (
-        isinstance(weight, QuantizedTensor)
-        and (module._full_precision_mm or _mps_unsupported_quant(weight, x.device))
+        (module._full_precision_mm or mps_unsup)
         and weight._layout_cls == "TensorWiseINT8Layout"
         and getattr(weight._params, "convrot", False)
         and not getattr(weight._params, "transposed", False)
@@ -252,8 +254,9 @@ def _mps_unsupported_quant(weight: QuantizedTensor, device: torch.device | str) 
     return False
 
 
-def _dequantize_quantized_weight(weight: QuantizedTensor, target_device: torch.device | str, target_dtype: torch.dtype) -> torch.Tensor:
-    if _mps_unsupported_quant(weight, weight.device) or _mps_unsupported_quant(weight, target_device):
+def _dequantize_quantized_weight(weight: QuantizedTensor, target_device: torch.device | str, target_dtype: torch.dtype, *, mps_unsupported: bool | None = None) -> torch.Tensor:
+    target_unsup = _mps_unsupported_quant(weight, target_device) if mps_unsupported is None else mps_unsupported
+    if target_unsup or _mps_unsupported_quant(weight, weight.device):
         dequant = weight.cpu().dequantize()
     else:
         dequant = weight.dequantize()
@@ -314,18 +317,20 @@ def _load_quantized_module(module: torch.nn.Module, super_load, state_dict: dict
         layer_conf = json.loads(layer_conf.numpy().tobytes())
 
     if layer_conf is None:
+        module._quantize_input = False
         module.weight = torch.nn.Parameter(weight.to(device=device, dtype=compute_dtype), requires_grad=False)
     else:
-        module.quant_format = layer_conf.get("format", None)
+        fmt = layer_conf.get("format", None)
+        module.quant_format = fmt
         module._full_precision_mm_config = layer_conf.get("full_precision_matrix_mult", False)
         if not module._full_precision_mm:
             module._full_precision_mm = module._full_precision_mm_config
-        if module.quant_format in disabled_formats:
+        if fmt in disabled_formats:
             module._full_precision_mm = True
-        if module.quant_format is None:
+        if fmt is None:
             raise ValueError(f"Unknown quantization format for layer {layer_name}")
 
-        qconfig = QUANT_ALGOS[module.quant_format]
+        qconfig = QUANT_ALGOS[fmt]
         module.layout_type = qconfig["comfy_tensor_layout"]
         layout_cls = get_layout_class(module.layout_type)
         if _is_mps_target:
@@ -333,76 +338,74 @@ def _load_quantized_module(module: torch.nn.Module, super_load, state_dict: dict
             storage_t = qconfig["storage_t"]
             if (
                 (storage_t in (torch.float8_e4m3fn, torch.float8_e5m2) and not supports_cast(target_check_device, storage_t))
-                or (module.quant_format == "nvfp4" and not supports_cast(target_check_device, torch.float8_e4m3fn))
-                or (module.quant_format in _GROUPED_INT8_FORMATS and not supports_cast(target_check_device, torch.float8_e4m3fn))
+                or (fmt == "nvfp4" and not supports_cast(target_check_device, torch.float8_e4m3fn))
+                or (fmt in _GROUPED_INT8_FORMATS and not supports_cast(target_check_device, torch.float8_e4m3fn))
             ):
                 dequant_on_cpu = True
                 target_device = torch.device("cpu")
 
-        if module.quant_format in ("float8_e4m3fn", "float8_e5m2", "float8_e4m3fn_rowwise", "float8_e5m2_rowwise"):
+        params_conf = layer_conf.get("params", {})
+        if not isinstance(params_conf, dict):
+            params_conf = {}
+
+        def conf_get(key, default):
+            return layer_conf.get(key, params_conf.get(key, default))
+
+        if fmt in ("float8_e4m3fn", "float8_e5m2", "float8_e4m3fn_rowwise", "float8_e5m2_rowwise"):
             scale = pop_scale("weight_scale")
-            if module.quant_format.endswith("_rowwise"):
+            if fmt.endswith("_rowwise"):
                 if scale is None:
                     raise ValueError(f"Missing rowwise FP8 weight scale for layer {layer_name}")
                 module._per_row = scale.dim() == 2 and scale.shape[1] == 1
             scales = {"scale": scale}
-        elif module.quant_format == "mxfp8":
+        elif fmt == "mxfp8":
             bs = pop_scale("weight_scale", torch.float8_e8m0fnu)
             if bs is None:
                 raise ValueError(f"Missing MXFP8 block scales for layer {layer_name}")
             scales = {"scale": bs}
-        elif module.quant_format == "nvfp4":
+        elif fmt == "nvfp4":
             ts = pop_scale("weight_scale_2")
             bs = pop_scale("weight_scale", torch.float8_e4m3fn)
             if ts is None or bs is None:
                 raise ValueError(f"Missing NVFP4 scales for layer {layer_name}")
             scales = {"scale": ts, "block_scale": bs}
-        elif module.quant_format == "int8_tensorwise":
+        elif fmt == "int8_tensorwise":
             scale = pop_scale("weight_scale")
             if scale is None:
                 raise ValueError(f"Missing INT8 weight scale for layer {layer_name}")
             module._per_row = scale.dim() == 2 and scale.shape[1] == 1
             scales = {"scale": scale}
-            params_conf = layer_conf.get("params", {})
-            if not isinstance(params_conf, dict):
-                params_conf = {}
-            if layer_conf.get("convrot", params_conf.get("convrot", False)):
+            if conf_get("convrot", False):
                 scales["convrot"] = True
-                scales["convrot_groupsize"] = int(layer_conf.get("convrot_groupsize", params_conf.get("convrot_groupsize", 256)))
-        elif module.quant_format == "convrot_w4a4":
+                scales["convrot_groupsize"] = int(conf_get("convrot_groupsize", 256))
+        elif fmt == "convrot_w4a4":
             scale = pop_scale("weight_scale")
             if scale is None:
                 raise ValueError(f"Missing ConvRot W4A4 weight scale for layer {layer_name}")
-            params_conf = layer_conf.get("params", {})
-            if not isinstance(params_conf, dict):
-                params_conf = {}
             scales = {
                 "scale": scale,
-                "convrot_groupsize": int(layer_conf.get("convrot_groupsize", params_conf.get("convrot_groupsize", 256))),
+                "convrot_groupsize": int(conf_get("convrot_groupsize", 256)),
                 "quant_group_size": 64,
-                "linear_dtype": "int8" if args.force_w4a8 else layer_conf.get("linear_dtype", params_conf.get("linear_dtype", "int4")),
+                "linear_dtype": "int8" if args.force_w4a8 else conf_get("linear_dtype", "int4"),
             }
-        elif module.quant_format in _GROUPED_INT8_FORMATS:
-            bits = _GROUPED_INT8_FORMATS[module.quant_format]
+        elif fmt in _GROUPED_INT8_FORMATS:
+            bits = _GROUPED_INT8_FORMATS[fmt]
             if weight.shape[1] * 8 != module._orig_shape[1] * bits:
-                raise ValueError(f'Invalid Layer "{layer_name}" ([{module.quant_format}] packed weight width {weight.shape[1]} does not match K={module._orig_shape[1]} at {bits} bits)')
+                raise ValueError(f'Invalid Layer "{layer_name}" ([{fmt}] packed weight width {weight.shape[1]} does not match K={module._orig_shape[1]} at {bits} bits)')
             scale = pop_scale("weight_s_rel")
             if scale is None:
-                raise ValueError(f"Missing {module.quant_format} group scale (weight_s_rel) for layer {layer_name}")
+                raise ValueError(f"Missing {fmt} group scale (weight_s_rel) for layer {layer_name}")
             if scale.dtype == torch.uint8:
                 scale = scale.view(torch.float8_e4m3fn)
-            params_conf = layer_conf.get("params", {})
-            if not isinstance(params_conf, dict):
-                params_conf = {}
             scales = {
                 "scale": scale,
                 "s_channel": pop_scale("weight_s_channel"),
                 "codebook": pop_scale("weight_codebook"),
-                "group_size": int(layer_conf.get("group_size", params_conf.get("group_size", 16))),
-                "convrot_groupsize": int(layer_conf.get("convrot_groupsize", params_conf.get("convrot_groupsize", 256))),
+                "group_size": int(conf_get("group_size", 16)),
+                "convrot_groupsize": int(conf_get("convrot_groupsize", 256)),
             }
         else:
-            raise ValueError(f"Unsupported quantization format: {module.quant_format}")
+            raise ValueError(f"Unsupported quantization format: {fmt}")
 
         params = layout_cls.Params(**scales, orig_dtype=compute_dtype, orig_shape=module._orig_shape)
         qtensor = QuantizedTensor(weight.to(device=target_device).to(dtype=qconfig["storage_t"]), module.layout_type, params)
@@ -410,8 +413,10 @@ def _load_quantized_module(module: torch.nn.Module, super_load, state_dict: dict
             module.weight = torch.nn.Parameter(qtensor.dequantize().to(device=device, dtype=compute_dtype), requires_grad=False)
             module.layout_type = None
             module.quant_format = None
+            module._quantize_input = False
         else:
             module.weight = torch.nn.Parameter(qtensor, requires_grad=False)
+            module._quantize_input = bool(qconfig.get("quantize_input", True))
 
         if load_extra_params:
             for param_name in qconfig["parameters"]:
@@ -462,7 +467,9 @@ def _quantized_weight_state_dict(module: torch.nn.Module, sd: dict[str, torch.Te
             quant_conf["convrot_groupsize"] = getattr(params, "convrot_groupsize", 256)
         if extra_quant_conf:
             quant_conf.update(extra_quant_conf)
-        sd[f"{prefix}comfy_quant"] = torch.tensor(list(json.dumps(quant_conf).encode("utf-8")), dtype=torch.uint8)
+        from backend.state_dict import encode_comfy_quant
+
+        sd[f"{prefix}comfy_quant"] = encode_comfy_quant(quant_conf)
         for name in extra_quant_params:
             value = getattr(module, name, None)
             if value is not None:
@@ -471,262 +478,291 @@ def _quantized_weight_state_dict(module: torch.nn.Module, sd: dict[str, torch.Te
     return sd
 
 
-def mixed_precision_ops(quant_config={}, compute_dtype=torch.bfloat16, full_precision_mm=False, disabled=[]):
-    class MixedPrecisionOps(ForgeOperations):
-        _quant_config = quant_config
-        _compute_dtype = compute_dtype
-        _full_precision_mm = full_precision_mm
-        _disabled = disabled
+class _MixedPrecisionLinear(torch.nn.Module, ForgeWeights):
+    _compute_dtype: torch.dtype = torch.bfloat16
+    _full_precision_mm_default: bool = False
+    _disabled_formats: tuple[str, ...] = ()
 
-        class Linear(torch.nn.Module, ForgeWeights):
-            _disabled_formats = disabled
+    def __init__(self, in_features: int, out_features: int, bias: bool = True, device=None, dtype=None):
+        super().__init__()
 
-            def __init__(self, in_features: int, out_features: int, bias: bool = True, device=None, dtype=None):
-                super().__init__()
+        self.factory_kwargs = {"device": device, "dtype": self._compute_dtype}
+        self.in_features = in_features
+        self.out_features = out_features
+        self._orig_shape = (out_features, in_features)
+        if bias:
+            self.bias = torch.nn.Parameter(torch.empty(out_features, **self.factory_kwargs))
+        else:
+            self.register_parameter("bias", None)
 
-                self.factory_kwargs = {"device": device, "dtype": MixedPrecisionOps._compute_dtype}
+        self._full_precision_mm = self._full_precision_mm_default
+        self._full_precision_mm_config = False
 
-                self.in_features = in_features
-                self.out_features = out_features
-                self._orig_shape = (out_features, in_features)
-                if bias:
-                    self.bias = torch.nn.Parameter(torch.empty(out_features, **self.factory_kwargs))
-                else:
-                    self.register_parameter("bias", None)
+    def reset_parameters(self):
+        return None
 
-                self._full_precision_mm = MixedPrecisionOps._full_precision_mm
-                self._full_precision_mm_config = False
+    def _load_from_state_dict(self, *args):
+        _mps_dequant_cache.invalidate_module(self)
+        _load_quantized_module(self, super()._load_from_state_dict, *args, load_extra_params=True)
 
-            def reset_parameters(self):
-                return None
+    def state_dict(self, *args, destination=None, prefix="", **kwargs):
+        sd = destination if destination is not None else {}
+        return _quantized_weight_state_dict(self, sd, prefix, extra_quant_params=("input_scale",))
 
-            def _load_from_state_dict(self, *args):
-                _mps_dequant_cache.invalidate_module(self)
-                _load_quantized_module(self, super()._load_from_state_dict, *args, load_extra_params=True)
+    def forward(self, input, *args, **kwargs):
+        if getattr(self, "layout_type", None) in _COMPILE_UNSAFE_LAYOUTS:
+            return _run_eager(self._forward, input, *args, **kwargs)
+        return self._forward(input, *args, **kwargs)
 
-            def state_dict(self, *args, destination=None, prefix="", **kwargs):
-                sd = destination if destination is not None else {}
-                return _quantized_weight_state_dict(self, sd, prefix, extra_quant_params=("input_scale",))
+    def _forward(self, input, *args, **kwargs):
+        assert not input.requires_grad
 
-            def forward(self, input, *args, **kwargs):
-                if getattr(self, "layout_type", None) in _COMPILE_UNSAFE_LAYOUTS:
-                    return _run_eager(self._forward, input, *args, **kwargs)
-                return self._forward(input, *args, **kwargs)
+        weight_param = self.weight
+        is_qweight = isinstance(weight_param, QuantizedTensor)
+        is_qinput = isinstance(input, QuantizedTensor)
+        mps_unsupported = is_qweight and not is_qinput and _mps_unsupported_quant(weight_param, input.device)
+        if (
+            is_qweight
+            and not is_qinput
+            and (mps_unsupported or (self._full_precision_mm and is_device_mps(weight_param.device)))
+            and is_device_mps(input.device)
+            and len(self.weight_function) == 0
+            and len(self.bias_function) == 0
+            and not getattr(self, "forge_force_cast_weights", False)
+        ):
+            bias = self.bias
+            if bias is not None:
+                bias = cast_to_device(bias, input.device, input.dtype)
+            cached_weight = _mps_dequant_cache.get_or_dequantize(self, weight_param, input.dtype) if is_device_mps(weight_param.device) else None
+            if cached_weight is not None:
+                return torch.nn.functional.linear(input, cached_weight, bias)
+            if _convrot_rotate_input(self, input, mps_unsupported=mps_unsupported):
+                return _convrot_linear(input, weight_param, bias)
+            dequant = _dequantize_quantized_weight(weight_param, input.device, input.dtype, mps_unsupported=mps_unsupported)
+            return torch.nn.functional.linear(input, dequant, bias)
 
-            def _forward(self, input, *args, **kwargs):
-                assert not input.requires_grad
+        input_shape = input.shape
+        reshaped_nd = False
 
-                weight_param = self.weight
-                mps_unsupported = isinstance(weight_param, QuantizedTensor) and not isinstance(input, QuantizedTensor) and _mps_unsupported_quant(weight_param, input.device)
-                if (
-                    isinstance(weight_param, QuantizedTensor)
-                    and not isinstance(input, QuantizedTensor)
-                    and (mps_unsupported or (self._full_precision_mm and is_device_mps(weight_param.device)))
-                    and is_device_mps(input.device)
-                    and len(self.weight_function) == 0
-                    and len(self.bias_function) == 0
-                    and not getattr(self, "forge_force_cast_weights", False)
-                ):
-                    bias = self.bias
-                    if bias is not None:
-                        bias = cast_to_device(bias, input.device, input.dtype)
-                    cached_weight = _mps_dequant_cache.get_or_dequantize(self, weight_param, input.dtype) if is_device_mps(weight_param.device) else None
-                    if cached_weight is not None:
-                        return torch.nn.functional.linear(input, cached_weight, bias)
-                    if _convrot_rotate_input(self, input):
-                        return _convrot_linear(input, weight_param, bias)
-                    dequant = _dequantize_quantized_weight(weight_param, input.device, input.dtype)
-                    return torch.nn.functional.linear(input, dequant, bias)
+        _use_quantized = (
+            getattr(self, "layout_type", None) is not None
+            and not is_qinput
+            and not mps_unsupported
+            and not self._full_precision_mm
+            and not getattr(self, "forge_force_cast_weights", False)
+            and len(self.weight_function) == 0
+            and len(self.bias_function) == 0
+        )
+        if _use_quantized:
+            quantize_input = getattr(self, "_quantize_input", None)
+            if quantize_input is None:
+                quantize_input = QUANT_ALGOS.get(getattr(self, "quant_format", None), {}).get("quantize_input", True)
+        else:
+            quantize_input = False
 
-                input_shape = input.shape
-                reshaped_nd = False
+        if _use_quantized and quantize_input:
+            input_reshaped = input.reshape(-1, input_shape[-1]) if input.ndim >= 3 else input
 
-                _use_quantized = (
-                    getattr(self, "layout_type", None) is not None
-                    and not isinstance(input, QuantizedTensor)
-                    and not mps_unsupported
-                    and not self._full_precision_mm
-                    and not getattr(self, "forge_force_cast_weights", False)
-                    and len(self.weight_function) == 0
-                    and len(self.bias_function) == 0
-                )
-                quantize_input = QUANT_ALGOS.get(getattr(self, "quant_format", None), {}).get("quantize_input", True) if _use_quantized else False
+            if input_reshaped.ndim == 2:
+                reshaped_nd = input.ndim >= 3
+                scale = getattr(self, "input_scale", None)
+                if scale is not None:
+                    scale = cast_to_device(scale, input.device, None)
+                input = QuantizedTensor.from_float(input_reshaped, self.layout_type, scale=scale)
 
-                if _use_quantized and quantize_input:
-                    input_reshaped = input.reshape(-1, input_shape[-1]) if input.ndim >= 3 else input
+        weight_only_quant = _use_quantized and not quantize_input and is_qweight
 
-                    if input_reshaped.ndim == 2:
-                        reshaped_nd = input.ndim >= 3
-                        scale = getattr(self, "input_scale", None)
-                        if scale is not None:
-                            scale = cast_to_device(scale, input.device, None)
-                        input = QuantizedTensor.from_float(input_reshaped, self.layout_type, scale=scale)
+        if not weight_only_quant and _convrot_rotate_input(self, input, mps_unsupported=mps_unsupported):
+            weight, bias, signal = weights_manual_cast(self, x=input, dtype=weight_param.dtype)
+            with main_stream_worker(weight, bias, signal):
+                if isinstance(weight, QuantizedTensor):
+                    return _convrot_linear(input, weight, bias)
+                return torch.nn.functional.linear(input, weight.to(dtype=input.dtype), bias)
 
-                weight_only_quant = _use_quantized and not quantize_input and isinstance(weight_param, QuantizedTensor)
+        if mps_unsupported:
+            dequant_weight = _dequantize_quantized_weight(weight_param, input.device, input.dtype, mps_unsupported=True)
+            for fn in self.weight_function:
+                dequant_weight = fn(dequant_weight)
+            bias = self.bias
+            if bias is not None:
+                bias = cast_to_device(bias, input.device, input.dtype)
+                for fn in self.bias_function:
+                    bias = fn(bias)
+            return torch.nn.functional.linear(input, dequant_weight, bias)
 
-                if not weight_only_quant and _convrot_rotate_input(self, input):
-                    weight, bias, signal = weights_manual_cast(self, x=input, dtype=weight_param.dtype)
-                    with main_stream_worker(weight, bias, signal):
-                        if isinstance(weight, QuantizedTensor):
-                            return _convrot_linear(input, weight, bias)
-                        return torch.nn.functional.linear(input, weight.to(dtype=input.dtype), bias)
+        if weight_only_quant:
+            weight, bias, signal = weights_manual_cast(self, x=None, dtype=weight_param.dtype, device=input.device, bias_dtype=input.dtype)
+            weight = weight.to(dtype=input.dtype)
+        else:
+            weight, bias, signal = weights_manual_cast(self, x=input)
 
-                if mps_unsupported:
-                    dequant_weight = _dequantize_quantized_weight(weight_param, input.device, input.dtype)
+        with main_stream_worker(weight, bias, signal):
+            if self._full_precision_mm and isinstance(weight, QuantizedTensor):
+                weight = weight.dequantize()
+            output = torch.nn.functional.linear(input, weight, bias)
+
+        if reshaped_nd:
+            output = output.reshape((*input_shape[:-1], self.weight.shape[0]))
+
+        return output
+
+    def convert_weight(self, weight, inplace=False, **kwargs):
+        return weight.dequantize() if isinstance(weight, QuantizedTensor) else weight
+
+    def set_weight(self, weight, inplace_update=False, seed=None, return_weight=False, **kwargs):
+        _mps_dequant_cache.invalidate_module(self)
+        if getattr(self, "layout_type", None) is not None:
+            weight = self.weight.requantize_from_float(weight, scale="recalculate", stochastic_rounding=seed, inplace_ops=True).to(self.weight.dtype)
+        else:
+            weight = weight.to(self.weight.dtype)
+        if return_weight:
+            return weight
+
+        assert inplace_update is False
+        self.weight = torch.nn.Parameter(weight, requires_grad=False)
+
+    def _apply(self, fn, recurse=True):
+        return _quantized_apply(self, fn, recurse)
+
+
+class _MixedPrecisionEmbedding(ForgeOperations.Embedding):
+    _compute_dtype: torch.dtype = torch.bfloat16
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
+        weight_key = f"{prefix}weight"
+        layer_conf = state_dict.pop(f"{prefix}comfy_quant", None)
+        if layer_conf is not None:
+            layer_conf = json.loads(layer_conf.numpy().tobytes())
+
+        quant_format = layer_conf.get("format") if layer_conf is not None else None
+        manually_loaded_keys = []
+
+        if quant_format in ("float8_e4m3fn", "float8_e5m2", "float8_e4m3fn_rowwise", "float8_e5m2_rowwise", "int8_tensorwise") and weight_key in state_dict:
+            self.quant_format = quant_format
+            qconfig = QUANT_ALGOS[quant_format]
+            self.layout_type = qconfig["comfy_tensor_layout"]
+            layout_cls = get_layout_class(self.layout_type)
+            weight = state_dict.pop(weight_key)
+            manually_loaded_keys.append(weight_key)
+
+            scale_key = f"{prefix}weight_scale"
+            scale = state_dict.pop(scale_key, None)
+            if scale is not None:
+                scale = scale.float()
+                manually_loaded_keys.append(scale_key)
+            self._scale_is_unit = bool(scale is None or (scale.numel() == 1 and scale.device.type == "cpu" and scale.item() == 1.0))
+
+            extra = {}
+            if quant_format == "int8_tensorwise" and layer_conf.get("convrot", False):
+                extra["convrot"] = True
+                extra["convrot_groupsize"] = int(layer_conf.get("convrot_groupsize", 256))
+
+            params = layout_cls.Params(
+                scale=scale if scale is not None else torch.ones((), dtype=torch.float32),
+                orig_dtype=self._compute_dtype,
+                orig_shape=(self.num_embeddings, self.embedding_dim),
+                **extra,
+            )
+            self.weight = torch.nn.Parameter(QuantizedTensor(weight.to(dtype=qconfig["storage_t"]), qconfig["comfy_tensor_layout"], params), requires_grad=False)
+        elif layer_conf is not None:
+            from backend.state_dict import encode_comfy_quant
+
+            state_dict[f"{prefix}comfy_quant"] = encode_comfy_quant(layer_conf)
+
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
+
+        for k in manually_loaded_keys:
+            if k in missing_keys:
+                missing_keys.remove(k)
+
+    def state_dict(self, *args, destination=None, prefix="", **kwargs):
+        sd = destination if destination is not None else {}
+        return _quantized_weight_state_dict(self, sd, prefix)
+
+    def forward(self, input):
+        if getattr(self, "layout_type", None) in _COMPILE_UNSAFE_LAYOUTS:
+            return _run_eager(self._forward, input)
+        return self._forward(input)
+
+    def _apply_embedding_scale(self, x: torch.Tensor, indices: torch.Tensor, scale: torch.Tensor | None, target_dtype: torch.dtype) -> torch.Tensor:
+        if scale is None:
+            return x
+        if scale.dim() >= 2 and scale.shape[0] == self.num_embeddings:
+            return x * torch.nn.functional.embedding(indices, scale.to(device=x.device, dtype=target_dtype))
+        if not (scale.numel() == 1 and (getattr(self, "_scale_is_unit", False) or (scale.device.type == "cpu" and scale.item() == 1.0))):
+            return x * scale.to(device=x.device, dtype=target_dtype)
+        return x
+
+    def _forward(self, input):
+        weight = self.weight
+
+        if isinstance(weight, QuantizedTensor):
+            if is_device_mps(input.device) and _mps_unsupported_quant(weight, input.device):
+                if len(self.weight_function) == 0 and weight._qdata.dtype in (torch.float8_e4m3fn, torch.float8_e5m2):
+                    target_dtype = weight._params.orig_dtype
+                    idx_cpu = input.cpu()
+                    x = torch.nn.functional.embedding(idx_cpu, weight._qdata.cpu(), self.padding_idx, self.max_norm, self.norm_type, self.scale_grad_by_freq, self.sparse).to(dtype=target_dtype)
+                    scale = weight._params.scale
+                    x = self._apply_embedding_scale(x, idx_cpu, None if scale is None else scale.cpu(), target_dtype)
+                    return x.to(device=input.device)
+                if len(self.weight_function) > 0 or getattr(self, "quant_format", None) != "int8_tensorwise":
+                    target_dtype = getattr(weight._params, "orig_dtype", None) or self._compute_dtype
+                    w = _dequantize_quantized_weight(weight, input.device, target_dtype, mps_unsupported=True)
                     for fn in self.weight_function:
-                        dequant_weight = fn(dequant_weight)
-                    bias = self.bias
-                    if bias is not None:
-                        bias = cast_to_device(bias, input.device, input.dtype)
-                        for fn in self.bias_function:
-                            bias = fn(bias)
-                    return torch.nn.functional.linear(input, dequant_weight, bias)
-
-                if weight_only_quant:
-                    weight, bias, signal = weights_manual_cast(self, x=None, dtype=weight_param.dtype, device=input.device, bias_dtype=input.dtype)
-                    weight = weight.to(dtype=input.dtype)
+                        w = fn(w)
+                    return torch.nn.functional.embedding(input, w, self.padding_idx, self.max_norm, self.norm_type, self.scale_grad_by_freq, self.sparse)
+            if len(self.weight_function) == 0:
+                qdata, _, signal = weights_manual_cast(self, device=input.device, dtype=weight.dtype)
+                if isinstance(qdata, QuantizedTensor):
+                    params = qdata._params
+                    scale = params.scale
+                    qdata = qdata._qdata
                 else:
-                    weight, bias, signal = weights_manual_cast(self, x=input)
+                    params = weight._params
+                    scale = None
 
-                with main_stream_worker(weight, bias, signal):
-                    if self._full_precision_mm and isinstance(weight, QuantizedTensor):
-                        weight = weight.dequantize()
-                    output = torch.nn.functional.linear(input, weight, bias)
+                with main_stream_worker(qdata, None, signal):
+                    if self.quant_format == "int8_tensorwise":
+                        return get_layout_class(self.layout_type).dequantize_embedding(qdata, params, input)
 
-                if reshaped_nd:
-                    output = output.reshape((*input_shape[:-1], self.weight.shape[0]))
+                    x = torch.nn.functional.embedding(input, qdata, self.padding_idx, self.max_norm, self.norm_type, self.scale_grad_by_freq, self.sparse)
 
-                return output
+                target_dtype = weight._params.orig_dtype
+                return self._apply_embedding_scale(x.to(dtype=target_dtype), input, scale, target_dtype)
 
-            def convert_weight(self, weight, inplace=False, **kwargs):
-                if isinstance(weight, QuantizedTensor):
-                    return weight.dequantize()
-                else:
-                    return weight
+        return super().forward(input)
 
-            def set_weight(self, weight, inplace_update=False, seed=None, return_weight=False, **kwargs):
-                _mps_dequant_cache.invalidate_module(self)
-                if getattr(self, "layout_type", None) is not None:
-                    weight = self.weight.requantize_from_float(weight, scale="recalculate", stochastic_rounding=seed, inplace_ops=True).to(self.weight.dtype)
-                else:
-                    weight = weight.to(self.weight.dtype)
-                if return_weight:
-                    return weight
 
-                assert inplace_update is False
-                self.weight = torch.nn.Parameter(weight, requires_grad=False)
-
-            def _apply(self, fn, recurse=True):
-                return _quantized_apply(self, fn, recurse)
-
-        class Embedding(ForgeOperations.Embedding):
-            def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
-                weight_key = f"{prefix}weight"
-                layer_conf = state_dict.pop(f"{prefix}comfy_quant", None)
-                if layer_conf is not None:
-                    layer_conf = json.loads(layer_conf.numpy().tobytes())
-
-                quant_format = layer_conf.get("format") if layer_conf is not None else None
-                manually_loaded_keys = []
-
-                if quant_format in ("float8_e4m3fn", "float8_e5m2", "float8_e4m3fn_rowwise", "float8_e5m2_rowwise", "int8_tensorwise") and weight_key in state_dict:
-                    self.quant_format = quant_format
-                    qconfig = QUANT_ALGOS[quant_format]
-                    self.layout_type = qconfig["comfy_tensor_layout"]
-                    layout_cls = get_layout_class(self.layout_type)
-                    weight = state_dict.pop(weight_key)
-                    manually_loaded_keys.append(weight_key)
-
-                    scale_key = f"{prefix}weight_scale"
-                    scale = state_dict.pop(scale_key, None)
-                    if scale is not None:
-                        scale = scale.float()
-                        manually_loaded_keys.append(scale_key)
-                    self._scale_is_unit = bool(scale is None or (scale.numel() == 1 and scale.device.type == "cpu" and scale.item() == 1.0))
-
-                    extra = {}
-                    if quant_format == "int8_tensorwise" and layer_conf.get("convrot", False):
-                        extra["convrot"] = True
-                        extra["convrot_groupsize"] = int(layer_conf.get("convrot_groupsize", 256))
-
-                    params = layout_cls.Params(
-                        scale=scale if scale is not None else torch.ones((), dtype=torch.float32),
-                        orig_dtype=MixedPrecisionOps._compute_dtype,
-                        orig_shape=(self.num_embeddings, self.embedding_dim),
-                        **extra,
-                    )
-                    self.weight = torch.nn.Parameter(QuantizedTensor(weight.to(dtype=qconfig["storage_t"]), qconfig["comfy_tensor_layout"], params), requires_grad=False)
-                elif layer_conf is not None:
-                    state_dict[f"{prefix}comfy_quant"] = torch.tensor(list(json.dumps(layer_conf).encode("utf-8")), dtype=torch.uint8)
-
-                super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
-
-                for k in manually_loaded_keys:
-                    if k in missing_keys:
-                        missing_keys.remove(k)
-
-            def state_dict(self, *args, destination=None, prefix="", **kwargs):
-                sd = destination if destination is not None else {}
-                return _quantized_weight_state_dict(self, sd, prefix)
-
-            def forward(self, input):
-                if getattr(self, "layout_type", None) in _COMPILE_UNSAFE_LAYOUTS:
-                    return _run_eager(self._forward, input)
-                return self._forward(input)
-
-            def _forward(self, input):
-                weight = self.weight
-
-                if isinstance(weight, QuantizedTensor):
-                    if is_device_mps(input.device) and _mps_unsupported_quant(weight, input.device):
-                        if len(self.weight_function) == 0 and weight._qdata.dtype in (torch.float8_e4m3fn, torch.float8_e5m2):
-                            target_dtype = weight._params.orig_dtype
-                            idx_cpu = input.cpu()
-                            qdata_cpu = weight._qdata.cpu()
-                            scale = weight._params.scale
-                            x = torch.nn.functional.embedding(idx_cpu, qdata_cpu, self.padding_idx, self.max_norm, self.norm_type, self.scale_grad_by_freq, self.sparse).to(dtype=target_dtype)
-                            if scale is not None:
-                                scale_cpu = scale.cpu()
-                                if scale_cpu.dim() >= 2 and scale_cpu.shape[0] == self.num_embeddings:
-                                    x = x * torch.nn.functional.embedding(idx_cpu, scale_cpu.to(dtype=target_dtype))
-                                elif not (scale_cpu.numel() == 1 and (getattr(self, "_scale_is_unit", False) or scale_cpu.item() == 1.0)):
-                                    x = x * scale_cpu.to(dtype=target_dtype)
-                            return x.to(device=input.device)
-                        if len(self.weight_function) > 0 or getattr(self, "quant_format", None) != "int8_tensorwise":
-                            target_dtype = getattr(weight._params, "orig_dtype", None) or MixedPrecisionOps._compute_dtype
-                            w = _dequantize_quantized_weight(weight, input.device, target_dtype)
-                            for fn in self.weight_function:
-                                w = fn(w)
-                            return torch.nn.functional.embedding(input, w, self.padding_idx, self.max_norm, self.norm_type, self.scale_grad_by_freq, self.sparse)
-                    if len(self.weight_function) == 0:
-                        qdata, _, signal = weights_manual_cast(self, device=input.device, dtype=weight.dtype)
-                        if isinstance(qdata, QuantizedTensor):
-                            params = qdata._params
-                            scale = params.scale
-                            qdata = qdata._qdata
-                        else:
-                            params = weight._params
-                            scale = None
-
-                        with main_stream_worker(qdata, None, signal):
-                            if self.quant_format == "int8_tensorwise":
-                                return get_layout_class(self.layout_type).dequantize_embedding(qdata, params, input)
-
-                            x = torch.nn.functional.embedding(input, qdata, self.padding_idx, self.max_norm, self.norm_type, self.scale_grad_by_freq, self.sparse)
-
-                        target_dtype = weight._params.orig_dtype
-                        x = x.to(dtype=target_dtype)
-                        if scale is not None:
-                            if scale.dim() >= 2 and scale.shape[0] == self.num_embeddings:
-                                x = x * torch.nn.functional.embedding(input, scale.to(device=x.device, dtype=target_dtype))
-                            elif not (scale.numel() == 1 and (getattr(self, "_scale_is_unit", False) or (scale.device.type == "cpu" and scale.item() == 1.0))):
-                                x = x * scale.to(device=x.device, dtype=target_dtype)
-
-                        return x
-
-                return super().forward(input)
-
-    return MixedPrecisionOps
+def mixed_precision_ops(quant_config=None, compute_dtype=torch.bfloat16, full_precision_mm=False, disabled=None):
+    qconf = {} if quant_config is None else quant_config
+    disabled_list = () if disabled is None else tuple(disabled)
+    linear_cls = type(
+        "Linear",
+        (_MixedPrecisionLinear,),
+        {
+            "__qualname__": "MixedPrecisionOps.Linear",
+            "_compute_dtype": compute_dtype,
+            "_full_precision_mm_default": full_precision_mm,
+            "_disabled_formats": disabled_list,
+        },
+    )
+    embedding_cls = type(
+        "Embedding",
+        (_MixedPrecisionEmbedding,),
+        {"__qualname__": "MixedPrecisionOps.Embedding", "_compute_dtype": compute_dtype},
+    )
+    return type(
+        "MixedPrecisionOps",
+        (ForgeOperations,),
+        {
+            "_quant_config": qconf,
+            "_compute_dtype": compute_dtype,
+            "_full_precision_mm": full_precision_mm,
+            "_disabled": disabled_list,
+            "Linear": linear_cls,
+            "Embedding": embedding_cls,
+        },
+    )
 
 
 # region ops
