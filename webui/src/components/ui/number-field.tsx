@@ -1,7 +1,57 @@
-import { NumberField as NumberFieldPrimitive } from "@base-ui/react/number-field"
+import { type ComponentProps, useId, useState } from "react"
 import { cn } from "cn"
 import { ChevronDownIcon, ChevronUpIcon } from "@/components/icons"
 import { useTranslation } from "react-i18next"
+
+function clampValue(value: number, min?: number, max?: number): number {
+  let out = value
+  if (min !== undefined && out < min) out = min
+  if (max !== undefined && out > max) out = max
+  return out
+}
+
+function parseNumeric(text: string): number | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  const normalized = trimmed.replace(/[\s,]/g, "")
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(normalized)) return null
+  const parsed = Number(normalized)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function formatNumeric(value: number | null | undefined, format?: Intl.NumberFormatOptions): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return ""
+  if (format) {
+    return new Intl.NumberFormat("en-US", { useGrouping: false, ...format }).format(value)
+  }
+  return String(value)
+}
+
+type NumberFieldProps = Omit<ComponentProps<"div">, "defaultValue" | "onChange"> & {
+  id?: string
+  name?: string
+  value?: number | null
+  defaultValue?: number | null
+  min?: number
+  max?: number
+  step?: number
+  smallStep?: number
+  largeStep?: number
+  format?: Intl.NumberFormatOptions
+  disabled?: boolean
+  readOnly?: boolean
+  required?: boolean
+  placeholder?: string
+  onValueChange?: (value: number | null) => void
+  onValueCommitted?: (value: number | null) => void
+  inputClassName?: string
+  steppers?: boolean
+  size?: "sm" | "default"
+  "aria-label"?: string
+  "aria-labelledby"?: string
+  "aria-describedby"?: string
+  "aria-invalid"?: boolean
+}
 
 /** Numeric input in the base-nova style; steppers are optional (`steppers={false}` for tight spots). */
 function NumberField({
@@ -10,34 +60,143 @@ function NumberField({
   steppers = true,
   size = "default",
   id,
+  name,
+  value,
+  defaultValue,
+  min,
+  max,
+  step = 1,
+  smallStep,
+  largeStep,
+  format,
+  disabled,
+  readOnly,
+  required,
+  placeholder,
+  onValueChange,
+  onValueCommitted,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
   "aria-describedby": ariaDescribedBy,
   "aria-invalid": ariaInvalid,
   ...props
-}: NumberFieldPrimitive.Root.Props & {
-  inputClassName?: string
-  steppers?: boolean
-  size?: "sm" | "default"
-  "aria-label"?: string
-  "aria-labelledby"?: string
-  "aria-describedby"?: string
-  "aria-invalid"?: boolean
-}) {
+}: NumberFieldProps) {
   const { t } = useTranslation()
+  const fallbackId = useId()
+  const inputId = id ?? fallbackId
+  const controlled = value !== undefined
+  const [uncontrolled, setUncontrolled] = useState<number | null>(defaultValue ?? null)
+  const current = controlled ? value : uncontrolled
+  const [draft, setDraft] = useState<{ text: string; synced: number | null } | null>(null)
+
+  const activeDraft = draft !== null && draft.synced === current ? draft.text : null
+  const display = activeDraft ?? formatNumeric(current, format)
+
+  const commit = (next: number | null, notifyChange: boolean) => {
+    setDraft(null)
+    if (!controlled) setUncontrolled(next)
+    if (notifyChange) onValueChange?.(next)
+    onValueCommitted?.(next)
+  }
+
+  const commitText = (raw: string) => {
+    const trimmed = raw.trim()
+    if (trimmed === "") {
+      commit(null, current !== null)
+      return
+    }
+    const parsed = parseNumeric(trimmed)
+    if (parsed === null) {
+      setDraft(null)
+      return
+    }
+    const clamped = clampValue(parsed, min, max)
+    commit(clamped, clamped !== current)
+  }
+
+  const stepBy = (direction: 1 | -1, delta: number) => {
+    if (disabled || readOnly) return
+    const parsedDraft = activeDraft !== null ? parseNumeric(activeDraft) : null
+    const base = parsedDraft ?? current ?? (direction > 0 ? (min ?? 0) - delta : (max ?? 0) + delta)
+    const raw = Number((base + direction * delta).toFixed(10))
+    const clamped = clampValue(raw, min, max)
+    commit(clamped, clamped !== current)
+  }
+
+  const atMax = disabled || readOnly || (max !== undefined && current !== null && current >= max)
+  const atMin = disabled || readOnly || (min !== undefined && current !== null && current <= min)
+
   return (
-    // The id goes on the root: Base UI puts it on the input and points the steppers' aria-controls at it.
-    <NumberFieldPrimitive.Root id={id} data-slot="number-field" className={cn("min-w-0", className)} {...props}>
-      <NumberFieldPrimitive.Group
+    <div data-slot="number-field" className={cn("min-w-0", className)} {...props}>
+      <div
         data-size={size}
         data-invalid={ariaInvalid || undefined}
+        data-disabled={disabled || undefined}
         className="flex w-full items-stretch overflow-hidden rounded-sm border border-transparent bg-field transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-focus-ring data-disabled:cursor-not-allowed data-disabled:opacity-50 data-invalid:border-destructive data-invalid:not-focus-within:ring-3 data-invalid:not-focus-within:ring-destructive/20 data-[size=default]:h-8 data-[size=sm]:h-7"
       >
-        <NumberFieldPrimitive.Input
+        <input
+          id={inputId}
+          name={name}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={disabled}
+          readOnly={readOnly}
+          required={required}
+          placeholder={placeholder}
           aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           aria-describedby={ariaDescribedBy}
           aria-invalid={ariaInvalid || undefined}
+          value={display}
+          onChange={(event) => {
+            const raw = event.target.value
+            const trimmed = raw.trim()
+            if (trimmed === "") {
+              if (!controlled) setUncontrolled(null)
+              onValueChange?.(null)
+              setDraft({ text: raw, synced: controlled && !onValueChange ? current : null })
+              return
+            }
+            const parsed = parseNumeric(trimmed)
+            if (parsed !== null) {
+              const clamped = clampValue(parsed, min, max)
+              if (!controlled) setUncontrolled(clamped)
+              onValueChange?.(clamped)
+              setDraft({ text: raw, synced: controlled && !onValueChange ? current : clamped })
+            } else {
+              setDraft({ text: raw, synced: current })
+            }
+          }}
+          onBlur={() => {
+            if (activeDraft !== null) commitText(activeDraft)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              if (activeDraft !== null) commitText(activeDraft)
+              return
+            }
+            if (event.key === "Escape" && activeDraft !== null) {
+              setDraft(null)
+              return
+            }
+            if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+              event.preventDefault()
+              const delta = event.altKey && smallStep !== undefined ? smallStep : event.shiftKey ? (largeStep ?? step * 10) : step
+              stepBy(event.key === "ArrowUp" ? 1 : -1, delta)
+              return
+            }
+            if (event.key === "Home" && min !== undefined && !disabled && !readOnly) {
+              event.preventDefault()
+              commit(min, min !== current)
+              return
+            }
+            if (event.key === "End" && max !== undefined && !disabled && !readOnly) {
+              event.preventDefault()
+              commit(max, max !== current)
+            }
+          }}
           className={cn(
             "w-full min-w-0 flex-1 bg-transparent px-2 text-sm tabular-nums outline-none placeholder:text-muted-foreground",
             inputClassName,
@@ -46,16 +205,32 @@ function NumberField({
         {steppers ? (
           // touch screens type the value (numeric keyboard): 16 px steppers are too small a target
           <div className="flex w-5 shrink-0 flex-col border-l border-input pointer-coarse:hidden">
-            <NumberFieldPrimitive.Increment aria-label={t("Increase")} className="grid flex-1 place-items-center text-muted-foreground transition-[color,background-color,box-shadow] outline-none hover:bg-muted hover:text-foreground disabled:opacity-40">
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={t("Increase")}
+              aria-controls={inputId}
+              disabled={atMax}
+              onClick={() => stepBy(1, step)}
+              className="grid flex-1 place-items-center text-muted-foreground transition-[color,background-color,box-shadow] outline-none hover:bg-muted hover:text-foreground disabled:opacity-40"
+            >
               <ChevronUpIcon className="size-3" />
-            </NumberFieldPrimitive.Increment>
-            <NumberFieldPrimitive.Decrement aria-label={t("Decrease")} className="grid flex-1 place-items-center border-t border-input text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground disabled:opacity-40">
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={t("Decrease")}
+              aria-controls={inputId}
+              disabled={atMin}
+              onClick={() => stepBy(-1, step)}
+              className="grid flex-1 place-items-center border-t border-input text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground disabled:opacity-40"
+            >
               <ChevronDownIcon className="size-3" />
-            </NumberFieldPrimitive.Decrement>
+            </button>
           </div>
         ) : null}
-      </NumberFieldPrimitive.Group>
-    </NumberFieldPrimitive.Root>
+      </div>
+    </div>
   )
 }
 

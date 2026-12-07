@@ -5,16 +5,11 @@
  * when none fits.
  */
 import { type RefObject, useLayoutEffect, useState } from "react"
-
-let canvas: HTMLCanvasElement | null = null
+import { measureTextWidth } from "./text-measure"
 
 function textWidth(text: string, input: HTMLElement): number {
-  canvas ??= document.createElement("canvas")
-  const context = canvas.getContext("2d")
-  if (!context) return 0
   const style = getComputedStyle(input)
-  context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-  return context.measureText(text).width
+  return measureTextWidth(text, `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`) ?? 0
 }
 
 /** The room for text inside an input: its width without padding (icons and buttons sit in the padding). */

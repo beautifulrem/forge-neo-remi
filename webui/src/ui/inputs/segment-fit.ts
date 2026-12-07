@@ -6,32 +6,18 @@
  * do not fit the choice renders as radio buttons, never as ellipsised labels.
  */
 import { type RefObject, useLayoutEffect, useState } from "react"
+import { measureTextWidth } from "@/lib/text-measure"
 
 /** Room a segment needs beyond its label: `px-2.5` on both sides plus rounding. */
 const SEGMENT_CHROME = 22
 /** The group's own padding (`p-0.5`) and the gaps between segments. */
 const GAP = 2
 
-let canvas: HTMLCanvasElement | null = null
-
-function textWidth(text: string, font: string): number | null {
-  canvas ??= document.createElement("canvas")
-  let context: CanvasRenderingContext2D | null = null
-  try {
-    context = canvas.getContext("2d")
-  } catch {
-    // no canvas (test DOMs)
-  }
-  if (!context) return null
-  context.font = font
-  return context.measureText(text).width
-}
-
 /** The width the segmented control needs for `labels`, or null when text cannot be measured. */
 export function segmentedWidth(labels: readonly string[], font: string): number | null {
   let widest = 0
   for (const label of labels) {
-    const width = textWidth(label, font)
+    const width = measureTextWidth(label, font)
     if (width === null) return null
     widest = Math.max(widest, width)
   }
