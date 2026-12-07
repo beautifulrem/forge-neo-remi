@@ -30,7 +30,6 @@ modules/localization.py
 modules/logging_config.py
 modules/masking.py
 modules/options.py
-modules/patches.py
 modules/paths.py
 modules/paths_internal.py
 modules/postprocessing.py
@@ -42,7 +41,6 @@ modules/progress.py
 modules/prompt_parser.py
 modules/rng.py
 modules/rng_philox.py
-modules/safe.py
 modules/script_callbacks.py
 modules/script_loading.py
 modules/scripts.py

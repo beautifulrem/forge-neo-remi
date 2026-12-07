@@ -604,6 +604,32 @@ def _process_alpha(image: Image.Image) -> Image.Image:
     return Image.merge("RGBA", (*rgb.split(), alpha))
 
 
+def _exif_user_comment(geninfo):
+    return piexif.dump({"Exif": {piexif.ExifIFD.UserComment: piexif.helper.UserComment.dump(geninfo or "", encoding="unicode")}})
+
+
+def _resolve_output_path(folder, basename, file_decoration, extension, add_number, *, max_tries=500):
+    if not add_number:
+        return os.path.join(folder, f"{file_decoration}.{extension}")
+    basecount = get_next_sequence_number(folder, basename)
+    fullfn = None
+    for i in range(max_tries):
+        fn = f"{basecount + i:05}" if basename == "" else f"{basename}-{basecount + i:04}"
+        fullfn = os.path.join(folder, f"{fn}{file_decoration}.{extension}")
+        if not os.path.exists(fullfn):
+            break
+    return fullfn
+
+
+def _write_txt_sidecar(base_without_ext, info):
+    if not (opts.save_txt and info is not None):
+        return None
+    txt_fullfn = f"{base_without_ext}.txt"
+    with open(txt_fullfn, "w", encoding="utf8") as file:
+        file.write(f"{info}\n")
+    return txt_fullfn
+
+
 def save_image_with_geninfo(image, geninfo, filename, extension=None, existing_pnginfo=None, pnginfo_section_name="parameters"):
     """
     Saves image to filename, including geninfo as text information for generation info.
@@ -614,10 +640,11 @@ def save_image_with_geninfo(image, geninfo, filename, extension=None, existing_p
     if extension is None:
         extension = os.path.splitext(filename)[1]
 
+    ext = extension.lower()
     image_format = Image.registered_extensions()[extension]
     image = _process_alpha(image)
 
-    if extension.lower() == ".png":
+    if ext == ".png":
         existing_pnginfo = existing_pnginfo or {}
         if opts.enable_pnginfo:
             existing_pnginfo[pnginfo_section_name] = geninfo
@@ -626,37 +653,19 @@ def save_image_with_geninfo(image, geninfo, filename, extension=None, existing_p
                 pnginfo_data.add_text(k, str(v))
         else:
             pnginfo_data = None
-
         image.save(filename, format=image_format, quality=opts.jpeg_quality, pnginfo=pnginfo_data)
-
-    elif extension.lower() in (".jpg", ".jpeg", ".webp"):
-        if image.mode == "RGBA" and extension.lower() in (".jpg", ".jpeg"):
+    elif ext in (".jpg", ".jpeg", ".webp"):
+        if image.mode == "RGBA" and ext in (".jpg", ".jpeg"):
             image = image.convert("RGB")
         elif image.mode == "I;16":
             image = image.point(lambda p: p * (255 / 65535)).convert("L")
-
         image.save(filename, format=image_format, quality=opts.jpeg_quality, lossless=opts.webp_lossless)
-
         if opts.enable_pnginfo and geninfo is not None:
-            exif_bytes = piexif.dump(
-                {
-                    "Exif": {piexif.ExifIFD.UserComment: piexif.helper.UserComment.dump(geninfo or "", encoding="unicode")},
-                }
-            )
-
-            piexif.insert(exif_bytes, filename)
-    elif extension.lower() in (".avif", ".jxl"):
-        if opts.enable_pnginfo and geninfo is not None:
-            exif_bytes = piexif.dump(
-                {
-                    "Exif": {piexif.ExifIFD.UserComment: piexif.helper.UserComment.dump(geninfo or "", encoding="unicode")},
-                }
-            )
-        else:
-            exif_bytes = None
-
+            piexif.insert(_exif_user_comment(geninfo), filename)
+    elif ext in (".avif", ".jxl"):
+        exif_bytes = _exif_user_comment(geninfo) if (opts.enable_pnginfo and geninfo is not None) else None
         image.save(filename, format=image_format, quality=opts.jpeg_quality, exif=exif_bytes)
-    elif extension.lower() == ".gif":
+    elif ext == ".gif":
         image.save(filename, format=image_format, comment=geninfo)
     else:
         image.save(filename, format=image_format, quality=opts.jpeg_quality)
@@ -729,16 +738,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
         if file_decoration != "" and add_number:
             file_decoration = f"-{file_decoration}"
 
-        if add_number:
-            basecount = get_next_sequence_number(path, basename)
-            fullfn = None
-            for i in range(500):
-                fn = f"{basecount + i:05}" if basename == "" else f"{basename}-{basecount + i:04}"
-                fullfn = os.path.join(path, f"{fn}{file_decoration}.{extension}")
-                if not os.path.exists(fullfn):
-                    break
-        else:
-            fullfn = os.path.join(path, f"{file_decoration}.{extension}")
+        fullfn = _resolve_output_path(path, basename, file_decoration, extension, add_number, max_tries=500)
     else:
         fullfn = os.path.join(path, f"{forced_filename}.{extension}")
 
@@ -805,12 +805,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
         except Exception as e:
             errors.display(e, "saving image as downscaled JPG")
 
-    if opts.save_txt and info is not None:
-        txt_fullfn = f"{fullfn_without_extension}.txt"
-        with open(txt_fullfn, "w", encoding="utf8") as file:
-            file.write(f"{info}\n")
-    else:
-        txt_fullfn = None
+    txt_fullfn = _write_txt_sidecar(fullfn_without_extension, info)
 
     script_callbacks.image_saved_callback(params)
 
@@ -837,60 +832,51 @@ IGNORED_INFO_KEYS = {
 
 
 def read_info_from_image(image: Image.Image) -> tuple[str | None, dict]:
-    """Read generation info from an image, checking standard metadata first, then stealth info if needed."""
+    """Read generation info from an image (PNG text, EXIF UserComment, GIF comment, NovelAI)."""
 
-    def read_standard():
-        items = (image.info or {}).copy()
+    items = (image.info or {}).copy()
+    geninfo = items.pop("parameters", None)
 
-        geninfo = items.pop("parameters", None)
-
-        if "exif" in items:
-            exif_data = items["exif"]
+    if "exif" in items:
+        exif_data = items["exif"]
+        try:
+            # piexif opens anything without a JPEG / TIFF / Exif header as a
+            # file name: an uploaded image's EXIF chunk must never be one
+            if not isinstance(exif_data, bytes) or not exif_data.startswith((b"\xff\xd8", b"II", b"MM", b"Exif")):
+                raise ValueError("not EXIF data")
+            exif = piexif.load(exif_data)
+        except Exception:  # malformed EXIF (struct.error, ValueError, ...): no comment
+            exif = None
+        raw_comment = (exif or {}).get("Exif", {}).get(piexif.ExifIFD.UserComment, b"")
+        if isinstance(raw_comment, (bytes, bytearray)):
+            raw_bytes = bytes(raw_comment)
             try:
-                # piexif opens anything without a JPEG / TIFF / Exif header as a
-                # file name: an uploaded image's EXIF chunk must never be one
-                if not isinstance(exif_data, bytes) or not exif_data.startswith((b"\xff\xd8", b"II", b"MM", b"Exif")):
-                    raise ValueError("not EXIF data")
-                exif = piexif.load(exif_data)
-            except Exception:  # malformed EXIF (struct.error, ValueError, ...): no comment
-                exif = None
-            raw_comment = (exif or {}).get("Exif", {}).get(piexif.ExifIFD.UserComment, b"")
-            if isinstance(raw_comment, (bytes, bytearray)):
-                raw_bytes = bytes(raw_comment)
-                try:
-                    exif_comment = piexif.helper.UserComment.load(raw_bytes)
-                except (ValueError, TypeError):
-                    exif_comment = raw_bytes.decode("utf8", errors="ignore")
-            else:
-                exif_comment = ""
+                exif_comment = piexif.helper.UserComment.load(raw_bytes)
+            except (ValueError, TypeError):
+                exif_comment = raw_bytes.decode("utf8", errors="ignore")
+        else:
+            exif_comment = ""
+        if exif_comment:
+            geninfo = exif_comment
+    elif "comment" in items:  # for gif
+        geninfo = items["comment"].decode("utf8", errors="ignore") if isinstance(items["comment"], bytes) else items["comment"]
 
-            if exif_comment:
-                geninfo = exif_comment
-        elif "comment" in items:  # for gif
-            if isinstance(items["comment"], bytes):
-                geninfo = items["comment"].decode("utf8", errors="ignore")
-            else:
-                geninfo = items["comment"]
+    for field in IGNORED_INFO_KEYS:
+        items.pop(field, None)
 
-        for field in IGNORED_INFO_KEYS:
-            items.pop(field, None)
+    if items.get("Software", None) == "NovelAI":
+        try:
+            json_info = json.loads(items["Comment"])
+            from modules import sd_samplers  # Remi: a module-level import closed a cycle (images -> sd_samplers -> ... -> upscaler -> images)
 
-        if items.get("Software", None) == "NovelAI":
-            try:
-                json_info = json.loads(items["Comment"])
-                from modules import sd_samplers  # Remi: a module-level import closed a cycle (images -> sd_samplers -> ... -> upscaler -> images)
-
-                sampler = sd_samplers.samplers_map.get(json_info["sampler"], "Euler a")
-
-                geninfo = f"""{items["Description"]}
-    Negative prompt: {json_info["uc"]}
-    Steps: {json_info["steps"]}, Sampler: {sampler}, CFG scale: {json_info["scale"]}, Seed: {json_info["seed"]}, Size: {image.width}x{image.height}, Clip skip: 2, ENSD: 31337"""
-            except Exception:
-                errors.report("Error parsing NovelAI image generation parameters", exc_info=True)
-
-        return geninfo, items
-
-    geninfo, items = read_standard()
+            sampler = sd_samplers.samplers_map.get(json_info["sampler"], "Euler a")
+            geninfo = (
+                f"{items['Description']}\n"
+                f"    Negative prompt: {json_info['uc']}\n"
+                f"    Steps: {json_info['steps']}, Sampler: {sampler}, CFG scale: {json_info['scale']}, Seed: {json_info['seed']}, Size: {image.width}x{image.height}, Clip skip: 2, ENSD: 31337"
+            )
+        except Exception:
+            errors.report("Error parsing NovelAI image generation parameters", exc_info=True)
 
     return geninfo, items
 
@@ -954,16 +940,7 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
         if file_decoration != "" and add_number:
             file_decoration = f"-{file_decoration}"
 
-    if add_number:
-        basecount = get_next_sequence_number(folder, basename)
-        fullfn = None
-        for i in range(256):
-            fn = f"{basecount + i:05}" if basename == "" else f"{basename}-{basecount + i:04}"
-            fullfn = os.path.join(folder, f"{fn}{file_decoration}.{extension}")
-            if not os.path.exists(fullfn):
-                break
-    else:
-        fullfn = os.path.join(folder, f"{file_decoration}.{extension}")
+    fullfn = _resolve_output_path(folder, basename, file_decoration, extension, add_number, max_tries=256)
 
     crf = int(opts.video_crf)
     preset = str(opts.video_preset)
@@ -1032,9 +1009,6 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
     if rc != 0:
         raise RuntimeError(f"ffmpeg failed with exit status {rc}")
 
-    if opts.save_txt and info is not None:
-        txt_fullfn = f"{os.path.splitext(fullfn)[0]}.txt"
-        with open(txt_fullfn, "w", encoding="utf8") as file:
-            file.write(f"{info}\n")
+    _write_txt_sidecar(os.path.splitext(fullfn)[0], info)
 
     return fullfn

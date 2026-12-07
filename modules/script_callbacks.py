@@ -15,8 +15,6 @@ import os
 import sys
 from typing import Any
 
-from fastapi import FastAPI
-
 from modules import errors, extensions, shared, timer, util
 
 
@@ -219,72 +217,16 @@ def _collect(category: str) -> list[Any]:
     return res
 
 
-def app_started_callback(demo: None, app: FastAPI):
-    _dispatch("app_started", "app_started_callback", demo, app, record_startup=True)
+def _make_dispatcher(category: str, fn_name: str, job: str, *, reverse: bool = False, record_startup: bool = False, collect: bool = False):
+    if collect:
+        def dispatcher():
+            return _collect(category)
+    else:
+        def dispatcher(*args):
+            _dispatch(category, job, *args, reverse=reverse, record_startup=record_startup)
 
-
-def app_reload_callback():
-    _dispatch("on_reload", "callbacks_on_reload")
-
-
-def model_loaded_callback(sd_model):
-    _dispatch("model_loaded", "model_loaded_callback", sd_model)
-
-
-def ui_settings_callback():
-    _dispatch("ui_settings", "ui_settings_callback")
-
-
-def before_image_saved_callback(params: ImageSaveParams):
-    _dispatch("before_image_saved", "before_image_saved_callback", params)
-
-
-def image_saved_callback(params: ImageSaveParams):
-    _dispatch("image_saved", "image_saved_callback", params)
-
-
-def extra_noise_callback(params: ExtraNoiseParams):
-    _dispatch("extra_noise", "callbacks_extra_noise", params)
-
-
-def cfg_denoiser_callback(params: CFGDenoiserParams):
-    _dispatch("cfg_denoiser", "cfg_denoiser_callback", params)
-
-
-def cfg_denoised_callback(params: CFGDenoisedParams):
-    _dispatch("cfg_denoised", "cfg_denoised_callback", params)
-
-
-def cfg_after_cfg_callback(params: AfterCFGCallbackParams):
-    _dispatch("cfg_after_cfg", "cfg_after_cfg_callback", params)
-
-
-def image_grid_callback(params: ImageGridLoopParams):
-    _dispatch("image_grid", "image_grid", params)
-
-
-def infotext_pasted_callback(infotext: str, params: dict[str, Any]):
-    _dispatch("infotext_pasted", "infotext_pasted", infotext, params)
-
-
-def script_unloaded_callback():
-    _dispatch("script_unloaded", "script_unloaded", reverse=True)
-
-
-def before_ui_callback():
-    _dispatch("before_ui", "before_ui", reverse=True)
-
-
-def list_optimizers_callback():
-    return _collect("list_optimizers")
-
-
-def list_unets_callback():
-    return _collect("list_unets")
-
-
-def before_token_counter_callback(params: BeforeTokenCounterParams):
-    _dispatch("before_token_counter", "before_token_counter", params)
+    dispatcher.__name__ = dispatcher.__qualname__ = fn_name
+    return dispatcher
 
 
 def _remove_matching(predicate):
@@ -312,20 +254,27 @@ def _make_registrar(category: str, fn_name: str, doc: str):
     return registrar
 
 
-on_app_started = _make_registrar("app_started", "on_app_started", "Called when the server starts with (demo=None, app=FastAPI).")
-on_before_reload = _make_registrar("on_reload", "on_before_reload", "Called just before the server reloads.")
-on_model_loaded = _make_registrar("model_loaded", "on_model_loaded", "Called when a model is created or reloaded with (sd_model).")
-on_ui_settings = _make_registrar("ui_settings", "on_ui_settings", "Called before the settings schema is built to register OptionInfo entries.")
-on_before_image_saved = _make_registrar("before_image_saved", "on_before_image_saved", "Called before saving an image with (ImageSaveParams).")
-on_image_saved = _make_registrar("image_saved", "on_image_saved", "Called after saving an image with (ImageSaveParams).")
-on_extra_noise = _make_registrar("extra_noise", "on_extra_noise", "Called before adding extra noise in img2img/hires with (ExtraNoiseParams).")
-on_cfg_denoiser = _make_registrar("cfg_denoiser", "on_cfg_denoiser", "Called inside k-diffusion cfg_denoiser with (CFGDenoiserParams).")
-on_cfg_denoised = _make_registrar("cfg_denoised", "on_cfg_denoised", "Called after k-diffusion denoising step with (CFGDenoisedParams).")
-on_cfg_after_cfg = _make_registrar("cfg_after_cfg", "on_cfg_after_cfg", "Called after CFG calculation with (AfterCFGCallbackParams).")
-on_image_grid = _make_registrar("image_grid", "on_image_grid", "Called before making an image grid with (ImageGridLoopParams).")
-on_infotext_pasted = _make_registrar("infotext_pasted", "on_infotext_pasted", "Called before applying an infotext with (infotext, params).")
-on_script_unloaded = _make_registrar("script_unloaded", "on_script_unloaded", "Called before scripts unload to revert hooks or patches.")
-on_before_ui = _make_registrar("before_ui", "on_before_ui", "Called before the app is built (startup and reload).")
-on_list_optimizers = _make_registrar("list_optimizers", "on_list_optimizers", "Called to collect cross-attention SdOptimization entries.")
-on_list_unets = _make_registrar("list_unets", "on_list_unets", "Called to collect alternative SdUnetOption entries.")
-on_before_token_counter = _make_registrar("before_token_counter", "on_before_token_counter", "Called before token counting with (BeforeTokenCounterParams).")
+_CALLBACK_SPECS = (
+    # (category, callback_fn, job, flags, on_fn, doc)
+    ("app_started", "app_started_callback", "app_started_callback", {"record_startup": True}, "on_app_started", "Called when the server starts with (demo=None, app=FastAPI)."),
+    ("on_reload", "app_reload_callback", "callbacks_on_reload", {}, "on_before_reload", "Called just before the server reloads."),
+    ("model_loaded", "model_loaded_callback", "model_loaded_callback", {}, "on_model_loaded", "Called when a model is created or reloaded with (sd_model)."),
+    ("ui_settings", "ui_settings_callback", "ui_settings_callback", {}, "on_ui_settings", "Called before the settings schema is built to register OptionInfo entries."),
+    ("before_image_saved", "before_image_saved_callback", "before_image_saved_callback", {}, "on_before_image_saved", "Called before saving an image with (ImageSaveParams)."),
+    ("image_saved", "image_saved_callback", "image_saved_callback", {}, "on_image_saved", "Called after saving an image with (ImageSaveParams)."),
+    ("extra_noise", "extra_noise_callback", "callbacks_extra_noise", {}, "on_extra_noise", "Called before adding extra noise in img2img/hires with (ExtraNoiseParams)."),
+    ("cfg_denoiser", "cfg_denoiser_callback", "cfg_denoiser_callback", {}, "on_cfg_denoiser", "Called inside k-diffusion cfg_denoiser with (CFGDenoiserParams)."),
+    ("cfg_denoised", "cfg_denoised_callback", "cfg_denoised_callback", {}, "on_cfg_denoised", "Called after k-diffusion denoising step with (CFGDenoisedParams)."),
+    ("cfg_after_cfg", "cfg_after_cfg_callback", "cfg_after_cfg_callback", {}, "on_cfg_after_cfg", "Called after CFG calculation with (AfterCFGCallbackParams)."),
+    ("image_grid", "image_grid_callback", "image_grid", {}, "on_image_grid", "Called before making an image grid with (ImageGridLoopParams)."),
+    ("infotext_pasted", "infotext_pasted_callback", "infotext_pasted", {}, "on_infotext_pasted", "Called before applying an infotext with (infotext, params)."),
+    ("script_unloaded", "script_unloaded_callback", "script_unloaded", {"reverse": True}, "on_script_unloaded", "Called before scripts unload to revert hooks or patches."),
+    ("before_ui", "before_ui_callback", "before_ui", {"reverse": True}, "on_before_ui", "Called before the app is built (startup and reload)."),
+    ("list_optimizers", "list_optimizers_callback", "list_optimizers", {"collect": True}, "on_list_optimizers", "Called to collect cross-attention SdOptimization entries."),
+    ("list_unets", "list_unets_callback", "list_unets", {"collect": True}, "on_list_unets", "Called to collect alternative SdUnetOption entries."),
+    ("before_token_counter", "before_token_counter_callback", "before_token_counter", {}, "on_before_token_counter", "Called before token counting with (BeforeTokenCounterParams)."),
+)
+
+for _cat, _cb_fn, _job, _flags, _on_fn, _doc in _CALLBACK_SPECS:
+    globals()[_cb_fn] = _make_dispatcher(_cat, _cb_fn, _job, **_flags)
+    globals()[_on_fn] = _make_registrar(_cat, _on_fn, _doc)
