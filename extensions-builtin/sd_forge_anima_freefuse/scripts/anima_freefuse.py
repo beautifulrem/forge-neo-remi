@@ -26,8 +26,7 @@ from modules.anima_feature_conflicts import (
     resolve_freefuse_refiner_conflicts,
     set_feature_active,
 )
-from modules.anima_support import effective_prompt_batch, is_anima_engine, prompt_schedule, schedule_steps, script_arguments, table_params
-from modules.prompt_parser import get_multicond_prompt_list
+from modules.anima_support import effective_prompt_batch, has_and_prompts, is_anima_engine, prompt_schedule, schedule_steps, script_arguments, table_params
 from remi import ui
 
 logger = logging.getLogger("AnimaFreeFuse")
@@ -292,10 +291,7 @@ class AnimaFreeFuseScript(scripts.Script):
         prompts, _negative_prompts = effective_prompt_batch(p)
         # Forge splits AND prompts into sub-prompt conds: the concept positions
         # and the one-mask-per-image collection only fit a single prompt.
-        subprompt_indexes, _flat, _index = get_multicond_prompt_list(
-            [str(prompt) for prompt in prompts]
-        )
-        if any(len(indexes) > 1 for indexes in subprompt_indexes):
+        if has_and_prompts(p, prompts=prompts):
             raise ValueError("Anima FreeFuse does not support AND prompts")
         engine = p.sd_model.text_processing_engine_anima
         concepts = {adapter.name: adapter.concept for adapter in adapters}

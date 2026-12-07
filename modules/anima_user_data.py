@@ -43,11 +43,23 @@ def data_file(extension: str, filename: str, *, seed=None) -> Path:
     under the file's edit lock: a concurrent edit is never overwritten."""
 
     path = Path(paths_internal.data_path) / "extension-data" / extension / filename
-    if not path.exists() and seed is not None and Path(seed).is_file():
-        with _edit_lock(path):
-            if not path.exists():
-                _copy_atomic(seed, path)
+    if seed is not None:
+        migrate_legacy_file(seed, path)
     return path
+
+
+def migrate_legacy_file(legacy, target, *, mode: int | None = None) -> bool:
+    """Copy ``legacy`` to ``target`` atomically if ``target`` does not exist yet.
+    Returns True if a file was migrated, False otherwise."""
+
+    legacy_path, target_path = Path(legacy), Path(target)
+    if target_path.exists() or not legacy_path.is_file():
+        return False
+    with _edit_lock(target_path):
+        if not target_path.exists():
+            _copy_atomic(legacy_path, target_path, mode=mode)
+            return True
+    return False
 
 
 def _process_umask() -> int:
@@ -104,12 +116,12 @@ def atomic_replace(path, write, *, mode: int | None = None) -> None:
         raise
 
 
-def _copy_atomic(source, path: Path) -> None:
+def _copy_atomic(source, path: Path, *, mode: int | None = None) -> None:
     def copy(handle):
         with open(source, "rb") as original:
             shutil.copyfileobj(original, handle)
 
-    atomic_replace(path, copy)
+    atomic_replace(path, copy, mode=mode)
 
 
 def read_json_object(path) -> dict:
@@ -132,10 +144,11 @@ def read_json_object(path) -> dict:
     return data
 
 
-def write_json_atomic(path, data) -> None:
+def write_json_atomic(path, data, *, mode: int | None = None) -> None:
     """Write ``data`` as JSON with :func:`atomic_replace`."""
 
-    atomic_replace(path, lambda handle: handle.write(json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")))
+    payload = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+    atomic_replace(path, lambda handle: handle.write(payload), mode=mode)
 
 
 class TemplateStore:

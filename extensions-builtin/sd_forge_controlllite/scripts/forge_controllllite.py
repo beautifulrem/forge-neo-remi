@@ -44,6 +44,35 @@ def _request_spectrum_window(unet, start_percent: float, end_percent: float, lab
     return unet
 
 
+def _resolve_mask(process, mask):
+    if mask is not None and getattr(process, "inpainting_mask_invert", False):
+        return 1.0 - mask
+    return mask
+
+
+def _encode_wan_images(vae, cond: torch.Tensor, *, process_in: bool = False) -> torch.Tensor:
+    """Encode a 4D image batch one frame at a time for the Wan video VAE."""
+
+    images = cond.movedim(1, -1)
+    if process_in:
+        return torch.cat([vae.first_stage_model.process_in(vae.encode(images[i : i + 1])) for i in range(images.shape[0])])
+    return torch.cat([vae.encode(images[i : i + 1]) for i in range(images.shape[0])])
+
+
+def _make_pass_active_gate(process, start: float, end: float):
+    """Return a zero-arg predicate active only within ``[start, end]`` of ``process``'s current pass."""
+
+    progress = sampler_progress(process)
+    hires = getattr(process, "is_hr_pass", False)
+
+    def active() -> bool:
+        if getattr(process, "is_hr_pass", False) != hires:
+            return False  # a pass the unit does not run in (its Hires option)
+        return step_active(progress, start, end) is not False
+
+    return active
+
+
 class ControlLLLiteAnimaPatcher(ControlModelPatcher):
     anima_compatible = True
 
@@ -109,8 +138,7 @@ class ControlLLLiteAnimaPatcher(ControlModelPatcher):
             # Re-upload the cached net if the previous pass offloaded it to CPU.
             self._lllite_net.to(device=device, dtype=dtype)
 
-        if mask is not None and getattr(process, "inpainting_mask_invert", False):
-            mask = 1.0 - mask
+        mask = _resolve_mask(process, mask)
 
         if (not self._is_inpaint) and (mask is not None):
             if inv := self._is_black_on_white(cond):
@@ -161,8 +189,7 @@ class ControlLLLitePatcher(ControlModelPatcher):
         unet = process.sd_model.forge_objects.unet
 
         if mask is not None:
-            if getattr(process, "inpainting_mask_invert", False):
-                mask = 1.0 - mask
+            mask = _resolve_mask(process, mask)
             cond = cond * mask  # not in place: cond is the unit's cached control, used by every pass
 
         unet = LLLiteLoader.load_lllite(model=unet, state_dict=self.state_dict, cond_image=cond.movedim(1, -1), strength=self.strength, steps=process.steps, start_percent=self.start_percent, end_percent=self.end_percent, progress=sampler_progress(process))
@@ -239,13 +266,10 @@ class AnimaControlLoraPatcher(ControlModelPatcher):
         objects.unet = unet
 
         if mask is not None:
-            if getattr(process, "inpainting_mask_invert", False):
-                mask = 1.0 - mask
+            mask = _resolve_mask(process, mask)
             cond = cond * mask  # not in place: cond is the unit's cached control, used by every pass
 
-        # The Wan VAE takes a 4D batch as the frames of one video: one image at a time
-        images = cond.movedim(1, -1)
-        latent = torch.cat([objects.vae.encode(images[i : i + 1]) for i in range(images.shape[0])])
+        latent = _encode_wan_images(objects.vae, cond)
         device, dtype = unet.load_device, unet.model.computation_dtype
         try:
             with torch.inference_mode():
@@ -254,13 +278,7 @@ class AnimaControlLoraPatcher(ControlModelPatcher):
             # The embedder only runs once before sampling; return it to the offload device immediately.
             self.embedder.to(device=memory_management.unet_offload_device())
 
-        progress = sampler_progress(process)
-        start, end, hires = self.start_percent, self.end_percent, getattr(process, "is_hr_pass", False)
-
-        def active() -> bool:
-            if getattr(process, "is_hr_pass", False) != hires:
-                return False  # a pass the unit does not run in (its Hires option)
-            return step_active(progress, start, end) is not False
+        active = _make_pass_active_gate(process, self.start_percent, self.end_percent)
 
         if self._injection is not None:
             self._injection.detach()
@@ -319,21 +337,12 @@ class AnimaReferenceControlLoraPatcher(ControlModelPatcher):
             unet = unet.clone()  # the gate goes on this pass's copy only
         unet = _request_spectrum_window(unet, self.start_percent, self.end_percent, "anima_reference_control_lora")
 
-        # The Wan VAE takes a 4D batch as the frames of one video: one image at a time
-        images = cond.movedim(1, -1)
-        vae = objects.vae
-        latent = torch.cat([vae.first_stage_model.process_in(vae.encode(images[i : i + 1])) for i in range(images.shape[0])])
+        latent = _encode_wan_images(objects.vae, cond, process_in=True)
         if latent.ndim == 4:
             latent = latent.unsqueeze(2)
         self._reference = latent.to(device=unet.load_device, dtype=unet.model.computation_dtype)
 
-        progress = sampler_progress(process)
-        start, end, hires = self.start_percent, self.end_percent, getattr(process, "is_hr_pass", False)
-
-        def active() -> bool:
-            if getattr(process, "is_hr_pass", False) != hires:
-                return False
-            return step_active(progress, start, end) is not False
+        active = _make_pass_active_gate(process, self.start_percent, self.end_percent)
 
         unet.append_transformer_option(ANIMA_ATTENTION_MODIFIERS, ReferenceKVGate(self._reference, self.strength, active))
         objects.unet = unet
@@ -391,13 +400,10 @@ class AnimaControlVacePatcher(ControlModelPatcher):
         unet = _request_spectrum_window(unet, self.start_percent, self.end_percent, "anima_vace", clone=True)
         objects.unet = unet
 
-        if mask is not None and getattr(process, "inpainting_mask_invert", False):
-            mask = 1.0 - mask
+        mask = _resolve_mask(process, mask)
 
-        # Wan VAE encodes 4D batches as video frames: encode one image at a time,
-        # then normalise into the DiT's Wan21 latent space (matching sd-scripts training).
-        images = cond.movedim(1, -1)
-        latent = torch.cat([objects.vae.encode(images[i : i + 1]) for i in range(images.shape[0])])
+        # Normalise Wan VAE latents into the DiT's Wan21 latent space (matching sd-scripts training).
+        latent = _encode_wan_images(objects.vae, cond)
         latent_format = getattr(getattr(process.sd_model, "model_config", None), "latent_format", None)
         if latent_format is not None and hasattr(latent_format, "process_in"):
             latent = latent_format.process_in(latent)
@@ -410,13 +416,7 @@ class AnimaControlVacePatcher(ControlModelPatcher):
         self.vace.to(device=device, dtype=dtype)
         latent = latent.to(device=device, dtype=dtype)
 
-        progress = sampler_progress(process)
-        start, end, hires = self.start_percent, self.end_percent, getattr(process, "is_hr_pass", False)
-
-        def active() -> bool:
-            if getattr(process, "is_hr_pass", False) != hires:
-                return False
-            return step_active(progress, start, end) is not False
+        active = _make_pass_active_gate(process, self.start_percent, self.end_percent)
 
         if self._injection is not None:
             self._injection.detach()

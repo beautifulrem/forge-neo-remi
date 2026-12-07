@@ -38,7 +38,7 @@ from lib_stage_scheduler.options import (
 )
 from lib_stage_scheduler.templates import _template_names
 from lib_stage_scheduler.ui import apply_template, panel_template_after, template_choices, templates_payload
-from modules.anima_support import PasteKey, table_params
+from modules.anima_support import CORE_SHIFT_PARAMS, CORE_STEP_PARAMS, PasteKey, table_params
 from remi import ui
 
 logger = logging.getLogger("anima_lora_stage_scheduler")
@@ -48,8 +48,8 @@ TIMING_FIELDS = ("auto timing", "start", "end", "peak", "strength", "curve")
 # Arguments prefix -> infotext pass name
 PASSES = {"base": "base", "hr": "hires"}
 # Where a pass reads its Shift and step count: the first of these params
-SHIFT_PARAMS = {"base": ["core.distilled_cfg_scale"], "hr": ["core.hr_distilled_cfg", "core.distilled_cfg_scale"]}
-STEP_PARAMS = {"base": ["sampler.steps"], "hr": ["core.hr_second_pass_steps", "sampler.steps"]}
+SHIFT_PARAMS = {"base": CORE_SHIFT_PARAMS["base"], "hr": CORE_SHIFT_PARAMS["hires"]}
+STEP_PARAMS = {"base": CORE_STEP_PARAMS["base"], "hr": CORE_STEP_PARAMS["hires"]}
 
 
 # region Paste

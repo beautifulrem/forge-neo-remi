@@ -22,6 +22,7 @@ import sys
 
 import modules.scripts as scripts
 from modules import paths_internal
+from modules.anima_user_data import write_json_atomic
 from remi import ui
 
 # make the sibling lib package importable
@@ -81,13 +82,10 @@ def save_preset_file(name: str, args) -> bool:
     safe = _sanitize(name)
     if not safe:
         return False
-    import json
-    os.makedirs(_PRESET_DIR, exist_ok=True)
     try:
         data = P.serialize_preset(list(args))
         data["name"] = safe
-        with open(_preset_path(safe), "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        write_json_atomic(_preset_path(safe), data)
         return True
     except Exception as e:
         print(f"[PP Suite] save preset failed: {e}")
@@ -95,7 +93,6 @@ def save_preset_file(name: str, args) -> bool:
 
 
 def load_preset_file(name: str):
-    import json
     try:
         path = _preset_path(name)
         if not os.path.isfile(path):

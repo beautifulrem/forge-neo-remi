@@ -13,6 +13,7 @@ from modules.anima_lora_support import (
     install_activate_hook,
     install_add_patches_hook,
     invalidate_cond_caches,
+    is_unet_patch_key as _is_unet_patch_key,
     lora_control_files,
     manual_window_bans,
     note_lora_control_yield,
@@ -130,13 +131,6 @@ def _lora_block_count(filename) -> int | None:
 
 def _resolve_lora_filename(name: str, misses: set[str] | None = None):
     return getattr(resolve_network(name, misses), "filename", None)
-
-
-def _is_unet_patch_key(key) -> bool:
-    text = str(key or "").lower()
-    if "qwen" in text or "text_encoder" in text or "text_encoders" in text:
-        return False
-    return text.startswith("diffusion_model.") or ".blocks." in text or "blocks_" in text
 
 
 def _activation_pass_for_extra_network_data(state, extra_network_data) -> str | None:

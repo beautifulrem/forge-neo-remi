@@ -20,9 +20,9 @@ The blacklist is persisted under Forge's user-data directory.
 import os
 import re
 import fnmatch
-import shutil
 
 from modules import paths_internal, scripts
+from modules.anima_user_data import atomic_replace, migrate_legacy_file
 from remi import ui
 
 
@@ -39,11 +39,8 @@ LEGACY_BLACKLIST_FILE = os.path.join(EXT_DIR, "blacklist.txt")
 
 
 def _migrate_legacy_blacklist() -> None:
-    if os.path.exists(BLACKLIST_FILE) or not os.path.isfile(LEGACY_BLACKLIST_FILE):
-        return
     try:
-        os.makedirs(STATE_DIR, exist_ok=True)
-        shutil.copy2(LEGACY_BLACKLIST_FILE, BLACKLIST_FILE)
+        migrate_legacy_file(LEGACY_BLACKLIST_FILE, BLACKLIST_FILE)
     except OSError as e:
         print(f"[Prompt Blacklist] failed to migrate legacy blacklist.txt: {e}")
 
@@ -78,11 +75,8 @@ MESSAGES = (MSG_SAVED, MSG_SAVE_FAILED, MSG_SAVE_FAILED_TOAST, MSG_RELOADED, MSG
 def save_blacklist(text: str) -> tuple[bool, dict]:
     """Writes the blacklist file: ``(saved, status message)``."""
     try:
-        content = (text or "").strip() + "\n"
-        content.encode("utf-8")  # text UTF-8 cannot write fails here, before the file is emptied
-        os.makedirs(STATE_DIR, exist_ok=True)
-        with open(BLACKLIST_FILE, "w", encoding="utf-8") as f:
-            f.write(content)
+        payload = ((text or "").strip() + "\n").encode("utf-8")
+        atomic_replace(BLACKLIST_FILE, lambda handle: handle.write(payload))
         return True, ui.message(MSG_SAVED)
     except (OSError, UnicodeError) as e:
         return False, ui.message(MSG_SAVE_FAILED, error=str(e))

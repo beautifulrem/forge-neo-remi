@@ -546,6 +546,19 @@ class Script(scripts.Script):
         return multipliers
 
 
+_XYZ_FIELDS = (
+    ("[Detail Daemon] Amount", float, "DD_amount"),
+    ("[Detail Daemon] Start", float, "DD_start"),
+    ("[Detail Daemon] End", float, "DD_end"),
+    ("[Detail Daemon] Bias", float, "DD_bias"),
+    ("[Detail Daemon] Exponent", float, "DD_exponent"),
+    ("[Detail Daemon] Start Offset", float, "DD_start_offset"),
+    ("[Detail Daemon] End Offset", float, "DD_end_offset"),
+    ("[Detail Daemon] Fade", float, "DD_fade"),
+    ("[Detail Daemon] Smooth", bool, "DD_smooth"),
+)
+
+
 def xyz_support():
     for scriptDataTuple in scripts.scripts_data:
         if os.path.basename(scriptDataTuple.path) == 'xyz_grid.py':
@@ -553,74 +566,16 @@ def xyz_support():
 
             def confirm_mode(p, xs):
                 for x in xs:
-                    if x not in ['both', 'cond', 'uncond']:
+                    if x not in ('both', 'cond', 'uncond'):
                         raise RuntimeError(f'Invalid Detail Daemon Mode: {x}')
-            mode = xy_grid.AxisOption(
-                '[Detail Daemon] Mode',
-                str,
-                xy_grid.apply_field('DD_mode'),
-                confirm=confirm_mode
-            )
-            amount = xy_grid.AxisOption(
-                '[Detail Daemon] Amount',
-                float,
-                xy_grid.apply_field('DD_amount')
-            )
-            start = xy_grid.AxisOption(
-                '[Detail Daemon] Start',
-                float,
-                xy_grid.apply_field('DD_start')
-            )
-            end = xy_grid.AxisOption(
-                '[Detail Daemon] End',
-                float,
-                xy_grid.apply_field('DD_end')
-            )
-            bias = xy_grid.AxisOption(
-                '[Detail Daemon] Bias',
-                float,
-                xy_grid.apply_field('DD_bias')
-            )
-            exponent = xy_grid.AxisOption(
-                '[Detail Daemon] Exponent',
-                float,
-                xy_grid.apply_field('DD_exponent')
-            )
-            start_offset = xy_grid.AxisOption(
-                '[Detail Daemon] Start Offset',
-                float,
-                xy_grid.apply_field('DD_start_offset')
-            )
-            end_offset = xy_grid.AxisOption(
-                '[Detail Daemon] End Offset',
-                float,
-                xy_grid.apply_field('DD_end_offset')
-            )
-            fade = xy_grid.AxisOption(
-                '[Detail Daemon] Fade',
-                float,
-                xy_grid.apply_field('DD_fade')
-            )
-            smooth = xy_grid.AxisOption(
-                '[Detail Daemon] Smooth',
-                bool,
-                xy_grid.apply_field('DD_smooth')
-            )
+
             xy_grid.axis_options.extend([
-                mode,
-                amount,
-                start,
-                end,
-                bias,
-                exponent,
-                start_offset,
-                end_offset,
-                fade,
-                smooth,
+                xy_grid.AxisOption('[Detail Daemon] Mode', str, xy_grid.apply_field('DD_mode'), confirm=confirm_mode),
+                *(xy_grid.AxisOption(label, kind, xy_grid.apply_field(field)) for label, kind, field in _XYZ_FIELDS),
             ])
 
 
 try:
     xyz_support()
 except Exception as e:
-    tqdm.write(f'f"\033[31mDetail Daemon:\033[0m Error trying to add XYZ plot options for Detail Daemon: {e}')
+    tqdm.write(f'\033[31mDetail Daemon:\033[0m Error trying to add XYZ plot options for Detail Daemon: {e}')

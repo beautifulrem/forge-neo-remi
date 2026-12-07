@@ -38,8 +38,22 @@ from modules import scripts
 from modules.anima_feature_conflicts import ARTIST_MIXER, FREEFUSE, REGIONAL, SPATIAL_GROUP, is_feature_active, set_feature_active
 from modules.anima_lora_support import model_block_set, stage_window_of
 from modules.anima_user_data import TemplateStore, UnreadableDataFile
-from modules.anima_support import PasteKey, clamp as _clamp, effective_prompt_batch, process_ref, prompt_schedule, prompt_step, register_negpip_prompts, schedule_steps, script_arguments, to_float as _to_float
-from modules.prompt_parser import get_multicond_prompt_list
+from modules.anima_support import (
+    CORE_SHIFT_PARAMS as SHIFT_PARAMS,
+    CORE_STEP_PARAMS as STEP_PARAMS,
+    PasteKey,
+    clamp as _clamp,
+    effective_prompt_batch,
+    has_and_prompts as _has_and_prompts,
+    process_ref,
+    prompt_schedule,
+    prompt_step,
+    register_negpip_prompts,
+    schedule_steps,
+    script_arguments,
+    to_bool as _to_bool,
+    to_float as _to_float,
+)
 from remi import ui
 
 
@@ -402,19 +416,6 @@ def _runtime_shift_from_processing(p, fallback=3.0, hires=None):
     if getattr(p, "is_hr_pass", False) if hires is None else hires:
         return _clamp(_to_float(getattr(p, "hr_distilled_cfg", None), fallback), 1.0, 24.0)
     return _clamp(_to_float(getattr(p, "distilled_cfg_scale", None), fallback), 1.0, 24.0)
-
-
-def _to_bool(value, fallback=False):
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return fallback
-    text = str(value).strip().lower()
-    if text in {"1", "true", "yes", "y", "on", "启用", "是", "开"}:
-        return True
-    if text in {"0", "false", "no", "n", "off", "禁用", "否", "关"}:
-        return False
-    return fallback
 
 
 def _split_artist_chain(chain):
@@ -813,16 +814,6 @@ def _build_artists(p, entries, use_cache):
 _MAX_ARTISTS = {OPT_PERFORMANCE: 6, OPT_BALANCE: 10, OPT_QUALITY: 16}
 
 
-def _has_and_prompts(p):
-    """Whether a positive prompt of the pass is split into AND sub-prompts."""
-    try:
-        prompts = effective_prompt_batch(p)[0]
-    except RuntimeError:  # _build_artists reports the batch mismatch
-        return False
-    indexes, _flat, _index = get_multicond_prompt_list(prompts)
-    return any(len(subprompts) > 1 for subprompts in indexes)
-
-
 def _resolve_run_rows(p, args, hires, report=True):
     """``(dm, unet, shift, rows)`` the Mixer runs with (``args``: _MixerArgs)
     on the base or the ``hires`` pass, or None when it does not run there:
@@ -978,8 +969,6 @@ def _paste(name, key=None):
 
 
 STAGE_KINDS = {PRESET_COMPOSITION: "composition", PRESET_CHARACTER: "character", PRESET_STYLE: "style"}
-SHIFT_PARAMS = {"base": ["core.distilled_cfg_scale"], "hires": ["core.hr_distilled_cfg", "core.distilled_cfg_scale"]}
-STEP_PARAMS = {"base": ["sampler.steps"], "hires": ["core.hr_second_pass_steps", "sampler.steps"]}
 
 
 def _table_props(chain):

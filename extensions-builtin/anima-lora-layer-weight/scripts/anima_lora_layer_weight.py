@@ -25,15 +25,15 @@ from modules.anima_lora_support import (
     resolve_network,
     split_weight_sections,
     anima_lora_block_count,
+    is_text_encoder_key as _is_text_encoder_key,
     lora_key_factor,
-    model_key as _model_key,
     merge_consistent_rules,
     compact_text as _compact_text,
 )
 from modules.anima_lora_files import adapter_kind_for_file as _adapter_kind_for_file
 from modules.anima_lora_files import is_anima_adapter_file as _is_anima_adapter_file
 from modules.anima_lora_files import lora_coverage as _lora_coverage
-from modules.anima_support import PasteKey, is_plain_number as _is_plain_number, script_arguments, table_params
+from modules.anima_support import PasteKey, is_plain_number as _is_plain_number, script_arguments, table_params, to_bool as _switch
 from remi import ui
 
 
@@ -130,14 +130,6 @@ def _arguments(values) -> dict[str, SimpleNamespace]:
 
     arguments = vars(script_arguments("Anima LoRA layer weight", SCRIPT_ARG_NAMES, values))
     return {kind: SimpleNamespace(**{name: arguments[f"{kind}_{name}"] for name in TAB_ARG_NAMES}) for kind in ADAPTER_KINDS}
-
-
-def _switch(value) -> bool:
-    """A switch argument: the checkbox's bool, or a recorded / API-given text
-    ("True", "False")."""
-    if isinstance(value, str):
-        return value.strip().lower() not in {"", "false", "0", "no", "off", "none"}
-    return bool(value)
 
 
 def _tab_infotext(adapter_kind: str, tab: SimpleNamespace) -> dict:
@@ -439,12 +431,6 @@ def _apply_preset_to_prompt_text(
         return f"<lora:{name}:{weight_text}>"
 
     return LORA_TAG_RE.sub(replace, prompt_text)
-
-
-def _is_text_encoder_key(key) -> bool:
-    """A Qwen3 text-encoder or LLM-adapter key (qwen3_06b.*), not the DiT's."""
-    text = _model_key(key).lower()
-    return "qwen" in text or "text_encoder" in text or "llm_adapter" in text
 
 
 def _filter_layer_weights(weights: LayerWeights, trained_layers: set[int]) -> LayerWeights:

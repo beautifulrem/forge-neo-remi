@@ -14,7 +14,7 @@ from modules.anima_lora_support import (
     split_weight_sections,
     lora_key_factor,
 )
-from modules.anima_support import clamp as _clamp, plain_number as _plain_number, script_arguments, to_float as _to_float
+from modules.anima_support import clamp as _clamp, plain_number as _plain_number, script_arguments, to_bool as _to_bool, to_float as _to_float
 from remi import ui
 
 
@@ -279,9 +279,7 @@ def _timing_value(value) -> dict:
         raise ValueError(f"a stage timing is an object, got {type(value).__name__}")
     default = _default_timing()
     auto = value.get("auto", default["auto"])
-    if isinstance(auto, str):
-        auto = auto.strip().lower() not in {"", "false", "0", "no", "off", "none"}
-    timing = {"auto": bool(auto)}
+    timing = {"auto": _to_bool(auto, fallback=bool(auto) if not isinstance(auto, str) else bool(auto.strip()))}
     for key, high in (("start", 1.0), ("end", 1.0), ("peak", 1.0), ("strength", 4.0)):
         timing[key] = round(_clamp(_to_float(value.get(key), default[key]), 0.0, high), 4)
     timing["curve"] = _normalize_curve(value.get("curve", default["curve"]))

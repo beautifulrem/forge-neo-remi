@@ -663,6 +663,22 @@ def model_key(key) -> str:
     return str(key or "")
 
 
+def is_text_encoder_key(key) -> bool:
+    """A Qwen3 text-encoder or LLM-adapter key (``qwen3_06b.*``), not the DiT's."""
+
+    text = model_key(key).lower()
+    return "qwen" in text or "text_encoder" in text or "llm_adapter" in text
+
+
+def is_unet_patch_key(key) -> bool:
+    """A DiT / UNet patch key (excluding Qwen / text-encoder keys)."""
+
+    text = str(key or "").lower()
+    if "qwen" in text or "text_encoder" in text or "text_encoders" in text:
+        return False
+    return text.startswith("diffusion_model.") or ".blocks." in text or "blocks_" in text
+
+
 def qwen_layer_index(key: str) -> int | None:
     key_text = str(key or "")
     match = GENERIC_QWEN_LAYER_RE.search(key_text) or LEGACY_QWEN_ADAPTER_BLOCK_RE.search(key_text)

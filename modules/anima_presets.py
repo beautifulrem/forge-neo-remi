@@ -10,10 +10,7 @@ without importing extension modules or coupling their runtimes together.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
-
-from remi.ui.sentence import Sentence
 
 SAFE_BASE_AESTHETIC_LABEL = "Official Base/Aesthetic — Safe (Recommended)"
 
@@ -258,10 +255,6 @@ PRESET_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-_LORA_TAG_RE = re.compile(r"<(?:lora|lyco):([^:>]+)(?::([^:>]*))?", re.IGNORECASE)
-_DISTILLED_LORA_RE = re.compile(r"(?:^|[^a-z0-9])(?:turbo|lightning|lcm|hyper|dmd2?)(?:[^a-z0-9]|$)", re.IGNORECASE)
-
-
 def _iter_prompt_texts(prompts: Iterable[str] | str | None) -> list[str]:
     if prompts is None:
         return []
@@ -271,38 +264,29 @@ def _iter_prompt_texts(prompts: Iterable[str] | str | None) -> list[str]:
 
 
 def _active_lora_names(prompts: Iterable[str] | str | None) -> list[str]:
-    names: list[str] = []
-    for prompt in _iter_prompt_texts(prompts):
-        for match in _LORA_TAG_RE.finditer(prompt):
-            name = match.group(1).strip()
-            raw_weight = (match.group(2) or "").strip()
-            if raw_weight:
-                try:
-                    if float(raw_weight) == 0.0:
-                        continue
-                except ValueError:
-                    pass
-            if name:
-                names.append(name)
-    return names
+    from backend.nn.dit_advice import _active_lora_names_from_prompts
+
+    return _active_lora_names_from_prompts(_iter_prompt_texts(prompts))
 
 
 def has_distilled_lora(prompts: Iterable[str] | str | None) -> bool:
     """Whether any active LoRA tag in ``prompts`` names a step/CFG-distilled LoRA."""
 
-    return any(_DISTILLED_LORA_RE.search(name) for name in _active_lora_names(prompts))
+    from backend.nn.dit_advice import _ANIMA_DISTILLED_LORA_RE
+
+    return any(_ANIMA_DISTILLED_LORA_RE.search(name) for name in _active_lora_names(prompts))
 
 
 def _has_transparent_alpha(image: object) -> bool:
-    from backend.nn import dit_registry
+    from backend.nn.dit_advice import _has_transparent_alpha_image
 
-    return dit_registry._has_transparent_alpha_image(image)
+    return _has_transparent_alpha_image(image)
 
 
 def _is_white_background(value: object) -> bool:
-    from backend.nn import dit_registry
+    from backend.nn.dit_advice import _is_white_color
 
-    return dit_registry._is_white_color(value)
+    return _is_white_color(value)
 
 
 def turbo_settings_advice(
@@ -314,19 +298,22 @@ def turbo_settings_advice(
 ) -> str | None:
     """A hint when the settings clearly do not match the Anima checkpoint
     (distilled Turbo vs Base/Aesthetic), judged by its file name and active LoRAs.
-    The hints here are the advice bar's sentences (``backend/nn/dit_registry.py``),
-    word for word: one catalog entry translates both, and a job that notes both
-    shows the note once."""
+    Delegates to ``backend.nn.dit_advice._evaluate_anima_advice`` so thresholds
+    and translated sentences stay in one place."""
 
-    name = str(checkpoint or "").lower()
-    is_turbo = "turbo" in name
-    if is_turbo and (cfg_scale > 1.5 or steps > 16):
-        return Sentence("Anima-Turbo checkpoint with CFG {{cfg}} / {{steps}} steps: it is distilled for CFG 1 and 8-12 steps (see the Official Turbo preset); higher values over-cook it.", cfg=f"{cfg_scale:g}", steps=int(steps))
-    if not is_turbo and "anima" in name and cfg_scale <= 1.0 and steps <= 12:
-        if has_distilled_lora(prompts):
-            return None
-        return Sentence("Non-Turbo Anima checkpoint with CFG {{cfg}} / {{steps}} steps: Base/Aesthetic need about 30-50 steps and CFG 4-5 (Turbo checkpoints are meant for these settings).", cfg=f"{cfg_scale:g}", steps=int(steps))
-    return None
+    from backend.nn.dit_advice import _evaluate_anima_advice
+
+    items = _evaluate_anima_advice(
+        ckpt_name=str(checkpoint or ""),
+        lora_names=_active_lora_names(prompts),
+        prompt="",
+        steps=steps,
+        cfg=cfg_scale,
+        has_refs=False,
+        has_transparent_init=False,
+        opts=None,
+    )
+    return items[0].message if items else None
 
 
 def anima_workflow_advice(p, *, opts=None) -> list[str]:

@@ -25,7 +25,6 @@ import ipaddress
 import json
 import os
 import re
-import shutil
 import socket
 import threading
 from typing import Tuple, List, Dict
@@ -34,6 +33,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import requests
 
 from modules import paths_internal
+from modules.anima_user_data import migrate_legacy_file, write_json_atomic
 from remi import pages, ui
 
 
@@ -87,12 +87,8 @@ _LEGACY_CONFIG_PATH = os.path.join(_EXT_DIR, "config.json")
 
 
 def _migrate_legacy_config() -> None:
-    if os.path.exists(_CONFIG_PATH) or not os.path.isfile(_LEGACY_CONFIG_PATH):
-        return
     try:
-        os.makedirs(_STATE_DIR, exist_ok=True)
-        shutil.copy2(_LEGACY_CONFIG_PATH, _CONFIG_PATH)
-        os.chmod(_CONFIG_PATH, 0o600)
+        migrate_legacy_file(_LEGACY_CONFIG_PATH, _CONFIG_PATH, mode=0o600)
     except OSError as e:
         print(f"{EXT_TAG} could not migrate legacy config.json: {e}")
 
@@ -116,20 +112,8 @@ def _load_config() -> Dict[str, str]:
 
 def _save_config(cfg: Dict[str, str]) -> None:
     try:
-        # This file contains API credentials. Create it owner-only instead of
-        # relying on the process umask, then also repair an existing file's
-        # mode on POSIX systems.
-        os.makedirs(_STATE_DIR, exist_ok=True)
-        tmp_path = _CONFIG_PATH + ".tmp"
-        opener = lambda path, flags: os.open(path, flags, 0o600)
-        with open(tmp_path, "w", encoding="utf-8", opener=opener) as f:
-            json.dump(cfg, f, indent=2)
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, _CONFIG_PATH)
-        try:
-            os.chmod(_CONFIG_PATH, 0o600)
-        except OSError:
-            pass
+        # This file contains API credentials: write atomically with owner-only mode 0600.
+        write_json_atomic(_CONFIG_PATH, cfg, mode=0o600)
     except Exception as e:
         print(f"{EXT_TAG} could not write config.json: {e}")
 

@@ -500,6 +500,49 @@ def to_float(value, fallback=0.0):
     return value if math.isfinite(value) else fallback
 
 
+_TRUE_STRINGS = frozenset({"1", "true", "yes", "y", "on", "启用", "是", "开"})
+_FALSE_STRINGS = frozenset({"0", "false", "no", "n", "off", "none", "禁用", "否", "关"})
+
+
+def to_bool(value, fallback: bool = False) -> bool:
+    """Parse a boolean from a bool, number, or localized/infotext string."""
+
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return fallback
+    text = str(value).strip().lower()
+    if text in _TRUE_STRINGS:
+        return True
+    if text in _FALSE_STRINGS:
+        return False
+    return fallback
+
+
+CORE_SHIFT_PARAMS: dict[str, list[str]] = {
+    "base": ["core.distilled_cfg_scale"],
+    "hires": ["core.hr_distilled_cfg", "core.distilled_cfg_scale"],
+}
+CORE_STEP_PARAMS: dict[str, list[str]] = {
+    "base": ["sampler.steps"],
+    "hires": ["core.hr_second_pass_steps", "sampler.steps"],
+}
+
+
+def has_and_prompts(process, *, prompts=None) -> bool:
+    """Whether any positive prompt of the pass is split into AND sub-prompts."""
+
+    from modules.prompt_parser import get_multicond_prompt_list
+
+    if prompts is None:
+        try:
+            prompts = effective_prompt_batch(process)[0]
+        except RuntimeError:
+            return False
+    indexes, _flat, _index = get_multicond_prompt_list([str(prompt) for prompt in prompts])
+    return any(len(subprompts) > 1 for subprompts in indexes)
+
+
 def clamp(value, low, high=math.inf):
     """``value`` bounded to ``[low, high]`` (no upper bound by default). The
     one bounding idiom of the Anima panels is ``clamp(to_float(value,
