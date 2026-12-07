@@ -1,12 +1,11 @@
 /** Layer visibility and opacity, mask colour, previews and input preferences. */
-import { Radio } from "@base-ui/react/radio"
-import { RadioGroup } from "@base-ui/react/radio-group"
 import { Eye, EyeOff, ImageIcon, Layers } from "@/components/icons"
 import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Segmented } from "@/components/Segmented"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { RadioGroup, RadioItemBase } from "@/components/ui/radio-group"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 import type { LayerKind } from "../core/modes"
@@ -90,11 +89,10 @@ export function LayersPopover({ layer, inpaint, onlyMasked }: LayersPopoverProps
                   </span>
                   <RadioGroup aria-labelledby={colorLabel} value={tools.maskColor} onValueChange={(value) => tools.set({ maskColor: value as string })} className="flex items-center gap-1.5">
                     {MASK_COLORS.map((color) => (
-                      <Radio.Root
+                      <RadioItemBase
                         key={color}
                         value={color}
-                        nativeButton
-                        render={<button type="button" title={t(MASK_COLOR_NAMES[color])} />}
+                        title={t(MASK_COLOR_NAMES[color])}
                         aria-label={t(MASK_COLOR_NAMES[color])}
                         className={cn(
                           "size-5 rounded-full border border-black/15 outline-none focus-visible:ring-3 focus-visible:ring-focus-ring dark:border-white/20",

@@ -7,12 +7,11 @@
  * options, the scripts of these categories). The image itself is edited on
  * the stage.
  */
-import { Radio } from "@base-ui/react/radio"
-import { RadioGroup } from "@base-ui/react/radio-group"
 import { Brush, ImageIcon, ImageUp, Images, Palette, PaintbrushVertical, PencilRuler, Proportions, Upload, X, type IconComponent } from "@/components/icons"
 import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
+import { RadioGroup, RadioItemBase } from "@/components/ui/radio-group"
 import { fieldErrorText } from "@/features/errors/error-text"
 import { scrollBehavior } from "@/lib/motion"
 import { cn } from "@/lib/utils"
@@ -78,9 +77,9 @@ function ModePicker({ tabs, modeNode }: { tabs: TabsNode; modeNode: InputNode })
           const Icon = MODE_ICONS[value] ?? ImageIcon
           const label = t(modeLabel(tab))
           return (
-            <Radio.Root key={value} value={value} nativeButton render={<button type="button" title={label} />} className={modeTile(options.length, index)}>
+            <RadioItemBase key={value} value={value} title={label} className={modeTile(options.length, index)}>
               <ModeTileFace icon={<Icon className="size-4 shrink-0 group-data-checked/mode:text-primary" aria-hidden />} label={label} />
-            </Radio.Root>
+            </RadioItemBase>
           )
         })}
       </RadioGroup>

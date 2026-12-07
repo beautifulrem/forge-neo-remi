@@ -8,6 +8,7 @@ import { applyAuthStatus } from "@/api/session"
 import { App } from "@/app/App"
 import { BOOT_WAIT, settleWithin } from "@/app/boot"
 import { ErrorBoundary } from "@/components/ErrorBoundary"
+import { IconDefaults } from "@/components/IconDefaults"
 import { AuthGate } from "@/features/auth/AuthGate"
 import { forgetCopiedRuns } from "@/features/progress/copied-runs"
 import { activateLocale, i18n, initialLocale } from "@/i18n"
@@ -45,12 +46,14 @@ root.render(
   <StrictMode>
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={queryClient}>
-        {/* Last line of defence: a shell error shows a message, never a white page. */}
-        <ErrorBoundary>
-          <AuthGate>
-            <App />
-          </AuthGate>
-        </ErrorBoundary>
+        <IconDefaults>
+          {/* Last line of defence: a shell error shows a message, never a white page. */}
+          <ErrorBoundary>
+            <AuthGate>
+              <App />
+            </AuthGate>
+          </ErrorBoundary>
+        </IconDefaults>
       </QueryClientProvider>
     </I18nextProvider>
   </StrictMode>,

@@ -7,7 +7,7 @@
  * is offered it, signed in or not).
  */
 import { ExternalLink, LogIn } from "@/components/icons"
-import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react"
+import { type FormEvent, useEffect, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
@@ -135,20 +135,5 @@ export function SignInDialog() {
         }}
       />
     </div>
-  )
-}
-
-/** Renders the app when signed in (or no login is needed), else the sign-in form. */
-export function AuthGate({ children }: { children: ReactNode }) {
-  const state = useSession((s) => s.state)
-  if (state === "signed-out") return <SignInScreen />
-  return (
-    <>
-      {/* inert: nothing behind the form takes focus or clicks while it is open */}
-      <div className="contents" inert={state === "expired"}>
-        {children}
-      </div>
-      {state === "expired" ? <SignInDialog /> : null}
-    </>
   )
 }

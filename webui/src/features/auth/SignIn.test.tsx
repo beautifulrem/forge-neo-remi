@@ -7,8 +7,9 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { api } from "@/api/endpoints"
 import { useSession } from "@/api/session"
+import { IconDefaults } from "@/components/IconDefaults"
 import { recordFetch } from "@/test/fetch-recorder"
-import { AuthGate } from "./SignIn"
+import { AuthGate } from "./AuthGate"
 
 afterEach(() => {
   useSession.setState({ state: "signed-in", user: null, source: null })
@@ -27,12 +28,16 @@ describe("sign-in", () => {
     useSession.setState({ state: "signed-out" })
     recordFetch((request) => (request.path === "/api/v2/auth/login" ? { status: 401, body: { detail: "wrong username or password" } } : undefined))
     render(
-      <AuthGate>
-        <p>the app</p>
-      </AuthGate>,
+      <IconDefaults>
+        <AuthGate>
+          <p>the app</p>
+        </AuthGate>
+      </IconDefaults>,
     )
     expect(screen.queryByText("the app")).toBeNull()
-    expect(screen.getByRole("heading", { name: "Sign in to Remi WebUI" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "Sign in to Remi WebUI" })).toBeInTheDocument()
+    const button = screen.getByRole("button", { name: "Sign in" })
+    expect(button.querySelector("svg path, svg line, svg polyline, svg circle")).not.toBeNull()
     fill("ann", "nope")
     // the alert is a live region there from the start: wait for its text, not for it
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Wrong username or password."))
@@ -43,6 +48,7 @@ describe("sign-in", () => {
     useSession.setState({ state: "signed-out" })
     recordFetch(() => ({ status: 429, body: { detail: "too many failed logins; wait a minute" } }))
     render(<AuthGate>{null}</AuthGate>)
+    await screen.findByLabelText("Username")
     fill("ann", "x")
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many attempts, wait a minute."))
   })
@@ -53,6 +59,7 @@ describe("sign-in", () => {
     vi.stubGlobal("location", { ...window.location, reload, origin: window.location.origin, href: window.location.href })
     const { requests } = recordFetch()
     render(<AuthGate>{null}</AuthGate>)
+    await screen.findByLabelText("Username")
     fill("ann", "s3cret")
     await waitFor(() => expect(reload).toHaveBeenCalled())
     expect(requests.at(-1)).toMatchObject({ method: "POST", path: "/api/v2/auth/login", body: { username: "ann", password: "s3cret" } })
@@ -82,10 +89,10 @@ describe("sign-in", () => {
   })
 
   // GNU AGPL v3 section 13: whoever reaches the server is offered its source, signed in or not
-  it("links the source code under the sign-in form", () => {
+  it("links the source code under the sign-in form", async () => {
     useSession.setState({ state: "signed-out", source: "https://example.org/remi/tree/remi" })
     render(<AuthGate>{null}</AuthGate>)
-    const link = screen.getByRole("link", { name: "Source code" })
+    const link = await screen.findByRole("link", { name: "Source code" })
     expect(link).toHaveAttribute("href", "https://example.org/remi/tree/remi")
     expect(link).toHaveAttribute("rel", "noreferrer noopener")
     // after the Sign in button in the tab order, its 40 px target clear of the button
@@ -93,14 +100,14 @@ describe("sign-in", () => {
     expect(link).toHaveClass("relative", "after:absolute", "after:-inset-y-3")
   })
 
-  it("links the source code in the form over the app as well", () => {
+  it("links the source code in the form over the app as well", async () => {
     useSession.setState({ state: "expired", user: "ann", source: "https://example.org/remi/tree/0123abc" })
     render(
       <AuthGate>
         <p>the app</p>
       </AuthGate>,
     )
-    const dialog = screen.getByRole("dialog", { name: "Sign in" })
+    const dialog = await screen.findByRole("dialog", { name: "Sign in" })
     expect(within(dialog).getByRole("link", { name: "Source code" })).toHaveAttribute("href", "https://example.org/remi/tree/0123abc")
   })
 

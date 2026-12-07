@@ -5,7 +5,6 @@
  * Static on purpose: it changes once per step and must not animate between
  * steps.
  */
-import { Progress as ProgressPrimitive } from "@base-ui/react/progress"
 import { cn } from "@/lib/utils"
 
 /** More cells than this and they get too thin to read. */
@@ -28,7 +27,15 @@ export function ExposureSheet({
   // Without a step count (a job's own text), fall back to the fraction.
   const done = steps ? Math.floor((Math.min(step, steps) / steps) * cells) : Math.floor(fraction * cells)
   return (
-    <ProgressPrimitive.Root value={fraction * 100} aria-label={ariaLabel} data-slot="exposure-sheet" className={cn("flex h-2 w-full", className)}>
+    <div
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(Math.min(1, Math.max(0, fraction)) * 100)}
+      aria-label={ariaLabel}
+      data-slot="exposure-sheet"
+      className={cn("flex h-2 w-full", className)}
+    >
       {Array.from({ length: cells }, (_, index) => (
         <span
           key={index}
@@ -40,6 +47,6 @@ export function ExposureSheet({
           )}
         />
       ))}
-    </ProgressPrimitive.Root>
+    </div>
   )
 }

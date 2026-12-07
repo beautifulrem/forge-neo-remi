@@ -1,4 +1,4 @@
-import { type ComponentProps, useId, useState } from "react"
+import { type ComponentProps, useId, useRef, useState } from "react"
 import { cn } from "cn"
 import { ChevronDownIcon, ChevronUpIcon } from "@/components/icons"
 import { useTranslation } from "react-i18next"
@@ -8,6 +8,10 @@ function clampValue(value: number, min?: number, max?: number): number {
   if (min !== undefined && out < min) out = min
   if (max !== undefined && out > max) out = max
   return out
+}
+
+function isIncompleteNumber(text: string): boolean {
+  return text === "-" || text === "+" || text === "." || text === "-." || text === "+." || text.endsWith(".") || /[eE][+-]?$/.test(text)
 }
 
 function parseNumeric(text: string): number | null {
@@ -87,13 +91,23 @@ function NumberField({
   const controlled = value !== undefined
   const [uncontrolled, setUncontrolled] = useState<number | null>(defaultValue ?? null)
   const current = controlled ? value : uncontrolled
-  const [draft, setDraft] = useState<{ text: string; synced: number | null } | null>(null)
+  const [draft, setDraft] = useState<{ text: string; emitted: number | null } | null>(null)
+  const [focused, setFocused] = useState(false)
+  const [prevValue, setPrevValue] = useState<number | null>(current)
+  const preEditRef = useRef<number | null>(current)
 
-  const activeDraft = draft !== null && draft.synced === current ? draft.text : null
-  const display = activeDraft ?? formatNumeric(current, format)
+  if (current !== prevValue) {
+    setPrevValue(current)
+    if (!focused && draft !== null && current !== draft.emitted) {
+      setDraft(null)
+    }
+  }
+
+  const display = draft !== null ? draft.text : formatNumeric(current, format)
 
   const commit = (next: number | null, notifyChange: boolean) => {
     setDraft(null)
+    preEditRef.current = next
     if (!controlled) setUncontrolled(next)
     if (notifyChange) onValueChange?.(next)
     onValueCommitted?.(next)
@@ -116,7 +130,7 @@ function NumberField({
 
   const stepBy = (direction: 1 | -1, delta: number) => {
     if (disabled || readOnly) return
-    const parsedDraft = activeDraft !== null ? parseNumeric(activeDraft) : null
+    const parsedDraft = draft !== null ? parseNumeric(draft.text) : null
     const base = parsedDraft ?? current ?? (direction > 0 ? (min ?? 0) - delta : (max ?? 0) + delta)
     const raw = Number((base + direction * delta).toFixed(10))
     const clamped = clampValue(raw, min, max)
@@ -150,35 +164,49 @@ function NumberField({
           aria-describedby={ariaDescribedBy}
           aria-invalid={ariaInvalid || undefined}
           value={display}
+          onFocus={() => {
+            setFocused(true)
+            if (draft === null) preEditRef.current = current
+          }}
           onChange={(event) => {
             const raw = event.target.value
+            if (draft === null) preEditRef.current = current
             const trimmed = raw.trim()
             if (trimmed === "") {
               if (!controlled) setUncontrolled(null)
               onValueChange?.(null)
-              setDraft({ text: raw, synced: controlled && !onValueChange ? current : null })
+              setDraft({ text: raw, emitted: null })
+              return
+            }
+            if (isIncompleteNumber(trimmed)) {
+              setDraft({ text: raw, emitted: current })
               return
             }
             const parsed = parseNumeric(trimmed)
-            if (parsed !== null) {
-              const clamped = clampValue(parsed, min, max)
-              if (!controlled) setUncontrolled(clamped)
-              onValueChange?.(clamped)
-              setDraft({ text: raw, synced: controlled && !onValueChange ? current : clamped })
+            if (parsed !== null && (min === undefined || parsed >= min) && (max === undefined || parsed <= max)) {
+              if (!controlled) setUncontrolled(parsed)
+              onValueChange?.(parsed)
+              setDraft({ text: raw, emitted: parsed })
             } else {
-              setDraft({ text: raw, synced: current })
+              setDraft({ text: raw, emitted: current })
             }
           }}
           onBlur={() => {
-            if (activeDraft !== null) commitText(activeDraft)
+            setFocused(false)
+            if (draft !== null) commitText(draft.text)
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
-              if (activeDraft !== null) commitText(activeDraft)
+              if (draft !== null) commitText(draft.text)
               return
             }
-            if (event.key === "Escape" && activeDraft !== null) {
+            if (event.key === "Escape" && draft !== null) {
+              const original = preEditRef.current
               setDraft(null)
+              if (current !== original) {
+                if (!controlled) setUncontrolled(original)
+                onValueChange?.(original)
+              }
               return
             }
             if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -211,6 +239,7 @@ function NumberField({
               aria-label={t("Increase")}
               aria-controls={inputId}
               disabled={atMax}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => stepBy(1, step)}
               className="grid flex-1 place-items-center text-muted-foreground transition-[color,background-color,box-shadow] outline-none hover:bg-muted hover:text-foreground disabled:opacity-40"
             >
@@ -222,6 +251,7 @@ function NumberField({
               aria-label={t("Decrease")}
               aria-controls={inputId}
               disabled={atMin}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => stepBy(-1, step)}
               className="grid flex-1 place-items-center border-t border-input text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground disabled:opacity-40"
             >

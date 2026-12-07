@@ -7,13 +7,22 @@ type RadioValue = string | number | null | undefined
 type RadioGroupContextValue = {
   value: RadioValue
   disabled?: boolean
+  fallbackValue: RadioValue
   select: (value: RadioValue) => void
   register: (value: RadioValue, el: HTMLButtonElement | null) => void
   onKeyDown: (value: RadioValue, event: React.KeyboardEvent<HTMLButtonElement>) => void
-  isFirst: (value: RadioValue) => boolean
 }
 
 const RadioGroupContext = React.createContext<RadioGroupContextValue | null>(null)
+
+function mergeRefs<T>(...refs: (React.Ref<T> | undefined)[]) {
+  return (node: T | null) => {
+    for (const ref of refs) {
+      if (typeof ref === "function") ref(node)
+      else if (ref && "current" in ref) ref.current = node
+    }
+  }
+}
 
 export type RadioGroupProps = Omit<React.ComponentProps<"div">, "onChange"> & {
   value?: RadioValue
@@ -21,19 +30,23 @@ export type RadioGroupProps = Omit<React.ComponentProps<"div">, "onChange"> & {
   disabled?: boolean
 }
 
-function RadioGroup({ value, onValueChange, disabled, className, children, ...props }: RadioGroupProps) {
-  const itemsRef = React.useRef<{ value: RadioValue; el: HTMLButtonElement }[]>([])
+function RadioGroup({ value, onValueChange, disabled, className, children, ref, ...props }: RadioGroupProps) {
+  const groupRef = React.useRef<HTMLDivElement | null>(null)
+  const valueByElRef = React.useRef(new WeakMap<HTMLButtonElement, RadioValue>())
+  const [fallbackValue, setFallbackValue] = React.useState<RadioValue>(null)
 
   const register = (itemValue: RadioValue, el: HTMLButtonElement | null) => {
-    const items = itemsRef.current
-    const idx = items.findIndex((item) => item.value === itemValue)
-    if (el) {
-      if (idx >= 0) items[idx]!.el = el
-      else items.push({ value: itemValue, el })
-    } else if (idx >= 0) {
-      items.splice(idx, 1)
-    }
+    if (el) valueByElRef.current.set(el, itemValue)
   }
+
+  React.useLayoutEffect(() => {
+    const group = groupRef.current
+    if (!group) return
+    const radios = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'))
+    const hasMatch = radios.some((el) => valueByElRef.current.get(el) === value)
+    const nextFallback = hasMatch ? null : (radios[0] ? (valueByElRef.current.get(radios[0]) ?? null) : null)
+    setFallbackValue((prev) => (prev === nextFallback ? prev : nextFallback))
+  }, [value, disabled, children])
 
   const select = (next: RadioValue) => {
     if (disabled || next === value) return
@@ -42,10 +55,12 @@ function RadioGroup({ value, onValueChange, disabled, className, children, ...pr
 
   const onKeyDown = (currentValue: RadioValue, event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return
-    // Keep DOM order in case items mounted conditionally.
-    const items = itemsRef.current
-      .filter((item) => item.el.isConnected && !item.el.disabled)
-      .sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    const group = groupRef.current
+    if (!group) return
+    const items = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)')).map((el) => ({
+      el,
+      value: valueByElRef.current.get(el),
+    }))
     const index = items.findIndex((item) => item.value === currentValue)
     if (index < 0 || items.length === 0) return
     const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl"
@@ -63,11 +78,10 @@ function RadioGroup({ value, onValueChange, disabled, className, children, ...pr
     select(target.value)
   }
 
-  const isFirst = (itemValue: RadioValue) => itemsRef.current[0]?.value === itemValue
-
   return (
-    <RadioGroupContext.Provider value={{ value, disabled, select, register, onKeyDown, isFirst }}>
+    <RadioGroupContext.Provider value={{ value, disabled, fallbackValue, select, register, onKeyDown }}>
       <div
+        ref={mergeRefs(groupRef, ref)}
         role="radiogroup"
         data-slot="radio-group"
         data-disabled={disabled ? "" : undefined}
@@ -87,14 +101,15 @@ export type RadioItemProps = Omit<React.ComponentProps<"button">, "value" | "typ
   first?: boolean
 }
 
-function RadioItemBase({ value, first, disabled: itemDisabled, onClick, onKeyDown, ...props }: RadioItemProps) {
+function RadioItemBase({ value, first, disabled: itemDisabled, onClick, onKeyDown, ref, ...props }: RadioItemProps) {
   const ctx = React.useContext(RadioGroupContext)
   const disabled = Boolean(ctx?.disabled || itemDisabled)
   const checked = ctx?.value === value
-  const tabbable = checked || (ctx?.value == null && (first ?? ctx?.isFirst(value)))
+  const tabbable = checked || Boolean(first) || (ctx?.fallbackValue != null && ctx.fallbackValue === value)
   return (
     <button
-      ref={(el) => ctx?.register(value, el)}
+      {...props}
+      ref={mergeRefs((el) => ctx?.register(value, el), ref)}
       type="button"
       role="radio"
       aria-checked={checked}
@@ -110,7 +125,6 @@ function RadioItemBase({ value, first, disabled: itemDisabled, onClick, onKeyDow
         onKeyDown?.(event)
         if (!event.defaultPrevented) ctx?.onKeyDown(value, event)
       }}
-      {...props}
     />
   )
 }

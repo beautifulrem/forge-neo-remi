@@ -1,9 +1,16 @@
+import { useState } from "react"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { i18n } from "@/i18n"
 import { Checkbox } from "./ui/checkbox"
 import { NumberField } from "./ui/number-field"
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group"
 import { Switch } from "./ui/switch"
+
+function ControlledSliderLike({ initial = 20, min = 1, max = 150 }: { initial?: number; min?: number; max?: number }) {
+  const [value, setValue] = useState(initial)
+  return <NumberField aria-label="Steps" value={value} min={min} max={max} step={1} onValueChange={(next) => next !== null && setValue(Math.round(next))} />
+}
 
 describe("NumberField", () => {
   afterEach(async () => {
@@ -27,6 +34,7 @@ describe("NumberField", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Increase" }))
     expect(input).toHaveValue("1.5")
+    expect(onCommit).toHaveBeenCalledTimes(1)
     expect(onCommit).toHaveBeenLastCalledWith(1.5)
 
     fireEvent.keyDown(input, { key: "ArrowDown", altKey: true })
@@ -39,6 +47,37 @@ describe("NumberField", () => {
     fireEvent.keyDown(input, { key: "Home" })
     expect(input).toHaveValue("0")
     expect(screen.getByRole("button", { name: "Decrease" })).toBeDisabled()
+  })
+
+  it("allows clearing, decimal typing, Escape revert, and out-of-range typing in controlled callers that ignore null", () => {
+    render(<ControlledSliderLike initial={20} min={64} max={4096} />)
+    const input = screen.getByRole("textbox", { name: "Steps" })
+    fireEvent.focus(input)
+
+    // Backspace to empty stays empty even though parent ignores null
+    fireEvent.change(input, { target: { value: "" } })
+    expect(input).toHaveValue("")
+
+    // Typing "1" on min=64 does not prematurely snap to "64"
+    fireEvent.change(input, { target: { value: "1" } })
+    expect(input).toHaveValue("1")
+
+    // Incomplete decimal "0." stays intact while typing
+    fireEvent.change(input, { target: { value: "0." } })
+    expect(input).toHaveValue("0.")
+
+    // Typing a float while parent rounds stays intact until blur
+    fireEvent.change(input, { target: { value: "100.5" } })
+    expect(input).toHaveValue("100.5")
+
+    // Escape restores the pre-edit value (20)
+    fireEvent.keyDown(input, { key: "Escape" })
+    expect(input).toHaveValue("20")
+
+    // Re-type valid number and commit on blur
+    fireEvent.change(input, { target: { value: "512" } })
+    fireEvent.blur(input)
+    expect(input).toHaveValue("512")
   })
 
   it("commits typed values on Enter/blur, clears to null, and reverts invalid text", () => {
@@ -62,8 +101,8 @@ describe("NumberField", () => {
   })
 })
 
-describe("Checkbox and Switch", () => {
-  it("toggle checked state and honor disabled", () => {
+describe("Checkbox, Switch, and RadioGroup", () => {
+  it("toggle checked state, ignore Enter on checkbox, and honor disabled", () => {
     const onCheck = vi.fn()
     const onSwitch = vi.fn()
     render(
@@ -74,6 +113,10 @@ describe("Checkbox and Switch", () => {
       </>,
     )
     const box = screen.getByRole("checkbox", { name: "Accept" })
+    expect(box).not.toBeChecked()
+    const enterEvent = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    box.dispatchEvent(enterEvent)
+    expect(enterEvent.defaultPrevented).toBe(true)
     expect(box).not.toBeChecked()
     fireEvent.click(box)
     expect(box).toBeChecked()
@@ -89,5 +132,26 @@ describe("Checkbox and Switch", () => {
     expect(locked).toHaveAttribute("aria-disabled", "true")
     fireEvent.click(locked)
     expect(onSwitch).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps the first enabled radio tabbable when unselected or unmatched", () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <RadioGroup aria-label="Mode" value={null} onValueChange={onChange}>
+        <RadioGroupItem value="a" aria-label="A" />
+        <RadioGroupItem value="b" aria-label="B" />
+      </RadioGroup>,
+    )
+    expect(screen.getByRole("radio", { name: "A" })).toHaveAttribute("tabindex", "0")
+    expect(screen.getByRole("radio", { name: "B" })).toHaveAttribute("tabindex", "-1")
+
+    rerender(
+      <RadioGroup aria-label="Mode" value="unknown" onValueChange={onChange}>
+        <RadioGroupItem value="a" aria-label="A" />
+        <RadioGroupItem value="b" aria-label="B" />
+      </RadioGroup>,
+    )
+    expect(screen.getByRole("radio", { name: "A" })).toHaveAttribute("tabindex", "0")
+    expect(screen.getByRole("radio", { name: "B" })).toHaveAttribute("tabindex", "-1")
   })
 })
