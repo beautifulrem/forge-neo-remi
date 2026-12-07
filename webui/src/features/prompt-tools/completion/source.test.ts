@@ -8,7 +8,7 @@ import { registerCompletionSource } from "@/features/prompt-editor/completion-re
 import { completionExtension, completionSlot } from "@/features/prompt-editor/extensions"
 import { promptKind, type PromptScope, promptScope } from "@/features/prompt-editor/facets"
 import { type CompletionItem, type PromptToolsConfig, promptToolsApi } from "../api"
-import { toolKeys } from "../queries"
+import { toolKeys } from "../api"
 import { TEST_CONFIG } from "@/test/prompt-tools-fixtures"
 import { clearCompletionCache, matchRanges, promptToolsCompletions } from "./source"
 

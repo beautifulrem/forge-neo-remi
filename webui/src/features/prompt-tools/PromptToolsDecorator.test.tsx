@@ -8,7 +8,7 @@ import { queryClient } from "@/api/queries"
 import { TEST_CONFIG } from "@/test/prompt-tools-fixtures"
 import { type PromptToolsConfig, promptToolsApi } from "./api"
 import { PromptToolsDecorator } from "./PromptToolsDecorator"
-import { toolKeys } from "./queries"
+import { toolKeys } from "./api"
 import { usePromptViews } from "./view-store"
 
 const CONFIG = TEST_CONFIG

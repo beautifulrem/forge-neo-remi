@@ -1,9 +1,8 @@
-/**
- * `/api/v2/prompt-tools` endpoints (remi/server/routes/prompt_tools.py),
- * typed by the generated client like `@/api/endpoints`.
- */
-import { apiUrl, client, unwrap } from "@/api/http"
+/** `/api/v2/prompt-tools` client endpoints and TanStack Query keys/config loader. */
+import { queryOptions, useQuery } from "@tanstack/react-query"
 import type { components } from "@/api/gen/schema"
+import { apiUrl, client, unwrap } from "@/api/http"
+import { queryClient } from "@/api/queries"
 
 type Schemas = components["schemas"]
 
@@ -21,83 +20,52 @@ export type FavoritesPage = Schemas["Page_PromptFavorite_"]
 export type FavoriteKind = Favorite["kind"]
 export type FavoritePatch = Schemas["PromptFavoritePatch"]
 export type FavoritesExport = Schemas["PromptFavoritesExport"]
-
 export type CompletionQuery = { mode: CompletionMode; q: string; negative?: boolean; limit?: number; wildcard?: string }
 export type HistoryField = "prompt" | "negative"
 
-/** Most tags one `/lookup` call takes (the server's limit). */
 export const LOOKUP_CHUNK = 500
-/** Most texts one `/translate` call takes (the server's limit). */
 export const TRANSLATE_CHUNK = 200
 
-/** Splits a list into chunks of at most `size`. */
 export function chunks<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = []
-  for (let start = 0; start < items.length; start += size) out.push(items.slice(start, start + size))
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))
   return out
 }
 
-/** A query string with repeated keys for arrays (`kind=a&kind=b`); unset values dropped. */
 function repeatedQuery(query: Record<string, unknown>): string {
   const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(query)) {
-    for (const item of Array.isArray(value) ? value : [value]) {
-      if (item !== undefined && item !== null && item !== "") params.append(key, String(item))
-    }
+  for (const [k, v] of Object.entries(query)) {
+    for (const item of Array.isArray(v) ? v : [v]) if (item !== undefined && item !== null && item !== "") params.append(k, String(item))
   }
   return params.toString()
 }
 
-async function lookupAll(tags: string[], signal?: AbortSignal): Promise<Record<string, TagInfo>> {
-  const answers = await Promise.all(
-    chunks(tags, LOOKUP_CHUNK).map((part) => unwrap(client.POST("/api/v2/prompt-tools/lookup", { body: { tags: part }, signal })).then((answer) => answer.tags)),
-  )
-  return Object.assign({}, ...answers) as Record<string, TagInfo>
-}
-
-async function translateAll(texts: string[], target: string): Promise<{ provider: string; translations: (string | null)[] }> {
-  const answers = await Promise.all(chunks(texts, TRANSLATE_CHUNK).map((part) => unwrap(client.POST("/api/v2/prompt-tools/translate", { body: { texts: part, target } }))))
-  return { provider: answers[0]?.provider ?? "", translations: answers.flatMap((answer) => answer.translations) }
-}
-
 export const promptToolsApi = {
   config: (signal?: AbortSignal) => unwrap(client.GET("/api/v2/prompt-tools/config", { signal })),
-
   complete: (query: CompletionQuery, signal?: AbortSignal) =>
-    unwrap(client.GET("/api/v2/prompt-tools/complete", { params: { query: { negative: false, ...query } }, signal })).then((list) => list.items),
-
-  /** Counts an accepted completion for the frequency ranking. */
+    unwrap(client.GET("/api/v2/prompt-tools/complete", { params: { query: { negative: false, ...query } }, signal })).then((r) => r.items),
   recordUse: (body: { name: string; type: CompletionType; negative: boolean }) => unwrap(client.POST("/api/v2/prompt-tools/usage", { body })),
-
-  /** Category, posts and translation of known tags (any number: sent in chunks). */
-  lookup: lookupAll,
-
-  /** Translations in the order of `texts` (any number: sent in chunks). */
-  translate: translateAll,
-
-  /**
-   * A prompt written from a description by the OpenAI-compatible provider (`prompt`: the one to
-   * build on). `signal` drops the request in the browser; the server's call to the provider runs
-   * on until its own timeouts.
-   */
+  lookup: async (tags: string[], signal?: AbortSignal): Promise<Record<string, TagInfo>> => {
+    const parts = await Promise.all(chunks(tags, LOOKUP_CHUNK).map((t) => unwrap(client.POST("/api/v2/prompt-tools/lookup", { body: { tags: t }, signal })).then((r) => r.tags)))
+    return Object.assign({}, ...parts) as Record<string, TagInfo>
+  },
+  translate: async (texts: string[], target: string): Promise<{ provider: string; translations: (string | null)[] }> => {
+    const parts = await Promise.all(chunks(texts, TRANSLATE_CHUNK).map((t) => unwrap(client.POST("/api/v2/prompt-tools/translate", { body: { texts: t, target } }))))
+    return { provider: parts[0]?.provider ?? "", translations: parts.flatMap((r) => r.translations) }
+  },
   generate: (body: { description: string; prompt?: string; negative?: boolean }, signal?: AbortSignal) =>
-    unwrap(client.POST("/api/v2/prompt-tools/generate", { body: { prompt: "", negative: false, ...body }, signal })).then((answer) => answer.prompt),
-
-  /** Stores the translation API key (`""` forgets it); it is never sent back. */
+    unwrap(client.POST("/api/v2/prompt-tools/generate", { body: { prompt: "", negative: false, ...body }, signal })).then((r) => r.prompt),
   setTranslationKey: (key: string) => unwrap(client.PUT("/api/v2/prompt-tools/translation-key", { body: { key } })),
-
   groups: (locale: string, signal?: AbortSignal) =>
-    unwrap(client.GET("/api/v2/prompt-tools/groups", { params: { query: { locale } }, signal })).then((answer) => answer.categories),
+    unwrap(client.GET("/api/v2/prompt-tools/groups", { params: { query: { locale } }, signal })).then((r) => r.categories),
 
   history: {
     list: (query: { q?: string; field?: HistoryField; cursor?: string | null; limit?: number }, signal?: AbortSignal) =>
       unwrap(client.GET("/api/v2/prompt-tools/history", { params: { query }, signal })),
     add: (body: { prompt?: string; negative_prompt?: string; tab?: string }) =>
       unwrap(client.POST("/api/v2/prompt-tools/history", { body: { prompt: "", negative_prompt: "", tab: "", ...body } })),
-    /** `field`: the list is grouped by that text, so every entry of the group is named. */
     rename: (id: string, name: string, field?: HistoryField) =>
       unwrap(client.PATCH("/api/v2/prompt-tools/history/{entry_id}", { params: { path: { entry_id: id } }, body: { name, field: field ?? null } })),
-    /** `field`: removes every entry of the group (a grouped list item). */
     remove: (id: string, field?: HistoryField) =>
       unwrap(client.DELETE("/api/v2/prompt-tools/history/{entry_id}", { params: { path: { entry_id: id }, query: { field } } })),
     clear: () => unwrap(client.DELETE("/api/v2/prompt-tools/history", { params: { query: { keep_named: true } } })),
@@ -112,7 +80,6 @@ export const promptToolsApi = {
   },
 
   favorites: {
-    /** A page; `collection`: an id, `""` for the unsorted favorites, absent for all; `kind`: any of these. */
     list: (query: { collection?: string; kind?: FavoriteKind[]; q?: string; cursor?: string | null; limit?: number }, signal?: AbortSignal) =>
       unwrap(client.GET("/api/v2/prompt-tools/favorites", { params: { query }, querySerializer: repeatedQuery, signal })),
     add: (body: { text: string; kind: FavoriteKind; name?: string; collection_id?: string | null }) =>
@@ -123,4 +90,37 @@ export const promptToolsApi = {
     exportUrl: () => apiUrl("/prompt-tools/favorites-export"),
     import: (data: FavoritesExport) => unwrap(client.POST("/api/v2/prompt-tools/favorites-import", { body: data })),
   },
+}
+
+export const toolKeys = {
+  all: ["prompt-tools"] as const,
+  config: ["prompt-tools", "config"] as const,
+  groups: (locale: string) => ["prompt-tools", "groups", locale] as const,
+  lookup: (tags: readonly string[]) => ["prompt-tools", "lookup", ...tags] as const,
+  history: (field: string, q: string) => ["prompt-tools", "history", field, q] as const,
+  collections: ["prompt-tools", "collections"] as const,
+  favorites: (filter: string, kind: string, q: string) => ["prompt-tools", "favorites", filter, kind, q] as const,
+}
+
+export const configQuery = queryOptions({
+  queryKey: toolKeys.config,
+  queryFn: ({ signal }) => promptToolsApi.config(signal),
+  staleTime: Infinity,
+  retry: false,
+  retryOnMount: false,
+})
+
+export const useToolsConfig = (): PromptToolsConfig | undefined => useQuery(configQuery).data
+
+let failedAt = 0
+export async function loadConfig(): Promise<PromptToolsConfig | null> {
+  const cached = queryClient.getQueryData<PromptToolsConfig>(toolKeys.config)
+  if (cached) return cached
+  if (Date.now() - failedAt < 30_000) return null
+  try {
+    return await queryClient.fetchQuery(configQuery)
+  } catch {
+    failedAt = Date.now()
+    return null
+  }
 }

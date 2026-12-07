@@ -1,14 +1,9 @@
-/**
- * Wraps every prompt editor: the editor (always mounted, hidden in the tag
- * view so its undo history survives), the tag-chips view, and the prompt
- * tools bar under them. Small and in the shell; the bar and the chips view
- * are lazy chunks loaded once the server says the tools are on.
- */
+/** Wraps a prompt editor with the optional tag-chips view and prompt tools bar. */
 import { Suspense } from "react"
-import type { PromptDecoratorProps } from "@/features/prompt-editor/decorators"
-import { useToolsConfig } from "./queries"
-import { usePromptViews, viewKey } from "./view-store"
+import type { PromptDecoratorProps } from "@/features/prompt-editor/PromptDecorators"
 import { retryableLazy } from "@/lib/retryable-lazy"
+import { useToolsConfig } from "./api"
+import { usePromptViews, viewKey } from "./view-store"
 
 const PromptToolbar = retryableLazy(() => import("./PromptToolbar"))
 const ChipsView = retryableLazy(() => import("./chips/ChipsView"))
@@ -16,8 +11,7 @@ const ChipsView = retryableLazy(() => import("./chips/ChipsView"))
 export function PromptToolsDecorator(props: PromptDecoratorProps) {
   const config = useToolsConfig()
   const key = viewKey(props.kind, props.label)
-  const stored = usePromptViews((state) => state.views[key])
-  // the bar (and with it the tag view) on every prompt field, or on the main prompts only
+  const stored = usePromptViews((s) => s.views[key])
   const on = Boolean(config?.tools.enabled) && (config?.tools.toolbar !== "Main prompts only" || Boolean(props.main))
   const chips = on && stored === "chips"
 

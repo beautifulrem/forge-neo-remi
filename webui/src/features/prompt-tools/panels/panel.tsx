@@ -1,4 +1,4 @@
-/** Shared pieces of the prompt tools panels. */
+/** Shared primitives for prompt tools panels (header, search, inline rename/confirm, paged list, prompt item row). */
 import { Check, X } from "@/components/icons"
 import { type ReactNode, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -28,133 +28,68 @@ export function PanelHeader({ title, children }: { title: string; children?: Rea
 
 export function SearchBox({ value, onChange, placeholder, className }: { value: string; onChange: (value: string) => void; placeholder: string; className?: string }) {
   const { t } = useTranslation()
-  return (
-    <SearchInput
-      value={value}
-      onValueChange={onChange}
-      placeholder={placeholder}
-      aria-label={placeholder}
-      clearLabel={t("Clear the search")}
-      wrapperClassName={className}
-      className="h-8 text-base md:text-sm"
-    />
-  )
+  return <SearchInput value={value} onValueChange={onChange} placeholder={placeholder} aria-label={placeholder} clearLabel={t("Clear the search")} wrapperClassName={className} className="h-8 text-base md:text-sm" />
 }
 
-export function InlineNameForm({
-  initial,
-  label,
-  disabled,
-  showCancel = true,
-  className,
-  onSave,
-  onCancel,
-}: {
-  initial: string
-  label: string
-  disabled?: boolean
-  showCancel?: boolean
-  className?: string
-  onSave: (name: string) => void
-  onCancel: () => void
+export function InlineNameForm({ initial, label, disabled, showCancel = true, className, onSave, onCancel }: {
+  initial: string; label: string; disabled?: boolean; showCancel?: boolean; className?: string; onSave: (name: string) => void; onCancel: () => void
 }) {
   const { t } = useTranslation()
   const [name, setName] = useState(initial)
   return (
-    <form
-      className={className ?? "flex min-w-0 flex-1 items-center gap-1"}
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (!disabled) onSave(name.trim())
-      }}
-    >
+    <form className={className ?? "flex min-w-0 flex-1 items-center gap-1"} onSubmit={(e) => { e.preventDefault(); if (!disabled) onSave(name.trim()) }}>
       <Input
-        autoFocus
-        value={name}
-        maxLength={200}
-        aria-label={label}
-        placeholder={label}
-        className="h-7 text-xs"
-        onChange={(event) => setName(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.stopPropagation()
-            onCancel()
-          }
-        }}
+        autoFocus value={name} maxLength={200} aria-label={label} placeholder={label} className="h-7 text-xs"
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel() } }}
       />
-      <PanelAction label={t("Save")} disabled={disabled} onClick={() => onSave(name.trim())}>
-        <Check />
-      </PanelAction>
-      {showCancel ? (
-        <PanelAction label={t("Cancel")} onClick={onCancel}>
-          <X />
-        </PanelAction>
-      ) : null}
+      <PanelAction label={t("Save")} disabled={disabled} onClick={() => onSave(name.trim())}><Check /></PanelAction>
+      {showCancel ? <PanelAction label={t("Cancel")} onClick={onCancel}><X /></PanelAction> : null}
     </form>
   )
 }
 
-export function InlineConfirm({
-  message,
-  confirmLabel,
-  onConfirm,
-  onCancel,
-  truncate = false,
-}: {
-  message: string
-  confirmLabel: string
-  onConfirm: () => void
-  onCancel: () => void
-  truncate?: boolean
+export function InlineConfirm({ message, confirmLabel, onConfirm, onCancel, truncate = false }: {
+  message: string; confirmLabel: string; onConfirm: () => void; onCancel: () => void; truncate?: boolean
 }) {
   const { t } = useTranslation()
   return (
     <span role="alert" className={truncate ? "flex min-w-0 flex-1 items-center gap-1 text-xs" : "flex items-center gap-1 text-xs"}>
       <span className={truncate ? "min-w-0 flex-1 truncate text-muted-foreground" : "text-muted-foreground"}>{message}</span>
-      <Button variant="ghost" size="xs" onClick={onCancel}>
-        {t("Cancel")}
-      </Button>
-      <Button variant="destructive" size="xs" onClick={onConfirm}>
-        {confirmLabel}
-      </Button>
+      <Button variant="ghost" size="xs" onClick={onCancel}>{t("Cancel")}</Button>
+      <Button variant="destructive" size="xs" onClick={onConfirm}>{confirmLabel}</Button>
     </span>
   )
 }
 
-type PagedQuery = Parameters<typeof QueryState>[0]["query"] & {
-  hasNextPage: boolean
-  isFetchingNextPage: boolean
-  fetchNextPage: () => unknown
+export function PromptRow({ editing, editForm, disabled, title, onUse, body, actions }: {
+  editing: boolean; editForm: ReactNode; disabled: boolean; title: string; onUse: () => void; body: ReactNode; actions: ReactNode
+}) {
+  return (
+    <li className="group/item px-2 py-1.5 hover:bg-muted/50 focus-within:bg-muted/50">
+      {editing ? editForm : (
+        <div className="flex items-start gap-1">
+          <button type="button" disabled={disabled} onClick={onUse} title={title} className="min-w-0 flex-1 rounded-md px-1 py-0.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-focus-ring disabled:opacity-50">
+            {body}
+          </button>
+          <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/item:opacity-100 group-focus-within/item:opacity-100 pointer-coarse:opacity-100">
+            {actions}
+          </div>
+        </div>
+      )}
+    </li>
+  )
 }
 
-export function PagedPanelBody({
-  query,
-  empty,
-  emptyTitle,
-  emptyDescription,
-  listLabel,
-  children,
-}: {
-  query: PagedQuery
-  empty: boolean
-  emptyTitle: string
-  emptyDescription?: string
-  listLabel: string
-  children: ReactNode
+type PagedQuery = Parameters<typeof QueryState>[0]["query"] & { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage: () => unknown }
+
+export function PagedPanelBody({ query, empty, emptyTitle, emptyDescription, listLabel, children }: {
+  query: PagedQuery; empty: boolean; emptyTitle: string; emptyDescription?: string; listLabel: string; children: ReactNode
 }) {
   const { t } = useTranslation()
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <QueryState
-        query={query}
-        className="justify-center px-3"
-        loading={
-          <div className="flex h-32 items-center justify-center">
-            <Spinner aria-label={t("Loading")} />
-          </div>
-        }
-      >
+      <QueryState query={query} className="justify-center px-3" loading={<div className="flex h-32 items-center justify-center"><Spinner aria-label={t("Loading")} /></div>}>
         {() =>
           empty ? (
             <Empty className="py-8">
@@ -164,9 +99,7 @@ export function PagedPanelBody({
               </EmptyHeader>
             </Empty>
           ) : (
-            <ul className="divide-y" aria-label={listLabel}>
-              {children}
-            </ul>
+            <ul className="divide-y" aria-label={listLabel}>{children}</ul>
           )
         }
       </QueryState>

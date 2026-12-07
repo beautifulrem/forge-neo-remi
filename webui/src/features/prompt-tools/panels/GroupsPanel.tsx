@@ -1,40 +1,27 @@
-/**
- * Quick tag groups: categories of common tags with labels in the UI
- * language. A tag button adds the tag to the prompt (written like an
- * accepted completion: underscores, escaped brackets), or removes it when it
- * is already there (pressed).
- */
+/** Quick tag groups popover: toggle categorized tags in/out of the prompt. */
 import { useQuery } from "@tanstack/react-query"
 import { useDeferredValue, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { QueryState } from "@/components/LoadFailed"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
 import { toServerLocale, useLocale } from "@/i18n"
 import { useScrollFade } from "@/lib/use-scroll-fade"
 import { cn } from "@/lib/utils"
-import { promptToolsApi, type TagCategory } from "../api"
+import { promptToolsApi, type TagCategory, toolKeys } from "../api"
 import { findTag, parsePrompt, tagKey, toggleTag } from "../chips/parse"
-import { toolKeys } from "../queries"
 import { groupTagText, type PanelProps } from "./helpers"
 import { PanelHeader, SearchBox } from "./panel"
-import { QueryState } from "@/components/LoadFailed"
 
-type FlatTag = { tag: string; label: string | null; group: string; color: string | null }
-
-function matches(item: FlatTag, query: string): boolean {
-  const q = query.toLowerCase()
-  return item.tag.toLowerCase().includes(q) || tagKey(item.tag).includes(tagKey(q)) || (item.label?.toLowerCase().includes(q) ?? false)
-}
+type FlatTag = { tag: string; label: string | null; group: string }
 
 function TagButton({ item, pressed, disabled, onToggle }: { item: FlatTag; pressed: boolean; disabled: boolean; onToggle: () => void }) {
   const { t } = useTranslation()
   const shown = item.label && item.label !== item.tag ? item.label : null
   return (
     <button
-      type="button"
-      aria-pressed={pressed}
-      disabled={disabled}
+      type="button" aria-pressed={pressed} disabled={disabled}
       title={pressed ? t("Remove “{{tag}}” from the prompt", { tag: item.tag }) : t("Add “{{tag}}” to the prompt", { tag: item.tag })}
       onClick={onToggle}
       className={cn(
@@ -52,7 +39,7 @@ function TagButton({ item, pressed, disabled, onToggle }: { item: FlatTag; press
 
 export default function GroupsPanel({ value, setValue, disabled, config }: PanelProps) {
   const { t } = useTranslation()
-  const locale = toServerLocale(useLocale((state) => state.locale))
+  const locale = toServerLocale(useLocale((s) => s.locale))
   const groups = useQuery({ queryKey: toolKeys.groups(locale), queryFn: ({ signal }) => promptToolsApi.groups(locale, signal), staleTime: Infinity })
   const [category, setCategory] = useState(0)
   const [query, setQuery] = useState("")
@@ -63,11 +50,14 @@ export default function GroupsPanel({ value, setValue, disabled, config }: Panel
 
   const found = useMemo(() => {
     if (!search) return null
+    const q = search.toLowerCase()
+    const qk = tagKey(q)
     const out: FlatTag[] = []
-    for (const cat of categories) for (const group of cat.groups) for (const tag of group.tags) {
-      const item = { tag: tag.tag, label: tag.label ?? null, group: `${cat.name} · ${group.name}`, color: group.color ?? null }
-      if (matches(item, search)) out.push(item)
-      if (out.length >= 200) return out
+    for (const cat of categories) for (const g of cat.groups) for (const tag of g.tags) {
+      if (tag.tag.toLowerCase().includes(q) || tagKey(tag.tag).includes(qk) || (tag.label?.toLowerCase().includes(q) ?? false)) {
+        out.push({ tag: tag.tag, label: tag.label ?? null, group: `${cat.name} · ${g.name}` })
+        if (out.length >= 200) return out
+      }
     }
     return out
   }, [categories, search])
@@ -80,17 +70,9 @@ export default function GroupsPanel({ value, setValue, disabled, config }: Panel
       <PanelHeader title={t("Quick tags")}>
         <SearchBox value={query} onChange={setQuery} placeholder={t("Search tags")} className="w-44" />
       </PanelHeader>
-      <QueryState
-        query={groups}
-        className="justify-center px-3"
-        loading={
-          <div className="flex h-40 items-center justify-center">
-            <Spinner aria-label={t("Loading")} />
-          </div>
-        }
-      >
+      <QueryState query={groups} className="justify-center px-3" loading={<div className="flex h-40 items-center justify-center"><Spinner aria-label={t("Loading")} /></div>}>
         {() =>
-          categories.length === 0 ? (
+          !categories.length ? (
             <Empty className="py-8">
               <EmptyHeader>
                 <EmptyTitle>{t("No tag groups")}</EmptyTitle>
@@ -99,7 +81,7 @@ export default function GroupsPanel({ value, setValue, disabled, config }: Panel
             </Empty>
           ) : found ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              {found.length === 0 ? (
+              {!found.length ? (
                 <p className="py-6 text-center text-sm text-muted-foreground">{t("No tags match “{{query}}”", { query: search })}</p>
               ) : (
                 <ul className="flex flex-wrap gap-1.5" aria-label={t("Search results")}>
@@ -122,14 +104,11 @@ export default function GroupsPanel({ value, setValue, disabled, config }: Panel
                       {group.name}
                     </h3>
                     <ul className="flex flex-wrap gap-1.5">
-                      {group.tags.map((tag) => {
-                        const item = { tag: tag.tag, label: tag.label ?? null, group: group.name, color: group.color ?? null }
-                        return (
-                          <li key={tag.tag} className="max-w-full">
-                            <TagButton item={item} pressed={isIn(tag.tag)} disabled={disabled} onToggle={() => toggle(tag.tag)} />
-                          </li>
-                        )
-                      })}
+                      {group.tags.map((tag) => (
+                        <li key={tag.tag} className="max-w-full">
+                          <TagButton item={{ tag: tag.tag, label: tag.label ?? null, group: group.name }} pressed={isIn(tag.tag)} disabled={disabled} onToggle={() => toggle(tag.tag)} />
+                        </li>
+                      ))}
                     </ul>
                   </section>
                 ))}
@@ -142,38 +121,27 @@ export default function GroupsPanel({ value, setValue, disabled, config }: Panel
   )
 }
 
-/** The tag categories: a strip that scrolls sideways, fading at the edges where more categories are. */
-function CategoryStrip({ categories, current, onSelect: setCategory }: { categories: readonly TagCategory[]; current: TagCategory | undefined; onSelect: (index: number) => void }) {
+function CategoryStrip({ categories, current, onSelect }: { categories: readonly TagCategory[]; current: TagCategory | undefined; onSelect: (index: number) => void }) {
   const { t } = useTranslation()
   const strip = useRef<HTMLDivElement>(null)
   const fade = useScrollFade(strip, current?.name)
   return (
     <div
-      ref={strip}
-      style={fade}
-      role="tablist"
-      aria-label={t("Tag categories")}
+      ref={strip} style={fade} role="tablist" aria-label={t("Tag categories")}
       className="flex shrink-0 gap-1 overflow-x-auto border-b px-2 py-1.5 [scrollbar-width:none]"
-      onKeyDown={(event) => {
-        const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0
-        if (!step && event.key !== "Home" && event.key !== "End") return
-        event.preventDefault()
-        const at = categories.indexOf(current!)
-        const next = event.key === "Home" ? 0 : event.key === "End" ? categories.length - 1 : (at + step + categories.length) % categories.length
-        setCategory(next)
-        const tabs = event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")
-        tabs[next]?.focus()
+      onKeyDown={(e) => {
+        const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0
+        if (!step && e.key !== "Home" && e.key !== "End") return
+        e.preventDefault()
+        const next = e.key === "Home" ? 0 : e.key === "End" ? categories.length - 1 : (categories.indexOf(current!) + step + categories.length) % categories.length
+        onSelect(next)
+        e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus()
       }}
     >
-      {categories.map((cat, index) => (
+      {categories.map((cat, i) => (
         <button
-          key={cat.name}
-          type="button"
-          role="tab"
-          aria-selected={cat === current}
-          data-active={cat === current || undefined}
-          tabIndex={cat === current ? 0 : -1}
-          onClick={() => setCategory(index)}
+          key={cat.name} type="button" role="tab" aria-selected={cat === current} data-active={cat === current || undefined} tabIndex={cat === current ? 0 : -1}
+          onClick={() => onSelect(i)}
           className={cn(
             "shrink-0 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-focus-ring",
             cat === current ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
