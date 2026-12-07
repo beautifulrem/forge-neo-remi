@@ -26,7 +26,6 @@ if str(_EXT_ROOT) not in sys.path:
     sys.path.insert(0, str(_EXT_ROOT))
 
 from joycaption_lib import model as jcm  # noqa: E402
-from joycaption_lib import pnginfo as jcpi  # noqa: E402
 from joycaption_lib import prompts as jcp  # noqa: E402
 
 from remi import pages, ui  # noqa: E402
@@ -215,6 +214,19 @@ def _scan_images(folder: str, recursive: bool) -> list[Path]:
     return sorted(f for f in found if f.suffix.lower() in _IMG_EXTS and f.is_file())
 
 
+def _extract_positive_prompt(raw: str) -> str:
+    if not raw:
+        return ""
+    lines = []
+    for line in raw.strip().split("\n"):
+        if line.strip().startswith("Negative prompt:"):
+            break
+        lines.append(line)
+    if len(lines) > 1 and "Steps:" in lines[-1] and "," in lines[-1]:
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
 def _image_prompt(ctx, file_id) -> str:
     """The positive prompt recorded in an uploaded / generated image (WebUI
     PNG info, EXIF or stealth info), or ""."""
@@ -228,7 +240,14 @@ def _image_prompt(ctx, file_id) -> str:
 
         with Image.open(record.path) as image:
             infotext, _ = images.read_info_from_image(image)
-            return jcpi.extract_positive_prompt_from_text(infotext or "") or jcpi.extract_positive_prompt(image)
+            raw = infotext or ""
+            if not raw:
+                info = getattr(image, "info", None) or {}
+                for key in ("parameters", "Description", "description", "comment", "Comment"):
+                    if v := info.get(key):
+                        raw = v if isinstance(v, str) else v.decode("utf-8", errors="ignore")
+                        break
+            return _extract_positive_prompt(raw)
     except Exception:
         traceback.print_exc()
         return ""

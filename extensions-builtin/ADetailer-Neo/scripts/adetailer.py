@@ -61,19 +61,18 @@ from lib_adetailer.xyz import (
     search_and_replace_prompt as search_and_replace_prompt,
     set_value as set_value,
 )
-from lib_adetailer.utils import ensure_pil_image, print
-from lib_adetailer.utils.helper import (
+from lib_adetailer.utils import (
     copy_extra_params,
-    pause_total_tqdm,
-    preserve_prompts,
-)
-from lib_adetailer.utils.p_method import (
+    ensure_pil_image,
     get_i,
     is_img2img_inpaint,
     is_inpaint_only_masked,
     is_skip_img2img,
     need_call_postprocess,
     need_call_process,
+    pause_total_tqdm,
+    preserve_prompts,
+    print,
 )
 from PIL import Image, ImageChops
 

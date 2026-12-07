@@ -58,12 +58,8 @@ class WebuiInfo:
         return next(iter(self.checkpoints_list()), None)
 
 
-# region Utils
-
-
 def ordinal(n: int) -> str:
-    d = {1: "st", 2: "nd", 3: "rd"}
-    return str(n) + ("th" if 11 <= n % 100 <= 13 else d.get(n % 10, "th"))
+    return f"{n}{'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
 def suffix(n: int, c: str = " ") -> str:
@@ -94,8 +90,11 @@ def world_flags(values: Mapping[str, Any], num_models: int) -> dict[str, dict]:
     """Patch entries setting the :data:`WORLD_FLAG` of each tab whose detector
     is in ``values``."""
 
-    models = {n: values[param_name("ad_model", n)] for n in range(num_models) if param_name("ad_model", n) in values}
-    return {param_name(WORLD_FLAG, n): {"value": is_world_model(model)} for n, model in models.items()}
+    return {
+        param_name(WORLD_FLAG, n): {"value": is_world_model(values[param_name("ad_model", n)])}
+        for n in range(num_models)
+        if param_name("ad_model", n) in values
+    }
 
 
 def param_order(num_models: int) -> tuple[str, ...]:
@@ -135,8 +134,7 @@ def pack_args(args: Sequence[Any]) -> tuple:
 def _paste_enable(params: Mapping[str, Any]) -> Any:
     # Pasting a generation that used ADetailer switches it on (its infotext
     # has the models' keys, never "ADetailer enable")
-    value = params.get("ADetailer enable")
-    if value is not None:
+    if (value := params.get("ADetailer enable")) is not None:
         return value
     return True if any(infotext_key("ad_model", n) in params for n in range(MAX_MODELS)) else None
 
@@ -145,19 +143,13 @@ def _paste_tab_enable(n: int) -> Callable[[Mapping[str, Any]], Any]:
     # An ADetailer infotext lists every tab it ran: the others are switched
     # off so the pasted generation runs exactly those passes
     def paste(params: Mapping[str, Any]) -> Any:
-        value = params.get(infotext_key("ad_tab_enable", n))
-        if value is not None:
+        if (value := params.get(infotext_key("ad_tab_enable", n))) is not None:
             return value
         if infotext_key("ad_model", n) in params:
             return True
         return False if any(infotext_key("ad_model", m) in params for m in range(MAX_MODELS)) else None
 
     return paste
-
-
-# endregion
-
-# region Layout
 
 
 def adui(num_models: int, is_img2img: bool, webui_info: WebuiInfo) -> ui.Node:
@@ -177,14 +169,12 @@ def adui(num_models: int, is_img2img: bool, webui_info: WebuiInfo) -> ui.Node:
 
 
 class _Tab:
-    """Names, infotext keys and conditions of one model tab."""
+    """Names, infotext keys, conditions, and input builders for one model tab."""
 
     def __init__(self, n: int):
         self.n = n
 
     def __call__(self, attr: str) -> dict[str, Any]:
-        """The common keyword arguments of ``attr``'s input (after its name)."""
-
         return {"infotext": infotext_key(attr, self.n)}
 
     def name(self, attr: str) -> str:
@@ -193,154 +183,102 @@ class _Tab:
     def on(self, attr: str) -> dict:
         return ui.param(self.name(attr))
 
+    def toggle(self, attr: str, default: bool, label: str, **kw) -> ui.Toggle:
+        return ui.Toggle(self.name(attr), default, label=label, infotext=infotext_key(attr, self.n), **kw)
+
+    def slider(self, attr: str, lo, hi, default, step, label: str, **kw) -> ui.Slider:
+        return ui.Slider(self.name(attr), lo, hi, default, step, label=label, infotext=infotext_key(attr, self.n), **kw)
+
+    def choice(self, attr: str, choices, default, label: str, **kw) -> ui.Choice:
+        return ui.Choice(self.name(attr), choices, default, label=label, infotext=infotext_key(attr, self.n), **kw)
+
+    def text(self, attr: str, default: str, label: str, **kw) -> ui.Text:
+        return ui.Text(self.name(attr), default, label=label, infotext=infotext_key(attr, self.n), **kw)
+
+    def gated(self, flag: str, flag_default: bool, flag_label: str, child: ui.Node) -> ui.Column:
+        return ui.Column(self.toggle(flag, flag_default, flag_label), child)
+
 
 def _ui_group(n: int, webui_info: WebuiInfo) -> list[ui.Node]:
     t = _Tab(n)
-    name = t.name
     clip = is_installed("clip")
+    classes_ph = (
+        'Comma-separated class names to detect (e.g. "person,cat" ; default: COCO 80 classes)'
+        if clip
+        else "Detector Classes require Clip to be installed (https://github.com/ultralytics/CLIP.git)"
+    )
 
     return [
-        ui.Toggle(name("ad_tab_enable"), n == 0, label=f"Enable {ordinal(n + 1)} Tab", paste=_paste_tab_enable(n), **t("ad_tab_enable")),
+        t.toggle("ad_tab_enable", n == 0, f"Enable {ordinal(n + 1)} Tab", paste=_paste_tab_enable(n)),
         ui.Row(
-            ui.Choice(name("ad_model"), lambda: ["None", *webui_info.ad_model_list()], "None", label="ADetailer Detector", width="fill", on_change=MODEL_CHANGED_ACTION, **t("ad_model")),
+            t.choice("ad_model", lambda: ["None", *webui_info.ad_model_list()], "None", "ADetailer Detector", width="fill", on_change=MODEL_CHANGED_ACTION),
             ui.Button("Refresh models", REFRESH_ACTION, "tool"),
         ),
         # Follows the selected detector (also one found by Refresh later)
-        ui.State(name(WORLD_FLAG), False, label="", submit=False),
-        ui.Text(
-            name("ad_model_classes"),
-            "",
-            label="Detector Classes",
-            placeholder='Comma-separated class names to detect (e.g. "person,cat" ; default: COCO 80 classes)' if clip else "Detector Classes require Clip to be installed (https://github.com/ultralytics/CLIP.git)",
-            lines=1,
-            max_lines=1,
-            visible_if=ui.param(name(WORLD_FLAG)),
-            enabled_if=None if clip else False,
-            **t("ad_model_classes"),
-        ),
-        ui.Text(
-            name("ad_prompt"),
-            "",
-            label="ADetailer Prompt",
-            lines=3,
-            max_lines=6,
-            placeholder="If blank, the original prompt is used",
-            prompt=True,
-            **t("ad_prompt"),
-        ),
-        ui.Text(
-            name("ad_negative_prompt"),
-            "",
-            label="ADetailer Negative Prompt",
-            lines=3,
-            max_lines=6,
-            placeholder="If blank, the original negative prompt is used",
-            prompt=True,
-            **t("ad_negative_prompt"),
-        ),
-        ui.Group("Detection", _detection(t), open=False),
-        ui.Group("Mask Preprocessing", _mask_preprocessing(t), open=False),
+        ui.State(t.name(WORLD_FLAG), False, label="", submit=False),
+        t.text("ad_model_classes", "", "Detector Classes", placeholder=classes_ph, lines=1, max_lines=1, visible_if=t.on(WORLD_FLAG), enabled_if=None if clip else False),
+        t.text("ad_prompt", "", "ADetailer Prompt", lines=3, max_lines=6, placeholder="If blank, the original prompt is used", prompt=True),
+        t.text("ad_negative_prompt", "", "ADetailer Negative Prompt", lines=3, max_lines=6, placeholder="If blank, the original negative prompt is used", prompt=True),
+        ui.Group("Detection", [
+            t.slider("ad_confidence", 0.0, 1.0, 0.3, 0.05, "Confidence Threshold"),
+            ui.Row(
+                t.slider("ad_mask_min_ratio", 0.0, 1.0, 0.0, 0.05, "Min Area Ratio"),
+                t.slider("ad_mask_max_ratio", 0.0, 1.0, 1.0, 0.05, "Max Area Ratio"),
+            ),
+            ui.Row(
+                t.slider("ad_mask_k", 0, 10, 0, 1, "Keep only the top n masks", info="0 for unlimited"),
+                t.choice("ad_mask_filter_method", ["Area", "Confidence"], "Area", "Filter Method", style="radio"),
+            ),
+        ], open=False),
+        ui.Group("Mask Preprocessing", [
+            ui.Row(
+                t.slider("ad_x_offset", -256, 256, 0, 4, "Offset: Right (+) / Left(-)"),
+                t.slider("ad_y_offset", -256, 256, 0, 4, "Offset: Up (+) / Down (-)"),
+                t.slider("ad_dilate_erode", -256, 256, 4, 4, "Mask: Dilation (+) / Erosion (-)"),
+            ),
+            t.choice("ad_mask_merge_invert", MASK_MERGE_INVERT, "None", "Masks Merge Mode", style="radio"),
+        ], open=False),
         ui.Group("Inpaint Parameters", _inpainting(t, webui_info), open=False),
-        ui.Group("ControlNet", _controlnet(t), open=False, visible_if=None if CNET_AVAILABLE else False),
-    ]
-
-
-def _detection(t: _Tab) -> list[ui.Node]:
-    name = t.name
-    return [
-        ui.Slider(name("ad_confidence"), 0.0, 1.0, 0.3, 0.05, label="Confidence Threshold", **t("ad_confidence")),
-        ui.Row(
-            ui.Slider(name("ad_mask_min_ratio"), 0.0, 1.0, 0.0, 0.05, label="Min Area Ratio", **t("ad_mask_min_ratio")),
-            ui.Slider(name("ad_mask_max_ratio"), 0.0, 1.0, 1.0, 0.05, label="Max Area Ratio", **t("ad_mask_max_ratio")),
-        ),
-        ui.Row(
-            ui.Slider(name("ad_mask_k"), 0, 10, 0, 1, label="Keep only the top n masks", info="0 for unlimited", **t("ad_mask_k")),
-            ui.Choice(name("ad_mask_filter_method"), ["Area", "Confidence"], "Area", style="radio", label="Filter Method", **t("ad_mask_filter_method")),
-        ),
-    ]
-
-
-def _mask_preprocessing(t: _Tab) -> list[ui.Node]:
-    name = t.name
-    return [
-        ui.Row(
-            ui.Slider(name("ad_x_offset"), -256, 256, 0, 4, label="Offset: Right (+) / Left(-)", **t("ad_x_offset")),
-            ui.Slider(name("ad_y_offset"), -256, 256, 0, 4, label="Offset: Up (+) / Down (-)", **t("ad_y_offset")),
-            ui.Slider(name("ad_dilate_erode"), -256, 256, 4, 4, label="Mask: Dilation (+) / Erosion (-)", **t("ad_dilate_erode")),
-        ),
-        ui.Choice(name("ad_mask_merge_invert"), MASK_MERGE_INVERT, "None", style="radio", label="Masks Merge Mode", **t("ad_mask_merge_invert")),
+        ui.Group("ControlNet", [
+            ui.Row(
+                t.choice("ad_controlnet_module", get_cn_modules, "None", "ControlNet Module"),
+                t.choice("ad_controlnet_model", get_cn_models, "None", "ControlNet Model"),
+            ),
+            ui.Row(
+                t.slider("ad_controlnet_weight", 0.0, 1.0, 1.0, 0.05, "ControlNet Weight"),
+                ui.RangeSlider(t.name("ad_controlnet_guidance_start_end"), 0.0, 1.0, (0.0, 1.0), 0.05, label="ControlNet Guidance Start/End", **t("ad_controlnet_guidance_start_end")),
+            ),
+        ], open=False, visible_if=None if CNET_AVAILABLE else False),
     ]
 
 
 def _inpainting(t: _Tab, webui_info: WebuiInfo) -> list[ui.Node]:
-    name = t.name
     return [
-        ui.Slider(name("ad_mask_blur"), 0, 64, 4, 4, label="Inpaint Mask Blur", **t("ad_mask_blur")),
+        t.slider("ad_mask_blur", 0, 64, 4, 4, "Inpaint Mask Blur"),
         ui.Row(
-            ui.Column(
-                ui.Toggle(name("ad_inpaint_only_masked"), True, label="Inpaint Only Masked", **t("ad_inpaint_only_masked")),
-                ui.Slider(name("ad_inpaint_only_masked_padding"), 0, 256, 32, 4, label="Only masked padding, pixels", visible_if=t.on("ad_inpaint_only_masked"), **t("ad_inpaint_only_masked_padding")),
-            ),
-            ui.Column(
-                ui.Toggle(name("ad_use_noise_multiplier"), False, label="Use separate Noise Multiplier", **t("ad_use_noise_multiplier")),
-                ui.Slider(name("ad_noise_multiplier"), 0.5, 1.5, 1.0, 0.05, label="Adetailer Noise Multiplier", visible_if=t.on("ad_use_noise_multiplier"), **t("ad_noise_multiplier")),
-            ),
+            t.gated("ad_inpaint_only_masked", True, "Inpaint Only Masked", t.slider("ad_inpaint_only_masked_padding", 0, 256, 32, 4, "Only masked padding, pixels", visible_if=t.on("ad_inpaint_only_masked"))),
+            t.gated("ad_use_noise_multiplier", False, "Use separate Noise Multiplier", t.slider("ad_noise_multiplier", 0.5, 1.5, 1.0, 0.05, "Adetailer Noise Multiplier", visible_if=t.on("ad_use_noise_multiplier"))),
         ),
-        ui.Column(
-            ui.Toggle(name("ad_use_sampler"), False, label="Use different Sampler/Scheduler", **t("ad_use_sampler")),
-            ui.Row(
-                ui.Choice(name("ad_sampler"), lambda: [SAME_SAMPLER, *webui_info.sampler_names()], SAME_SAMPLER, label="ADetailer Sampler", **t("ad_sampler")),
-                ui.Choice(name("ad_scheduler"), lambda: [SAME_SCHEDULER, *webui_info.scheduler_names()], SAME_SCHEDULER, label="ADetailer Scheduler", **t("ad_scheduler")),
-                visible_if=t.on("ad_use_sampler"),
-            ),
-        ),
-        ui.Column(
-            ui.Toggle(name("ad_use_inpaint_width_height"), False, label="Use separate Width/Height", **t("ad_use_inpaint_width_height")),
-            ui.Row(
-                ui.Slider(name("ad_inpaint_width"), 64, 2048, 512, 64, label="Inpaint Width", **t("ad_inpaint_width")),
-                ui.Slider(name("ad_inpaint_height"), 64, 2048, 512, 64, label="Inpaint Height", **t("ad_inpaint_height")),
-                visible_if=t.on("ad_use_inpaint_width_height"),
-            ),
+        t.gated("ad_use_sampler", False, "Use different Sampler/Scheduler", ui.Row(
+            t.choice("ad_sampler", lambda: [SAME_SAMPLER, *webui_info.sampler_names()], SAME_SAMPLER, "ADetailer Sampler"),
+            t.choice("ad_scheduler", lambda: [SAME_SCHEDULER, *webui_info.scheduler_names()], SAME_SCHEDULER, "ADetailer Scheduler"),
+            visible_if=t.on("ad_use_sampler"),
+        )),
+        t.gated("ad_use_inpaint_width_height", False, "Use separate Width/Height", ui.Row(
+            t.slider("ad_inpaint_width", 64, 2048, 512, 64, "Inpaint Width"),
+            t.slider("ad_inpaint_height", 64, 2048, 512, 64, "Inpaint Height"),
+            visible_if=t.on("ad_use_inpaint_width_height"),
+        )),
+        ui.Row(
+            t.gated("ad_use_steps", False, "Use separate Steps", t.slider("ad_steps", 1, 150, 20, 1, "ADetailer Steps", visible_if=t.on("ad_use_steps"))),
+            t.gated("ad_use_cfg_scale", False, "Use separate CFG Scale", t.slider("ad_cfg_scale", 1.0, 24.0, 4.0, 0.5, "ADetailer CFG Scale", visible_if=t.on("ad_use_cfg_scale"))),
         ),
         ui.Row(
-            ui.Column(
-                ui.Toggle(name("ad_use_steps"), False, label="Use separate Steps", **t("ad_use_steps")),
-                ui.Slider(name("ad_steps"), 1, 150, 20, 1, label="ADetailer Steps", visible_if=t.on("ad_use_steps"), **t("ad_steps")),
-            ),
-            ui.Column(
-                ui.Toggle(name("ad_use_cfg_scale"), False, label="Use separate CFG Scale", **t("ad_use_cfg_scale")),
-                ui.Slider(name("ad_cfg_scale"), 1.0, 24.0, 4.0, 0.5, label="ADetailer CFG Scale", visible_if=t.on("ad_use_cfg_scale"), **t("ad_cfg_scale")),
-            ),
+            t.gated("ad_use_checkpoint", False, "Use separate Checkpoint", t.choice("ad_checkpoint", lambda: list(webui_info.checkpoints_list()), lambda: webui_info.checkpoint_default, "ADetailer Checkpoint", same=ui.without_model_hash, visible_if=t.on("ad_use_checkpoint"))),
+            t.gated("ad_use_vae", False, "Use separate VAE", t.choice("ad_vae", lambda: list(webui_info.vae_list()), "None", "ADetailer VAE", visible_if=t.on("ad_use_vae"))),
         ),
         ui.Row(
-            ui.Column(
-                ui.Toggle(name("ad_use_checkpoint"), False, label="Use separate Checkpoint", **t("ad_use_checkpoint")),
-                ui.Choice(name("ad_checkpoint"), lambda: list(webui_info.checkpoints_list()), lambda: webui_info.checkpoint_default, same=ui.without_model_hash, label="ADetailer Checkpoint", visible_if=t.on("ad_use_checkpoint"), **t("ad_checkpoint")),
-            ),
-            ui.Column(
-                ui.Toggle(name("ad_use_vae"), False, label="Use separate VAE", **t("ad_use_vae")),
-                ui.Choice(name("ad_vae"), lambda: list(webui_info.vae_list()), "None", label="ADetailer VAE", visible_if=t.on("ad_use_vae"), **t("ad_vae")),
-            ),
-        ),
-        ui.Row(
-            ui.Toggle(name("ad_restore_face"), False, label="Restore Faces after ADetailer", **t("ad_restore_face")),
-            ui.Slider(name("ad_denoising_strength"), 0.0, 1.0, 0.5, 0.05, label="Inpaint Denoising Strength", width="fill", **t("ad_denoising_strength")),
+            t.toggle("ad_restore_face", False, "Restore Faces after ADetailer"),
+            t.slider("ad_denoising_strength", 0.0, 1.0, 0.5, 0.05, "Inpaint Denoising Strength", width="fill"),
         ),
     ]
-
-
-def _controlnet(t: _Tab) -> list[ui.Node]:
-    name = t.name
-    return [
-        ui.Row(
-            ui.Choice(name("ad_controlnet_module"), get_cn_modules, "None", label="ControlNet Module", **t("ad_controlnet_module")),
-            ui.Choice(name("ad_controlnet_model"), get_cn_models, "None", label="ControlNet Model", **t("ad_controlnet_model")),
-        ),
-        ui.Row(
-            ui.Slider(name("ad_controlnet_weight"), 0.0, 1.0, 1.0, 0.05, label="ControlNet Weight", **t("ad_controlnet_weight")),
-            ui.RangeSlider(name("ad_controlnet_guidance_start_end"), 0.0, 1.0, (0.0, 1.0), 0.05, label="ControlNet Guidance Start/End", **t("ad_controlnet_guidance_start_end")),
-        ),
-    ]
-
-
-# endregion

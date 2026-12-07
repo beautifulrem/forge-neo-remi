@@ -6,15 +6,7 @@ from enum import Enum
 from functools import cached_property
 from typing import Any, Literal, NamedTuple, Optional
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    NonNegativeInt,
-    PositiveFloat,
-    PositiveInt,
-    field_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat, PositiveInt, field_validator
 
 
 @dataclass
@@ -40,32 +32,39 @@ class ArgsList(UserList):
         return tuple(name for _, name in self)
 
 
-_CNET_GSE = "ADetailer ControlNet guidance start/end"
-_EXTRA_POP_RULES: tuple[tuple[str, list[str] | None, Any], ...] = (
-    ("ADetailer model classes", None, None),
-    ("ADetailer prompt", None, None),
-    ("ADetailer negative prompt", None, None),
-    ("ADetailer mask only top k", ["ADetailer mask only top k", "ADetailer method to decide top k masks"], 0),
-    ("ADetailer mask min ratio", None, 0.0),
-    ("ADetailer mask max ratio", None, 1.0),
-    ("ADetailer x offset", None, 0),
-    ("ADetailer y offset", None, 0),
-    ("ADetailer mask merge invert", None, "None"),
-    ("ADetailer inpaint only masked", ["ADetailer inpaint padding"], None),
-    ("ADetailer use inpaint width height", ["ADetailer use inpaint width height", "ADetailer inpaint width", "ADetailer inpaint height"], None),
-    ("ADetailer use separate steps", ["ADetailer use separate steps", "ADetailer steps"], None),
-    ("ADetailer use separate CFG scale", ["ADetailer use separate CFG scale", "ADetailer CFG scale"], None),
-    ("ADetailer use separate checkpoint", ["ADetailer use separate checkpoint", "ADetailer checkpoint"], None),
-    ("ADetailer use separate VAE", ["ADetailer use separate VAE", "ADetailer VAE"], None),
-    ("ADetailer use separate sampler", ["ADetailer use separate sampler", "ADetailer sampler", "ADetailer scheduler"], None),
-    ("ADetailer sampler", None, "Use same sampler"),
-    ("ADetailer scheduler", None, "Use same scheduler"),
-    ("ADetailer use separate noise multiplier", ["ADetailer use separate noise multiplier", "ADetailer noise multiplier"], None),
-    ("ADetailer restore face", None, None),
-    ("ADetailer ControlNet model", ["ADetailer ControlNet model", "ADetailer ControlNet module", "ADetailer ControlNet weight", _CNET_GSE], "None"),
-    ("ADetailer ControlNet module", None, "None"),
-    ("ADetailer ControlNet weight", None, 1.0),
-    (_CNET_GSE, None, (0.0, 1.0)),
+def _ad(label: str) -> str:
+    return f"ADetailer {label}"
+
+
+_CNET_GSE = _ad("ControlNet guidance start/end")
+_EXTRA_POP_RULES: tuple[tuple[str, list[str] | None, Any], ...] = tuple(
+    (_ad(k), [_ad(p) for p in pops] if pops is not None else None, cond)
+    for k, pops, cond in (
+        ("model classes", None, None),
+        ("prompt", None, None),
+        ("negative prompt", None, None),
+        ("mask only top k", ["mask only top k", "method to decide top k masks"], 0),
+        ("mask min ratio", None, 0.0),
+        ("mask max ratio", None, 1.0),
+        ("x offset", None, 0),
+        ("y offset", None, 0),
+        ("mask merge invert", None, "None"),
+        ("inpaint only masked", ["inpaint padding"], None),
+        ("use inpaint width height", ["use inpaint width height", "inpaint width", "inpaint height"], None),
+        ("use separate steps", ["use separate steps", "steps"], None),
+        ("use separate CFG scale", ["use separate CFG scale", "CFG scale"], None),
+        ("use separate checkpoint", ["use separate checkpoint", "checkpoint"], None),
+        ("use separate VAE", ["use separate VAE", "VAE"], None),
+        ("use separate sampler", ["use separate sampler", "sampler", "scheduler"], None),
+        ("sampler", None, "Use same sampler"),
+        ("scheduler", None, "Use same scheduler"),
+        ("use separate noise multiplier", ["use separate noise multiplier", "noise multiplier"], None),
+        ("restore face", None, None),
+        ("ControlNet model", ["ControlNet model", "ControlNet module", "ControlNet weight", "ControlNet guidance start/end"], "None"),
+        ("ControlNet module", None, "None"),
+        ("ControlNet weight", None, 1.0),
+        ("ControlNet guidance start/end", None, (0.0, 1.0)),
+    )
 )
 
 
@@ -119,38 +118,23 @@ class ADetailerArgs(BaseModel):
         return type(v) is not tuple
 
     @staticmethod
-    def pop_param(
-        key: str,
-        pops: list[str] = None,
-        condition: Any = None,
-        *,
-        params: dict[str, Any],
-    ):
+    def pop_param(key: str, pops: list[str] = None, condition: Any = None, *, params: dict[str, Any]):
         if key not in params:
             return
-
         value = params[key]
-        condition = (not bool(value)) if condition is None else value == condition
-
-        if condition:
-            if pops is None:
-                pops = [key]
-            for k in pops:
+        if (not bool(value)) if condition is None else value == condition:
+            for k in [key] if pops is None else pops:
                 params.pop(k, None)
 
     def extra_params(self, suffix: str = "") -> dict[str, Any]:
         if self.need_skip():
             return {}
-
         p = {name: getattr(self, attr) for attr, name in ALL_ARGS}
         p.pop("ADetailer tab enable", None)
-
         for key, pops, condition in _EXTRA_POP_RULES:
             self.pop_param(key, pops, condition, params=p)
-
         if _CNET_GSE in p:
             p[_CNET_GSE] = str(p.pop(_CNET_GSE))
-
         return {k + suffix: v for k, v in p.items()} if suffix else p
 
     def is_mediapipe(self) -> bool:
@@ -161,71 +145,34 @@ class ADetailerArgs(BaseModel):
 
 
 _all_args = [
-    ("ad_model", "ADetailer model"),
-    ("ad_model_classes", "ADetailer model classes"),
-    ("ad_tab_enable", "ADetailer tab enable"),
-    ("ad_prompt", "ADetailer prompt"),
-    ("ad_negative_prompt", "ADetailer negative prompt"),
-    ("ad_confidence", "ADetailer confidence"),
-    ("ad_mask_filter_method", "ADetailer method to decide top k masks"),
-    ("ad_mask_k", "ADetailer mask only top k"),
-    ("ad_mask_min_ratio", "ADetailer mask min ratio"),
-    ("ad_mask_max_ratio", "ADetailer mask max ratio"),
-    ("ad_x_offset", "ADetailer x offset"),
-    ("ad_y_offset", "ADetailer y offset"),
-    ("ad_dilate_erode", "ADetailer dilate erode"),
-    ("ad_mask_merge_invert", "ADetailer mask merge invert"),
-    ("ad_mask_blur", "ADetailer mask blur"),
-    ("ad_denoising_strength", "ADetailer denoising strength"),
-    ("ad_inpaint_only_masked", "ADetailer inpaint only masked"),
-    ("ad_inpaint_only_masked_padding", "ADetailer inpaint padding"),
-    ("ad_use_inpaint_width_height", "ADetailer use inpaint width height"),
-    ("ad_inpaint_width", "ADetailer inpaint width"),
-    ("ad_inpaint_height", "ADetailer inpaint height"),
-    ("ad_use_steps", "ADetailer use separate steps"),
-    ("ad_steps", "ADetailer steps"),
-    ("ad_use_cfg_scale", "ADetailer use separate CFG scale"),
-    ("ad_cfg_scale", "ADetailer CFG scale"),
-    ("ad_use_checkpoint", "ADetailer use separate checkpoint"),
-    ("ad_checkpoint", "ADetailer checkpoint"),
-    ("ad_use_vae", "ADetailer use separate VAE"),
-    ("ad_vae", "ADetailer VAE"),
-    ("ad_use_sampler", "ADetailer use separate sampler"),
-    ("ad_sampler", "ADetailer sampler"),
-    ("ad_scheduler", "ADetailer scheduler"),
-    ("ad_use_noise_multiplier", "ADetailer use separate noise multiplier"),
-    ("ad_noise_multiplier", "ADetailer noise multiplier"),
-    ("ad_restore_face", "ADetailer restore face"),
-    ("ad_controlnet_model", "ADetailer ControlNet model"),
-    ("ad_controlnet_module", "ADetailer ControlNet module"),
-    ("ad_controlnet_weight", "ADetailer ControlNet weight"),
-    ("ad_controlnet_guidance_start_end", "ADetailer ControlNet guidance start/end"),
+    (attr, _ad(label))
+    for attr, label in (
+        ("ad_model", "model"), ("ad_model_classes", "model classes"), ("ad_tab_enable", "tab enable"),
+        ("ad_prompt", "prompt"), ("ad_negative_prompt", "negative prompt"), ("ad_confidence", "confidence"),
+        ("ad_mask_filter_method", "method to decide top k masks"), ("ad_mask_k", "mask only top k"),
+        ("ad_mask_min_ratio", "mask min ratio"), ("ad_mask_max_ratio", "mask max ratio"),
+        ("ad_x_offset", "x offset"), ("ad_y_offset", "y offset"), ("ad_dilate_erode", "dilate erode"),
+        ("ad_mask_merge_invert", "mask merge invert"), ("ad_mask_blur", "mask blur"),
+        ("ad_denoising_strength", "denoising strength"), ("ad_inpaint_only_masked", "inpaint only masked"),
+        ("ad_inpaint_only_masked_padding", "inpaint padding"), ("ad_use_inpaint_width_height", "use inpaint width height"),
+        ("ad_inpaint_width", "inpaint width"), ("ad_inpaint_height", "inpaint height"),
+        ("ad_use_steps", "use separate steps"), ("ad_steps", "steps"),
+        ("ad_use_cfg_scale", "use separate CFG scale"), ("ad_cfg_scale", "CFG scale"),
+        ("ad_use_checkpoint", "use separate checkpoint"), ("ad_checkpoint", "checkpoint"),
+        ("ad_use_vae", "use separate VAE"), ("ad_vae", "VAE"),
+        ("ad_use_sampler", "use separate sampler"), ("ad_sampler", "sampler"), ("ad_scheduler", "scheduler"),
+        ("ad_use_noise_multiplier", "use separate noise multiplier"), ("ad_noise_multiplier", "noise multiplier"),
+        ("ad_restore_face", "restore face"), ("ad_controlnet_model", "ControlNet model"),
+        ("ad_controlnet_module", "ControlNet module"), ("ad_controlnet_weight", "ControlNet weight"),
+        ("ad_controlnet_guidance_start_end", "ControlNet guidance start/end"),
+    )
 ]
+ALL_ARGS = ArgsList(Arg(*args) for args in _all_args)
 
-_args = [Arg(*args) for args in _all_args]
-ALL_ARGS = ArgsList(_args)
-
-BBOX_SORTBY = [
-    "None",
-    "Position (left to right)",
-    "Position (center to edge)",
-    "Area (large to small)",
-]
-
+BBOX_SORTBY = ["None", "Position (left to right)", "Position (center to edge)", "Area (large to small)"]
 MASK_MERGE_INVERT = ["None", "Merge", "Merge and Invert"]
-
-_script_default = (
-    "dynamic_prompting",
-    "dynamic_thresholding",
-    "wildcard_recursive",
-    "wildcards",
-    "lora_block_weight",
-    "negpip",
-)
-SCRIPT_DEFAULT = ",".join(sorted(_script_default))
-
-_builtin_script = ("soft_inpainting", "hypertile_script")
-BUILTIN_SCRIPT = ",".join(sorted(_builtin_script))
+SCRIPT_DEFAULT = ",".join(sorted(("dynamic_prompting", "dynamic_thresholding", "wildcard_recursive", "wildcards", "lora_block_weight", "negpip")))
+BUILTIN_SCRIPT = ",".join(("soft_inpainting", "hypertile_script"))
 
 
 class InpaintBBoxMatchMode(Enum):
@@ -234,8 +181,4 @@ class InpaintBBoxMatchMode(Enum):
     FREE = "Free"
 
 
-INPAINT_BBOX_MATCH_MODES = [
-    InpaintBBoxMatchMode.OFF.value,
-    InpaintBBoxMatchMode.STRICT.value,
-    InpaintBBoxMatchMode.FREE.value,
-]
+INPAINT_BBOX_MATCH_MODES = [m.value for m in InpaintBBoxMatchMode]
