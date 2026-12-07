@@ -215,7 +215,6 @@ def test_webui_job_does_not_install_torch_or_full_backend_requirements():
         ("webui/vite.config.ts", True, True),
         ("webui/tools/dump_schemas.py", True, True),
         ("webui/tools/nested/helper.py", True, True),
-        ("webui/tools/react-remove-scroll-bar.LICENSE.txt", True, True),
         ("webui/tools/shadcn-ui.LICENSE.txt", True, True),
         ("docs/remi-webui/frontend.md", True, True),
         ("tools/check.sh", True, True),
@@ -237,7 +236,7 @@ def test_upstream_crlf_manifest_and_webui_licenses_match_python_filter():
     assert not missed, f"upstream_crlf.txt entries missed by python filter: {missed}"
 
     licenses = sorted(f"webui/tools/{path.name}" for path in (ROOT / "webui" / "tools").glob("*.LICENSE.txt"))
-    assert "webui/tools/react-remove-scroll-bar.LICENSE.txt" in licenses
+    assert "webui/tools/shadcn-ui.LICENSE.txt" in licenses
     for rel_path in licenses:
         assert _matches_any(filters["python"], rel_path), rel_path
         assert _matches_any(filters["webui"], rel_path), rel_path

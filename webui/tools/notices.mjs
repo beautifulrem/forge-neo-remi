@@ -70,12 +70,6 @@ export function runtimeDependencies(manifest) {
 const LICENSE_FILE = /^(?:third-party-)?(?:licen[cs]e|copying|notice)(?:[.-].*)?$/i
 
 /**
- * Packages whose npm release leaves out the license file their repository has: its text, vendored
- * beside this file (react-remove-scroll-bar: github.com/theKashey/react-remove-scroll-bar, LICENSE).
- */
-const VENDORED_LICENSES = { "react-remove-scroll-bar": "react-remove-scroll-bar.LICENSE.txt" }
-
-/**
  * Name, version, license and license texts of each package the bundle uses, sorted by name.
  * `modules`: the app's `node_modules`, where the bundler's own helpers are found (bundlerPackage).
  */
@@ -104,8 +98,6 @@ export async function collectNotices(ids, { modules } = {}) {
       const text = (await readFile(path.join(root, name), "utf8")).trim()
       texts.push(bundlers.has(root) ? ownLicense(text) : text)
     }
-    const vendored = VENDORED_LICENSES[manifest.name]
-    if (texts.length === 0 && vendored) texts.push((await readFile(path.join(import.meta.dirname, vendored), "utf8")).trim())
     const license = typeof manifest.license === "string" ? manifest.license : (manifest.license?.type ?? "see the text below")
     packages.set(key, { name: manifest.name, version: manifest.version, license, texts })
   }

@@ -1,5 +1,5 @@
 /** Ctrl/Cmd+K command palette (lazy chunk). */
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { type RefObject, useId, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Search } from "@/components/icons"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -50,23 +50,17 @@ function filterAndGroup(commands: Command[], query: string, t: (key: string) => 
   return { groups, flat }
 }
 
-function CommandPaletteBody({ onClose }: { onClose: () => void }) {
+function CommandPaletteBody({ onClose, inputRef }: { onClose: () => void; inputRef: RefObject<HTMLInputElement | null> }) {
   const { t } = useTranslation()
   const sources = useCommands((s) => s.sources)
   const [query, setQuery] = useState("")
   const [activeIndex, setActiveIndex] = useState(0)
   const listId = useId()
-  const inputRef = useRef<HTMLInputElement>(null)
   const itemRefs = useRef<(HTMLDivElement | null)[]>([])
 
   const allCommands = useMemo(() => Object.values(sources).flat(), [sources])
   const { groups, flat } = useMemo(() => filterAndGroup(allCommands, query, t), [allCommands, query, t])
   const clampedIndex = flat.length === 0 ? -1 : Math.min(activeIndex, flat.length - 1)
-
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => inputRef.current?.focus())
-    return () => cancelAnimationFrame(raf)
-  }, [])
 
   const scrollOptionIntoView = (index: number) => {
     itemRefs.current[index]?.scrollIntoView?.({ block: "nearest" })
@@ -116,7 +110,6 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
         <InputGroup className="h-8! rounded-md! border-transparent bg-field shadow-none! *:data-[slot=input-group-addon]:pl-2!">
           <input
             ref={inputRef}
-            autoFocus
             type="text"
             role="combobox"
             aria-expanded={true}
@@ -204,6 +197,7 @@ export default function CommandPalette() {
   const { t } = useTranslation()
   const open = useCommands((s) => s.palette)
   const setOpen = useCommands((s) => s.setPalette)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -216,8 +210,9 @@ export default function CommandPalette() {
       <DialogContent
         className="top-1/3 flex max-h-[calc(200%/3_-_1rem_-_env(safe-area-inset-bottom))] translate-y-0 flex-col overflow-hidden rounded-xl! p-0 sm:max-w-lg"
         showCloseButton={false}
+        initialFocus={inputRef}
       >
-        {open ? <CommandPaletteBody onClose={() => setOpen(false)} /> : null}
+        {open ? <CommandPaletteBody onClose={() => setOpen(false)} inputRef={inputRef} /> : null}
       </DialogContent>
     </Dialog>
   )
