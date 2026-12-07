@@ -18,8 +18,7 @@ import { findTag, parsePrompt, tagKey, toggleTag } from "../chips/parse"
 import { toolKeys } from "../queries"
 import { groupTagText, type PanelProps } from "./helpers"
 import { PanelHeader, SearchBox } from "./panel"
-import { LoadFailed } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
+import { QueryState } from "@/components/LoadFailed"
 
 type FlatTag = { tag: string; label: string | null; group: string; color: string | null }
 
@@ -55,7 +54,6 @@ export default function GroupsPanel({ value, setValue, disabled, config }: Panel
   const { t } = useTranslation()
   const locale = toServerLocale(useLocale((state) => state.locale))
   const groups = useQuery({ queryKey: toolKeys.groups(locale), queryFn: ({ signal }) => promptToolsApi.groups(locale, signal), staleTime: Infinity })
-  const failure = useLoadFailure(groups)
   const [category, setCategory] = useState(0)
   const [query, setQuery] = useState("")
   const search = useDeferredValue(query.trim())
@@ -82,58 +80,64 @@ export default function GroupsPanel({ value, setValue, disabled, config }: Panel
       <PanelHeader title={t("Quick tags")}>
         <SearchBox value={query} onChange={setQuery} placeholder={t("Search tags")} className="w-44" />
       </PanelHeader>
-      {failure ? (
-        <LoadFailed className="justify-center px-3" error={failure.error} retrying={failure.retrying} onRetry={() => void groups.refetch()} />
-      ) : groups.isPending ? (
-        <div className="flex h-40 items-center justify-center">
-          <Spinner aria-label={t("Loading")} />
-        </div>
-      ) : categories.length === 0 ? (
-        <Empty className="py-8">
-          <EmptyHeader>
-            <EmptyTitle>{t("No tag groups")}</EmptyTitle>
-            <EmptyDescription>{t("Add YAML files to the group_tags folder of the prompt tools extension.")}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : found ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {found.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">{t("No tags match “{{query}}”", { query: search })}</p>
-          ) : (
-            <ul className="flex flex-wrap gap-1.5" aria-label={t("Search results")}>
-              {found.map((item) => (
-                <li key={`${item.group}:${item.tag}`} className="max-w-full" title={item.group}>
-                  <TagButton item={item} pressed={isIn(item.tag)} disabled={disabled} onToggle={() => toggle(item.tag)} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ) : (
-        <>
-          <CategoryStrip categories={categories} current={current} onSelect={setCategory} />
-          <div role="tabpanel" aria-label={current?.name} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-            {current?.groups.map((group) => (
-              <section key={group.name} aria-label={group.name} className="space-y-1.5">
-                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-                  <span aria-hidden className="size-2 rounded-full bg-muted-foreground/40" style={group.color ? { background: group.color } : undefined} />
-                  {group.name}
-                </h3>
-                <ul className="flex flex-wrap gap-1.5">
-                  {group.tags.map((tag) => {
-                    const item = { tag: tag.tag, label: tag.label ?? null, group: group.name, color: group.color ?? null }
-                    return (
-                      <li key={tag.tag} className="max-w-full">
-                        <TagButton item={item} pressed={isIn(tag.tag)} disabled={disabled} onToggle={() => toggle(tag.tag)} />
-                      </li>
-                    )
-                  })}
-                </ul>
-              </section>
-            ))}
+      <QueryState
+        query={groups}
+        className="justify-center px-3"
+        loading={
+          <div className="flex h-40 items-center justify-center">
+            <Spinner aria-label={t("Loading")} />
           </div>
-        </>
-      )}
+        }
+      >
+        {() =>
+          categories.length === 0 ? (
+            <Empty className="py-8">
+              <EmptyHeader>
+                <EmptyTitle>{t("No tag groups")}</EmptyTitle>
+                <EmptyDescription>{t("Add YAML files to the group_tags folder of the prompt tools extension.")}</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : found ? (
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {found.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">{t("No tags match “{{query}}”", { query: search })}</p>
+              ) : (
+                <ul className="flex flex-wrap gap-1.5" aria-label={t("Search results")}>
+                  {found.map((item) => (
+                    <li key={`${item.group}:${item.tag}`} className="max-w-full" title={item.group}>
+                      <TagButton item={item} pressed={isIn(item.tag)} disabled={disabled} onToggle={() => toggle(item.tag)} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <>
+              <CategoryStrip categories={categories} current={current} onSelect={setCategory} />
+              <div role="tabpanel" aria-label={current?.name} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+                {current?.groups.map((group) => (
+                  <section key={group.name} aria-label={group.name} className="space-y-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                      <span aria-hidden className="size-2 rounded-full bg-muted-foreground/40" style={group.color ? { background: group.color } : undefined} />
+                      {group.name}
+                    </h3>
+                    <ul className="flex flex-wrap gap-1.5">
+                      {group.tags.map((tag) => {
+                        const item = { tag: tag.tag, label: tag.label ?? null, group: group.name, color: group.color ?? null }
+                        return (
+                          <li key={tag.tag} className="max-w-full">
+                            <TagButton item={item} pressed={isIn(tag.tag)} disabled={disabled} onToggle={() => toggle(tag.tag)} />
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            </>
+          )
+        }
+      </QueryState>
     </div>
   )
 }

@@ -24,8 +24,7 @@ import { useScrollFade } from "@/lib/use-scroll-fade"
 import { cn } from "@/lib/utils"
 import { adminErrorMessage, backupDiffers, type ConfigStateDetail, formatDate } from "./extensions-model"
 import { extensionKeys, stateQuery, statesQuery } from "./queries"
-import { LoadFailed } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
+import { QueryState } from "@/components/LoadFailed"
 
 type Repo = { commit_hash?: string | null; commit_url?: string | null; branch?: string | null; remote?: string | null; enabled?: boolean } | null | undefined
 
@@ -114,13 +113,11 @@ function StateDetail({ detail }: { detail: ConfigStateDetail }) {
 export function BackupView({ access }: { access: boolean }) {
   const { t, i18n } = useTranslation()
   const states = useQuery(statesQuery)
-  const statesFailure = useLoadFailure(states)
   const [selected, setSelected] = useState<string | null>(null)
   const [name, setName] = useState("")
   const [confirm, setConfirm] = useState<"restore" | "delete" | null>(null)
   const current = selected ?? states.data?.[0]?.id ?? null
   const detail = useQuery({ ...stateQuery(current ?? ""), enabled: current !== null })
-  const detailFailure = useLoadFailure(detail)
 
   const save = useMutation({
     mutationFn: () => api.extensions.states.save(name.trim()),
@@ -167,48 +164,48 @@ export function BackupView({ access }: { access: boolean }) {
             {t("Back up")}
           </Button>
         </form>
-        {statesFailure ? (
-          <LoadFailed error={statesFailure.error} retrying={statesFailure.retrying} message={adminErrorMessage(statesFailure.error, t)} onRetry={() => void states.refetch()} />
-        ) : !states.data ? (
-          <Skeleton className="h-40 w-full" />
-        ) : states.data.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("No backups yet. One is made before every update.")}</p>
-        ) : (
-          // one tab stop: the selected backup; the arrow keys, Home and End move the selection (a listbox's keys)
-          <ul role="listbox" aria-label={t("Backups")} className="flex max-h-[60dvh] flex-col gap-0.5 overflow-y-auto rounded-md bg-card p-1">
-            {states.data.map((state, index) => (
-              <li
-                key={state.id}
-                role="option"
-                aria-selected={state.id === current}
-                tabIndex={state.id === current ? 0 : -1}
-                onClick={() => setSelected(state.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault()
-                    setSelected(state.id)
-                    return
-                  }
-                  const last = states.data.length - 1
-                  const target = { ArrowDown: Math.min(last, index + 1), ArrowUp: Math.max(0, index - 1), Home: 0, End: last }[event.key]
-                  if (target === undefined) return
-                  event.preventDefault()
-                  setSelected(states.data[target]!.id)
-                  const options = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role=option]")
-                  options?.[target]?.focus()
-                }}
-                // a tone and an inset edge: the tone alone is too close to the card (frontend.md); rounded-sm inside
-                // the list's rounded-md and p-1
-                className="cursor-default rounded-sm px-3 py-2 outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-focus-ring aria-selected:bg-accent aria-selected:inset-ring aria-selected:inset-ring-muted-foreground"
-              >
-                <p className="truncate text-sm font-medium" title={state.name}>{state.name}</p>
-                <p className="text-xs text-muted-foreground tabular-nums">
-                  {state.created_at ? new Date(state.created_at).toLocaleString(i18n.language) : ""} · {t("Extensions: {{count}}", { count: state.extensions })}
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
+        <QueryState query={states} message={(err) => adminErrorMessage(err, t)} loading={<Skeleton className="h-40 w-full" />}>
+          {() =>
+            !states.data || states.data.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t("No backups yet. One is made before every update.")}</p>
+            ) : (
+              // one tab stop: the selected backup; the arrow keys, Home and End move the selection (a listbox's keys)
+              <ul role="listbox" aria-label={t("Backups")} className="flex max-h-[60dvh] flex-col gap-0.5 overflow-y-auto rounded-md bg-card p-1">
+                {states.data.map((state, index) => (
+                  <li
+                    key={state.id}
+                    role="option"
+                    aria-selected={state.id === current}
+                    tabIndex={state.id === current ? 0 : -1}
+                    onClick={() => setSelected(state.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault()
+                        setSelected(state.id)
+                        return
+                      }
+                      const last = states.data.length - 1
+                      const target = { ArrowDown: Math.min(last, index + 1), ArrowUp: Math.max(0, index - 1), Home: 0, End: last }[event.key]
+                      if (target === undefined) return
+                      event.preventDefault()
+                      setSelected(states.data[target]!.id)
+                      const options = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role=option]")
+                      options?.[target]?.focus()
+                    }}
+                    // a tone and an inset edge: the tone alone is too close to the card (frontend.md); rounded-sm inside
+                    // the list's rounded-md and p-1
+                    className="cursor-default rounded-sm px-3 py-2 outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-focus-ring aria-selected:bg-accent aria-selected:inset-ring aria-selected:inset-ring-muted-foreground"
+                  >
+                    <p className="truncate text-sm font-medium" title={state.name}>{state.name}</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {state.created_at ? new Date(state.created_at).toLocaleString(i18n.language) : ""} · {t("Extensions: {{count}}", { count: state.extensions })}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        </QueryState>
       </div>
       <div className="min-w-0">
         {current === null ? (
@@ -221,31 +218,35 @@ export function BackupView({ access }: { access: boolean }) {
               <EmptyDescription>{t("A backup records the commit of every extension, so a bad update can be undone.")}</EmptyDescription>
             </EmptyHeader>
           </Empty>
-        ) : detailFailure ? (
-          <LoadFailed error={detailFailure.error} retrying={detailFailure.retrying} message={adminErrorMessage(detailFailure.error, t)} onRetry={() => void detail.refetch()} />
-        ) : !detail.data ? (
-          <Skeleton className="h-64 w-full" />
         ) : (
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <h2 className="truncate text-[0.9375rem] font-semibold" title={detail.data.name}>{detail.data.name}</h2>
-                <p className="text-xs text-muted-foreground">{formatDate(detail.data.created_at, i18n.language)}</p>
-              </div>
-              <Button variant="secondary" disabled={!access} onClick={() => setConfirm("restore")}>
-                <RotateCcw aria-hidden />
-                {t("Restore extensions")}
-              </Button>
-              <Button variant="ghost" size="icon" aria-label={t("Delete this backup")} disabled={!access || remove.isPending} onClick={() => setConfirm("delete")}>
-                <Trash2 />
-              </Button>
-            </div>
-            <StateDetail detail={detail.data} />
-            <p className="flex items-start gap-2 text-xs text-muted-foreground">
-              <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-              {t("The WebUI commit is shown for reference: restoring never resets the WebUI itself. Update it with git from its folder.")}
-            </p>
-          </div>
+          <QueryState query={detail} message={(err) => adminErrorMessage(err, t)} loading={<Skeleton className="h-64 w-full" />}>
+            {() =>
+              detail.data ? (
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="truncate text-[0.9375rem] font-semibold" title={detail.data.name}>{detail.data.name}</h2>
+                      <p className="text-xs text-muted-foreground">{formatDate(detail.data.created_at, i18n.language)}</p>
+                    </div>
+                    <Button variant="secondary" disabled={!access} onClick={() => setConfirm("restore")}>
+                      <RotateCcw aria-hidden />
+                      {t("Restore extensions")}
+                    </Button>
+                    <Button variant="ghost" size="icon" aria-label={t("Delete this backup")} disabled={!access || remove.isPending} onClick={() => setConfirm("delete")}>
+                      <Trash2 />
+                    </Button>
+                  </div>
+                  <StateDetail detail={detail.data} />
+                  <p className="flex items-start gap-2 text-xs text-muted-foreground">
+                    <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                    {t("The WebUI commit is shown for reference: restoring never resets the WebUI itself. Update it with git from its folder.")}
+                  </p>
+                </div>
+              ) : (
+                <Skeleton className="h-64 w-full" />
+              )
+            }
+          </QueryState>
         )}
       </div>
       <ConfirmDialogView

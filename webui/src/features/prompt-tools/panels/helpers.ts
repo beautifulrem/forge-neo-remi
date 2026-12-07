@@ -1,5 +1,8 @@
 /** Helpers and props of the prompt tools panels. */
+import { toast } from "sonner"
+import { formatShortcut } from "@/app/commands"
 import type { PromptKind } from "@/features/prompt-editor/facets"
+import { t as translate } from "@/i18n"
 import type { PromptToolsConfig, TagSettings } from "../api"
 import { tagText } from "../completion/insert"
 
@@ -54,4 +57,10 @@ export function appendText(current: string, text: string): string {
 /** A quick-group tag as it is written into the prompt, like an accepted completion (`hanten_(clothes)` → `hanten \(clothes\)`). */
 export function groupTagText(tag: string, settings: TagSettings): string {
   return tagText({ text: tag, type: "tag", category: null }, settings)
+}
+
+export function notifyPromptReplaced() {
+  toast.success(translate("Prompt replaced"), {
+    description: translate("Undo with {{keys}} in the editor.", { keys: formatShortcut("Mod+Z") }),
+  })
 }

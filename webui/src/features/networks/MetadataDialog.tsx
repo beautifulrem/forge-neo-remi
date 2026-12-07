@@ -8,29 +8,24 @@ import { useQuery } from "@tanstack/react-query"
 import { ChevronDown, Copy } from "@/components/icons"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import type { NetworkItem, NetworkMeta } from "@/api/types"
+import { QueryState } from "@/components/LoadFailed"
+import { SearchInput } from "@/components/SearchInput"
 import { Badge } from "@/components/ui/badge"
-import { t as translate } from "@/i18n"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { SearchInput } from "@/components/SearchInput"
 import { Skeleton } from "@/components/ui/skeleton"
-import { copyText } from "@/features/gallery/files"
+import { copyWithToast } from "@/features/gallery/files"
 import { formatBytes } from "@/features/model-bar/model-options"
+import { t as translate } from "@/i18n"
 import { useArchLabel } from "./labels"
 import { Preview } from "./NetworkCard"
 import { metaQuery } from "./queries"
 import { TagChips } from "./TagChips"
 import { escapeTag } from "./tags"
-import { LoadFailed } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
 
-async function copy(text: string, what: string) {
-  if (await copyText(text)) toast.success(what)
-  else toast.error(translate("Could not copy to the clipboard"))
-}
+const copy = (text: string, what: string) => copyWithToast(text, what, translate("Could not copy to the clipboard"))
 
 type Training = Record<string, unknown>
 
@@ -207,7 +202,12 @@ function Body({ meta }: { meta: NetworkMeta }) {
 export function MetadataDialog({ item, open, onOpenChange }: { item: NetworkItem | null; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation()
   const meta = useQuery({ ...metaQuery(item?.kind ?? "", item?.name ?? ""), enabled: Boolean(item && open) })
-  const failure = useLoadFailure(meta)
+  const skeleton = (
+    <div className="flex flex-col gap-3" aria-busy="true">
+      <Skeleton className="h-32 w-full" />
+      <Skeleton className="h-24 w-full" />
+    </div>
+  )
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[min(calc(88dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)),52rem)] flex-col gap-4 sm:max-w-3xl">
@@ -218,16 +218,9 @@ export function MetadataDialog({ item, open, onOpenChange }: { item: NetworkItem
           <DialogDescription>{t("File information, training details and dataset tags")}</DialogDescription>
         </DialogHeader>
         <div className="-mx-4 min-h-0 flex-1 overflow-y-auto px-4 pb-1">
-          {failure ? (
-            <LoadFailed error={failure.error} retrying={failure.retrying} onRetry={() => void meta.refetch()} />
-          ) : meta.data ? (
-            <Body meta={meta.data} />
-          ) : (
-            <div className="flex flex-col gap-3" aria-busy="true">
-              <Skeleton className="h-32 w-full" />
-              <Skeleton className="h-24 w-full" />
-            </div>
-          )}
+          <QueryState query={meta} loading={skeleton}>
+            {() => (meta.data ? <Body meta={meta.data} /> : skeleton)}
+          </QueryState>
         </div>
       </DialogContent>
     </Dialog>

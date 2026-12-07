@@ -23,7 +23,6 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Progress } from "@/components/ui/progress"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { requestServerCommand, runServerCommandAfterApply } from "@/features/server-control/server-control"
 import { useUnsaved } from "@/features/server-control/unsaved"
@@ -45,7 +44,7 @@ import {
 } from "./extensions-model"
 import { extensionKeys, installedQuery } from "./queries"
 import { checkForUpdates, stopUpdateCheck, useUpdateCheck } from "./update-check"
-import { LoadFailed } from "@/components/LoadFailed"
+import { LoadFailed, SkeletonRows } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
 import { usePinnedBar } from "@/lib/use-pinned-bar"
 
@@ -308,15 +307,7 @@ export function InstalledView() {
 
   // a failed refetch keeps the list on screen; only a first load that failed has nothing to show
   if (failure) return <LoadFailed error={failure.error} retrying={failure.retrying} message={adminErrorMessage(failure.error, t)} onRetry={() => void list.refetch()} />
-  if (list.isPending) {
-    return (
-      <div className="flex flex-col gap-2" aria-busy="true">
-        {Array.from({ length: 6 }, (_, i) => (
-          <Skeleton key={i} className="h-14 w-full" />
-        ))}
-      </div>
-    )
-  }
+  if (list.isPending) return <SkeletonRows count={6} />
 
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   const visible = terms.length ? items.filter((ext) => terms.every((term) => `${ext.name} ${ext.remote ?? ""}`.toLowerCase().includes(term))) : items

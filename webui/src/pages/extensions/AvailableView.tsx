@@ -15,7 +15,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { queryClient } from "@/api/queries"
-import { LoadFailed } from "@/components/LoadFailed"
+import { LoadFailed, SkeletonRows } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
 import { SearchInput } from "@/components/SearchInput"
 import { Segmented } from "@/components/Segmented"
@@ -314,11 +314,7 @@ export function AvailableView() {
       ) : indexFailure ? (
         <LoadFailed error={indexFailure.error} retrying={indexFailure.retrying} message={adminErrorMessage(indexFailure.error, t)} onRetry={() => void index.refetch()} />
       ) : !index.data ? (
-        <div className="flex flex-col gap-2" aria-busy="true">
-          {Array.from({ length: 5 }, (_, i) => (
-            <Skeleton key={i} className="h-20 w-full" />
-          ))}
-        </div>
+        <SkeletonRows count={5} rowClassName="h-20 w-full" />
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">

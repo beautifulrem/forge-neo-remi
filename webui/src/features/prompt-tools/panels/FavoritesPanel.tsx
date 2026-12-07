@@ -4,11 +4,11 @@
  * create / rename / delete collections; export and import as JSON.
  */
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query"
-import { formatShortcut } from "@/app/commands"
-import { ArrowUp, Check, Download, FolderInput, FolderPlus, ListPlus, Pencil, Plus, Trash2, Upload, X } from "@/components/icons"
-import { useRef, useState } from "react"
+import { ArrowUp, Download, FolderInput, FolderPlus, ListPlus, Pencil, Plus, Trash2, Upload } from "@/components/icons"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
+import { useFilePicker } from "@/components/use-file-picker"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -19,18 +19,13 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { Input } from "@/components/ui/input"
 import { OptionSelect } from "@/components/ui/select"
-import { Spinner } from "@/components/ui/spinner"
+import { failureText } from "@/features/errors/error-text"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { type Collection, type Favorite, type FavoriteKind, type FavoritesExport, promptToolsApi } from "../api"
 import { toolKeys } from "../queries"
-import { appendText, type PanelProps } from "./helpers"
-import { PanelAction as Action, PanelHeader, SearchBox } from "./panel"
-import { LoadFailed } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
-import { failureText } from "@/features/errors/error-text"
+import { appendText, notifyPromptReplaced, type PanelProps } from "./helpers"
+import { InlineConfirm, InlineNameForm, PagedPanelBody, PanelAction as Action, PanelHeader, SearchBox } from "./panel"
 
 /** Every collection, the unsorted favorites, or a collection id. */
 type Filter = string
@@ -45,46 +40,9 @@ function collectionQuery(filter: Filter): string | undefined {
   return filter === ALL ? undefined : filter === UNSORTED ? "" : filter
 }
 
-function NameForm({ initial, label, onSave, onCancel }: { initial: string; label: string; onSave: (name: string) => void; onCancel: () => void }) {
-  const { t } = useTranslation()
-  const [name, setName] = useState(initial)
-  return (
-    <form
-      className="flex min-w-0 flex-1 items-center gap-1"
-      onSubmit={(event) => {
-        event.preventDefault()
-        onSave(name.trim())
-      }}
-    >
-      <Input
-        autoFocus
-        value={name}
-        maxLength={200}
-        aria-label={label}
-        placeholder={label}
-        className="h-7 text-xs"
-        onChange={(event) => setName(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.stopPropagation()
-            onCancel()
-          }
-        }}
-      />
-      <Action label={t("Save")} onClick={() => onSave(name.trim())}>
-        <Check />
-      </Action>
-      <Action label={t("Cancel")} onClick={onCancel}>
-        <X />
-      </Action>
-    </form>
-  )
-}
-
 export default function FavoritesPanel({ value, setValue, kind, disabled, close }: PanelProps) {
   const { t } = useTranslation()
   const client = useQueryClient()
-  const fileInput = useRef<HTMLInputElement>(null)
   const [filter, setFilter] = useState<Filter>(ALL)
   const [query, setQuery] = useState("")
   const search = useDebouncedValue(query.trim(), 250)
@@ -103,7 +61,6 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     staleTime: 10_000,
   })
-  const failure = useLoadFailure(favorites)
   const list: Collection[] = collections.data ?? []
   const named = list.filter((collection) => collection.id)
   const current = named.find((collection) => collection.id === filter)
@@ -136,7 +93,7 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
     if (item.kind === "tags") setValue(appendText(value, item.text))
     else {
       setValue(item.text)
-      toast.success(t("Prompt replaced"), { description: t("Undo with {{keys}} in the editor.", { keys: formatShortcut("Mod+Z") }) })
+      notifyPromptReplaced()
     }
     close()
   }
@@ -162,6 +119,7 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
       toast.error(t("Could not import favorites"), { description: failureText(error) })
     }
   }
+  const importPicker = useFilePicker((file) => void importFile(file), { accept: "application/json,.json" })
 
   return (
     <div className="flex max-h-[inherit] min-h-0 flex-col">
@@ -175,26 +133,16 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
         >
           <Download />
         </a>
-        <Action label={t("Import favorites")} onClick={() => fileInput.current?.click()}>
+        <Action label={t("Import favorites")} onClick={importPicker.open}>
           <Upload />
         </Action>
-        <input
-          ref={fileInput}
-          type="file"
-          accept="application/json,.json"
-          hidden
-          onChange={(event) => {
-            const file = event.target.files?.[0]
-            event.target.value = ""
-            if (file) void importFile(file)
-          }}
-        />
+        {importPicker.input}
       </PanelHeader>
 
       <div className="flex flex-col gap-2 border-b px-3 py-2">
         <div className="flex items-center gap-1.5">
           {collectionForm ? (
-            <NameForm
+            <InlineNameForm
               initial={collectionForm === "rename" ? (current?.name ?? "") : ""}
               label={collectionForm === "rename" ? t("Collection name") : t("New collection")}
               onCancel={() => setCollectionForm(null)}
@@ -211,23 +159,17 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
               }}
             />
           ) : confirmDelete && current ? (
-            <span role="alert" className="flex min-w-0 flex-1 items-center gap-1 text-xs">
-              <span className="min-w-0 flex-1 truncate text-muted-foreground">{t("Delete “{{name}}” and its {{count}} favorites?", { name: current.name, count: current.count })}</span>
-              <Button variant="ghost" size="xs" onClick={() => setConfirmDelete(false)}>
-                {t("Cancel")}
-              </Button>
-              <Button
-                variant="destructive"
-                size="xs"
-                onClick={() => {
-                  setConfirmDelete(false)
-                  setFilter(ALL)
-                  void attempt(() => promptToolsApi.collections.remove(current.id!))
-                }}
-              >
-                {t("Delete")}
-              </Button>
-            </span>
+            <InlineConfirm
+              truncate
+              message={t("Delete “{{name}}” and its {{count}} favorites?", { name: current.name, count: current.count })}
+              confirmLabel={t("Delete")}
+              onCancel={() => setConfirmDelete(false)}
+              onConfirm={() => {
+                setConfirmDelete(false)
+                setFilter(ALL)
+                void attempt(() => promptToolsApi.collections.remove(current.id!))
+              }}
+            />
           ) : (
             <>
               <OptionSelect<Filter>
@@ -263,106 +205,87 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {failure ? (
-          <LoadFailed className="justify-center px-3" error={failure.error} retrying={failure.retrying} onRetry={() => void favorites.refetch()} />
-        ) : favorites.isPending ? (
-          <div className="flex h-32 items-center justify-center">
-            <Spinner aria-label={t("Loading")} />
-          </div>
-        ) : items.length === 0 ? (
-          <Empty className="py-8">
-            <EmptyHeader>
-              <EmptyTitle>{search ? t("No favorites match “{{query}}”", { query: search }) : t("No favorites here yet")}</EmptyTitle>
-              {search ? null : <EmptyDescription>{t("Save the current prompt, or star a tag or a history entry.")}</EmptyDescription>}
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <ul className="divide-y" aria-label={t("Favorites")}>
-            {items.map((item, index) => (
-              <li key={item.id} className="group/item px-2 py-1.5 hover:bg-muted/50 focus-within:bg-muted/50">
-                {editing === item.id ? (
-                  <NameForm
-                    initial={item.name}
-                    label={t("Name")}
-                    onCancel={() => setEditing(null)}
-                    onSave={(name) => {
-                      setEditing(null)
-                      void attempt(() => promptToolsApi.favorites.update(item.id, { name }))
-                    }}
-                  />
-                ) : (
-                  <div className="flex items-start gap-1">
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => use(item)}
-                      title={item.kind === "tags" ? t("Add to the prompt") : t("Use this prompt")}
-                      className="min-w-0 flex-1 rounded-md px-1 py-0.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-focus-ring disabled:opacity-50"
-                    >
-                      <span className="flex items-center gap-1.5">
-                        {item.name ? <span title={item.name} className="truncate text-xs font-semibold">{item.name}</span> : null}
-                        {item.kind === "tags" ? <span className="rounded bg-muted px-1 text-[0.625rem] font-medium text-muted-foreground">{t("Tags")}</span> : null}
-                      </span>
-                      <span title={item.text} className="line-clamp-3 text-xs break-words whitespace-pre-wrap">{item.text}</span>
-                    </button>
-                    <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/item:opacity-100 group-focus-within/item:opacity-100 pointer-coarse:opacity-100">
-                      {item.kind !== "tags" ? (
-                        <Action label={t("Append to the prompt")} disabled={disabled} onClick={() => setValue(appendText(value, item.text))}>
-                          <ListPlus />
-                        </Action>
-                      ) : null}
-                      {filter !== ALL && !search && index > 0 ? (
-                        <Action label={t("Move up")} onClick={() => moveUp(item, index)}>
-                          <ArrowUp />
-                        </Action>
-                      ) : null}
-                      <Action label={t("Rename")} onClick={() => setEditing(item.id)}>
-                        <Pencil />
-                      </Action>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={t("Move to a collection")} title={t("Move to a collection")} />}>
-                          <FolderInput />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-52">
-                          <DropdownMenuGroup>
-                            <DropdownMenuLabel>{t("Move to a collection")}</DropdownMenuLabel>
-                            <DropdownMenuRadioGroup
-                              value={item.collection_id ?? NO_COLLECTION}
-                              onValueChange={(next: string) => {
-                                const target = next === NO_COLLECTION ? null : next
-                                if (target !== item.collection_id) void attempt(() => promptToolsApi.favorites.update(item.id, { collection_id: target }))
-                              }}
-                            >
-                              <DropdownMenuRadioItem value={NO_COLLECTION}>{t("Unsorted")}</DropdownMenuRadioItem>
-                              {named.map((collection) => (
-                                <DropdownMenuRadioItem key={collection.id} value={collection.id!}>
-                                  <span title={collection.name} className="truncate">{collection.name}</span>
-                                </DropdownMenuRadioItem>
-                              ))}
-                            </DropdownMenuRadioGroup>
-                          </DropdownMenuGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                      <Action label={t("Delete")} onClick={() => void attempt(() => promptToolsApi.favorites.remove(item.id))}>
-                        <Trash2 />
-                      </Action>
-                    </div>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {favorites.hasNextPage ? (
-          <div className="flex justify-center p-2">
-            <Button variant="ghost" size="xs" onClick={() => void favorites.fetchNextPage()} disabled={favorites.isFetchingNextPage}>
-              {favorites.isFetchingNextPage ? <Spinner aria-label={t("Loading")} /> : null}
-              {t("Load more")}
-            </Button>
-          </div>
-        ) : null}
-      </div>
+      <PagedPanelBody
+        query={favorites}
+        empty={items.length === 0}
+        emptyTitle={search ? t("No favorites match “{{query}}”", { query: search }) : t("No favorites here yet")}
+        emptyDescription={search ? undefined : t("Save the current prompt, or star a tag or a history entry.")}
+        listLabel={t("Favorites")}
+      >
+        {items.map((item, index) => (
+          <li key={item.id} className="group/item px-2 py-1.5 hover:bg-muted/50 focus-within:bg-muted/50">
+            {editing === item.id ? (
+              <InlineNameForm
+                initial={item.name}
+                label={t("Name")}
+                onCancel={() => setEditing(null)}
+                onSave={(name) => {
+                  setEditing(null)
+                  void attempt(() => promptToolsApi.favorites.update(item.id, { name }))
+                }}
+              />
+            ) : (
+              <div className="flex items-start gap-1">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => use(item)}
+                  title={item.kind === "tags" ? t("Add to the prompt") : t("Use this prompt")}
+                  className="min-w-0 flex-1 rounded-md px-1 py-0.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-focus-ring disabled:opacity-50"
+                >
+                  <span className="flex items-center gap-1.5">
+                    {item.name ? <span title={item.name} className="truncate text-xs font-semibold">{item.name}</span> : null}
+                    {item.kind === "tags" ? <span className="rounded bg-muted px-1 text-[0.625rem] font-medium text-muted-foreground">{t("Tags")}</span> : null}
+                  </span>
+                  <span title={item.text} className="line-clamp-3 text-xs break-words whitespace-pre-wrap">{item.text}</span>
+                </button>
+                <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/item:opacity-100 group-focus-within/item:opacity-100 pointer-coarse:opacity-100">
+                  {item.kind !== "tags" ? (
+                    <Action label={t("Append to the prompt")} disabled={disabled} onClick={() => setValue(appendText(value, item.text))}>
+                      <ListPlus />
+                    </Action>
+                  ) : null}
+                  {filter !== ALL && !search && index > 0 ? (
+                    <Action label={t("Move up")} onClick={() => moveUp(item, index)}>
+                      <ArrowUp />
+                    </Action>
+                  ) : null}
+                  <Action label={t("Rename")} onClick={() => setEditing(item.id)}>
+                    <Pencil />
+                  </Action>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={t("Move to a collection")} title={t("Move to a collection")} />}>
+                      <FolderInput />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52">
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>{t("Move to a collection")}</DropdownMenuLabel>
+                        <DropdownMenuRadioGroup
+                          value={item.collection_id ?? NO_COLLECTION}
+                          onValueChange={(next: string) => {
+                            const target = next === NO_COLLECTION ? null : next
+                            if (target !== item.collection_id) void attempt(() => promptToolsApi.favorites.update(item.id, { collection_id: target }))
+                          }}
+                        >
+                          <DropdownMenuRadioItem value={NO_COLLECTION}>{t("Unsorted")}</DropdownMenuRadioItem>
+                          {named.map((collection) => (
+                            <DropdownMenuRadioItem key={collection.id} value={collection.id!}>
+                              <span title={collection.name} className="truncate">{collection.name}</span>
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <Action label={t("Delete")} onClick={() => void attempt(() => promptToolsApi.favorites.remove(item.id))}>
+                    <Trash2 />
+                  </Action>
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+      </PagedPanelBody>
     </div>
   )
 }

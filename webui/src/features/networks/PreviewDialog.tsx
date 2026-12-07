@@ -5,8 +5,8 @@
  * fresh: nothing picked, on the session's results when there are any.
  */
 import { useInfiniteQuery, useMutation } from "@tanstack/react-query"
-import { LoadFailed } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
+import { QueryState } from "@/components/LoadFailed"
+import { useFilePicker } from "@/components/use-file-picker"
 import { Check, ImageUp, Loader2 } from "@/components/icons"
 import { type KeyboardEvent, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -93,7 +93,6 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
   const session = useSession((s) => s.items)
   const [tab, setTab] = useState<string>("session")
   const [selected, setSelected] = useState<string | null>(null)
-  const file = useRef<HTMLInputElement>(null)
 
   // Every opening (for this or another item) starts fresh.
   const opening = open && item ? `${item.kind}:${item.name}` : null
@@ -107,7 +106,6 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
   }
 
   const gallery = useInfiniteQuery({ ...galleryQuery, enabled: open && tab === "gallery" })
-  const galleryFailure = useLoadFailure(gallery)
 
   const apply = useMutation({
     mutationFn: async (source: { fileId: string } | { file: File }) => {
@@ -123,6 +121,7 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
     onError: (error) => toast.error(t("Could not set the preview"), { description: failureText(error) }),
   })
 
+  const uploadPicker = useFilePicker((image) => apply.mutate({ file: image }), { accept: "image/*", testId: "preview-upload" })
   const galleryIds = (gallery.data?.pages ?? []).flatMap((page) => page.items).filter((output) => output.kind === "image").map((output) => output.id)
 
   return (
@@ -157,35 +156,42 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
             )}
           </TabsContent>
           <TabsContent value="gallery" className="max-h-[50dvh] overflow-y-auto">
-            {galleryFailure ? (
-              <LoadFailed error={galleryFailure.error} retrying={galleryFailure.retrying} message={t("Could not load the gallery")} onRetry={() => void gallery.refetch()} className="justify-center py-8" />
-            ) : gallery.isPending ? (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-2 p-1.5" aria-busy="true">
-                {Array.from({ length: 8 }, (_, i) => (
-                  <Skeleton key={i} className="aspect-square rounded-lg" />
-                ))}
-              </div>
-            ) : galleryIds.length ? (
-              <div className="flex flex-col gap-3">
-                <Thumbs ids={galleryIds} selected={selected} onSelect={setSelected} label={t("Image")} />
-                {gallery.isFetchNextPageError ? (
-                  // the pages shown stay; only the next one failed
-                  <LoadMoreStatus loading={gallery.isFetchingNextPage} failed onRetry={() => void gallery.fetchNextPage()} />
-                ) : gallery.hasNextPage ? (
-                  <Button variant="outline" size="sm" className="self-center" disabled={gallery.isFetchingNextPage} onClick={() => void gallery.fetchNextPage()}>
-                    {gallery.isFetchingNextPage ? <Loader2 className="animate-spin" aria-hidden /> : null}
-                    {t("Load more")}
-                  </Button>
-                ) : null}
-              </div>
-            ) : (
-              <Empty text={t("No saved images yet")} />
-            )}
+            <QueryState
+              query={gallery}
+              message={t("Could not load the gallery")}
+              className="justify-center py-8"
+              loading={
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-2 p-1.5" aria-busy="true">
+                  {Array.from({ length: 8 }, (_, i) => (
+                    <Skeleton key={i} className="aspect-square rounded-lg" />
+                  ))}
+                </div>
+              }
+            >
+              {() =>
+                galleryIds.length ? (
+                  <div className="flex flex-col gap-3">
+                    <Thumbs ids={galleryIds} selected={selected} onSelect={setSelected} label={t("Image")} />
+                    {gallery.isFetchNextPageError ? (
+                      // the pages shown stay; only the next one failed
+                      <LoadMoreStatus loading={gallery.isFetchingNextPage} failed onRetry={() => void gallery.fetchNextPage()} />
+                    ) : gallery.hasNextPage ? (
+                      <Button variant="outline" size="sm" className="self-center" disabled={gallery.isFetchingNextPage} onClick={() => void gallery.fetchNextPage()}>
+                        {gallery.isFetchingNextPage ? <Loader2 className="animate-spin" aria-hidden /> : null}
+                        {t("Load more")}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : (
+                  <Empty text={t("No saved images yet")} />
+                )
+              }
+            </QueryState>
           </TabsContent>
           <TabsContent value="upload">
             <button
               type="button"
-              onClick={() => file.current?.click()}
+              onClick={uploadPicker.open}
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => {
                 event.preventDefault()
@@ -197,18 +203,7 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
               {apply.isPending ? <Loader2 className="size-6 animate-spin" aria-hidden /> : <ImageUp className="size-6" aria-hidden />}
               {t("Drop an image here or click to choose one")}
             </button>
-            <input
-              ref={file}
-              type="file"
-              accept="image/*"
-              hidden
-              data-testid="preview-upload"
-              onChange={(event) => {
-                const image = event.target.files?.[0]
-                event.target.value = ""
-                if (image) apply.mutate({ file: image })
-              }}
-            />
+            {uploadPicker.input}
           </TabsContent>
         </Tabs>
         <DialogFooter>

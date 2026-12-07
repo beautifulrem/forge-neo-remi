@@ -12,26 +12,25 @@ import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
-import { modelsQuery, queryClient } from "@/api/queries"
+import { queryClient } from "@/api/queries"
 import type { NetworkItem, NetworkKind, NetworkMeta } from "@/api/types"
+import { QueryState } from "@/components/LoadFailed"
 import { SearchSelect } from "@/components/SearchSelect"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { NumberField } from "@/components/ui/number-field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
-import { copyText } from "@/features/gallery/files"
+import { failureText } from "@/features/errors/error-text"
+import { copyWithToast } from "@/features/gallery/files"
+import { ModulesChecklist } from "@/features/model-bar/ModelBar"
 import { fileName, PRESET_LABELS } from "@/features/model-bar/model-options"
 import { useArchLabel } from "./labels"
+import { type Draft, draftFrom, PREFERRED_WEIGHT_LIMIT, patchFrom } from "./metadata-draft"
 import { metaQuery, networkKeys } from "./queries"
 import { TagChips } from "./TagChips"
 import { hasTag, randomPrompt, toggleTag } from "./tags"
-import { type Draft, draftFrom, PREFERRED_WEIGHT_LIMIT, patchFrom } from "./metadata-draft"
-import { LoadFailed } from "@/components/LoadFailed"
-import { useLoadFailure } from "@/api/load-failure"
-import { failureText } from "@/features/errors/error-text"
 
 function Field({ id, label, info, children }: { id: string; label: string; info?: string; children: React.ReactNode }) {
   return (
@@ -52,13 +51,6 @@ function Field({ id, label, info, children }: { id: string; label: string; info?
 /** A checkpoint's preferred VAE / text encoders: checked modules replace the selection when the card loads the model. Exported for its tests. */
 export function PreferredModules({ id, value, onChange }: { id: string; value: string[]; onChange: (next: string[]) => void }) {
   const { t } = useTranslation()
-  const models = useQuery(modelsQuery)
-  const failure = useLoadFailure(models)
-  const listed = (models.data?.modules ?? [...(models.data?.vae ?? []), ...(models.data?.text_encoders ?? [])]).map((m) => ({ value: m.name, label: m.title ?? m.name }))
-  // chosen files that are no longer listed stay visible so they can be removed; they are marked
-  // missing only once the list has loaded (while it loads or after it failed, nothing is known)
-  const loaded = models.data !== undefined
-  const rows = [...value.filter((name) => !listed.some((m) => m.value === name)).map((name) => ({ value: name, label: name, missing: loaded })), ...listed.map((m) => ({ ...m, missing: false }))]
   const current = clientOption("forge_additional_modules").map(fileName)
   return (
     <div className="flex flex-col gap-1.5 sm:col-span-2">
@@ -73,24 +65,15 @@ export function PreferredModules({ id, value, onChange }: { id: string; value: s
           {t("Clear")}
         </Button>
       </div>
-      <div role="group" aria-labelledby={id} aria-describedby={`${id}-info`} className="flex max-h-40 flex-col gap-0.5 overflow-y-auto rounded-lg bg-background p-1">
-        {rows.map((m, index) => (
-          <div key={m.value} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent">
-            <Checkbox id={`${id}-${index}`} checked={value.includes(m.value)} onCheckedChange={(on) => onChange(on ? [...value, m.value] : value.filter((v) => v !== m.value))} />
-            <label htmlFor={`${id}-${index}`} className={m.missing ? "min-w-0 flex-1 truncate text-sm text-muted-foreground line-through" : "min-w-0 flex-1 truncate text-sm"} title={m.label}>
-              {m.label}
-            </label>
-          </div>
-        ))}
-        {failure ? (
-          <LoadFailed error={failure.error} retrying={failure.retrying} message={t("Could not load the models")} onRetry={() => void models.refetch()} className="justify-center px-2" />
-        ) : models.isPending ? (
-          // the list is on its way, not empty (the model bar's picker says the same)
-          <p role="status" className="px-2 py-3 text-center text-sm text-muted-foreground">{t("Loading…")}</p>
-        ) : rows.length === 0 ? (
-          <p className="px-2 py-3 text-center text-sm text-muted-foreground">{t("No modules found")}</p>
-        ) : null}
-      </div>
+      <ModulesChecklist
+        id={id}
+        selected={value}
+        onToggle={(name, on) => onChange(on ? [...value, name] : value.filter((v) => v !== name))}
+        ariaLabelledBy={id}
+        ariaDescribedBy={`${id}-info`}
+        centerFailure
+        className="max-h-40 rounded-lg bg-background p-1"
+      />
       <p id={`${id}-info`} className="text-xs text-muted-foreground">
         {t("Loading the checkpoint from its card also selects these (none: the selection is kept).")}
       </p>
@@ -217,7 +200,7 @@ function Editor({ meta, kind, onDone }: { meta: NetworkMeta; kind: NetworkKind; 
                 variant="ghost"
                 size="xs"
                 disabled={!random}
-                onClick={() => void copyText(random).then((ok) => (ok ? toast.success(t("Copied")) : toast.error(t("Could not copy to the clipboard"))))}
+                onClick={() => void copyWithToast(random, t("Copied"), t("Could not copy to the clipboard"))}
               >
                 <Copy aria-hidden />
                 {t("Copy")}
@@ -245,7 +228,13 @@ function Editor({ meta, kind, onDone }: { meta: NetworkMeta; kind: NetworkKind; 
 export function EditMetadataDialog({ item, kind, open, onOpenChange }: { item: NetworkItem | null; kind: NetworkKind | undefined; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation()
   const meta = useQuery({ ...metaQuery(item?.kind ?? "", item?.name ?? ""), enabled: Boolean(item && open) })
-  const failure = useLoadFailure(meta)
+  const skeleton = (
+    <div className="flex flex-col gap-3" aria-busy="true">
+      <Skeleton className="h-20 w-full" />
+      <Skeleton className="h-8 w-full" />
+      <Skeleton className="h-8 w-full" />
+    </div>
+  )
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[min(calc(90dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)),52rem)] flex-col gap-4 sm:max-w-2xl">
@@ -253,17 +242,9 @@ export function EditMetadataDialog({ item, kind, open, onOpenChange }: { item: N
           <DialogTitle className="truncate" title={item?.title}>{t("Edit {{name}}", { name: item?.title ?? "" })}</DialogTitle>
           <DialogDescription>{item?.path}</DialogDescription>
         </DialogHeader>
-        {failure ? (
-          <LoadFailed error={failure.error} retrying={failure.retrying} onRetry={() => void meta.refetch()} />
-        ) : meta.data && kind ? (
-          <Editor key={`${meta.data.kind}:${meta.data.name}`} meta={meta.data} kind={kind} onDone={() => onOpenChange(false)} />
-        ) : (
-          <div className="flex flex-col gap-3" aria-busy="true">
-            <Skeleton className="h-20 w-full" />
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-          </div>
-        )}
+        <QueryState query={meta} loading={skeleton}>
+          {() => (meta.data && kind ? <Editor key={`${meta.data.kind}:${meta.data.name}`} meta={meta.data} kind={kind} onDone={() => onOpenChange(false)} /> : skeleton)}
+        </QueryState>
       </DialogContent>
     </Dialog>
   )

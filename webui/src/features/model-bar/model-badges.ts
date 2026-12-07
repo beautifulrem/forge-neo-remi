@@ -107,3 +107,22 @@ export function workersSummary(status: WorkersStatus): { healthy: number; total:
   const short = device.startsWith("cuda") ? "CUDA" : device.startsWith("mps") ? "MPS" : first?.backend === "mlx" ? "MLX" : "GPU"
   return { healthy, total, tone, label: short }
 }
+
+/** The server's worker states (`remi/server/routes/workers.py` WorkerState) and the mock's. */
+export const WORKER_STATE_LABELS: Record<string, string> = {
+  starting: "Starting",
+  idle: "Idle",
+  busy: "Busy",
+  restarting: "Restarting",
+  stopped: "Stopped",
+  error: "Error",
+  unavailable: "Unavailable",
+  ready: "Ready",
+  running: "Running",
+  crashed: "Crashed",
+}
+
+export function formatMemMb(mb: number | null | undefined, { alwaysGb = false }: { alwaysGb?: boolean } = {}): string | null {
+  if (typeof mb !== "number" || !Number.isFinite(mb) || (alwaysGb && mb <= 0)) return null
+  return alwaysGb || mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`
+}

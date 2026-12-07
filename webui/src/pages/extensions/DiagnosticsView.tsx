@@ -5,7 +5,7 @@
  * hairline between them. Lazily loaded on `#/extensions?tab=diagnostics`.
  */
 import { queryOptions, useMutation, useQuery } from "@tanstack/react-query"
-import { LoadFailed } from "@/components/LoadFailed"
+import { LoadFailed, SkeletonRows } from "@/components/LoadFailed"
 import { useLoadFailure } from "@/api/load-failure"
 import { RefreshCw, RotateCw } from "@/components/icons"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
@@ -20,6 +20,7 @@ import { SearchInput } from "@/components/SearchInput"
 import { Skeleton } from "@/components/ui/skeleton"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
 import { errorText, serverText } from "@/features/errors/error-text"
+import { formatMemMb, WORKER_STATE_LABELS } from "@/features/model-bar/model-badges"
 import { i18n } from "@/i18n"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
@@ -41,10 +42,7 @@ function refreshDiagnostics() {
   void queryClient.invalidateQueries({ queryKey: keys.workers })
 }
 
-function formatMb(mb: number | null | undefined): string {
-  if (mb == null || !Number.isFinite(mb)) return "—"
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`
-}
+const formatMb = (mb: number | null | undefined) => formatMemMb(mb) ?? "—"
 
 function modeLabel(mode: WorkersResponse["mode"], t: (key: string) => string): string {
   switch (mode) {
@@ -62,19 +60,6 @@ function workerDotTone(state: string): string {
   if (s === "idle" || s === "ready" || s === "running") return "bg-success"
   if (s === "error" || s === "crashed" || s === "dead" || s === "stopped") return "bg-destructive"
   return "bg-warning"
-}
-
-const WORKER_STATE_LABELS: Record<string, string> = {
-  starting: "Starting",
-  idle: "Idle",
-  busy: "Busy",
-  restarting: "Restarting",
-  stopped: "Stopped",
-  error: "Error",
-  unavailable: "Unavailable",
-  ready: "Ready",
-  running: "Running",
-  crashed: "Crashed",
 }
 
 function HealthIndicator({ health }: { health: ExtensionDiagnosticItem["health"] }) {
@@ -395,11 +380,7 @@ export function DiagnosticsView() {
         ) : failure ? (
           <LoadFailed error={failure.error} retrying={failure.retrying} onRetry={() => void diag.refetch()} className="py-2" />
         ) : diag.isPending ? (
-          <div className="flex flex-col gap-2 py-2" aria-busy="true">
-            {Array.from({ length: 4 }, (_, i) => (
-              <Skeleton key={i} className="h-10 w-full" />
-            ))}
-          </div>
+          <SkeletonRows count={4} rowClassName="h-10 w-full" className="py-2" />
         ) : items.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">{t("No extension diagnostics match.")}</p>
         ) : (

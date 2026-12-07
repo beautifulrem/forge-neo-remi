@@ -1,8 +1,13 @@
 /** Shared pieces of the prompt tools panels. */
-import type { ReactNode } from "react"
+import { Check, X } from "@/components/icons"
+import { type ReactNode, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { QueryState } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
 import { Button } from "@/components/ui/button"
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 
 export function PanelAction({ label, onClick, children, disabled }: { label: string; onClick: () => void; children: ReactNode; disabled?: boolean }) {
   return (
@@ -33,5 +38,146 @@ export function SearchBox({ value, onChange, placeholder, className }: { value: 
       wrapperClassName={className}
       className="h-8 text-base md:text-sm"
     />
+  )
+}
+
+export function InlineNameForm({
+  initial,
+  label,
+  disabled,
+  showCancel = true,
+  className,
+  onSave,
+  onCancel,
+}: {
+  initial: string
+  label: string
+  disabled?: boolean
+  showCancel?: boolean
+  className?: string
+  onSave: (name: string) => void
+  onCancel: () => void
+}) {
+  const { t } = useTranslation()
+  const [name, setName] = useState(initial)
+  return (
+    <form
+      className={className ?? "flex min-w-0 flex-1 items-center gap-1"}
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!disabled) onSave(name.trim())
+      }}
+    >
+      <Input
+        autoFocus
+        value={name}
+        maxLength={200}
+        aria-label={label}
+        placeholder={label}
+        className="h-7 text-xs"
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation()
+            onCancel()
+          }
+        }}
+      />
+      <PanelAction label={t("Save")} disabled={disabled} onClick={() => onSave(name.trim())}>
+        <Check />
+      </PanelAction>
+      {showCancel ? (
+        <PanelAction label={t("Cancel")} onClick={onCancel}>
+          <X />
+        </PanelAction>
+      ) : null}
+    </form>
+  )
+}
+
+export function InlineConfirm({
+  message,
+  confirmLabel,
+  onConfirm,
+  onCancel,
+  truncate = false,
+}: {
+  message: string
+  confirmLabel: string
+  onConfirm: () => void
+  onCancel: () => void
+  truncate?: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <span role="alert" className={truncate ? "flex min-w-0 flex-1 items-center gap-1 text-xs" : "flex items-center gap-1 text-xs"}>
+      <span className={truncate ? "min-w-0 flex-1 truncate text-muted-foreground" : "text-muted-foreground"}>{message}</span>
+      <Button variant="ghost" size="xs" onClick={onCancel}>
+        {t("Cancel")}
+      </Button>
+      <Button variant="destructive" size="xs" onClick={onConfirm}>
+        {confirmLabel}
+      </Button>
+    </span>
+  )
+}
+
+type PagedQuery = Parameters<typeof QueryState>[0]["query"] & {
+  hasNextPage: boolean
+  isFetchingNextPage: boolean
+  fetchNextPage: () => unknown
+}
+
+export function PagedPanelBody({
+  query,
+  empty,
+  emptyTitle,
+  emptyDescription,
+  listLabel,
+  children,
+}: {
+  query: PagedQuery
+  empty: boolean
+  emptyTitle: string
+  emptyDescription?: string
+  listLabel: string
+  children: ReactNode
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <QueryState
+        query={query}
+        className="justify-center px-3"
+        loading={
+          <div className="flex h-32 items-center justify-center">
+            <Spinner aria-label={t("Loading")} />
+          </div>
+        }
+      >
+        {() =>
+          empty ? (
+            <Empty className="py-8">
+              <EmptyHeader>
+                <EmptyTitle>{emptyTitle}</EmptyTitle>
+                {emptyDescription ? <EmptyDescription>{emptyDescription}</EmptyDescription> : null}
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <ul className="divide-y" aria-label={listLabel}>
+              {children}
+            </ul>
+          )
+        }
+      </QueryState>
+      {query.hasNextPage ? (
+        <div className="flex justify-center p-2">
+          <Button variant="ghost" size="xs" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+            {query.isFetchingNextPage ? <Spinner aria-label={t("Loading")} /> : null}
+            {t("Load more")}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   )
 }
