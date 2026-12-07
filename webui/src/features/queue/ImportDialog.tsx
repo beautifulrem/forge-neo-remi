@@ -8,7 +8,7 @@
  * the import paused it) stays until "Done".
  */
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { CheckCircle2, CircleAlert, DatabaseZap, Loader2, Play } from "@/components/icons"
+import { CircleCheck, CircleAlert, Database, Loader2, Play } from "@/components/icons"
 import { useEffect, useRef } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -141,7 +141,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           <ul className="flex flex-col gap-2">
             {(sources.data ?? []).map((source) => (
               <li key={source.id} className="flex items-center gap-3 rounded-lg bg-background p-3">
-                <DatabaseZap className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+                <Database className="size-5 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">{t(source.label)}</p>
                   <p className="truncate text-xs text-muted-foreground" title={source.path ?? undefined}>
@@ -184,7 +184,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
             </Button>
           ) : null}
           <Button onClick={finish}>
-            {report ? <CheckCircle2 aria-hidden /> : null}
+            {report ? <CircleCheck aria-hidden /> : null}
             {report ? t("Done") : t("Close")}
           </Button>
         </DialogFooter>

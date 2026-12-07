@@ -4,7 +4,7 @@
  * parameters, Hires. fix it (txt2img's ✨), send to img2img / inpaint /
  * extras, remove from history.
  */
-import { ArrowRightLeft, ClipboardPaste, Copy, Download, Ellipsis, ExternalLink, FileArchive, ImagePlus, Images, Paintbrush, Recycle, Save, Sparkles, Trash2, Wand } from "@/components/icons"
+import { ArrowRightLeft, ClipboardPaste, Copy, Download, Ellipsis, ExternalLink, FileArchive, ImagePlus, Images, Brush, Recycle, Save, Sparkles, Trash2 } from "@/components/icons"
 import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -209,11 +209,11 @@ export function ResultActions({ item, tab, tone, removable = true, upscalable = 
             {t("img2img")}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => item && sendImage("inpaint", item)}>
-            <Paintbrush />
+            <Brush />
             {t("Inpaint")}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => item && sendImage("extras", item)}>
-            <Wand />
+            <Sparkles />
             {t("Extras")}
           </DropdownMenuItem>
           <DropdownMenuItem

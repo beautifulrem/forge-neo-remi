@@ -16,7 +16,7 @@
  * props: `UnitProps` (unit index, tab, labels and choices, the catalog of
  *        preprocessors, models and control types).
  */
-import { Download, ImageIcon, LoaderCircle, RefreshCw, Shapes, X, Zap } from "@/components/icons"
+import { Download, Image, LoaderCircle, RefreshCw, Shapes, X, Zap } from "@/components/icons"
 import { useEffect, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
@@ -235,7 +235,7 @@ export default function ControlNetUnitWidget({ value, onChange, props, disabled,
 
       {owns ? null : (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <ImageIcon aria-hidden className="size-3.5 shrink-0" />
+          <Image aria-hidden className="size-3.5 shrink-0" />
           {tw("This unit uses the img2img image. Switch on the independent control image to give it its own.")}
         </p>
       )}

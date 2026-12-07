@@ -11,7 +11,7 @@ import {
   type IconComponent,
   Puzzle,
   Settings,
-  WandSparkles,
+  Sparkles,
 } from "@/components/icons"
 import type { PageInfo } from "@/api/types"
 import { pageIcon } from "./icons"
@@ -62,7 +62,7 @@ export type NavItem = {
 }
 
 export const BUILTIN_NAV: NavItem[] = [
-  { id: "txt2img", label: "txt2img", icon: WandSparkles, route: { name: "generate", tab: "txt2img" }, group: "generate", primary: true },
+  { id: "txt2img", label: "txt2img", icon: Sparkles, route: { name: "generate", tab: "txt2img" }, group: "generate", primary: true },
   { id: "img2img", label: "img2img", icon: Images, route: { name: "generate", tab: "img2img" }, group: "generate", primary: true },
   { id: "extras", label: "Extras", icon: ImageUpscale, route: { name: "extras" }, group: "generate" },
   { id: "png-info", label: "PNG Info", icon: FileSearch, route: { name: "png-info" }, group: "library" },

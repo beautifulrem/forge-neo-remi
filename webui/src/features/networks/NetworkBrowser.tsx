@@ -19,7 +19,7 @@ import {
   LayoutGrid,
   List,
   Loader2,
-  MoreHorizontal,
+  Ellipsis,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -537,7 +537,7 @@ export function NetworkBrowser({ surface, form, toolbarEnd, tabsEnd, toastOnAppl
           {/* Card size and refresh, the rarer view actions, share one menu: the row never wraps on a phone. */}
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("View options")} title={t("View options")} />}>
-              {refresh.isPending ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
+              {refresh.isPending ? <Loader2 className="animate-spin" /> : <Ellipsis />}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
               {state.view === "grid" ? (

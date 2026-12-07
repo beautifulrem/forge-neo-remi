@@ -1,5 +1,5 @@
 /** Confirm dialog and reconnecting overlay for "Reload UI" / "Restart server". */
-import { AlertTriangle, Check, Loader2, Power, RefreshCw } from "@/components/icons"
+import { TriangleAlert, Check, Loader2, Power, RefreshCw } from "@/components/icons"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useProgress } from "@/api/progress"
@@ -53,7 +53,7 @@ function ConfirmDialog({ command }: { command: ServerCommand }) {
         ) : null}
         {unsaved > 0 ? (
           <p role="alert" className="flex items-start gap-2 rounded-lg bg-warning/15 px-3 py-2 text-sm">
-            <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
+            <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
             {t("{{count}} unsaved settings changes will be lost.", { count: unsaved })}
           </p>
         ) : null}
@@ -101,7 +101,7 @@ function ReconnectOverlay() {
       <AlertDialogContent className="sm:max-w-sm" aria-busy={!failed}>
         <AlertDialogHeader>
           <AlertDialogMedia className={cn(failed && "bg-destructive/10 text-destructive")}>
-            {failed ? <AlertTriangle /> : <Loader2 className="animate-spin" />}
+            {failed ? <TriangleAlert /> : <Loader2 className="animate-spin" />}
           </AlertDialogMedia>
           <AlertDialogTitle>{failed ? t("The server is not back") : title}</AlertDialogTitle>
           <AlertDialogDescription aria-live="polite">

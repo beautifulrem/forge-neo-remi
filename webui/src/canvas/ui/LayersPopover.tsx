@@ -1,5 +1,5 @@
 /** Layer visibility and opacity, mask colour, previews and input preferences. */
-import { Eye, EyeOff, ImageIcon, Layers } from "@/components/icons"
+import { Eye, EyeOff, Image, Layers } from "@/components/icons"
 import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Segmented } from "@/components/Segmented"
@@ -107,7 +107,7 @@ export function LayersPopover({ layer, inpaint, onlyMasked }: LayersPopoverProps
             </div>
           ) : null}
           <div className="flex items-center gap-2 rounded-md bg-background p-2">
-            <ImageIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            <Image aria-hidden className="size-3.5 text-muted-foreground" />
             <span className="text-sm font-medium">{t("Image")}</span>
             <span className="ml-auto" />
             <VisibilityToggle visible={tools.imageVisible} label={t("Image")} onChange={(visible) => tools.set({ imageVisible: visible })} />

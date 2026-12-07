@@ -3,7 +3,7 @@ import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
-import { CheckIcon, XIcon } from "@/components/icons"
+import { Check, X } from "@/components/icons"
 import { COMBOBOX_CHIP_CLASS, COMBOBOX_CHIP_REMOVE_CLASS, COMBOBOX_CHIPS_CLASS, COMBOBOX_CHIPS_INPUT_CLASS } from "./combobox-styles"
 import { useCollisionPadding } from "@/lib/safe-area"
 
@@ -85,7 +85,7 @@ function ComboboxItem({
           <span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center" />
         }
       >
-        <CheckIcon
+        <Check
           className="pointer-events-none"
         />
       </ComboboxPrimitive.ItemIndicator>
@@ -147,7 +147,7 @@ function ComboboxChip({
           className={COMBOBOX_CHIP_REMOVE_CLASS}
           data-slot="combobox-chip-remove"
         >
-          <XIcon
+          <X
             className="pointer-events-none"
           />
         </ComboboxPrimitive.ChipRemove>

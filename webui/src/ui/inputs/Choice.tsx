@@ -1,14 +1,11 @@
-import { useId, useRef } from "react"
-import { useTranslation } from "react-i18next"
+import { useRef } from "react"
 import { SearchSelect } from "@/components/SearchSelect"
 import { Segmented } from "@/components/Segmented"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useParam } from "../hooks"
-import { describedBy, hintRef } from "../a11y"
-import { Field } from "../Field"
+import { ParamField } from "../Field"
+import { useFieldParam } from "../hooks"
 import type { ChoiceNode, ChoiceOption } from "../schema"
-import { useFallbackName } from "../fallback-name"
 import { useSegmentsFit } from "./segment-fit"
 
 /** Up to this many short options render as a segmented control (radio style). */
@@ -20,18 +17,14 @@ const PLAIN_SELECT_MAX = 12
 type Value = string | number
 
 export function Choice({ node }: { node: ChoiceNode }) {
-  const { t } = useTranslation()
-  const id = useId()
-  const param = useParam<Value | null>(node)
+  const field = useFieldParam<Value | null>(node)
+  const { id, param, label, fallbackName, disabled, t } = field
   const choices: ChoiceOption[] = param.override.choices ?? node.choices ?? []
   // choice tooltips are keyed by the untranslated label
   const options = choices.map((c) => ({ value: c.value, label: t(c.label), hint: node.choice_hints?.[c.label] ? t(node.choice_hints[c.label]!) : undefined }))
-  const label = t(param.label)
-  const fallbackName = useFallbackName(node.name)
   const labelId = `${id}-label`
   const value = param.value ?? null
-  const disabled = !param.enabled
-  const aria = { "aria-describedby": describedBy(id, param.info, param.error, hintRef(id, param.hint)), "aria-invalid": param.error ? true : undefined }
+  const aria = { "aria-describedby": field.describedBy, "aria-invalid": param.error ? true : undefined }
   const radio = node.style === "radio"
   const fitRef = useRef<HTMLDivElement>(null)
   const short = radio && options.length <= SEGMENTED_MAX && options.every((o) => o.label.length <= SEGMENTED_LABEL_MAX)
@@ -117,18 +110,7 @@ export function Choice({ node }: { node: ChoiceNode }) {
   }
 
   return (
-    <Field
-      id={id}
-      label={label}
-      info={param.info}
-      hint={param.hint}
-      error={param.error}
-      modified={param.modified}
-      defaultValue={param.defaultValue}
-      onReset={param.reset}
-      disabled={disabled}
-      labelFor={node.style !== "radio"}
-    >
+    <ParamField field={field} labelFor={node.style !== "radio"}>
       {radio ? (
         <div ref={fitRef} className="min-w-0">
           {control}
@@ -136,6 +118,6 @@ export function Choice({ node }: { node: ChoiceNode }) {
       ) : (
         control
       )}
-    </Field>
+    </ParamField>
   )
 }

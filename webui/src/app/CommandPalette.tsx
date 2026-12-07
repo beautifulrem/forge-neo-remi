@@ -1,7 +1,7 @@
 /** Ctrl/Cmd+K command palette (lazy chunk). */
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { SearchIcon } from "@/components/icons"
+import { Search } from "@/components/icons"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { InputGroup, InputGroupAddon } from "@/components/ui/input-group"
 import { type Command, formatShortcut, useCommands } from "./commands"
@@ -135,7 +135,7 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
             className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
           />
           <InputGroupAddon>
-            <SearchIcon className="size-4 shrink-0 opacity-50" />
+            <Search className="size-4 shrink-0 opacity-50" />
           </InputGroupAddon>
         </InputGroup>
       </div>

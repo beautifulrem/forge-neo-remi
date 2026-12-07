@@ -2,7 +2,7 @@
  * Single stage card in {@link PipelineBuilder}: header/enable switch,
  * inline cache/run status, stage-kind parameter inputs, and stage actions.
  */
-import { ArrowDown, ArrowUp, CheckCircle2, ClipboardPaste, RotateCw, Trash2, XCircle } from "@/components/icons"
+import { ArrowDown, ArrowUp, CircleCheck, ClipboardPaste, RotateCw, Trash2, CircleX } from "@/components/icons"
 import { type ComponentProps, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
@@ -154,9 +154,9 @@ export function PipelineStageCard({
         )}
 
         {runStage?.status === "completed" || runStage?.status === "cached" ? (
-          <CheckCircle2 className="size-3.5 shrink-0 text-success" aria-label={t("Stage completed")} />
+          <CircleCheck className="size-3.5 shrink-0 text-success" aria-label={t("Stage completed")} />
         ) : runStage?.status === "failed" ? (
-          <XCircle className="size-3.5 shrink-0 text-destructive" aria-label={t("Failed")} />
+          <CircleX className="size-3.5 shrink-0 text-destructive" aria-label={t("Failed")} />
         ) : null}
       </div>
 

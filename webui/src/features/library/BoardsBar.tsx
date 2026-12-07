@@ -5,7 +5,7 @@
  * the contact sheet), and ImageStitch bulk-send.
  */
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { Check, Folder, FolderPlus, Images, MoreHorizontal, Pencil, Plus, Trash2, X } from "@/components/icons"
+import { Check, Folder, FolderPlus, Images, Ellipsis, Pencil, Plus, Trash2, X } from "@/components/icons"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -275,7 +275,7 @@ export function BoardsBar({ activeItems, count, total, failed = false }: BoardsB
               <DropdownMenuTrigger
                 render={<Button variant="ghost" size="icon-sm" className="size-7" aria-label={t("Board actions")} />}
               >
-                <MoreHorizontal />
+                <Ellipsis />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-44">
                 <DropdownMenuItem

@@ -9,7 +9,7 @@ import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "cn"
 import { SELECT_TRIGGER_CLASS, SELECT_VALUE_CLASS } from "./select-styles"
 
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "@/components/icons"
+import { Check, ChevronDown, ChevronUpIcon } from "@/components/icons"
 import { useCollisionPadding } from "@/lib/safe-area"
 
 const Select = SelectPrimitive.Root
@@ -45,7 +45,7 @@ function SelectTrigger({
       {children}
       <SelectPrimitive.Icon
         render={
-          <ChevronDownIcon
+          <ChevronDown
             className="pointer-events-none size-4 text-muted-foreground"
           />
         }
@@ -120,7 +120,7 @@ function SelectItem({
           <span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center" />
         }
       >
-        <CheckIcon
+        <Check
           className="pointer-events-none"
         />
       </SelectPrimitive.ItemIndicator>
@@ -160,7 +160,7 @@ function SelectScrollDownButton({
       )}
       {...props}
     >
-      <ChevronDownIcon
+      <ChevronDown
       />
     </SelectPrimitive.ScrollDownArrow>
   )

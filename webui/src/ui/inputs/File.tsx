@@ -1,10 +1,8 @@
 import { FileUp, Loader2, X } from "@/components/icons"
-import { useId } from "react"
-import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
-import { useForm, useParam } from "../hooks"
-import { describedBy, hintRef, labelId } from "../a11y"
-import { Field } from "../Field"
+import { useForm, useFieldParam } from "../hooks"
+import { labelId } from "../a11y"
+import { ParamField } from "../Field"
 import { pendingWrite } from "../pending-writes"
 import type { FileNode } from "../schema"
 import { releaseUpload, useUploader, useUploadInfo } from "../uploads"
@@ -12,16 +10,13 @@ import { DropZone } from "./DropZone"
 
 /** One uploaded file (`accept` filters the browser's picker); the drop zone is named by the field label. */
 export function FileInput({ node }: { node: FileNode }) {
-  const { t } = useTranslation()
-  const id = useId()
+  const field = useFieldParam<string | null>(node)
+  const { id, param, label, disabled, t } = field
   const hintId = `${id}-hint`
-  const param = useParam<string | null>(node)
   const { upload, busy } = useUploader()
   const { formId } = useForm()
   const value = typeof param.value === "string" ? param.value : null
-  const label = t(param.label)
   const uploaded = useUploadInfo(value)
-  const disabled = !param.enabled
 
   // a submit pressed while it uploads waits for the file
   const onFiles = (files: File[]) =>
@@ -33,18 +28,7 @@ export function FileInput({ node }: { node: FileNode }) {
     })
 
   return (
-    <Field
-      id={id}
-      label={label}
-      info={param.info}
-      hint={param.hint}
-      error={param.error}
-      modified={param.modified}
-      defaultValue={param.defaultValue}
-      onReset={param.reset}
-      disabled={disabled}
-      labelFor={false}
-    >
+    <ParamField field={field} labelFor={false}>
       <div className="flex items-center gap-1.5">
         <DropZone
           id={id}
@@ -53,7 +37,7 @@ export function FileInput({ node }: { node: FileNode }) {
           disabled={disabled}
           aria-labelledby={label ? labelId(id) : undefined}
           aria-label={label ? undefined : value ? t("Replace file") : t("Choose a file")}
-          aria-describedby={describedBy(id, param.info, param.error, hintRef(id, param.hint))}
+          aria-describedby={field.describedBy}
           aria-invalid={Boolean(param.error)}
           className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2.5 text-sm"
         >
@@ -81,6 +65,6 @@ export function FileInput({ node }: { node: FileNode }) {
           </Button>
         ) : null}
       </div>
-    </Field>
+    </ParamField>
   )
 }

@@ -4,7 +4,7 @@
  * `config.json`), validates the differences on the server without applying
  * them, and stages the valid ones as unsaved edits to review and apply.
  */
-import { AlertTriangle, Check, FileUp, Loader2 } from "@/components/icons"
+import { TriangleAlert, Check, FileUp, Loader2 } from "@/components/icons"
 import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
@@ -91,7 +91,7 @@ export function ImportDialog({ open, onOpenChange, onStaged }: { open: boolean; 
         </label>
         {failed ? (
           <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
-            <AlertTriangle className="size-4" aria-hidden />
+            <TriangleAlert className="size-4" aria-hidden />
             {t(failureText(failed.error, {}, i18n.language))}
           </p>
         ) : null}

@@ -3,7 +3,7 @@ import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
-import { XIcon } from "@/components/icons"
+import { X } from "@/components/icons"
 import { useTranslation } from "react-i18next"
 import { isFullModal, ModalRootContext, renderModalPopup } from "@/components/ui/modal-inert"
 
@@ -69,7 +69,7 @@ function SheetContent({
               />
             }
           >
-            <XIcon
+            <X
             />
             <span className="sr-only">{t("Close")}</span>
           </SheetPrimitive.Close>

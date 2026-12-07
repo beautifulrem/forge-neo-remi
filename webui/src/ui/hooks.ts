@@ -1,13 +1,15 @@
 /** Renderer contexts and hooks: which form/owner a node belongs to, and inherited enablement. */
-import { createContext, use, useEffect, useRef } from "react"
+import { createContext, use, useEffect, useId, useRef } from "react"
 import { useTranslation } from "react-i18next"
 import { useStore } from "zustand"
 import { errorText, fieldErrorText } from "@/features/errors/error-text"
 import type { ActionExtra } from "@/api/types"
 import { t } from "@/i18n"
 import { showToast } from "@/lib/toast"
+import { describedBy, hintRef } from "./a11y"
 import { runAction, runChangeEffects } from "./actions"
 import { evaluate } from "./conditions"
+import { useFallbackName } from "./fallback-name"
 import { type FormState, type FormStore, isModified, type Override } from "./form-store"
 import { flushPendingWrites, hasPendingWrites } from "./pending-writes"
 import type { Condition, InputNode } from "./schema"
@@ -138,5 +140,37 @@ export function useParam<T = unknown>(node: InputNode): ParamBinding<T> {
       store.getState().reset(owner, [node.name])
       changed()
     },
+  }
+}
+
+export type FieldParam<T> = {
+  id: string
+  param: ReturnType<typeof useParam<T>>
+  label: string
+  fallbackName: string
+  disabled: boolean
+  describedBy: string | undefined
+  describe: (...extra: (string | undefined)[]) => string | undefined
+  t: ReturnType<typeof useTranslation>["t"]
+}
+
+/** Shared hook for schema inputs: id, param state, translated label, fallback a11y name, and aria-describedby. */
+export function useFieldParam<T>(node: InputNode): FieldParam<T> {
+  const { t: translate } = useTranslation()
+  const id = useId()
+  const param = useParam<T>(node)
+  const label = translate(param.label)
+  const fallbackName = useFallbackName(node.name)
+  const disabled = !param.enabled
+  const describe = (...extra: (string | undefined)[]) => describedBy(id, param.info, param.error, hintRef(id, param.hint), ...extra)
+  return {
+    id,
+    param,
+    label,
+    fallbackName,
+    disabled,
+    describedBy: describe(),
+    describe,
+    t: translate,
   }
 }

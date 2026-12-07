@@ -1,6 +1,6 @@
 import { type ComponentProps, useId, useRef, useState } from "react"
 import { cn } from "cn"
-import { ChevronDownIcon, ChevronUpIcon } from "@/components/icons"
+import { ChevronDown, ChevronUpIcon } from "@/components/icons"
 import { useTranslation } from "react-i18next"
 
 function clampValue(value: number, min?: number, max?: number): number {
@@ -255,7 +255,7 @@ function NumberField({
               onClick={() => stepBy(-1, step)}
               className="grid flex-1 place-items-center border-t border-input text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground disabled:opacity-40"
             >
-              <ChevronDownIcon className="size-3" />
+              <ChevronDown className="size-3" />
             </button>
           </div>
         ) : null}

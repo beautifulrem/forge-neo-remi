@@ -1,4 +1,4 @@
-import { XIcon } from "@/components/icons"
+import { X } from "@/components/icons"
 import { useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -6,11 +6,9 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { COMBOBOX_CHIP_CLASS, COMBOBOX_CHIP_REMOVE_CLASS, COMBOBOX_CHIPS_CLASS, COMBOBOX_CHIPS_INPUT_CLASS } from "@/components/ui/combobox-styles"
 import { cn } from "@/lib/utils"
 import { lazyModule, loadForUse, prefetch, standInFocus } from "@/lib/lazy-module"
-import { useParam } from "../hooks"
-import { describedBy, hintRef } from "../a11y"
-import { Field } from "../Field"
+import { ParamField } from "../Field"
+import { useFieldParam } from "../hooks"
 import type { MultiChoiceNode } from "../schema"
-import { useFallbackName } from "../fallback-name"
 
 import type { ChipsSelectProps, Option, Value } from "./chips-select-shared"
 
@@ -18,15 +16,10 @@ import type { ChipsSelectProps, Option, Value } from "./chips-select-shared"
 const chipsSelect = lazyModule(() => import("./ChipsSelect"))
 
 export function MultiChoice({ node }: { node: MultiChoiceNode }) {
-  const { t } = useTranslation()
-  const id = useId()
-  const param = useParam<Value[]>(node)
+  const field = useFieldParam<Value[]>(node)
+  const { id, param, label, fallbackName, disabled, describedBy: ariaDescribedBy, t } = field
   const selected = Array.isArray(param.value) ? param.value : []
   const options: Option[] = (param.override.choices ?? node.choices ?? []).map((c) => ({ value: c.value, label: t(c.label) }))
-  const label = t(param.label)
-  const fallbackName = useFallbackName(node.name)
-  const disabled = !param.enabled
-  const ariaDescribedBy = describedBy(id, param.info, param.error, hintRef(id, param.hint))
 
   const control =
     node.style === "checkboxes" ? (
@@ -78,20 +71,9 @@ export function MultiChoice({ node }: { node: MultiChoiceNode }) {
     )
 
   return (
-    <Field
-      id={id}
-      label={label}
-      info={param.info}
-      hint={param.hint}
-      error={param.error}
-      modified={param.modified}
-      defaultValue={param.defaultValue}
-      onReset={param.reset}
-      disabled={disabled}
-      labelFor={node.style !== "checkboxes"}
-    >
+    <ParamField field={field} labelFor={node.style !== "checkboxes"}>
       {control}
-    </Field>
+    </ParamField>
   )
 }
 
@@ -135,7 +117,7 @@ function ChipsField(props: Omit<ChipsSelectProps, "query" | "setQuery">) {
             className={COMBOBOX_CHIP_REMOVE_CLASS}
             onClick={() => props.onChange(props.selected.filter((v) => v !== option.value))}
           >
-            <XIcon className="pointer-events-none" />
+            <X className="pointer-events-none" />
           </Button>
         </div>
       ))}

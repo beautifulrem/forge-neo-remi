@@ -5,7 +5,7 @@
  * against its source, with download, send-to and the viewer; this session's
  * runs stay in a strip below.
  */
-import { Ban, ImageIcon, ImageUpscale, Loader2, Maximize2 } from "@/components/icons"
+import { Ban, Image, ImageUpscale, Loader2, Maximize2 } from "@/components/icons"
 import { useQuery } from "@tanstack/react-query"
 import { Suspense, useEffect, useLayoutEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -293,7 +293,7 @@ function RecentRuns() {
               onClick={() => useExtrasRuns.setState({ selected: result.jobId })}
               className={cn("grid size-12 shrink-0 place-items-center overflow-hidden rounded-md bg-muted outline-none focus-visible:ring-3 focus-visible:ring-focus-ring", result.jobId === selected && "ring-2 ring-primary")}
             >
-              {first ? <img src={api.thumbUrl(first.id, 96)} alt="" className="size-full object-cover" /> : result.error ? <Ban className="size-4 text-destructive" aria-hidden /> : <ImageIcon className="size-4 text-muted-foreground" aria-hidden />}
+              {first ? <img src={api.thumbUrl(first.id, 96)} alt="" className="size-full object-cover" /> : result.error ? <Ban className="size-4 text-destructive" aria-hidden /> : <Image className="size-4 text-muted-foreground" aria-hidden />}
             </button>
           )
         })}

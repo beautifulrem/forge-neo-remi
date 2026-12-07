@@ -5,7 +5,7 @@
  */
 import { useQuery } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { AlertTriangle, CheckCircle2, CircleSlash, FileInput, ImageOff, Loader2, RotateCw, Star, Trash2, XCircle } from "@/components/icons"
+import { TriangleAlert, CircleCheck, CircleSlash, FileInput, ImageOff, Loader2, RotateCw, Star, Trash2, CircleX } from "@/components/icons"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
@@ -22,9 +22,9 @@ import { openJob } from "./edit-session"
 import { noteText } from "./notes"
 import { durationOf, formatDuration, formLabel, jobTitle, removeJob, requeue, starJob } from "./queries"
 
-const STATUS: Record<JobStatus, { label: string; icon: typeof CheckCircle2; tone: string }> = {
-  completed: { label: "Completed", icon: CheckCircle2, tone: "text-success" },
-  failed: { label: "Failed", icon: XCircle, tone: "text-destructive" },
+const STATUS: Record<JobStatus, { label: string; icon: typeof CircleCheck; tone: string }> = {
+  completed: { label: "Completed", icon: CircleCheck, tone: "text-success" },
+  failed: { label: "Failed", icon: CircleX, tone: "text-destructive" },
   interrupted: { label: "Interrupted", icon: CircleSlash, tone: "text-warning" },
   cancelled: { label: "Cancelled", icon: CircleSlash, tone: "text-muted-foreground" },
   queued: { label: "Queued", icon: Loader2, tone: "text-muted-foreground" },
@@ -128,7 +128,7 @@ function HistoryRow({ job, onView }: { job: Job; onView: (job: Job, index: numbe
           <ul className="flex flex-col gap-0.5 text-xs break-words text-warning" aria-label={t("Warnings")}>
             {job.warnings.map((warning, index) => (
               <li key={index} className="flex items-start gap-1">
-                <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden />
+                <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
                 <span className="min-w-0">{noteText(warning, i18n.language)}</span>
               </li>
             ))}
@@ -137,7 +137,7 @@ function HistoryRow({ job, onView }: { job: Job; onView: (job: Job, index: numbe
         {!job.replayable || job.notes.length > 0 ? (
           <div className="text-xs">
             <button type="button" className="inline-flex items-center gap-1 text-warning hover:underline" aria-expanded={notesOpen} onClick={() => setNotesOpen((open) => !open)}>
-              <AlertTriangle className="size-3.5" aria-hidden />
+              <TriangleAlert className="size-3.5" aria-hidden />
               {job.replayable ? t("Import notes") : t("Not replayable as it is: open it in its form to queue it")}
             </button>
             {notesOpen ? (

@@ -11,7 +11,7 @@
  * select (docs/remi-webui/frontend.md, "Performance").
  */
 import type { Select as SelectPrimitive } from "@base-ui/react/select"
-import { ChevronDownIcon } from "@/components/icons"
+import { ChevronDown } from "@/components/icons"
 import * as React from "react"
 import { cn } from "cn"
 import { lazyModule, loadForUse, prefetch, standInFocus } from "@/lib/lazy-module"
@@ -147,7 +147,7 @@ function StandInTrigger({ root, className, size = "default", children, ...props 
       }}
     >
       {children}
-      <ChevronDownIcon aria-hidden className="pointer-events-none size-4 text-muted-foreground" />
+      <ChevronDown aria-hidden className="pointer-events-none size-4 text-muted-foreground" />
     </button>
   )
 }

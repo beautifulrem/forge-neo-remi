@@ -3,7 +3,7 @@
  * The dialog itself is a lazy chunk so the Generate route + ParamsPane stay
  * comfortably under the 150 KB gzip budget.
  */
-import { RotateCcw, WandSparkles } from "@/components/icons"
+import { RotateCcw, Sparkles } from "@/components/icons"
 import { Suspense, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -62,7 +62,7 @@ export function PupTrigger({ value, setValue, disabled }: { value: string; setVa
             />
           }
         >
-          <WandSparkles />
+          <Sparkles />
         </TooltipTrigger>
         <TooltipContent>{t("Upsample prompt (PUP)")}</TooltipContent>
       </Tooltip>

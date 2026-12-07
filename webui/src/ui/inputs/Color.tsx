@@ -1,12 +1,10 @@
-import { useId, useState } from "react"
-import { useTranslation } from "react-i18next"
+import { useState } from "react"
 import { Input } from "@/components/ui/input"
-import { useParam } from "../hooks"
-import { describedBy, errorTextId, hintRef } from "../a11y"
-import { Field, FieldCheck } from "../Field"
+import { errorTextId } from "../a11y"
+import { FieldCheck, ParamField } from "../Field"
+import { useFieldParam } from "../hooks"
 import type { ColorNode } from "../schema"
 import { isHexColor } from "../values"
-import { useFallbackName } from "../fallback-name"
 
 /** #rgb → #rrggbb; strips alpha (the native picker has none). */
 function toPickerValue(color: string): string {
@@ -16,31 +14,17 @@ function toPickerValue(color: string): string {
 
 /** Native colour picker swatch plus a hex field (accepts #rgb, #rrggbb, #rrggbbaa). */
 export function Color({ node }: { node: ColorNode }) {
-  const { t } = useTranslation()
-  const id = useId()
-  const param = useParam<string>(node)
+  const field = useFieldParam<string>(node)
+  const { id, param, label, fallbackName, disabled, t } = field
   const value = isHexColor(param.value) ? param.value : "#000000"
   const [draft, setDraft] = useState<string | null>(null)
-  const info = param.info
-  const disabled = !param.enabled
-  const label = t(param.label)
-  const fallbackName = useFallbackName(node.name)
   // the text typed does not parse (the server's message, `param.error`, is the Field's)
   const unparsed = draft !== null && !isHexColor(draft)
   const formatId = `${id}-format`
+  const ariaDescribedBy = field.describe(unparsed ? errorTextId(formatId) : undefined)
 
   return (
-    <Field
-      id={id}
-      label={label}
-      info={info}
-      hint={param.hint}
-      error={param.error}
-      modified={param.modified}
-      defaultValue={param.defaultValue}
-      onReset={param.reset}
-      disabled={disabled}
-    >
+    <ParamField field={field}>
       <div>
         <div className="flex items-center gap-1.5">
           <div className="relative size-8 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-input bg-checker focus-within:ring-3 focus-within:ring-focus-ring">
@@ -63,7 +47,7 @@ export function Color({ node }: { node: ColorNode }) {
             value={draft ?? value}
             spellCheck={false}
             aria-label={label ? undefined : fallbackName}
-            aria-describedby={describedBy(id, info, param.error, hintRef(id, param.hint), unparsed ? errorTextId(formatId) : undefined)}
+            aria-describedby={ariaDescribedBy}
             aria-invalid={unparsed || Boolean(param.error)}
             onChange={(event) => {
               const next = event.target.value.trim()
@@ -77,6 +61,6 @@ export function Color({ node }: { node: ColorNode }) {
         </div>
         <FieldCheck id={formatId} message={unparsed ? t("Enter a hex color, such as #ff8800.") : null} />
       </div>
-    </Field>
+    </ParamField>
   )
 }

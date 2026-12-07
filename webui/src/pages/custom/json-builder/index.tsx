@@ -7,7 +7,7 @@
  * turns a compiled prompt back into a draft; drafts save to and load from
  * JSON files. The draft is kept in the browser (`./store`).
  */
-import { ClipboardCopy, Images, Pencil, Wand } from "@/components/icons"
+import { ClipboardCopy, Images, Pencil, Sparkles } from "@/components/icons"
 import { Suspense, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -191,7 +191,7 @@ export default function JsonBuilderPage(_props: CustomPageProps) {
           {/* pinned to the bottom of the page (phone) or of the scrolling side column (lg+): the send buttons stay in reach */}
           <div ref={sendBarRef} className="sticky bottom-0 z-10 flex gap-2 border-t border-border/70 bg-background py-2 md:pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:border-t-0 lg:pt-2 lg:pb-[env(safe-area-inset-bottom)]" data-toast-obstacle>
             <Button variant="glow" className="flex-1 font-semibold" onClick={() => send("txt2img")}>
-              <Wand aria-hidden />
+              <Sparkles aria-hidden />
               {t("Send to txt2img")}
             </Button>
             <Button variant="secondary" className="flex-1" onClick={() => send("img2img")}>

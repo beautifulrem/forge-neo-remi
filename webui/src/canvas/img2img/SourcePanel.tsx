@@ -7,7 +7,7 @@
  * options, the scripts of these categories). The image itself is edited on
  * the stage.
  */
-import { Brush, ImageIcon, ImageUp, Images, Palette, PaintbrushVertical, PencilRuler, Proportions, Upload, X, type IconComponent } from "@/components/icons"
+import { Brush, Image, ImageUp, Images, Palette, PaintbrushVertical, PencilRuler, Proportions, Upload, X, type IconComponent } from "@/components/icons"
 import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -44,7 +44,7 @@ import { setCoreValues, setSizeFromImage, setSourceImage, useImg2imgBinding, use
 
 /** The modes' icons (`MODE_TEXT` has their labels); unknown modes take the image icon. */
 const MODE_ICONS: Record<string, IconComponent> = {
-  img2img: ImageIcon,
+  img2img: Image,
   Sketch: Brush,
   Inpaint: PaintbrushVertical,
   "Inpaint sketch": Palette,
@@ -74,7 +74,7 @@ function ModePicker({ tabs, modeNode }: { tabs: TabsNode; modeNode: InputNode })
       >
         {options.map((tab, index) => {
           const value = String(tab.value)
-          const Icon = MODE_ICONS[value] ?? ImageIcon
+          const Icon = MODE_ICONS[value] ?? Image
           const label = t(modeLabel(tab))
           return (
             <RadioItemBase key={value} value={value} title={label} className={modeTile(options.length, index)}>
@@ -142,7 +142,7 @@ function ImageRow({ label, id, error, emptyText, mask, onFile, onRemove, busy, e
       }}
     >
       <div className={cn(IMAGE_THUMB, mask ? "bg-checker" : "bg-muted")}>
-        {id ? <Thumb id={id} onSize={(s) => setSize({ id, ...s })} /> : <ImageIcon className="size-4 text-muted-foreground" aria-hidden />}
+        {id ? <Thumb id={id} onSize={(s) => setSize({ id, ...s })} /> : <Image className="size-4 text-muted-foreground" aria-hidden />}
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <span title={label} className={IMAGE_LABEL}>{label}</span>

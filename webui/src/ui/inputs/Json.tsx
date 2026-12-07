@@ -1,39 +1,26 @@
-import { useId, useState } from "react"
-import { useTranslation } from "react-i18next"
+import { useState } from "react"
 import { Textarea } from "@/components/ui/textarea"
-import { useParam } from "../hooks"
-import { describedBy, hintRef } from "../a11y"
-import { Field } from "../Field"
+import { ParamField } from "../Field"
+import { useFieldParam } from "../hooks"
 import type { InputNode } from "../schema"
-import { useFallbackName } from "../fallback-name"
 
 /** JSON escape hatch: edited as text, committed whenever it parses. */
 export function JsonInput({ node }: { node: InputNode }) {
-  const { t } = useTranslation()
-  const id = useId()
-  const param = useParam<unknown>(node)
+  const field = useFieldParam<unknown>(node)
+  const { id, param, label, fallbackName, disabled, t } = field
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const info = param.info
-  const label = t(param.label)
-  const fallbackName = useFallbackName(node.name)
   const text = draft ?? JSON.stringify(param.value ?? null, null, 2)
+  const ariaDescribedBy = field.describe(error ? `${id}-parse` : undefined)
 
   return (
-    <Field
-      id={id}
-      label={label}
-      info={info}
-      hint={param.hint}
-      error={param.error}
-      modified={param.modified}
-      defaultValue={param.defaultValue}
+    <ParamField
+      field={field}
       onReset={() => {
         setDraft(null)
         setError(null)
         param.reset()
       }}
-      disabled={!param.enabled}
     >
       <Textarea
         id={id}
@@ -41,7 +28,7 @@ export function JsonInput({ node }: { node: InputNode }) {
         spellCheck={false}
         aria-label={label ? undefined : fallbackName}
         aria-invalid={error !== null || Boolean(param.error)}
-        aria-describedby={describedBy(id, info, param.error, hintRef(id, param.hint), error ? `${id}-parse` : undefined)}
+        aria-describedby={ariaDescribedBy}
         onChange={(event) => {
           setDraft(event.target.value)
           try {
@@ -52,7 +39,7 @@ export function JsonInput({ node }: { node: InputNode }) {
           }
         }}
         onBlur={() => error === null && setDraft(null)}
-        disabled={!param.enabled}
+        disabled={disabled}
         className="min-h-20 font-mono text-xs"
       />
       {error ? (
@@ -60,6 +47,6 @@ export function JsonInput({ node }: { node: InputNode }) {
           {t("{{label}}: ", { label: t("Invalid JSON") })}{error}
         </p>
       ) : null}
-    </Field>
+    </ParamField>
   )
 }

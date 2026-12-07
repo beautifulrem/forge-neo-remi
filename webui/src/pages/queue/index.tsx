@@ -6,7 +6,7 @@
  * Scheduler and Prompt Queue data, stops generate-forever jobs and clears.
  */
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query"
-import { Ban, BookOpen, Eraser, GitMerge, Import, Infinity as InfinityIcon, ListOrdered, MoreHorizontal, Pause, Play, Search, Star } from "@/components/icons"
+import { Ban, BookOpen, Eraser, GitMerge, Import, Infinity as InfinityIcon, ListOrdered, Ellipsis, Pause, Play, Search, Star } from "@/components/icons"
 import { Suspense, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
@@ -241,7 +241,7 @@ export default function QueuePage({ route }: { route?: Route } = {}) {
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("Queue settings")} />}>
-          <MoreHorizontal />
+          <Ellipsis />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-60">
           <DropdownMenuItem onClick={() => setImporting(true)}>

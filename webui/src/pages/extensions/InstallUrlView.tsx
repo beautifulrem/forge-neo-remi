@@ -1,6 +1,6 @@
 /** Install an extension from a git URL, optionally a branch and a folder name. */
 import { useMutation } from "@tanstack/react-query"
-import { CheckCircle2, Download, Loader2 } from "@/components/icons"
+import { CircleCheck, Download, Loader2 } from "@/components/icons"
 import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
@@ -96,7 +96,7 @@ export function InstallUrlView({ access }: { access: boolean }) {
         <div aria-live="polite" className="min-w-0 text-sm">
           {install.isSuccess ? (
             <span className="flex flex-wrap items-center gap-2">
-              <CheckCircle2 className="size-4 text-success" aria-hidden />
+              <CircleCheck className="size-4 text-success" aria-hidden />
               {t("{{name}} is installed.", { name: install.data.name })}
               <Button type="button" size="sm" variant="outline" onClick={() => requestServerCommand("reload")}>
                 {t("Reload UI")}

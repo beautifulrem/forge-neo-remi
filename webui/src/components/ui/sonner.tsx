@@ -1,7 +1,7 @@
 import { useTheme } from "@/lib/theme"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 
-import { CircleCheckIcon, InfoIcon, Loader2Icon, OctagonXIcon, TriangleAlertIcon } from "@/components/icons"
+import { CircleCheck, Info, Loader2, OctagonXIcon, TriangleAlert } from "@/components/icons"
 
 /** `closeButtonAriaLabel`: the close buttons' label (sonner sets it per toast). */
 const Toaster = ({ closeButtonAriaLabel, ...props }: ToasterProps & { closeButtonAriaLabel?: string }) => {
@@ -13,17 +13,17 @@ const Toaster = ({ closeButtonAriaLabel, ...props }: ToasterProps & { closeButto
       className="toaster group"
       icons={{
         success: (
-          <CircleCheckIcon
+          <CircleCheck
             className="size-4"
           />
         ),
         info: (
-          <InfoIcon
+          <Info
             className="size-4"
           />
         ),
         warning: (
-          <TriangleAlertIcon
+          <TriangleAlert
             className="size-4"
           />
         ),
@@ -33,7 +33,7 @@ const Toaster = ({ closeButtonAriaLabel, ...props }: ToasterProps & { closeButto
           />
         ),
         loading: (
-          <Loader2Icon
+          <Loader2
             className="size-4 animate-spin"
           />
         ),

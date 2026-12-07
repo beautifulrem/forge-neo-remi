@@ -1,28 +1,20 @@
-import { useId } from "react"
-import { useTranslation } from "react-i18next"
 import { NumberField } from "@/components/ui/number-field"
 import { Slider as SliderControl } from "@/components/ui/slider"
-import { useParam } from "../hooks"
-import { describedBy, hintRef } from "../a11y"
-import { Field } from "../Field"
+import { ParamField } from "../Field"
+import { useFieldParam } from "../hooks"
 import type { SliderNode } from "../schema"
 import { coerceNumber, snapToStep, stepDecimals } from "../values"
-import { useFallbackName } from "../fallback-name"
 
 /** Slider with a numeric box in the label row; both edit the same value. */
 export function Slider({ node }: { node: SliderNode }) {
-  const { t } = useTranslation()
-  const id = useId()
-  const param = useParam<number>(node)
+  const field = useFieldParam<number>(node)
+  const { id, param, label, fallbackName, disabled } = field
   const min = param.override.minimum ?? node.minimum
   const max = param.override.maximum ?? node.maximum
   const step = param.override.step ?? node.step
   const integer = node.integer ?? false
   const decimals = integer ? 0 : stepDecimals(step)
   const value = typeof param.value === "number" ? param.value : Number(param.defaultValue ?? min)
-  const label = t(param.label)
-  const fallbackName = useFallbackName(node.name)
-  const ariaDescribedBy = describedBy(id, param.info, param.error, hintRef(id, param.hint))
 
   const snapsTyped = integer && typeof step === "number" && step > 1
   const commit = (raw: number) => {
@@ -32,21 +24,13 @@ export function Slider({ node }: { node: SliderNode }) {
   }
 
   return (
-    <Field
-      id={id}
-      label={label}
-      info={param.info}
-      hint={param.hint}
-      error={param.error}
-      modified={param.modified}
-      defaultValue={param.defaultValue}
-      onReset={param.reset}
-      disabled={!param.enabled}
+    <ParamField
+      field={field}
       trailing={
         <NumberField
           id={id}
           aria-label={label ? undefined : fallbackName}
-          aria-describedby={ariaDescribedBy}
+          aria-describedby={field.describedBy}
           aria-invalid={Boolean(param.error)}
           size="sm"
           steppers={false}
@@ -61,7 +45,7 @@ export function Slider({ node }: { node: SliderNode }) {
           // A typed value of a stepped integer slider (width / height on the res_step grid) snaps
           // to multiples of the step when the field is left, as upstream's dimRounding.js (6a8cbc01) does
           onValueCommitted={(next) => next !== null && snapsTyped && commit(snapToStep(next, step))}
-          disabled={!param.enabled}
+          disabled={disabled}
         />
       }
     >
@@ -72,10 +56,10 @@ export function Slider({ node }: { node: SliderNode }) {
         max={max}
         step={step}
         onValueChange={(next) => commit(snapToStep(Array.isArray(next) ? next[0] : next, step, min))}
-        disabled={!param.enabled}
+        disabled={disabled}
         // as tall as a select or an input (h-8): a slider beside them lines up its label and its track
         className="flex h-8 items-center"
       />
-    </Field>
+    </ParamField>
   )
 }

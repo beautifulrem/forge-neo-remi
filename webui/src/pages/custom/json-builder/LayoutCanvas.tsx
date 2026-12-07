@@ -8,7 +8,7 @@
  * under the boxes as a drawing guide (a file or the selected session
  * result); it is decoration only, never part of the draft or the prompt.
  */
-import { Eraser, HelpCircle, Image as ImageIcon, ImagePlus, Maximize, ZoomIn, ZoomOut } from "@/components/icons"
+import { Eraser, CircleHelp, Image as ImageIcon, ImagePlus, Maximize, ZoomIn, ZoomOut } from "@/components/icons"
 import { type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -423,7 +423,7 @@ export function LayoutCanvas({
         </Button>
         <span aria-hidden className="h-4 w-px bg-border" />
         <Button size="icon-xs" variant="ghost" aria-label={t("How to use the JSON Builder")} title={t("How to use the JSON Builder")} onClick={() => setHelp(true)}>
-          <HelpCircle aria-hidden />
+          <CircleHelp aria-hidden />
         </Button>
       </div>
       <HelpDialog open={help} onOpenChange={setHelp} />

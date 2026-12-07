@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { stylesQuery } from "@/api/queries"
-import { Wand } from "@/components/icons"
+import { Sparkles } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { LazyPromptEditor } from "@/features/prompt-editor"
@@ -150,7 +150,7 @@ export function FieldEditor({ field, onClose }: { field: EditableField; onClose:
                 disabled={busy || selected.length === 0 || value === null}
                 onClick={() => value !== null && apply.mutate({ value, revision: useBuilder.getState().draftRevision, styles: [...selected] })}
               >
-                <Wand aria-hidden />
+                <Sparkles aria-hidden />
                 {t("Apply styles")}
               </Button>
             </div>

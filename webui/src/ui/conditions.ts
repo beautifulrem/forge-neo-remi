@@ -24,26 +24,6 @@ export function truthy(value: unknown): boolean {
   return Boolean(value)
 }
 
-/**
- * Strict structural equality for JSON values (the "modified" indicator):
- * `true` and `1` differ, numbers and numeric strings do not match.
- */
-export function jsonEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
-  if (Array.isArray(a) !== Array.isArray(b)) return false
-  if (Array.isArray(a)) {
-    const other = b as unknown[]
-    return a.length === other.length && a.every((item, i) => jsonEqual(item, other[i]))
-  }
-  const ak = Object.keys(a)
-  const bk = Object.keys(b)
-  return (
-    ak.length === bk.length &&
-    ak.every((key) => Object.hasOwn(b, key) && jsonEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
-  )
-}
-
 /** A number for Python's numeric tower: numbers, and booleans as 0/1. */
 function numeric(value: unknown): number | null {
   if (typeof value === "number") return value
@@ -51,28 +31,38 @@ function numeric(value: unknown): number | null {
   return null
 }
 
+function deepEqual(a: unknown, b: unknown, pyNumeric: boolean): boolean {
+  if (a === b) return true
+  if (pyNumeric) {
+    const na = numeric(a)
+    const nb = numeric(b)
+    if (na !== null || nb !== null) return na !== null && nb !== null && na === nb
+  }
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  if (Array.isArray(a)) {
+    const other = b as unknown[]
+    return a.length === other.length && a.every((item, i) => deepEqual(item, other[i], pyNumeric))
+  }
+  const ak = Object.keys(a)
+  return (
+    ak.length === Object.keys(b).length &&
+    ak.every((key) => Object.hasOwn(b, key) && deepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], pyNumeric))
+  )
+}
+
+/**
+ * Strict structural equality for JSON values (the "modified" indicator):
+ * `true` and `1` differ, numbers and numeric strings do not match.
+ */
+export const jsonEqual = (a: unknown, b: unknown): boolean => deepEqual(a, b, false)
+
 /**
  * Python `==` on JSON values, as `remi/ui/conditions.py` evaluates them:
  * booleans equal the numbers 0/1 (`True == 1`), containers compare by content,
  * strings never equal numbers.
  */
-export function pyEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  const na = numeric(a)
-  const nb = numeric(b)
-  if (na !== null || nb !== null) return na !== null && nb !== null && na === nb
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
-  if (Array.isArray(a) !== Array.isArray(b)) return false
-  if (Array.isArray(a)) {
-    const other = b as unknown[]
-    return a.length === other.length && a.every((item, i) => pyEqual(item, other[i]))
-  }
-  const ak = Object.keys(a)
-  return (
-    ak.length === Object.keys(b).length &&
-    ak.every((key) => Object.hasOwn(b, key) && pyEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
-  )
-}
+export const pyEqual = (a: unknown, b: unknown): boolean => deepEqual(a, b, true)
 
 /** Code-point order of two strings (Python's, not UTF-16's). */
 function compareStrings(a: string, b: string): number {

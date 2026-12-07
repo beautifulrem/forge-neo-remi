@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { errorTextId, hintTextId, infoTextId, labelId as labelIdOf } from "./a11y"
-import { InactiveContext } from "./hooks"
+import { type FieldParam, InactiveContext } from "./hooks"
 
 /** Dotted underline: the label has a tooltip. */
 export const HINTED = "cursor-help underline decoration-muted-foreground/50 decoration-dotted underline-offset-[3px]"
@@ -175,5 +175,42 @@ export function FieldError({ id, message, className }: { id: string; message: st
       <CircleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
       <span className="min-w-0 break-words">{message}</span>
     </p>
+  )
+}
+
+/** `<Field>` pre-wired from `useFieldParam` so inputs only specify layout-specific props. */
+export function ParamField<T>({
+  field,
+  onReset,
+  trailing,
+  labelFor,
+  className,
+  children,
+}: {
+  field: Pick<FieldParam<T>, "id" | "param" | "label" | "disabled">
+  onReset?: () => void
+  trailing?: ReactNode
+  labelFor?: boolean
+  className?: string
+  children: ReactNode
+}) {
+  const { id, param, label, disabled } = field
+  return (
+    <Field
+      id={id}
+      label={label}
+      info={param.info}
+      hint={param.hint}
+      error={param.error}
+      modified={param.modified}
+      defaultValue={param.defaultValue}
+      onReset={onReset ?? param.reset}
+      disabled={disabled}
+      trailing={trailing}
+      labelFor={labelFor}
+      className={className}
+    >
+      {children}
+    </Field>
   )
 }

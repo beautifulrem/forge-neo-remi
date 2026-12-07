@@ -1,5 +1,5 @@
 /** Page-level wiring of the generate view: controllers, session results, restore, commands. */
-import { Ban, GalleryVerticalEnd, Images, Infinity as InfinityIcon, RotateCcw, SkipForward, Sparkles, WandSparkles } from "@/components/icons"
+import { Ban, GalleryVerticalEnd, Images, Infinity as InfinityIcon, RotateCcw, SkipForward, Sparkles } from "@/components/icons"
 import { useEffect, useMemo } from "react"
 import { useClientOption } from "@/api/app-options"
 import { queryClient, schemaQuery } from "@/api/queries"
@@ -50,7 +50,7 @@ export function useGenerateCommands(tab: GenerateTab, openViewer: () => void) {
       },
       { id: "reset-form", label: "Reset all parameters", group: "Generation", icon: RotateCcw, run: () => requestReset(tab) },
       { id: "viewer", label: "Open image viewer", group: "Generation", icon: GalleryVerticalEnd, run: openViewer },
-      { id: "mode:txt2img", label: "Switch to txt2img", group: "Generation", icon: WandSparkles, run: () => navigate({ name: "generate", tab: "txt2img" }) },
+      { id: "mode:txt2img", label: "Switch to txt2img", group: "Generation", icon: Sparkles, run: () => navigate({ name: "generate", tab: "txt2img" }) },
       { id: "mode:img2img", label: "Switch to img2img", group: "Generation", icon: Images, run: () => navigate({ name: "generate", tab: "img2img" }) },
     ],
     [tab, forever, openViewer],

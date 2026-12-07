@@ -1,11 +1,10 @@
 import { ImagePlus, Loader2, X } from "@/components/icons"
-import { useId } from "react"
 import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { useForm, useParam } from "../hooks"
-import { describedBy, hintRef, labelId } from "../a11y"
-import { Field } from "../Field"
+import { useForm, useFieldParam } from "../hooks"
+import { labelId } from "../a11y"
+import { ParamField } from "../Field"
 import type { ImageListNode, ImageNode } from "../schema"
 import { usePasteTarget } from "../paste-targets"
 import { pendingWrite } from "../pending-writes"
@@ -50,15 +49,12 @@ export function ImageInput({ node }: { node: ImageNode }) {
 
 /** An image upload field: the drop zone is named by the field label and described by its action. */
 function UploadImageInput({ node }: { node: ImageNode }) {
-  const { t } = useTranslation()
-  const id = useId()
+  const field = useFieldParam<string | null>(node)
+  const { id, param, label, disabled, t } = field
   const hintId = `${id}-hint`
-  const param = useParam<string | null>(node)
   const { upload, busy } = useUploader()
   const { formId } = useForm()
-  const label = t(param.label)
   const value = typeof param.value === "string" ? param.value : null
-  const disabled = !param.enabled
 
   // a submit pressed while it uploads (Extras' Process) waits for the image
   const onFiles = (files: File[]) =>
@@ -72,18 +68,7 @@ function UploadImageInput({ node }: { node: ImageNode }) {
   usePasteTarget(!disabled, { element: () => document.getElementById(id), empty: () => !value, deliver: (files) => void onFiles(files) })
 
   return (
-    <Field
-      id={id}
-      label={label}
-      info={param.info}
-      hint={param.hint}
-      error={param.error}
-      modified={param.modified}
-      defaultValue={param.defaultValue}
-      onReset={param.reset}
-      disabled={disabled}
-      labelFor={false}
-    >
+    <ParamField field={field} labelFor={false}>
       <div className="group/image relative">
         <DropZone
           id={id}
@@ -92,7 +77,7 @@ function UploadImageInput({ node }: { node: ImageNode }) {
           disabled={disabled}
           aria-labelledby={label ? labelId(id) : undefined}
           aria-label={label ? undefined : value ? t("Replace image") : t("Upload image")}
-          aria-describedby={describedBy(id, param.info, param.error, hintRef(id, param.hint))}
+          aria-describedby={field.describedBy}
           aria-invalid={Boolean(param.error)}
           className="overflow-hidden"
         >
@@ -133,20 +118,17 @@ function UploadImageInput({ node }: { node: ImageNode }) {
           </Button>
         ) : null}
       </div>
-    </Field>
+    </ParamField>
   )
 }
 
 export function ImageListInput({ node }: { node: ImageListNode }) {
-  const { t } = useTranslation()
-  const id = useId()
+  const field = useFieldParam<string[]>(node)
+  const { id, param, label, disabled, t } = field
   const hintId = `${id}-hint`
-  const param = useParam<string[]>(node)
   const { upload, busy } = useUploader()
   const { formId } = useForm()
   const ids = Array.isArray(param.value) ? param.value : []
-  const label = t(param.label)
-  const disabled = !param.enabled
 
   // a submit pressed while they upload (Extras' Process) waits for the images
   const onFiles = (files: File[]) =>
@@ -157,18 +139,7 @@ export function ImageListInput({ node }: { node: ImageListNode }) {
   usePasteTarget(!disabled, { element: () => document.getElementById(id), empty: () => ids.length === 0, deliver: (files) => void onFiles(files) })
 
   return (
-    <Field
-      id={id}
-      label={label}
-      info={param.info}
-      hint={param.hint}
-      error={param.error}
-      modified={param.modified}
-      defaultValue={param.defaultValue}
-      onReset={param.reset}
-      disabled={disabled}
-      labelFor={false}
-    >
+    <ParamField field={field} labelFor={false}>
       {ids.length > 0 ? (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-1.5" aria-labelledby={label ? labelId(id) : undefined}>
           {ids.map((imageId, index) => (
@@ -199,11 +170,11 @@ export function ImageListInput({ node }: { node: ImageListNode }) {
         disabled={disabled}
         aria-labelledby={label ? labelId(id) : undefined}
         aria-label={label ? undefined : t("Add images")}
-        aria-describedby={describedBy(id, param.info, param.error, hintRef(id, param.hint))}
+        aria-describedby={field.describedBy}
         aria-invalid={Boolean(param.error)}
       >
         <UploadHint id={hintId} busy={busy} multiple />
       </DropZone>
-    </Field>
+    </ParamField>
   )
 }

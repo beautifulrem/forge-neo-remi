@@ -7,7 +7,7 @@
  */
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Check, Download, ExternalLink, Loader2, PackageSearch, Search, Star } from "@/components/icons"
+import { Check, Download, ExternalLink, Loader2, Package, Search, Star } from "@/components/icons"
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import type { TFunction } from "i18next"
@@ -162,7 +162,7 @@ function IndexList({ items, tags, access, onClearFilters }: { items: IndexEntry[
       <Empty>
         <EmptyHeader>
           <EmptyMedia variant="icon">
-            <PackageSearch aria-hidden />
+            <Package aria-hidden />
           </EmptyMedia>
           <EmptyTitle>{t("Nothing matches")}</EmptyTitle>
           <EmptyDescription>{t("Change the search or the tag filters.")}</EmptyDescription>
@@ -305,7 +305,7 @@ export function AvailableView() {
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
-              <PackageSearch aria-hidden />
+              <Package aria-hidden />
             </EmptyMedia>
             <EmptyTitle>{t("Browse the extension index")}</EmptyTitle>
             <EmptyDescription>{t("Load the index to search extensions by name, description and tags.")}</EmptyDescription>

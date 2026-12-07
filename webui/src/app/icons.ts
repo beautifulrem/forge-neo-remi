@@ -5,7 +5,7 @@
  */
 import {
   BookOpen,
-  Boxes,
+  Box,
   Braces,
   Brush,
   CalendarClock,
@@ -28,13 +28,12 @@ import {
   SlidersHorizontal,
   Tags,
   Terminal,
-  Wand2,
   Wrench,
 } from "@/components/icons"
 
 const PAGE_ICONS: Record<string, IconComponent> = {
   "book-open": BookOpen,
-  boxes: Boxes,
+  boxes: Box,
   braces: Braces,
   brush: Brush,
   "calendar-clock": CalendarClock,
@@ -56,7 +55,7 @@ const PAGE_ICONS: Record<string, IconComponent> = {
   sliders: SlidersHorizontal,
   tags: Tags,
   terminal: Terminal,
-  wand: Wand2,
+  wand: Sparkles,
   wrench: Wrench,
 }
 

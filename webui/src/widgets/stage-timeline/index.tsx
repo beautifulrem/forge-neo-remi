@@ -15,7 +15,7 @@
  *   templates are refreshed by the actions' `__outputs__.templates`.
  * value: { auto, start, end, peak, strength, curve }
  */
-import { Copy, HelpCircle, Library } from "@/components/icons"
+import { Copy, CircleHelp, Library } from "@/components/icons"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -213,7 +213,7 @@ function TemplateHelp(props: { template: Template | undefined; name: string; res
   return (
     <Popover>
       <PopoverTrigger render={<Button variant="ghost" size="icon-xs" aria-label={tw("About this template")} title={tw("About this template")} />}>
-        <HelpCircle />
+        <CircleHelp />
       </PopoverTrigger>
       <PopoverContent aria-label={tw("About this template")} className="w-80 text-xs">
         <p className="font-medium">{props.template ? tw(props.template.label) : props.name}</p>

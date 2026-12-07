@@ -9,7 +9,7 @@
  * `reorder.ts`), so a job that starts mid-drag does not shift the target.
  */
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { ArrowDownToLine, ArrowUpToLine, Copy, Flag, GripVertical, MoreHorizontal, PencilLine, X } from "@/components/icons"
+import { ArrowDownToLine, ArrowUpToLine, Copy, Flag, GripVertical, Ellipsis, PencilLine, X } from "@/components/icons"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
@@ -72,7 +72,7 @@ function JobMenu({ job, jobs }: { job: Job; jobs: readonly Job[] }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("More actions for job #{{seq}}", { seq: job.seq })} />}>
-        <MoreHorizontal />
+        <Ellipsis />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52">
         <DropdownMenuItem onClick={() => void duplicate(job)} disabled={!job.replayable}>

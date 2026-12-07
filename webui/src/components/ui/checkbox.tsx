@@ -1,7 +1,7 @@
 import { type ComponentProps, useState } from "react"
 import { cn } from "cn"
 
-import { CheckIcon } from "@/components/icons"
+import { Check } from "@/components/icons"
 
 type CheckboxProps = Omit<ComponentProps<"button">, "onChange" | "type" | "role"> & {
   checked?: boolean
@@ -45,7 +45,7 @@ function Checkbox({ className, checked, defaultChecked = false, disabled, onChec
       {...props}
     >
       <span data-slot="checkbox-indicator" className="grid place-content-center text-current transition-none [&>svg]:size-3.5">
-        {isChecked ? <CheckIcon /> : null}
+        {isChecked ? <Check /> : null}
       </span>
     </button>
   )

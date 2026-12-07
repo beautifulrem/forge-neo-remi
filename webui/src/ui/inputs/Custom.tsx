@@ -1,20 +1,17 @@
-import { Suspense, useId } from "react"
-import { useTranslation } from "react-i18next"
+import { Suspense } from "react"
 import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useParam } from "../hooks"
-import { Field } from "../Field"
+import { ParamField } from "../Field"
+import { useFieldParam } from "../hooks"
 import type { Json, WidgetNode } from "../schema"
 import { getWidget } from "../widgets"
 // fallbacks for an unknown widget only: loaded when one is needed
 import { ImageListInput, JsonInput } from "../lazy-views"
 
 export function Custom({ node }: { node: WidgetNode }) {
-  const { t } = useTranslation()
-  const id = useId()
-  const param = useParam<Json>(node)
+  const field = useFieldParam<Json>(node)
+  const { id, param, label, disabled } = field
   const Widget = getWidget(node.widget)
-  const label = t(param.label)
 
   if (!Widget) {
     // Unknown widget: still editable, so the value is never lost.
@@ -24,17 +21,7 @@ export function Custom({ node }: { node: WidgetNode }) {
   }
 
   return (
-    <Field
-      id={id}
-      label={label}
-      info={param.info}
-      hint={param.hint}
-      error={param.error}
-      modified={param.modified}
-      defaultValue={param.defaultValue}
-      onReset={param.reset}
-      disabled={!param.enabled}
-    >
+    <ParamField field={field}>
       <ErrorBoundary inline>
         <Suspense fallback={<Skeleton className="h-16 w-full" />}>
           {/* oxlint-disable-next-line react/static-components -- a stable lazy component from the widget registry */}
@@ -45,10 +32,10 @@ export function Custom({ node }: { node: WidgetNode }) {
             onChange={param.setValue}
             props={node.props ?? {}}
             node={node}
-            disabled={!param.enabled}
+            disabled={disabled}
           />
         </Suspense>
       </ErrorBoundary>
-    </Field>
+    </ParamField>
   )
 }

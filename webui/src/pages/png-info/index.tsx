@@ -6,7 +6,7 @@
  * inpaint or Extras.
  */
 import { useQuery } from "@tanstack/react-query"
-import { ArrowRight, ClipboardCopy, FileSearch, ImageUp, Images, ListTree, Paintbrush, Rows3, SlidersHorizontal, Upload, Wand, X } from "@/components/icons"
+import { ArrowRight, ClipboardCopy, FileSearch, ImageUp, Images, ListTree, Brush, Rows3, SlidersHorizontal, Upload, Sparkles, X } from "@/components/icons"
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -71,7 +71,7 @@ function Actions({ fileId, infotext }: { fileId: string; infotext: string | null
         <h3 className="text-[0.8rem] font-medium text-muted-foreground">{t("Send parameters")}</h3>
         <div className="flex flex-wrap gap-1.5">
           <Button size="sm" disabled={!infotext} onClick={() => applyParameters("txt2img", params)}>
-            <Wand aria-hidden />
+            <Sparkles aria-hidden />
             {t("To txt2img")}
           </Button>
           <Button size="sm" variant="secondary" disabled={!infotext} onClick={() => applyParameters("img2img", params)}>
@@ -97,7 +97,7 @@ function Actions({ fileId, infotext }: { fileId: string; infotext: string | null
             {t("img2img")}
           </Button>
           <Button size="sm" variant="outline" onClick={() => sendWithFeedback("inpaint", { fileId, infotext })}>
-            <Paintbrush aria-hidden />
+            <Brush aria-hidden />
             {t("Inpaint")}
           </Button>
           <Button size="sm" variant="outline" onClick={() => sendWithFeedback("extras", { fileId })}>

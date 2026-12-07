@@ -6,7 +6,7 @@
  * not contain buttons); the keyboard reaches the same actions through the
  * item menu (see NetworkGrid).
  */
-import { AlertTriangle, Check, ImagePlus, Info, Layers, MoreHorizontal, Pencil } from "@/components/icons"
+import { TriangleAlert, Check, ImagePlus, Info, Layers, Ellipsis, Pencil } from "@/components/icons"
 import { type CSSProperties, memo, type MouseEvent, type ReactNode, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
@@ -119,7 +119,7 @@ function HoverActions({ item, kind, index, onAction, variant, className }: Pick<
     { action: "metadata", label: t("Metadata"), icon: <Info /> },
     ...(editable && (kind?.fields.length ?? 0) > 0 ? [{ action: "edit" as const, label: t("Edit metadata"), icon: <Pencil /> }] : []),
     ...(editable && variant === "card" ? [{ action: "preview" as const, label: t("Set preview"), icon: <ImagePlus /> }] : []),
-    { action: "menu", label: t("More actions"), icon: <MoreHorizontal /> },
+    { action: "menu", label: t("More actions"), icon: <Ellipsis /> },
   ]
   return (
     <div aria-hidden className={className}>
@@ -186,7 +186,7 @@ function CardView({ item, kind, id, index, active, cursor, mismatch, width, onAp
         <div className="pointer-events-none absolute top-1.5 left-1.5 flex max-w-[70%] flex-wrap gap-1">
           {item.arch ? (
             <span className={cn("rounded-xs px-1.5 py-px text-[0.625rem] leading-4 font-medium", mismatch ? "bg-warning text-background" : "bg-black/50 text-white")}>
-              {mismatch ? <AlertTriangle className="-mt-px mr-0.5 inline size-2.5" aria-hidden /> : null}
+              {mismatch ? <TriangleAlert className="-mt-px mr-0.5 inline size-2.5" aria-hidden /> : null}
               {archLabel(item.arch)}
             </span>
           ) : null}

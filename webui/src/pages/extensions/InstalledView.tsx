@@ -5,7 +5,7 @@
  * apart; built-in ones cannot be uninstalled.
  */
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { ArrowUpCircle, Check, ChevronDown, CircleAlert, ExternalLink, GitBranch, Loader2, MoreHorizontal, RefreshCw, Search, Trash2, X } from "@/components/icons"
+import { ArrowUpCircle, Check, ChevronDown, CircleAlert, ExternalLink, GitBranch, Loader2, Ellipsis, RefreshCw, Search, Trash2, X } from "@/components/icons"
 import { useEffect, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -161,7 +161,7 @@ function ExtensionRow(props: { ext: ExtensionInfo; staged: Staged; access: boole
       ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("Actions for {{name}}", { name: ext.name })} />}>
-          <MoreHorizontal />
+          <Ellipsis />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
           <DropdownMenuItem disabled={!access || !ext.remote || check.isPending} onClick={() => check.mutate()}>
