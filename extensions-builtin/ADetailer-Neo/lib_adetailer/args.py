@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import UserList
 from dataclasses import dataclass
 from enum import Enum
-from functools import cached_property, partial
+from functools import cached_property
 from typing import Any, Literal, NamedTuple, Optional
 
 from pydantic import (
@@ -38,6 +38,35 @@ class ArgsList(UserList):
     @cached_property
     def names(self) -> tuple[str, ...]:
         return tuple(name for _, name in self)
+
+
+_CNET_GSE = "ADetailer ControlNet guidance start/end"
+_EXTRA_POP_RULES: tuple[tuple[str, list[str] | None, Any], ...] = (
+    ("ADetailer model classes", None, None),
+    ("ADetailer prompt", None, None),
+    ("ADetailer negative prompt", None, None),
+    ("ADetailer mask only top k", ["ADetailer mask only top k", "ADetailer method to decide top k masks"], 0),
+    ("ADetailer mask min ratio", None, 0.0),
+    ("ADetailer mask max ratio", None, 1.0),
+    ("ADetailer x offset", None, 0),
+    ("ADetailer y offset", None, 0),
+    ("ADetailer mask merge invert", None, "None"),
+    ("ADetailer inpaint only masked", ["ADetailer inpaint padding"], None),
+    ("ADetailer use inpaint width height", ["ADetailer use inpaint width height", "ADetailer inpaint width", "ADetailer inpaint height"], None),
+    ("ADetailer use separate steps", ["ADetailer use separate steps", "ADetailer steps"], None),
+    ("ADetailer use separate CFG scale", ["ADetailer use separate CFG scale", "ADetailer CFG scale"], None),
+    ("ADetailer use separate checkpoint", ["ADetailer use separate checkpoint", "ADetailer checkpoint"], None),
+    ("ADetailer use separate VAE", ["ADetailer use separate VAE", "ADetailer VAE"], None),
+    ("ADetailer use separate sampler", ["ADetailer use separate sampler", "ADetailer sampler", "ADetailer scheduler"], None),
+    ("ADetailer sampler", None, "Use same sampler"),
+    ("ADetailer scheduler", None, "Use same scheduler"),
+    ("ADetailer use separate noise multiplier", ["ADetailer use separate noise multiplier", "ADetailer noise multiplier"], None),
+    ("ADetailer restore face", None, None),
+    ("ADetailer ControlNet model", ["ADetailer ControlNet model", "ADetailer ControlNet module", "ADetailer ControlNet weight", _CNET_GSE], "None"),
+    ("ADetailer ControlNet module", None, "None"),
+    ("ADetailer ControlNet weight", None, 1.0),
+    (_CNET_GSE, None, (0.0, 1.0)),
+)
 
 
 class ADetailerArgs(BaseModel):
@@ -116,104 +145,13 @@ class ADetailerArgs(BaseModel):
         p = {name: getattr(self, attr) for attr, name in ALL_ARGS}
         p.pop("ADetailer tab enable", None)
 
-        ppop = partial(self.pop_param, params=p)
-        _CNET_GSE = "ADetailer ControlNet guidance start/end"
-
-        ppop("ADetailer model classes")
-        ppop("ADetailer prompt")
-        ppop("ADetailer negative prompt")
-        ppop(
-            "ADetailer mask only top k",
-            [
-                "ADetailer mask only top k",
-                "ADetailer method to decide top k masks",
-            ],
-            condition=0,
-        )
-        ppop("ADetailer mask min ratio", condition=0.0)
-        ppop("ADetailer mask max ratio", condition=1.0)
-        ppop("ADetailer x offset", condition=0)
-        ppop("ADetailer y offset", condition=0)
-        ppop("ADetailer mask merge invert", condition="None")
-        ppop(
-            "ADetailer inpaint only masked",
-            ["ADetailer inpaint padding"],
-        )
-        ppop(
-            "ADetailer use inpaint width height",
-            [
-                "ADetailer use inpaint width height",
-                "ADetailer inpaint width",
-                "ADetailer inpaint height",
-            ],
-        )
-        ppop(
-            "ADetailer use separate steps",
-            [
-                "ADetailer use separate steps",
-                "ADetailer steps",
-            ],
-        )
-        ppop(
-            "ADetailer use separate CFG scale",
-            [
-                "ADetailer use separate CFG scale",
-                "ADetailer CFG scale",
-            ],
-        )
-        ppop(
-            "ADetailer use separate checkpoint",
-            [
-                "ADetailer use separate checkpoint",
-                "ADetailer checkpoint",
-            ],
-        )
-        ppop(
-            "ADetailer use separate VAE",
-            [
-                "ADetailer use separate VAE",
-                "ADetailer VAE",
-            ],
-        )
-        ppop(
-            "ADetailer use separate sampler",
-            [
-                "ADetailer use separate sampler",
-                "ADetailer sampler",
-                "ADetailer scheduler",
-            ],
-        )
-        ppop("ADetailer sampler", condition="Use same sampler")
-        ppop("ADetailer scheduler", condition="Use same scheduler")
-        ppop(
-            "ADetailer use separate noise multiplier",
-            [
-                "ADetailer use separate noise multiplier",
-                "ADetailer noise multiplier",
-            ],
-        )
-        ppop("ADetailer restore face")
-        ppop(
-            "ADetailer ControlNet model",
-            [
-                "ADetailer ControlNet model",
-                "ADetailer ControlNet module",
-                "ADetailer ControlNet weight",
-                _CNET_GSE,
-            ],
-            condition="None",
-        )
-        ppop("ADetailer ControlNet module", condition="None")
-        ppop("ADetailer ControlNet weight", condition=1.0)
-        ppop(_CNET_GSE, condition=(0.0, 1.0))
+        for key, pops, condition in _EXTRA_POP_RULES:
+            self.pop_param(key, pops, condition, params=p)
 
         if _CNET_GSE in p:
             p[_CNET_GSE] = str(p.pop(_CNET_GSE))
 
-        if suffix:
-            p = {k + suffix: v for k, v in p.items()}
-
-        return p
+        return {k + suffix: v for k, v in p.items()} if suffix else p
 
     def is_mediapipe(self) -> bool:
         return not self.ad_model.lower().endswith(".pt")

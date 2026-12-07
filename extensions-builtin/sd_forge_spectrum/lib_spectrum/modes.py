@@ -62,7 +62,59 @@ def _newton_extrapolation_weights(times: list[float], query: float) -> list[floa
     return weights
 
 
-class TaylorSeerForecaster:
+class _HistoryForecasterBase:
+    """Shared feature-history buffer and float32 accumulator lifecycle."""
+
+    _label: str = "Spectrum"
+
+    def __init__(self, history_size: int) -> None:
+        self.history_size = history_size
+        self.features: list[torch.Tensor] = []
+        self.times: list[float] = []
+        self.shape: tuple[int, ...] | None = None
+        self._acc_buf: torch.Tensor | None = None
+
+    def _push_feature(self, step: int, feature: torch.Tensor, *, dedup_same_step: bool = False) -> None:
+        if self.shape is not None and tuple(feature.shape) != self.shape:
+            self.clear()
+        self.shape = tuple(feature.shape)
+        step_f = float(step)
+        if dedup_same_step and self.times and abs(self.times[-1] - step_f) < _EPS:
+            self.features[-1] = feature.detach().clone()
+            return
+        self.features.append(feature.detach().clone())
+        self.times.append(step_f)
+        if len(self.features) > self.history_size:
+            del self.features[0]
+            del self.times[0]
+
+    def _prepare_output(self, out: torch.Tensor | None) -> torch.Tensor:
+        if not self.features:
+            raise RuntimeError(f"{self._label} forecast requested before warmup")
+        if out is not None and tuple(out.shape) != self.shape:
+            raise ValueError(f"{self._label} forecast of shape {self.shape} cannot be written to {tuple(out.shape)}")
+        if out is None:
+            latest = self.features[-1]
+            out = torch.empty(self.shape, dtype=latest.dtype, device=latest.device)
+        return out
+
+    def _float32_acc(self, out: torch.Tensor) -> torch.Tensor:
+        if out.dtype == torch.float32:
+            return out
+        buf = self._acc_buf
+        if buf is None or tuple(buf.shape) != self.shape or buf.device != out.device:
+            buf = torch.empty(self.shape, dtype=torch.float32, device=out.device)
+            self._acc_buf = buf
+        return buf
+
+    def clear(self) -> None:
+        self.features.clear()
+        self.times.clear()
+        self.shape = None
+        self._acc_buf = None
+
+
+class TaylorSeerForecaster(_HistoryForecasterBase):
     """Higher-order finite-difference feature extrapolation (TaylorSeer).
 
     Maintains the last ``order + 1`` actual step features ``(t_k, F(t_k))`` and
@@ -72,68 +124,32 @@ class TaylorSeerForecaster:
     plus a single float32 accumulator on prediction.
     """
 
+    _label = "TaylorSeer"
+
     def __init__(self, order: int = 2, history_size: int | None = None) -> None:
         order = max(1, min(int(order), 4))
         self.order = order
-        self.history_size = max(order + 1, int(history_size)) if history_size is not None else order + 1
-        self.features: list[torch.Tensor] = []
-        self.times: list[float] = []
-        self.shape: tuple[int, ...] | None = None
-        self._acc_buf: torch.Tensor | None = None
+        super().__init__(max(order + 1, int(history_size)) if history_size is not None else order + 1)
 
     @property
     def ready(self) -> bool:
         return len(self.features) >= self.order + 1
 
     def update(self, step: int, feature: torch.Tensor) -> None:
-        if self.shape is not None and tuple(feature.shape) != self.shape:
-            self.clear()
-        self.shape = tuple(feature.shape)
-        step_f = float(step)
-        if self.times and abs(self.times[-1] - step_f) < _EPS:
-            self.features[-1] = feature.detach().clone()
-            return
-        self.features.append(feature.detach().clone())
-        self.times.append(step_f)
-        if len(self.features) > self.history_size:
-            del self.features[0]
-            del self.times[0]
+        self._push_feature(step, feature, dedup_same_step=True)
 
     @torch.no_grad()
     def predict(self, step: int, out: torch.Tensor | None = None) -> torch.Tensor:
-        if not self.features:
-            raise RuntimeError("TaylorSeer forecast requested before warmup")
-        if out is not None and tuple(out.shape) != self.shape:
-            raise ValueError(f"TaylorSeer forecast of shape {self.shape} cannot be written to {tuple(out.shape)}")
-
+        out = self._prepare_output(out)
         window = min(len(self.features), self.order + 1)
-        recent_times = self.times[-window:]
-        recent_features = self.features[-window:]
-        weights = _newton_extrapolation_weights(recent_times, float(step))
-
-        latest = recent_features[-1]
-        if out is None:
-            out = torch.empty(self.shape, dtype=latest.dtype, device=latest.device)
-        if out.dtype == torch.float32:
-            acc = out
-        else:
-            buf = self._acc_buf
-            if buf is None or tuple(buf.shape) != self.shape or buf.device != out.device:
-                buf = torch.empty(self.shape, dtype=torch.float32, device=out.device)
-                self._acc_buf = buf
-            acc = buf
+        weights = _newton_extrapolation_weights(self.times[-window:], float(step))
+        acc = self._float32_acc(out)
         acc.zero_()
-        for weight, feat in zip(weights, recent_features):
+        for weight, feat in zip(weights, self.features[-window:]):
             acc.add_(feat.reshape(self.shape), alpha=float(weight))
         if acc is not out:
             out.copy_(acc)
         return out
-
-    def clear(self) -> None:
-        self.features.clear()
-        self.times.clear()
-        self.shape = None
-        self._acc_buf = None
 
 
 class MagCacheTracker:
@@ -195,7 +211,7 @@ class MagCacheTracker:
         self.consecutive_skips += 1
 
 
-class MagCacheForecaster:
+class MagCacheForecaster(_HistoryForecasterBase):
     """Magnitude-decayed residual forecaster paired with :class:`MagCacheTracker`.
 
     Predicts ``F(step) = F_last + (decay ** k) * (step - t_last) / dt * (F_last - F_prev)``
@@ -203,38 +219,23 @@ class MagCacheForecaster:
     without overshooting on sharp transitions.
     """
 
+    _label = "MagCache"
+
     def __init__(self, *, decay: float = 0.95) -> None:
         self.decay = max(0.0, min(1.0, float(decay)))
-        self.features: list[torch.Tensor] = []
-        self.times: list[float] = []
-        self.shape: tuple[int, ...] | None = None
-        self._acc_buf: torch.Tensor | None = None
+        super().__init__(2)
 
     @property
     def ready(self) -> bool:
         return len(self.features) >= 2
 
     def update(self, step: int, feature: torch.Tensor) -> None:
-        if self.shape is not None and tuple(feature.shape) != self.shape:
-            self.clear()
-        self.shape = tuple(feature.shape)
-        self.features.append(feature.detach().clone())
-        self.times.append(float(step))
-        if len(self.features) > 2:
-            del self.features[0]
-            del self.times[0]
+        self._push_feature(step, feature)
 
     @torch.no_grad()
     def predict(self, step: int, out: torch.Tensor | None = None) -> torch.Tensor:
-        if not self.features:
-            raise RuntimeError("MagCache forecast requested before warmup")
-        if out is not None and tuple(out.shape) != self.shape:
-            raise ValueError(f"MagCache forecast of shape {self.shape} cannot be written to {tuple(out.shape)}")
-
+        out = self._prepare_output(out)
         latest = self.features[-1]
-        if out is None:
-            out = torch.empty(self.shape, dtype=latest.dtype, device=latest.device)
-
         if len(self.features) < 2 or self.decay == 0.0:
             out.copy_(latest.reshape(self.shape))
             return out
@@ -243,22 +244,9 @@ class MagCacheForecaster:
         ahead = max(0.0, float(step) - self.times[-1])
         # Geometric sum of decayed residual steps: dampens drift as gap grows.
         damped_scale = (ahead / dt) * (self.decay ** max(1.0, ahead))
-        if out.dtype == torch.float32:
-            acc = out
-        else:
-            buf = self._acc_buf
-            if buf is None or tuple(buf.shape) != self.shape or buf.device != out.device:
-                buf = torch.empty(self.shape, dtype=torch.float32, device=out.device)
-                self._acc_buf = buf
-            acc = buf
+        acc = self._float32_acc(out)
         acc.copy_(latest.reshape(self.shape))
         acc.add_(latest.reshape(self.shape) - self.features[-2].reshape(self.shape), alpha=float(damped_scale))
         if acc is not out:
             out.copy_(acc)
         return out
-
-    def clear(self) -> None:
-        self.features.clear()
-        self.times.clear()
-        self.shape = None
-        self._acc_buf = None

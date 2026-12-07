@@ -216,17 +216,7 @@ STAGE_CATEGORY = {
 def ordered_stages():
     """STAGES grouped by category (stable within category). The single source
     of truth for arg ordering - params() and unflatten() both follow this."""
-    seen = set()
-    out = []
-    for cat in CATEGORY_ORDER:
-        for st in STAGES:
-            if STAGE_CATEGORY.get(st["key"]) == cat:
-                out.append(st)
-                seen.add(st["key"])
-    for st in STAGES:  # any uncategorized stage falls through to the end
-        if st["key"] not in seen:
-            out.append(st)
-    return out
+    return [st for _, members in grouped_stages() for st in members]
 
 
 def grouped_stages():

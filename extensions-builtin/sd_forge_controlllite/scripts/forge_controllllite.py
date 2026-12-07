@@ -14,6 +14,8 @@ from lib_controllllite.lib_controllllite_anima import (
     map_blocks,
 )
 
+from safetensors import safe_open
+
 from backend import memory_management
 from backend.args import dynamic_args
 from backend.nn.anima_attention import ANIMA_ATTENTION_MODIFIERS
@@ -23,6 +25,18 @@ from modules_forge.shared import add_supported_control_model
 from modules_forge.supported_controlnet import ControlModelPatcher
 
 logger = logging.getLogger("ControlNet")
+
+
+def _read_safetensors_metadata(ckpt_path) -> dict:
+    """Read only the JSON header metadata of a safetensors file without loading tensors."""
+
+    if not ckpt_path or not os.path.isfile(ckpt_path):
+        return {}
+    if str(ckpt_path).lower().endswith((".safetensors", ".sft")):
+        with safe_open(ckpt_path, framework="pt") as sf:
+            return dict(sf.metadata() or {})
+    _, metadata = load_torch_file(ckpt_path, return_metadata=True)
+    return dict(metadata or {})
 
 
 def _request_spectrum_window(unet, start_percent: float, end_percent: float, label: str, *, clone: bool = False):
@@ -80,8 +94,8 @@ class ControlLLLiteAnimaPatcher(ControlModelPatcher):
     def try_build_from_state_dict(state_dict, ckpt_path):
         if not any(k.startswith("lllite_dit") for k in state_dict):
             return None
-        _, metadata = load_torch_file(ckpt_path, return_metadata=True)
-        inpaint_masked_input: bool = (metadata or {}).get("lllite.inpaint_masked_input", None) == "true"
+        metadata = _read_safetensors_metadata(ckpt_path)
+        inpaint_masked_input: bool = metadata.get("lllite.inpaint_masked_input", None) == "true"
         return ControlLLLiteAnimaPatcher(state_dict, inpaint=inpaint_masked_input)
 
     def __init__(self, state_dict: dict[str, torch.Tensor], inpaint: bool):
@@ -197,26 +211,10 @@ class ControlLLLitePatcher(ControlModelPatcher):
         process.sd_model.forge_objects.unet = unet
 
 
-class AnimaControlLoraPatcher(ControlModelPatcher):
-    """Anima control-LoRA (``lib_controllllite.anima_control_lora``): the unit's weight scales the
-    control image's embedding and its start / end bound it; the LoRA trained with it is applied
-    at 1.0 for the whole pass, to the DiT and (before the prompts are encoded) the LLM adapter.
-    At weight 0 the unit is off (no LoRA either)."""
+class _AnimaLoraPatcherBase(ControlModelPatcher):
+    """Shared Anima control-LoRA patching lifecycle (DiT + CLIP conditioning)."""
 
     anima_compatible = True
-
-    @staticmethod
-    def try_build_from_state_dict(state_dict, ckpt_path):
-        if not is_control_lora(state_dict):
-            return None
-        return AnimaControlLoraPatcher(state_dict, ckpt_path)
-
-    def __init__(self, state_dict: dict[str, torch.Tensor], ckpt_path: str):
-        super().__init__()
-        embedder, self.lora = split_control_lora(state_dict)
-        self.embedder = ControlEmbedder.from_state_dict(embedder)
-        self.filename = str(ckpt_path)
-        self._injection: ControlInjection = None
 
     def _patched(self, unet, clip):
         import networks  # sd_forge_lora: depth re-mapping, LLM adapter routing, 3.8B mirroring
@@ -244,6 +242,26 @@ class AnimaControlLoraPatcher(ControlModelPatcher):
         changed = patched is not objects.clip
         objects.clip = patched
         return changed
+
+
+class AnimaControlLoraPatcher(_AnimaLoraPatcherBase):
+    """Anima control-LoRA (``lib_controllllite.anima_control_lora``): the unit's weight scales the
+    control image's embedding and its start / end bound it; the LoRA trained with it is applied
+    at 1.0 for the whole pass, to the DiT and (before the prompts are encoded) the LLM adapter.
+    At weight 0 the unit is off (no LoRA either)."""
+
+    @staticmethod
+    def try_build_from_state_dict(state_dict, ckpt_path):
+        if not is_control_lora(state_dict):
+            return None
+        return AnimaControlLoraPatcher(state_dict, ckpt_path)
+
+    def __init__(self, state_dict: dict[str, torch.Tensor], ckpt_path: str):
+        super().__init__()
+        embedder, self.lora = split_control_lora(state_dict)
+        self.embedder = ControlEmbedder.from_state_dict(embedder)
+        self.filename = str(ckpt_path)
+        self._injection: ControlInjection = None
 
     def process_before_every_sampling(self, process, cond, mask, *args, **kwargs):
         if self._injection is not None:
@@ -292,21 +310,19 @@ class AnimaControlLoraPatcher(ControlModelPatcher):
         self.embedder.to(device=memory_management.unet_offload_device())
 
 
-class AnimaReferenceControlLoraPatcher(ControlModelPatcher):
+class AnimaReferenceControlLoraPatcher(_AnimaLoraPatcherBase):
     """Anima reference control-LoRA (``lib_controllllite.anima_reference_control``; CabalResearch's
     Scribble+Canny control LoRA): the control image's latent is stacked as a reference frame and
     its keys / values are gated by the unit's weight in every self-attention (1: as trained), the
     LoRA trained with it is applied at 1.0. At weight 0 the unit is off (no LoRA either).
     Upstream did not recognise the file ("Failed to load Control Model"), so the unit was dropped."""
 
-    anima_compatible = True
-
     @staticmethod
     def try_build_from_state_dict(state_dict, ckpt_path):
         if is_control_lora(state_dict) or not ckpt_path or not str(ckpt_path).lower().endswith((".safetensors", ".sft")):
             return None
         try:
-            _, metadata = load_torch_file(ckpt_path, return_metadata=True)
+            metadata = _read_safetensors_metadata(ckpt_path)
         except Exception:
             return None
         if not is_reference_control_lora(state_dict.keys(), metadata):
@@ -318,9 +334,6 @@ class AnimaReferenceControlLoraPatcher(ControlModelPatcher):
         self.lora = dict(state_dict)
         self.filename = str(ckpt_path)
         self._reference: torch.Tensor = None
-
-    _patched = AnimaControlLoraPatcher._patched
-    process_before_conditioning = AnimaControlLoraPatcher.process_before_conditioning
 
     def _unstack(self) -> None:
         unstack_reference(self._reference)
@@ -367,8 +380,7 @@ class AnimaControlVacePatcher(ControlModelPatcher):
         metadata = {}
         if ckpt_path and os.path.isfile(ckpt_path) and str(ckpt_path).lower().endswith((".safetensors", ".sft")):
             try:
-                _, raw_meta = load_torch_file(ckpt_path, return_metadata=True)
-                metadata = dict(raw_meta or {})
+                metadata = _read_safetensors_metadata(ckpt_path)
             except Exception:
                 metadata = {}
         return AnimaControlVacePatcher(state_dict, metadata=metadata)
