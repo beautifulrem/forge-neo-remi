@@ -1,4 +1,5 @@
 import importlib
+import json
 import logging
 import os.path
 import re
@@ -898,19 +899,32 @@ def _unsupported_zimage_variant(sd) -> str | None:
 _UNSUPPORTED_CONFIG_MARKERS = {"ming_image": "Ming-Image", "animate2": "Wan Animate 2"}
 
 
+def _parse_json_meta(metadata: dict | None, key: str) -> dict:
+    if not isinstance(metadata, dict):
+        return {}
+    try:
+        parsed = json.loads(metadata.get(key) or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _read_json_dict(path: str) -> dict | None:
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            parsed = json.load(stream)
+    except (OSError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def _unsupported_marked_model(metadata) -> str | None:
     """Models whose weights match a family Remi runs key for key (Ming-Image: a Z-Image DiT in the Diffusers
     layout; Wan Animate 2: Wan 2.1 I2V 14B), told by what the file says it is: ComfyUI's ``config``
     metadata or a GGUF's ``general.name``. A copy saved without either still loads as that family."""
     if not isinstance(metadata, dict):
         return None
-    import json
-
-    try:
-        config = json.loads(metadata.get("config") or "{}")
-    except (TypeError, ValueError):
-        config = {}
-    transformer = config.get("transformer") if isinstance(config, dict) else None
+    transformer = _parse_json_meta(metadata, "config").get("transformer")
     if isinstance(transformer, dict):
         for key in ("image_model", "model_type"):
             if (name := _UNSUPPORTED_CONFIG_MARKERS.get(str(transformer.get(key)))) is not None:
@@ -1002,13 +1016,8 @@ def refuse_unusable_svdq(path, metadata: dict | None, *, flux_engine: bool = Fal
         raise UnsupportedModelError(f"{name}: SVDQuant (Nunchaku) checkpoints need the nunchaku package ({type(e).__name__}: {e}); {nunchaku_install_hint()}") from None
     if not torch.cuda.is_available():
         raise UnsupportedModelError(f"{name}: SVDQuant (Nunchaku) checkpoints need an NVIDIA GPU")
-    import json
-
-    try:
-        config = json.loads((metadata or {}).get("quantization_config") or "{}")
-    except ValueError:
-        config = {}
-    dtype = str(((config.get("weight") or {}) if isinstance(config, dict) else {}).get("dtype") or "")
+    config = _parse_json_meta(metadata, "quantization_config")
+    dtype = str((config.get("weight") or {}).get("dtype") or "") if isinstance(config.get("weight"), dict) else ""
     # Nunchaku ships FP4 kernels for sm_120 / sm_121 only (get_precision() says "fp4" there)
     if "fp4" in dtype and get_precision() != "fp4":
         raise UnsupportedModelError(f"{name}: an SVDQuant FP4 checkpoint cannot run on this GPU ({torch.cuda.get_device_name()}): FP4 files need an RTX 50-series GPU; use the INT4 file (svdq-int4_...)")
@@ -1020,20 +1029,14 @@ def refuse_unusable_svdq(path, metadata: dict | None, *, flux_engine: bool = Fal
 
 def refuse_unsupported_diffusers_dir(path) -> None:
     """A Diffusers folder no loader claimed: name its pipeline instead of failing to open a directory."""
-    import json
-
-    name = os.path.basename(os.path.normpath(os.fspath(path)))
-    try:  # inclusionAI's Ming-Image folders: no model_index.json, a DiffusionTransformer with Ming's own padding
-        with open(os.path.join(os.fspath(path), "transformer", "config.json"), "r", encoding="utf-8") as stream:
-            transformer = json.load(stream) or {}
-    except (OSError, ValueError):
-        transformer = {}
-    if isinstance(transformer, dict) and "alignment_padding_mode" in transformer:
+    root = os.fspath(path)
+    name = os.path.basename(os.path.normpath(root))
+    transformer = _read_json_dict(os.path.join(root, "transformer", "config.json")) or {}
+    if "alignment_padding_mode" in transformer:
         raise UnsupportedModelError(f"{name}: Ming-Image checkpoints are not supported yet (see ROADMAP.md)")
-    index = os.path.join(os.fspath(path), "model_index.json")
+    index = os.path.join(root, "model_index.json")
     if not os.path.isfile(index):
         return
-
     with open(index, "r", encoding="utf-8") as stream:
         pipeline = (json.load(stream) or {}).get("_class_name") or "unknown"
     raise UnsupportedModelError(f"{name}: Diffusers pipeline {pipeline} is not supported")
@@ -1132,8 +1135,6 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
         repo = str(getattr(guess, "huggingface_repo", "") or "")
         refuse_unusable_svdq(path, metadata, flux_engine=not ("Z-Image" in repo or "Qwen" in repo))
     if getattr(guess, "nunchaku", False) and ("Z-Image" in guess.huggingface_repo or "Qwen" in guess.huggingface_repo):
-        import json
-
         from nunchaku.utils import get_precision_from_quantization_config
 
         quantization_config = json.loads(metadata["quantization_config"])
@@ -1211,32 +1212,21 @@ _FIRST_QWEN_EDIT = re.compile(r"qwen ?image ?edit(?! ?(?:\d{4}|plus))")
 def is_first_qwen_image_edit(path: os.PathLike) -> bool:
     """The first Qwen-Image-Edit (``qwen_image_edit_bf16``, ``Qwen_Image_Edit-Q4_K_M.gguf``, a
     ``QwenImageEditPipeline`` folder) rather than Edit 2509 / 2511 / a merge of those (Remi)."""
-    name = os.path.basename(os.path.normpath(os.fspath(path)))
-    if os.path.isdir(path):
-        index = os.path.join(os.fspath(path), "model_index.json")
-        if os.path.isfile(index):
-            import json
-
-            with open(index, "r", encoding="utf-8") as stream:
-                return (json.load(stream) or {}).get("_class_name") == "QwenImageEditPipeline"
-    return bool(_FIRST_QWEN_EDIT.search(re.sub(r"[-_. ]+", " ", name.lower())))
+    root = os.fspath(path)
+    if os.path.isdir(root) and (index := _read_json_dict(os.path.join(root, "model_index.json"))) is not None:
+        return index.get("_class_name") == "QwenImageEditPipeline"
+    return bool(_FIRST_QWEN_EDIT.search(re.sub(r"[-_. ]+", " ", os.path.basename(os.path.normpath(root)).lower())))
 
 
 def mark_qwen_edit_2511_from_metadata(guess, metadata) -> bool:
     """Qwen-Image-Edit-2511 saved with its diffusers config in the safetensors metadata ("zero_cond_t": true in
     "config", as Nunchaku SVDQ files carry it): references at timestep 0 whatever the file is called (Remi)."""
-    import json
-
     from backend.nn.qwen import TIMESTEP_ZERO
 
     if getattr(guess, "huggingface_repo", None) != "Qwen/Qwen-Image" or not isinstance(metadata, dict):
         return False
     for key in ("config", "quantization_config"):
-        try:
-            config = json.loads(metadata.get(key) or "{}")
-        except (TypeError, ValueError):
-            continue
-        if isinstance(config, dict) and config.get("zero_cond_t"):
+        if _parse_json_meta(metadata, key).get("zero_cond_t"):
             guess.unet_config["default_ref_method"] = TIMESTEP_ZERO
             return True
     return False

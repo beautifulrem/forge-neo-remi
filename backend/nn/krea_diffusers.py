@@ -24,6 +24,7 @@ from backend.nn.anima_diffusers import (
     diffusers_primary_file,
     maybe_convert_wan_vae,
     normalize_qwen_vl_key,
+    register_dit_lora_key,
 )
 from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip_diffusers_prefix
 
@@ -156,3 +157,51 @@ _DIR_SPEC = DiffusersDirSpec(
 is_krea2_diffusers_dir = _DIR_SPEC.is_pipeline
 is_sharded_krea2_transformer_dir = _DIR_SPEC.is_sharded
 load_krea2_diffusers_dir = _DIR_SPEC.load
+
+_LORA_BLOCK_ALIASES: dict[str, tuple[str, ...]] = {
+    "attn.wq": ("attn.to_q",),
+    "attn.wk": ("attn.to_k",),
+    "attn.wv": ("attn.to_v",),
+    "attn.gate": ("attn.to_gate",),
+    "attn.wo": ("attn.to_out.0", "attn.to_out"),
+    "mlp.gate": ("ff.gate",),
+    "mlp.up": ("ff.up",),
+    "mlp.down": ("ff.down",),
+}
+_LORA_TOP_ALIASES: dict[str, str] = {
+    "first": "img_in",
+    "tmlp.0": "time_embed.linear_1",
+    "tmlp.2": "time_embed.linear_2",
+    "tproj.1": "time_mod_proj",
+    "txtmlp.1": "txt_in.linear_1",
+    "txtmlp.3": "txt_in.linear_2",
+    "txtfusion.projector": "text_fusion.projector",
+    "last.linear": "final_layer.linear",
+}
+
+
+def krea2_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:
+    """LoRA key map for Krea 2 across native, Diffusers, PEFT, kohya, LyCORIS, and OneTrainer."""
+
+    key_map: dict[str, object] = {}
+    for k in sd:
+        if not k.startswith("diffusion_model."):
+            continue
+        if not k.endswith(".weight"):
+            bare = k[len("diffusion_model.") :]
+            for prefix in ("", "transformer.", "base_model.model.", "base_model.model.diffusion_model."):
+                key_map[f"{prefix}{bare}"] = k
+            continue
+        bare = k[len("diffusion_model.") : -len(".weight")]
+        register_dit_lora_key(key_map, bare, k)
+        if bare in _LORA_TOP_ALIASES:
+            register_dit_lora_key(key_map, _LORA_TOP_ALIASES[bare], k)
+        elif bare.startswith(("blocks.", "txtfusion.layerwise_blocks.", "txtfusion.refiner_blocks.")):
+            is_main = bare.startswith("blocks.")
+            parts = bare.split(".", 2 if is_main else 3)
+            rest = parts[-1]
+            if rest in _LORA_BLOCK_ALIASES:
+                dst_prefix = f"transformer_blocks.{parts[1]}" if is_main else f"text_fusion.{parts[1]}.{parts[2]}"
+                for alias in _LORA_BLOCK_ALIASES[rest]:
+                    register_dit_lora_key(key_map, f"{dst_prefix}.{alias}", k)
+    return key_map

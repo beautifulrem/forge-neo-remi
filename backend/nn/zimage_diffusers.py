@@ -80,7 +80,11 @@ def is_diffusers_zimage_transformer(state_dict: Mapping[str, torch.Tensor]) -> b
     keys = {_strip_prefix(k) for k in state_dict}
     if "perceiver.latent_queries" in keys:  # Bria Fibo 2.0 reuses Z-Image's block names
         return False
-    has_split_attn = any(k.startswith("layers.0.attention.to_q.") for k in keys) or any(k.startswith("noise_refiner.0.attention.to_q.") for k in keys)
+    has_split_attn = (
+        any(k.startswith("layers.0.attention.to_q.") for k in keys)
+        or any(k.startswith("noise_refiner.0.attention.to_q.") for k in keys)
+        or "noise_refiner.0.attention.norm_k.weight" in keys
+    )
     has_diffusers_embed = "all_x_embedder.2-1.weight" in keys or "all_final_layer.2-1.linear.weight" in keys
     return has_split_attn or has_diffusers_embed
 

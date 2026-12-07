@@ -29,9 +29,7 @@ SplitTargets = namedtuple("SplitTargets", ["targets", "slice_dim", "full_dim"])
 
 from .utils import (
     flux_to_diffusers,
-    krea2_to_diffusers,
     unet_to_diffusers,
-    z_image_to_diffusers,
 )
 
 LORA_CLIP_MAP = {
@@ -268,50 +266,14 @@ def model_lora_keys_unet(model, key_map=None):
                 key_map["lycoris_{}".format(key_lora.replace(".", "_"))] = k  # SimpleTuner lycoris format
 
     if "moss" in _model_name:
-        def _register_moss_prefixes(bare_name: str, target) -> None:
-            flat = bare_name.replace(".", "_")
-            key_map[bare_name] = target
-            key_map[f"diffusion_model.{bare_name}"] = target
-            key_map[f"transformer.{bare_name}"] = target
-            key_map[f"base_model.model.{bare_name}"] = target
-            key_map[f"lora_unet_{flat}"] = target
-            key_map[f"lycoris_{flat}"] = target
-            key_map[f"lora_transformer_{flat}"] = target
+        from backend.nn.moss_diffusers import moss_lora_key_map
 
-        for k in sdk:
-            if k.startswith("diffusion_model.") and k.endswith(".weight"):
-                bare = k[len("diffusion_model.") : -len(".weight")]
-                _register_moss_prefixes(bare, k)
-            if k.endswith(".proj.qkv.weight"):  # fused q/k/v checkpoint; LoRAs address separate q/k/v
-                third = sd[k].shape[0] // 3
-                stem = k[len("diffusion_model.") : -len(".qkv.weight")]
-                for i, proj in enumerate(("q", "k", "v")):
-                    _register_moss_prefixes(f"{stem}.{proj}", (k, (0, i * third, third)))
-            elif k.endswith(".proj.q.weight"):  # split q/k/v checkpoint; ai-toolkit LoRAs/LoKrs address fused qkv
-                k_key = k[: -len(".q.weight")] + ".k.weight"
-                v_key = k[: -len(".q.weight")] + ".v.weight"
-                if k_key in sd and v_key in sd:
-                    q_dim, k_dim, v_dim = int(sd[k].shape[0]), int(sd[k_key].shape[0]), int(sd[v_key].shape[0])
-                    stem = k[len("diffusion_model.") : -len(".q.weight")]
-                    _register_moss_prefixes(
-                        f"{stem}.qkv",
-                        SplitTargets(
-                            targets=((k, 0, q_dim), (k_key, q_dim, k_dim), (v_key, q_dim + k_dim, v_dim)),
-                            slice_dim=0,
-                            full_dim=q_dim + k_dim + v_dim,
-                        ),
-                    )
+        key_map.update(moss_lora_key_map(sd))
 
     if "lumina" in _model_name or "z-image" in _model_name:
-        diffusers_keys = z_image_to_diffusers(model.diffusion_model.config, output_prefix="diffusion_model.")
-        for k in diffusers_keys:
-            if k.endswith(".weight"):
-                to = diffusers_keys[k]
-                key_lora = k[: -len(".weight")]
-                key_map["diffusion_model.{}".format(key_lora)] = to
-                key_map["transformer.{}".format(key_lora)] = to
-                key_map["lycoris_{}".format(key_lora.replace(".", "_"))] = to
-                key_map[key_lora] = to
+        from backend.nn.zimage_diffusers import zimage_lora_key_map
+
+        key_map.update(zimage_lora_key_map(sd))
 
     if "anima" in _model_name:
         # Anima LoRAs come from several trainers: ComfyUI / diffusion-pipe
@@ -334,36 +296,9 @@ def model_lora_keys_unet(model, key_map=None):
                 key_map["transformer.{}".format(key_lora)] = k
 
     if "krea-2" in _model_name:
-        def _register_krea2_prefixes(bare_name: str, target) -> None:
-            flat = bare_name.replace(".", "_")
-            key_map[bare_name] = target
-            key_map[f"diffusion_model.{bare_name}"] = target
-            key_map[f"transformer.{bare_name}"] = target
-            key_map[f"base_model.model.{bare_name}"] = target
-            key_map[f"base_model.model.diffusion_model.{bare_name}"] = target
-            key_map[f"base_model.model.transformer.{bare_name}"] = target
-            key_map[f"lora_unet_{flat}"] = target
-            key_map[f"lycoris_{flat}"] = target
-            key_map[f"lora_transformer_{flat}"] = target
+        from backend.nn.krea_diffusers import krea2_lora_key_map
 
-        for k in sdk:
-            if k.startswith("diffusion_model."):
-                if k.endswith(".weight"):
-                    bare = k[len("diffusion_model.") : -len(".weight")]
-                    _register_krea2_prefixes(bare, k)
-                else:
-                    bare = k[len("diffusion_model.") :]
-                    key_map[bare] = k
-                    key_map[f"transformer.{bare}"] = k
-                    key_map[f"base_model.model.{bare}"] = k
-                    key_map[f"base_model.model.diffusion_model.{bare}"] = k
-
-        diffusers_keys = krea2_to_diffusers(model.diffusion_model.config, output_prefix="diffusion_model.")
-        for k in diffusers_keys:
-            if k.endswith(".weight"):
-                to = diffusers_keys[k]
-                key_lora = k[: -len(".weight")]
-                _register_krea2_prefixes(key_lora, to)
+        key_map.update(krea2_lora_key_map(sd))
 
     if getattr(model.diffusion_model, "is_fibo1", False):  # Remi: Bria FIBO v1 family (diffusers names: PEFT / diffusers / kohya / OneTrainer prefixes)
         from backend.nn.fibo import fibo_lora_key_map
