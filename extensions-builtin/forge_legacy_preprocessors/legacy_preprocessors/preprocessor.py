@@ -88,43 +88,71 @@ def blur_gaussian(img, res=512, thr_a=1.0, **kwargs):
     return cv2.GaussianBlur(img, (0, 0), float(thr_a)), True
 
 
-model_hed = None
-model_mediapipe_face = None
-model_mlsd = None
-model_depth_anything = None
-model_depth_anything_v2 = None
-model_midas = None
-model_leres = None
-model_uniformer = None
-model_pidinet = None
-model_color = None
-model_lineart = None
-model_lineart_coarse = None
-model_lineart_anime = None
-model_manga_line = None
-model_zoe_depth = None
-model_oneformer_coco = None
-model_oneformer_ade20k = None
-model_shuffle = None
-model_anime_face_segment = None
-model_te_hed = None
+def _cls_factory(cls):
+    return cls()
 
 
-def hed(img, res=512, **kwargs):
-    return _run_padded("model_hed", "annotator.hed", "apply_hed", img, res)
+def _device_factory(cls):
+    return cls(devices.get_device_for("controlnet"))
 
 
-def hed_safe(img, res=512, **kwargs):
-    return _run_padded("model_hed", "annotator.hed", "apply_hed", img, res, call_kwargs={"is_safe": True})
+def _bind(name: str, fn: Callable) -> None:
+    fn.__name__ = fn.__qualname__ = name
+    globals()[name] = fn
 
 
-def unload_hed():
-    _unload_slot("model_hed", "annotator.hed", "unload_hed_model")
+def _register_padded(name: str, slot: str, module_name: str, attr: str, *, factory=None, invert_out: bool = False, call_kwargs=None, unload: str | None = None, unload_attr: str | None = None) -> None:
+    globals().setdefault(slot, None)
+
+    def _fn(img, res=512, **kwargs):
+        return _run_padded(slot, module_name, attr, img, res, factory=factory, invert_out=invert_out, call_kwargs=call_kwargs)
+
+    _bind(name, _fn)
+    if unload is not None:
+        _bind(unload, lambda: _unload_slot(slot, module_name, unload_attr) if unload_attr else _unload_slot(slot))
 
 
-def scribble_hed(img, res=512, **kwargs):
-    result, _ = hed(img, res)
-    return _scribble_post(result)
+def _register_scribble(name: str, base_name: str) -> None:
+    def _fn(img, res=512, **kwargs):
+        result, _ = globals()[base_name](img, res)
+        return _scribble_post(result)
+
+    _bind(name, _fn)
+
+
+for _slot in ("model_mediapipe_face", "model_mlsd", "model_depth_anything", "model_depth_anything_v2", "model_midas", "model_leres", "model_color", "model_shuffle", "model_te_hed"):
+    globals()[_slot] = None
+
+for _spec in (
+    ("hed", "model_hed", "annotator.hed", "apply_hed", dict(unload="unload_hed", unload_attr="unload_hed_model")),
+    ("hed_safe", "model_hed", "annotator.hed", "apply_hed", dict(call_kwargs={"is_safe": True})),
+    ("uniformer", "model_uniformer", "annotator.uniformer", "apply_uniformer", dict(unload="unload_uniformer", unload_attr="unload_uniformer_model")),
+    ("pidinet", "model_pidinet", "annotator.pidinet", "apply_pidinet", dict(unload="unload_pidinet", unload_attr="unload_pid_model")),
+    ("pidinet_ts", "model_pidinet", "annotator.pidinet", "apply_pidinet", dict(call_kwargs={"apply_fliter": True})),
+    ("pidinet_safe", "model_pidinet", "annotator.pidinet", "apply_pidinet", dict(call_kwargs={"is_safe": True})),
+    ("lineart", "model_lineart", "annotator.lineart", "LineartDetector", dict(factory=lambda cls: cls(cls.model_default), invert_out=True, unload="unload_lineart")),
+    ("lineart_coarse", "model_lineart_coarse", "annotator.lineart", "LineartDetector", dict(factory=lambda cls: cls(cls.model_coarse), invert_out=True, unload="unload_lineart_coarse")),
+    ("lineart_anime", "model_lineart_anime", "annotator.lineart_anime", "LineartAnimeDetector", dict(factory=_cls_factory, invert_out=True, unload="unload_lineart_anime")),
+    ("lineart_anime_denoise", "model_manga_line", "annotator.manga_line", "MangaLineExtration", dict(factory=_cls_factory, unload="unload_lineart_anime_denoise")),
+    ("zoe_depth", "model_zoe_depth", "annotator.zoe", "ZoeDetector", dict(factory=_cls_factory, unload="unload_zoe_depth")),
+    ("oneformer_coco", "model_oneformer_coco", "annotator.oneformer", "OneformerDetector", dict(factory=lambda cls: cls(cls.configs["coco"]), unload="unload_oneformer_coco")),
+    ("oneformer_ade20k", "model_oneformer_ade20k", "annotator.oneformer", "OneformerDetector", dict(factory=lambda cls: cls(cls.configs["ade20k"]), unload="unload_oneformer_ade20k")),
+    ("anime_face_segment", "model_anime_face_segment", "annotator.anime_face_segment", "AnimeFaceSegment", dict(factory=_cls_factory, unload="unload_anime_face_segment")),
+):
+    _register_padded(*_spec[:4], **_spec[4])
+
+for _sname, _base in (("scribble_hed", "hed"), ("scribble_pidinet", "pidinet")):
+    _register_scribble(_sname, _base)
+
+for _uname, _uslot, _umod, _uattr in (
+    ("unload_mlsd", "model_mlsd", "annotator.mlsd", "unload_mlsd_model"),
+    ("unload_depth_anything", "model_depth_anything", None, None),
+    ("unload_depth_anything_v2", "model_depth_anything_v2", None, None),
+    ("unload_midas", "model_midas", "annotator.midas", "unload_midas_model"),
+    ("unload_leres", "model_leres", "annotator.leres", "unload_leres_model"),
+    ("unload_te_hed", "model_te_hed", None, None),
+):
+    _bind(_uname, lambda s=_uslot, m=_umod, a=_uattr: _unload_slot(s, m, a))
 
 
 def mediapipe_face(img, res=512, thr_a: int = 10, thr_b: float = 0.5, **kwargs):
@@ -135,24 +163,12 @@ def mlsd(img, res=512, thr_a=0.1, thr_b=0.1, **kwargs):
     return _run_padded("model_mlsd", "annotator.mlsd", "apply_mlsd", img, res, call_args=(thr_a, thr_b))
 
 
-def unload_mlsd():
-    _unload_slot("model_mlsd", "annotator.mlsd", "unload_mlsd_model")
-
-
 def depth_anything(img, res: int = 512, colored: bool = True, **kwargs):
-    return _run_padded("model_depth_anything", "annotator.depth_anything", "DepthAnythingDetector", img, res, factory=lambda cls: cls(devices.get_device_for("controlnet")), call_kwargs={"colored": colored})
-
-
-def unload_depth_anything():
-    _unload_slot("model_depth_anything")
+    return _run_padded("model_depth_anything", "annotator.depth_anything", "DepthAnythingDetector", img, res, factory=_device_factory, call_kwargs={"colored": colored})
 
 
 def depth_anything_v2(img, res: int = 512, colored: bool = True, **kwargs):
-    return _run_padded("model_depth_anything_v2", "annotator.depth_anything_v2", "DepthAnythingV2Detector", img, res, factory=lambda cls: cls(devices.get_device_for("controlnet")), call_kwargs={"colored": colored})
-
-
-def unload_depth_anything_v2():
-    _unload_slot("model_depth_anything_v2")
+    return _run_padded("model_depth_anything_v2", "annotator.depth_anything_v2", "DepthAnythingV2Detector", img, res, factory=_device_factory, call_kwargs={"colored": colored})
 
 
 def midas(img, res=512, a=np.pi * 2.0, **kwargs):
@@ -167,16 +183,8 @@ def midas_normal(img, res=512, a=np.pi * 2.0, thr_a=0.4, **kwargs):
     return remove_pad(result), True
 
 
-def unload_midas():
-    _unload_slot("model_midas", "annotator.midas", "unload_midas_model")
-
-
 def leres(img, res=512, a=np.pi * 2.0, thr_a=0, thr_b=0, boost=False, **kwargs):
     return _run_padded("model_leres", "annotator.leres", "apply_leres", img, res, call_args=(thr_a, thr_b), call_kwargs={"boost": boost})
-
-
-def unload_leres():
-    _unload_slot("model_leres", "annotator.leres", "unload_leres_model")
 
 
 class OpenposeModel:
@@ -201,108 +209,15 @@ class OpenposeModel:
 g_openpose_model = OpenposeModel()
 
 
-def uniformer(img, res=512, **kwargs):
-    return _run_padded("model_uniformer", "annotator.uniformer", "apply_uniformer", img, res)
-
-
-def unload_uniformer():
-    _unload_slot("model_uniformer", "annotator.uniformer", "unload_uniformer_model")
-
-
-def pidinet(img, res=512, **kwargs):
-    return _run_padded("model_pidinet", "annotator.pidinet", "apply_pidinet", img, res)
-
-
-def pidinet_ts(img, res=512, **kwargs):
-    return _run_padded("model_pidinet", "annotator.pidinet", "apply_pidinet", img, res, call_kwargs={"apply_fliter": True})
-
-
-def pidinet_safe(img, res=512, **kwargs):
-    return _run_padded("model_pidinet", "annotator.pidinet", "apply_pidinet", img, res, call_kwargs={"is_safe": True})
-
-
-def scribble_pidinet(img, res=512, **kwargs):
-    result, _ = pidinet(img, res)
-    return _scribble_post(result)
-
-
-def unload_pidinet():
-    _unload_slot("model_pidinet", "annotator.pidinet", "unload_pid_model")
-
-
 def color(img, res=512, **kwargs):
     img = HWC3(img)
     return _load_slot("model_color", "annotator.color", "apply_color")(img, res=res), True
 
 
-def lineart(img, res=512, **kwargs):
-    return _run_padded("model_lineart", "annotator.lineart", "LineartDetector", img, res, factory=lambda cls: cls(cls.model_default), invert_out=True)
-
-
-def unload_lineart():
-    _unload_slot("model_lineart")
-
-
-def lineart_coarse(img, res=512, **kwargs):
-    return _run_padded("model_lineart_coarse", "annotator.lineart", "LineartDetector", img, res, factory=lambda cls: cls(cls.model_coarse), invert_out=True)
-
-
-def unload_lineart_coarse():
-    _unload_slot("model_lineart_coarse")
-
-
-def lineart_anime(img, res=512, **kwargs):
-    return _run_padded("model_lineart_anime", "annotator.lineart_anime", "LineartAnimeDetector", img, res, factory=lambda cls: cls(), invert_out=True)
-
-
-def unload_lineart_anime():
-    _unload_slot("model_lineart_anime")
-
-
-def lineart_anime_denoise(img, res=512, **kwargs):
-    return _run_padded("model_manga_line", "annotator.manga_line", "MangaLineExtration", img, res, factory=lambda cls: cls())
-
-
-def unload_lineart_anime_denoise():
-    _unload_slot("model_manga_line")
-
-
-def zoe_depth(img, res=512, **kwargs):
-    return _run_padded("model_zoe_depth", "annotator.zoe", "ZoeDetector", img, res, factory=lambda cls: cls())
-
-
-def unload_zoe_depth():
-    _unload_slot("model_zoe_depth")
-
-
-def oneformer_coco(img, res=512, **kwargs):
-    return _run_padded("model_oneformer_coco", "annotator.oneformer", "OneformerDetector", img, res, factory=lambda cls: cls(cls.configs["coco"]))
-
-
-def unload_oneformer_coco():
-    _unload_slot("model_oneformer_coco")
-
-
-def oneformer_ade20k(img, res=512, **kwargs):
-    return _run_padded("model_oneformer_ade20k", "annotator.oneformer", "OneformerDetector", img, res, factory=lambda cls: cls(cls.configs["ade20k"]))
-
-
-def unload_oneformer_ade20k():
-    _unload_slot("model_oneformer_ade20k")
-
-
 def shuffle(img, res=512, **kwargs):
     img, remove_pad = resize_image_with_pad(img, res)
     img = remove_pad(img)
-    return _load_slot("model_shuffle", "annotator.shuffle", "ContentShuffleDetector", factory=lambda cls: cls())(img), True
-
-
-def anime_face_segment(img, res=512, **kwargs):
-    return _run_padded("model_anime_face_segment", "annotator.anime_face_segment", "AnimeFaceSegment", img, res, factory=lambda cls: cls())
-
-
-def unload_anime_face_segment():
-    _unload_slot("model_anime_face_segment")
+    return _load_slot("model_shuffle", "annotator.shuffle", "ContentShuffleDetector", factory=_cls_factory)(img), True
 
 
 def densepose(img, res=512, cmap="viridis", **kwargs):
@@ -319,11 +234,7 @@ def unload_densepose():
 
 
 def te_hed(img, res=512, thr_a=2, **kwargs):
-    return _run_padded("model_te_hed", "annotator.teed", "TEEDDector", img, res, factory=lambda cls: cls(), call_kwargs={"safe_steps": int(thr_a)})
-
-
-def unload_te_hed():
-    _unload_slot("model_te_hed")
+    return _run_padded("model_te_hed", "annotator.teed", "TEEDDector", img, res, factory=_cls_factory, call_kwargs={"safe_steps": int(thr_a)})
 
 
 class InsightFaceModel:
