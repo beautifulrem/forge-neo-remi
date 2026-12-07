@@ -498,7 +498,7 @@ def test_the_build_stamp_covers_every_file_the_build_reads():
         assert any(path == name or path.startswith(name + "/") for name in launch_utils.WEBUI_SOURCES), path
     # the licence texts tools/notices.mjs reads beside itself
     licences = sorted(f"tools/{file.name}" for file in (launch_utils.WEBUI_DIR / "tools").glob("*.LICENSE.txt"))
-    assert "tools/react-remove-scroll-bar.LICENSE.txt" in licences
+    assert "tools/shadcn-ui.LICENSE.txt" in licences
     for path in licences:
         assert path in launch_utils.WEBUI_SOURCES, path
 

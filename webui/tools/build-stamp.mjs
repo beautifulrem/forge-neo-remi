@@ -30,7 +30,6 @@ export const WEBUI_SOURCES = [
   "tools/notices.mjs",
   "tools/build-stamp.mjs",
   "tools/shadcn-ui.LICENSE.txt",
-  "tools/react-remove-scroll-bar.LICENSE.txt",
 ]
 
 export const STAMP_FILE = ".remi-build-stamp"
