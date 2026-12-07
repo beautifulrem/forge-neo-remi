@@ -1,4 +1,3 @@
-import hashlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -52,12 +51,6 @@ class Krea2(ForgeDiffusionEngine):
         dynamic_args.ref_latents.clear()
         super().clear_references()
 
-    def _get_references(self) -> list[torch.Tensor]:
-        _references = [*self.ref_latents]
-        if self.ini_latent is not None:
-            _references.insert(0, self.ini_latent)
-        return _references
-
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
@@ -76,16 +69,6 @@ class Krea2(ForgeDiffusionEngine):
             dynamic_args.ref_latents.clear()
 
         return self.text_processing_engine_qwen(prompt)
-
-    @staticmethod
-    def _vision_cache_key(images: list[torch.Tensor]) -> tuple:
-        key = []
-        for img in images:
-            cpu_bytes = img.detach().cpu().contiguous()
-            view = cpu_bytes.to(torch.uint8) if cpu_bytes.dtype == torch.bool else cpu_bytes.view(torch.uint8)
-            digest = hashlib.blake2b(view.numpy(), digest_size=16).digest()
-            key.append((tuple(img.shape), img.dtype, digest))
-        return tuple(key)
 
     @staticmethod
     def _target_px(prompt) -> tuple[int, int] | None:

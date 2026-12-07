@@ -78,10 +78,7 @@ class Fibo2(ForgeDiffusionEngine):
 
     def references(self) -> list[torch.Tensor]:
         """The images to edit, (1, H, W, 3) in [0, 1]: the img2img input, then ImageStitch's."""
-        refs = [*self.ref_latents]
-        if self.ini_latent is not None:
-            refs.insert(0, self.ini_latent)
-        return refs[:FIBO_MAX_REFERENCES]
+        return self._get_references()[:FIBO_MAX_REFERENCES]
 
     @staticmethod
     def reference_sizes(images: list[torch.Tensor], width: int | None, height: int | None) -> list[tuple[int, int]]:
@@ -105,10 +102,7 @@ class Fibo2(ForgeDiffusionEngine):
     def clear_references(self):
         self._reference_cache = None
         dynamic_args.ref_latents.clear()
-        dit = getattr(getattr(getattr(self, "forge_objects", None), "unet", None), "model", None)
-        dit = getattr(dit, "diffusion_model", None)
-        if callable(clear := getattr(dit, "clear_caches", None)):
-            clear()
+        self._clear_dit_caches()
         super().clear_references()
 
     @torch.inference_mode()

@@ -2,10 +2,7 @@
 
 import torch
 
-from backend.args import dynamic_args
-from backend.text_processing import emphasis
-
-from ._comfy import EMBEDDINGS, INF, TOKEN_WEIGHTS, SDClipModel, SDTokenizer
+from ._comfy import INF, TOKEN_WEIGHTS, ComfyTextEngine, SDClipModel, SDTokenizer
 
 PIXELDIT_MAX_LENGTH = 300
 
@@ -28,38 +25,14 @@ PIXELDIT_CHI_PROMPT = (
 )
 
 
-class Gemma22BITEngine:
+class Gemma22BITEngine(ComfyTextEngine):
     def __init__(self, text_encoder, tokenizer):
         self.text_encoder = SDClipModel(text_encoder, layer="last", layer_idx=None, special_tokens={"start": 2, "pad": 0}, layer_norm_hidden_state=False, enable_attention_masks=True, return_attention_masks=True)
         self.tokenizer = SDTokenizer(tokenizer, pad_with_end=False, has_end_token=False, pad_to_max_length=False, max_length=INF, min_length=1)
-
         self.max_length_all = len(self.tokenize(PIXELDIT_CHI_PROMPT)) + PIXELDIT_MAX_LENGTH - 2
 
-    @property
-    def emphasis(self) -> "emphasis.Emphasis":
-        return emphasis.EmphasisNone()
-
-    def tokenize(self, texts: str | list[str]) -> EMBEDDINGS | list[EMBEDDINGS]:
-        return self.tokenizer.tokenizer(texts)["input_ids"]
-
     def __call__(self, texts: list[str]) -> list[torch.Tensor]:
-        if any(emphasis.uses_emphasis(text) for text in texts):
-            dynamic_args.last_extra_generation_params["Emphasis"] = "None"
-
-        zs: list[torch.Tensor] = []
-        cache: dict[str, torch.Tensor] = {}
-
-        for line in texts:
-            if line in cache:
-                cond = cache[line]
-            else:
-                chunk = self._tokenize_with_weights(line)
-                cond = self.text_encoder.encode_token_weights(chunk)[0]
-                cache[line] = cond
-
-            zs.extend(cond)
-
-        return zs
+        return self._encode_cached(texts, lambda line: self.text_encoder.encode_token_weights(self._tokenize_with_weights(line))[0])
 
     def _tokenize_with_weights(self, text: str) -> TOKEN_WEIGHTS:
         if not text.strip():

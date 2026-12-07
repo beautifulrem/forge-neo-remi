@@ -16,10 +16,8 @@ References: Diffusers ``modular_pipelines/flux3/encoders.py``
 import torch
 
 from backend import memory_management
-from backend.args import dynamic_args
-from backend.text_processing import emphasis
 
-from ._comfy import EMBEDDINGS, INF, SDClipModel, SDTokenizer
+from ._comfy import INF, ComfyTextEngine, SDClipModel, SDTokenizer
 
 PAD_TOKEN = 151643  # <|endoftext|>
 PAD_MULTIPLE = 80
@@ -58,21 +56,14 @@ class Flux3ClipModel(SDClipModel):
         return outputs[1].float(), None, {"attention_mask": attention_mask}
 
 
-class Flux3TextEngine:
+class Flux3TextEngine(ComfyTextEngine):
+    llama_template = TEMPLATE
+
     def __init__(self, text_encoder, tokenizer, *, pad_multiple: int = PAD_MULTIPLE, max_length: int = MAX_LENGTH):
         self.text_encoder = Flux3ClipModel(text_encoder, layer=list(HIDDEN_LAYERS), layer_idx=None, special_tokens={"pad": PAD_TOKEN}, layer_norm_hidden_state=False, enable_attention_masks=True, return_attention_masks=True)
         self.tokenizer = SDTokenizer(tokenizer, pad_with_end=False, has_start_token=False, has_end_token=False, pad_to_max_length=False, max_length=INF, min_length=1, pad_token=PAD_TOKEN)
         self.pad_multiple = int(pad_multiple)
         self.max_length = int(max_length)
-
-    @property
-    def emphasis(self) -> "emphasis.Emphasis":
-        return emphasis.EmphasisNone()
-
-    def tokenize(self, texts: str | list[str]) -> EMBEDDINGS | list[EMBEDDINGS]:
-        if isinstance(texts, str):
-            return self.tokenizer.tokenizer(TEMPLATE.format(texts))["input_ids"]
-        return [self.tokenizer.tokenizer(TEMPLATE.format(t))["input_ids"] for t in texts]
 
     def tokenize_padded(self, text: str) -> list[list[tuple[int, float]]]:
         """One right-padded token window for ``text`` (truncated at ``max_length``)."""
@@ -83,14 +74,7 @@ class Flux3TextEngine:
         return [batch]
 
     def __call__(self, texts: list[str]) -> list[torch.Tensor]:
-        if any(emphasis.uses_emphasis(text) for text in texts):
-            dynamic_args.last_extra_generation_params["Emphasis"] = "None"
-
-        zs: list[torch.Tensor] = []
-        cache: dict[str, torch.Tensor] = {}
-        for line in texts:
-            if line not in cache:
-                cond = self.text_encoder.encode_token_weights(self.tokenize_padded(line))[0]  # (1, layers, L, 2560)
-                cache[line] = cond.movedim(1, 2).flatten(2)  # (1, L, layers * 2560)
-            zs.extend(cache[line])
-        return zs
+        return self._encode_cached(
+            texts,
+            lambda line: self.text_encoder.encode_token_weights(self.tokenize_padded(line))[0].movedim(1, 2).flatten(2),  # (1, L, layers * 2560)
+        )

@@ -80,10 +80,7 @@ class Fibo1(ForgeDiffusionEngine):
 
     def references(self) -> list[torch.Tensor]:
         """The images to edit, as latents: the img2img input, then ImageStitch's."""
-        refs = [*self.ref_latents]
-        if self.ini_latent is not None:
-            refs.insert(0, self.ini_latent)
-        return refs[: min(getattr(self, "fibo1_max_references", FIBO1_MAX_REFERENCES), FIBO1_MAX_REFERENCES)]
+        return self._get_references()[: min(getattr(self, "fibo1_max_references", FIBO1_MAX_REFERENCES), FIBO1_MAX_REFERENCES)]
 
     def set_shift(self, shift: float, width: int, height: int, *args, **kwargs):
         shift = fibo1_shift(width, height)

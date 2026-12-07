@@ -436,3 +436,103 @@ class SDTokenizer:
             batched_tokens = [[(t, w) for t, w, _ in x] for x in batched_tokens]
 
         return batched_tokens
+
+
+def inject_image_tokens(tokens: TOKEN_WEIGHTS, images: list[torch.Tensor], image_token_id: int) -> TOKEN_WEIGHTS:
+    """Replace ``image_token_id`` placeholders in ``tokens`` with image-embedding dicts in order."""
+
+    embed_count = 0
+    for row in tokens:
+        for i in range(len(row)):
+            if isinstance(row[i][0], (int, float)) and row[i][0] == image_token_id and embed_count < len(images):
+                row[i] = ({"type": "image", "data": images[embed_count], "original_type": "image"},) + row[i][1:]
+                embed_count += 1
+    return tokens
+
+
+def find_qwen_template_end(tok_pairs, seq_len: int) -> int:
+    """Index of the first user-prompt token after the second ``<|im_start|>`` header."""
+
+    import numbers
+
+    count_im_start = 0
+    template_end = -1
+    for i, v in enumerate(tok_pairs):
+        elem = v[0]
+        if not torch.is_tensor(elem) and isinstance(elem, numbers.Integral) and elem == 151644 and count_im_start < 2:
+            template_end = i
+            count_im_start += 1
+    if seq_len > (template_end + 3) and tok_pairs[template_end + 1][0] == 872 and tok_pairs[template_end + 2][0] == 198:
+        template_end += 3
+    return template_end
+
+
+class ComfyTextEngine:
+    """Shared base for ComfyUI-derived text engines (emphasis handling, tokenization, and per-call prompt cache)."""
+
+    supports_emphasis: bool = False
+    llama_template: str | None = None
+    wrap_tokenize: bool = False
+
+    @property
+    def emphasis(self):
+        from backend.text_processing import emphasis
+
+        if not self.supports_emphasis:
+            return emphasis.EmphasisNone()
+        from modules.shared import opts
+
+        return emphasis.get_current_option(opts.emphasis)()
+
+    def _note_emphasis(self, texts: list[str]) -> None:
+        from backend.args import dynamic_args
+        from backend.text_processing import emphasis
+
+        if not any(emphasis.uses_emphasis(text) for text in texts):
+            return
+        if not self.supports_emphasis:
+            dynamic_args.last_extra_generation_params["Emphasis"] = "None"
+        elif (name := self.emphasis.name) in ("None", "Ignore"):
+            dynamic_args.last_extra_generation_params["Emphasis"] = name
+
+    def tokenize(self, texts: str | list[str]) -> EMBEDDINGS | list[EMBEDDINGS]:
+        if self.llama_template is not None:
+            if isinstance(texts, str):
+                return self.tokenizer.tokenizer(self.llama_template.format(texts))["input_ids"]
+            return [self.tokenizer.tokenizer(self.llama_template.format(t))["input_ids"] for t in texts]
+        if self.wrap_tokenize:
+            if isinstance(texts, str):
+                return self.tokenizer.tokenizer(texts)["input_ids"]
+            return [self.tokenizer.tokenizer(t)["input_ids"] for t in texts]
+        return self.tokenizer.tokenizer(texts)["input_ids"]
+
+    def _tokenize_line(self, line: str) -> TOKEN_WEIGHTS:
+        if not self.supports_emphasis:
+            return self.tokenizer.tokenize_with_weights(line, disable_weights=True)
+        emp_name = self.emphasis.name
+        chunk = self.tokenizer.tokenize_with_weights(line, disable_weights=emp_name == "None")
+        if emp_name == "Ignore":
+            chunk = [[(x[0], 1.0) for x in inner] for inner in chunk]
+        return chunk
+
+    def _encode_cached(self, texts: list[str], encode_fn, *, prep_line=None, append: bool = False) -> list[torch.Tensor]:
+        self._note_emphasis(texts)
+        zs: list[torch.Tensor] = []
+        cache: dict[str, torch.Tensor] = {}
+        for line in texts:
+            if prep_line is not None:
+                line = prep_line(line)
+            if line not in cache:
+                cache[line] = encode_fn(line)
+            if append:
+                zs.append(cache[line])
+            else:
+                zs.extend(cache[line])
+        return zs
+
+    def __call__(self, texts: list[str]) -> list[torch.Tensor]:
+        return self._encode_cached(
+            texts,
+            lambda line: self.text_encoder.encode_token_weights(self._tokenize_line(line))[0],
+            prep_line=self.llama_template.format if self.llama_template is not None else None,
+        )

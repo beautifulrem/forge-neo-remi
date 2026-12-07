@@ -20,18 +20,8 @@ class StableDiffusionXL(ForgeDiffusionEngine):
 
         clip = CLIP(model_dict={"clip_l": huggingface_components["text_encoder"], "clip_g": huggingface_components["text_encoder_2"]}, tokenizer_dict={"clip_l": huggingface_components["tokenizer"], "clip_g": huggingface_components["tokenizer_2"]})
 
-        vae = VAE(model=huggingface_components["vae"])
-
-        if estimated_config.sampling_settings.pop("RF", False):
-            memory_management.logger.info("Using Rectified-Flow Predictor...")
-            from backend.modules.k_prediction import PredictionDiscreteFlow
-
-            k_predictor = PredictionDiscreteFlow(estimated_config)
-            unet = UnetPatcher.from_model(model=huggingface_components["unet"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
-            self.use_shift = True
-        else:
-            unet = UnetPatcher.from_model(model=huggingface_components["unet"], diffusers_scheduler=huggingface_components["scheduler"], config=estimated_config)
-            self.use_shift = False
+        vae = self._build_vae(huggingface_components)
+        unet = self._build_unet(estimated_config, huggingface_components)
 
         self.text_processing_engine_l = ClipEngine(
             text_encoder=clip.cond_stage_model.clip_l,
@@ -67,6 +57,20 @@ class StableDiffusionXL(ForgeDiffusionEngine):
 
         # WebUI Legacy
         self.is_sdxl = True
+
+    def _build_vae(self, huggingface_components):
+        return VAE(model=huggingface_components["vae"])
+
+    def _build_unet(self, estimated_config, huggingface_components):
+        if estimated_config.sampling_settings.pop("RF", False):
+            memory_management.logger.info("Using Rectified-Flow Predictor...")
+            from backend.modules.k_prediction import PredictionDiscreteFlow
+
+            k_predictor = PredictionDiscreteFlow(estimated_config)
+            self.use_shift = True
+            return UnetPatcher.from_model(model=huggingface_components["unet"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
+        self.use_shift = False
+        return UnetPatcher.from_model(model=huggingface_components["unet"], diffusers_scheduler=huggingface_components["scheduler"], config=estimated_config)
 
     def set_clip_skip(self, clip_skip):
         self.text_processing_engine_l.clip_skip = clip_skip

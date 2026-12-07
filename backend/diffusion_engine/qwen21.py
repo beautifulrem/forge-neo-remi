@@ -1,6 +1,5 @@
 # https://github.com/Comfy-Org/ComfyUI/blob/v0.38.0/comfy_extras/nodes_qwen.py
 
-import hashlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -51,10 +50,7 @@ class QwenImage21(ForgeDiffusionEngine):
         self._vision_cache = None
         dynamic_args.ref_latents.clear()
         dynamic_args.image_slots = None
-        dit = getattr(getattr(getattr(self, "forge_objects", None), "unet", None), "model", None)
-        dit = getattr(dit, "diffusion_model", None)
-        if callable(clear := getattr(dit, "clear_caches", None)):
-            clear()
+        self._clear_dit_caches()
         super().clear_references()
 
     def set_shift(self, shift: float, width: int, height: int):
@@ -67,12 +63,6 @@ class QwenImage21(ForgeDiffusionEngine):
 
         self.forge_objects.unet.model.predictor.set_parameters(shift=shift)
         memory_management.logger.debug(f"Shift: {shift}")
-
-    def _get_references(self) -> list[torch.Tensor]:
-        _references = [*self.ref_latents]
-        if self.ini_latent is not None:
-            _references.insert(0, self.ini_latent)
-        return _references
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
@@ -96,13 +86,7 @@ class QwenImage21(ForgeDiffusionEngine):
 
     @staticmethod
     def _vision_cache_key(images: list[torch.Tensor]) -> tuple:
-        key = []
-        for img in images:
-            cpu_bytes = img.detach().cpu().contiguous()
-            view = cpu_bytes.to(torch.uint8) if cpu_bytes.dtype == torch.bool else cpu_bytes.view(torch.uint8)
-            digest = hashlib.blake2b(view.numpy(), digest_size=16).digest()
-            key.append((tuple(img.shape), img.dtype, digest))
-        return (getattr(shared.opts, "reference_max_side", 0), tuple(key))
+        return (getattr(shared.opts, "reference_max_side", 0), ForgeDiffusionEngine._vision_cache_key(images))
 
     @torch.inference_mode()
     def get_learned_conditioning_with_image(self, prompt: list[str], images: list[torch.Tensor]):

@@ -11,24 +11,17 @@ from __future__ import annotations
 
 import torch
 
-from backend.args import dynamic_args
-from backend.text_processing import emphasis
-
-from ._comfy import SDClipModel, SDTokenizer
+from ._comfy import ComfyTextEngine, SDClipModel, SDTokenizer
 
 BOS = 128000  # <|begin_of_text|>
 PAD = 128004  # <|finetune_right_pad_id|>
 MAX_TOKENS = 3000  # the pipeline's max_sequence_length
 
 
-class Fibo1TextEngine:
+class Fibo1TextEngine(ComfyTextEngine):
     def __init__(self, text_encoder, tokenizer):
         self.text_encoder = SDClipModel(text_encoder, layer="all", layer_idx=None, special_tokens={"pad": PAD}, layer_norm_hidden_state=False)
         self.tokenizer = SDTokenizer(tokenizer, pad_with_end=False, has_start_token=False, has_end_token=False, pad_to_max_length=False, max_length=MAX_TOKENS, min_length=1, pad_token=PAD)
-
-    @property
-    def emphasis(self) -> "emphasis.Emphasis":
-        return emphasis.EmphasisNone()
 
     def tokenize(self, texts: str | list[str]) -> list[int] | list[list[int]]:
         if isinstance(texts, str):
@@ -46,7 +39,4 @@ class Fibo1TextEngine:
         return out[0].to(torch.bfloat16).permute(1, 0, 2).flatten(1)
 
     def __call__(self, texts: list[str]) -> list[torch.Tensor]:
-        if any(emphasis.uses_emphasis(text) for text in texts):
-            dynamic_args.last_extra_generation_params["Emphasis"] = "None"
-        cache: dict[str, torch.Tensor] = {}
-        return [cache[line] if line in cache else cache.setdefault(line, self.encode(line)) for line in texts]
+        return self._encode_cached(texts, self.encode, append=True)

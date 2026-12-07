@@ -3,48 +3,16 @@
 import torch
 
 from backend.args import dynamic_args
-from backend.text_processing import emphasis
 
-from ._comfy import EMBEDDINGS, INF, SDClipModel, SDTokenizer
+from ._comfy import INF, ComfyTextEngine, SDClipModel, SDTokenizer
 
 
-class Qwen34BEngine:
+class Qwen34BEngine(ComfyTextEngine):
+    llama_template = "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n"
+
     def __init__(self, text_encoder, tokenizer):
         self.text_encoder = SDClipModel(text_encoder, layer="hidden", layer_idx=-2, special_tokens={"pad": 151643}, layer_norm_hidden_state=False, enable_attention_masks=True, return_attention_masks=True)
         self.tokenizer = SDTokenizer(tokenizer, pad_with_end=False, has_start_token=False, has_end_token=False, pad_to_max_length=False, max_length=INF, min_length=1, pad_token=151643)
-
-        self.llama_template = "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n"
-
-    @property
-    def emphasis(self) -> "emphasis.Emphasis":
-        return emphasis.EmphasisNone()
-
-    def tokenize(self, texts: str | list[str]) -> EMBEDDINGS | list[EMBEDDINGS]:
-        if isinstance(texts, str):
-            return self.tokenizer.tokenizer(self.llama_template.format(texts))["input_ids"]
-        else:
-            return [self.tokenizer.tokenizer(self.llama_template.format(t))["input_ids"] for t in texts]
-
-    def __call__(self, texts: list[str]) -> list[torch.Tensor]:
-        if any(emphasis.uses_emphasis(text) for text in texts):
-            dynamic_args.last_extra_generation_params["Emphasis"] = "None"
-
-        zs: list[torch.Tensor] = []
-        cache: dict[str, torch.Tensor] = {}
-
-        for line in texts:
-            line = self.llama_template.format(line)
-
-            if line in cache:
-                cond = cache[line]
-            else:
-                chunk = self.tokenizer.tokenize_with_weights(line, disable_weights=True)
-                cond = self.text_encoder.encode_token_weights(chunk)[0]
-                cache[line] = cond
-
-            zs.extend(cond)
-
-        return zs
 
     def _encode_text(self, text: str) -> torch.Tensor:
         """One string, encoded on its own: ``(tokens, dim)``."""
@@ -57,9 +25,7 @@ class Qwen34BEngine:
         separately, as ``ZImageOmniPipeline`` does, then concatenated; the lengths of the prompt-independent
         segments go to ``dynamic_args.zimage_segments`` so the model can split them again."""
 
-        if any(emphasis.uses_emphasis(text) for text in texts):
-            dynamic_args.last_extra_generation_params["Emphasis"] = "None"
-
+        self._note_emphasis(texts)
         cache: dict[str, torch.Tensor] = {}
 
         def encode(text: str) -> torch.Tensor:
@@ -67,10 +33,7 @@ class Qwen34BEngine:
                 cache[text] = self._encode_text(text)
             return cache[text]
 
-        zs: list[torch.Tensor] = []
-        for line in texts:
-            parts = [encode(segment) for segment in omni_prompt_segments(line, num_refs)]
-            zs.append(torch.cat(parts, dim=0))
+        zs = [torch.cat([encode(segment) for segment in omni_prompt_segments(line, num_refs)], dim=0) for line in texts]
         head, *_, tail = omni_prompt_segments("", num_refs)
         dynamic_args.zimage_segments = (encode(head).shape[0], encode(OMNI_BETWEEN_IMAGES).shape[0], encode(tail).shape[0])
         return zs

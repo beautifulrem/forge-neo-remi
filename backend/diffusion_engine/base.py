@@ -1,3 +1,4 @@
+import hashlib
 from abc import abstractmethod
 from typing import TYPE_CHECKING
 
@@ -124,6 +125,32 @@ class ForgeDiffusionEngine:
             return self.forge_objects.clip.cond_stage_model
         except Exception:
             return None
+
+    def _get_references(self) -> list[torch.Tensor]:
+        """Reference images/latents in order: ``ini_latent`` first (if set), then ``ref_latents``."""
+
+        refs = [*self.ref_latents]
+        if self.ini_latent is not None:
+            refs.insert(0, self.ini_latent)
+        return refs
+
+    @staticmethod
+    def _vision_cache_key(images: list[torch.Tensor]) -> tuple:
+        """Stable blake2b content digest for reference image lists."""
+
+        key = []
+        for img in images:
+            cpu_bytes = img.detach().cpu().contiguous()
+            view = cpu_bytes.to(torch.uint8) if cpu_bytes.dtype == torch.bool else cpu_bytes.view(torch.uint8)
+            digest = hashlib.blake2b(view.numpy(), digest_size=16).digest()
+            key.append((tuple(img.shape), img.dtype, digest))
+        return tuple(key)
+
+    def _clear_dit_caches(self) -> None:
+        dit = getattr(getattr(getattr(self, "forge_objects", None), "unet", None), "model", None)
+        dit = getattr(dit, "diffusion_model", None)
+        if callable(clear := getattr(dit, "clear_caches", None)):
+            clear()
 
     def clear_references(self):
         # called by ImageStitch

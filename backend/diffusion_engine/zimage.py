@@ -74,20 +74,14 @@ class ZImage(ForgeDiffusionEngine):
     def references(self) -> list[torch.Tensor]:
         """Attached reference images, ``(1, H, W, C)`` in [0, 1]: img2img's first, then ImageStitch's."""
 
-        refs = [*self.ref_latents]
-        if self.ini_latent is not None:
-            refs.insert(0, self.ini_latent)
-        return refs[:ZIMAGE_MAX_REFERENCES]
+        return self._get_references()[:ZIMAGE_MAX_REFERENCES]
 
     def clear_references(self):
         self._reference_cache = None
         dynamic_args.zimage = False
         dynamic_args.zimage_siglip = None
         dynamic_args.ref_latents.clear()
-        dit = getattr(getattr(getattr(self, "forge_objects", None), "unet", None), "model", None)
-        dit = getattr(dit, "diffusion_model", None)
-        if callable(clear := getattr(dit, "clear_caches", None)):
-            clear()
+        self._clear_dit_caches()
         super().clear_references()
 
     @torch.inference_mode()

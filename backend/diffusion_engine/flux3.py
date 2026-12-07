@@ -45,10 +45,7 @@ class Flux3(ForgeDiffusionEngine):
     def references(self) -> list[torch.Tensor]:
         """The img2img input (first) and the ImageStitch images, as reference latents."""
 
-        refs = [*self.ref_latents]
-        if self.ini_latent is not None:
-            refs.insert(0, self.ini_latent)
-        return refs
+        return self._get_references()
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
