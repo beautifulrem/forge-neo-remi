@@ -235,14 +235,7 @@ def compute_stage_hash(
 
 def stage_json(stage: StageRun, iso: Callable[[float | None], str | None]) -> dict[str, Any]:
     return {
-        "index": stage.index,
-        "kind": stage.kind,
-        "name": stage.name,
-        "enabled": stage.enabled,
-        "tab": stage.tab,
-        "core": stage.core,
-        "scripts": stage.scripts,
-        "config": stage.config,
+        **stage.to_spec().to_dict(),
         "status": stage.status,
         "stage_hash": stage.stage_hash,
         "cached": stage.cached,
@@ -700,17 +693,16 @@ class ChainStore(SqliteStore):
             updated=float(row[7]),
         )
 
+    _TEMPLATE_COLS = "id, name, description, model_family, stages, tags, created, updated"
+
     def list_templates(self) -> list[ChainTemplate]:
         with self._lock:
-            rows = self._db.execute("SELECT id, name, description, model_family, stages, tags, created, updated FROM chain_templates ORDER BY updated DESC, name ASC").fetchall()
+            rows = self._db.execute(f"SELECT {self._TEMPLATE_COLS} FROM chain_templates ORDER BY updated DESC, name ASC").fetchall()
         return [self._row_to_template(row) for row in rows]
 
     def get_template(self, template_id: str) -> ChainTemplate | None:
         with self._lock:
-            row = self._db.execute(
-                "SELECT id, name, description, model_family, stages, tags, created, updated FROM chain_templates WHERE id = ?",
-                (template_id,),
-            ).fetchone()
+            row = self._db.execute(f"SELECT {self._TEMPLATE_COLS} FROM chain_templates WHERE id = ?", (template_id,)).fetchone()
         return self._row_to_template(row) if row is not None else None
 
     def create_template(

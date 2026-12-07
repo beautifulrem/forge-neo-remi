@@ -230,12 +230,9 @@ def _run_modelmerger(primary_model_name: str, secondary_model_name: str, tertiar
     metadata = {}
 
     if save_metadata:
-        if "A" in config_source and primary_model_info is not None:
-            metadata.update(primary_model_info.metadata)
-        if "B" in config_source and secondary_model_info is not None:
-            metadata.update(secondary_model_info.metadata)
-        if "C" in config_source and tertiary_model_info is not None:
-            metadata.update(tertiary_model_info.metadata)
+        for slot, info in (("A", primary_model_info), ("B", secondary_model_info), ("C", tertiary_model_info)):
+            if slot in config_source and info is not None:
+                metadata.update(info.metadata)
 
         if add_merge_recipe:
             merge_recipe = {
@@ -245,29 +242,17 @@ def _run_modelmerger(primary_model_name: str, secondary_model_name: str, tertiar
                 "discard_weights": discard_weights,
                 "config_source": config_source,
             }
-
             sd_merge_models = {}
 
-            def add_model_metadata(key: str, checkpoint_info: sd_models.CheckpointInfo):
-                checkpoint_info.calculate_shorthash()
-                merge_recipe[key] = checkpoint_info.sha256
-
-                sd_merge_models[checkpoint_info.sha256] = {
-                    "name": checkpoint_info.name,
-                    "legacy_hash": checkpoint_info.hash,
-                }
-
-                if (r := checkpoint_info.metadata.get("sd_merge_recipe", None)) is not None:
-                    sd_merge_models["sd_merge_recipe"] = r
-                if (m := checkpoint_info.metadata.get("sd_merge_models", None)) is not None:
-                    sd_merge_models["sd_merge_models"] = m
-
-            if primary_model_info:
-                add_model_metadata("primary_model_hash", primary_model_info)
-            if secondary_model_info:
-                add_model_metadata("secondary_model_hash", secondary_model_info)
-            if tertiary_model_info:
-                add_model_metadata("tertiary_model_hash", tertiary_model_info)
+            for key, info in (("primary_model_hash", primary_model_info), ("secondary_model_hash", secondary_model_info), ("tertiary_model_hash", tertiary_model_info)):
+                if not info:
+                    continue
+                info.calculate_shorthash()
+                merge_recipe[key] = info.sha256
+                sd_merge_models[info.sha256] = {"name": info.name, "legacy_hash": info.hash}
+                for meta_key in ("sd_merge_recipe", "sd_merge_models"):
+                    if (val := info.metadata.get(meta_key)) is not None:
+                        sd_merge_models[meta_key] = val
 
             metadata["sd_merge_recipe"] = json.dumps(merge_recipe)
             metadata["sd_merge_models"] = json.dumps(sd_merge_models)

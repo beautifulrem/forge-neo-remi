@@ -728,18 +728,15 @@ class Script(scripts.Script):
 
     @ui.action
     def fill_x(self, ctx, values):
-        values = self._values(values)
-        return self._fill(values, "x")
+        return self._fill(self._values(values), "x")
 
     @ui.action
     def fill_y(self, ctx, values):
-        values = self._values(values)
-        return self._fill(values, "y")
+        return self._fill(self._values(values), "y")
 
     @ui.action
     def fill_z(self, ctx, values):
-        values = self._values(values)
-        return self._fill(values, "z")
+        return self._fill(self._values(values), "z")
 
     @staticmethod
     def _swap(values: dict, first: str, second: str) -> dict:
@@ -751,18 +748,15 @@ class Script(scripts.Script):
 
     @ui.action
     def swap_xy(self, ctx, values):
-        values = self._values(values)
-        return self._swap(values, "x", "y")
+        return self._swap(self._values(values), "x", "y")
 
     @ui.action
     def swap_yz(self, ctx, values):
-        values = self._values(values)
-        return self._swap(values, "y", "z")
+        return self._swap(self._values(values), "y", "z")
 
     @ui.action
     def swap_xz(self, ctx, values):
-        values = self._values(values)
-        return self._swap(values, "x", "z")
+        return self._swap(self._values(values), "x", "z")
 
     # endregion
 
@@ -821,20 +815,15 @@ class Script(scripts.Script):
 
             return valslist
 
-        x_opt = self.current_axis_options[x_type]
-        if self.is_listed(x_opt) and not csv_mode:
-            x_values = list_to_csv_string(x_values_dropdown)
-        xs = process_axis(x_opt, x_values, x_values_dropdown)
+        def resolve_axis(axis_type, axis_values, axis_dropdown):
+            opt = self.current_axis_options[axis_type]
+            if self.is_listed(opt) and not csv_mode:
+                axis_values = list_to_csv_string(axis_dropdown)
+            return opt, axis_values, process_axis(opt, axis_values, axis_dropdown)
 
-        y_opt = self.current_axis_options[y_type]
-        if self.is_listed(y_opt) and not csv_mode:
-            y_values = list_to_csv_string(y_values_dropdown)
-        ys = process_axis(y_opt, y_values, y_values_dropdown)
-
-        z_opt = self.current_axis_options[z_type]
-        if self.is_listed(z_opt) and not csv_mode:
-            z_values = list_to_csv_string(z_values_dropdown)
-        zs = process_axis(z_opt, z_values, z_values_dropdown)
+        x_opt, x_values, xs = resolve_axis(x_type, x_values, x_values_dropdown)
+        y_opt, y_values, ys = resolve_axis(y_type, y_values, y_values_dropdown)
+        z_opt, z_values, zs = resolve_axis(z_type, z_values, z_values_dropdown)
 
         grid_mp = round(len(xs) * len(ys) * len(zs) * p.width * p.height / 1000000)
         assert grid_mp < opts.img_max_size_mp, f"Error: Resulting grid would be too large ({grid_mp} MPixels) (max configured size is {opts.img_max_size_mp} MPixels)"
@@ -931,36 +920,26 @@ class Script(scripts.Script):
 
                 res = Processed(p, [], p.seed, "")
 
+            def record_axis(prefix, opt, raw_vals, vals):
+                if opt.label != "Nothing":
+                    pc.extra_generation_params[f"{prefix} Type"] = opt.label
+                    pc.extra_generation_params[f"{prefix} Values"] = raw_vals
+                    if opt.label in ("Seed", "Var. seed") and not no_fixed_seeds:
+                        pc.extra_generation_params[f"Fixed {prefix} Values"] = ", ".join(str(v) for v in vals)
+
             # Sets subgrid infotexts
             subgrid_index = 1 + iz
             if grid_infotext[subgrid_index] is None and ix == 0 and iy == 0:
                 pc.extra_generation_params = copy(pc.extra_generation_params)
                 pc.extra_generation_params["Script"] = self.title()
-
-                if x_opt.label != "Nothing":
-                    pc.extra_generation_params["X Type"] = x_opt.label
-                    pc.extra_generation_params["X Values"] = x_values
-                    if x_opt.label in ["Seed", "Var. seed"] and not no_fixed_seeds:
-                        pc.extra_generation_params["Fixed X Values"] = ", ".join([str(x) for x in xs])
-
-                if y_opt.label != "Nothing":
-                    pc.extra_generation_params["Y Type"] = y_opt.label
-                    pc.extra_generation_params["Y Values"] = y_values
-                    if y_opt.label in ["Seed", "Var. seed"] and not no_fixed_seeds:
-                        pc.extra_generation_params["Fixed Y Values"] = ", ".join([str(y) for y in ys])
-
+                record_axis("X", x_opt, x_values, xs)
+                record_axis("Y", y_opt, y_values, ys)
                 grid_infotext[subgrid_index] = processing.create_infotext(pc, pc.all_prompts, pc.all_seeds, pc.all_subseeds)
 
             # Sets main grid infotext
             if grid_infotext[0] is None and ix == 0 and iy == 0 and iz == 0:
                 pc.extra_generation_params = copy(pc.extra_generation_params)
-
-                if z_opt.label != "Nothing":
-                    pc.extra_generation_params["Z Type"] = z_opt.label
-                    pc.extra_generation_params["Z Values"] = z_values
-                    if z_opt.label in ["Seed", "Var. seed"] and not no_fixed_seeds:
-                        pc.extra_generation_params["Fixed Z Values"] = ", ".join([str(z) for z in zs])
-
+                record_axis("Z", z_opt, z_values, zs)
                 grid_infotext[0] = processing.create_infotext(pc, pc.all_prompts, pc.all_seeds, pc.all_subseeds)
 
             return res

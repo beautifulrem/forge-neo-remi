@@ -418,25 +418,26 @@ def _evaluate_moss_advice(
     return items
 
 
-def moss_structured_advice(p, *, opts=None) -> list[AdviceItem]:
-    """Structured hints for common MOSS-Image / Kromoss DMD2 configuration pitfalls."""
+def _runtime_ref_advice(flag: str, evaluate: Callable[..., list[AdviceItem]]):
+    def _advice(p, *, opts=None) -> list[AdviceItem]:
+        from backend.args import dynamic_args
 
-    from backend.args import dynamic_args
+        if not getattr(dynamic_args, flag, False):
+            return []
+        ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
+        return evaluate(
+            ckpt_name=ckpt_name,
+            lora_names=lora_names,
+            steps=getattr(p, "steps", None),
+            cfg=getattr(p, "cfg_scale", None),
+            has_refs=_count_sd_model_refs(getattr(p, "sd_model", None)) > 0,
+            opts=_resolve_opts(opts),
+        )
 
-    if not dynamic_args.moss:
-        return []
-
-    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
-    return _evaluate_moss_advice(
-        ckpt_name=ckpt_name,
-        lora_names=lora_names,
-        steps=getattr(p, "steps", None),
-        cfg=getattr(p, "cfg_scale", None),
-        has_refs=_count_sd_model_refs(getattr(p, "sd_model", None)) > 0,
-        opts=_resolve_opts(opts),
-    )
+    return _advice
 
 
+moss_structured_advice = _runtime_ref_advice("moss", _evaluate_moss_advice)
 moss_workflow_advice = _workflow_messages(moss_structured_advice)
 
 
@@ -518,25 +519,7 @@ def _evaluate_krea2_advice(
     return items
 
 
-def krea2_structured_advice(p, *, opts=None) -> list[AdviceItem]:
-    """Structured hints for common Krea 2 Raw / Turbo / Edit configuration pitfalls."""
-
-    from backend.args import dynamic_args
-
-    if not dynamic_args.krea2:
-        return []
-
-    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
-    return _evaluate_krea2_advice(
-        ckpt_name=ckpt_name,
-        lora_names=lora_names,
-        steps=getattr(p, "steps", None),
-        cfg=getattr(p, "cfg_scale", None),
-        has_refs=_count_sd_model_refs(getattr(p, "sd_model", None)) > 0,
-        opts=_resolve_opts(opts),
-    )
-
-
+krea2_structured_advice = _runtime_ref_advice("krea2", _evaluate_krea2_advice)
 krea2_workflow_advice = _workflow_messages(krea2_structured_advice)
 
 

@@ -467,6 +467,13 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
     return None
 
 
+def _copy_prefixed(sd: dict[str, torch.Tensor], insert_prefix: str, asd: dict[str, torch.Tensor], *, exclude: tuple[str, ...] = (), only_prefix: str | None = None) -> None:
+    for k, v in asd.items():
+        if k in exclude or (only_prefix is not None and not k.startswith(only_prefix)):
+            continue
+        sd[insert_prefix + k] = v
+
+
 def _replace_prefixed(sd: dict[str, torch.Tensor], delete_prefix: str, insert_prefix: str, asd: dict[str, torch.Tensor], *, key_fn: Callable[[str], str | None] | None = None, value_override=None) -> None:
     """Drop existing keys under ``delete_prefix`` in ``sd`` and insert remapped entries from ``asd``."""
 
@@ -670,9 +677,7 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
 
     elif "model.layers.0.post_feedforward_layernorm.weight" in asd:
         assert "model.layers.0.self_attn.q_norm.weight" not in asd
-        for k, v in asd.items():
-            if k != "spiece_model":
-                sd[f"{text_encoder_key_prefix}gemma2_2b.{k}"] = v
+        _copy_prefixed(sd, f"{text_encoder_key_prefix}gemma2_2b.", asd, exclude=("spiece_model",))
 
     elif "model.visual.deepstack_merger_list.0.norm.weight" in asd or "visual.deepstack_merger_list.0.norm.weight" in asd:
         # Qwen3-VL 4B/8B (Comfy-Org/HF "model.language_model.*" + "model.visual.*" or official Krea-2/Unsloth "language_model.*" + "visual.*")
@@ -685,8 +690,7 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
 
     elif "model.layers.0.self_attn.k_proj.bias" in asd:
         assert asd["model.layers.0.self_attn.k_proj.bias"].shape[0] == 512
-        for k, v in asd.items():
-            sd[f"{text_encoder_key_prefix}qwen25_7b.{k}"] = v
+        _copy_prefixed(sd, f"{text_encoder_key_prefix}qwen25_7b.", asd)
 
     elif ("model.layers.0.post_attention_layernorm.weight" in asd and "model.layers.0.self_attn.q_norm.weight" in asd) or ("layers.0.post_attention_layernorm.weight" in asd and "layers.0.self_attn.q_norm.weight" in asd and "layers.0.linear_attn.A_log" not in asd):
         bare = "model.layers.0.post_attention_layernorm.weight" not in asd
@@ -705,17 +709,12 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
 
     elif "model.layers.0.post_attention_layernorm.weight" in asd:
         assert asd["model.layers.0.post_attention_layernorm.weight"].shape[0] == 3072
-        for k, v in asd.items():
-            if k.startswith("model"):
-                sd[f"{text_encoder_key_prefix}ministral3_3b.transformer.{k}"] = v
+        _copy_prefixed(sd, f"{text_encoder_key_prefix}ministral3_3b.transformer.", asd, only_prefix="model")
 
     if not is_qwen35_9b and not is_qwen3vl and "visual.merger.linear_fc2.weight" in asd:
-        for k, v in asd.items():
-            if k.startswith("visual."):
-                sd[f"{text_encoder_key_prefix}qwen35_9b.transformer.model.{k}"] = v
+        _copy_prefixed(sd, f"{text_encoder_key_prefix}qwen35_9b.transformer.model.", asd, only_prefix="visual.")
     elif not is_qwen35_9b and not is_qwen3vl and "visual.blocks.0.attn.proj.weight" in asd:
-        for k, v in asd.items():
-            sd[f"{text_encoder_key_prefix}qwen25_7b.{k}"] = v
+        _copy_prefixed(sd, f"{text_encoder_key_prefix}qwen25_7b.", asd)
 
     return sd
 
@@ -809,28 +808,30 @@ def _tensor_dim(tensor, axis: int) -> int | None:
         return None
 
 
+def _layout_prefix(sd, suffix: str) -> str | None:
+    """The key prefix under which ``suffix`` is a whole key path (``model.diffusion_model.``, ``net.`` or none)."""
+    return next((key[: -len(suffix)] for key in sd if key == suffix or key.endswith("." + suffix)), None)
+
+
+_WAN_UNSUPPORTED_MARKERS = (("vace_", "Wan VACE"), ("control_adapter.", "Wan Fun Camera"), ("pose_patch_embedding.", "Wan Animate"), ("audio_injector.", "Wan S2V"), ("music_injector.", "Wan-Dancer"))
+
+
 def _unsupported_wan_variant(sd) -> str | None:
     """The Wan variants the Wan 2.1 / 2.2 detection would read as plain text- or image-to-video
     (ROADMAP.md): VACE and Fun Camera by their extra blocks, the 5B family by its 48-channel
     latent, Fun Control by an input that is neither text- (16) nor image-to-video (36); Animate,
     S2V and Wan-Dancer by their pose / face, audio and music encoders."""
-    prefix = next((key[: -len("head.modulation")] for key in sd if key.endswith("head.modulation")), None)
+    prefix = _layout_prefix(sd, "head.modulation")
     if prefix is None:
         return None
-    if any(key.startswith(prefix + "vace_") for key in sd):
-        return "Wan VACE"
-    if any(key.startswith(prefix + "control_adapter.") for key in sd):
-        return "Wan Fun Camera"
-    for marker, name in (("pose_patch_embedding.", "Wan Animate"), ("audio_injector.", "Wan S2V"), ("music_injector.", "Wan-Dancer")):
+    for marker, name in _WAN_UNSUPPORTED_MARKERS:
         if any(key.startswith(prefix + marker) for key in sd):
             return name
     head = _tensor_dim(sd.get(prefix + "head.head.weight"), 0)
     if head is not None and head // 4 == 48:
         return "Wan 2.2 TI2V-5B"
     in_dim = _tensor_dim(sd.get(prefix + "patch_embedding.weight"), 1)
-    if in_dim is not None and in_dim not in (16, 36):
-        return "Wan Fun Control"
-    return None
+    return "Wan Fun Control" if in_dim is not None and in_dim not in (16, 36) else None
 
 
 _FLUX_STYLE_TEXT_WIDTHS = {3584: "LongCat-Image", 2048: "Ovis-Image"}  # txt_in input width: Qwen2.5-VL-7B, Ovis 2.5
@@ -840,7 +841,7 @@ def _unsupported_flux_variant(sd) -> str | None:
     """FLUX.1-layout DiTs with another text encoder than T5-XXL (ROADMAP.md), told by the width of
     `txt_in`: the detection reads them as FLUX.1 and pairs them with CLIP-L + T5. FLUX.2 and Chroma
     have keys of their own; Chroma1-Radiance (pixel space) would be read as Chroma."""
-    prefix = next((key[: -len("double_blocks.0.img_attn.qkv.weight")] for key in sd if key.endswith("double_blocks.0.img_attn.qkv.weight")), None)
+    prefix = _layout_prefix(sd, "double_blocks.0.img_attn.qkv.weight")
     if prefix is None or prefix + "double_stream_modulation_img.lin.weight" in sd:
         return None
     if any(key.startswith(prefix + "nerf_") for key in sd):
@@ -849,11 +850,6 @@ def _unsupported_flux_variant(sd) -> str | None:
         return None
     # only the known widths: a quantized txt_in (NF4, packed) reports another width for FLUX.1 itself
     return _FLUX_STYLE_TEXT_WIDTHS.get(_tensor_dim(sd.get(prefix + "txt_in.weight"), 1))
-
-
-def _layout_prefix(sd, suffix: str) -> str | None:
-    """The key prefix under which ``suffix`` is a whole key path (``model.diffusion_model.``, ``net.`` or none)."""
-    return next((key[: -len(suffix)] for key in sd if key == suffix or key.endswith("." + suffix)), None)
 
 
 _QWEN_IMAGE_STYLE_TEXT_WIDTHS = {2560: "Mage-Flow"}  # txt_norm width: Qwen3-VL-4B (Qwen-Image's Qwen2.5-VL-7B: 3584)
