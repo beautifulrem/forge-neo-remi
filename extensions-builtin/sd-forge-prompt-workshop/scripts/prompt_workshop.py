@@ -22,7 +22,6 @@ The page has:
 
 import io
 import ipaddress
-import json
 import os
 import re
 import socket
@@ -33,7 +32,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import requests
 
 from modules import paths_internal
-from modules.anima_user_data import migrate_legacy_file, write_json_atomic
+from modules.anima_user_data import migrate_legacy_file, read_json_object, write_json_atomic
 from remi import pages, ui
 
 
@@ -99,15 +98,10 @@ _migrate_legacy_config()
 def _load_config() -> Dict[str, str]:
     path = _CONFIG_PATH if os.path.isfile(_CONFIG_PATH) else _LEGACY_CONFIG_PATH
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, dict):
-                return data
-    except FileNotFoundError:
-        pass
+        return read_json_object(path)
     except Exception as e:
         print(f"{EXT_TAG} could not read config.json ({e}); using defaults")
-    return {}
+        return {}
 
 
 def _save_config(cfg: Dict[str, str]) -> None:
@@ -416,6 +410,19 @@ CORE_FIELDS = ("quality", "subject", "character", "series", "artist", "general")
 EXTRA_FIELDS = ("composition", "pose", "clothing", "setting", "lighting", "features", "style", "content")
 GRAB_STATES = tuple(f"grab_{name}" for name in CORE_FIELDS)
 
+_CORE_BOXES = (
+    (
+        ("quality", "1. Quality / Meta / Year / Safety", "masterpiece, best quality, score_7, highres, year 2024, newest, safe", 2),
+        ("subject", "2. Subject Count   (1girl / 1boy / 1other / 2girls / solo / ...)", "1girl, solo", None),
+        ("character", "3. Character(s)", "oomuro sakurako", None),
+    ),
+    (
+        ("series", "4. Series", "yuru yuri", None),
+        ("artist", "5. Artist   (@ will be auto-prepended)", "nnn yryr   →   will become   @nnn yryr", None),
+        ("general", "6. General Tags", "smile, brown hair, hat, long hair, looking at viewer, ...", 4),
+    ),
+)
+
 _EXTRA_BOXES = (
     ("composition", "7. Composition / Framing", "Composition / Framing", "cowboy shot, from above, close-up, upper body, from behind, pov"),
     ("pose", "8. Pose / Action / Expression", "Pose / Action / Expression", "sitting, arms up, hand on hip, looking at viewer, smile, open mouth"),
@@ -459,7 +466,7 @@ _CLEARED = {
     **{name: "" for name in GRAB_STATES},
 }
 
-_PRETTY = {"gelbooru": "Gelbooru", "rule34": "Rule34"}
+_PRETTY = {cfg["creds_key"]: name for name, cfg in _BOORU_SOURCES.items() if cfg.get("creds_key")}
 
 
 def _creds_status(source_key: str):
@@ -531,16 +538,12 @@ class PromptWorkshopPage(pages.Page):
             ui.Separator(),
             ui.Markdown("### Tag Categories (in Anima tag order)"),
             ui.Row(
-                ui.Column(
-                    ui.Text("quality", "", lines=2, prompt=True, label="1. Quality / Meta / Year / Safety", placeholder="masterpiece, best quality, score_7, highres, year 2024, newest, safe"),
-                    ui.Text("subject", "", prompt=True, label="2. Subject Count   (1girl / 1boy / 1other / 2girls / solo / ...)", placeholder="1girl, solo"),
-                    ui.Text("character", "", prompt=True, label="3. Character(s)", placeholder="oomuro sakurako"),
-                ),
-                ui.Column(
-                    ui.Text("series", "", prompt=True, label="4. Series", placeholder="yuru yuri"),
-                    ui.Text("artist", "", prompt=True, label="5. Artist   (@ will be auto-prepended)", placeholder="nnn yryr   →   will become   @nnn yryr"),
-                    ui.Text("general", "", lines=4, prompt=True, label="6. General Tags", placeholder="smile, brown hair, hat, long hair, looking at viewer, ..."),
-                ),
+                *(
+                    ui.Column(
+                        *(ui.Text(name, "", prompt=True, label=label, placeholder=placeholder, **({"lines": lines} if lines else {})) for name, label, placeholder, lines in col)
+                    )
+                    for col in _CORE_BOXES
+                )
             ),
             # Per-category sends append one box to the txt2img prompt and stay
             # here (you might send several in a row).

@@ -10,8 +10,6 @@ from lib_prompt_workshop.tags import (
     USER_AGENT,
     _BOORU_SOURCES,
     _CATEGORY_LABEL_TO_KEY,
-    _DANBOORU_RATING_MAP,
-    _DANBOORU_RATING_TAG,
     _format_categorised,
     _normalize_count_op_args,
     _normalize_tag,
@@ -132,7 +130,7 @@ def _parse_danbooru_family_post(
     general_tags, character_tags, series_tags, artist_tags, meta_tags = (
         [_normalize_tag(t) for t in raw] for raw in raw_by_field
     )
-    rating_text = _DANBOORU_RATING_MAP.get(post.get("rating", ""), "")
+    rating_text = _BOORU_SOURCES[source]["rating_map"].get(post.get("rating", ""), "")
     image_url = post.get("file_url") or post.get("large_file_url") or post.get("preview_file_url") or ""
     info_line, post_url = _build_post_meta(source, post, image_url)
     counts = _danbooru_lookup_tag_counts([t for raw in raw_by_field for t in raw], api_base) if count_filter_enabled else None
@@ -145,23 +143,14 @@ def _parse_danbooru_family_post(
     )
 
 
-def _resolve_blacklists(blacklist_tag_str: str,
-                        blacklist_cat_labels: List[str]
-                        ) -> Tuple[set, List[str]]:
-    """Translate the UI blacklist inputs into the internal forms used by
-    the bucket logic. Shared by all grabbers."""
-    blacklist_tags = _parse_blacklist_tags(blacklist_tag_str)
-    blacklist_cats = [_CATEGORY_LABEL_TO_KEY[lbl]
-                      for lbl in (blacklist_cat_labels or [])
-                      if lbl in _CATEGORY_LABEL_TO_KEY]
-    return blacklist_tags, blacklist_cats
-
-
 def _resolve_count_targets(target_labels: List[str]) -> List[str]:
-    """Translate UI target-category labels into internal bucket keys."""
-    return [_CATEGORY_LABEL_TO_KEY[lbl]
-            for lbl in (target_labels or [])
-            if lbl in _CATEGORY_LABEL_TO_KEY]
+    """Translate UI category labels into internal bucket keys."""
+    return [_CATEGORY_LABEL_TO_KEY[lbl] for lbl in (target_labels or []) if lbl in _CATEGORY_LABEL_TO_KEY]
+
+
+def _resolve_blacklists(blacklist_tag_str: str, blacklist_cat_labels: List[str]) -> Tuple[set, List[str]]:
+    """Translate UI blacklist inputs into internal tag set and bucket keys."""
+    return _parse_blacklist_tags(blacklist_tag_str), _resolve_count_targets(blacklist_cat_labels)
 
 
 def grab_danbooru_family(source: str,
@@ -190,7 +179,7 @@ def grab_danbooru_family(source: str,
     api_base = cfg["api_base"]
     anon_limit = cfg.get("anon_tag_limit")
 
-    rating_tag = _DANBOORU_RATING_TAG.get(rating_choice, "")
+    rating_tag = cfg["rating_tag"].get(rating_choice, "")
     search_tags = _parse_search_tags(search_tag)
     count_targets = _resolve_count_targets(count_target_labels or [])
 

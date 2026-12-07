@@ -23,12 +23,8 @@ from lib_prompt_workshop.tags import (
     USER_AGENT,
     _BOORU_SOURCES,
     _COUNT_OPS,
-    _GELBOORU_RATING_MAP,
-    _GELBOORU_RATING_TAG,
     _GELBOORU_TAG_TYPE,
     _RULE34_HTML_TAG_TYPE,
-    _RULE34_RATING_MAP,
-    _RULE34_RATING_TAG,
     _RULE34_TAG_TYPE_RE,
     _SUBJECT_TAG_RE,
     _normalize_count_op_args,
@@ -175,17 +171,15 @@ def _rule34_scrape_tag_categories(post_id: str
 
 
 
-_CREDENTIALS_PAGES = {
-    "Gelbooru": "https://gelbooru.com/index.php?page=account&s=options",
-    "Rule34":   "https://rule34.xxx/index.php?page=account&s=options",
-}
+def _creds_url(source: str) -> str:
+    return _BOORU_SOURCES.get(source, {}).get("creds_url", "the site's account/options page")
 
 
 def _dapi_credentials_error(source: str, reason: str) -> str:
-    creds_url = _CREDENTIALS_PAGES.get(source, "the site's account/options page")
-    return (f"{reason} — {source} requires API credentials for ALL "
-            f"API access. Open the '{source} API credentials' section above "
-            f"and enter your api_key and user_id from {creds_url}")
+    return (
+        f"{reason} — {source} requires API credentials for ALL API access. "
+        f"Open the '{source} API credentials' section above and enter your api_key and user_id from {_creds_url(source)}"
+    )
 
 
 def _dapi_error_message(source: str, message: str) -> str:
@@ -369,8 +363,7 @@ def _parse_gelbooru_family_post(
 ):
     """Shared parser for random, by-id, and hunt grabs on Gelbooru-family sources."""
     raw_tags = [t for t in post.get("tags", "").split() if t]
-    rating_map = _RULE34_RATING_MAP if source == "Rule34" else _GELBOORU_RATING_MAP
-    rating_text = rating_map.get(post.get("rating", ""), "")
+    rating_text = _BOORU_SOURCES[source]["rating_map"].get(post.get("rating", ""), "")
     info_line, post_url = _build_post_meta(source, post, post.get("file_url", ""))
 
     inline_info, _ = _inline_tag_info(post)
@@ -405,10 +398,9 @@ def _gelbooru_family_creds_check(source: str) -> Tuple[bool, str, str, str]:
         return True, "", "", ""
     api_key, user_id = _get_credentials(creds_key)
     if not api_key or not user_id:
-        creds_link = _CREDENTIALS_PAGES.get(source, "the site's account/options page")
         msg = (
             f"[{source} API credentials not set — open the '{source} API credentials' section above, "
-            f"enter your api_key and user_id (free from {creds_link}), and click Save.]"
+            f"enter your api_key and user_id (free from {_creds_url(source)}), and click Save.]"
         )
         return False, "", "", msg
     return True, api_key, user_id, ""
@@ -425,7 +417,7 @@ def grab_gelbooru_family(
     import random as _random
 
     count_targets = _resolve_count_targets(count_target_labels or [])
-    rating_tag = (_RULE34_RATING_TAG if source == "Rule34" else _GELBOORU_RATING_TAG).get(rating_choice, "")
+    rating_tag = _BOORU_SOURCES[source]["rating_tag"].get(rating_choice, "")
     search_tags = _parse_search_tags(search_tag)
 
     if hunt_mode:

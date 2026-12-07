@@ -148,109 +148,64 @@ def _filter_tags_in_buckets(buckets: Dict[str, List[str]],
 #
 # Adding another booru in the future is mostly a matter of dropping an entry
 # in here -- the grab functions take a source name and look everything up.
+_DANBOORU_RATING_MAP = {"g": "safe", "s": "sensitive", "q": "nsfw", "e": "explicit"}
+_GELBOORU_RATING_MAP = {"general": "safe", "safe": "safe", "sensitive": "sensitive", "questionable": "nsfw", "explicit": "explicit"}
+_RULE34_RATING_MAP = {"s": "safe", "q": "nsfw", "e": "explicit", "safe": "safe", "general": "safe", "questionable": "nsfw", "explicit": "explicit"}
+
+_RATING_CHOICES = ["All ratings", "Safe / General", "Sensitive", "Questionable", "Explicit"]
+_DANBOORU_RATING_TAG = dict(zip(_RATING_CHOICES, ("", "rating:g", "rating:s", "rating:q", "rating:e")))
+_GELBOORU_RATING_TAG = dict(zip(_RATING_CHOICES, ("", "rating:general", "rating:sensitive", "rating:questionable", "rating:explicit")))
+_RULE34_RATING_TAG = dict(zip(_RATING_CHOICES, ("", "rating:safe", "rating:questionable", "rating:questionable", "rating:explicit")))
+
 _BOORU_SOURCES = {
     "Danbooru": {
-        "family":    "danbooru",
-        "api_base":  "https://danbooru.donmai.us",
-        "post_url":  lambda pid: f"https://danbooru.donmai.us/posts/{pid}",
-        "image_hosts": ("donmai.us",),  # cdn.donmai.us
-        "creds_key": None,            # no credentials needed
-        "anon_tag_limit": 2,          # 2 tags including rating filter
+        "family": "danbooru",
+        "api_base": "https://danbooru.donmai.us",
+        "post_url": lambda pid: f"https://danbooru.donmai.us/posts/{pid}",
+        "image_hosts": ("donmai.us",),
+        "creds_key": None,
+        "anon_tag_limit": 2,
+        "rating_map": _DANBOORU_RATING_MAP,
+        "rating_tag": _DANBOORU_RATING_TAG,
     },
     "Aibooru": {
-        "family":    "danbooru",
-        "api_base":  "https://aibooru.online",
-        "post_url":  lambda pid: f"https://aibooru.online/posts/{pid}",
-        "image_hosts": ("aibooru.online", "aibooru.download"),  # cdn.aibooru.download
+        "family": "danbooru",
+        "api_base": "https://aibooru.online",
+        "post_url": lambda pid: f"https://aibooru.online/posts/{pid}",
+        "image_hosts": ("aibooru.online", "aibooru.download"),
         "creds_key": None,
-        "anon_tag_limit": 2,          # Aibooru is a Danbooru fork
+        "anon_tag_limit": 2,
+        "rating_map": _DANBOORU_RATING_MAP,
+        "rating_tag": _DANBOORU_RATING_TAG,
     },
     "Gelbooru": {
-        "family":    "gelbooru",
-        "api_base":  "https://gelbooru.com/index.php",
-        "post_url":  lambda pid: f"https://gelbooru.com/index.php?page=post&s=view&id={pid}",
-        "image_hosts": ("gelbooru.com",),  # img*.gelbooru.com
+        "family": "gelbooru",
+        "api_base": "https://gelbooru.com/index.php",
+        "post_url": lambda pid: f"https://gelbooru.com/index.php?page=post&s=view&id={pid}",
+        "image_hosts": ("gelbooru.com",),
         "creds_key": "gelbooru",
-        "anon_tag_limit": None,       # no documented limit when authed
-        "inline_tag_info": False,     # ignores fields=tag_info; s=tag lookup works
-        # deepest offset (pid * limit) the API serves; past it the body is
-        # "Too deep! Pull it back some." (1000 since 2026, measured)
+        "creds_url": "https://gelbooru.com/index.php?page=account&s=options",
+        "anon_tag_limit": None,
+        "inline_tag_info": False,
         "max_offset": 1000,
+        "rating_map": _GELBOORU_RATING_MAP,
+        "rating_tag": _GELBOORU_RATING_TAG,
     },
     "Rule34": {
-        # API host (api.rule34.xxx) differs from the display host (rule34.xxx).
-        # API requires api_key + user_id since Aug 2025.
-        "family":    "gelbooru",
-        "api_base":  "https://api.rule34.xxx/index.php",
-        "post_url":  lambda pid: f"https://rule34.xxx/index.php?page=post&s=view&id={pid}",
-        "image_hosts": ("rule34.xxx",),  # api-cdn.rule34.xxx, wimg.rule34.xxx
+        "family": "gelbooru",
+        "api_base": "https://api.rule34.xxx/index.php",
+        "post_url": lambda pid: f"https://rule34.xxx/index.php?page=post&s=view&id={pid}",
+        "image_hosts": ("rule34.xxx",),
         "creds_key": "rule34",
+        "creds_url": "https://rule34.xxx/index.php?page=account&s=options",
         "anon_tag_limit": None,
-        # Posts carry each tag's type and site-wide count when asked with
-        # fields=tag_info -- Rule34's s=tag lookup ignores `names`.
         "inline_tag_info": True,
         "max_offset": 20000,
+        "rating_map": _RULE34_RATING_MAP,
+        "rating_tag": _RULE34_RATING_TAG,
     },
 }
 _SOURCE_CHOICES = list(_BOORU_SOURCES.keys())
-
-
-# Danbooru rating field: g = general/safe, s = sensitive, q = questionable, e = explicit
-# (modern Danbooru; "s" used to mean "safe" but was repurposed).
-_DANBOORU_RATING_MAP = {
-    "g": "safe",
-    "s": "sensitive",
-    "q": "nsfw",
-    "e": "explicit",
-}
-
-# Gelbooru ratings have both legacy and modern strings flying around.
-_GELBOORU_RATING_MAP = {
-    "general": "safe",
-    "safe": "safe",
-    "sensitive": "sensitive",
-    "questionable": "nsfw",
-    "explicit": "explicit",
-}
-
-# Maps the user-facing rating filter dropdown to the actual tag query each
-# booru wants. None / "All" means no filter. Both sites have the same 4
-# ratings (just different naming conventions), so there are no gaps.
-_RATING_CHOICES = ["All ratings", "Safe / General", "Sensitive",
-                   "Questionable", "Explicit"]
-_DANBOORU_RATING_TAG = {
-    "All ratings":     "",
-    "Safe / General":  "rating:g",
-    "Sensitive":       "rating:s",
-    "Questionable":    "rating:q",
-    "Explicit":        "rating:e",
-}
-_GELBOORU_RATING_TAG = {
-    "All ratings":     "",
-    "Safe / General":  "rating:general",
-    "Sensitive":       "rating:sensitive",
-    "Questionable":    "rating:questionable",
-    "Explicit":        "rating:explicit",
-}
-# Rule34 uses the older 3-rating system; "Sensitive" and "General" both map
-# to the closest Rule34 equivalent. Rule34 is mostly NSFW so the safe/sensitive
-# buckets are rarely populated regardless.
-_RULE34_RATING_TAG = {
-    "All ratings":     "",
-    "Safe / General":  "rating:safe",
-    "Sensitive":       "rating:questionable",
-    "Questionable":    "rating:questionable",
-    "Explicit":        "rating:explicit",
-}
-_RULE34_RATING_MAP = {
-    "s":             "safe",       # the XML API's one-letter ratings
-    "q":             "nsfw",
-    "e":             "explicit",
-    "safe":          "safe",
-    "general":       "safe",
-    "questionable":  "nsfw",
-    "explicit":      "explicit",
-}
 
 # Rule34's HTML post page wraps each tag in a <li class="tag-type-X"> where
 # X is the category. These map directly onto our internal category keys
@@ -310,30 +265,18 @@ def _normalize_tag(tag: str) -> str:
     return out
 
 
+def _split_csv(s: str) -> List[str]:
+    return [p.strip() for p in (s or "").split(",") if p.strip()]
+
+
 def _clean_comma_list(s: str) -> str:
     """Parse a user-typed comma list, normalise each tag, rejoin with ', '."""
-    if not s:
-        return ""
-    tags = [_normalize_tag(t) for t in s.split(",")]
-    return ", ".join(t for t in tags if t)
+    return ", ".join(t for p in _split_csv(s) if (t := _normalize_tag(p)))
 
 
 def _format_artists(artist_str: str) -> str:
-    """
-    Anima requires artist tags to be prefixed with '@'. Ensure each comma-
-    separated artist has exactly one '@' prefix, even if the user typed it
-    without one (or typed two by accident).
-    """
-    if not artist_str.strip():
-        return ""
-    out = []
-    for raw in artist_str.split(","):
-        t = _normalize_tag(raw)
-        if not t:
-            continue
-        t = "@" + t.lstrip("@").strip()
-        out.append(t)
-    return ", ".join(out)
+    """Prefix each comma-separated artist tag with a single ``@`` for Anima."""
+    return ", ".join("@" + t.lstrip("@").strip() for p in _split_csv(artist_str) if (t := _normalize_tag(p)))
 
 
 def _split_subject_from_general(general_tags: List[str]) -> Tuple[List[str], List[str]]:
@@ -345,58 +288,29 @@ def _split_subject_from_general(general_tags: List[str]) -> Tuple[List[str], Lis
 
 
 def _booru_format_tag(tag: str) -> str:
-    """
-    Convert a tag from Anima format (spaces, lowercase) to the booru wire
-    format (underscores, lowercase). Used when sending search tags into the
-    API. score_N stays score_N (no spaces to convert anyway). A leading '@'
-    is stripped since boorus don't use it.
-    """
-    t = tag.strip().lower().lstrip("@")
-    return t.replace(" ", "_")
+    """Convert an Anima tag to booru wire format (lowercase underscores, no leading ``@``)."""
+    return tag.strip().lower().lstrip("@").replace(" ", "_")
 
 
 def _parse_search_tags(s: str) -> List[str]:
-    """
-    Split the user's search-tag input into a list of booru-wire-format tags.
-    Always splits on commas (never whitespace), so multi-word tags like
-    'long hair' stay as a single tag. Empty input -> empty list.
-    """
-    if not s or not s.strip():
-        return []
-    return [_booru_format_tag(p) for p in s.split(",") if p.strip()]
+    """Split comma-separated search tags into booru-wire-format tags."""
+    return [_booru_format_tag(p) for p in _split_csv(s)]
 
 
 def _parse_blacklist_tags(s: str) -> set:
-    """
-    Parse the blacklist textbox into a set of normalised (Anima-format)
-    tags. Always splits on commas so multi-word tags like 'long hair' or
-    'looking at viewer' stay intact. Matching against grabbed tags is done
-    after normalisation, so blacklisting 'long hair' catches both
-    'long_hair' (booru-form) and 'long hair' (Anima-form).
-    """
-    if not s or not s.strip():
-        return set()
-    return {_normalize_tag(p) for p in s.split(",") if p.strip()}
+    """Parse comma-separated blacklist entries into normalised Anima-format tags."""
+    return {_normalize_tag(p) for p in _split_csv(s)}
 
 
 def _dedupe_preserving_order(tags_str: str) -> str:
-    """
-    Given a 'tag1, tag2, tag2, tag3' string, keep only the first occurrence
-    of each tag (case-insensitive). Used by build_prompt so duplicates across
-    category boxes silently collapse — Anima uses tag dropout so duplicates
-    don't strengthen anything, they just waste tokens.
-    """
-    seen = set()
+    """Keep the first occurrence of each comma-separated tag (case-insensitive)."""
+    seen: set[str] = set()
     out: List[str] = []
-    for raw in tags_str.split(","):
-        t = raw.strip()
-        if not t:
-            continue
+    for t in _split_csv(tags_str):
         key = t.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(t)
+        if key not in seen:
+            seen.add(key)
+            out.append(t)
     return ", ".join(out)
 
 
@@ -405,66 +319,21 @@ def _apply_blacklists(
     blacklist_tags: set,
     blacklist_categories: List[str],
 ) -> Dict[str, List[str]]:
-    """
-    Apply both tag-level and category-level blacklists to a dict of category
-    buckets (already normalised). Returns a new dict with the same keys.
+    """Drop blacklisted tags and empty blacklisted category buckets."""
+    blocked = set(blacklist_categories)
+    return {key: [] if key in blocked else [t for t in tags if t not in blacklist_tags] for key, tags in buckets.items()}
 
-    - Tag-level: drops any tag in any bucket whose normalised form is in the
-      `blacklist_tags` set.
-    - Category-level: empties any bucket whose internal key is in
-      `blacklist_categories` (list of values like 'quality', 'artist', etc).
-    """
-    blocked_keys = set(blacklist_categories)
-    out: Dict[str, List[str]] = {}
-    for key, tags in buckets.items():
-        if key in blocked_keys:
-            out[key] = []
-            continue
-        out[key] = [t for t in tags if t not in blacklist_tags]
-    return out
-
-
-# ----------------------------------------------------------------------------
-# Build-prompt action
-# ----------------------------------------------------------------------------
 
 def build_prompt(quality, subject, character, series, artist, general,
                  composition="", pose="", clothing="", setting="",
                  lighting="", features="", style="", content=""):
-    """Consolidate every category box into a single Anima-formatted prompt.
-
-    The first six arguments are the *core* Anima-tag-order sections and must
-    stay in this exact order. The eight that follow are the *manual extra*
-    categories: they are appended verbatim AFTER the General section so the
-    Anima priority ordering of the core sections is never disturbed. They are
-    intentionally NOT wired into the grabber, blacklist, or count filter --
-    they're plain comma-list buckets that exist only for manual organisation
-    and Build Prompt. Each is run through the same cleaner as General (no @
-    prefixing -- only the Artist box gets that). Order here matches the order
-    of the accordions in the UI.
-    """
-    sections = [
-        _clean_comma_list(quality),
-        _clean_comma_list(subject),
-        _clean_comma_list(character),
-        _clean_comma_list(series),
-        _format_artists(artist),
-        _clean_comma_list(general),
-        # ---- manual extra categories, appended after General ----
-        _clean_comma_list(composition),
-        _clean_comma_list(pose),
-        _clean_comma_list(clothing),
-        _clean_comma_list(setting),
-        _clean_comma_list(lighting),
-        _clean_comma_list(features),
-        _clean_comma_list(style),
-        _clean_comma_list(content),
-    ]
-    combined = ", ".join(s for s in sections if s)
-    # Auto-dedupe: if the same tag shows up in two category boxes (or twice
-    # in one), keep only the first occurrence. Anima uses random tag dropout
-    # during training, so duplicates don't strengthen anything in the model.
-    return _dedupe_preserving_order(combined)
+    """Consolidate every category box into a single Anima-formatted prompt."""
+    ordered = (
+        _clean_comma_list(quality), _clean_comma_list(subject), _clean_comma_list(character),
+        _clean_comma_list(series), _format_artists(artist),
+        *(_clean_comma_list(v) for v in (general, composition, pose, clothing, setting, lighting, features, style, content)),
+    )
+    return _dedupe_preserving_order(", ".join(s for s in ordered if s))
 
 
 # ----------------------------------------------------------------------------
@@ -551,23 +420,7 @@ def _format_categorised(
                 kept.append(tag)
         buckets[key] = kept
 
-    # Artist tags get the @ prefix here (after blacklist filtering). This
-    # also means that to blacklist an artist tag, the user types the bare
-    # name 'foobar', not '@foobar' -- which matches how the artist box
-    # accepts input anywhere else in the UI.
-    artist_with_at = ["@" + t.lstrip("@") for t in buckets["artist"]]
-
-    quality_str   = ", ".join(buckets["quality"])
-    subject_str   = ", ".join(buckets["subject"])
-    character_str = ", ".join(buckets["character"])
-    series_str    = ", ".join(buckets["series"])
-    artist_str    = ", ".join(artist_with_at)
-    general_str   = ", ".join(buckets["general"])
-
-    consolidated = ", ".join(
-        s for s in (quality_str, subject_str, character_str,
-                    series_str, artist_str, general_str) if s
-    )
-    return (consolidated, quality_str, subject_str, character_str,
-            series_str, artist_str, general_str)
+    buckets["artist"] = ["@" + t.lstrip("@") for t in buckets["artist"]]
+    parts = tuple(", ".join(buckets[k]) for k in ("quality", "subject", "character", "series", "artist", "general"))
+    return (", ".join(s for s in parts if s), *parts)
 
