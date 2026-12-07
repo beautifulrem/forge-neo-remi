@@ -3,7 +3,13 @@ import json
 import torch
 
 
-def load_state_dict(model: torch.nn.Module, sd: dict[str, torch.Tensor], ignore_errors: list[str] = [], log_name: str = None, ignore_start: str | list[str] = None):
+def encode_comfy_quant(conf: dict) -> torch.Tensor:
+    """Encode a ``comfy_quant`` layer config dict as a uint8 tensor without allocating a Python list[int]."""
+
+    return torch.frombuffer(bytearray(json.dumps(conf).encode("utf-8")), dtype=torch.uint8)
+
+
+def load_state_dict(model: torch.nn.Module, sd: dict[str, torch.Tensor], ignore_errors: list[str] | tuple[str, ...] = (), log_name: str = None, ignore_start: str | list[str] | tuple[str, ...] = None):
     gguf_targets = dict(model.named_parameters())
     gguf_targets.update(model.named_buffers())
     gguf_entries = [(name, tensor) for name, tensor in sd.items() if name in gguf_targets and getattr(tensor, "gguf_cls", None) is not None]
@@ -39,8 +45,9 @@ def load_state_dict(model: torch.nn.Module, sd: dict[str, torch.Tensor], ignore_
     unexpected = [x for x in unexpected if x not in ignore_errors]
 
     if ignore_start is not None:
-        missing = [x for x in missing if not x.startswith(tuple(ignore_start))]
-        unexpected = [x for x in unexpected if not x.startswith(tuple(ignore_start))]
+        prefixes = (ignore_start,) if isinstance(ignore_start, str) else tuple(ignore_start)
+        missing = [x for x in missing if not x.startswith(prefixes)]
+        unexpected = [x for x in unexpected if not x.startswith(prefixes)]
 
     unexpected = [x for x in unexpected if "comfy_attention" not in x]
 
@@ -112,6 +119,64 @@ def transformers_convert(sd, prefix_from, prefix_to, number):
                     k_to = "{}encoder.layers.{}.{}.{}".format(prefix_to, resblock, p[x], y)
                     sd[k_to] = weights[shape_from * x : shape_from * (x + 1)]
     return sd
+
+
+_CLIP_RESBLOCK_MAP = (
+    ("ln_1", "layer_norm1"),
+    ("ln_2", "layer_norm2"),
+    ("mlp.c_fc", "mlp.fc1"),
+    ("mlp.c_proj", "mlp.fc2"),
+    ("attn.out_proj", "self_attn.out_proj"),
+)
+
+
+def convert_clip_transformers_to_openclip(statedict: dict[str, torch.Tensor], prefix_from: str, prefix_to: str, number: int) -> dict[str, torch.Tensor]:
+    """Convert HuggingFace CLIP ``text_model.*`` keys to OpenCLIP ``resblocks.*`` layout."""
+
+    keys_to_replace = {
+        "{}text_model.embeddings.position_embedding.weight": "{}positional_embedding",
+        "{}text_model.embeddings.token_embedding.weight": "{}token_embedding.weight",
+        "{}text_model.final_layer_norm.weight": "{}ln_final.weight",
+        "{}text_model.final_layer_norm.bias": "{}ln_final.bias",
+        "text_projection.weight": "{}text_projection",
+    }
+    base_to = prefix_to[:-12]  # strip trailing "transformer."
+    for src, dst in keys_to_replace.items():
+        statedict[dst.format(base_to)] = statedict.pop(src.format(prefix_from))
+
+    for resblock in range(number):
+        for y in ("weight", "bias"):
+            for oc_name, hf_name in _CLIP_RESBLOCK_MAP:
+                k = f"{prefix_from}text_model.encoder.layers.{resblock}.{hf_name}.{y}"
+                statedict[f"{prefix_to}resblocks.{resblock}.{oc_name}.{y}"] = statedict.pop(k)
+            qkv = tuple(statedict.pop(f"{prefix_from}text_model.encoder.layers.{resblock}.self_attn.{proj}.{y}") for proj in ("q_proj", "k_proj", "v_proj"))
+            statedict[f"{prefix_to}resblocks.{resblock}.attn.in_proj_{y}"] = torch.cat(qkv)
+    return statedict
+
+
+def convert_clip_openclip_to_transformers(statedict: dict[str, torch.Tensor], prefix_from: str, prefix_to: str, number: int) -> dict[str, torch.Tensor]:
+    """Convert OpenCLIP ``resblocks.*`` keys to HuggingFace CLIP ``text_model.*`` layout."""
+
+    keys_to_replace = {
+        "positional_embedding": "{}text_model.embeddings.position_embedding.weight",
+        "token_embedding.weight": "{}text_model.embeddings.token_embedding.weight",
+        "ln_final.weight": "{}text_model.final_layer_norm.weight",
+        "ln_final.bias": "{}text_model.final_layer_norm.bias",
+        "text_projection": "text_projection.weight",
+    }
+    for src, dst in keys_to_replace.items():
+        statedict[dst.format(prefix_to)] = statedict.pop(src)
+
+    for resblock in range(number):
+        for y in ("weight", "bias"):
+            for oc_name, hf_name in _CLIP_RESBLOCK_MAP:
+                k = f"{prefix_from}resblocks.{resblock}.{oc_name}.{y}"
+                statedict[f"{prefix_to}text_model.encoder.layers.{resblock}.{hf_name}.{y}"] = statedict.pop(k)
+            weights = statedict.pop(f"{prefix_from}resblocks.{resblock}.attn.in_proj_{y}")
+            chunk = weights.shape[0] // 3
+            for i, proj in enumerate(("self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj")):
+                statedict[f"{prefix_to}text_model.encoder.layers.{resblock}.{proj}.{y}"] = weights[chunk * i : chunk * (i + 1)]
+    return statedict
 
 
 def state_dict_key_replace(state_dict, keys_to_replace):
@@ -219,17 +284,17 @@ def _convert_torchao_qdata(state_dict: dict[str, torch.Tensor], metadata: dict) 
                 layer_conf["convrot_groupsize"] = convrot_group
             state_dict[f"{stem}.weight"] = qdata
             state_dict[f"{stem}.weight_scale"] = scale.float()
-            state_dict[f"{stem}.comfy_quant"] = torch.tensor(list(json.dumps(layer_conf).encode("utf-8")), dtype=torch.uint8)
+            state_dict[f"{stem}.comfy_quant"] = encode_comfy_quant(layer_conf)
         elif qdata.dtype in (torch.float8_e4m3fn, torch.float8_e5m2) and scale is not None:
             fmt_base = "float8_e4m3fn" if qdata.dtype == torch.float8_e4m3fn else "float8_e5m2"
             if scale.numel() == 1:
                 state_dict[f"{stem}.weight"] = qdata
                 state_dict[f"{stem}.weight_scale"] = scale.reshape(()).float()
-                state_dict[f"{stem}.comfy_quant"] = torch.tensor(list(json.dumps({"format": fmt_base}).encode("utf-8")), dtype=torch.uint8)
+                state_dict[f"{stem}.comfy_quant"] = encode_comfy_quant({"format": fmt_base})
             elif scale.dim() == 2 and scale.shape == (qdata.shape[0], 1):
                 state_dict[f"{stem}.weight"] = qdata
                 state_dict[f"{stem}.weight_scale"] = scale.float()
-                state_dict[f"{stem}.comfy_quant"] = torch.tensor(list(json.dumps({"format": f"{fmt_base}_rowwise"}).encode("utf-8")), dtype=torch.uint8)
+                state_dict[f"{stem}.comfy_quant"] = encode_comfy_quant({"format": f"{fmt_base}_rowwise"})
             else:
                 state_dict[f"{stem}.weight"] = (qdata.float() * scale.float()).to(torch.bfloat16)
         elif scale is not None:
@@ -297,7 +362,7 @@ def _tag_bare_fp8_scales(state_dict: dict[str, torch.Tensor]) -> None:
             fmt = f"{fp8[weight.dtype]}_rowwise"
         else:
             continue
-        state_dict[f"{stem}.comfy_quant"] = torch.tensor(list(json.dumps({"format": fmt}).encode("utf-8")), dtype=torch.uint8)
+        state_dict[f"{stem}.comfy_quant"] = encode_comfy_quant({"format": fmt})
 
 
 def convert_quantization(state_dict: dict[str, torch.Tensor], metadata: dict) -> tuple[dict[str, torch.Tensor], dict]:
@@ -329,6 +394,6 @@ def convert_quantization(state_dict: dict[str, torch.Tensor], metadata: dict) ->
     if layers := quant_metadata.get("layers", None):
         prefix = _detect_prefix(state_dict.keys(), next(iter(layers.keys())))
         for k, v in layers.items():
-            state_dict[f"{prefix}{k}.comfy_quant"] = torch.tensor(list(json.dumps(v).encode("utf-8")), dtype=torch.uint8)
+            state_dict[f"{prefix}{k}.comfy_quant"] = encode_comfy_quant(v)
 
     return state_dict, metadata

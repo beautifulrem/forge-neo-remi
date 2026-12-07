@@ -1022,3 +1022,23 @@ def test_kdiffusion_sample_img2img_zero_denoise_and_short_sigma_sched(monkeypatc
         out_short = sampler.sample_img2img(p_short, x, noise, None, None)
         assert torch.equal(out_short, x)
         assert called == []
+
+
+def test_load_state_dict_ignore_start_string_does_not_split_into_chars(capsys):
+    from backend.state_dict import encode_comfy_quant, load_state_dict
+
+    model = torch.nn.Module()
+    model.add_module("layers", torch.nn.Linear(2, 2, bias=False))
+    model.add_module("lm_head", torch.nn.Linear(2, 2, bias=False))
+
+    # Passing ignore_start="lm_head." must only suppress keys starting with "lm_head.",
+    # NOT split the string into ('l','m','_','h','e','a','d','.') and hide "layers.weight".
+    load_state_dict(model, {}, log_name="TestModel", ignore_start="lm_head.")
+    out = capsys.readouterr().out
+    assert "layers.weight" in out
+    assert "lm_head.weight" not in out
+
+    # Verify encode_comfy_quant round-trips JSON identically as uint8 tensor
+    encoded = encode_comfy_quant({"format": "float8_e4m3fn"})
+    assert encoded.dtype == torch.uint8
+    assert json.loads(encoded.numpy().tobytes()) == {"format": "float8_e4m3fn"}

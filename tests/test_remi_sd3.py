@@ -540,8 +540,9 @@ def test_the_upstream_hooks_are_in_place():
     assert StableDiffusion3 in loader.possible_models
     assert model_list.SD3 in model_list.models
     assert latent.SD3().taesd_decoder_name == "taesd3_decoder"
+    assert loader._DIT_SPECS["SD3Transformer2DModel"] == ("backend.nn.mmditx", "MMDiTX")
     src = pathlib.Path(loader.__file__).read_text(encoding="utf-8")
-    for needle in ('"SD3Transformer2DModel"', "MMDiTX(**c)", 'model_type = "sd3"', "detect_sd3_variant", "optional_components", "dynamic_args.sd3 ="):
+    for needle in ('"SD3Transformer2DModel"', 'model_type = "sd3"', "detect_sd3_variant", "optional_components", "dynamic_args.sd3 ="):
         assert needle in src, needle
     lora_src = (REPO / "modules_forge" / "packages" / "comfy" / "lora.py").read_text(encoding="utf-8")
     assert "sd3_lora_key_map" in lora_src

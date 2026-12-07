@@ -38,6 +38,8 @@ from backend.diffusion_engine.zimage import ZImage
 from backend.logging import setup_logger
 from backend.operations import using_forge_operations
 from backend.state_dict import (
+    convert_clip_openclip_to_transformers,
+    convert_clip_transformers_to_openclip,
     convert_quantization,
     detect_quantization,
     load_state_dict,
@@ -59,373 +61,362 @@ setup_logger(logger)
 
 HF = os.path.join(os.path.dirname(__file__), "huggingface")
 
+_QWEN_VL_PREFIX_MAP = {
+    "model.language_model.": "model.",
+    "language_model.": "model.",
+    "model.visual.": "visual.",
+    "lm_head.": "model.lm_head.",
+}
+
+_VAE_CLASSES = frozenset({"PiDAutoVAE", "AutoencoderKL", "AutoencoderKLFlux2", "AutoencoderKLQwenImage21", "AutoencoderKLWan", "AutoencoderKLQwenImage"})
+
+# cls_name -> (log_label, module, attr, gguf_manual_cast, ignore_start, assert_label)
+_SIMPLE_TEXT_ENCODER_SPECS: dict[str, tuple[str, str, str, bool, str | None, str]] = {
+    "Qwen2_5_VLForConditionalGeneration": ("Qwen2.5", "backend.nn.llm.llama", "Qwen25_7BVLI", True, "lm_head.", "Qwen 2.5"),
+    "Gemma2Model": ("Gemma2", "backend.nn.llm.llama", "Gemma2_2B", False, "lm_head.", "Gemma2"),
+    "SmolLM3ForCausalLM": ("SmolLM3", "backend.nn.llm.llama", "SmolLM3_3B", False, "lm_head.", "SmolLM3"),
+    "Mistral3Model": ("Mistral3", "backend.nn.llm.llama", "Ministral3_3B", False, None, "Mistral3"),
+    "Mistral3ForConditionalGeneration": ("Mistral3", "backend.nn.llm.mistral3_small", "Mistral3Small24B", False, None, "Mistral Small 3"),
+}
+
+# cls_name -> (module, attr) for standard UNet / DiT instantiation via cls(**unet_config)
+_DIT_SPECS: dict[str, tuple[str, str]] = {
+    "UNet2DConditionModel": ("backend.nn.unet", "IntegratedUNet2DConditionModel"),
+    "FluxTransformer2DModel": ("backend.nn.flux", "IntegratedFluxTransformer2DModel"),
+    "Flux2Transformer2DModel": ("backend.nn.flux", "IntegratedFluxTransformer2DModel"),
+    "Flux3Transformer2DModel": ("backend.nn.flux3", "Flux3"),
+    "ChromaTransformer2DModel": ("backend.nn.chroma", "IntegratedChromaTransformer2DModel"),
+    "WanTransformer3DModel": ("backend.nn.wan", "WanModel"),
+    "QwenImageTransformer2DModel": ("backend.nn.qwen", "QwenImageTransformer2DModel"),
+    "QwenImage21Transformer2DModel": ("backend.nn.qwen21", "QwenImage21Transformer2DModel"),
+    "Lumina2Transformer2DModel": ("backend.nn.lumina", "NextDiT"),
+    "ZImageTransformer2DModel": ("backend.nn.lumina", "NextDiT"),
+    "CosmosTransformer3DModel": ("backend.nn.anima", "Anima"),
+    "ErnieImageTransformer2DModel": ("backend.nn.ernie", "ErnieImageModel"),
+    "PiDTransformer2DModel": ("backend.nn.pixeldit.pid", "PidNet"),
+    "Krea2Transformer2DModel": ("backend.nn.krea", "SingleStreamDiT"),
+    "MOSSImageTransformer": ("backend.nn.moss_image", "MOSSImage"),
+    "BriaFibo2Transformer2DModel": ("backend.nn.fibo2", "Fibo2Transformer"),
+    "BriaFiboTransformer2DModel": ("backend.nn.fibo1", "Fibo1Transformer"),
+    "SD3Transformer2DModel": ("backend.nn.mmditx", "MMDiTX"),
+}
+
+
+def _import_attr(module_path: str, attr: str):
+    return getattr(importlib.import_module(module_path), attr)
+
+
+def _instantiate_with_ops(factory: Callable[[], torch.nn.Module], *, device, dtype, manual_cast_enabled: bool = False, sd_dtype=None, extra_dtype=None) -> torch.nn.Module:
+    with no_init_weights():
+        with using_forge_operations(device=device, dtype=dtype, manual_cast_enabled=manual_cast_enabled, sd_dtype=sd_dtype, extra_dtype=extra_dtype):
+            return factory()
+
+
+def _detect_component_dtype(key: str, storage_dtype: torch.dtype, state_dict, state_dict_dtype, quant_config: dict | None = None):
+    if quant_config is not None:
+        logger.info(f"Using {quant_config.pop('layout')} for {key}")
+        return storage_dtype if state_dict_dtype in (torch.float8_e4m3fn, torch.float8_e5m2) else state_dict_dtype
+    if state_dict_dtype in (torch.float8_e4m3fn, torch.float8_e5m2, "gguf"):
+        _log = f"{state_dict_dtype}" + (" (pre-quant)" if state_dict_dtype == "gguf" else "")
+        logger.info(f"Using Detected {key} Data Type: {_log}")
+        if state_dict_dtype == "gguf":
+            beautiful_print_gguf_state_dict_statics(state_dict)
+        return state_dict_dtype
+    logger.info(f"Using Default {key} Data Type: {storage_dtype}")
+    return storage_dtype
+
+
+def _load_vae_component(cls_name: str, config_path: str, state_dict: dict) -> torch.nn.Module:
+    assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have VAE state dict!"
+
+    if cls_name == "PiDAutoVAE":
+        _dim: int = state_dict.pop("_dim")
+        if _dim == 4:
+            cls_name, config_path = "AutoencoderKL", os.path.join(HF, "stabilityai", "stable-diffusion-xl-base-1.0", "vae_1_0")
+        elif _dim == 128:
+            cls_name, config_path = "AutoencoderKLFlux2", os.path.join(HF, "black-forest-labs", "FLUX.2-klein-9B", "vae")
+        elif _dim == 16:
+            if "decoder.middle.0.residual.0.gamma" in state_dict:
+                cls_name, config_path = "AutoencoderKLQwenImage", os.path.join(HF, "Qwen", "Qwen-Image", "vae")
+            else:
+                cls_name, config_path = "AutoencoderKL", os.path.join(HF, "black-forest-labs", "FLUX.1-dev", "vae")
+        else:
+            raise NotImplementedError
+
+    wan_dtypes = [torch.bfloat16, torch.float16, torch.float32]
+    ignore_start: str | None = "loss."
+
+    if cls_name == "AutoencoderKL":
+        from backend.nn.vae import IntegratedAutoencoderKL as vae_cls
+
+        config = vae_cls.load_config(config_path)
+        dtype = memory_management.vae_dtype()
+    elif cls_name == "AutoencoderKLFlux2":
+        from backend.nn.vae import AutoencoderKLFlux2 as vae_cls
+
+        config = vae_cls.load_config(config_path)
+        if int(state_dict["decoder.conv_in.weight"].shape[0]) == 384:  # Small Decoder
+            config["dch"] = 96
+        dtype = memory_management.vae_dtype()
+    elif cls_name == "AutoencoderKLQwenImage21":
+        from backend.nn.qwen21_vae import Wan22VAE as vae_cls
+
+        config = vae_cls.load_config(config_path)
+        config.update({"dim": int(state_dict["encoder.conv1.weight"].shape[0]), "dec_dim": int(state_dict["decoder.head.0.gamma"].shape[0]), "z_dim": 64, "dim_mult": [1, 2, 4, 8, 8], "num_res_blocks": 2, "attn_scales": [], "temporal_downsample": [False, True, True, True], "dropout": 0.0, "image_channels": int(state_dict["decoder.head.2.weight"].shape[0]), "patch_size": 1, "temporal_kernel": 1})
+        dtype = memory_management.vae_dtype(allowed_dtypes=wan_dtypes)
+    elif cls_name == "AutoencoderKLWan" and (raw_cfg := read_arbitrary_config(config_path)).get("z_dim") == 48:  # Remi: Bria FIBO, the Wan 2.2 VAE
+        from backend.nn.qwen21_diffusers import convert_diffusers_qwen21_vae, is_diffusers_qwen21_vae
+        from backend.nn.qwen21_vae import Wan22VAE as vae_cls
+
+        if is_diffusers_qwen21_vae(state_dict):
+            state_dict = convert_diffusers_qwen21_vae(state_dict)
+        patch = int(raw_cfg.get("patch_size", 2))
+        config = {"dim": int(raw_cfg["base_dim"]), "dec_dim": int(raw_cfg["decoder_base_dim"]), "z_dim": 48, "dim_mult": list(raw_cfg["dim_mult"]), "num_res_blocks": int(raw_cfg["num_res_blocks"]), "attn_scales": list(raw_cfg["attn_scales"]), "temporal_downsample": list(raw_cfg["temperal_downsample"]), "dropout": 0.0, "image_channels": int(raw_cfg["in_channels"]) // (patch * patch), "patch_size": patch, "temporal_kernel": 3}
+        dtype = memory_management.vae_dtype(allowed_dtypes=wan_dtypes)
+    else:  # AutoencoderKLWan (16ch) / AutoencoderKLQwenImage
+        ignore_start = None
+        if "post_quant_conv.weight" in state_dict:  # 2D
+            from backend.nn.wan_vae_2d import Qwen2DVAE as vae_cls
+
+            config = {}
+            dtype = memory_management.vae_dtype()
+        else:
+            from backend.nn.wan_vae import WanVAE as vae_cls
+
+            config = vae_cls.load_config(config_path)
+            config["image_channels"] = int(state_dict["encoder.conv1.weight"].shape[1])
+            config["conv_out_channels"] = int(state_dict["decoder.head.2.weight"].shape[0])
+            dtype = memory_management.vae_dtype(allowed_dtypes=wan_dtypes)
+
+    model = _instantiate_with_ops(lambda: from_own_config(vae_cls, config), device=memory_management.cpu, dtype=dtype, extra_dtype="vae")
+    load_state_dict(model, state_dict, ignore_start=ignore_start)
+    return model
+
+
+def _instantiate_text_encoder(factory: Callable[[dict], torch.nn.Module], config: dict, state_dict: dict, state_dict_dtype, log_label: str, *, gguf_manual_cast: bool = False):
+    quant_config = detect_quantization(state_dict)
+    te_dtype = memory_management.text_encoder_dtype()
+    storage_dtype = _detect_component_dtype(log_label, te_dtype, state_dict, state_dict_dtype, quant_config)
+    if storage_dtype == "gguf":
+        model = _instantiate_with_ops(lambda: factory(config), device=memory_management.cpu, dtype=te_dtype, manual_cast_enabled=gguf_manual_cast, extra_dtype=storage_dtype)
+    else:
+        model = _instantiate_with_ops(lambda: factory(config), device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config)
+    return model, storage_dtype, quant_config
+
+
+def _load_anima_qwen35(state_dict: dict, cls_name: str) -> torch.nn.Module:
+    from backend.nn.anima_qwen35 import AnimaQwen35, normalize_qwen35_4b_state_dict
+
+    normalized, has_release_head = normalize_qwen35_4b_state_dict(state_dict)
+    quant_config = detect_quantization(normalized)
+    norm_dtype = utils.weight_dtype(normalized)
+    compute_dtype = memory_management.text_encoder_dtype()
+    factory = lambda: AnimaQwen35(include_head=has_release_head)
+
+    if norm_dtype == "gguf" or quant_config is not None:
+        storage_dtype = _detect_component_dtype("AnimaQwen35", compute_dtype, normalized, norm_dtype, quant_config)
+        is_gguf = norm_dtype == "gguf"
+        model = _instantiate_with_ops(
+            factory,
+            device=memory_management.cpu,
+            dtype=compute_dtype if is_gguf else storage_dtype,
+            manual_cast_enabled=True,
+            sd_dtype=None if is_gguf else norm_dtype,
+            extra_dtype=storage_dtype if is_gguf else quant_config,
+        )
+        model.requires_grad_(False)
+        expected = set(model.state_dict())
+        if is_gguf:
+            expected |= {f"{name}.weight" for name, module in model.named_modules() if getattr(module, "weight", True) is None}
+        if missing := sorted(expected - normalized.keys()):
+            kind = "Qwen3.5 4B GGUF" if is_gguf else "quantized Qwen3.5 4B"
+            raise ValueError(f"Incomplete {kind} for Anima-3.8B: missing {len(missing)} keys ({missing[:5]})")
+        load_state_dict(model, normalized, log_name=cls_name)
+        if is_gguf:
+            memory_management.bake_gguf_model(model)
+        model.compute_dtype = compute_dtype
+        return model
+
+    dtypes = {t.dtype for t in normalized.values() if isinstance(t, torch.Tensor)}
+    # The community release mixes FP8 linears with BF16 norms/embeddings: keep each
+    # tensor's own dtype via assign=True. Uniform HF safetensors respect text_encoder_dtype().
+    preserve_mixed = has_release_head or len(dtypes) > 1 or norm_dtype in (torch.float8_e4m3fn, torch.float8_e5m2)
+    if preserve_mixed:
+        model = _instantiate_with_ops(factory, device=torch.device("meta"), dtype=compute_dtype, manual_cast_enabled=True)
+    else:
+        storage_dtype = _detect_component_dtype("AnimaQwen35", compute_dtype, normalized, norm_dtype)
+        model = _instantiate_with_ops(factory, device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=norm_dtype)
+    model.requires_grad_(False)
+    expected = set(model.state_dict())
+    missing, unexpected = sorted(expected - normalized.keys()), sorted(normalized.keys() - expected)
+    if missing or unexpected:
+        raise ValueError(f"Not Anima-3.8B's Qwen3.5 4B: missing {missing[:5]}, unexpected {unexpected[:5]}")
+    if preserve_mixed:
+        model.load_state_dict(normalized, strict=True, assign=True)
+        embed_dtype = model.embed_tokens.weight.dtype
+        model.compute_dtype = embed_dtype if embed_dtype in (torch.bfloat16, torch.float16, torch.float32) else compute_dtype
+        logger.info(f"Anima-3.8B Qwen3.5 4B: {', '.join(sorted({str(t.dtype).removeprefix('torch.') for t in normalized.values()}))} weights")
+    else:
+        load_state_dict(model, normalized, log_name=cls_name)
+        model.compute_dtype = compute_dtype
+        logger.info(f"Anima-3.8B Qwen3.5 4B (HF): storage={storage_dtype}, compute={compute_dtype}")
+    return model
+
+
+def _load_dit_component(guess, cls_name: str, state_dict: dict, state_dict_dtype) -> torch.nn.Module:
+    assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have model state dict!"
+    pre_func: Callable[[torch.nn.Module], torch.nn.Module] = lambda mdl: mdl
+
+    if cls_name in ("FluxTransformer2DModel", "Flux2Transformer2DModel") and guess.nunchaku:
+        from backend.nn.svdq import SVDQFluxTransformer2DModel
+
+        model_loader = SVDQFluxTransformer2DModel
+    elif cls_name == "QwenImageTransformer2DModel" and guess.nunchaku:
+        guess.unet_config.pop("filename")
+        from backend.nn.svdq import NunchakuQwenImageTransformer2DModel
+
+        model_loader = lambda c: NunchakuQwenImageTransformer2DModel(**c)
+    else:
+        if cls_name in ("Lumina2Transformer2DModel", "ZImageTransformer2DModel") and guess.nunchaku:
+            guess.unet_config.pop("filename")
+            precision = guess.unet_config.pop("precision")
+            rank = guess.unet_config.pop("rank")
+            from backend.nn.svdq import patch_nunchaku_zimage
+
+            pre_func = partial(patch_nunchaku_zimage, precision=precision, rank=rank)
+        dit_cls = _import_attr(*_DIT_SPECS[cls_name])
+        model_loader = lambda c: dit_cls(**c)
+
+    load_device = memory_management.get_torch_device()
+    offload_device = memory_management.unet_offload_device()
+    unet_config = guess.unet_config.copy()
+    state_dict_parameters = utils.calculate_parameters(state_dict)
+    quant_config = "nunchaku" if guess.nunchaku else detect_quantization(state_dict, is_unet=True)
+    override_dtype = backend.args.dynamic_args.forge_unet_storage_dtype
+
+    from backend.nn.anima_quant import keep_sensitive_weights_precise, quantize_on_load, should_keep_sensitive_weights_precise, should_quantize_on_load
+
+    anima_quant = backend.args.dynamic_args.anima_quant
+    if should_quantize_on_load(anima_quant, cls_name, quant_config, guess.nunchaku, state_dict_dtype):
+        quantize_on_load(state_dict, anima_quant, load_device)
+        quant_config = detect_quantization(state_dict, is_unet=True)
+        state_dict_parameters = utils.calculate_parameters(state_dict)  # counted as for a pre-quantized checkpoint
+
+    if guess.nunchaku:
+        storage_dtype = torch.bfloat16
+        logger.info(f"Using Nunchaku Model Data Type: {storage_dtype}")
+    elif quant_config is not None:
+        storage_dtype = torch.bfloat16
+        logger.info(f"Using {quant_config.pop('layout')} for Model")
+    elif state_dict_dtype in (torch.float8_e4m3fn, torch.float8_e5m2, "gguf"):
+        storage_dtype = _detect_component_dtype("Model", state_dict_dtype, state_dict, state_dict_dtype)
+    else:
+        storage_dtype = override_dtype if override_dtype is not None else memory_management.unet_dtype(device=load_device, model_params=state_dict_parameters, supported_dtypes=guess.supported_inference_dtypes, weight_dtype=state_dict_dtype)
+        kind = "Default" if storage_dtype == state_dict_dtype else "Override"
+        logger.info(f"Using {kind} Model Data Type: {storage_dtype}")
+
+    computation_dtype = storage_dtype if guess.nunchaku else memory_management.inference_cast(weight_dtype=storage_dtype, inference_device=load_device, supported_dtypes=guess.supported_inference_dtypes)
+
+    if storage_dtype in (torch.float8_e4m3fn, torch.float8_e5m2) and not memory_management.supports_cast(load_device, storage_dtype):
+        logger.warning(f"{storage_dtype} storage is not supported on {load_device}; falling back to {computation_dtype}")
+        storage_dtype = computation_dtype
+
+    backend.args.dynamic_args.ops = None
+    is_gguf = storage_dtype == "gguf"
+    initial_device = memory_management.unet_initial_load_device(parameters=state_dict_parameters, dtype=computation_dtype if is_gguf else storage_dtype)
+    model = _instantiate_with_ops(
+        lambda: model_loader(unet_config),
+        device=initial_device,
+        dtype=computation_dtype if is_gguf else storage_dtype,
+        manual_cast_enabled=False if is_gguf else (storage_dtype != computation_dtype),
+        sd_dtype=None if is_gguf else state_dict_dtype,
+        extra_dtype=storage_dtype if is_gguf else quant_config,
+    )
+
+    model = pre_func(model)
+    if should_keep_sensitive_weights_precise(cls_name, storage_dtype, state_dict_dtype):
+        # On-the-fly FP8 storage: keep the registered DiT's embedders,
+        # modulation, final layer and norms at full precision.
+        from backend.nn.dit_registry import capability_for_dit_cls
+
+        kept = keep_sensitive_weights_precise(model, computation_dtype)
+        cap = capability_for_dit_cls(cls_name)
+        label = cap.engine_label if cap is not None else "DiT"
+        logger.info(f"{label}: kept {kept} precision-sensitive parameters in {computation_dtype}")
+    if getattr(model, "anima_v2_connector", None) is not None:
+        # Remi: a connector loaded with missing (zero-filled) weights would silently
+        # do nothing; a quantized 3.8B that dropped it is refused instead
+        from backend.nn.anima_connector import connector_state_keys
+
+        expected = connector_state_keys(unet_config["semantic_connector"])
+        if missing := sorted(expected - state_dict.keys()):
+            raise ValueError(f"Anima-3.8B checkpoint without its semantic connector weights: missing {len(missing)} ({', '.join(missing[:3])}...)")
+    load_state_dict(model, state_dict)
+
+    model.config = unet_config
+    model.storage_dtype = storage_dtype
+    model.computation_dtype = computation_dtype
+    model.load_device = load_device
+    model.initial_device = initial_device
+    model.offload_device = offload_device
+    return model
+
 
 def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_path, state_dict):
     config_path = os.path.join(repo_path, component_name)
 
-    if component_name in ["feature_extractor", "safety_checker"]:
+    if component_name in ("feature_extractor", "safety_checker"):
         return None
 
-    if lib_name in ["transformers", "diffusers"]:
+    if lib_name in ("transformers", "diffusers"):
         if component_name == "scheduler":
-            cls = getattr(importlib.import_module(lib_name), cls_name)
-            return cls.from_pretrained(os.path.join(repo_path, component_name))
+            return _import_attr(lib_name, cls_name).from_pretrained(config_path)
         if component_name.startswith("tokenizer"):
             from backend.huggingface import ensure_tokenizer
 
-            cls = getattr(importlib.import_module(lib_name), cls_name)
-            comp = cls.from_pretrained(ensure_tokenizer(os.path.join(repo_path, component_name)))
+            comp = _import_attr(lib_name, cls_name).from_pretrained(ensure_tokenizer(config_path))
             comp._eventual_warn_about_too_long_sequence = lambda *args, **kwargs: None
             return comp
 
-        # region dtype
+        if cls_name in _VAE_CLASSES:
+            return _load_vae_component(cls_name, config_path, state_dict)
 
         state_dict_dtype = utils.weight_dtype(state_dict) if isinstance(state_dict, dict) else None
 
-        def _detect_dtype(key: str, storage_dtype: torch.dtype, quant_config: dict = None) -> torch.dtype:
-            if quant_config is not None:
-                logger.info(f"Using {quant_config.pop('layout')} for {key}")
-                return storage_dtype if state_dict_dtype in (torch.float8_e4m3fn, torch.float8_e5m2) else state_dict_dtype
-            elif state_dict_dtype in (torch.float8_e4m3fn, torch.float8_e5m2, "gguf"):
-                _log = f"{state_dict_dtype}" + (" (pre-quant)" if state_dict_dtype == "gguf" else "")
-                logger.info(f"Using Detected {key} Data Type: {_log}")
-                if state_dict_dtype == "gguf":
-                    beautiful_print_gguf_state_dict_statics(state_dict)
-                return state_dict_dtype
-            else:
-                logger.info(f"Using Default {key} Data Type: {storage_dtype}")
-                return storage_dtype
-
-        # region VAE
-
-        if cls_name == "PiDAutoVAE":
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have VAE state dict!"
-            _dim: int = state_dict.pop("_dim")
-
-            if _dim == 4:
-                cls_name = "AutoencoderKL"
-                config_path = os.path.join(HF, "stabilityai", "stable-diffusion-xl-base-1.0", "vae_1_0")
-            elif _dim == 128:
-                cls_name = "AutoencoderKLFlux2"
-                config_path = os.path.join(HF, "black-forest-labs", "FLUX.2-klein-9B", "vae")
-            elif _dim == 16:
-                if "decoder.middle.0.residual.0.gamma" in state_dict:
-                    cls_name = "AutoencoderKLQwenImage"
-                    config_path = os.path.join(HF, "Qwen", "Qwen-Image", "vae")
-                else:
-                    cls_name = "AutoencoderKL"
-                    config_path = os.path.join(HF, "black-forest-labs", "FLUX.1-dev", "vae")
-            else:
-                raise NotImplementedError
-
-        if cls_name == "AutoencoderKL":
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have VAE state dict!"
-            from backend.nn.vae import IntegratedAutoencoderKL
-
-            config = IntegratedAutoencoderKL.load_config(config_path)
-
-            with no_init_weights():
-                with using_forge_operations(device=memory_management.cpu, dtype=memory_management.vae_dtype(), extra_dtype="vae"):
-                    model = from_own_config(IntegratedAutoencoderKL, config)
-
-            load_state_dict(model, state_dict, ignore_start="loss.")
-            return model
-        if cls_name == "AutoencoderKLFlux2":
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have VAE state dict!"
-            from backend.nn.vae import AutoencoderKLFlux2
-
-            config = AutoencoderKLFlux2.load_config(config_path)
-
-            if int(state_dict["decoder.conv_in.weight"].shape[0]) == 384:  # Small Decoder
-                config["dch"] = 96
-
-            with no_init_weights():
-                with using_forge_operations(device=memory_management.cpu, dtype=memory_management.vae_dtype(), extra_dtype="vae"):
-                    model = from_own_config(AutoencoderKLFlux2, config)
-
-            load_state_dict(model, state_dict, ignore_start="loss.")
-            return model
-        if cls_name == "AutoencoderKLQwenImage21":
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have VAE state dict!"
-            from backend.nn.qwen21_vae import Wan22VAE
-
-            config = Wan22VAE.load_config(config_path)
-
-            config.update({"dim": int(state_dict["encoder.conv1.weight"].shape[0]), "dec_dim": int(state_dict["decoder.head.0.gamma"].shape[0]), "z_dim": 64, "dim_mult": [1, 2, 4, 8, 8], "num_res_blocks": 2, "attn_scales": [], "temporal_downsample": [False, True, True, True], "dropout": 0.0, "image_channels": int(state_dict["decoder.head.2.weight"].shape[0]), "patch_size": 1, "temporal_kernel": 1})
-
-            dtype = memory_management.vae_dtype(allowed_dtypes=[torch.bfloat16, torch.float16, torch.float32])
-
-            with no_init_weights():
-                with using_forge_operations(device=memory_management.cpu, dtype=dtype, extra_dtype="vae"):
-                    model = from_own_config(Wan22VAE, config)
-
-            load_state_dict(model, state_dict, ignore_start="loss.")
-            return model
-        if cls_name == "AutoencoderKLWan" and read_arbitrary_config(config_path).get("z_dim") == 48:  # Remi: Bria FIBO, the Wan 2.2 VAE
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have VAE state dict!"
-            from backend.nn.qwen21_diffusers import convert_diffusers_qwen21_vae, is_diffusers_qwen21_vae
-            from backend.nn.qwen21_vae import Wan22VAE
-
-            if is_diffusers_qwen21_vae(state_dict):
-                state_dict = convert_diffusers_qwen21_vae(state_dict)
-            config = read_arbitrary_config(config_path)
-            patch = int(config.get("patch_size", 2))
-            config = {"dim": int(config["base_dim"]), "dec_dim": int(config["decoder_base_dim"]), "z_dim": 48, "dim_mult": list(config["dim_mult"]), "num_res_blocks": int(config["num_res_blocks"]), "attn_scales": list(config["attn_scales"]), "temporal_downsample": list(config["temperal_downsample"]), "dropout": 0.0, "image_channels": int(config["in_channels"]) // (patch * patch), "patch_size": patch, "temporal_kernel": 3}
-            dtype = memory_management.vae_dtype(allowed_dtypes=[torch.bfloat16, torch.float16, torch.float32])
-
-            with no_init_weights():
-                with using_forge_operations(device=memory_management.cpu, dtype=dtype, extra_dtype="vae"):
-                    model = from_own_config(Wan22VAE, config)
-
-            load_state_dict(model, state_dict, ignore_start="loss.")
-            return model
-        if cls_name in ["AutoencoderKLWan", "AutoencoderKLQwenImage"]:
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have VAE state dict!"
-
-            if "post_quant_conv.weight" in state_dict:  # 2D
-                from backend.nn.wan_vae_2d import Qwen2DVAE as WanVAE
-
-                config = {}
-                dtype = memory_management.vae_dtype()
-
-            else:
-                from backend.nn.wan_vae import WanVAE
-
-                config = WanVAE.load_config(config_path)
-                config["image_channels"] = int(state_dict["encoder.conv1.weight"].shape[1])
-                config["conv_out_channels"] = int(state_dict["decoder.head.2.weight"].shape[0])
-                dtype = memory_management.vae_dtype(allowed_dtypes=[torch.bfloat16, torch.float16, torch.float32])
-
-            with no_init_weights():
-                with using_forge_operations(device=memory_management.cpu, dtype=dtype, extra_dtype="vae"):
-                    model = from_own_config(WanVAE, config)
-
-            load_state_dict(model, state_dict)
-            return model
-
         # region Text Encoder
 
-        if component_name.startswith("text_encoder") and cls_name in ["CLIPTextModel", "CLIPTextModelWithProjection"]:
+        if component_name.startswith("text_encoder") and cls_name in ("CLIPTextModel", "CLIPTextModelWithProjection"):
             assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have CLIP state dict!"
-
             from transformers import CLIPTextConfig, CLIPTextModel
 
             from backend.nn.clip import IntegratedCLIP
 
             config = CLIPTextConfig.from_pretrained(config_path)
-
-            with no_init_weights():
-                with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=True, sd_dtype=state_dict_dtype):
-                    model = IntegratedCLIP(CLIPTextModel, config, add_text_projection=True)
-
+            model = _instantiate_with_ops(lambda: IntegratedCLIP(CLIPTextModel, config, add_text_projection=True), device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=True, sd_dtype=state_dict_dtype)
             load_state_dict(model, state_dict, ignore_errors=["transformer.text_projection.weight", "transformer.text_model.embeddings.position_ids", "logit_scale"], log_name=cls_name)
             return model
-        if cls_name == "Qwen2_5_VLForConditionalGeneration":
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have Qwen 2.5 state dict!"
 
-            from backend.nn.llm.llama import Qwen25_7BVLI
-
-            config = read_arbitrary_config(config_path)
-
-            quant_config = detect_quantization(state_dict)
-            storage_dtype = _detect_dtype("Qwen2.5", memory_management.text_encoder_dtype(), quant_config)
-
-            if storage_dtype == "gguf":
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=True, extra_dtype=storage_dtype):
-                        model = Qwen25_7BVLI(config)
-            else:
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
-                        model = Qwen25_7BVLI(config)
-
-            load_state_dict(model, state_dict, log_name=cls_name, ignore_start="lm_head.")
+        if spec := _SIMPLE_TEXT_ENCODER_SPECS.get(cls_name):
+            log_label, mod_path, attr, gguf_mc, ignore_start, assert_label = spec
+            assert isinstance(state_dict, dict) and len(state_dict) > 16, f"You do not have {assert_label} state dict!"
+            model, _, _ = _instantiate_text_encoder(_import_attr(mod_path, attr), read_arbitrary_config(config_path), state_dict, state_dict_dtype, log_label, gguf_manual_cast=gguf_mc)
+            load_state_dict(model, state_dict, log_name=cls_name, ignore_start=ignore_start)
             return model
-        if cls_name == "Gemma2Model":
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have Gemma2 state dict!"
 
-            from backend.nn.llm.llama import Gemma2_2B
-
-            config = read_arbitrary_config(config_path)
-
-            quant_config = detect_quantization(state_dict)
-            storage_dtype = _detect_dtype("Gemma2", memory_management.text_encoder_dtype(), quant_config)
-
-            if storage_dtype == "gguf":
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=False, extra_dtype=storage_dtype):
-                        model = Gemma2_2B(config)
-            else:
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
-                        model = Gemma2_2B(config)
-
-            load_state_dict(model, state_dict, log_name=cls_name, ignore_start="lm_head.")
-            return model
-        if cls_name == "SmolLM3ForCausalLM":  # Remi: Bria FIBO's text encoder
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have SmolLM3 state dict!"
-
-            from backend.nn.llm.llama import SmolLM3_3B
-
-            config = read_arbitrary_config(config_path)
-
-            quant_config = detect_quantization(state_dict)
-            storage_dtype = _detect_dtype("SmolLM3", memory_management.text_encoder_dtype(), quant_config)
-
-            if storage_dtype == "gguf":
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=False, extra_dtype=storage_dtype):
-                        model = SmolLM3_3B(config)
-            else:
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
-                        model = SmolLM3_3B(config)
-
-            load_state_dict(model, state_dict, log_name=cls_name, ignore_start="lm_head.")
-            return model
-        if cls_name == "Mistral3Model":
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have Mistral3 state dict!"
-
-            from backend.nn.llm.llama import Ministral3_3B
-
-            config = read_arbitrary_config(config_path)
-
-            quant_config = detect_quantization(state_dict)
-            storage_dtype = _detect_dtype("Mistral3", memory_management.text_encoder_dtype(), quant_config)
-
-            if storage_dtype == "gguf":
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=False, extra_dtype=storage_dtype):
-                        model = Ministral3_3B(config)
-            else:
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
-                        model = Ministral3_3B(config)
-
-            load_state_dict(model, state_dict, log_name=cls_name)
-            return model
-        if cls_name == "Mistral3ForConditionalGeneration":  # Remi: FLUX.2 [dev]'s Mistral Small 3.x, layers 0..29
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have Mistral Small 3 state dict!"
-
-            from backend.nn.llm.mistral3_small import Mistral3Small24B
-
-            config = read_arbitrary_config(config_path)
-
-            quant_config = detect_quantization(state_dict)
-            storage_dtype = _detect_dtype("Mistral3", memory_management.text_encoder_dtype(), quant_config)
-
-            if storage_dtype == "gguf":
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=False, extra_dtype=storage_dtype):
-                        model = Mistral3Small24B(config)
-            else:
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
-                        model = Mistral3Small24B(config)
-
-            load_state_dict(model, state_dict, log_name=cls_name)
-            return model
         if cls_name == "AnimaQwen35":  # Remi: Anima-3.8B's second text encoder (no config folder)
-            from backend.nn.anima_qwen35 import AnimaQwen35, normalize_qwen35_4b_state_dict
+            return _load_anima_qwen35(state_dict, cls_name)
 
-            normalized, has_release_head = normalize_qwen35_4b_state_dict(state_dict)
-            quant_config = detect_quantization(normalized)
-            norm_dtype = utils.weight_dtype(normalized)
-            compute_dtype = memory_management.text_encoder_dtype()
-
-            if norm_dtype == "gguf":
-                storage_dtype = _detect_dtype("AnimaQwen35", compute_dtype, quant_config)
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=compute_dtype, manual_cast_enabled=True, extra_dtype=storage_dtype):
-                        model = AnimaQwen35(include_head=has_release_head)
-                model.requires_grad_(False)
-                expected = set(model.state_dict()) | {
-                    f"{name}.weight" for name, module in model.named_modules() if getattr(module, "weight", True) is None
-                }
-                if missing := sorted(expected - normalized.keys()):
-                    raise ValueError(f"Incomplete Qwen3.5 4B GGUF for Anima-3.8B: missing {len(missing)} keys ({missing[:5]})")
-                load_state_dict(model, normalized, log_name=cls_name)
-                memory_management.bake_gguf_model(model)
-                model.compute_dtype = compute_dtype
-                return model
-
-            if quant_config is not None:
-                storage_dtype = _detect_dtype("AnimaQwen35", compute_dtype, quant_config)
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=norm_dtype, extra_dtype=quant_config):
-                        model = AnimaQwen35(include_head=has_release_head)
-                model.requires_grad_(False)
-                expected = set(model.state_dict())
-                if missing := sorted(expected - normalized.keys()):
-                    raise ValueError(f"Incomplete quantized Qwen3.5 4B for Anima-3.8B: missing {len(missing)} keys ({missing[:5]})")
-                load_state_dict(model, normalized, log_name=cls_name)
-                model.compute_dtype = compute_dtype
-                return model
-
-            dtypes = {t.dtype for t in normalized.values() if isinstance(t, torch.Tensor)}
-            # The community release mixes FP8 linears with BF16 norms/embeddings: keep each
-            # tensor's own dtype via assign=True. Uniform HF safetensors respect text_encoder_dtype().
-            preserve_mixed = has_release_head or len(dtypes) > 1 or norm_dtype in (torch.float8_e4m3fn, torch.float8_e5m2)
-            if preserve_mixed:
-                with no_init_weights():
-                    with using_forge_operations(device=torch.device("meta"), dtype=compute_dtype, manual_cast_enabled=True):
-                        model = AnimaQwen35(include_head=has_release_head)
-                model.requires_grad_(False)
-                expected = set(model.state_dict())
-                missing, unexpected = sorted(expected - normalized.keys()), sorted(normalized.keys() - expected)
-                if missing or unexpected:
-                    raise ValueError(f"Not Anima-3.8B's Qwen3.5 4B: missing {missing[:5]}, unexpected {unexpected[:5]}")
-                model.load_state_dict(normalized, strict=True, assign=True)
-                embed_dtype = model.embed_tokens.weight.dtype
-                model.compute_dtype = embed_dtype if embed_dtype in (torch.bfloat16, torch.float16, torch.float32) else compute_dtype
-                logger.info(f"Anima-3.8B Qwen3.5 4B: {', '.join(sorted({str(t.dtype).removeprefix('torch.') for t in normalized.values()}))} weights")
-                return model
-
-            storage_dtype = _detect_dtype("AnimaQwen35", compute_dtype)
-            with no_init_weights():
-                with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=norm_dtype):
-                    model = AnimaQwen35(include_head=has_release_head)
-            model.requires_grad_(False)
-            expected = set(model.state_dict())
-            missing, unexpected = sorted(expected - normalized.keys()), sorted(normalized.keys() - expected)
-            if missing or unexpected:
-                raise ValueError(f"Not Anima-3.8B's Qwen3.5 4B: missing {missing[:5]}, unexpected {unexpected[:5]}")
-            load_state_dict(model, normalized, log_name=cls_name)
-            model.compute_dtype = compute_dtype
-            logger.info(f"Anima-3.8B Qwen3.5 4B (HF): storage={storage_dtype}, compute={compute_dtype}")
-            return model
-        if cls_name in ["Qwen3Model", "Qwen3ForCausalLM", "Qwen3VLModel", "Qwen3VLForConditionalGeneration"]:
+        if cls_name in ("Qwen3Model", "Qwen3ForCausalLM", "Qwen3VLModel", "Qwen3VLForConditionalGeneration"):
             assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have Qwen3 state dict!"
-
             config = read_arbitrary_config(config_path)
-
             if cls_name == "Qwen3VLModel":
-                from backend.nn.llm.llama import Qwen3VL
-
-                QTE = partial(Qwen3VL, model_type="qwen3vl_4b")
+                QTE = partial(_import_attr("backend.nn.llm.llama", "Qwen3VL"), model_type="qwen3vl_4b")
             elif cls_name == "Qwen3VLForConditionalGeneration":
-                from backend.nn.llm.llama import Qwen3VL
-
-                QTE = partial(Qwen3VL, model_type="qwen3vl_8b")
-            elif config["hidden_size"] == 4096:
-                from backend.nn.llm.llama import Qwen3_8B as QTE
-            elif config["hidden_size"] == 2560:
-                from backend.nn.llm.llama import Qwen3_4B as QTE
+                QTE = partial(_import_attr("backend.nn.llm.llama", "Qwen3VL"), model_type="qwen3vl_8b")
             else:
-                from backend.nn.llm.llama import Qwen3_06B as QTE
-
-            quant_config = detect_quantization(state_dict)
-            storage_dtype = _detect_dtype("Qwen3", memory_management.text_encoder_dtype(), quant_config)
-
-            if storage_dtype == "gguf":
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=False, extra_dtype=storage_dtype):
-                        model = QTE(config)
-            else:
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
-                        model = QTE(config)
-
+                qwen_attr = {4096: "Qwen3_8B", 2560: "Qwen3_4B"}.get(config["hidden_size"], "Qwen3_06B")
+                QTE = _import_attr("backend.nn.llm.llama", qwen_attr)
+            model, storage_dtype, quant_config = _instantiate_text_encoder(QTE, config, state_dict, state_dict_dtype, "Qwen3", gguf_manual_cast=False)
             if cls_name.startswith("Qwen3VL"):
                 if storage_dtype in (torch.float8_e4m3fn, torch.float8_e5m2) and quant_config is None:
                     precise_dtype = memory_management.text_encoder_dtype()
@@ -434,278 +425,84 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                         for param_name, param in list(module.named_parameters(recurse=False)):
                             if param.dtype in (torch.float8_e4m3fn, torch.float8_e5m2) and (keep_module or param_name == "bias"):
                                 setattr(module, param_name, torch.nn.Parameter(param.detach().to(precise_dtype), requires_grad=False))
-                state_dict = state_dict_prefix_replace(
-                    state_dict,
-                    {
-                        "model.language_model.": "model.",
-                        "language_model.": "model.",
-                        "model.visual.": "visual.",
-                        "lm_head.": "model.lm_head.",
-                    },
-                )
-
+                state_dict = state_dict_prefix_replace(state_dict, _QWEN_VL_PREFIX_MAP)
             load_state_dict(model, state_dict, log_name=cls_name, ignore_start="lm_head.")
             return model
+
         if cls_name == "Qwen3_5Model":
             assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have Qwen3.5 state dict!"
-
             config = read_arbitrary_config(config_path)
-
-            from backend.nn.llm.llama import Qwen35_9B
-
-            quant_config = detect_quantization(state_dict)
-            storage_dtype = _detect_dtype("Qwen3.5", memory_management.text_encoder_dtype(), quant_config)
-
-            if storage_dtype == "gguf":
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=True, extra_dtype=storage_dtype):
-                        model = Qwen35_9B(config)
-            else:
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
-                        model = Qwen35_9B(config)
-
-            state_dict = state_dict_prefix_replace(
-                state_dict,
-                {
-                    "model.language_model.": "model.",
-                    "language_model.": "model.",
-                    "model.visual.": "visual.",
-                    "lm_head.": "model.lm_head.",
-                },
-            )
+            model, storage_dtype, _ = _instantiate_text_encoder(_import_attr("backend.nn.llm.llama", "Qwen35_9B"), config, state_dict, state_dict_dtype, "Qwen3.5", gguf_manual_cast=True)
+            state_dict = state_dict_prefix_replace(state_dict, _QWEN_VL_PREFIX_MAP)
             has_vision = any(k.startswith("visual.") for k in state_dict)
-
             load_state_dict(model, state_dict, log_name=cls_name, ignore_start=["mtp", "model.lm_head"])
             if storage_dtype == "gguf":
                 memory_management.bake_gguf_model(model)
             model.has_vision = has_vision
             return model
-        if cls_name in ["T5EncoderModel", "UMT5EncoderModel"]:
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have T5 state dict!"
 
+        if cls_name in ("T5EncoderModel", "UMT5EncoderModel"):
+            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have T5 state dict!"
             if filename := state_dict.get("transformer.filename", None):
                 if memory_management.is_device_cpu(memory_management.text_encoder_device()):
                     raise SystemError("Nunchaku T5XXL does not support CPU!")
-
                 from backend.nn.svdq import SVDQ_AVAILABLE, SVDQT5
 
                 if not SVDQ_AVAILABLE:
                     raise UnsupportedModelError(f"{os.path.basename(filename)}: the Nunchaku (AWQ INT4) T5 needs the nunchaku package; relaunch with --nunchaku")
-
                 logger.info("Using Nunchaku T5XXL")
-                model = SVDQT5(filename)
-                return model
-
+                return SVDQT5(filename)
             from backend.nn.t5 import IntegratedT5
 
-            config = read_arbitrary_config(config_path)
-
-            quant_config = detect_quantization(state_dict)
-            storage_dtype = _detect_dtype("T5XXL", memory_management.text_encoder_dtype(), quant_config)
-
-            if storage_dtype == "gguf":
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=False, extra_dtype=storage_dtype):
-                        model = IntegratedT5(config)
-            else:
-                with no_init_weights():
-                    with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
-                        model = IntegratedT5(config)
-
+            model, _, _ = _instantiate_text_encoder(IntegratedT5, read_arbitrary_config(config_path), state_dict, state_dict_dtype, "T5XXL", gguf_manual_cast=False)
             load_state_dict(model, state_dict, log_name=cls_name, ignore_errors=["transformer.encoder.embed_tokens.weight", "logit_scale"])
             return model
 
         # region UNet / DiT
 
-        if cls_name in ["UNet2DConditionModel", "FluxTransformer2DModel", "Flux2Transformer2DModel", "Flux3Transformer2DModel", "ChromaTransformer2DModel", "WanTransformer3DModel", "QwenImageTransformer2DModel", "QwenImage21Transformer2DModel", "Lumina2Transformer2DModel", "ZImageTransformer2DModel", "CosmosTransformer3DModel", "ErnieImageTransformer2DModel", "PiDTransformer2DModel", "Krea2Transformer2DModel", "MOSSImageTransformer", "BriaFibo2Transformer2DModel", "BriaFiboTransformer2DModel", "SD3Transformer2DModel"]:
-            assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have model state dict!"
-            pre_func: Callable[[torch.nn.Module], torch.nn.Module] = lambda mdl: mdl
-            model_loader = None
-
-            if cls_name == "UNet2DConditionModel":
-                from backend.nn.unet import IntegratedUNet2DConditionModel
-
-                model_loader = lambda c: IntegratedUNet2DConditionModel(**c)
-            elif cls_name in ["FluxTransformer2DModel", "Flux2Transformer2DModel"]:
-                if guess.nunchaku:
-                    from backend.nn.svdq import SVDQFluxTransformer2DModel
-
-                    model_loader = lambda c: SVDQFluxTransformer2DModel(c)
-                else:
-                    from backend.nn.flux import IntegratedFluxTransformer2DModel
-
-                    model_loader = lambda c: IntegratedFluxTransformer2DModel(**c)
-            elif cls_name == "ChromaTransformer2DModel":
-                from backend.nn.chroma import IntegratedChromaTransformer2DModel
-
-                model_loader = lambda c: IntegratedChromaTransformer2DModel(**c)
-            elif cls_name == "WanTransformer3DModel":
-                from backend.nn.wan import WanModel
-
-                model_loader = lambda c: WanModel(**c)
-            elif cls_name == "QwenImageTransformer2DModel":
-                if guess.nunchaku:
-                    guess.unet_config.pop("filename")
-                    from backend.nn.svdq import NunchakuQwenImageTransformer2DModel
-
-                    model_loader = lambda c: NunchakuQwenImageTransformer2DModel(**c)
-                else:
-                    from backend.nn.qwen import QwenImageTransformer2DModel
-
-                    model_loader = lambda c: QwenImageTransformer2DModel(**c)
-            elif cls_name == "QwenImage21Transformer2DModel":
-                from backend.nn.qwen21 import QwenImage21Transformer2DModel
-
-                model_loader = lambda c: QwenImage21Transformer2DModel(**c)
-            elif cls_name in ("Lumina2Transformer2DModel", "ZImageTransformer2DModel"):
-                if guess.nunchaku:
-                    guess.unet_config.pop("filename")
-                    precision = guess.unet_config.pop("precision")
-                    rank = guess.unet_config.pop("rank")
-
-                    from backend.nn.svdq import patch_nunchaku_zimage
-
-                    pre_func = partial(patch_nunchaku_zimage, precision=precision, rank=rank)
-
-                from backend.nn.lumina import NextDiT
-
-                model_loader = lambda c: NextDiT(**c)
-            elif cls_name == "CosmosTransformer3DModel":
-                from backend.nn.anima import Anima
-
-                model_loader = lambda c: Anima(**c)
-            elif cls_name == "ErnieImageTransformer2DModel":
-                from backend.nn.ernie import ErnieImageModel
-
-                model_loader = lambda c: ErnieImageModel(**c)
-            elif cls_name == "PiDTransformer2DModel":
-                from backend.nn.pixeldit.pid import PidNet
-
-                model_loader = lambda c: PidNet(**c)
-            elif cls_name == "Krea2Transformer2DModel":
-                from backend.nn.krea import SingleStreamDiT
-
-                model_loader = lambda c: SingleStreamDiT(**c)
-            elif cls_name == "BriaFibo2Transformer2DModel":
-                from backend.nn.fibo2 import Fibo2Transformer
-
-                model_loader = lambda c: Fibo2Transformer(**c)
-            elif cls_name == "BriaFiboTransformer2DModel":  # Remi: Bria FIBO (v1)
-                from backend.nn.fibo1 import Fibo1Transformer
-
-                model_loader = lambda c: Fibo1Transformer(**c)
-            elif cls_name == "SD3Transformer2DModel":  # Remi: Stable Diffusion 3 / 3.5
-                from backend.nn.mmditx import MMDiTX
-
-                model_loader = lambda c: MMDiTX(**c)
-            elif cls_name == "Flux3Transformer2DModel":
-                from backend.nn.flux3 import Flux3 as Flux3DiT
-
-                model_loader = lambda c: Flux3DiT(**c)
-            elif cls_name == "MOSSImageTransformer":
-                from backend.nn.moss_image import MOSSImage as MOSSImageDiT
-
-                model_loader = lambda c: MOSSImageDiT(**c)
-
-            load_device = memory_management.get_torch_device()
-            offload_device = memory_management.unet_offload_device()
-
-            unet_config = guess.unet_config.copy()
-            state_dict_parameters = utils.calculate_parameters(state_dict)
-            quant_config = "nunchaku" if guess.nunchaku else detect_quantization(state_dict, is_unet=True)
-
-            override_dtype = backend.args.dynamic_args.forge_unet_storage_dtype
-
-            from backend.nn.anima_quant import keep_sensitive_weights_precise, quantize_on_load, should_keep_sensitive_weights_precise, should_quantize_on_load
-
-            anima_quant = backend.args.dynamic_args.anima_quant
-            if should_quantize_on_load(anima_quant, cls_name, quant_config, guess.nunchaku, state_dict_dtype):
-                quantize_on_load(state_dict, anima_quant, load_device)
-                quant_config = detect_quantization(state_dict, is_unet=True)
-                state_dict_parameters = utils.calculate_parameters(state_dict)  # counted as for a pre-quantized checkpoint
-
-            if guess.nunchaku:
-                storage_dtype = torch.bfloat16
-                logger.info(f"Using Nunchaku Model Data Type: {storage_dtype}")
-            elif quant_config is not None:
-                storage_dtype = torch.bfloat16
-                logger.info(f"Using {quant_config.pop('layout')} for Model")
-            elif state_dict_dtype in (torch.float8_e4m3fn, torch.float8_e5m2, "gguf"):
-                storage_dtype = state_dict_dtype
-                _log = f"{state_dict_dtype}" + (" (pre-quant)" if state_dict_dtype == "gguf" else "")
-                logger.info(f"Using Detected Model Data Type: {_log}")
-                if state_dict_dtype == "gguf":
-                    beautiful_print_gguf_state_dict_statics(state_dict)
-            else:
-                if override_dtype is not None:
-                    storage_dtype = override_dtype
-                else:
-                    storage_dtype = memory_management.unet_dtype(device=load_device, model_params=state_dict_parameters, supported_dtypes=guess.supported_inference_dtypes, weight_dtype=state_dict_dtype)
-                if storage_dtype == state_dict_dtype:
-                    logger.info(f"Using Default Model Data Type: {storage_dtype}")
-                else:
-                    logger.info(f"Using Override Model Data Type: {storage_dtype}")
-
-            if guess.nunchaku:
-                computation_dtype = storage_dtype
-            else:
-                computation_dtype = memory_management.inference_cast(weight_dtype=storage_dtype, inference_device=load_device, supported_dtypes=guess.supported_inference_dtypes)
-
-            if storage_dtype in (torch.float8_e4m3fn, torch.float8_e5m2) and not memory_management.supports_cast(load_device, storage_dtype):
-                logger.warning(f"{storage_dtype} storage is not supported on {load_device}; falling back to {computation_dtype}")
-                storage_dtype = computation_dtype
-
-            backend.args.dynamic_args.ops = None
-
-            if storage_dtype == "gguf":
-                initial_device = memory_management.unet_initial_load_device(parameters=state_dict_parameters, dtype=computation_dtype)
-                need_manual_cast = False
-                to_args = dict(device=initial_device, dtype=computation_dtype)
-
-                with no_init_weights():
-                    with using_forge_operations(**to_args, manual_cast_enabled=need_manual_cast, extra_dtype=storage_dtype):
-                        model = model_loader(unet_config)
-            else:
-                initial_device = memory_management.unet_initial_load_device(parameters=state_dict_parameters, dtype=storage_dtype)
-                need_manual_cast = storage_dtype != computation_dtype
-                to_args = dict(device=initial_device, dtype=storage_dtype)
-
-                with no_init_weights():
-                    with using_forge_operations(**to_args, manual_cast_enabled=need_manual_cast, sd_dtype=state_dict_dtype, extra_dtype=quant_config):
-                        model = model_loader(unet_config)
-
-            model = pre_func(model)
-            if should_keep_sensitive_weights_precise(cls_name, storage_dtype, state_dict_dtype):
-                # On-the-fly FP8 storage: keep the registered DiT's embedders,
-                # modulation, final layer and norms at full precision.
-                from backend.nn.dit_registry import capability_for_dit_cls
-
-                kept = keep_sensitive_weights_precise(model, computation_dtype)
-                cap = capability_for_dit_cls(cls_name)
-                label = cap.engine_label if cap is not None else "DiT"
-                logger.info(f"{label}: kept {kept} precision-sensitive parameters in {computation_dtype}")
-            if getattr(model, "anima_v2_connector", None) is not None:
-                # Remi: a connector loaded with missing (zero-filled) weights would silently
-                # do nothing; a quantized 3.8B that dropped it is refused instead
-                from backend.nn.anima_connector import connector_state_keys
-
-                expected = connector_state_keys(unet_config["semantic_connector"])
-                if missing := sorted(expected - state_dict.keys()):
-                    raise ValueError(f"Anima-3.8B checkpoint without its semantic connector weights: missing {len(missing)} ({', '.join(missing[:3])}...)")
-            load_state_dict(model, state_dict)
-
-            model.config = unet_config
-            model.storage_dtype = storage_dtype
-            model.computation_dtype = computation_dtype
-            model.load_device = load_device
-            model.initial_device = initial_device
-            model.offload_device = offload_device
-
-            return model
+        if cls_name in _DIT_SPECS:
+            return _load_dit_component(guess, cls_name, state_dict, state_dict_dtype)
 
     logger.warning(f'Skipping "{component_name}" ({lib_name}.{cls_name})')
     return None
+
+
+def _replace_prefixed(sd: dict[str, torch.Tensor], delete_prefix: str, insert_prefix: str, asd: dict[str, torch.Tensor], *, key_fn: Callable[[str], str | None] | None = None, value_override=None) -> None:
+    """Drop existing keys under ``delete_prefix`` in ``sd`` and insert remapped entries from ``asd``."""
+
+    for k in [k for k in sd if k.startswith(delete_prefix)]:
+        del sd[k]
+    for k, v in asd.items():
+        mapped = k if key_fn is None else key_fn(k)
+        if mapped is not None:
+            sd[insert_prefix + mapped] = v if value_override is None else value_override
+
+
+def _merge_clip_override(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor], model_type: str, clip_keys: dict[str, str], target_prefixes: dict[str, str | None], *, expected_dim: int, is_clip_g: bool) -> None:
+    for clip_key, old_prefix in clip_keys.items():
+        if clip_key not in asd or asd[clip_key].shape[0] != expected_dim:
+            continue
+        new_prefix = target_prefixes[model_type]
+        if new_prefix is None:
+            continue
+        if is_clip_g and model_type == "sd3":  # Remi: SD3 keeps CLIP-G in the transformers layout
+            if "resblocks" in clip_key:
+                raise ValueError("Stable Diffusion 3 needs CLIP-G in the transformers layout (text_model.*), not OpenCLIP's resblocks")
+            for k, v in asd.items():
+                if k.startswith(old_prefix):
+                    sd[new_prefix + k[len(old_prefix) :]] = v
+        elif is_clip_g and "resblocks" not in clip_key:
+            asd = convert_clip_transformers_to_openclip(asd, old_prefix, new_prefix, 32)
+            sd.update(asd)
+        elif not is_clip_g and "resblocks" in clip_key:
+            asd = convert_clip_openclip_to_transformers(asd, old_prefix, new_prefix, 12)
+            sd.update(asd)
+        elif old_prefix == "":
+            for k, v in asd.items():
+                sd[new_prefix + k] = v
+        else:
+            for k, v in asd.items():
+                sd[k.replace(old_prefix, new_prefix)] = v
 
 
 def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor], metadata: dict, guess, path: os.PathLike):
@@ -765,11 +562,7 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
 
     #   sd / sdxl / wan                  # wan
     if "decoder.conv_in.weight" in asd or "decoder.middle.0.residual.0.gamma" in asd:
-        keys_to_delete = [k for k in sd if k.startswith(vae_key_prefix)]
-        for k in keys_to_delete:
-            del sd[k]
-        for k, v in asd.items():
-            sd[vae_key_prefix + k] = v
+        _replace_prefixed(sd, vae_key_prefix, vae_key_prefix, asd)
 
     ##  identify model type
     flux_test_key = "model.diffusion_model.double_blocks.0.img_attn.norm.key_norm.scale"
@@ -821,182 +614,65 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
                 if k.startswith("first_stage_model."):
                     sd[k] = v
 
-    ##  CLIP-G
-    CLIP_G = {"conditioner.embedders.1.model.transformer.resblocks.0.ln_1.bias": "conditioner.embedders.1.model.transformer.", "text_encoders.clip_g.transformer.text_model.encoder.layers.0.layer_norm1.bias": "text_encoders.clip_g.transformer.", "text_model.encoder.layers.0.layer_norm1.bias": "", "transformer.resblocks.0.ln_1.bias": "transformer."}  #   key to identify source model                                                old_prefix
-    for CLIP_key in CLIP_G.keys():
-        if CLIP_key in asd and asd[CLIP_key].shape[0] == 1280:
-            new_prefix = prefix_G[model_type]
-            old_prefix = CLIP_G[CLIP_key]
-
-            if new_prefix is not None:
-                if model_type == "sd3":  # Remi: SD3 keeps CLIP-G in the transformers layout
-                    if "resblocks" in CLIP_key:
-                        raise ValueError("Stable Diffusion 3 needs CLIP-G in the transformers layout (text_model.*), not OpenCLIP's resblocks")
-                    for k, v in asd.items():
-                        if k.startswith(old_prefix):
-                            sd[new_prefix + k[len(old_prefix) :]] = v
-                elif "resblocks" not in CLIP_key:  # need to convert
-
-                    def convert_transformers(statedict, prefix_from, prefix_to, number):
-                        keys_to_replace = {
-                            "{}text_model.embeddings.position_embedding.weight": "{}positional_embedding",
-                            "{}text_model.embeddings.token_embedding.weight": "{}token_embedding.weight",
-                            "{}text_model.final_layer_norm.weight": "{}ln_final.weight",
-                            "{}text_model.final_layer_norm.bias": "{}ln_final.bias",
-                            "text_projection.weight": "{}text_projection",
-                        }
-                        resblock_to_replace = {
-                            "layer_norm1": "ln_1",
-                            "layer_norm2": "ln_2",
-                            "mlp.fc1": "mlp.c_fc",
-                            "mlp.fc2": "mlp.c_proj",
-                            "self_attn.out_proj": "attn.out_proj",
-                        }
-
-                        for x in keys_to_replace:  #   remove trailing 'transformer.' from new prefix
-                            k = x.format(prefix_from)
-                            statedict[keys_to_replace[x].format(prefix_to[:-12])] = statedict.pop(k)
-
-                        for resblock in range(number):
-                            for y in ["weight", "bias"]:
-                                for x in resblock_to_replace:
-                                    k = "{}text_model.encoder.layers.{}.{}.{}".format(prefix_from, resblock, x, y)
-                                    k_to = "{}resblocks.{}.{}.{}".format(prefix_to, resblock, resblock_to_replace[x], y)
-                                    statedict[k_to] = statedict.pop(k)
-
-                                k_from = "{}text_model.encoder.layers.{}.{}.{}".format(prefix_from, resblock, "self_attn.q_proj", y)
-                                weightsQ = statedict.pop(k_from)
-                                k_from = "{}text_model.encoder.layers.{}.{}.{}".format(prefix_from, resblock, "self_attn.k_proj", y)
-                                weightsK = statedict.pop(k_from)
-                                k_from = "{}text_model.encoder.layers.{}.{}.{}".format(prefix_from, resblock, "self_attn.v_proj", y)
-                                weightsV = statedict.pop(k_from)
-
-                                k_to = "{}resblocks.{}.attn.in_proj_{}".format(prefix_to, resblock, y)
-
-                                statedict[k_to] = torch.cat((weightsQ, weightsK, weightsV))
-                        return statedict
-
-                    asd = convert_transformers(asd, old_prefix, new_prefix, 32)
-                    for k, v in asd.items():
-                        sd[k] = v
-
-                elif old_prefix == "":
-                    for k, v in asd.items():
-                        new_k = new_prefix + k
-                        sd[new_k] = v
-                else:
-                    for k, v in asd.items():
-                        new_k = k.replace(old_prefix, new_prefix)
-                        sd[new_k] = v
-
-    ##  CLIP-L
-    CLIP_L = {"cond_stage_model.transformer.text_model.encoder.layers.0.layer_norm1.bias": "cond_stage_model.transformer.", "conditioner.embedders.0.transformer.text_model.encoder.layers.0.layer_norm1.bias": "conditioner.embedders.0.transformer.", "text_encoders.clip_l.transformer.text_model.encoder.layers.0.layer_norm1.bias": "text_encoders.clip_l.transformer.", "text_model.encoder.layers.0.layer_norm1.bias": "", "transformer.resblocks.0.ln_1.bias": "transformer."}  #   key to identify source model                                                    old_prefix
-
-    for CLIP_key in CLIP_L.keys():
-        if CLIP_key in asd and asd[CLIP_key].shape[0] == 768:
-            new_prefix = prefix_L[model_type]
-            old_prefix = CLIP_L[CLIP_key]
-
-            if new_prefix is not None:
-                if "resblocks" in CLIP_key:  # need to convert
-
-                    def transformers_convert(statedict, prefix_from, prefix_to, number):
-                        keys_to_replace = {
-                            "positional_embedding": "{}text_model.embeddings.position_embedding.weight",
-                            "token_embedding.weight": "{}text_model.embeddings.token_embedding.weight",
-                            "ln_final.weight": "{}text_model.final_layer_norm.weight",
-                            "ln_final.bias": "{}text_model.final_layer_norm.bias",
-                            "text_projection": "text_projection.weight",
-                        }
-                        resblock_to_replace = {
-                            "ln_1": "layer_norm1",
-                            "ln_2": "layer_norm2",
-                            "mlp.c_fc": "mlp.fc1",
-                            "mlp.c_proj": "mlp.fc2",
-                            "attn.out_proj": "self_attn.out_proj",
-                        }
-
-                        for k in keys_to_replace:
-                            statedict[keys_to_replace[k].format(prefix_to)] = statedict.pop(k)
-
-                        for resblock in range(number):
-                            for y in ["weight", "bias"]:
-                                for x in resblock_to_replace:
-                                    k = "{}resblocks.{}.{}.{}".format(prefix_from, resblock, x, y)
-                                    k_to = "{}text_model.encoder.layers.{}.{}.{}".format(prefix_to, resblock, resblock_to_replace[x], y)
-                                    statedict[k_to] = statedict.pop(k)
-
-                                k_from = "{}resblocks.{}.attn.in_proj_{}".format(prefix_from, resblock, y)
-                                weights = statedict.pop(k_from)
-                                shape_from = weights.shape[0] // 3
-                                for x in range(3):
-                                    p = ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj"]
-                                    k_to = "{}text_model.encoder.layers.{}.{}.{}".format(prefix_to, resblock, p[x], y)
-                                    statedict[k_to] = weights[shape_from * x : shape_from * (x + 1)]
-                        return statedict
-
-                    asd = transformers_convert(asd, old_prefix, new_prefix, 12)
-                    for k, v in asd.items():
-                        sd[k] = v
-
-                elif old_prefix == "":
-                    for k, v in asd.items():
-                        new_k = new_prefix + k
-                        sd[new_k] = v
-                else:
-                    for k, v in asd.items():
-                        new_k = k.replace(old_prefix, new_prefix)
-                        sd[new_k] = v
+    ##  CLIP-G & CLIP-L
+    _merge_clip_override(
+        sd,
+        asd,
+        model_type,
+        {
+            "conditioner.embedders.1.model.transformer.resblocks.0.ln_1.bias": "conditioner.embedders.1.model.transformer.",
+            "text_encoders.clip_g.transformer.text_model.encoder.layers.0.layer_norm1.bias": "text_encoders.clip_g.transformer.",
+            "text_model.encoder.layers.0.layer_norm1.bias": "",
+            "transformer.resblocks.0.ln_1.bias": "transformer.",
+        },
+        prefix_G,
+        expected_dim=1280,
+        is_clip_g=True,
+    )
+    _merge_clip_override(
+        sd,
+        asd,
+        model_type,
+        {
+            "cond_stage_model.transformer.text_model.encoder.layers.0.layer_norm1.bias": "cond_stage_model.transformer.",
+            "conditioner.embedders.0.transformer.text_model.encoder.layers.0.layer_norm1.bias": "conditioner.embedders.0.transformer.",
+            "text_encoders.clip_l.transformer.text_model.encoder.layers.0.layer_norm1.bias": "text_encoders.clip_l.transformer.",
+            "text_model.encoder.layers.0.layer_norm1.bias": "",
+            "transformer.resblocks.0.ln_1.bias": "transformer.",
+        },
+        prefix_L,
+        expected_dim=768,
+        is_clip_g=False,
+    )
 
     if "encoder.block.0.layer.0.SelfAttention.k.weight" in asd:
         _key = "umt5xxl" if asd["shared.weight"].size(0) == 256384 else "t5xxl"
-        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}{_key}.")]
-        for k in keys_to_delete:
-            del sd[k]
-        for k, v in asd.items():
-            if k == "spiece_model":
-                continue
-            sd[f"{text_encoder_key_prefix}{_key}.transformer.{k}"] = v
+        _replace_prefixed(sd, f"{text_encoder_key_prefix}{_key}.", f"{text_encoder_key_prefix}{_key}.transformer.", asd, key_fn=lambda k: None if k == "spiece_model" else k)
 
     elif "encoder.block.0.layer.0.SelfAttention.k.qweight" in asd:
-        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}t5xxl.")]
-        for k in keys_to_delete:
-            del sd[k]
-        for k, v in asd.items():
-            sd[f"{text_encoder_key_prefix}t5xxl.transformer.{k}"] = True
+        _replace_prefixed(sd, f"{text_encoder_key_prefix}t5xxl.", f"{text_encoder_key_prefix}t5xxl.transformer.", asd, value_override=True)
         sd[f"{text_encoder_key_prefix}t5xxl.transformer.filename"] = str(path)
 
     is_qwen35_9b = False
     is_qwen3vl = False
     if is_qwen35_4b_state_dict(asd):
         # Remi: Anima-3.8B's Qwen3.5 4B (release safetensors, HF Qwen/Qwen3.5-4B, or GGUF)
-        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}qwen35_4b.")]
-        for k in keys_to_delete:
-            del sd[k]
-        for k, v in asd.items():
-            if qwen35_4b_needed_key(k):
-                sd[f"{text_encoder_key_prefix}qwen35_4b.transformer.{k}"] = v
+        _replace_prefixed(sd, f"{text_encoder_key_prefix}qwen35_4b.", f"{text_encoder_key_prefix}qwen35_4b.transformer.", asd, key_fn=lambda k: k if qwen35_4b_needed_key(k) else None)
 
     elif any(f"{prefix}layers.0.linear_attn.A_log" in asd and f"{prefix}layers.0.input_layernorm.weight" in asd for prefix in ("model.language_model.", "language_model.")):
         # Qwen3.5-9B (Comfy-Org/HF "model.language_model.*" or OpenMOSS/Unsloth "language_model.*")
         from backend.nn.moss_diffusers import normalize_qwen35_9b_key
 
         prefix = "model.language_model." if "model.language_model.layers.0.input_layernorm.weight" in asd else "language_model."
-        weight = asd[f"{prefix}layers.0.input_layernorm.weight"]
-        assert weight.shape[0] == 4096
+        assert asd[f"{prefix}layers.0.input_layernorm.weight"].shape[0] == 4096
         is_qwen35_9b = True
-        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}qwen35_9b.")]
-        for k in keys_to_delete:
-            del sd[k]
-        for k, v in asd.items():
-            sd[f"{text_encoder_key_prefix}qwen35_9b.transformer.{normalize_qwen35_9b_key(k)}"] = v
+        _replace_prefixed(sd, f"{text_encoder_key_prefix}qwen35_9b.", f"{text_encoder_key_prefix}qwen35_9b.transformer.", asd, key_fn=normalize_qwen35_9b_key)
 
     elif "model.layers.0.post_feedforward_layernorm.weight" in asd:
         assert "model.layers.0.self_attn.q_norm.weight" not in asd
         for k, v in asd.items():
-            if k == "spiece_model":
-                continue
-            sd[f"{text_encoder_key_prefix}gemma2_2b.{k}"] = v
+            if k != "spiece_model":
+                sd[f"{text_encoder_key_prefix}gemma2_2b.{k}"] = v
 
     elif "model.visual.deepstack_merger_list.0.norm.weight" in asd or "visual.deepstack_merger_list.0.norm.weight" in asd:
         # Qwen3-VL 4B/8B (Comfy-Org/HF "model.language_model.*" + "model.visual.*" or official Krea-2/Unsloth "language_model.*" + "visual.*")
@@ -1005,64 +681,33 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
         merger_w = asd.get("model.visual.merger.linear_fc2.weight", asd.get("visual.merger.linear_fc2.weight"))
         size: int = 4 if merger_w is not None and merger_w.shape[0] == 2560 else 8
         is_qwen3vl = True
-        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}qwen3vl_{size}b.")]
-        for k in keys_to_delete:
-            del sd[k]
-        for k, v in asd.items():
-            sd[f"{text_encoder_key_prefix}qwen3vl_{size}b.transformer.{normalize_qwen3vl_key(k)}"] = v
+        _replace_prefixed(sd, f"{text_encoder_key_prefix}qwen3vl_{size}b.", f"{text_encoder_key_prefix}qwen3vl_{size}b.transformer.", asd, key_fn=normalize_qwen3vl_key)
 
     elif "model.layers.0.self_attn.k_proj.bias" in asd:
-        weight = asd["model.layers.0.self_attn.k_proj.bias"]
-        assert weight.shape[0] == 512
+        assert asd["model.layers.0.self_attn.k_proj.bias"].shape[0] == 512
         for k, v in asd.items():
             sd[f"{text_encoder_key_prefix}qwen25_7b.{k}"] = v
 
-    elif "model.layers.0.post_attention_layernorm.weight" in asd and "model.layers.0.self_attn.q_norm.weight" in asd:
-        weight: torch.Tensor = asd["model.layers.0.post_attention_layernorm.weight"]
-        size: str = "06b" if weight.shape[0] == 1024 else ("4b" if weight.shape[0] == 2560 else "8b")
-        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}qwen3_{size}.")]
-        for k in keys_to_delete:
-            del sd[k]
-        for k, v in asd.items():
-            sd[f"{text_encoder_key_prefix}qwen3_{size}.transformer.{k}"] = v
-
-    elif "layers.0.post_attention_layernorm.weight" in asd and "layers.0.self_attn.q_norm.weight" in asd and "layers.0.linear_attn.A_log" not in asd:
-        # Diffusers Qwen3 text_encoder (e.g. Anima-Base-v1.0-Diffusers/text_encoder/model.safetensors: no "model." prefix)
-        weight: torch.Tensor = asd["layers.0.post_attention_layernorm.weight"]
-        size: str = "06b" if weight.shape[0] == 1024 else ("4b" if weight.shape[0] == 2560 else "8b")
-        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}qwen3_{size}.")]
-        for k in keys_to_delete:
-            del sd[k]
-        for k, v in asd.items():
-            target = k if k.startswith(("model.", "lm_head.")) else f"model.{k}"
-            sd[f"{text_encoder_key_prefix}qwen3_{size}.transformer.{target}"] = v
+    elif ("model.layers.0.post_attention_layernorm.weight" in asd and "model.layers.0.self_attn.q_norm.weight" in asd) or ("layers.0.post_attention_layernorm.weight" in asd and "layers.0.self_attn.q_norm.weight" in asd and "layers.0.linear_attn.A_log" not in asd):
+        bare = "model.layers.0.post_attention_layernorm.weight" not in asd
+        weight: torch.Tensor = asd["layers.0.post_attention_layernorm.weight" if bare else "model.layers.0.post_attention_layernorm.weight"]
+        size_s: str = {1024: "06b", 2560: "4b"}.get(weight.shape[0], "8b")
+        key_fn = (lambda k: k if k.startswith(("model.", "lm_head.")) else f"model.{k}") if bare else None
+        _replace_prefixed(sd, f"{text_encoder_key_prefix}qwen3_{size_s}.", f"{text_encoder_key_prefix}qwen3_{size_s}.transformer.", asd, key_fn=key_fn)
 
     elif is_mistral3_small_state_dict(asd):
         # Remi: FLUX.2 [dev]'s Mistral Small 3.x (Comfy-Org repacks, Diffusers / HF layouts); only layers 0..29 are read
-        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}mistral3_24b.")]
-        for k in keys_to_delete:
-            del sd[k]
-        for k, v in asd.items():
-            if (norm_k := normalize_mistral3_small_key(k)) is not None:
-                sd[f"{text_encoder_key_prefix}mistral3_24b.transformer.{norm_k}"] = v
+        _replace_prefixed(sd, f"{text_encoder_key_prefix}mistral3_24b.", f"{text_encoder_key_prefix}mistral3_24b.transformer.", asd, key_fn=normalize_mistral3_small_key)
 
     elif guess.huggingface_repo == "briaai/FIBO" and any(k.endswith("layers.0.post_attention_layernorm.weight") for k in asd):
         # Remi: Bria FIBO's SmolLM3-3B (a transformers / Diffusers text_encoder, "model." prefixed or bare)
-        keys_to_delete = [k for k in sd if k.startswith(f"{text_encoder_key_prefix}smollm3_3b.")]
-        for k in keys_to_delete:
-            del sd[k]
-        for k, v in asd.items():
-            target = k if k.startswith(("model.", "lm_head.")) else f"model.{k}"
-            sd[f"{text_encoder_key_prefix}smollm3_3b.transformer.{target}"] = v
+        _replace_prefixed(sd, f"{text_encoder_key_prefix}smollm3_3b.", f"{text_encoder_key_prefix}smollm3_3b.transformer.", asd, key_fn=lambda k: k if k.startswith(("model.", "lm_head.")) else f"model.{k}")
 
     elif "model.layers.0.post_attention_layernorm.weight" in asd:
-        weight: torch.Tensor = asd["model.layers.0.post_attention_layernorm.weight"]
-        assert weight.shape[0] == 3072
-
+        assert asd["model.layers.0.post_attention_layernorm.weight"].shape[0] == 3072
         for k, v in asd.items():
-            if not k.startswith("model"):
-                continue
-            sd[f"{text_encoder_key_prefix}ministral3_3b.transformer.{k}"] = v
+            if k.startswith("model"):
+                sd[f"{text_encoder_key_prefix}ministral3_3b.transformer.{k}"] = v
 
     if not is_qwen35_9b and not is_qwen3vl and "visual.merger.linear_fc2.weight" in asd:
         for k, v in asd.items():
@@ -1624,27 +1269,34 @@ def _set_qwen_edit_ref_method(path: os.PathLike, guess) -> None:
     logger.info("Qwen-Image-Edit-2511: reference latents at timestep 0")
 
 
+_REPO_DYNAMIC_FLAGS = (
+    ("qwen21", ("Qwen-Image-2.1",)),
+    ("klein", ("klein", "FLUX.2-dev")),  # Remi: the FLUX.2 schedule for [dev] too
+    ("wan", ("Wan",)),
+    ("pid", ("PiD",)),
+    ("anima", ("Anima",)),
+    ("krea2", ("Krea-2",)),
+    ("moss", ("MOSS-Image",)),
+    ("flux3", ("FLUX.3",)),
+    ("fibo", ("Fibo-2.0",)),
+)
+
+
 @torch.inference_mode()
 def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = None) -> "ForgeDiffusionEngine":
     state_dicts, estimated_config = split_state_dict(sd, additional_state_dicts=additional_state_dicts)
     repo_name: str = estimated_config.huggingface_repo
 
     backend.args.dynamic_args.reset()
-    backend.args.dynamic_args.kontext = "kontext" in str(sd).lower()
-    backend.args.dynamic_args.edit = "qwen" in str(sd).lower() and "edit" in str(sd).lower()
+    sd_lower = str(sd).lower()
+    backend.args.dynamic_args.kontext = "kontext" in sd_lower
+    backend.args.dynamic_args.edit = "qwen" in sd_lower and "edit" in sd_lower
     backend.args.dynamic_args.qwen_edit_single = False
     if repo_name == "Qwen/Qwen-Image":  # Remi: Qwen-Image-Edit-2511 embeds its reference latents at timestep 0
         _set_qwen_edit_ref_method(sd, estimated_config)
-    backend.args.dynamic_args.qwen21 = "Qwen-Image-2.1" in repo_name
+    for flag, needles in _REPO_DYNAMIC_FLAGS:
+        setattr(backend.args.dynamic_args, flag, any(needle in repo_name for needle in needles))
     backend.args.dynamic_args.nunchaku = getattr(estimated_config, "nunchaku", False)
-    backend.args.dynamic_args.klein = "klein" in repo_name or "FLUX.2-dev" in repo_name  # Remi: the FLUX.2 schedule for [dev] too
-    backend.args.dynamic_args.wan = "Wan" in repo_name
-    backend.args.dynamic_args.pid = "PiD" in repo_name
-    backend.args.dynamic_args.anima = "Anima" in repo_name
-    backend.args.dynamic_args.krea2 = "Krea-2" in repo_name
-    backend.args.dynamic_args.moss = "MOSS-Image" in repo_name
-    backend.args.dynamic_args.flux3 = "FLUX.3" in repo_name
-    backend.args.dynamic_args.fibo = "Fibo-2.0" in repo_name
     backend.args.dynamic_args.zimage_omni = getattr(estimated_config, "zimage_variant", None) in ("omni", "edit")
     backend.args.dynamic_args.sd3 = repo_name == "stabilityai/stable-diffusion-3.5-large"
     backend.args.dynamic_args.fibo1_edit = getattr(estimated_config, "fibo1_variant", None) in ("edit", "edit-turbo")
