@@ -296,6 +296,10 @@ export class Renderer {
       cancelAnimationFrame(this.rafId)
       this.rafId = null
     }
+    for (const canvas of [this.baseCanvas, this.paintCanvas, this.overlayCanvas]) {
+      canvas.width = 0
+      canvas.height = 0
+    }
     this.element.remove()
   }
 }

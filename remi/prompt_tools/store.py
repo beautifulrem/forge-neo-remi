@@ -451,13 +451,17 @@ class PromptToolsStore(SqliteStore):
                 params.append(collection_id)
             if "before" in changes or "collection_id" in changes:
                 before = changes.get("before")
-                if before:
+                if before and before == favorite_id and collection_id == row["collection_id"]:
+                    pass  # moving before itself in the same collection is a no-op
+                elif before:
                     position = self._position_before(db, collection_id, before, favorite_id)
+                    sets.append("position = ?")
+                    params.append(position)
                 else:
                     last = db.execute("SELECT MAX(position) AS p FROM favorites WHERE collection_id IS ? AND id != ?", (collection_id, favorite_id)).fetchone()["p"]
                     position = (last if last is not None else 0.0) + 1.0
-                sets.append("position = ?")
-                params.append(position)
+                    sets.append("position = ?")
+                    params.append(position)
             if sets:
                 db.execute(f"UPDATE favorites SET {', '.join(sets)} WHERE id = ?", (*params, favorite_id))
         fav = self.favorite(favorite_id)

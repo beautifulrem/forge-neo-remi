@@ -432,6 +432,7 @@ class GalleryIndex(SqliteStore):
             db.executemany("DELETE FROM gallery_meta WHERE file_id = ?", single)
             db.executemany("DELETE FROM board_items WHERE file_id = ?", single)
             db.executemany("DELETE FROM asset_lineage WHERE child_id = ? OR parent_id = ?", [(file_id, file_id) for file_id in ids])
+        self.files._files_rev += 1
         for file_id in ids:
             self.files.delete_thumbnails(file_id)
 

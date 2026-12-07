@@ -444,6 +444,8 @@ def test_favorites_collections_and_order(store):
     assert [f["id"] for f in store.favorites(collection_id=collection["id"])] == [a["id"], b["id"]]
     store.update_favorite(b["id"], {"before": a["id"]})
     assert [f["id"] for f in store.favorites(collection_id=collection["id"])] == [b["id"], a["id"]]
+    store.update_favorite(b["id"], {"before": b["id"]})  # moving before itself is a no-op
+    assert [f["id"] for f in store.favorites(collection_id=collection["id"])] == [b["id"], a["id"]]
     moved = store.update_favorite(loose["id"], {"collection_id": collection["id"], "name": "neg"})
     assert moved["collection_id"] == collection["id"] and moved["name"] == "neg"
     counts = {c["name"]: c["count"] for c in store.collections()}

@@ -251,8 +251,6 @@ class Flux(_DiTBase):
         return self.unet_config.get("in_channels", 16) > 2 * self.unet_config.get("out_channels", 16)
 
     def clip_target(self, state_dict=None):
-        if self._clip_target_map is not None:
-            return dict(self._clip_target_map)
         result = {}
         pref = self.text_encoder_key_prefix[0]
         if f"{pref}clip_l.transformer.text_model.final_layer_norm.weight" in state_dict:
@@ -331,7 +329,6 @@ class ZImage(Lumina2):
     sampling_settings = {"multiplier": 1.0, "shift": 3.0}
     memory_usage_factor = 2.8
     _clip_target_map = {"qwen3_4b.transformer": "text_encoder"}
-    clip_target = _DiTBase.clip_target
 
     def __init__(self, unet_config):
         super().__init__(unet_config)
