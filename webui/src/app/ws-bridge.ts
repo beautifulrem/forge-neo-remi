@@ -59,18 +59,19 @@ export function useWsBridge() {
       flushPaintBatch()
     }
 
+    const invalidate = (...queryKeys: readonly (readonly unknown[])[]) => {
+      for (const queryKey of queryKeys) void queryClient.invalidateQueries({ queryKey })
+    }
+
     const offs = [
       onPreviewFrame(gate.frame),
-      onWsEvent("job.queued", () => {
-        void queryClient.invalidateQueries({ queryKey: keys.jobs })
-        void queryClient.invalidateQueries({ queryKey: keys.queueItems })
-      }),
+      onWsEvent("job.queued", () => invalidate(keys.jobs, keys.queueItems)),
       onWsEvent("job.started", (e) => {
         // A new job: the previous job's last frame must not show.
         settle()
         useWs.getState().clearPreview()
         progress.started(e)
-        void queryClient.invalidateQueries({ queryKey: keys.jobs })
+        invalidate(keys.jobs)
       }),
       onWsEvent("job.progress", gate.progress),
       onWsEvent("job.completed", (e) => {
@@ -80,9 +81,7 @@ export function useWsBridge() {
           toast.warning(t("Finished with warnings"), { description: e.warnings.map((warning) => noteText(warning)).join("\n") })
         progress.completed(e)
         useWs.getState().clearPreview()
-        void queryClient.invalidateQueries({ queryKey: keys.jobs })
-        void queryClient.invalidateQueries({ queryKey: keys.workers })
-        void queryClient.invalidateQueries({ queryKey: ["outputs"] })
+        invalidate(keys.jobs, keys.workers, ["outputs"])
         // The gallery merges the new outputs in (refetching every loaded page would be slow).
         if (e.outputs?.length) void import("@/features/library/cache").then((m) => m.onNewOutputs())
       }),
@@ -92,8 +91,7 @@ export function useWsBridge() {
         const mine = e.job_id in useProgress.getState().owned
         progress.failed(e)
         useWs.getState().clearPreview()
-        void queryClient.invalidateQueries({ queryKey: keys.jobs })
-        void queryClient.invalidateQueries({ queryKey: keys.workers })
+        invalidate(keys.jobs, keys.workers)
         // Cancelled / interrupted jobs (e.g. the queue was cleared) are not failures.
         const stopped = e.status === "cancelled" || e.status === "interrupted"
         if (mine && !stopped) {
@@ -111,22 +109,13 @@ export function useWsBridge() {
           paused: e.paused ?? prev?.paused ?? false,
           running: e.running ?? null,
         }))
-        void queryClient.invalidateQueries({ queryKey: keys.jobs })
-        void queryClient.invalidateQueries({ queryKey: keys.queueItems })
+        invalidate(keys.jobs, keys.queueItems)
       }),
       onWsEvent("options.changed", (e) => {
-        void queryClient.invalidateQueries({ queryKey: keys.options })
         // Network lists follow the preset (compatibility), LoRA weight / name and hidden-folder options.
-        if (networksFollowOptions(e.keys)) void queryClient.invalidateQueries({ queryKey: ["networks"] })
-        void queryClient.invalidateQueries({ queryKey: keys.app })
-        // The checkpoint / module lists and the styles follow some options (e.g. a model switch).
-        void queryClient.invalidateQueries({ queryKey: keys.models })
-        void queryClient.invalidateQueries({ queryKey: keys.styles })
-        // Core forms follow the options (category order, choice lists); the
-        // form stores keep every value that still fits the new schema.
-        void queryClient.invalidateQueries({ queryKey: ["schema"] })
-        void queryClient.invalidateQueries({ queryKey: ["page"] })
-        void queryClient.invalidateQueries({ queryKey: keys.workers })
+        if (networksFollowOptions(e.keys)) invalidate(["networks"])
+        // Checkpoints, modules, styles, and schemas follow option changes; form stores keep compatible values.
+        invalidate(keys.options, keys.app, keys.models, keys.styles, ["schema"], ["page"], keys.workers)
       }),
       onWsEvent("model.loading", (e) => {
         if (TERMINAL_STAGES.has(e.stage.toLowerCase())) return modelIdle()
@@ -136,7 +125,7 @@ export function useWsBridge() {
       }),
       onWsEvent("model.loaded", (e) => {
         modelIdle()
-        void queryClient.invalidateQueries({ queryKey: keys.workers })
+        invalidate(keys.workers)
         if (e.error) toast.error(t("Could not load the model"), { description: serverText(e.error) })
       }),
       onWsEvent("chain.updated", (e) => {
@@ -145,13 +134,9 @@ export function useWsBridge() {
         const runKey = [...keys.chains, "run", chainId] as const
         if (typeof chain.id === "string" && Array.isArray(chain.stages) && typeof chain.updated_at === "string" && chain.updated_at.length > 0) {
           const known = queryClient.getQueryData<JobChain>(runKey)
-          if (!known?.updated_at || known.updated_at <= chain.updated_at) {
-            queryClient.setQueryData(runKey, chain as JobChain)
-          }
-        } else {
-          void queryClient.invalidateQueries({ queryKey: runKey })
-        }
-        void queryClient.invalidateQueries({ queryKey: [...keys.chains, "list"] })
+          if (!known?.updated_at || known.updated_at <= chain.updated_at) queryClient.setQueryData(runKey, chain as JobChain)
+        } else invalidate(runKey)
+        invalidate([...keys.chains, "list"])
       }),
       onWsEvent("chain.stage_completed", (e) => {
         const runKey = [...keys.chains, "run", e.chain_id] as const
@@ -171,13 +156,9 @@ export function useWsBridge() {
           )
           queryClient.setQueryData<JobChain>(runKey, { ...known, stages })
         }
-        void queryClient.invalidateQueries({ queryKey: runKey })
-        void queryClient.invalidateQueries({ queryKey: [...keys.chains, "list"] })
+        invalidate(runKey, [...keys.chains, "list"])
       }),
-      onWsEvent("networks.changed", () => {
-        void queryClient.invalidateQueries({ queryKey: ["networks"] })
-        void queryClient.invalidateQueries({ queryKey: keys.models })
-      }),
+      onWsEvent("networks.changed", () => invalidate(["networks"], keys.models)),
       // Events were lost: the server follows with a snapshot; refetch everything shown.
       onWsEvent("resync", () => void queryClient.invalidateQueries()),
       // A reconnect may follow a server restart: refresh everything the server owns.

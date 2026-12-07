@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { SliderRow } from "./SliderRow"
+import { SliderField as SliderRow } from "@/ui/inputs/Slider"
 
 type FakeSliderProps = { value: number; onValueChange?: (value: number) => void; onValueCommitted?: (value: number) => void }
 

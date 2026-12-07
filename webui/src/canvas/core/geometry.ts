@@ -3,9 +3,9 @@
  * transform. Screen coordinates are CSS pixels relative to the editor
  * viewport's top-left corner; `screen = image * scale + offset`.
  */
-import { clamp, pinchViewWithin, type Point, type Size, type View, zoomViewAt } from "@/lib/view-zoom"
+import { clamp, pinchViewWithin, type Point, type Size, type View, wheelZoomFactor, zoomViewAt } from "@/lib/view-zoom"
 
-export { clamp, type Point, type Size, type View }
+export { clamp, type Point, type Size, type View, wheelZoomFactor }
 /** Integer pixel rectangle (`x`, `y` inclusive, `width`/`height` ≥ 0). */
 export type Rect = { x: number; y: number; width: number; height: number }
 
@@ -75,12 +75,6 @@ export function constrainView(view: View, image: Size, viewport: Size, keep = 48
   const maxX = viewport.width - Math.min(keep, w)
   const maxY = viewport.height - Math.min(keep, h)
   return { scale: view.scale, x: clamp(view.x, minX, maxX), y: clamp(view.y, minY, maxY) }
-}
-
-/** Wheel delta → zoom factor (trackpads send small deltas, mice ±100 per notch). */
-export function wheelZoomFactor(deltaY: number, deltaMode = 0): number {
-  const pixels = deltaMode === 1 ? deltaY * 16 : deltaMode === 2 ? deltaY * 400 : deltaY
-  return Math.exp(-clamp(pixels, -240, 240) / 300)
 }
 
 /**

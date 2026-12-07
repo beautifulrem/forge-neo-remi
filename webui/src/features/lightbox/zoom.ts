@@ -1,6 +1,6 @@
 /** Lightbox pan/zoom math, keyboard bindings, gamepad polling, and sideways-wheel navigation. */
 import { useEffect, useRef } from "react"
-import { clamp, pinchViewWithin, type Point, type Size, type View as ViewState, zoomViewAt } from "@/lib/view-zoom"
+import { clamp, pinchViewWithin, type Point, type Size, type View as ViewState, wheelZoomFactor, zoomViewAt } from "@/lib/view-zoom"
 
 export type { Point, Size, ViewState }
 
@@ -27,10 +27,7 @@ export const initialView = (image: Size, viewport: Size, zoomed: boolean): ViewS
   y: 0,
 })
 
-export function wheelFactor(deltaY: number, deltaMode = 0): number {
-  const pixels = deltaMode === 1 ? deltaY * 16 : deltaMode === 2 ? deltaY * 400 : deltaY
-  return Math.exp(-clamp(pixels, -200, 200) / 300)
-}
+export const wheelFactor = (deltaY: number, deltaMode = 0): number => wheelZoomFactor(deltaY, deltaMode, 200)
 
 export const pinchView = (start: ViewState, from: readonly [Point, Point], to: readonly [Point, Point]): ViewState =>
   pinchViewWithin(start, from, to, MIN_SCALE, MAX_SCALE)

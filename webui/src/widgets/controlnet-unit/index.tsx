@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 import { runChangeEffects } from "@/ui/actions"
 import { Field } from "@/ui/Field"
+import { SliderField } from "@/ui/inputs/Slider"
 import { tabsKey } from "@/ui/form-index"
 import { useForm, useFormState, useOwner, useRunAction } from "@/ui/hooks"
 import { panelClass } from "@/ui/layout/panel"
@@ -20,7 +21,6 @@ import type { WidgetProps } from "@/ui/widgets"
 import RangeSlider from "../range-slider"
 import { NS } from "./i18n"
 import { PosePanel } from "./PosePanel"
-import { SliderRow } from "./SliderRow"
 import {
   applyEdit, type Catalog, catalogOf, closestEight, type Control, defaultUnit, isPasted, mergePasted,
   modelsFor, modulesFor, normalizeUnit, ownsImage, preprocessorOf, selectModule, selectType,
@@ -156,7 +156,7 @@ export default function ControlNetUnitWidget({ value, onChange, props, disabled,
 
   const slider = (key: "processor_res" | "threshold_a" | "threshold_b", spec: SliderSpec | undefined, fb: string) =>
     spec?.visible && !(key === "processor_res" && unit.pixel_perfect) ? (
-      <SliderRow label={t(spec.label ?? fb)} value={sliderValue(unit[key], spec)} minimum={numberOr(spec.minimum, 0)} maximum={numberOr(spec.maximum, 1)} step={numberOr(spec.step, 0.01)} onCommit={(next) => commit({ [key]: next })} disabled={disabled} />
+      <SliderField label={t(spec.label ?? fb)} value={sliderValue(unit[key], spec)} minimum={numberOr(spec.minimum, 0)} maximum={numberOr(spec.maximum, 1)} step={numberOr(spec.step, 0.01)} onCommit={(next) => commit({ [key]: next })} disabled={disabled} />
     ) : null
 
   return (
@@ -209,7 +209,7 @@ export default function ControlNetUnitWidget({ value, onChange, props, disabled,
                 {(["subjects", "vertical", "randomize"] as const).map((key) => {
                   const c = controls[`region_${key}`]
                   return c ? (
-                    <SliderRow key={key} label={t(c.label)} info={c.info} value={region[key]} minimum={numberOr(c.minimum, 0)} maximum={numberOr(c.maximum, 1)} step={numberOr(c.step, 0.01)} onCommit={(next) => setRegion((cur) => ({ ...cur, [key]: next }))} disabled={disabled} />
+                    <SliderField key={key} label={t(c.label)} info={c.info} value={region[key]} minimum={numberOr(c.minimum, 0)} maximum={numberOr(c.maximum, 1)} step={numberOr(c.step, 0.01)} onCommit={(next) => setRegion((cur) => ({ ...cur, [key]: next }))} disabled={disabled} />
                   ) : null
                 })}
                 <ModeField label={label("region_shape", "Mask Shape")} options={choices("region_shape")} value={region.shape} onChange={(shape) => setRegion((cur) => ({ ...cur, shape }))} disabled={disabled} />
@@ -288,7 +288,7 @@ export default function ControlNetUnitWidget({ value, onChange, props, disabled,
       </div>
 
       <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-        <SliderRow label={label("weight", "Control Weight")} value={unit.weight} minimum={numberOr(controls.weight?.minimum, 0)} maximum={numberOr(controls.weight?.maximum, 2)} step={numberOr(controls.weight?.step, 0.05)} onCommit={(weight) => commit({ weight })} disabled={disabled} />
+        <SliderField label={label("weight", "Control Weight")} value={unit.weight} minimum={numberOr(controls.weight?.minimum, 0)} maximum={numberOr(controls.weight?.maximum, 2)} step={numberOr(controls.weight?.step, 0.05)} onCommit={(weight) => commit({ weight })} disabled={disabled} />
         <Field id={`${id}-range`} label={label("timestep_range", "Timestep Range")} labelFor={false}>
           <RangeSlider id={`${id}-range`} label={label("timestep_range", "Timestep Range")} value={[unit.guidance_start, unit.guidance_end]} onChange={(r) => r && commit({ guidance_start: r[0], guidance_end: r[1] })} props={{ minimum: controls.timestep_range?.minimum ?? 0, maximum: controls.timestep_range?.maximum ?? 1, step: controls.timestep_range?.step ?? 0.01 }} node={node} disabled={disabled} />
         </Field>

@@ -1,27 +1,24 @@
 /** Shared TanStack Virtual helpers: scroll-root margin discovery and key-driven remeasurement. */
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react"
 
-/** Tracks the enclosing `[data-scroll-root]` and the vertical offset of `listRef` inside it. */
-export function useScrollMargin(listRef: RefObject<HTMLElement | null>) {
+/** Tracks the enclosing `[data-scroll-root]` (or document scroller) and the vertical offset of `listRef`. */
+export function useScrollMargin(listRef: RefObject<HTMLElement | null>, resetKey?: unknown) {
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null)
   const [margin, setMargin] = useState(0)
 
   useLayoutEffect(() => {
     const el = listRef.current
     if (!el) return
-    const root = el.closest<HTMLElement>("[data-scroll-root]")
+    const root = el.closest<HTMLElement>("[data-scroll-root]") ?? (document.scrollingElement as HTMLElement | null) ?? document.documentElement
     setScrollRoot(root)
-    const measure = () => {
-      if (!root || !listRef.current) return
-      setMargin(Math.max(0, listRef.current.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop))
-    }
+    const measure = () => setMargin(Math.max(0, Math.round(el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop)))
     measure()
-    if (!root || typeof ResizeObserver === "undefined") return
-    const ro = new ResizeObserver(measure)
-    ro.observe(root)
-    if (el.parentElement) ro.observe(el.parentElement)
-    return () => ro.disconnect()
-  }, [listRef])
+    if (typeof ResizeObserver === "undefined") return
+    const obs = new ResizeObserver(measure)
+    obs.observe(root)
+    if (root.firstElementChild) obs.observe(root.firstElementChild)
+    return () => obs.disconnect()
+  }, [listRef, resetKey])
 
   return { scrollRoot, margin }
 }

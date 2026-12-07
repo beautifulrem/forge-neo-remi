@@ -9,6 +9,7 @@ import { Check, Star } from "@/components/icons"
 import { LoadMoreStatus } from "@/components/LoadMoreStatus"
 import { splitInfotext } from "@/features/infotext/display"
 import { useElementWidth } from "@/lib/use-element-width"
+import { useRemeasure } from "@/lib/use-virtual"
 import { cn } from "@/lib/utils"
 import type { GalleryLayout } from "./filters"
 import { aspectOf, justifiedNeighbor, justifiedRows, masonryColumns, rowOf, thumbWidth, TILE_SIZES, type TileSize } from "./layout"
@@ -196,13 +197,7 @@ export function GalleryGrid(props: GalleryGridProps) {
     getItemKey,
     rangeExtractor,
   })
-  const signature = `${layout}:${size}:${Math.round(width)}:${columns.count}`
-  const measured = useRef(signature)
-  useEffect(() => {
-    if (measured.current === signature) return
-    measured.current = signature
-    virtualizer.measure()
-  }, [signature, virtualizer])
+  useRemeasure(virtualizer, `${layout}:${size}:${Math.round(width)}:${columns.count}`)
 
   const virtualItems = virtualizer.getVirtualItems()
   const viewport = scroller?.clientHeight ?? 0

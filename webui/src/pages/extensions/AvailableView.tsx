@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { Check, Download, ExternalLink, Loader2, Package, Star } from "@/components/icons"
 import type { TFunction } from "i18next"
-import { useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
@@ -21,6 +21,7 @@ import { FIELD_BUTTON_CLASS, OptionSelect } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
 import { requestServerCommand } from "@/features/server-control/server-control"
+import { useScrollMargin } from "@/lib/use-virtual"
 import { cn } from "@/lib/utils"
 import { safeUrl } from "@/ui/rich-text"
 import {
@@ -70,23 +71,8 @@ function IndexList({ items, tags, access, onClearFilters }: { items: IndexEntry[
   "use no memo"
   const { t } = useTranslation()
   const list = useRef<HTMLDivElement>(null)
-  const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null)
-  const [margin, setMargin] = useState(0)
   const [installing, setInstalling] = useState<ReadonlySet<string>>(new Set())
-  const empty = !items.length
-
-  useLayoutEffect(() => {
-    const el = list.current
-    if (!el) return
-    const root = el.closest<HTMLElement>("[data-scroll-root]") ?? (document.scrollingElement as HTMLElement | null) ?? document.documentElement
-    setScrollRoot(root)
-    const measure = () => setMargin(Math.max(0, Math.round(el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop)))
-    measure()
-    const obs = new ResizeObserver(measure)
-    obs.observe(root)
-    if (root.firstElementChild) obs.observe(root.firstElementChild)
-    return () => obs.disconnect()
-  }, [empty])
+  const { scrollRoot, margin } = useScrollMargin(list, !items.length)
 
   // oxlint-disable-next-line react/incompatible-library
   const virtualizer = useVirtualizer({
@@ -112,7 +98,7 @@ function IndexList({ items, tags, access, onClearFilters }: { items: IndexEntry[
     }
   }
 
-  if (empty) {
+  if (!items.length) {
     return (
       <Empty>
         <EmptyHeader>

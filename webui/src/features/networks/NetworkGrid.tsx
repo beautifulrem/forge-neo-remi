@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next"
 import type { NetworkItem, NetworkKind } from "@/api/types"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useElementSize } from "@/lib/use-element-width"
+import { useRemeasure } from "@/lib/use-virtual"
 import { cn } from "@/lib/utils"
 import { GAP, gridLayout, isEditable, type MenuAnchor, moveIndex } from "./actions"
 import { type ItemAction, NetworkCard, NetworkRow } from "./NetworkCard"
@@ -56,13 +57,7 @@ export function NetworkGrid({ items, total, kind, view, size, isActive, currentA
     paddingStart: 8,
     paddingEnd: 8,
   })
-  const pitch = useRef(layout.rowHeight)
-  useEffect(() => {
-    if (pitch.current !== layout.rowHeight) {
-      pitch.current = layout.rowHeight
-      virtualizer.measure()
-    }
-  }, [layout.rowHeight, virtualizer])
+  useRemeasure(virtualizer, layout.rowHeight)
 
   const virtualRows = virtualizer.getVirtualItems()
   const firstIndex = (virtualRows[0]?.index ?? 0) * layout.columns

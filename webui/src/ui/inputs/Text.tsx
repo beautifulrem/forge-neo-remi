@@ -1,12 +1,12 @@
 import { Suspense, use, useRef } from "react"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { useKeyboardHints } from "@/lib/use-media-query"
-import { PromptDecorators } from "@/features/prompt-editor/PromptDecorators"
 import { LazyPromptEditor as PromptEditor, type PromptEditorHandle } from "@/features/prompt-editor"
+import { PromptDecorators } from "@/features/prompt-editor/PromptDecorators"
+import { useKeyboardHints } from "@/lib/use-media-query"
 import { placeholderText } from "../a11y"
-import { FormContext, useFieldParam } from "../hooks"
 import { ParamField } from "../Field"
+import { FormContext, useFieldParam } from "../hooks"
 import type { TextNode } from "../schema"
 
 const LINE_HEIGHT_REM = 1.25
@@ -21,23 +21,25 @@ export function Text({ node }: { node: TextNode }) {
   const handle = useRef<PromptEditorHandle | null>(null)
   const formId = use(FormContext)?.formId ?? null
 
+  const common = {
+    id,
+    value,
+    placeholder,
+    disabled,
+    spellCheck: false,
+    "aria-label": label ? undefined : fallbackName,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": invalid,
+    onChange: (event: { target: { value: string } }) => param.setValue(event.target.value),
+  }
+
   let control
   if (node.prompt) {
     const minHeight = `${Math.max(lines, 2) * LINE_HEIGHT_REM + 1}rem`
     const kind = /negative/i.test(node.name) ? ("negative" as const) : ("positive" as const)
     control = (
-      <PromptDecorators
-        value={value}
-        setValue={param.setValue}
-        kind={kind}
-        editor={() => handle.current}
-        label={label || fallbackName}
-        disabled={disabled}
-        fieldId={id}
-      >
-        <Suspense
-          fallback={<div aria-hidden className="rounded-sm bg-field" style={{ minHeight }} />}
-        >
+      <PromptDecorators value={value} setValue={param.setValue} kind={kind} editor={() => handle.current} label={label || fallbackName} disabled={disabled} fieldId={id}>
+        <Suspense fallback={<div aria-hidden className="rounded-sm bg-field" style={{ minHeight }} />}>
           <PromptEditor
             ref={handle}
             kind={kind}
@@ -57,31 +59,11 @@ export function Text({ node }: { node: TextNode }) {
       </PromptDecorators>
     )
   } else if (lines === 1) {
-    control = (
-      <Input
-        id={id}
-        value={value}
-        placeholder={placeholder}
-        onChange={(event) => param.setValue(event.target.value)}
-        disabled={disabled}
-        aria-label={label ? undefined : fallbackName}
-        aria-describedby={ariaDescribedBy}
-        aria-invalid={invalid}
-        spellCheck={false}
-      />
-    )
+    control = <Input {...common} />
   } else {
     control = (
       <Textarea
-        id={id}
-        value={value}
-        placeholder={placeholder}
-        onChange={(event) => param.setValue(event.target.value)}
-        disabled={disabled}
-        aria-label={label ? undefined : fallbackName}
-        aria-describedby={ariaDescribedBy}
-        aria-invalid={invalid}
-        spellCheck={false}
+        {...common}
         className="resize-y"
         style={{
           minHeight: `${lines * LINE_HEIGHT_REM + 1}rem`,

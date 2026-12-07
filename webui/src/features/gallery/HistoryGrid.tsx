@@ -1,9 +1,10 @@
 /** Session results virtualized thumbnail grid (or horizontal strip on phones). */
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { useEffect, useId, useRef, useState } from "react"
+import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import { useElementWidth } from "@/lib/use-element-width"
+import { useRemeasure } from "@/lib/use-virtual"
 import { cn } from "@/lib/utils"
 import { HistoryEmpty } from "./HistoryEmpty"
 import { selectedItem, useSession } from "./session-store"
@@ -33,13 +34,7 @@ export function HistoryGrid({ onOpen, orientation = "grid", className }: { onOpe
     horizontal: strip,
     overscan: 4,
   })
-  const measured = useRef(cell)
-  useEffect(() => {
-    if (measured.current !== cell) {
-      measured.current = cell
-      virtualizer.measure()
-    }
-  }, [cell, virtualizer])
+  useRemeasure(virtualizer, cell)
 
   const currentIndex = items.findIndex((i) => i.key === current)
   const optionId = (key: string) => `${id}-${key.replace(/[^\w-]/g, "_")}`
