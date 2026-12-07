@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SettingsSchema } from "@/api/types"
-import { downloadSettings } from "./settings-file"
+import { downloadSettings } from "./settings-store"
 import { useSettingsEditor } from "./settings-store"
 
 /** Captures what `downloadSettings` hands to the browser. */

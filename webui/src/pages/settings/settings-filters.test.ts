@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { adoptFromUrl, filtersToUrl, INITIAL_FILTERS, withFilters } from "./settings-filters"
+import { adoptFromUrl, filtersToUrl, INITIAL_FILTERS, withFilters } from "./settings-store"
 
 describe("settings search and filter in the route", () => {
   it("writes only what is set", () => {

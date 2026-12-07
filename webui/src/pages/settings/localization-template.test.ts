@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { SettingsSchema } from "@/ui/schema"
-import { buildTemplate, settingsStrings } from "./localization-template"
+import { buildTemplate, settingsStrings } from "./settings-model"
 
 describe("localization template", () => {
   it("collects the settings schema's strings", () => {
