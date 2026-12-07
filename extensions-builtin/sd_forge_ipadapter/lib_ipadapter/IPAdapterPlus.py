@@ -10,9 +10,9 @@ import torchvision.transforms as TT
 from lib_ipadapter.resampler import FeedForward, PerceiverAttention, Resampler
 from torch import nn
 
-from backend import attention, memory_management, utils
+from backend import attention, memory_management
 from backend.patcher.clipvision import clip_preprocess
-from modules_forge.shared import controlnet_dir, models_path
+from modules_forge.shared import models_path
 
 INSIGHTFACE_DIR: os.PathLike = os.path.join(models_path, "insightface")
 
@@ -176,61 +176,6 @@ def zeroed_hidden_states(clip_vision, batch_size):
     return outputs
 
 
-def min_(tensor_list):
-    # return the element-wise min of the tensor list.
-    x = torch.stack(tensor_list)
-    mn = x.min(axis=0)[0]
-    return torch.clamp(mn, min=0)
-
-
-def max_(tensor_list):
-    # return the element-wise max of the tensor list.
-    x = torch.stack(tensor_list)
-    mx = x.max(axis=0)[0]
-    return torch.clamp(mx, max=1)
-
-
-# From https://github.com/Jamy-L/Pytorch-Contrast-Adaptive-Sharpening/
-def contrast_adaptive_sharpening(image, amount):
-    img = F.pad(image, pad=(1, 1, 1, 1)).cpu()
-
-    a = img[..., :-2, :-2]
-    b = img[..., :-2, 1:-1]
-    c = img[..., :-2, 2:]
-    d = img[..., 1:-1, :-2]
-    e = img[..., 1:-1, 1:-1]
-    f = img[..., 1:-1, 2:]
-    g = img[..., 2:, :-2]
-    h = img[..., 2:, 1:-1]
-    i = img[..., 2:, 2:]
-
-    # Computing contrast
-    cross = (b, d, e, f, h)
-    mn = min_(cross)
-    mx = max_(cross)
-
-    diag = (a, c, g, i)
-    mn2 = min_(diag)
-    mx2 = max_(diag)
-    mx = mx + mx2
-    mn = mn + mn2
-
-    # Computing local weight
-    inv_mx = torch.reciprocal(mx)
-    amp = inv_mx * torch.minimum(mn, (2 - mx))
-
-    # scaling
-    amp = torch.sqrt(amp)
-    w = -amp * (amount * (1 / 5 - 1 / 8) + 1 / 8)
-    div = torch.reciprocal(1 + 4 * w)
-
-    output = ((b + d + f + h) * w + e) * div
-    output = output.clamp(0, 1)
-    output = torch.nan_to_num(output)
-
-    return output
-
-
 def tensorToNP(image):
     out = torch.clamp(255.0 * image.detach().cpu(), 0, 255).to(torch.uint8)
     out = out[..., [2, 1, 0]]
@@ -362,9 +307,6 @@ class CrossAttentionPatch:
         sigma = extra_options["sigmas"][0] if "sigmas" in extra_options else None
         sigma = sigma.item() if sigma is not None else 999999999.9
 
-        # extra options for AnimateDiff
-        ad_params = extra_options["ad_params"] if "ad_params" in extra_options else None
-
         q = n
         k = context_attn2
         v = value_attn2
@@ -379,34 +321,12 @@ class CrossAttentionPatch:
                 continue
 
             if unfold_batch and cond.shape[0] > 1:
-                # Check AnimateDiff context window
-                if ad_params is not None and ad_params["sub_idxs"] is not None:
-                    # if images length matches or exceeds full_length get sub_idx images
-                    if cond.shape[0] >= ad_params["full_length"]:
-                        cond = torch.Tensor(cond[ad_params["sub_idxs"]])
-                        uncond = torch.Tensor(uncond[ad_params["sub_idxs"]])
-                    # otherwise, need to do more to get proper sub_idxs masks
-                    else:
-                        # check if images length matches full_length - if not, make it match
-                        if cond.shape[0] < ad_params["full_length"]:
-                            cond = torch.cat((cond, cond[-1:].repeat((ad_params["full_length"] - cond.shape[0], 1, 1))), dim=0)
-                            uncond = torch.cat((uncond, uncond[-1:].repeat((ad_params["full_length"] - uncond.shape[0], 1, 1))), dim=0)
-                        # if we have too many remove the excess (should not happen, but just in case)
-                        if cond.shape[0] > ad_params["full_length"]:
-                            cond = cond[: ad_params["full_length"]]
-                            uncond = uncond[: ad_params["full_length"]]
-                        cond = cond[ad_params["sub_idxs"]]
-                        uncond = uncond[ad_params["sub_idxs"]]
-
-                # if we don't have enough reference images repeat the last one until we reach the right size
                 if cond.shape[0] < batch_prompt:
                     cond = torch.cat((cond, cond[-1:].repeat((batch_prompt - cond.shape[0], 1, 1))), dim=0)
                     uncond = torch.cat((uncond, uncond[-1:].repeat((batch_prompt - uncond.shape[0], 1, 1))), dim=0)
-                # if we have too many remove the exceeding
                 elif cond.shape[0] > batch_prompt:
                     cond = cond[:batch_prompt]
                     uncond = uncond[:batch_prompt]
-
                 k_cond = ipadapter.ip_layers.to_kvs[self.k_key](cond)
                 k_uncond = ipadapter.ip_layers.to_kvs[self.k_key](uncond)
                 v_cond = ipadapter.ip_layers.to_kvs[self.v_key](cond)
@@ -440,41 +360,16 @@ class CrossAttentionPatch:
                 out_ip = out_ip * weight
 
             if mask is not None:
-                # TODO: needs checking
                 mask_h = lh / math.sqrt(lh * lw / qs)
                 mask_h = int(mask_h) + int((qs % int(mask_h)) != 0)
                 mask_w = qs // mask_h
+                mask_downsample = F.interpolate(mask.unsqueeze(1), size=(mask_h, mask_w), mode="bicubic").squeeze(1)
 
-                # check if using AnimateDiff and sliding context window
-                if mask.shape[0] > 1 and ad_params is not None and ad_params["sub_idxs"] is not None:
-                    # if mask length matches or exceeds full_length, just get sub_idx masks, resize, and continue
-                    if mask.shape[0] >= ad_params["full_length"]:
-                        mask_downsample = torch.Tensor(mask[ad_params["sub_idxs"]])
-                        mask_downsample = F.interpolate(mask_downsample.unsqueeze(1), size=(mask_h, mask_w), mode="bicubic").squeeze(1)
-                    # otherwise, need to do more to get proper sub_idxs masks
-                    else:
-                        # resize to needed attention size (to save on memory)
-                        mask_downsample = F.interpolate(mask.unsqueeze(1), size=(mask_h, mask_w), mode="bicubic").squeeze(1)
-                        # check if mask length matches full_length - if not, make it match
-                        if mask_downsample.shape[0] < ad_params["full_length"]:
-                            mask_downsample = torch.cat((mask_downsample, mask_downsample[-1:].repeat((ad_params["full_length"] - mask_downsample.shape[0], 1, 1))), dim=0)
-                        # if we have too many remove the excess (should not happen, but just in case)
-                        if mask_downsample.shape[0] > ad_params["full_length"]:
-                            mask_downsample = mask_downsample[: ad_params["full_length"]]
-                        # now, select sub_idxs masks
-                        mask_downsample = mask_downsample[ad_params["sub_idxs"]]
-                # otherwise, perform usual mask interpolation
-                else:
-                    mask_downsample = F.interpolate(mask.unsqueeze(1), size=(mask_h, mask_w), mode="bicubic").squeeze(1)
-
-                # if we don't have enough masks repeat the last one until we reach the right size
                 if mask_downsample.shape[0] < batch_prompt:
                     mask_downsample = torch.cat((mask_downsample, mask_downsample[-1:, :, :].repeat((batch_prompt - mask_downsample.shape[0], 1, 1))), dim=0)
-                # if we have too many remove the exceeding
                 elif mask_downsample.shape[0] > batch_prompt:
                     mask_downsample = mask_downsample[:batch_prompt, :, :]
 
-                # repeat the masks
                 mask_downsample = mask_downsample.repeat(len(cond_or_uncond), 1, 1)
                 mask_downsample = mask_downsample.view(mask_downsample.shape[0], -1, 1).repeat(1, 1, out.shape[2])
 
@@ -483,27 +378,6 @@ class CrossAttentionPatch:
             out = out + out_ip
 
         return out.to(dtype=org_dtype)
-
-
-class IPAdapterModelLoader:
-    def load_ipadapter_model(self, ipadapter_file):
-        ckpt_path = os.path.join(controlnet_dir, "ipadapter", ipadapter_file)
-
-        model = utils.load_torch_file(ckpt_path, safe_load=True)
-
-        if ckpt_path.lower().endswith(".safetensors"):
-            st_model = {"image_proj": {}, "ip_adapter": {}}
-            for key in model.keys():
-                if key.startswith("image_proj."):
-                    st_model["image_proj"][key.replace("image_proj.", "")] = model[key]
-                elif key.startswith("ip_adapter."):
-                    st_model["ip_adapter"][key.replace("ip_adapter.", "")] = model[key]
-            model = st_model
-
-        if not "ip_adapter" in model.keys() or not model["ip_adapter"]:
-            raise Exception("invalid IPAdapter model {}".format(ckpt_path))
-
-        return (model,)
 
 
 insightface_face_align = None

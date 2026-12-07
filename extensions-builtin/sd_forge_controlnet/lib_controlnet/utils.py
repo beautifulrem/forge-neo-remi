@@ -1,7 +1,4 @@
-import base64
-import io
-import os
-from typing import Callable, Optional
+from typing import Optional
 
 import cv2
 import numpy as np
@@ -12,29 +9,6 @@ from PIL import Image, ImageFilter, ImageOps
 
 from modules import processing
 
-try:
-    from reportlab.graphics import renderPM
-    from svglib.svglib import svg2rlg
-except ImportError:
-    svgSupport = False
-else:
-    svgSupport = True
-
-
-def svg_preprocess(inputs: dict, preprocess: Callable):
-    if not inputs:
-        return None
-
-    if inputs["image"].startswith("data:image/svg+xml;base64,") and svgSupport:
-        svg_data = base64.b64decode(inputs["image"].replace("data:image/svg+xml;base64,", ""))
-        drawing = svg2rlg(io.BytesIO(svg_data))
-        png_data = renderPM.drawToString(drawing, fmt="PNG")
-        encoded_string = base64.b64encode(png_data)
-        base64_str = str(encoded_string, "utf-8")
-        base64_str = "data:image/png;base64," + base64_str
-        inputs["image"] = base64_str
-    return preprocess(inputs)
-
 
 def get_unique_axis0(data):
     arr = np.asanyarray(data)
@@ -44,27 +18,6 @@ def get_unique_axis0(data):
     unique_idxs[:1] = True
     unique_idxs[1:] = np.any(arr[:-1, :] != arr[1:, :], axis=-1)
     return arr[unique_idxs]
-
-
-def read_image(img_path: str) -> str:
-    """Read image from specified path and return a base64 string"""
-    img = cv2.imread(img_path)
-    _, bytes = cv2.imencode(".png", img)
-    encoded_image = base64.b64encode(bytes).decode("utf-8")
-    return encoded_image
-
-
-def read_image_dir(img_dir: str, suffixes=(".png", ".jpg", ".jpeg", ".webp")) -> list[str]:
-    """Try read all images in given img_dir"""
-    images = []
-    for filename in os.listdir(img_dir):
-        if filename.endswith(suffixes):
-            img_path = os.path.join(img_dir, filename)
-            try:
-                images.append(read_image(img_path))
-            except IOError:
-                logger.error(f"Error opening {img_path}")
-    return images
 
 
 def align_dim_latent(x: int) -> int:

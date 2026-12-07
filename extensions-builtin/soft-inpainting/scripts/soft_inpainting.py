@@ -8,7 +8,6 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
-from joblib import Parallel, cpu_count, delayed
 from PIL import Image
 
 import modules.scripts as scripts
@@ -211,175 +210,48 @@ def apply_masks(settings: "SoftInpaintingSettings", nmask: torch.Tensor, overlay
     return masks_for_overlay
 
 
-def weighted_histogram_filter_single_pixel(idx, img, kernel, kernel_center, percentile_min, percentile_max, min_width):
-    """
-    Apply the weighted histogram filter to a single pixel.
-    This function is now refactored to be accessible for parallelization.
-    """
-    idx = np.array(idx)
-    kernel_min = -kernel_center
-    kernel_max = np.array(kernel.shape) - kernel_center
-
-    # Precompute the minimum and maximum valid indices for the kernel
-    min_index = np.maximum(0, idx + kernel_min)
-    max_index = np.minimum(np.array(img.shape), idx + kernel_max)
-    window_shape = max_index - min_index
-
-    # Initialize values and weights arrays
-    values = []
-    weights = []
-
-    for window_tup in np.ndindex(*window_shape):
-        window_index = np.array(window_tup)
-        image_index = window_index + min_index
-        centered_kernel_index = image_index - idx
-        kernel_index = centered_kernel_index + kernel_center
-        values.append(img[tuple(image_index)])
-        weights.append(kernel[tuple(kernel_index)])
-
-    # Convert to NumPy arrays
-    values = np.array(values)
-    weights = np.array(weights)
-
-    # Sort values and weights by values
-    sorted_indices = np.argsort(values)
-    values = values[sorted_indices]
-    weights = weights[sorted_indices]
-
-    # Calculate cumulative weights
-    cumulative_weights = np.cumsum(weights)
-
-    # Define window boundaries
-    sum_weights = cumulative_weights[-1]
-    window_min = sum_weights * percentile_min
-    window_max = sum_weights * percentile_max
-    window_width = window_max - window_min
-
-    # Ensure window is at least `min_width` wide
-    if window_width < min_width:
-        window_center = (window_min + window_max) / 2
-        window_min = window_center - min_width / 2
-        window_max = window_center + min_width / 2
-
-        if window_max > sum_weights:
-            window_max = sum_weights
-            window_min = sum_weights - min_width
-
-        if window_min < 0:
-            window_min = 0
-            window_max = min_width
-
-    # Calculate overlap for each value
-    overlap_start = np.maximum(window_min, np.concatenate(([0], cumulative_weights[:-1])))
-    overlap_end = np.minimum(window_max, cumulative_weights)
-    overlap = np.maximum(0, overlap_end - overlap_start)
-
-    # Weighted average calculation
-    result = np.sum(values * overlap) / np.sum(overlap) if np.sum(overlap) > 0 else 0
-    return result
-
-
 def weighted_histogram_filter(img, kernel, kernel_center, percentile_min=0.0, percentile_max=1.0, min_width=1.0, n_jobs=-1):
-    """
-    Generalization convolution filter capable of applying
-    weighted mean, median, maximum, and minimum filters
-    parametrically using an arbitrary kernel.
+    """Generalized weighted histogram filter (vectorized NumPy, chunked by rows)."""
 
-    Args:
-        img (nparray):
-            The image, a 2-D array of floats, to which the filter is being applied.
-        kernel (nparray):
-            The kernel, a 2-D array of floats.
-        kernel_center (nparray):
-            The kernel center coordinate, a 1-D array with two elements.
-        percentile_min (float):
-            The lower bound of the histogram window used by the filter,
-            from 0 to 1.
-        percentile_max (float):
-            The upper bound of the histogram window used by the filter,
-            from 0 to 1.
-        min_width (float):
-            The minimum size of the histogram window bounds, in weight units.
-            Must be greater than 0.
-
-    Returns:
-        (nparray): A filtered copy of the input image "img", a 2-D array of floats.
-    """
-
-    # Ensure kernel_center is a 1D array
     if isinstance(kernel_center, int):
-        kernel_center = np.array([kernel_center, kernel_center])
+        kc = np.array([kernel_center, kernel_center])
     elif len(kernel_center) == 1:
-        kernel_center = np.array([kernel_center[0], kernel_center[0]])
-    kernel_radius = max(kernel_center)
-    padded_img = np.pad(img, kernel_radius, mode="constant", constant_values=0)
+        kc = np.array([kernel_center[0], kernel_center[0]])
+    else:
+        kc = np.asarray(kernel_center)
+
+    kh, kw = kernel.shape
+    pad_top, pad_left = int(kc[0]), int(kc[1])
+    pad_bottom, pad_right = kh - 1 - pad_top, kw - 1 - pad_left
+    padded = np.pad(img, ((pad_top, pad_bottom), (pad_left, pad_right)), mode="constant", constant_values=0)
+
+    h, w = img.shape
     img_out = np.zeros_like(img)
-    img_shape = img.shape
-    pixel_coords = [(i, j) for i in range(img_shape[0]) for j in range(img_shape[1])]
+    w_flat = np.asarray(kernel, dtype=np.float64).ravel()
+    sum_weights = float(w_flat.sum())
+    window_min = max(0.0, sum_weights * percentile_min)
+    window_max = min(sum_weights, sum_weights * percentile_max)
+    if window_max - window_min < min_width:
+        center = (window_min + window_max) * 0.5
+        window_min = max(0.0, center - min_width * 0.5)
+        window_max = min(sum_weights, center + min_width * 0.5)
 
-    def weighted_histogram_filter_single(idx):
-        """
-        Single-pixel weighted histogram calculation.
-        """
-        row, col = idx
-        idx = (row + kernel_radius, col + kernel_radius)
-        min_index = np.array(idx) - kernel_center
-        max_index = min_index + kernel.shape
-
-        window = padded_img[min_index[0] : max_index[0], min_index[1] : max_index[1]]
-        window_values = window.flatten()
-        window_weights = kernel.flatten()
-
-        sorted_indices = np.argsort(window_values)
-        values = window_values[sorted_indices]
-        weights = window_weights[sorted_indices]
-
-        cumulative_weights = np.cumsum(weights)
-        sum_weights = cumulative_weights[-1]
-        window_min = max(0, sum_weights * percentile_min)
-        window_max = min(sum_weights, sum_weights * percentile_max)
-
-        window_width = window_max - window_min
-        if window_width < min_width:
-            window_center = (window_min + window_max) / 2
-            window_min = max(0, window_center - min_width / 2)
-            window_max = min(sum_weights, window_center + min_width / 2)
-
-        overlap_start = np.maximum(window_min, np.concatenate(([0], cumulative_weights[:-1])))
-        overlap_end = np.minimum(window_max, cumulative_weights)
-        overlap = np.maximum(0, overlap_end - overlap_start)
-
-        return np.sum(values * overlap) / np.sum(overlap) if np.sum(overlap) > 0 else 0
-
-    # Split pixel_coords into equal chunks based on n_jobs
-    n_jobs = min(cpu_count(), 8)
-
-    chunk_size = len(pixel_coords) // n_jobs
-    pixel_chunks = [pixel_coords[i : i + chunk_size] for i in range(0, len(pixel_coords), chunk_size)]
-
-    # joblib to process chunks in parallel
-    def process_chunk(chunk):
-        chunk_result = {}
-        for idx in chunk:
-            chunk_result[idx] = weighted_histogram_filter_single(idx)
-        return chunk_result
-
-    results = Parallel(n_jobs=n_jobs, backend="loky")(delayed(process_chunk)(chunk) for chunk in pixel_chunks)  # loky is fastest in my configuration
-
-    # Combine results into the output image
-    for chunk_result in results:
-        for (row, col), value in chunk_result.items():
-            img_out[row, col] = value
-
+    windows = np.lib.stride_tricks.sliding_window_view(padded, (kh, kw))
+    row_chunk = max(1, min(h, 16384 // max(1, w)))
+    for r0 in range(0, h, row_chunk):
+        r1 = min(h, r0 + row_chunk)
+        vals = windows[r0:r1].reshape(-1, kh * kw)
+        order = np.argsort(vals, axis=1)
+        sorted_vals = np.take_along_axis(vals, order, axis=1)
+        cum_w = np.cumsum(w_flat[order], axis=1)
+        prev_w = np.empty_like(cum_w)
+        prev_w[:, 0] = 0.0
+        prev_w[:, 1:] = cum_w[:, :-1]
+        overlap = np.maximum(0.0, np.minimum(window_max, cum_w) - np.maximum(window_min, prev_w))
+        denom = overlap.sum(axis=1)
+        num = (sorted_vals * overlap).sum(axis=1)
+        img_out[r0:r1] = np.where(denom > 0, num / np.where(denom > 0, denom, 1.0), 0.0).reshape(r1 - r0, w)
     return img_out
-
-
-def smoothstep(x):
-    """
-    The smoothstep function, input should be clamped to 0-1 range.
-    Turns a diagonal line (f(x) = x) into a sigmoid-like curve.
-    """
-    return x * x * (3 - 2 * x)
 
 
 def smootherstep(x):
