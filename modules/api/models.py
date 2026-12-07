@@ -87,37 +87,33 @@ class PydanticModelGenerator:
         return DynamicModel
 
 
+_COMMON_PROCESSING_FIELDS = [
+    {"key": "sampler_index", "type": str, "default": "Euler"},
+    {"key": "script_name", "type": str | None, "default": None},
+    {"key": "script_args", "type": list, "default": []},
+    {"key": "send_images", "type": bool, "default": True},
+    {"key": "save_images", "type": bool, "default": False},
+    {"key": "alwayson_scripts", "type": dict, "default": {}},
+    {"key": "force_task_id", "type": str | None, "default": None},
+    {"key": "infotext", "type": str | None, "default": None},
+]
+
 StableDiffusionTxt2ImgProcessingAPI = PydanticModelGenerator(
     "StableDiffusionProcessingTxt2Img",
     StableDiffusionProcessingTxt2Img,
-    [
-        {"key": "sampler_index", "type": str, "default": "Euler"},
-        {"key": "script_name", "type": str | None, "default": None},
-        {"key": "script_args", "type": list, "default": []},
-        {"key": "send_images", "type": bool, "default": True},
-        {"key": "save_images", "type": bool, "default": False},
-        {"key": "alwayson_scripts", "type": dict, "default": {}},
-        {"key": "force_task_id", "type": str | None, "default": None},
-        {"key": "infotext", "type": str | None, "default": None},
-    ],
+    _COMMON_PROCESSING_FIELDS,
 ).generate_model()
 
 StableDiffusionImg2ImgProcessingAPI = PydanticModelGenerator(
     "StableDiffusionProcessingImg2Img",
     StableDiffusionProcessingImg2Img,
     [
-        {"key": "sampler_index", "type": str, "default": "Euler"},
+        *_COMMON_PROCESSING_FIELDS[:1],
         {"key": "init_images", "type": list | None, "default": None},
         {"key": "denoising_strength", "type": float, "default": 0.75},
         {"key": "mask", "type": str | None, "default": None},
         {"key": "include_init_images", "type": bool, "default": False, "exclude": True},
-        {"key": "script_name", "type": str | None, "default": None},
-        {"key": "script_args", "type": list, "default": []},
-        {"key": "send_images", "type": bool, "default": True},
-        {"key": "save_images", "type": bool, "default": False},
-        {"key": "alwayson_scripts", "type": dict, "default": {}},
-        {"key": "force_task_id", "type": str | None, "default": None},
-        {"key": "infotext", "type": str | None, "default": None},
+        *_COMMON_PROCESSING_FIELDS[1:],
     ],
 ).generate_model()
 
@@ -128,10 +124,8 @@ class TextToImageResponse(BaseModel):
     info: str
 
 
-class ImageToImageResponse(BaseModel):
-    images: list[str] | None = Field(default=None, title="Image", description="The generated image in base64 format.")
-    parameters: dict
-    info: str
+class ImageToImageResponse(TextToImageResponse):
+    pass
 
 
 class ExtrasBaseRequest(BaseModel):
@@ -250,10 +244,11 @@ class SchedulerItem(BaseModel):
     need_inner_model: Optional[bool] = Field(title="Needs Inner Model")
 
 
-class UpscalerItem(BaseModel):
-    class Config:
-        protected_namespaces = ()
+class _NoProtectedNamespaces(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
 
+
+class UpscalerItem(_NoProtectedNamespaces):
     name: str = Field(title="Name")
     model_name: Optional[str] = Field(title="Model Name")
     model_path: Optional[str] = Field(title="Path")
@@ -265,10 +260,7 @@ class LatentUpscalerModeItem(BaseModel):
     name: str = Field(title="Name")
 
 
-class SDModelItem(BaseModel):
-    class Config:
-        protected_namespaces = ()
-
+class SDModelItem(_NoProtectedNamespaces):
     title: str = Field(title="Title")
     model_name: str = Field(title="Model Name")
     hash: Optional[str] = Field(title="Short hash")
@@ -277,10 +269,7 @@ class SDModelItem(BaseModel):
     config: Optional[str] = Field(default=None, title="Config file")
 
 
-class SDModuleItem(BaseModel):
-    class Config:
-        protected_namespaces = ()
-
+class SDModuleItem(_NoProtectedNamespaces):
     model_name: str = Field(title="Model Name")
     filename: str = Field(title="Filename")
 

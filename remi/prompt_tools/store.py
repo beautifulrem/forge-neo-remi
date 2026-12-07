@@ -86,12 +86,6 @@ def _new_id() -> str:
     return uuid.uuid4().hex[:16]
 
 
-_TEXT_LIMIT_MESSAGES = {
-    "prompt": "a prompt must be at most {{maximum}} characters",
-    "negative_prompt": "a negative prompt must be at most {{maximum}} characters",
-}
-
-
 def _clean_text(text: str, param: str) -> str:
     """``text`` as it is kept; one that is not a string, or too long, is a refused value on the
     request field ``param``: ``text`` (a favorite's), ``prompt`` or ``negative_prompt`` (a history
@@ -100,8 +94,11 @@ def _clean_text(text: str, param: str) -> str:
     if not isinstance(text, str):
         raise ValidationError([ParamError("must be text", param=param)])
     if len(text) > MAX_TEXT:
-        template = _TEXT_LIMIT_MESSAGES.get(param, "a favorite must be at most {{maximum}} characters")
-        raise ValidationError([ParamError(Sentence(template, maximum=MAX_TEXT), param=param)])
+        if param == "prompt":
+            raise ValidationError([ParamError(Sentence("a prompt must be at most {{maximum}} characters", maximum=MAX_TEXT), param=param)])
+        if param == "negative_prompt":
+            raise ValidationError([ParamError(Sentence("a negative prompt must be at most {{maximum}} characters", maximum=MAX_TEXT), param=param)])
+        raise ValidationError([ParamError(Sentence("a favorite must be at most {{maximum}} characters", maximum=MAX_TEXT), param=param)])
     return text
 
 

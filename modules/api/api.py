@@ -274,7 +274,7 @@ def _run_generation_api(
     }
     if extra_update:
         update.update(extra_update)
-    populate = req.copy(update=update)
+    populate = req.model_copy(update=update)
     if populate.sampler_name:
         populate.sampler_index = None  # prevent a warning later on
 

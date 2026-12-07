@@ -958,16 +958,13 @@ class NetworkIndex:
         matches = self._match(self.records(kind), filters)
         sort = SORT_ALIASES.get(sort, sort)
         by_name = sorted(matches, key=lambda record: (record.sort_name, record.relpath))
-        if sort == "date":
-            matches = sorted(by_name, key=lambda record: record.mtime or 0.0, reverse=descending)
-        elif sort == "created":
-            matches = sorted(by_name, key=lambda record: record.created or 0.0, reverse=descending)
-        elif sort == "size":
-            matches = sorted(by_name, key=lambda record: record.size or 0, reverse=descending)
-        elif sort == "path":
-            matches = sorted(by_name, key=lambda record: record.relpath.casefold(), reverse=descending)
-        else:
-            matches = by_name[::-1] if descending else by_name
+        sort_key = {
+            "date": lambda record: record.mtime or 0.0,
+            "created": lambda record: record.created or 0.0,
+            "size": lambda record: record.size or 0,
+            "path": lambda record: record.relpath.casefold(),
+        }.get(sort)
+        matches = sorted(by_name, key=sort_key, reverse=descending) if sort_key is not None else (by_name[::-1] if descending else by_name)
         if offset is None:
             offset = decode_offset(cursor)
         offset = max(0, int(offset))
