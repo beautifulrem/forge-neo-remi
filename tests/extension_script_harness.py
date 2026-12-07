@@ -14,11 +14,15 @@ import.
 from __future__ import annotations
 
 import ast
+import atexit
 import functools
 import importlib.util
 import json
+import os
 import re
+import shutil
 import sys
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +34,40 @@ _LEGACY_SCRIPT_HOOKS = {"ui", "on_before_component", "on_after_component", "befo
 sys.modules.setdefault("extension_script_harness", sys.modules[__name__])
 
 
+_PRESERVED_WEBUI_FLAGS = ("--ui-settings-file", "--lora-dir")
+
+
+def _keep_webui_argv(argv: list[str], *, ensure_settings_file: bool = False) -> list[str]:
+    """Strip pytest CLI args while preserving isolated ``--ui-settings-file`` / ``--lora-dir``."""
+
+    kept: list[str] = []
+    has_settings = False
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        matched = False
+        for flag in _PRESERVED_WEBUI_FLAGS:
+            if arg == flag and i + 1 < len(argv):
+                kept.extend([arg, argv[i + 1]])
+                has_settings = has_settings or flag == "--ui-settings-file"
+                i += 2
+                matched = True
+                break
+            if arg.startswith(f"{flag}="):
+                kept.append(arg)
+                has_settings = has_settings or flag == "--ui-settings-file"
+                i += 1
+                matched = True
+                break
+        if not matched:
+            i += 1
+    if ensure_settings_file and not has_settings:
+        settings_dir = tempfile.mkdtemp(prefix="remi-ext-tests-settings-")
+        atexit.register(shutil.rmtree, settings_dir, True)
+        kept.extend(["--ui-settings-file", os.path.join(settings_dir, "config.json")])
+    return [argv[0], *kept] if argv else kept
+
+
 def add_sys_path(path: Path | str | None) -> None:
     """Insert ``path`` at the front of ``sys.path`` if not already present (without touching ``sys.argv``)."""
 
@@ -37,12 +75,12 @@ def add_sys_path(path: Path | str | None) -> None:
         sys.path.insert(0, str(path))
 
 
-def prepare_imports(extension_root: Path | str | None = None) -> None:
+def prepare_imports(extension_root: Path | str | None = None, *, ensure_settings_file: bool = False) -> None:
     """Make the WebUI modules importable outside the WebUI (idempotent): the
     WebUI modules parse ``sys.argv`` on first import, so pytest's own
-    arguments are dropped."""
+    arguments are dropped while preserving any isolated settings/lora flags."""
 
-    sys.argv = sys.argv[:1]
+    sys.argv = _keep_webui_argv(list(sys.argv), ensure_settings_file=ensure_settings_file)
     for path in (REPO / "modules_forge" / "packages", REPO, extension_root):
         add_sys_path(path)
 

@@ -87,7 +87,7 @@ export function LayersPopover({ layer, inpaint, onlyMasked }: LayersPopoverProps
                   <span id={colorLabel} className="mr-1 text-xs text-muted-foreground">
                     {t("Color")}
                   </span>
-                  <RadioGroup aria-labelledby={colorLabel} value={tools.maskColor} onValueChange={(value) => tools.set({ maskColor: value as string })} className="flex items-center gap-1.5">
+                  <RadioGroup aria-labelledby={colorLabel} value={tools.maskColor} onValueChange={(value) => tools.set({ maskColor: value as string })} className="flex w-auto items-center gap-1.5">
                     {MASK_COLORS.map((color) => (
                       <RadioItemBase
                         key={color}

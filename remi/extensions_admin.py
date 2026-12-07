@@ -409,9 +409,10 @@ def reset_repo(path: str | os.PathLike, branch: str | None, commit: str | None =
     remote's tip of ``branch``)."""
 
     remote = _remote_name(path)
-    target = commit or _tracking_ref(remote, branch)
-    if not isinstance(target, str) or not target.strip() or target.startswith("-"):
-        raise GitError("invalid git ref {{ref}}", ref=target)
+    raw_target = commit if commit is not None else _tracking_ref(remote, branch)
+    target = raw_target.strip() if isinstance(raw_target, str) else ""
+    if not target or target.startswith("-"):
+        raise GitError("invalid git ref {{ref}}", ref=raw_target)
     run_git(["fetch", "--all", "--quiet"], cwd=path)
     run_git(["reset", "--hard", target], cwd=path, timeout=GIT_LOCAL_TIMEOUT)
 

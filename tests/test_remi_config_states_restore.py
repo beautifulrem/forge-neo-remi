@@ -219,11 +219,32 @@ def test_reset_repo_and_restore_webui_reject_flag_injection(tmp_path, monkeypatc
     from remi import extensions_admin as admin
 
     monkeypatch.setattr(admin, "_remote_name", lambda _p: "origin")
-    with pytest.raises(admin.GitError, match="invalid git ref"):
-        admin.reset_repo(tmp_path, "main", "--upload-pack=evil")
+    for bad in ("--upload-pack=evil", " --evil", "   "):
+        with pytest.raises(admin.GitError, match="invalid git ref"):
+            admin.reset_repo(tmp_path, "main", bad)
 
     called = []
     monkeypatch.setattr(admin, "run_git", lambda *a, **kw: called.append(a))
-    config_states.restore_webui_config({"webui": {"commit_hash": None}})
-    config_states.restore_webui_config({"webui": {"commit_hash": "--evil"}})
+    for bad in (None, "--evil", " --evil", "   "):
+        config_states.restore_webui_config({"webui": {"commit_hash": bad}})
     assert called == []
+
+
+def test_extensions_conftest_keeps_settings_isolated_after_argv_reset():
+    import sys
+
+    repo = Path(__file__).resolve().parents[1]
+    script = (
+        "import importlib.util, pathlib, sys; "
+        f"p = pathlib.Path({str(repo / 'extensions-builtin' / 'conftest.py')!r}); "
+        "spec = importlib.util.spec_from_file_location('ext_conftest', p); "
+        "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+        "m._shared.prepare_imports(); "
+        "sys.argv = sys.argv[:1]; "
+        "from modules import shared_cmd_options; "
+        "print(shared_cmd_options.cmd_opts.ui_settings_file)"
+    )
+    res = subprocess.run([sys.executable, "-c", script], cwd=repo, capture_output=True, text=True, check=True)
+    settings_path = Path(res.stdout.strip().splitlines()[-1]).resolve()
+    assert settings_path != (repo / "config.json").resolve()
+    assert not settings_path.is_relative_to(repo.resolve())

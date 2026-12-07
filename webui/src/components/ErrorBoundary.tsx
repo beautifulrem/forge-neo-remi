@@ -9,7 +9,7 @@ import { t } from "@/i18n"
 import { retryFailedLoads } from "@/lib/retryable-lazy"
 
 type Props = {
-  children: ReactNode
+  children?: ReactNode
   /** Changing this resets the boundary (e.g. the route key). */
   resetKey?: unknown
   /** Compact rendering for widgets inside a form. */

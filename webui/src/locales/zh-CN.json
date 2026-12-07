@@ -1143,6 +1143,7 @@
   "git could not be started: {{reason}}": "无法启动 git：{{reason}}",
   "git {{command}} timed out after {{seconds}} s": "git {{command}} 在 {{seconds}} 秒后超时",
   "git {{command}} failed: {{reason}}": "git {{command}} 失败：{{reason}}",
+  "invalid git ref {{ref}}": "无效的 git 引用：{{ref}}",
   "the repository has no remote": "该仓库没有远程地址",
   "built-in extensions cannot be uninstalled; disable them instead": "内置扩展无法卸载，请改为禁用",
   "the extension is not inside the extensions folder": "该扩展不在 extensions 文件夹中",

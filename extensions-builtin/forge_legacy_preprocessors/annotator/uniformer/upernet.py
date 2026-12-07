@@ -180,9 +180,17 @@ def init_uniformer_segmentor(checkpoint_path: str, device: torch.device | str) -
     try:
         ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     except Exception:
-        from modules import safe
+        import argparse
+        import collections
+        import pathlib
 
-        ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False, pickle_module=safe)
+        safe_types = [collections.OrderedDict, argparse.Namespace, pathlib.PosixPath, pathlib.WindowsPath, np.dtype]
+        for attr in ("_core", "core"):
+            ma = getattr(getattr(np, attr, None), "multiarray", None)
+            if ma is not None and hasattr(ma, "scalar"):
+                safe_types.append(ma.scalar)
+        with torch.serialization.safe_globals(safe_types):
+            ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     state_dict = ckpt.get("state_dict", ckpt) if isinstance(ckpt, dict) else ckpt
     filtered = {k: v for k, v in state_dict.items() if not k.startswith("auxiliary_head.")}
     model.load_state_dict(filtered, strict=True)

@@ -96,9 +96,9 @@ function NumberField({
   const [prevValue, setPrevValue] = useState<number | null>(current)
   const preEditRef = useRef<number | null>(current)
 
-  if (current !== prevValue) {
+  if (!Object.is(current, prevValue)) {
     setPrevValue(current)
-    if (!focused && draft !== null && current !== draft.emitted) {
+    if (!focused && draft !== null && !Object.is(current, draft.emitted)) {
       setDraft(null)
     }
   }

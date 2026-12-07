@@ -116,7 +116,8 @@ def restore_webui_config(config):
         return
 
     webui_commit_hash = webui_config.get("commit_hash", None)
-    if not isinstance(webui_commit_hash, str) or not webui_commit_hash.strip() or webui_commit_hash.startswith("-"):
+    commit_ref = webui_commit_hash.strip() if isinstance(webui_commit_hash, str) else ""
+    if not commit_ref or commit_ref.startswith("-"):
         print("Error: Invalid commit saved to webui config")
         return
 
@@ -128,10 +129,10 @@ def restore_webui_config(config):
 
     try:
         run_git(["fetch", "--all", "--quiet"], cwd=script_path)
-        run_git(["reset", "--hard", webui_commit_hash.strip()], cwd=script_path, timeout=GIT_LOCAL_TIMEOUT)
-        print(f"* Restored webui to commit {webui_commit_hash}.")
+        run_git(["reset", "--hard", commit_ref], cwd=script_path, timeout=GIT_LOCAL_TIMEOUT)
+        print(f"* Restored webui to commit {commit_ref}.")
     except Exception:
-        errors.report(f"Error restoring webui to commit{webui_commit_hash}")
+        errors.report(f"Error restoring webui to commit{commit_ref}")
 
 
 def restore_extension_config(config):

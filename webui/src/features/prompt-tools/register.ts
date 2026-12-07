@@ -10,6 +10,7 @@
 import { createElement, Suspense } from "react"
 import { queryClient } from "@/api/queries"
 import { onWsEvent } from "@/api/ws"
+import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { registerCompletionSource } from "@/features/prompt-editor/completion-registry"
 import { type PromptDecoratorProps, registerPromptDecorator } from "@/features/prompt-editor/decorators"
 import { lazyModule } from "@/lib/lazy-module"
@@ -19,7 +20,11 @@ const PROMPT_TOOLS_CONFIG_KEY = ["prompt-tools", "config"] as const
 const LazyPromptToolsDecorator = retryableLazy(() => import("./PromptToolsDecorator").then((m) => ({ default: m.PromptToolsDecorator })))
 
 function PromptToolsBoundary(props: PromptDecoratorProps) {
-  return createElement(Suspense, { fallback: props.children }, createElement(LazyPromptToolsDecorator, props))
+  return createElement(
+    ErrorBoundary,
+    { fallback: props.children },
+    createElement(Suspense, { fallback: props.children }, createElement(LazyPromptToolsDecorator, props)),
+  )
 }
 
 // the completion engine, fetched at the first completion (again after a failed fetch: offline)
