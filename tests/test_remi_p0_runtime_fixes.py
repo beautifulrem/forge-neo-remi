@@ -227,3 +227,58 @@ def test_auth_revoke_creates_file_with_private_permissions(tmp_path: Path) -> No
     if os.name != "nt":
         assert stat.S_IMODE(revoked.stat().st_mode) == 0o600
 
+
+def test_sysinfo_set_config_does_not_double_set_checkpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    from remi.testing import webui_state
+
+    with webui_state():
+        from modules import sd_models, shared, sysinfo
+        from modules_forge import main_entry
+
+        opts_calls: list[tuple[str, object]] = []
+        monkeypatch.setattr(sd_models, "checkpoint_aliases", {"ckpt.safetensors": object()})
+        monkeypatch.setattr(main_entry, "checkpoint_change", lambda *a, **kw: True)
+        monkeypatch.setattr(main_entry, "refresh_model_loading_parameters", lambda **_kw: None)
+        monkeypatch.setattr(shared, "opts", types.SimpleNamespace(data={}, set=lambda k, v, **_kw: opts_calls.append((k, v)), save=lambda *_a: None))
+
+        sysinfo.set_config({"sd_model_checkpoint": "ckpt.safetensors"}, save_config=False)
+        assert opts_calls == []
+
+
+def test_sysinfo_git_status_uses_given_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from modules import sysinfo
+
+    (tmp_path / ".git").mkdir()
+    seen: list[object] = []
+    monkeypatch.setattr(sysinfo, "run_git", lambda path, *args: seen.append((path, args)) or "ok")
+    assert sysinfo.git_status(tmp_path) == "ok"
+    assert seen == [(tmp_path, ("status",))]
+
+
+def test_degrid_handles_1px_image() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("remi_test_degrid", Path(__file__).resolve().parents[1] / "scripts" / "degrid.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    img = torch.zeros((1, 1, 3), dtype=torch.float32)
+    out = mod.degrid(img, 0.0)
+    assert out.shape == (1, 1, 3)
+
+
+def test_processed_extra_images_list_not_shared(monkeypatch: pytest.MonkeyPatch) -> None:
+    from remi.testing import webui_state
+
+    with webui_state():
+        from modules import processing
+
+        monkeypatch.setattr(processing, "state", types.SimpleNamespace(job_timestamp="20260101"))
+        p = processing.StableDiffusionProcessingTxt2Img()
+        a = processing.Processed(p, [])
+        b = processing.Processed(p, [])
+        a.extra_images.append("sentinel")
+        assert b.extra_images == []
+
+

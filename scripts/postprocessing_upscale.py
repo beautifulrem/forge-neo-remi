@@ -184,10 +184,11 @@ class ScriptPostprocessingUpscale(scripts_postprocessing.ScriptPostprocessing):
             pp.shared.target_width = int(pp.image.width * upscale_by)
             pp.shared.target_height = int(pp.image.height * upscale_by)
 
-            pp.shared.target_width, pp.shared.target_height = limit_size_by_one_dimension(pp.shared.target_width, pp.shared.target_height, max_side_length)
+            if max_side_length:
+                pp.shared.target_width, pp.shared.target_height = limit_size_by_one_dimension(pp.shared.target_width, pp.shared.target_height, max_side_length)
 
         if upscale_cc:
-            upscale_cache["cc"] = setup_color_correction(pp.image)
+            pp.shared.upscale_cc = setup_color_correction(pp.image)
 
     def process(
         self,
@@ -231,8 +232,9 @@ class ScriptPostprocessingUpscale(scripts_postprocessing.ScriptPostprocessing):
 
             pp.info["Postprocess upscaler 2"] = upscaler2.name
 
-        if upscale_cc and "cc" in upscale_cache:
-            pp.image = apply_color_correction(upscale_cache["cc"], upscaled_image)
+        cc = getattr(pp.shared, "upscale_cc", None)
+        if upscale_cc and cc is not None:
+            pp.image = apply_color_correction(cc, upscaled_image)
         else:
             pp.image = upscaled_image
 

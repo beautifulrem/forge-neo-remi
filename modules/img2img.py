@@ -296,7 +296,8 @@ def img2img_processing(core: dict[str, Any], script_args, *, user: str | None = 
 
     image, mask = compose_inputs(mode, core.get("init_img"), core.get("sketch"), core.get("mask_upload") if mode == 4 else core.get("mask"))
 
-    if "pid" in model_data.forge_loading_parameters["checkpoint_info"].filename.lower() and not (resize_by and scale_by == 4.0):
+    ckpt_info = model_data.forge_loading_parameters.get("checkpoint_info")
+    if ckpt_info is not None and "pid" in ckpt_info.filename.lower() and not (resize_by and scale_by == 4.0):
         processing.logger.warning("Resize by 4x is recommended for PiD")
 
     if resize_by and not is_batch:

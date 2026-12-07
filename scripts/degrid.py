@@ -63,8 +63,7 @@ def lattice_amp(corr: torch.Tensor) -> torch.Tensor:
     h = corr.shape[2] // 2 * 2
     w = corr.shape[3] // 2 * 2
     if h < 2 or w < 2:
-        z = torch.zeros(corr.shape[0], dtype=corr.dtype, device=corr.device)
-        return z, z, z, z
+        return torch.zeros(corr.shape[0], dtype=corr.dtype, device=corr.device)
     c = corr[:, :, :h, :w]
     m = torch.stack(
         [c[:, :, i::2, j::2].mean(dim=(2, 3)) for i in (0, 1) for j in (0, 1)],
@@ -101,12 +100,10 @@ def degrid(image: torch.Tensor, threshold: float) -> torch.Tensor:
         lim = torch.full((x.shape[0],), threshold / 10.0, dtype=corr.dtype, device=corr.device)
 
     lim_b = lim.view(-1, 1, 1, 1)
-    clipped = (corr.abs() > lim_b).float().mean(dim=(1, 2, 3)) * 100.0
     corr = corr.clamp(-lim_b, lim_b)
 
     skipped = amp < NEGLIGIBLE_AMP
     corr = torch.where(skipped.view(-1, 1, 1, 1), torch.zeros_like(corr), corr)
-    clipped = torch.where(skipped, torch.zeros_like(clipped), clipped)
 
     cleaned = (x - corr).clamp(0.0, 1.0).permute(0, 2, 3, 1)
 

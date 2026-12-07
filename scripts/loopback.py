@@ -31,7 +31,6 @@ class Loopback(scripts.Script):
         p.batch_size = 1
         p.n_iter = 1
 
-        info = None
         initial_seed = None
         initial_info = None
         initial_denoising_strength = p.denoising_strength
@@ -105,7 +104,7 @@ class Loopback(scripts.Script):
                     history.append(last_image)
                     all_images.append(last_image)
 
-            if batch_count > 1 and not state.skipped and not state.interrupted:
+            if batch_count > 1 and last_image is not None and not state.skipped and not state.interrupted:
                 history.append(last_image)
                 all_images.append(last_image)
 
@@ -117,7 +116,7 @@ class Loopback(scripts.Script):
         if len(history) > 1:
             grid = images.image_grid(history, rows=1)
             if opts.grid_save:
-                images.save_image(grid, p.outpath_grids, "grid", initial_seed, p.prompt, opts.grid_format, info=info, short_filename=not opts.grid_extended_filename, grid=True, p=p)
+                images.save_image(grid, p.outpath_grids, "grid", initial_seed, p.prompt, opts.grid_format, info=initial_info, short_filename=not opts.grid_extended_filename, grid=True, p=p)
 
             if opts.return_grid:
                 grids.append(grid)

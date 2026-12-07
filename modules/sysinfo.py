@@ -91,7 +91,7 @@ def get_packages():
             packages = importlib.metadata.distributions()
             return sorted([f"{package.metadata['Name']}=={package.version}" for package in packages])
         except Exception as e2:
-            return {"error pip": pip_error, "error importlib": str(e2)}
+            return {"error pip": str(pip_error), "error importlib": str(e2)}
 
 
 def get_dict():
@@ -156,7 +156,7 @@ def run_git(path, *args):
 
 def git_status(path):
     if (Path(path) / ".git").is_dir():
-        return run_git(paths_internal.script_path, "status")
+        return run_git(path, "status")
 
 
 def get_info_from_repo_path(path: Path):
@@ -224,7 +224,7 @@ def set_config(req: dict[str, Any], is_api=False, run_callbacks=True, save_confi
             checkpoint_changed = main_entry.checkpoint_change(v, preset=None, save=False, refresh=False)
             if checkpoint_changed:
                 should_refresh_model_loading_params = True
-        if k == "forge_additional_modules":
+        elif k == "forge_additional_modules":
             modules_changed = main_entry.modules_change(v, preset=None, save=False, refresh=False)
             if modules_changed:
                 should_refresh_model_loading_params = True

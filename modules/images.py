@@ -775,7 +775,9 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
     fullfn_without_extension, extension = os.path.splitext(params.filename)
     if hasattr(os, "statvfs"):
         max_name_len = os.statvfs(path).f_namemax
-        fullfn_without_extension = fullfn_without_extension[: max_name_len - max(4, len(extension))]
+        dirname, basename = os.path.split(fullfn_without_extension)
+        basename = basename[: max(1, max_name_len - max(4, len(extension)))]
+        fullfn_without_extension = os.path.join(dirname, basename) if dirname else basename
         params.filename = fullfn_without_extension + extension
         fullfn = params.filename
 
@@ -1018,13 +1020,20 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
     ]
 
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    for frame in frames:
-        proc.stdin.write(frame.tobytes())
-    proc.stdin.close()
-    proc.wait()
+    assert proc.stdin is not None
+    try:
+        for frame in frames:
+            proc.stdin.write(frame.tobytes())
+    except BrokenPipeError:
+        pass
+    finally:
+        proc.stdin.close()
+    rc = proc.wait()
+    if rc != 0:
+        raise RuntimeError(f"ffmpeg failed with exit status {rc}")
 
     if opts.save_txt and info is not None:
-        txt_fullfn = os.path.join(folder, f"{file_decoration}.txt")
+        txt_fullfn = f"{os.path.splitext(fullfn)[0]}.txt"
         with open(txt_fullfn, "w", encoding="utf8") as file:
             file.write(f"{info}\n")
 

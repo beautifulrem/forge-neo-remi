@@ -518,25 +518,36 @@ class Api:
 
         return params
 
-    def text2imgapi(self, txt2imgreq: models.StableDiffusionTxt2ImgProcessingAPI):
-        refuse_deep_settings(txt2imgreq.override_settings, "override_settings")
-        task_id = txt2imgreq.force_task_id or create_task_id("txt2img")
-
-        script_runner = scripts.scripts_txt2img
+    def _run_generation_api(
+        self,
+        req,
+        tab: str,
+        *,
+        script_runner,
+        default_script_args,
+        processing_cls,
+        outpath_grids: str,
+        outpath_samples: str,
+        extra_update: dict[str, Any] | None = None,
+        init_images: list[str] | None = None,
+    ):
+        refuse_deep_settings(req.override_settings, "override_settings")
+        task_id = req.force_task_id or create_task_id(tab)
 
         infotext_script_args = {}
-        self.apply_infotext(txt2imgreq, "txt2img", script_runner=script_runner, mentioned_script_args=infotext_script_args)
+        self.apply_infotext(req, tab, script_runner=script_runner, mentioned_script_args=infotext_script_args)
 
-        selectable_scripts, selectable_script_idx = self.get_selectable_script(txt2imgreq.script_name, script_runner)
-        sampler, scheduler = _resolve_sampler_and_scheduler(txt2imgreq.sampler_name, txt2imgreq.sampler_index, txt2imgreq.scheduler)
+        selectable_scripts, selectable_script_idx = self.get_selectable_script(req.script_name, script_runner)
+        sampler, scheduler = _resolve_sampler_and_scheduler(req.sampler_name, req.sampler_index, req.scheduler)
 
-        populate = txt2imgreq.copy(
-            update={  # Override __init__ params
-                "sampler_name": sampler,
-                "do_not_save_samples": not txt2imgreq.save_images,
-                "do_not_save_grid": not txt2imgreq.save_images,
-            }
-        )
+        update = {  # Override __init__ params
+            "sampler_name": sampler,
+            "do_not_save_samples": not req.save_images,
+            "do_not_save_grid": not req.save_images,
+        }
+        if extra_update:
+            update.update(extra_update)
+        populate = req.copy(update=update)
         if populate.sampler_name:
             populate.sampler_index = None  # prevent a warning later on
 
@@ -544,127 +555,82 @@ class Api:
             populate.scheduler = scheduler
 
         args = vars(populate)
+        args.pop("include_init_images", None)
         args.pop("script_name", None)
         args.pop("script_args", None)  # will refeed them to the pipeline directly after initializing them
         args.pop("alwayson_scripts", None)
         args.pop("infotext", None)
 
-        script_args = self.init_script_args(txt2imgreq, self.default_script_arg_txt2img, selectable_scripts, selectable_script_idx, script_runner, input_script_args=infotext_script_args)
+        script_args = self.init_script_args(req, default_script_args, selectable_scripts, selectable_script_idx, script_runner, input_script_args=infotext_script_args)
 
         send_images = args.pop("send_images", True)
         args.pop("save_images", None)
 
         state = _require_state()
         add_task_to_queue(task_id)
+        try:
+            with self.queue_lock:
+                with closing(processing_cls(sd_model=shared.sd_model, **args)) as p:
+                    if init_images is not None:
+                        p.init_images = [decode_base64_to_image(x) for x in init_images]
+                    p.is_api = True
+                    p.default_shift_fields = unset_shift_fields(req)  # Remi: the engine's Shift when left out
+                    p.scripts = script_runner
+                    p.outpath_grids = outpath_grids
+                    p.outpath_samples = outpath_samples
 
-        with self.queue_lock:
-            with closing(StableDiffusionProcessingTxt2Img(sd_model=shared.sd_model, **args)) as p:
-                p.is_api = True
-                p.default_shift_fields = unset_shift_fields(txt2imgreq)  # Remi: the engine's Shift when left out
-                p.scripts = script_runner
-                p.outpath_grids = opts.outdir_txt2img_grids
-                p.outpath_samples = opts.outdir_txt2img_samples
-
-                try:
-                    state.begin(job="scripts_txt2img")
-                    start_task(task_id)
-                    if selectable_scripts is not None:
-                        p.script_args = script_args
-                        processed = scripts.scripts_txt2img.run(p, *p.script_args)  # Need to pass args as list here
-                    else:
-                        p.script_args = tuple(script_args)  # Need to pass args as tuple here
-                        processed = process_images(p)
-                    process_extra_images(processed)
-                    finish_task(task_id)
-                finally:
-                    state.end()
-                    if shared.total_tqdm is not None:
-                        shared.total_tqdm.clear()
+                    try:
+                        state.begin(job=f"scripts_{tab}")
+                        start_task(task_id)
+                        if selectable_scripts is not None:
+                            p.script_args = script_args
+                            processed = script_runner.run(p, *p.script_args)  # Need to pass args as list here
+                        else:
+                            p.script_args = tuple(script_args)  # Need to pass args as tuple here
+                            processed = process_images(p)
+                        process_extra_images(processed)
+                    finally:
+                        state.end()
+                        if shared.total_tqdm is not None:
+                            shared.total_tqdm.clear()
+        finally:
+            finish_task(task_id)
 
         b64images = list(map(encode_pil_to_base64, processed.images + processed.extra_images)) if send_images else []
+        return b64images, processed
 
+    def text2imgapi(self, txt2imgreq: models.StableDiffusionTxt2ImgProcessingAPI):
+        b64images, processed = self._run_generation_api(
+            txt2imgreq,
+            "txt2img",
+            script_runner=scripts.scripts_txt2img,
+            default_script_args=self.default_script_arg_txt2img,
+            processing_cls=StableDiffusionProcessingTxt2Img,
+            outpath_grids=opts.outdir_txt2img_grids,
+            outpath_samples=opts.outdir_txt2img_samples,
+        )
         return models.TextToImageResponse(images=b64images, parameters=vars(txt2imgreq), info=processed.js())
 
     def img2imgapi(self, img2imgreq: models.StableDiffusionImg2ImgProcessingAPI):
-        refuse_deep_settings(img2imgreq.override_settings, "override_settings")
-        task_id = img2imgreq.force_task_id or create_task_id("img2img")
-
         init_images = img2imgreq.init_images
         if init_images is None:
             raise HTTPException(status_code=404, detail="Init image not found")
 
-        mask = img2imgreq.mask
-        if mask:
-            mask = decode_base64_to_image(mask)
-
-        script_runner = scripts.scripts_img2img
-
-        infotext_script_args = {}
-        self.apply_infotext(img2imgreq, "img2img", script_runner=script_runner, mentioned_script_args=infotext_script_args)
-
-        selectable_scripts, selectable_script_idx = self.get_selectable_script(img2imgreq.script_name, script_runner)
-        sampler, scheduler = _resolve_sampler_and_scheduler(img2imgreq.sampler_name, img2imgreq.sampler_index, img2imgreq.scheduler)
-
-        populate = img2imgreq.copy(
-            update={  # Override __init__ params
-                "sampler_name": sampler,
-                "do_not_save_samples": not img2imgreq.save_images,
-                "do_not_save_grid": not img2imgreq.save_images,
-                "mask": mask,
-            }
+        mask = decode_base64_to_image(img2imgreq.mask) if img2imgreq.mask else img2imgreq.mask
+        b64images, processed = self._run_generation_api(
+            img2imgreq,
+            "img2img",
+            script_runner=scripts.scripts_img2img,
+            default_script_args=self.default_script_arg_img2img,
+            processing_cls=StableDiffusionProcessingImg2Img,
+            outpath_grids=opts.outdir_img2img_grids,
+            outpath_samples=opts.outdir_img2img_samples,
+            extra_update={"mask": mask},
+            init_images=init_images,
         )
-        if populate.sampler_name:
-            populate.sampler_index = None  # prevent a warning later on
-
-        if not populate.scheduler and scheduler != "Automatic":
-            populate.scheduler = scheduler
-
-        args = vars(populate)
-        args.pop("include_init_images", None)  # this is meant to be done by "exclude": True in model, but it's for a reason that I cannot determine.
-        args.pop("script_name", None)
-        args.pop("script_args", None)  # will refeed them to the pipeline directly after initializing them
-        args.pop("alwayson_scripts", None)
-        args.pop("infotext", None)
-
-        script_args = self.init_script_args(img2imgreq, self.default_script_arg_img2img, selectable_scripts, selectable_script_idx, script_runner, input_script_args=infotext_script_args)
-
-        send_images = args.pop("send_images", True)
-        args.pop("save_images", None)
-
-        state = _require_state()
-        add_task_to_queue(task_id)
-
-        with self.queue_lock:
-            with closing(StableDiffusionProcessingImg2Img(sd_model=shared.sd_model, **args)) as p:
-                p.init_images = [decode_base64_to_image(x) for x in init_images]
-                p.is_api = True
-                p.default_shift_fields = unset_shift_fields(img2imgreq)  # Remi: the engine's Shift when left out
-                p.scripts = script_runner
-                p.outpath_grids = opts.outdir_img2img_grids
-                p.outpath_samples = opts.outdir_img2img_samples
-
-                try:
-                    state.begin(job="scripts_img2img")
-                    start_task(task_id)
-                    if selectable_scripts is not None:
-                        p.script_args = script_args
-                        processed = scripts.scripts_img2img.run(p, *p.script_args)  # Need to pass args as list here
-                    else:
-                        p.script_args = tuple(script_args)  # Need to pass args as tuple here
-                        processed = process_images(p)
-                    process_extra_images(processed)
-                    finish_task(task_id)
-                finally:
-                    state.end()
-                    if shared.total_tqdm is not None:
-                        shared.total_tqdm.clear()
-
-        b64images = list(map(encode_pil_to_base64, processed.images + processed.extra_images)) if send_images else []
-
         if not img2imgreq.include_init_images:
             img2imgreq.init_images = None
             img2imgreq.mask = None
-
         return models.ImageToImageResponse(images=b64images, parameters=vars(img2imgreq), info=processed.js())
 
     def extras_single_image_api(self, req: models.ExtrasSingleImageRequest):
@@ -736,7 +702,8 @@ class Api:
         return {}
 
     def unloadapi(self):
-        sd_models.unload_model_weights()
+        with self.queue_lock:
+            sd_models.unload_model_weights()
 
         return {}
 
