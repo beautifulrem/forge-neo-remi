@@ -6,6 +6,8 @@
 import { useEffect } from "react"
 import type { IconComponent } from "@/components/icons"
 import { create } from "zustand"
+import { isTyping } from "@/lib/keyboard"
+import { modalOpen } from "@/lib/modal-open"
 import { isMac } from "@/lib/platform"
 
 export type Command = {
@@ -72,4 +74,25 @@ export function formatShortcut(shortcut: string): string {
     .replace("Alt+", "⌥")
     .replace("Shift+", "⇧")
     .replace("Ctrl+", "⌃")
+}
+
+/** The header element pages portal into (see header-slot.tsx). */
+export const useHeaderSlotTarget = create<{ element: HTMLElement | null; setElement: (element: HTMLElement | null) => void }>()((set) => ({
+  element: null,
+  setElement: (element) => set({ element }),
+}))
+
+/** Whether the keyboard shortcuts dialog is open. */
+export const useShortcutsHelp = create<{ open: boolean; loaded: boolean; setOpen: (open: boolean) => void }>()((set) => ({
+  open: false,
+  loaded: false,
+  setOpen: (open) => set((s) => ({ open, loaded: s.loaded || open })),
+}))
+
+/** "?" outside text fields and modal dialogs opens the shortcuts dialog unless another handler consumes it. */
+export function onShortcutsKey(event: KeyboardEvent) {
+  if (event.key !== "?" || event.ctrlKey || event.metaKey || event.altKey || event.repeat || isTyping(event.target) || modalOpen()) return
+  setTimeout(() => {
+    if (!event.defaultPrevented) useShortcutsHelp.getState().setOpen(true)
+  })
 }

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { queryClient } from "@/api/queries"
-import { useHeaderSlotTarget } from "@/app/header-slot-store"
+import { useHeaderSlotTarget } from "@/app/commands"
 import type { ImageMetadata } from "@/api/types"
 import { toast } from "sonner"
 import { groupEntries } from "@/features/pnginfo/group"

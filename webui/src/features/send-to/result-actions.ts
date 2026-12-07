@@ -9,7 +9,7 @@ import { t } from "@/i18n"
 import { runChangeEffects } from "@/ui/actions"
 import type { FormIndex } from "@/ui/form-index"
 import { getFormStore } from "@/ui/form-store"
-import { infotextValue } from "@/ui/infotext"
+import { infotextValue } from "@/ui/values"
 import { lockNote } from "@/ui/locks"
 import { formOf, type SendItem, type SendTarget, sendTo, sendToReference } from "./send-to"
 

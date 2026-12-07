@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { queryClient } from "@/api/queries"
 import type { Job } from "@/api/types"
-import { useHeaderSlotTarget } from "@/app/header-slot-store"
+import { useHeaderSlotTarget } from "@/app/commands"
 import { navigate, useRoute } from "@/app/router"
 import { jobOf } from "@/test/api-fixtures"
 import QueuePage from "./index"

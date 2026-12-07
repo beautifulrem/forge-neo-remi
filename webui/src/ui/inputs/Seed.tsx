@@ -5,7 +5,7 @@ import { TooltipButton } from "@/components/TooltipButton"
 import { NumberField } from "@/components/ui/number-field"
 import { SeedSourceContext, useForm, useFieldParam } from "../hooks"
 import { ParamField } from "../Field"
-import { infotextValue } from "../infotext"
+import { infotextValue } from "../values"
 import type { SeedNode } from "../schema"
 
 /**

@@ -139,21 +139,15 @@ export function ScriptsPanel({ schema, scriptChoice }: { schema: TabSchema; scri
     (script) => script.kind !== "selectable" && script.layout && script.applicable !== false,
   )
   const allInapplicable = allNonSelectable.filter((script) => script.applicable === false)
-  const visibleListedMask = useFormState((s) =>
-    allListed.map((script) => (evaluate(script.visible_if, script.id, (o, n) => s.values[o]?.[n]) ? "1" : "0")).join(""),
-  )
-  const visibleInapplicableMask = useFormState((s) =>
-    allInapplicable.map((script) => (evaluate(script.visible_if, script.id, (o, n) => s.values[o]?.[n]) ? "1" : "0")).join(""),
-  )
-  const listed = allListed.filter((_, index) => visibleListedMask[index] === "1")
-  const inapplicable = allInapplicable.filter((_, index) => visibleInapplicableMask[index] === "1")
   const selectable = schema.scripts.filter((script) => script.kind === "selectable")
   const allInapplicableSelectable = selectable.filter((script) => script.applicable === false && script.visible_if !== false)
-  const renderedInCardMask = useFormState((s) =>
-    allInapplicableSelectable
-      .map((script) => (script.layout && evaluate(script.visible_if, script.id, (o, n) => s.values[o]?.[n]) ? "1" : "0"))
-      .join(""),
-  )
+  const visibleMask = (s: FormState, list: readonly ScriptSchema[], requireLayout = false) =>
+    list.map((script) => ((!requireLayout || script.layout) && evaluate(script.visible_if, script.id, (o, n) => s.values[o]?.[n]) ? "1" : "0")).join("")
+  const visibleListedMask = useFormState((s) => visibleMask(s, allListed))
+  const visibleInapplicableMask = useFormState((s) => visibleMask(s, allInapplicable))
+  const renderedInCardMask = useFormState((s) => visibleMask(s, allInapplicableSelectable, true))
+  const listed = allListed.filter((_, index) => visibleListedMask[index] === "1")
+  const inapplicable = allInapplicable.filter((_, index) => visibleInapplicableMask[index] === "1")
   const inapplicableSelectable = allInapplicableSelectable.filter((_, index) => renderedInCardMask[index] !== "1")
   const selectedScript = useFormState((s) => (scriptChoice ? s.values.core?.[scriptChoice.name] : undefined))
   const effectiveScriptChoice: ChoiceNode | null = scriptChoice

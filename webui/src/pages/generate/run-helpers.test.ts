@@ -3,7 +3,7 @@ import { tabSchema } from "@/api/mock/fixtures"
 import type { Job } from "@/api/types"
 import { getFormStore } from "@/ui/form-store"
 import { tabOwners } from "@/ui/tab"
-import { jobsAhead, resetLosesWork } from "./run-helpers"
+import { jobsAhead, resetLosesWork } from "./ui-reset"
 import { jobOf } from "@/test/api-fixtures"
 
 const queued = (id: string): Job => jobOf(id, "queued")

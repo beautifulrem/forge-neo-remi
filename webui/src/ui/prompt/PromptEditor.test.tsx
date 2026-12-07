@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react"
 import { describe, expect, it } from "vitest"
-import PromptEditor from "./PromptEditor"
+import PromptEditor from "@/features/prompt-editor/PromptEditor"
 
 function Harness({ initial, onValue }: { initial: string; onValue: (value: string) => void }) {
   const [value, setValue] = useState(initial)

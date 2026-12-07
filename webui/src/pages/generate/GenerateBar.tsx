@@ -10,7 +10,6 @@ import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { progressFraction, useProgress } from "@/api/progress"
-import { useStageOverlay } from "@/features/progress/stage-overlay"
 import { queueItemsQuery } from "@/api/queries"
 import { formatShortcut } from "@/app/commands"
 import { Button } from "@/components/ui/button"
@@ -28,12 +27,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useLabelFits } from "@/lib/use-label-fits"
 import { cn } from "@/lib/utils"
 import { ExposureSheet } from "@/features/progress/ExposureSheet"
-import { formatEta, stepText, notificationsAvailable } from "@/features/progress/effects"
+import { formatEta, notificationsAvailable, stepText, useStageOverlay } from "@/features/progress/effects"
 import { dispatchRun, type GenerateTab, MAX_RUNS, useRuns } from "@/features/progress/run-controller"
 import { phaseOf } from "@/features/progress/run-machine"
 import { EnqueueButton, QueueEditBanner } from "@/features/queue/FormQueueControls"
-import { requestReset } from "./reset-request"
-import { jobsAhead } from "./run-helpers"
+import { jobsAhead, requestReset } from "./ui-reset"
 import { WorkflowAdviceBar } from "./WorkflowAdviceBar"
 
 function useQueuePosition(jobId: string | null): number | null {
@@ -120,35 +118,25 @@ function StatusLine({ tab }: { tab: GenerateTab }) {
         ))}
         {run.jobs.length > 1 ? <span className="tabular-nums">{t("{{count}} of yours queued", { count: run.jobs.length })}</span> : null}
         {run.forever ? (
-          <span className="inline-flex items-center gap-1 rounded-sm bg-primary/12 py-0.5 pr-0.5 pl-1.5 text-primary">
-            <InfinityIcon className="size-3.5" aria-hidden />
-            {t("Generating forever")}
-            <button
-              type="button"
-              aria-label={t("Stop generating forever")}
-              onClick={() => dispatchRun(tab, { type: "forever", on: false })}
-              className="relative grid size-4 place-items-center rounded-xs outline-none after:absolute after:-inset-3 hover:bg-primary/20 focus-visible:ring-3 focus-visible:ring-focus-ring"
-            >
-              <X className="size-3" />
-            </button>
-          </span>
+          <StatusChip icon={<InfinityIcon className="size-3.5" aria-hidden />} label={t("Generating forever")} dismissLabel={t("Stop generating forever")} onDismiss={() => dispatchRun(tab, { type: "forever", on: false })} className="bg-primary/12 text-primary" btn="hover:bg-primary/20" />
         ) : null}
         {run.repeatLeft > 0 ? (
-          <span className="inline-flex items-center gap-1 rounded-sm bg-muted py-0.5 pr-0.5 pl-1.5">
-            <Repeat className="size-3.5" aria-hidden />
-            {t("{{count}} more runs", { count: run.repeatLeft })}
-            <button
-              type="button"
-              aria-label={t("Cancel the remaining runs")}
-              onClick={() => dispatchRun(tab, { type: "stop-repeats" })}
-              className="relative grid size-4 place-items-center rounded-xs outline-none after:absolute after:-inset-3 hover:bg-foreground/10 focus-visible:ring-3 focus-visible:ring-focus-ring"
-            >
-              <X className="size-3" />
-            </button>
-          </span>
+          <StatusChip icon={<Repeat className="size-3.5" aria-hidden />} label={t("{{count}} more runs", { count: run.repeatLeft })} dismissLabel={t("Cancel the remaining runs")} onDismiss={() => dispatchRun(tab, { type: "stop-repeats" })} className="bg-muted" btn="hover:bg-foreground/10" />
         ) : null}
       </div>
     </div>
+  )
+}
+
+function StatusChip({ icon, label, dismissLabel, onDismiss, className, btn }: { icon: React.ReactNode; label: string; dismissLabel: string; onDismiss: () => void; className: string; btn: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-1 rounded-sm py-0.5 pr-0.5 pl-1.5", className)}>
+      {icon}
+      {label}
+      <button type="button" aria-label={dismissLabel} onClick={onDismiss} className={cn("relative grid size-4 place-items-center rounded-xs outline-none after:absolute after:-inset-3 focus-visible:ring-3 focus-visible:ring-focus-ring", btn)}>
+        <X className="size-3" />
+      </button>
+    </span>
   )
 }
 

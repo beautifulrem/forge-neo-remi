@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { signInError } from "./session-actions"
-import { documentTitle } from "@/app/document-title"
+import { documentTitle } from "@/app/route-title"
 
 function SignInForm({ expired, onSignedIn }: { expired: boolean; onSignedIn: (user: string) => void }) {
   const { t } = useTranslation()

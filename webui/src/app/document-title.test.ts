@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import html from "../../index.html?raw"
-import { APP_TITLE, documentTitle } from "./document-title"
+import { APP_TITLE, documentTitle } from "./route-title"
 
 // The page said "Remi WebUI" until the app set "Generate · Remi": one name, before and after
 describe("document title", () => {

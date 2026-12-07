@@ -1,7 +1,7 @@
 /** Confirms "Reset all parameters" when it would discard prompt text, source images or a kept appearance, language or pane size (see `requestReset`). */
 import { useTranslation } from "react-i18next"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
-import { resetAll, useResetRequest } from "./reset-request"
+import { resetAll, useResetRequest } from "./ui-reset"
 
 export function ResetFormDialog() {
   const { t } = useTranslation()

@@ -4,7 +4,7 @@
  */
 import type { ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { useHeaderSlotTarget } from "./header-slot-store"
+import { useHeaderSlotTarget } from "./commands"
 
 export function HeaderSlot({ children }: { children: ReactNode }) {
   const element = useHeaderSlotTarget((s) => s.element)

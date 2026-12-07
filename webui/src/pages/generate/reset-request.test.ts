@@ -1,51 +1,47 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useAppearance } from "@/lib/theme"
+import { getFormStore } from "@/ui/form-store"
 
-const helpers = vi.hoisted(() => ({ resetForm: vi.fn(), resetLosesWork: vi.fn() }))
-vi.mock("./run-helpers", () => helpers)
-const ui = vi.hoisted(() => ({ hasStoredPreferences: vi.fn(), resetPreferences: vi.fn() }))
-vi.mock("./ui-reset", () => ui)
+const actions = vi.hoisted(() => ({ resetOwners: vi.fn() }))
+vi.mock("@/ui/actions", async (orig) => ({ ...(await orig<typeof import("@/ui/actions")>()), ...actions }))
 
-const { requestReset, resetAll, useResetRequest } = await import("./reset-request")
+const { requestReset, resetAll, resetPreferences, useResetRequest } = await import("./ui-reset")
 
 describe("requestReset", () => {
   beforeEach(() => {
-    helpers.resetForm.mockReset()
-    helpers.resetLosesWork.mockReset()
-    ui.hasStoredPreferences.mockReset().mockReturnValue(false)
-    ui.resetPreferences.mockReset()
+    actions.resetOwners.mockReset()
+    localStorage.clear()
+    resetPreferences()
+    getFormStore("txt2img").setState({ values: { core: {} }, defaults: { core: { prompt: "" } } })
+    getFormStore("img2img").setState({ values: { core: {} }, defaults: { core: { prompt: "" } } })
     useResetRequest.setState({ tab: null })
   })
 
   it("resets at once when nothing would be lost", () => {
-    helpers.resetLosesWork.mockReturnValue(false)
     requestReset("txt2img")
-    expect(helpers.resetLosesWork).toHaveBeenCalledWith("txt2img")
-    expect(helpers.resetForm).toHaveBeenCalledWith("txt2img")
-    // the theme, language and pane sizes go with the form (docs/remi-webui/usage.md, "Where Data Is Stored")
-    expect(ui.resetPreferences).toHaveBeenCalledOnce()
+    expect(actions.resetOwners).toHaveBeenCalledWith(expect.objectContaining({ tab: "txt2img" }), ["core"])
     expect(useResetRequest.getState().tab).toBeNull()
   })
 
   it("asks first when prompts or images would be lost", () => {
-    helpers.resetLosesWork.mockReturnValue(true)
+    getFormStore("img2img").setState({ values: { core: { prompt: "a cat" } } })
     requestReset("img2img")
-    expect(helpers.resetForm).not.toHaveBeenCalled()
-    expect(ui.resetPreferences).not.toHaveBeenCalled()
+    expect(actions.resetOwners).not.toHaveBeenCalled()
     expect(useResetRequest.getState().tab).toBe("img2img")
   })
 
   it("asks first when a chosen theme, language or pane size would be lost", () => {
-    helpers.resetLosesWork.mockReturnValue(false)
-    ui.hasStoredPreferences.mockReturnValue(true)
+    useAppearance.setState({ themeChosen: true, theme: "light" })
     requestReset("txt2img")
-    expect(helpers.resetForm).not.toHaveBeenCalled()
-    expect(ui.resetPreferences).not.toHaveBeenCalled()
+    expect(actions.resetOwners).not.toHaveBeenCalled()
     expect(useResetRequest.getState().tab).toBe("txt2img")
+    expect(useAppearance.getState().themeChosen).toBe(true)
   })
 
   it("resets the form and the browser's preferences together once confirmed", () => {
+    useAppearance.setState({ themeChosen: true, theme: "light" })
     resetAll("img2img")
-    expect(helpers.resetForm).toHaveBeenCalledWith("img2img")
-    expect(ui.resetPreferences).toHaveBeenCalledOnce()
+    expect(actions.resetOwners).toHaveBeenCalledWith(expect.objectContaining({ tab: "img2img" }), ["core"])
+    expect(useAppearance.getState().themeChosen).toBe(false)
   })
 })

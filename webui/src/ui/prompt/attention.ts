@@ -118,3 +118,63 @@ export function editAttention(
   }
   return { text, from: start, to: end }
 }
+
+/** Alt+←/→ moves the comma-separated tag(s) under the selection one position left or right. */
+export function moveTags(text: string, from: number, to: number, direction: -1 | 1): Edit | null {
+  const start = Math.min(from, to)
+  const end = Math.max(from, to)
+  const items = text.split(",")
+  const indexStart = (text.slice(0, start).match(/,/g) ?? []).length
+  const indexEnd = (text.slice(0, end).match(/,/g) ?? []).length
+  const range = indexEnd - indexStart + 1
+  if (direction === -1 && indexStart > 0) {
+    items.splice(indexStart - 1, 0, ...items.splice(indexStart, range))
+    return {
+      text: items.join(","),
+      from: items.slice(0, indexStart - 1).join(",").length + (indexStart === 1 ? 0 : 1),
+      to: items.slice(0, indexEnd).join(",").length,
+    }
+  }
+  if (direction === 1 && indexEnd < items.length - 1) {
+    items.splice(indexStart + 1, 0, ...items.splice(indexStart, range))
+    return {
+      text: items.join(","),
+      from: items.slice(0, indexStart + 1).join(",").length + 1,
+      to: items.slice(0, indexEnd + 2).join(",").length,
+    }
+  }
+  return null
+}
+
+export type PromptKeyOptions = { attention: AttentionOptions; move: boolean }
+
+/** Prompt-editing options from the server's settings (keyedit_*), with A1111 defaults. */
+export function keyOptionsFrom(options: Record<string, unknown> | undefined): PromptKeyOptions {
+  const o = options ?? {}
+  const num = (key: string, fallback: number) => (typeof o[key] === "number" ? (o[key] as number) : fallback)
+  return {
+    attention: {
+      precisionAttention: num("keyedit_precision_attention", DEFAULT_ATTENTION_OPTIONS.precisionAttention),
+      precisionExtra: num("keyedit_precision_extra", DEFAULT_ATTENTION_OPTIONS.precisionExtra),
+      delimiters: typeof o.keyedit_delimiters === "string" ? o.keyedit_delimiters : DEFAULT_ATTENTION_OPTIONS.delimiters,
+      whitespaceDelimiters: Array.isArray(o.keyedit_delimiters_whitespace)
+        ? (o.keyedit_delimiters_whitespace as string[])
+        : DEFAULT_ATTENTION_OPTIONS.whitespaceDelimiters,
+    },
+    move: o.keyedit_move !== false,
+  }
+}
+
+/** The smallest single replacement turning `before` into `after`. */
+export function minimalChange(before: string, after: string) {
+  let start = 0
+  const max = Math.min(before.length, after.length)
+  while (start < max && before.charCodeAt(start) === after.charCodeAt(start)) start++
+  let endBefore = before.length
+  let endAfter = after.length
+  while (endBefore > start && endAfter > start && before.charCodeAt(endBefore - 1) === after.charCodeAt(endAfter - 1)) {
+    endBefore--
+    endAfter--
+  }
+  return { from: start, to: endBefore, insert: after.slice(start, endAfter) }
+}

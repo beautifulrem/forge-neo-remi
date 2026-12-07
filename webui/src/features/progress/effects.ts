@@ -4,6 +4,7 @@
  * while the page is not in front.
  */
 import { useEffect } from "react"
+import { create } from "zustand"
 import { clientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
 import { keys, queryClient } from "@/api/queries"
@@ -11,6 +12,7 @@ import type { Bootstrap } from "@/api/types"
 import type { RunningJob } from "@/api/progress"
 import { progressFraction } from "@/api/progress"
 import { i18n, t } from "@/i18n"
+import type { GenerateTab } from "./run-controller"
 
 type WakeLockSentinelLike = { release: () => Promise<void>; released?: boolean }
 type WakeLockLike = { request: (type: "screen") => Promise<WakeLockSentinelLike> }
@@ -116,4 +118,15 @@ export function notifyResults(images: number) {
 
 export function notificationsAvailable(): boolean {
   return typeof Notification !== "undefined"
+}
+
+/** Generate tabs currently showing progress over the stage (so GenerateBar avoids duplicating it). */
+export const useStageOverlay = create<Partial<Record<GenerateTab, number>>>(() => ({}))
+
+/** Marks `tab`'s stage as showing its progress while the calling component is mounted. */
+export function useShowsStageProgress(tab: GenerateTab) {
+  useEffect(() => {
+    useStageOverlay.setState((s) => ({ [tab]: (s[tab] ?? 0) + 1 }))
+    return () => useStageOverlay.setState((s) => ({ [tab]: Math.max(0, (s[tab] ?? 0) - 1) }))
+  }, [tab])
 }

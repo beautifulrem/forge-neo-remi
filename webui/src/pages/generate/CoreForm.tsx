@@ -14,7 +14,7 @@ import { panelClass, panelTitleClass, usePanelDepth } from "@/ui/layout/panel"
 import { RenderNode } from "@/ui/Renderer"
 import type { Node } from "@/ui/schema"
 import type { BlockKind, CuratedForm } from "./curate"
-import { usePasteSize } from "./size-hooks"
+import { usePasteSize } from "./size"
 import { SizeTools } from "./SizeTools"
 
 export function Card({ title, actions, children, className, onPaste }: { title: string; actions?: ReactNode; children: ReactNode; className?: string; onPaste?: (event: React.ClipboardEvent) => void }) {

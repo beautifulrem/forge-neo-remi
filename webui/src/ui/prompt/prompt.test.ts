@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { editAttention } from "./attention"
-import { keyOptionsFrom, minimalChange } from "./editing"
-import { moveTags } from "./reorder"
+import { editAttention, keyOptionsFrom, minimalChange, moveTags } from "./attention"
 
 /**
  * Runs an edit on text whose cursor is marked `|` or selection `«…»`; the

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { parseStatus } from "./status-text"
+import { parseStatus } from "./image-ref"
 
 describe("parseStatus", () => {
   it("turns a leading status emoji into a tone", () => {

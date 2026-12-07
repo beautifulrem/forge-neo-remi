@@ -14,8 +14,7 @@ import { cn } from "@/lib/utils"
 import { errorTextId } from "@/ui/a11y"
 import { FieldCheck } from "@/ui/Field"
 import { useFormState } from "@/ui/hooks"
-import { ASPECTS, aspectSize, matchAspect, parseSize } from "./size"
-import { useSetSize } from "./size-hooks"
+import { ASPECTS, aspectSize, matchAspect, parseSize, useSetSize } from "./size"
 
 export function SizeTools({ className }: { className?: string }) {
   const { t } = useTranslation()

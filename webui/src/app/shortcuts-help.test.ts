@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { onShortcutsKey, useShortcutsHelp } from "./shortcuts-help"
+import { onShortcutsKey, useShortcutsHelp } from "./commands"
 
 function press(target: EventTarget, init: KeyboardEventInit = { key: "?" }) {
   const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })

@@ -38,3 +38,21 @@ export function toImageRef(item: unknown): ImageRef | null {
   }
   return null
 }
+
+export type StatusTone = "success" | "info" | "warning" | "error"
+
+const STATUS_MARKERS: readonly [string, StatusTone][] = [
+  ["✅", "success"], ["✔️", "success"], ["✔", "success"], ["✓", "success"], ["🟢", "success"],
+  ["⚪", "info"], ["⚫", "info"], ["🔵", "info"], ["ℹ️", "info"], ["ℹ", "info"], ["⏳", "info"],
+  ["⚠️", "warning"], ["⚠", "warning"], ["🟡", "warning"], ["🟠", "warning"],
+  ["❌", "error"], ["❗", "error"], ["⛔", "error"], ["🔴", "error"], ["✖", "error"], ["✗", "error"],
+]
+
+/** Tone of a status line's leading emoji marker, and the text without it. */
+export function parseStatus(text: string): { tone: StatusTone | null; text: string } {
+  const trimmed = text.trimStart()
+  for (const [marker, tone] of STATUS_MARKERS) {
+    if (trimmed.startsWith(marker)) return { tone, text: trimmed.slice(marker.length).replace(/^[\s️]+/, "") }
+  }
+  return { tone: null, text }
+}

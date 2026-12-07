@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { formatShortcut } from "@/app/commands"
 import { i18n } from "@/i18n"
-import { placeholderText } from "./placeholder"
+import { placeholderText } from "./a11y"
 
 describe("placeholderText", () => {
   it("names the generate shortcuts the way the Generate button does", () => {

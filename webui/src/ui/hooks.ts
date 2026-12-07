@@ -9,7 +9,6 @@ import { showToast } from "@/lib/toast"
 import { describedBy, hintRef } from "./a11y"
 import { runAction, runChangeEffects } from "./actions"
 import { evaluate } from "./conditions"
-import { useFallbackName } from "./fallback-name"
 import { type FormState, type FormStore, isModified, type Override } from "./form-store"
 import { flushPendingWrites, hasPendingWrites } from "./pending-writes"
 import type { Condition, InputNode } from "./schema"
@@ -27,6 +26,19 @@ export const EnabledContext = createContext<boolean>(true)
 export const InactiveContext = createContext<boolean>(false)
 /** `undefined`: no provider (seed inputs fall back to the form's last result). */
 export const SeedSourceContext = createContext<string | null | undefined>(undefined)
+/** The translated title of the nearest titled section or group (fallback accessible name). */
+export const ContainerTitleContext = createContext<string | null>(null)
+
+/** "extra_options" → "Extra options" (fallback outside any titled container). */
+export function readableName(name: string): string {
+  const words = name.replace(/[_-]+/g, " ").trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+export function useFallbackName(name: string): string {
+  const { t: translate } = useTranslation()
+  return use(ContainerTitleContext) || translate(readableName(name))
+}
 
 export function useForm(): FormContextValue {
   const ctx = use(FormContext)

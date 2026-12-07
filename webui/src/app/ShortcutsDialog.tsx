@@ -8,8 +8,7 @@ import { useClientOption } from "@/api/app-options"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { isMac } from "@/lib/platform"
-import { formatShortcut } from "./commands"
-import { useShortcutsHelp } from "./shortcuts-help"
+import { formatShortcut, useShortcutsHelp } from "./commands"
 
 type Entry = {
   label: string

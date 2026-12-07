@@ -9,7 +9,7 @@ import { loadSchema } from "./use-form-loader"
 const effects = vi.hoisted(() => ({ runChangeEffects: vi.fn() }))
 vi.mock("@/ui/actions", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/ui/actions")>()), ...effects }))
 
-const { usePasteSize, useSetSize } = await import("./size-hooks")
+const { usePasteSize, useSetSize } = await import("./size")
 
 let store: FormStore
 

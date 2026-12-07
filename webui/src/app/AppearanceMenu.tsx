@@ -23,7 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { localeName, toBcp47, useLocale } from "@/i18n"
 import { ACCENTS, type Accent, type Density, type Theme, useAppearance } from "@/lib/theme"
 import { cn } from "@/lib/utils"
-import { useShortcutsHelp } from "./shortcuts-help"
+import { useShortcutsHelp } from "./commands"
 
 const THEME_OPTIONS = [
   { value: "light", label: "Light", icon: Sun },

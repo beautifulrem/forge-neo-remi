@@ -8,7 +8,7 @@ import { VIEWER_KEYS } from "@/features/lightbox/zoom"
 import { IDLE, type RunEvent, reduce, type RunState } from "@/features/progress/run-machine"
 import zhCN from "@/locales/zh-CN.json"
 import ShortcutsDialog from "./ShortcutsDialog"
-import { useShortcutsHelp } from "./shortcuts-help"
+import { useShortcutsHelp } from "./commands"
 
 function openWith(ctrlEnterInterrupt: boolean) {
   const app = structuredClone(bootstrap)

@@ -9,8 +9,7 @@ import { wireSessionResults } from "@/features/gallery/session-store"
 import { useProgressTitle, useWakeLock } from "@/features/progress/effects"
 import { restoreRuns, wireRunSync } from "@/features/progress/restore"
 import { dispatchRun, type GenerateTab, useRuns, wireRunControllers } from "@/features/progress/run-controller"
-import { useOwnRunningJob } from "./hooks"
-import { requestReset } from "./reset-request"
+import { requestReset, useOwnRunningJob } from "./ui-reset"
 
 /** Wires the module-level services once and keeps the window state (title, wake lock) in sync. */
 export function useGenerateRuntime(tab: GenerateTab) {

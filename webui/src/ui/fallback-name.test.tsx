@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import { createFormStore } from "./form-store"
-import { readableName } from "./fallback-name"
+import { readableName } from "./hooks"
 import { TabForm } from "@/test/schema-form"
 import type { Node, OwnerDefaults } from "./schema"
 

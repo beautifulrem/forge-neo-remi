@@ -3,15 +3,11 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useKeyboardHints } from "@/lib/use-media-query"
 import { PromptDecorators } from "@/features/prompt-editor/PromptDecorators"
-import type { PromptEditorHandle } from "@/features/prompt-editor/PromptEditor"
+import { LazyPromptEditor as PromptEditor, type PromptEditorHandle } from "@/features/prompt-editor"
+import { placeholderText } from "../a11y"
 import { FormContext, useFieldParam } from "../hooks"
 import { ParamField } from "../Field"
-import { placeholderText } from "../placeholder"
 import type { TextNode } from "../schema"
-import { retryableLazy } from "@/lib/retryable-lazy"
-
-// CodeMirror is a separate chunk, fetched when the first prompt field mounts.
-const PromptEditor = retryableLazy(() => import("../prompt/PromptEditor"))
 
 const LINE_HEIGHT_REM = 1.25
 

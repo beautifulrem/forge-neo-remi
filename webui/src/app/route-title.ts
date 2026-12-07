@@ -7,6 +7,13 @@
 import { type Route, routeKey } from "./router"
 import { BUILTIN_NAV, type NavItem } from "./routes"
 
+export const APP_TITLE = "Remi"
+
+/** The window title of a page (`page`: its name, already translated). */
+export function documentTitle(page: string): string {
+  return `${page} · ${APP_TITLE}`
+}
+
 export function routeTitle(route: Route, nav: NavItem[]): string {
   if (route.name === "generate") return "Generate"
   if (route.name === "not-found") return "Not found"

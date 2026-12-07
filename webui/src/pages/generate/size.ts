@@ -1,4 +1,8 @@
-/** Image size helpers: aspect presets at a pixel budget, and "W x H" text. */
+/** Image size helpers and hooks: aspect presets at a pixel budget, "W x H" text, and form writes. */
+import type { ClipboardEvent } from "react"
+import { runChangeEffects } from "@/ui/actions"
+import { useForm } from "@/ui/hooks"
+import type { SliderNode } from "@/ui/schema"
 
 export type Dimensions = { width: number; height: number }
 
@@ -49,4 +53,35 @@ export function parseSize(text: string): Dimensions | null {
   const width = Number(match[1])
   const height = Number(match[2])
   return width > 0 && height > 0 ? { width, height } : null
+}
+
+/** Sets core width/height as a user edit (clamped to the sliders; runs their on_change). */
+export function useSetSize() {
+  const { store, formId } = useForm()
+  return (size: Dimensions) => {
+    const state = store.getState()
+    const nodes = state.index.inputs.get("core")
+    if (!nodes?.has("width") || !nodes.has("height")) return
+    const clampTo = (name: "width" | "height", value: number) => {
+      const node = nodes.get(name) as SliderNode | undefined
+      const override = state.overrides.core?.[name]
+      const min = override?.minimum ?? node?.minimum ?? 64
+      const max = override?.maximum ?? node?.maximum ?? 4096
+      return Math.min(max, Math.max(min, Math.round(value)))
+    }
+    state.setValues("core", { width: clampTo("width", size.width), height: clampTo("height", size.height) })
+    runChangeEffects({ store, tab: formId }, "core", ["width", "height"])
+  }
+}
+
+/** Handles pasted "W x H" text into non-prompt fields. */
+export function usePasteSize() {
+  const setSize = useSetSize()
+  return (event: ClipboardEvent) => {
+    if ((event.target as HTMLElement).closest("[data-slot=prompt-editor], textarea")) return
+    const size = parseSize(event.clipboardData.getData("text"))
+    if (!size) return
+    event.preventDefault()
+    setSize(size)
+  }
 }

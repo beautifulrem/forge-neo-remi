@@ -18,15 +18,14 @@ import { cn } from "@/lib/utils"
 import { selectedItem, useSession } from "@/features/gallery/session-store"
 import { formatShortcut } from "@/app/commands"
 import { ExposureSheet } from "@/features/progress/ExposureSheet"
-import { formatEta, stepText } from "@/features/progress/effects"
+import { formatEta, stepText, useShowsStageProgress } from "@/features/progress/effects"
 import type { GenerateTab } from "@/features/progress/run-controller"
-import { useShowsStageProgress } from "@/features/progress/stage-overlay"
 import { ResultActions } from "@/features/send-to/ResultActions"
 import { Img2imgStage } from "@/canvas/img2img/lazy"
 import { getFormStore } from "@/ui/form-store"
 import { retryableLazy } from "@/lib/retryable-lazy"
-import { useOwnRunningJob } from "./hooks"
 import { LivePreview } from "./LivePreview"
+import { useOwnRunningJob } from "./ui-reset"
 import { viewfinderMetrics } from "./viewfinder"
 
 const InfotextPanel = retryableLazy(() => import("@/features/infotext/InfotextPanel").then((m) => ({ default: m.InfotextPanel })))
@@ -105,13 +104,16 @@ function EmptyViewfinder({ tab, waiting }: { tab: GenerateTab; waiting: boolean 
           }}
           className="relative flex max-h-full max-w-full items-center justify-center"
         >
-          {/* Faint framing hairline */}
+          {/* Faint framing hairline & four L-shaped architectural darkroom crop marks */}
           <span aria-hidden className="pointer-events-none absolute inset-0 border border-border/75" />
-          {/* Four crisp L-shaped architectural darkroom crop marks */}
-          <span aria-hidden className="pointer-events-none absolute -top-px -left-px size-3 border-t-[1.5px] border-l-[1.5px] border-foreground/45" />
-          <span aria-hidden className="pointer-events-none absolute -top-px -right-px size-3 border-t-[1.5px] border-r-[1.5px] border-foreground/45" />
-          <span aria-hidden className="pointer-events-none absolute -bottom-px -left-px size-3 border-b-[1.5px] border-l-[1.5px] border-foreground/45" />
-          <span aria-hidden className="pointer-events-none absolute -bottom-px -right-px size-3 border-b-[1.5px] border-r-[1.5px] border-foreground/45" />
+          {[
+            "-top-px -left-px border-t-[1.5px] border-l-[1.5px]",
+            "-top-px -right-px border-t-[1.5px] border-r-[1.5px]",
+            "-bottom-px -left-px border-b-[1.5px] border-l-[1.5px]",
+            "-bottom-px -right-px border-b-[1.5px] border-r-[1.5px]",
+          ].map((corner) => (
+            <span key={corner} aria-hidden className={`pointer-events-none absolute size-3 border-foreground/45 ${corner}`} />
+          ))}
           {/* Optical center registration crosshair */}
           <span aria-hidden className="pointer-events-none relative size-3.5 opacity-30">
             <span className="absolute top-1/2 left-0 h-px w-full -translate-y-1/2 bg-foreground" />
