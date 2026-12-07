@@ -8,10 +8,7 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
-from backend.patcher.clip import CLIP
-from backend.patcher.unet import UnetPatcher
-from backend.patcher.vae import VAE
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.text_processing.flux3_engine import Flux3TextEngine
 from modules.shared import opts
 
@@ -24,21 +21,11 @@ class Flux3(ForgeDiffusionEngine):
     samples at CFG 1 in ~16 steps and embeds each step's target time."""
 
     matched_guesses = [model_list.Flux3Klein]
+    _primary_text_engine_attr = "text_processing_engine_qwen"
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-
-        clip = CLIP(model_dict={"qwen3vl_4b": huggingface_components["text_encoder"]}, tokenizer_dict={"qwen3vl_4b": huggingface_components["tokenizer"]})
-        vae = VAE(model=huggingface_components["vae"], is_flux2=True)
-        k_predictor = self._get_predictor()
-        unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
-
-        self.text_processing_engine_qwen = Flux3TextEngine(text_encoder=clip.cond_stage_model.qwen3vl_4b, tokenizer=clip.tokenizer.qwen3vl_4b)
-
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
+        self._init_single_encoder(estimated_config, huggingface_components, clip_key="qwen3vl_4b", text_engine_cls=Flux3TextEngine, vae_kwargs={"is_flux2": True})
         self.is_flux3_engine = True
         self.is_flux3_distilled = bool(getattr(huggingface_components["transformer"], "flow_map", False))
 
@@ -50,20 +37,13 @@ class Flux3(ForgeDiffusionEngine):
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-
         if not prompt.is_negative_prompt:
-            if not opts.flux3_do_reference:
-                dynamic_args.ref_latents.clear()
-            else:
+            if opts.flux3_do_reference:
                 dynamic_args.ref_latents = self.references()
                 self.ini_latent = None
-
+            else:
+                dynamic_args.ref_latents.clear()
         return self.text_processing_engine_qwen(prompt)
-
-    @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        token_count = len(self.text_processing_engine_qwen.tokenize(prompt))
-        return token_count, max(999, token_count)
 
     @torch.inference_mode()
     def encode_first_stage(self, x: torch.Tensor):

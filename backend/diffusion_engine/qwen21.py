@@ -10,38 +10,19 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.image_resize import resize_reference
-from backend.patcher.clip import CLIP
-from backend.patcher.unet import UnetPatcher
-from backend.patcher.vae import VAE
 from backend.text_processing.qwen_image_21_engine import Qwen3VL8BEngine
 from modules import shared
 
 
 class QwenImage21(ForgeDiffusionEngine):
     matched_guesses = [model_list.QwenImage21]
+    _primary_text_engine_attr = "text_processing_engine_qwen"
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-
-        clip = CLIP(model_dict={"qwen3vl_8b": huggingface_components["text_encoder"]}, tokenizer_dict={"qwen3vl_8b": huggingface_components["tokenizer"]})
-
-        vae = VAE(model=huggingface_components["vae"], is_qwen21=True)
-
-        k_predictor = self._get_predictor()
-
-        unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
-
-        self.text_processing_engine_qwen = Qwen3VL8BEngine(
-            text_encoder=clip.cond_stage_model.qwen3vl_8b,
-            tokenizer=clip.tokenizer.qwen3vl_8b,
-        )
-
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
+        self._init_single_encoder(estimated_config, huggingface_components, clip_key="qwen3vl_8b", text_engine_cls=Qwen3VL8BEngine, vae_kwargs={"is_qwen21": True})
         self.is_qwen21_engine = True
         self.use_dynamic_shifting = bool(estimated_config.sampling_settings.get("use_dynamic_shifting", True))
         self._vision_cache: tuple[tuple, list[torch.Tensor], list[torch.Tensor]] | None = None
@@ -126,11 +107,6 @@ class QwenImage21(ForgeDiffusionEngine):
         return (rgb, _latent)
 
     @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        token_count = len(self.text_processing_engine_qwen.tokenize(prompt))
-        return token_count, max(999, token_count)
-
-    @torch.inference_mode()
     def encode_first_stage(self, x: torch.Tensor):
         if x.size(1) == 1:
             x = x.expand(-1, 3, -1, -1)
@@ -139,8 +115,4 @@ class QwenImage21(ForgeDiffusionEngine):
 
         # A Fun ControlNet-Union unit turns this off for its job (dit_control_patch.turn_off_init_image_reference):
         # the img2img image as an edit reference made the job an edit that the control could not steer
-        if shared.opts.qwen21_do_reference and not getattr(self, "init_image_reference_off", False):
-            self.store_reference(x[:1].movedim(1, -1).mul(0.5).add(0.5).cpu())
-
-        if not dynamic_args.is_referencing:
-            return super().encode_first_stage(x)
+        return self._encode_first_stage_pixel_ref(x, bool(shared.opts.qwen21_do_reference and not getattr(self, "init_image_reference_off", False)))

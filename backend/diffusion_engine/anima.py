@@ -9,7 +9,7 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.patcher.clip import CLIP
 from backend.patcher.unet import UnetPatcher
 from backend.patcher.vae import VAE
@@ -69,10 +69,7 @@ class Anima(ForgeDiffusionEngine):
         )
         self.is_anima_semantic = qwen35 is not None
 
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
+        self._attach_forge_objects(unet=unet, clip=clip, vae=vae)
         self.is_wan = True
         self.use_shift = True
 
@@ -81,14 +78,10 @@ class Anima(ForgeDiffusionEngine):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
 
         if not prompt.is_negative_prompt:
-            if not opts.anima_do_reference:
-                dynamic_args.ref_latents.clear()
+            if opts.anima_do_reference:
+                dynamic_args.ref_latents = self._consume_references()
             else:
-                _references = [*self.ref_latents]
-                if self.ini_latent is not None:
-                    _references.insert(0, self.ini_latent)
-                    self.ini_latent = None
-                dynamic_args.ref_latents = _references.copy()
+                dynamic_args.ref_latents.clear()
 
         engine = self.text_processing_engine_anima
         # modules.anima_support.native_text_encoding: extra prompts (Regional, Artist Mixer)

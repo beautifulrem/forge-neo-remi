@@ -90,10 +90,12 @@ def test_flux3_and_fibo_diffusion_engines_lifecycle(monkeypatch):
         def tokenize(self, text):
             return text.split()
 
+    from backend.diffusion_engine import base as engine_base
+
+    monkeypatch.setattr(engine_base, "_CLIP", lambda **kw: fake_clip)
+    monkeypatch.setattr(engine_base, "_VAE", lambda **kw: fake_vae)
+    monkeypatch.setattr(engine_base._UnetPatcher, "from_model", lambda **kw: fake_unet)
     for mod in (flux3_engine_mod, fibo_engine_mod):
-        monkeypatch.setattr(mod, "CLIP", lambda **kw: fake_clip)
-        monkeypatch.setattr(mod, "VAE", lambda **kw: fake_vae)
-        monkeypatch.setattr(mod.UnetPatcher, "from_model", lambda **kw: fake_unet)
         monkeypatch.setattr(mod.memory_management, "load_model_gpu", lambda _m: None)
     monkeypatch.setattr(flux3_engine_mod, "Flux3TextEngine", FakeTextEngine)
     monkeypatch.setattr(fibo_engine_mod, "Fibo2TextEngine", FakeTextEngine)

@@ -12,10 +12,7 @@ from PIL import Image
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
-from backend.patcher.clip import CLIP
-from backend.patcher.unet import UnetPatcher
-from backend.patcher.vae import VAE
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.text_processing.qwen_image_engine import Qwen25VL7BEngine
 
 
@@ -104,28 +101,12 @@ def resize_lanczos(samples: torch.Tensor, height: int, width: int) -> torch.Tens
 
 class QwenImage(ForgeDiffusionEngine):
     matched_guesses = [model_list.QwenImage]
+    _primary_text_engine_attr = "text_processing_engine_qwen"
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-
-        clip = CLIP(model_dict={"qwen25_7b": huggingface_components["text_encoder"]}, tokenizer_dict={"qwen25_7b": huggingface_components["tokenizer"]})
-
-        vae = VAE(model=huggingface_components["vae"], is_wan=True)
-
-        k_predictor = self._get_predictor()
-
-        unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
+        unet = self._init_single_encoder(estimated_config, huggingface_components, clip_key="qwen25_7b", text_engine_cls=Qwen25VL7BEngine, vae_kwargs={"is_wan": True})
         unet.set_model_sampler_post_cfg_function(true_cfg_norm)  # Remi: diffusers' true-CFG rescale
-
-        self.text_processing_engine_qwen = Qwen25VL7BEngine(
-            text_encoder=clip.cond_stage_model.qwen25_7b,
-            tokenizer=clip.tokenizer.qwen25_7b,
-        )
-
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
         self.is_wan = True
 
     def set_shift(self, shift: float, *args, **kwargs):
@@ -144,9 +125,7 @@ class QwenImage(ForgeDiffusionEngine):
     def get_learned_conditioning(self, prompt: "SdConditioning"):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
 
-        _references = [*self.ref_latents]
-        if self.ini_latent is not None:
-            _references.insert(0, self.ini_latent)
+        _references = self._get_references()
 
         if prompt.is_negative_prompt:
             # Remi: the negative prompt sees the same images in the same template, as QwenImageEditPlusPipeline's
@@ -181,11 +160,6 @@ class QwenImage(ForgeDiffusionEngine):
         return self.text_processing_engine_qwen([prefix + item for item in prompts], images=images_vl, vision_in_template=single)
 
     @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        token_count = len(self.text_processing_engine_qwen.tokenize(prompt))
-        return token_count, max(999, token_count)
-
-    @torch.inference_mode()
     def encode_vision(self, image: torch.Tensor, i: int, single: bool = False, latent: bool = True) -> tuple[torch.Tensor, torch.Tensor | None, str]:
         # Remi: sizes and resampling of QwenImageEditPlusPipeline: the text encoder sees the image at 384x384 pixels'
         # area, the VAE at 1024x1024's (sides rounded to 32, the reference size limit applied), both resized with
@@ -210,8 +184,4 @@ class QwenImage(ForgeDiffusionEngine):
 
     @torch.inference_mode()
     def encode_first_stage(self, x: torch.Tensor):
-        if dynamic_args.edit:
-            self.store_reference(x[:1].movedim(1, -1).mul(0.5).add(0.5).cpu())
-
-        if not dynamic_args.is_referencing:
-            return super().encode_first_stage(x)
+        return self._encode_first_stage_pixel_ref(x, bool(dynamic_args.edit))

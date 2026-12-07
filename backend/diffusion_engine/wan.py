@@ -3,11 +3,8 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.image_resize import adaptive_resize, resize_reference
-from backend.patcher.clip import CLIP
-from backend.patcher.unet import UnetPatcher
-from backend.patcher.vae import VAE
 from backend.text_processing.wan_engine import UMT5XXLEngine
 from backend.utils import resize_to_batch_size
 
@@ -18,27 +15,12 @@ refiner_shift: float = None
 
 class Wan(ForgeDiffusionEngine):
     matched_guesses = [model_list.WAN21_T2V, model_list.WAN21_I2V]
+    _primary_text_engine_attr = "text_processing_engine_t5"
+    _ui_prompt_min_tokens = 510
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-
-        clip = CLIP(model_dict={"umt5xxl": huggingface_components["text_encoder"]}, tokenizer_dict={"umt5xxl": huggingface_components["tokenizer"]})
-
-        vae = VAE(model=huggingface_components["vae"], is_wan=True)
-
-        k_predictor = self._get_predictor()
-
-        unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
-
-        self.text_processing_engine_t5 = UMT5XXLEngine(
-            text_encoder=clip.cond_stage_model.umt5xxl,
-            tokenizer=clip.tokenizer.umt5xxl,
-        )
-
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
+        self._init_single_encoder(estimated_config, huggingface_components, clip_key="umt5xxl", text_engine_cls=UMT5XXLEngine, vae_kwargs={"is_wan": True})
         self.use_shift = True
         self.is_wan = True
 
@@ -70,11 +52,6 @@ class Wan(ForgeDiffusionEngine):
     def get_learned_conditioning(self, prompt: list[str]):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
         return self.text_processing_engine_t5(prompt)
-
-    @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        token_count = len(self.text_processing_engine_t5.tokenize(prompt))
-        return token_count, max(510, token_count)
 
     @torch.inference_mode()
     def image_to_video(self, length: int, latent_shape: list[int]):

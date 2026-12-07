@@ -8,39 +8,20 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.image_resize import resize_reference
 from backend.nn import krea2_edit
-from backend.patcher.clip import CLIP
-from backend.patcher.unet import UnetPatcher
-from backend.patcher.vae import VAE
 from backend.text_processing.krea2_engine import Qwen3VL4BEngine
 from modules.shared import opts
 
 
 class Krea2(ForgeDiffusionEngine):
     matched_guesses = [model_list.Krea2]
+    _primary_text_engine_attr = "text_processing_engine_qwen"
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-
-        clip = CLIP(model_dict={"qwen3vl_4b": huggingface_components["text_encoder"]}, tokenizer_dict={"qwen3vl_4b": huggingface_components["tokenizer"]})
-
-        vae = VAE(model=huggingface_components["vae"], is_wan=True)
-
-        k_predictor = self._get_predictor()
-
-        unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
-
-        self.text_processing_engine_qwen = Qwen3VL4BEngine(
-            text_encoder=clip.cond_stage_model.qwen3vl_4b,
-            tokenizer=clip.tokenizer.qwen3vl_4b,
-        )
-
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
+        self._init_single_encoder(estimated_config, huggingface_components, clip_key="qwen3vl_4b", text_engine_cls=Qwen3VL4BEngine, vae_kwargs={"is_wan": True})
         self.is_wan = True
         self.is_krea2_engine = True
         self._vision_cache: tuple[tuple, list[torch.Tensor], list[torch.Tensor]] | None = None
@@ -121,14 +102,5 @@ class Krea2(ForgeDiffusionEngine):
         return (_vision, _latent)
 
     @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        token_count = len(self.text_processing_engine_qwen.tokenize(prompt))
-        return token_count, max(999, token_count)
-
-    @torch.inference_mode()
     def encode_first_stage(self, x: torch.Tensor):
-        if opts.krea2_do_reference:
-            self.store_reference(x[:1].movedim(1, -1).mul(0.5).add(0.5).cpu())
-
-        if not dynamic_args.is_referencing:
-            return super().encode_first_stage(x)
+        return self._encode_first_stage_pixel_ref(x, bool(opts.krea2_do_reference))

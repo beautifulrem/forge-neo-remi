@@ -4,10 +4,7 @@ import torch
 from huggingface_guess import model_list
 
 from backend import memory_management
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
-from backend.patcher.clip import CLIP
-from backend.patcher.unet import UnetPatcher
-from backend.patcher.vae import VAE
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.text_processing.ernie_engine import Ministral3Engine
 
 _COND_CACHE_MAX = 8
@@ -19,30 +16,11 @@ class ErnieImage(ForgeDiffusionEngine):
     matched_guesses = [model_list.ErnieImage]
     is_ernie_engine = True
     license = "Apache-2.0"
+    _primary_text_engine_attr = "text_processing_engine_ministral"
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-        from backend.nn.dit_capabilities_ext import register_extended_dit_capabilities
-
-        register_extended_dit_capabilities()
-
-        clip = CLIP(model_dict={"ministral3": huggingface_components["text_encoder"]}, tokenizer_dict={"ministral3": huggingface_components["tokenizer"]})
-
-        vae = VAE(model=huggingface_components["vae"], is_flux2=True)
-
-        k_predictor = self._get_predictor()
-
-        unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
-
-        self.text_processing_engine_ministral = Ministral3Engine(
-            text_encoder=clip.cond_stage_model.ministral3,
-            tokenizer=clip.tokenizer.ministral3,
-        )
-
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
+        self._init_single_encoder(estimated_config, huggingface_components, clip_key="ministral3", text_engine_cls=Ministral3Engine, vae_kwargs={"is_flux2": True})
         self.use_shift = True
         self._cond_cache: OrderedDict[tuple[str, ...], list[torch.Tensor]] = OrderedDict()
 
@@ -63,8 +41,3 @@ class ErnieImage(ForgeDiffusionEngine):
         while len(self._cond_cache) > _COND_CACHE_MAX:
             self._cond_cache.popitem(last=False)
         return result
-
-    @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        token_count = len(self.text_processing_engine_ministral.tokenize(prompt))
-        return token_count, max(999, token_count)

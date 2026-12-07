@@ -1,5 +1,4 @@
 import hashlib
-from abc import abstractmethod
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -15,6 +14,9 @@ from backend import memory_management, utils
 from backend.args import dynamic_args
 from backend.misc.image_resize import resize_reference
 from backend.modules.k_prediction import PredictionDiscreteFlow, PredictionFlux
+from backend.patcher.clip import CLIP as _CLIP
+from backend.patcher.unet import UnetPatcher as _UnetPatcher
+from backend.patcher.vae import VAE as _VAE
 
 
 class ForgeObjects:
@@ -30,6 +32,8 @@ class ForgeObjects:
 
 class ForgeDiffusionEngine:
     matched_guesses = []
+    _primary_text_engine_attr: str = ""
+    _ui_prompt_min_tokens: int = 999
 
     def __init__(self, estimated_config: "BASE", huggingface_components: dict[str, "torch.nn.Module"]):
         huggingface_components["vae"].latent_format = estimated_config.latent_format
@@ -53,6 +57,35 @@ class ForgeDiffusionEngine:
         self.ini_latent: "torch.Tensor | None" = None  # image from img2img input
         self.ref_latents: list["torch.Tensor"] = []  # images from ImageStitch
 
+    def _attach_forge_objects(self, unet: "UnetPatcher", clip: "CLIP", vae: "VAE", clipvision=None) -> "UnetPatcher":
+        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=clipvision)
+        self.forge_objects_original = self.forge_objects.shallow_copy()
+        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
+        return unet
+
+    def _init_single_encoder(
+        self,
+        estimated_config: "BASE",
+        huggingface_components: dict[str, "torch.nn.Module"],
+        *,
+        clip_key: str,
+        text_engine_cls,
+        text_engine_attr: str | None = None,
+        text_engine_kwargs: dict | None = None,
+        vae_kwargs: dict | None = None,
+    ) -> "UnetPatcher":
+        attr = text_engine_attr or self._primary_text_engine_attr
+        clip = _CLIP(model_dict={clip_key: huggingface_components["text_encoder"]}, tokenizer_dict={clip_key: huggingface_components["tokenizer"]})
+        vae = _VAE(model=huggingface_components["vae"], **(vae_kwargs or {}))
+        unet = _UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=self._get_predictor(), config=estimated_config)
+        engine = text_engine_cls(
+            text_encoder=getattr(clip.cond_stage_model, clip_key),
+            tokenizer=getattr(clip.tokenizer, clip_key),
+            **(text_engine_kwargs or {}),
+        )
+        setattr(self, attr, engine)
+        return self._attach_forge_objects(unet=unet, clip=clip, vae=vae)
+
     def _get_predictor(self) -> PredictionDiscreteFlow | PredictionFlux:
         if self.model_config.model_type.name == "FLOW":
             return PredictionDiscreteFlow(self.model_config)
@@ -65,13 +98,15 @@ class ForgeDiffusionEngine:
     def get_first_stage_encoding(self, x):
         return x
 
-    @abstractmethod
     def get_learned_conditioning(self, prompt: list[str]):
         raise NotImplementedError
 
-    @abstractmethod
+    @torch.inference_mode()
     def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        raise NotImplementedError
+        if not self._primary_text_engine_attr:
+            raise NotImplementedError
+        token_count = len(getattr(self, self._primary_text_engine_attr).tokenize(prompt))
+        return token_count, max(self._ui_prompt_min_tokens, token_count)
 
     @torch.inference_mode()
     def encode_first_stage(self, x: torch.Tensor, *, multiple: int = -1):
@@ -133,6 +168,17 @@ class ForgeDiffusionEngine:
         if self.ini_latent is not None:
             refs.insert(0, self.ini_latent)
         return refs
+
+    def _consume_references(self) -> list[torch.Tensor]:
+        refs = self._get_references()
+        self.ini_latent = None
+        return refs
+
+    def _encode_first_stage_pixel_ref(self, x: torch.Tensor, do_ref: bool):
+        if do_ref:
+            self.store_reference(x[:1].movedim(1, -1).mul(0.5).add(0.5).cpu())
+        if not dynamic_args.is_referencing:
+            return ForgeDiffusionEngine.encode_first_stage(self, x)
 
     @staticmethod
     def _vision_cache_key(images: list[torch.Tensor]) -> tuple:

@@ -22,12 +22,9 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.nn.fibo import FIBO_COMMERCIAL_USE, FIBO_LICENSE, FIBO_LICENSE_NOTICE
 from backend.nn.fibo1 import FIBO1_DISTILLED, FIBO1_MAX_REFERENCES, FIBO1_REFERENCE_AREA, fibo1_mask_reference, fibo1_reference_size
-from backend.patcher.clip import CLIP
-from backend.patcher.unet import UnetPatcher
-from backend.patcher.vae import VAE
 from backend.text_processing.fibo1_engine import Fibo1TextEngine
 from modules.shared import opts
 
@@ -49,24 +46,12 @@ class Fibo1(ForgeDiffusionEngine):
     license = FIBO_LICENSE
     commercial_use = FIBO_COMMERCIAL_USE
     license_notice = FIBO_LICENSE_NOTICE
+    _primary_text_engine_attr = "text_processing_engine"
+    _ui_prompt_min_tokens = 3000
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-        from backend.nn.dit_capabilities_ext import register_extended_dit_capabilities
-
-        register_extended_dit_capabilities()
-
-        clip = CLIP(model_dict={"smollm3_3b": huggingface_components["text_encoder"]}, tokenizer_dict={"smollm3_3b": huggingface_components["tokenizer"]})
-        vae = VAE(model=huggingface_components["vae"], is_fibo1=True)
-        k_predictor = self._get_predictor()
-        unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
-
-        self.text_processing_engine = Fibo1TextEngine(text_encoder=clip.cond_stage_model.smollm3_3b, tokenizer=clip.tokenizer.smollm3_3b)
-
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
+        self._init_single_encoder(estimated_config, huggingface_components, clip_key="smollm3_3b", text_engine_cls=Fibo1TextEngine, vae_kwargs={"is_fibo1": True})
         self.fibo1_variant: str = getattr(estimated_config, "fibo1_variant", None) or "base"
         self.is_fibo_edit = self.fibo1_variant in ("edit", "edit-turbo")
         self.is_fibo_distilled = self.fibo1_variant in FIBO1_DISTILLED  # CFG 1, few steps
@@ -108,11 +93,6 @@ class Fibo1(ForgeDiffusionEngine):
             else:
                 dynamic_args.ref_latents.clear()
         return self.text_processing_engine(prompt)
-
-    @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        token_count = len(self.text_processing_engine.tokenize(prompt))
-        return token_count, max(3000, token_count)
 
     @torch.inference_mode()
     def encode_first_stage(self, x: torch.Tensor):

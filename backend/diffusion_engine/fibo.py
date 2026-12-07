@@ -17,12 +17,9 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.nn.fibo import FIBO_COMMERCIAL_USE, FIBO_LICENSE, FIBO_LICENSE_NOTICE
 from backend.nn.fibo2 import FIBO2_MAX_REFERENCES
-from backend.patcher.clip import CLIP
-from backend.patcher.unet import UnetPatcher
-from backend.patcher.vae import VAE
 from backend.text_processing.fibo2_engine import Fibo2TextEngine, crop_to, thumbnail, trained_size
 from modules.shared import opts
 
@@ -40,35 +37,11 @@ class Fibo2(ForgeDiffusionEngine):
     license = FIBO_LICENSE
     commercial_use = FIBO_COMMERCIAL_USE
     license_notice = FIBO_LICENSE_NOTICE
+    _primary_text_engine_attr = "text_processing_engine_qwen"
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-        from backend.nn.dit_capabilities_ext import register_extended_dit_capabilities
-
-        register_extended_dit_capabilities()
-
-        clip = CLIP(
-            model_dict={"qwen3vl_4b": huggingface_components["text_encoder"]},
-            tokenizer_dict={"qwen3vl_4b": huggingface_components["tokenizer"]},
-        )
-        vae = VAE(model=huggingface_components["vae"], is_flux2=True)
-        k_predictor = self._get_predictor()
-        unet = UnetPatcher.from_model(
-            model=huggingface_components["transformer"],
-            diffusers_scheduler=None,
-            k_predictor=k_predictor,
-            config=estimated_config,
-        )
-
-        self.text_processing_engine_qwen = Fibo2TextEngine(
-            text_encoder=clip.cond_stage_model.qwen3vl_4b,
-            tokenizer=clip.tokenizer.qwen3vl_4b,
-        )
-
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
+        self._init_single_encoder(estimated_config, huggingface_components, clip_key="qwen3vl_4b", text_engine_cls=Fibo2TextEngine, vae_kwargs={"is_flux2": True})
         self.is_fibo_turbo = bool(getattr(huggingface_components["transformer"], "is_edit_turbo", False))
         self._reference_cache: tuple | None = None
 
@@ -126,14 +99,6 @@ class Fibo2(ForgeDiffusionEngine):
         return self.text_processing_engine_qwen(prompt, negative=is_neg)
 
     @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        token_count = len(self.text_processing_engine_qwen.tokenize(prompt))
-        return token_count, max(999, token_count)
-
-    @torch.inference_mode()
     def encode_first_stage(self, x: torch.Tensor):
-        if self.fibo_do_reference:
-            # the image to edit, kept in pixels: the pipeline crops it to the result's size before the VAE
-            self.store_reference(x[:1].movedim(1, -1).mul(0.5).add(0.5).cpu())
-        if not dynamic_args.is_referencing:
-            return super().encode_first_stage(x)
+        # the image to edit, kept in pixels: the pipeline crops it to the result's size before the VAE
+        return self._encode_first_stage_pixel_ref(x, self.fibo_do_reference)

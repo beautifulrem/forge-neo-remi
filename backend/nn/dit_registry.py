@@ -847,7 +847,7 @@ register_dit_capability(
 
 _ZIMAGE_INT8_SUFFIXES = (".attention.qkv.weight", ".attention.out.weight", ".feed_forward.w1.weight", ".feed_forward.w2.weight", ".feed_forward.w3.weight")
 _ERNIE_INT8_SUFFIXES = (".self_attention.to_q.weight", ".self_attention.to_k.weight", ".self_attention.to_v.weight", ".self_attention.to_out.0.weight", ".mlp.gate_proj.weight", ".mlp.up_proj.weight", ".mlp.linear_fc2.weight")
-_FIBO2_INT8_SUFFIXES = (".attention.qkv.weight", ".attention.out.weight", ".cross_attention.to_q.weight", ".cross_attention.to_kv.weight", ".cross_attention.to_out.weight", ".self_attention.to_q.weight", ".self_attention.to_kv.weight", ".self_attention.to_out.weight", ".feed_forward.w13.weight", ".feed_forward.w2.weight")
+_FIBO2_INT8_SUFFIXES = (".attention.qkv.weight", ".attention.out.weight", ".cross_attention.to_q.weight", ".cross_attention.to_kv.weight", ".cross_attention.to_out.weight", ".self_attention.to_q.weight", ".self_attention.to_kv.weight", ".self_attention.to_out.weight", ".feed_forward.w13.weight", ".feed_forward.w2.weight", ".ffn.w13.weight", ".ffn.w2.weight")
 _FIBO2_BLOCK_PREFIXES = ("layers.", "noise_refiner.", "perceiver.layers.")
 _FIBO1_BLOCK_PREFIXES = ("transformer_blocks.", "single_transformer_blocks.")
 _STD_ATTN = ("sdpa", "flash", "sage")

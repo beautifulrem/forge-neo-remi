@@ -3,27 +3,23 @@ from huggingface_guess import latent, model_list
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.context_windows import IndexListContextHandler
 from backend.nn.vae import AutoencoderKLFlux2, IntegratedAutoencoderKL
 from backend.nn.wan_vae import WanVAE
-from backend.patcher.clip import CLIP
-from backend.patcher.unet import UnetPatcher
-from backend.patcher.vae import VAE
 from backend.text_processing.pid_engine import Gemma22BITEngine
 from modules.shared import opts
 
 
 class PiD(ForgeDiffusionEngine):
     matched_guesses = [model_list.PiD]
+    _primary_text_engine_attr = "text_processing_engine_gemma"
+    _ui_prompt_min_tokens = 300
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
 
-        clip = CLIP(model_dict={"gemma2": huggingface_components["text_encoder"]}, tokenizer_dict={"gemma2": huggingface_components["tokenizer"]})
-
         ae: torch.nn.Module = huggingface_components["vae"]
-
         if is_wan := type(ae) is WanVAE:
             ae.latent_format = latent.Wan21()
         if is_flux2 := type(ae) is AutoencoderKLFlux2:
@@ -34,34 +30,14 @@ class PiD(ForgeDiffusionEngine):
             if ae.embed_dim == 16:
                 ae.latent_format = latent.Flux()
 
-        vae = VAE(model=ae, is_wan=is_wan, is_flux2=is_flux2)
-
-        k_predictor = self._get_predictor()
-
-        unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
-
-        self.text_processing_engine_gemma = Gemma22BITEngine(
-            text_encoder=clip.cond_stage_model.gemma2,
-            tokenizer=clip.tokenizer.gemma2,
-        )
-
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
+        self._init_single_encoder(estimated_config, huggingface_components, clip_key="gemma2", text_engine_cls=Gemma22BITEngine, text_engine_attr="text_processing_engine_gemma", vae_kwargs={"is_wan": is_wan, "is_flux2": is_flux2})
         self.use_shift = True
-
         dynamic_args.context_handler = IndexListContextHandler()
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: list[str]):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
         return self.text_processing_engine_gemma(prompt)
-
-    @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        token_count = len(self.text_processing_engine_gemma.tokenize(prompt))
-        return token_count, max(300, token_count)
 
     @torch.inference_mode()
     def _validate(self, x: torch.Tensor):

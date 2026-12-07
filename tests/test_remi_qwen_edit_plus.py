@@ -458,14 +458,15 @@ def test_true_cfg_norm_applies_to_text_to_image(clean_edit_args, edit, refs):
 
 
 def test_engine_installs_true_cfg_norm(monkeypatch):
+    from backend.diffusion_engine import base as engine_base
     from backend.diffusion_engine import qwen as qwen_engine
 
     installed = []
     unet = types.SimpleNamespace(set_model_sampler_post_cfg_function=installed.append)
     clip = types.SimpleNamespace(cond_stage_model=types.SimpleNamespace(qwen25_7b=None), tokenizer=types.SimpleNamespace(qwen25_7b=None))
-    monkeypatch.setattr(qwen_engine, "CLIP", lambda **k: clip)
-    monkeypatch.setattr(qwen_engine, "VAE", lambda **k: None)
-    monkeypatch.setattr(qwen_engine.UnetPatcher, "from_model", staticmethod(lambda **k: unet))
+    monkeypatch.setattr(engine_base, "_CLIP", lambda **k: clip)
+    monkeypatch.setattr(engine_base, "_VAE", lambda **k: None)
+    monkeypatch.setattr(engine_base._UnetPatcher, "from_model", staticmethod(lambda **k: unet))
     monkeypatch.setattr(qwen_engine, "Qwen25VL7BEngine", lambda **k: None)
     monkeypatch.setattr(qwen_engine.QwenImage, "_get_predictor", lambda self: None)
     config = types.SimpleNamespace(latent_format=None, inpaint_model=lambda: False)

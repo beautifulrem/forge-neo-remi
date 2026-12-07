@@ -22,7 +22,7 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.nn.sd3 import SD3_LABELS, SD3_SAMPLING, SD3_SHIFT
 from backend.patcher.clip import CLIP
 from backend.patcher.unet import UnetPatcher
@@ -44,9 +44,6 @@ class StableDiffusion3(ForgeDiffusionEngine):
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-        from backend.nn.dit_capabilities_ext import register_extended_dit_capabilities
-
-        register_extended_dit_capabilities()
 
         missing = [name for name, key in (("CLIP-L", "text_encoder"), ("CLIP-G", "text_encoder_2")) if key not in huggingface_components]
         if missing:
@@ -93,9 +90,7 @@ class StableDiffusion3(ForgeDiffusionEngine):
         )
         self.text_processing_engine_t5 = T5XXLEngine(text_encoder=clip.cond_stage_model.t5xxl, tokenizer=clip.tokenizer.t5xxl) if self.has_t5 else None
 
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
+        self._attach_forge_objects(unet=unet, clip=clip, vae=vae)
 
         self.sd3_variant: str = getattr(estimated_config, "sd3_variant", None) or "sd3.5-large"
         self.sd3_label: str = SD3_LABELS.get(self.sd3_variant, "SD3")

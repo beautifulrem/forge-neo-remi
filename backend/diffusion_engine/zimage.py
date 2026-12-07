@@ -4,12 +4,9 @@ from PIL import Image
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.diffusion_engine.base import ForgeDiffusionEngine, ForgeObjects
+from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.image_resize import resize_reference
 from backend.nn import zimage_variant
-from backend.patcher.clip import CLIP
-from backend.patcher.unet import UnetPatcher
-from backend.patcher.vae import VAE
 from backend.text_processing.z_image_engine import Qwen34BEngine
 from modules import shared
 
@@ -21,30 +18,11 @@ class ZImage(ForgeDiffusionEngine):
 
     matched_guesses = [model_list.ZImage]
     is_zimage_engine = True
+    _primary_text_engine_attr = "text_processing_engine_qwen"
 
     def __init__(self, estimated_config, huggingface_components):
         super().__init__(estimated_config, huggingface_components)
-        from backend.nn.dit_capabilities_ext import register_extended_dit_capabilities
-
-        register_extended_dit_capabilities()
-
-        clip = CLIP(model_dict={"qwen3": huggingface_components["text_encoder"]}, tokenizer_dict={"qwen3": huggingface_components["tokenizer"]})
-
-        vae = VAE(model=huggingface_components["vae"])
-
-        k_predictor = self._get_predictor()
-
-        unet = UnetPatcher.from_model(model=huggingface_components["transformer"], diffusers_scheduler=None, k_predictor=k_predictor, config=estimated_config)
-
-        self.text_processing_engine_qwen = Qwen34BEngine(
-            text_encoder=clip.cond_stage_model.qwen3,
-            tokenizer=clip.tokenizer.qwen3,
-        )
-
-        self.forge_objects = ForgeObjects(unet=unet, clip=clip, vae=vae, clipvision=None)
-        self.forge_objects_original = self.forge_objects.shallow_copy()
-        self.forge_objects_after_applying_lora = self.forge_objects.shallow_copy()
-
+        self._init_single_encoder(estimated_config, huggingface_components, clip_key="qwen3", text_engine_cls=Qwen34BEngine)
         self.use_shift = True
         self._init_variant(estimated_config)
 
@@ -151,11 +129,6 @@ class ZImage(ForgeDiffusionEngine):
         finally:
             model.to(memory_management.text_encoder_offload_device())
         return hidden[0, : h * w].reshape(h, w, -1).float().cpu()
-
-    @torch.inference_mode()
-    def get_prompt_lengths_on_ui(self, prompt: str) -> tuple[int, int]:
-        token_count = len(self.text_processing_engine_qwen.tokenize(prompt))
-        return token_count, max(999, token_count)
 
     @torch.inference_mode()
     def encode_first_stage(self, x: torch.Tensor):
