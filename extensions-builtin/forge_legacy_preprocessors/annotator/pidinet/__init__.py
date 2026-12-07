@@ -3,7 +3,7 @@ import torch
 import numpy as np
 from einops import rearrange
 from annotator.pidinet.model import pidinet
-from annotator.util import safe_step
+from annotator.util import resolve_checkpoint, safe_step, strip_module_prefix
 from modules import devices
 from annotator.annotator_path import models_path
 from backend.utils import load_torch_file
@@ -16,16 +16,9 @@ old_modeldir = os.path.dirname(os.path.realpath(__file__))
 def apply_pidinet(input_image, is_safe=False, apply_fliter=False):
     global netNetwork
     if netNetwork is None:
-        modelpath = os.path.join(modeldir, "table5_pidinet.pth")
-        old_modelpath = os.path.join(old_modeldir, "table5_pidinet.pth")
-        if os.path.exists(old_modelpath):
-            modelpath = old_modelpath
-        elif not os.path.exists(modelpath):
-            from modules.modelloader import load_file_from_url
-            load_file_from_url(remote_model_path, model_dir=modeldir)
+        modelpath = resolve_checkpoint("table5_pidinet.pth", remote_model_path, modeldir, old_modeldir)
         netNetwork = pidinet()
-        ckp = load_torch_file(modelpath)
-        netNetwork.load_state_dict({k.replace('module.',''):v for k, v in ckp.items()})
+        netNetwork.load_state_dict(strip_module_prefix(load_torch_file(modelpath)))
 
     netNetwork = netNetwork.to(devices.get_device_for("controlnet"))
     netNetwork.eval()

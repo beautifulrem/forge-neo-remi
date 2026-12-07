@@ -13,7 +13,7 @@ import numpy as np
 from einops import rearrange
 from modules import devices
 from annotator.annotator_path import models_path
-from annotator.util import safe_step
+from annotator.util import resolve_checkpoint, safe_step
 
 
 class DoubleConvBlock(torch.nn.Module):
@@ -64,13 +64,7 @@ old_modeldir = os.path.dirname(os.path.realpath(__file__))
 def apply_hed(input_image, is_safe=False):
     global netNetwork
     if netNetwork is None:
-        modelpath = os.path.join(modeldir, "ControlNetHED.pth")
-        old_modelpath = os.path.join(old_modeldir, "ControlNetHED.pth")
-        if os.path.exists(old_modelpath):
-            modelpath = old_modelpath
-        elif not os.path.exists(modelpath):
-            from modules.modelloader import load_file_from_url
-            load_file_from_url(remote_model_path, model_dir=modeldir)
+        modelpath = resolve_checkpoint("ControlNetHED.pth", remote_model_path, modeldir, old_modeldir)
         netNetwork = ControlNetHED_Apache2().to(devices.get_device_for("controlnet"))
         netNetwork.load_state_dict(torch.load(modelpath, map_location='cpu'))
     netNetwork.to(devices.get_device_for("controlnet")).float().eval()

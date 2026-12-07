@@ -69,6 +69,47 @@ def load_model(filename: str, remote_url: str, model_dir: str) -> str:
     return local_path
 
 
+def resolve_checkpoint(filename: str, remote_url: str, model_dir: str, old_modeldir: str | None = None) -> str:
+    """Return existing legacy ``old_modeldir`` checkpoint or download into ``model_dir``."""
+    if old_modeldir is not None:
+        old_path = os.path.join(old_modeldir, filename)
+        if os.path.exists(old_path):
+            return old_path
+    return load_model(filename, remote_url, model_dir)
+
+
+def strip_module_prefix(state_dict: dict) -> dict:
+    """Strip ``module.`` DataParallel prefixes from checkpoint keys."""
+    return {k.replace("module.", ""): v for k, v in state_dict.items()}
+
+
+def load_opencv_onnx_net(onnx_path: str):
+    """Load an ONNX network on OpenCV DNN CPU backend."""
+    net = cv2.dnn.readNetFromONNX(onnx_path)
+    net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+    net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+    return net
+
+
+class AnnotatorModelMixin:
+    """Shared lazy-load / CPU-unload lifecycle for single-model annotators."""
+
+    def __init__(self):
+        from modules import devices
+
+        self.model = None
+        self.device = devices.get_device_for("controlnet")
+
+    def ensure_loaded(self, *args, **kwargs):
+        if self.model is None:
+            self.load_model(*args, **kwargs)
+        self.model.to(self.device)
+
+    def unload_model(self):
+        if self.model is not None:
+            self.model.cpu()
+
+
 from modules_forge.utils import HWC3  # noqa: F401
 
 

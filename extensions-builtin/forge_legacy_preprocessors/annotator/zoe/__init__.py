@@ -15,7 +15,7 @@ import torch.nn.functional as F
 from transformers import BeitConfig, ZoeDepthConfig, ZoeDepthForDepthEstimation
 
 from annotator.annotator_path import models_path
-from modules import devices
+from annotator.util import AnnotatorModelMixin, load_model
 
 _RE_BLOCK = re.compile(r"^core\.core\.pretrained\.model\.blocks\.(\d+)\.(.+)$")
 _RE_POST = re.compile(r"^core\.core\.pretrained\.act_postprocess(\d+)\.(.+)$")
@@ -162,20 +162,15 @@ def _infer_pad(model: ZoeDepthForDepthEstimation, x: torch.Tensor) -> torch.Tens
     return out
 
 
-class ZoeDetector:
+class ZoeDetector(AnnotatorModelMixin):
     model_dir = os.path.join(models_path, "zoedepth")
 
-    def __init__(self):
-        self.model = None
-        self.device = devices.get_device_for("controlnet")
-
     def load_model(self):
-        remote_model_path = "https://huggingface.co/lllyasviel/Annotators/resolve/main/ZoeD_M12_N.pt"
-        modelpath = os.path.join(self.model_dir, "ZoeD_M12_N.pt")
-        if not os.path.exists(modelpath):
-            from modules.modelloader import load_file_from_url
-
-            load_file_from_url(remote_model_path, model_dir=self.model_dir)
+        modelpath = load_model(
+            "ZoeD_M12_N.pt",
+            "https://huggingface.co/lllyasviel/Annotators/resolve/main/ZoeD_M12_N.pt",
+            self.model_dir,
+        )
         cfg = ZoeDepthConfig(
             backbone_config=BeitConfig(
                 image_size=384,
@@ -208,14 +203,8 @@ class ZoeDetector:
         model.eval()
         self.model = model.to(self.device)
 
-    def unload_model(self):
-        if self.model is not None:
-            self.model.cpu()
-
     def __call__(self, input_image):
-        if self.model is None:
-            self.load_model()
-        self.model.to(self.device)
+        self.ensure_loaded()
 
         assert input_image.ndim == 3
         with torch.no_grad():

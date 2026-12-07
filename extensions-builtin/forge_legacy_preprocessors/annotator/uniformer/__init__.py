@@ -1,6 +1,7 @@
 import os
 from annotator.annotator_path import models_path
 from annotator.uniformer.upernet import inference_uniformer, init_uniformer_segmentor
+from annotator.util import resolve_checkpoint
 from modules import devices
 
 modeldir = os.path.join(models_path, "uniformer")
@@ -19,14 +20,7 @@ def apply_uniformer(img):
     global model
     device = devices.get_device_for("controlnet")
     if model is None:
-        modelpath = os.path.join(modeldir, "upernet_global_small.pth")
-        old_modelpath = os.path.join(old_modeldir, "upernet_global_small.pth")
-        if os.path.exists(old_modelpath):
-            modelpath = old_modelpath
-        elif not os.path.exists(modelpath):
-            from modules.modelloader import load_file_from_url
-            load_file_from_url(checkpoint_file, model_dir=modeldir)
-
+        modelpath = resolve_checkpoint("upernet_global_small.pth", checkpoint_file, modeldir, old_modeldir)
         model = init_uniformer_segmentor(modelpath, device=device)
     model = model.to(device)
 

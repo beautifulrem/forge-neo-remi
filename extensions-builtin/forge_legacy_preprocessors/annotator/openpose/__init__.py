@@ -20,6 +20,7 @@ from .face import Face
 from .types import HandResult, FaceResult, HumanPoseResult, AnimalPoseResult
 from modules import devices
 from annotator.annotator_path import models_path
+from annotator.util import load_model as _load_annotator_model
 from .animalpose import draw_animalposes
 
 from typing import Tuple, List, Callable, Union, Optional
@@ -195,28 +196,10 @@ class OpenposeDetector:
         self.animal_pose_estimation = None
 
     def load_model(self):
-        """
-        Load the Openpose body, hand, and face models.
-        """
-        body_modelpath = os.path.join(self.model_dir, "body_pose_model.pth")
-        hand_modelpath = os.path.join(self.model_dir, "hand_pose_model.pth")
-        face_modelpath = os.path.join(self.model_dir, "facenet.pth")
-
-        if not os.path.exists(body_modelpath):
-            from modules.modelloader import load_file_from_url
-
-            load_file_from_url(body_model_path, model_dir=self.model_dir)
-
-        if not os.path.exists(hand_modelpath):
-            from modules.modelloader import load_file_from_url
-
-            load_file_from_url(hand_model_path, model_dir=self.model_dir)
-
-        if not os.path.exists(face_modelpath):
-            from modules.modelloader import load_file_from_url
-
-            load_file_from_url(face_model_path, model_dir=self.model_dir)
-
+        """Load the Openpose body, hand, and face models."""
+        body_modelpath = _load_annotator_model("body_pose_model.pth", body_model_path, self.model_dir)
+        hand_modelpath = _load_annotator_model("hand_pose_model.pth", hand_model_path, self.model_dir)
+        face_modelpath = _load_annotator_model("facenet.pth", face_model_path, self.model_dir)
         self.body_estimation = Body(body_modelpath)
         self.hand_estimation = Hand(hand_modelpath)
         self.face_estimation = Face(face_modelpath)
@@ -224,40 +207,18 @@ class OpenposeDetector:
     def load_dw_model(self):
         from .wholebody import Wholebody  # DW Pose
 
-        def load_model(filename: str, remote_url: str):
-            local_path = os.path.join(self.model_dir, filename)
-            if not os.path.exists(local_path):
-                from modules.modelloader import load_file_from_url
-
-                load_file_from_url(remote_url, model_dir=self.model_dir)
-            return local_path
-
-        onnx_det = load_model("yolox_l.onnx", remote_onnx_det)
-        onnx_pose = load_model("dw-ll_ucoco_384.onnx", remote_onnx_pose)
+        onnx_det = _load_annotator_model("yolox_l.onnx", remote_onnx_det, self.model_dir)
+        onnx_pose = _load_annotator_model("dw-ll_ucoco_384.onnx", remote_onnx_pose, self.model_dir)
         self.dw_pose_estimation = Wholebody(onnx_det, onnx_pose)
 
     def load_animalpose_model(self):
         from .animalpose import AnimalPose  # Animalpose
 
-        def load_model(filename: str, remote_url: str):
-            """
-            Load the model from the specified filename and remote URL if it doesn't exist locally.
-
-            Args:
-                filename (str): The filename of the model.
-                remote_url (str): The remote URL of the model.
-            """
-            local_path = os.path.join(self.model_dir, filename)
-            if not os.path.exists(local_path):
-                from modules.modelloader import load_file_from_url
-
-                load_file_from_url(remote_url, model_dir=self.model_dir)
-            return local_path
-
-        onnx_det = load_model("yolox_l.onnx", remote_onnx_det)
-        onnx_pose = load_model(
+        onnx_det = _load_annotator_model("yolox_l.onnx", remote_onnx_det, self.model_dir)
+        onnx_pose = _load_annotator_model(
             "rtmpose-m_simcc-ap10k_pt-aic-coco_210e-256x256-7a041aa1_20230206.onnx",
             animal_onnx_pose,
+            self.model_dir,
         )
         self.animal_pose_estimation = AnimalPose(onnx_det, onnx_pose)
 

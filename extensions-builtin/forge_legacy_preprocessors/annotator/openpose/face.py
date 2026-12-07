@@ -1,188 +1,59 @@
 import logging
+
 import numpy as np
-from torchvision.transforms import ToTensor, ToPILImage
 import torch
 import torch.nn.functional as F
-import cv2
+from torch.nn import Conv2d, MaxPool2d, Module, ReLU, init
 
 from . import util
-from torch.nn import Conv2d, Module, ReLU, MaxPool2d, init
+
+_BACKBONE_CONVS = (
+    ("conv1_1", 3, 64),
+    ("conv1_2", 64, 64),
+    ("conv2_1", 64, 128),
+    ("conv2_2", 128, 128),
+    ("conv3_1", 128, 256),
+    ("conv3_2", 256, 256),
+    ("conv3_3", 256, 256),
+    ("conv3_4", 256, 256),
+    ("conv4_1", 256, 512),
+    ("conv4_2", 512, 512),
+    ("conv4_3", 512, 512),
+    ("conv4_4", 512, 512),
+    ("conv5_1", 512, 512),
+    ("conv5_2", 512, 512),
+    ("conv5_3_CPM", 512, 128),
+)
+_POOL_AFTER = {"conv1_2", "conv2_2", "conv3_4"}
+_STAGE_CONVS = (
+    (1, 199, 128, 7, 3),
+    (2, 128, 128, 7, 3),
+    (3, 128, 128, 7, 3),
+    (4, 128, 128, 7, 3),
+    (5, 128, 128, 7, 3),
+    (6, 128, 128, 1, 0),
+    (7, 128, 71, 1, 0),
+)
 
 
 class FaceNet(Module):
-    """Model the cascading heatmaps. """
+    """Model the cascading heatmaps."""
+
     def __init__(self):
-        super(FaceNet, self).__init__()
-        # cnn to make feature map
+        super().__init__()
         self.relu = ReLU()
         self.max_pooling_2d = MaxPool2d(kernel_size=2, stride=2)
-        self.conv1_1 = Conv2d(in_channels=3, out_channels=64,
-                              kernel_size=3, stride=1, padding=1)
-        self.conv1_2 = Conv2d(
-            in_channels=64, out_channels=64, kernel_size=3, stride=1,
-            padding=1)
-        self.conv2_1 = Conv2d(
-            in_channels=64, out_channels=128, kernel_size=3, stride=1,
-            padding=1)
-        self.conv2_2 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=3, stride=1,
-            padding=1)
-        self.conv3_1 = Conv2d(
-            in_channels=128, out_channels=256, kernel_size=3, stride=1,
-            padding=1)
-        self.conv3_2 = Conv2d(
-            in_channels=256, out_channels=256, kernel_size=3, stride=1,
-            padding=1)
-        self.conv3_3 = Conv2d(
-            in_channels=256, out_channels=256, kernel_size=3, stride=1,
-            padding=1)
-        self.conv3_4 = Conv2d(
-            in_channels=256, out_channels=256, kernel_size=3, stride=1,
-            padding=1)
-        self.conv4_1 = Conv2d(
-            in_channels=256, out_channels=512, kernel_size=3, stride=1,
-            padding=1)
-        self.conv4_2 = Conv2d(
-            in_channels=512, out_channels=512, kernel_size=3, stride=1,
-            padding=1)
-        self.conv4_3 = Conv2d(
-            in_channels=512, out_channels=512, kernel_size=3, stride=1,
-            padding=1)
-        self.conv4_4 = Conv2d(
-            in_channels=512, out_channels=512, kernel_size=3, stride=1,
-            padding=1)
-        self.conv5_1 = Conv2d(
-            in_channels=512, out_channels=512, kernel_size=3, stride=1,
-            padding=1)
-        self.conv5_2 = Conv2d(
-            in_channels=512, out_channels=512, kernel_size=3, stride=1,
-            padding=1)
-        self.conv5_3_CPM = Conv2d(
-            in_channels=512, out_channels=128, kernel_size=3, stride=1,
-            padding=1)
+        for name, cin, cout in _BACKBONE_CONVS:
+            setattr(self, name, Conv2d(cin, cout, kernel_size=3, stride=1, padding=1))
 
         # stage1
-        self.conv6_1_CPM = Conv2d(
-            in_channels=128, out_channels=512, kernel_size=1, stride=1,
-            padding=0)
-        self.conv6_2_CPM = Conv2d(
-            in_channels=512, out_channels=71, kernel_size=1, stride=1,
-            padding=0)
+        self.conv6_1_CPM = Conv2d(128, 512, kernel_size=1, stride=1, padding=0)
+        self.conv6_2_CPM = Conv2d(512, 71, kernel_size=1, stride=1, padding=0)
 
-        # stage2
-        self.Mconv1_stage2 = Conv2d(
-            in_channels=199, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv2_stage2 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv3_stage2 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv4_stage2 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv5_stage2 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv6_stage2 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=1, stride=1,
-            padding=0)
-        self.Mconv7_stage2 = Conv2d(
-            in_channels=128, out_channels=71, kernel_size=1, stride=1,
-            padding=0)
-
-        # stage3
-        self.Mconv1_stage3 = Conv2d(
-            in_channels=199, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv2_stage3 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv3_stage3 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv4_stage3 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv5_stage3 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv6_stage3 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=1, stride=1,
-            padding=0)
-        self.Mconv7_stage3 = Conv2d(
-            in_channels=128, out_channels=71, kernel_size=1, stride=1,
-            padding=0)
-
-        # stage4
-        self.Mconv1_stage4 = Conv2d(
-            in_channels=199, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv2_stage4 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv3_stage4 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv4_stage4 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv5_stage4 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv6_stage4 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=1, stride=1,
-            padding=0)
-        self.Mconv7_stage4 = Conv2d(
-            in_channels=128, out_channels=71, kernel_size=1, stride=1,
-            padding=0)
-
-        # stage5
-        self.Mconv1_stage5 = Conv2d(
-            in_channels=199, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv2_stage5 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv3_stage5 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv4_stage5 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv5_stage5 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv6_stage5 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=1, stride=1,
-            padding=0)
-        self.Mconv7_stage5 = Conv2d(
-            in_channels=128, out_channels=71, kernel_size=1, stride=1,
-            padding=0)
-
-        # stage6
-        self.Mconv1_stage6 = Conv2d(
-            in_channels=199, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv2_stage6 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv3_stage6 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv4_stage6 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv5_stage6 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=7, stride=1,
-            padding=3)
-        self.Mconv6_stage6 = Conv2d(
-            in_channels=128, out_channels=128, kernel_size=1, stride=1,
-            padding=0)
-        self.Mconv7_stage6 = Conv2d(
-            in_channels=128, out_channels=71, kernel_size=1, stride=1,
-            padding=0)
+        # stages 2-6
+        for stage in range(2, 7):
+            for idx, cin, cout, k, p in _STAGE_CONVS:
+                setattr(self, f"Mconv{idx}_stage{stage}", Conv2d(cin, cout, kernel_size=k, stride=1, padding=p))
 
         for m in self.modules():
             if isinstance(m, Conv2d):
@@ -190,102 +61,34 @@ class FaceNet(Module):
 
     def forward(self, x):
         """Return a list of heatmaps."""
-        heatmaps = []
-
-        h = self.relu(self.conv1_1(x))
-        h = self.relu(self.conv1_2(h))
-        h = self.max_pooling_2d(h)
-        h = self.relu(self.conv2_1(h))
-        h = self.relu(self.conv2_2(h))
-        h = self.max_pooling_2d(h)
-        h = self.relu(self.conv3_1(h))
-        h = self.relu(self.conv3_2(h))
-        h = self.relu(self.conv3_3(h))
-        h = self.relu(self.conv3_4(h))
-        h = self.max_pooling_2d(h)
-        h = self.relu(self.conv4_1(h))
-        h = self.relu(self.conv4_2(h))
-        h = self.relu(self.conv4_3(h))
-        h = self.relu(self.conv4_4(h))
-        h = self.relu(self.conv5_1(h))
-        h = self.relu(self.conv5_2(h))
-        h = self.relu(self.conv5_3_CPM(h))
+        h = x
+        for name, _, _ in _BACKBONE_CONVS:
+            h = self.relu(getattr(self, name)(h))
+            if name in _POOL_AFTER:
+                h = self.max_pooling_2d(h)
         feature_map = h
 
-        # stage1
-        h = self.relu(self.conv6_1_CPM(h))
-        h = self.conv6_2_CPM(h)
-        heatmaps.append(h)
+        h = self.conv6_2_CPM(self.relu(self.conv6_1_CPM(h)))
+        heatmaps = [h]
 
-        # stage2
-        h = torch.cat([h, feature_map], dim=1)  # channel concat
-        h = self.relu(self.Mconv1_stage2(h))
-        h = self.relu(self.Mconv2_stage2(h))
-        h = self.relu(self.Mconv3_stage2(h))
-        h = self.relu(self.Mconv4_stage2(h))
-        h = self.relu(self.Mconv5_stage2(h))
-        h = self.relu(self.Mconv6_stage2(h))
-        h = self.Mconv7_stage2(h)
-        heatmaps.append(h)
-
-        # stage3
-        h = torch.cat([h, feature_map], dim=1)  # channel concat
-        h = self.relu(self.Mconv1_stage3(h))
-        h = self.relu(self.Mconv2_stage3(h))
-        h = self.relu(self.Mconv3_stage3(h))
-        h = self.relu(self.Mconv4_stage3(h))
-        h = self.relu(self.Mconv5_stage3(h))
-        h = self.relu(self.Mconv6_stage3(h))
-        h = self.Mconv7_stage3(h)
-        heatmaps.append(h)
-
-        # stage4
-        h = torch.cat([h, feature_map], dim=1)  # channel concat
-        h = self.relu(self.Mconv1_stage4(h))
-        h = self.relu(self.Mconv2_stage4(h))
-        h = self.relu(self.Mconv3_stage4(h))
-        h = self.relu(self.Mconv4_stage4(h))
-        h = self.relu(self.Mconv5_stage4(h))
-        h = self.relu(self.Mconv6_stage4(h))
-        h = self.Mconv7_stage4(h)
-        heatmaps.append(h)
-
-        # stage5
-        h = torch.cat([h, feature_map], dim=1)  # channel concat
-        h = self.relu(self.Mconv1_stage5(h))
-        h = self.relu(self.Mconv2_stage5(h))
-        h = self.relu(self.Mconv3_stage5(h))
-        h = self.relu(self.Mconv4_stage5(h))
-        h = self.relu(self.Mconv5_stage5(h))
-        h = self.relu(self.Mconv6_stage5(h))
-        h = self.Mconv7_stage5(h)
-        heatmaps.append(h)
-
-        # stage6
-        h = torch.cat([h, feature_map], dim=1)  # channel concat
-        h = self.relu(self.Mconv1_stage6(h))
-        h = self.relu(self.Mconv2_stage6(h))
-        h = self.relu(self.Mconv3_stage6(h))
-        h = self.relu(self.Mconv4_stage6(h))
-        h = self.relu(self.Mconv5_stage6(h))
-        h = self.relu(self.Mconv6_stage6(h))
-        h = self.Mconv7_stage6(h)
-        heatmaps.append(h)
+        for stage in range(2, 7):
+            h = torch.cat([h, feature_map], dim=1)
+            for idx in range(1, 7):
+                h = self.relu(getattr(self, f"Mconv{idx}_stage{stage}")(h))
+            h = getattr(self, f"Mconv7_stage{stage}")(h)
+            heatmaps.append(h)
 
         return heatmaps
 
 
 LOG = logging.getLogger(__name__)
-TOTEN = ToTensor()
-TOPIL = ToPILImage()
-
 
 params = {
-    'gaussian_sigma': 2.5,
-    'inference_img_size': 736,  # 368, 736, 1312
-    'heatmap_peak_thresh': 0.1,
-    'crop_scale': 1.5,
-    'line_indices': [
+    "gaussian_sigma": 2.5,
+    "inference_img_size": 736,  # 368, 736, 1312
+    "heatmap_peak_thresh": 0.1,
+    "crop_scale": 1.5,
+    "line_indices": [
         [0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6],
         [6, 7], [7, 8], [8, 9], [9, 10], [10, 11], [11, 12], [12, 13],
         [13, 14], [14, 15], [15, 16],
@@ -298,50 +101,29 @@ params = {
         [48, 49], [49, 50], [50, 51], [51, 52], [52, 53], [53, 54],
         [54, 55], [55, 56], [56, 57], [57, 58], [58, 59], [59, 48],
         [60, 61], [61, 62], [62, 63], [63, 64], [64, 65], [65, 66],
-        [66, 67], [67, 60]
+        [66, 67], [67, 60],
     ],
 }
 
 
-class Face(object):
-    """
-    The OpenPose face landmark detector model.
+class Face:
+    """The OpenPose face landmark detector model."""
 
-    Args:
-        inference_size: set the size of the inference image size, suggested:
-            368, 736, 1312, default 736
-        gaussian_sigma: blur the heatmaps, default 2.5
-        heatmap_peak_thresh: return landmark if over threshold, default 0.1
-
-    """
-    def __init__(self, face_model_path,
-                 inference_size=None,
-                 gaussian_sigma=None,
-                 heatmap_peak_thresh=None):
+    def __init__(self, face_model_path, inference_size=None, gaussian_sigma=None, heatmap_peak_thresh=None):
         self.inference_size = inference_size or params["inference_img_size"]
-        self.sigma = gaussian_sigma or params['gaussian_sigma']
+        self.sigma = gaussian_sigma or params["gaussian_sigma"]
         self.threshold = heatmap_peak_thresh or params["heatmap_peak_thresh"]
         self.model = FaceNet()
         self.model.load_state_dict(torch.load(face_model_path))
-        # if torch.cuda.is_available():
-        #     self.model = self.model.cuda()
-            # print('cuda')
         self.model.eval()
 
     def __call__(self, face_img):
-        H, W, C = face_img.shape
-
-        w_size = 384
-        x_data = torch.from_numpy(util.smart_resize(face_img, (w_size, w_size))).permute([2, 0, 1]) / 256.0 - 0.5
-
+        H, W, _ = face_img.shape
+        x_data = torch.from_numpy(util.smart_resize(face_img, (384, 384))).permute([2, 0, 1]) / 256.0 - 0.5
         x_data = x_data.to(self.cn_device)
-
         with torch.no_grad():
             hs = self.model(x_data[None, ...])
-            heatmaps = F.interpolate(
-                hs[-1],
-                (H, W),
-                mode='bilinear', align_corners=True).cpu().numpy()[0]
+            heatmaps = F.interpolate(hs[-1], (H, W), mode="bilinear", align_corners=True).cpu().numpy()[0]
         return heatmaps
 
     def compute_peaks_from_heatmaps(self, heatmaps):
@@ -349,14 +131,9 @@ class Face(object):
         for part in range(heatmaps.shape[0]):
             map_ori = heatmaps[part].copy()
             binary = np.ascontiguousarray(map_ori > 0.05, dtype=np.uint8)
-
             if np.sum(binary) == 0:
                 continue
-
             positions = np.where(binary > 0.5)
-            intensities = map_ori[positions]
-            mi = np.argmax(intensities)
-            y, x = positions[0][mi], positions[1][mi]
-            all_peaks.append([x, y])
-
+            mi = np.argmax(map_ori[positions])
+            all_peaks.append([positions[1][mi], positions[0][mi]])
         return np.array(all_peaks)

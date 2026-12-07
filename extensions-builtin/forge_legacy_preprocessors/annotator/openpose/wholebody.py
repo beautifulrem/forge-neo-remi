@@ -1,29 +1,19 @@
 # Copyright (c) OpenMMLab. All rights reserved.
-import cv2
+from typing import List, Optional
+
 import numpy as np
+
+from annotator.util import load_opencv_onnx_net
 
 from .cv_ox_det import inference_detector
 from .cv_ox_pose import inference_pose
-
-from typing import List, Optional
-from .types import HumanPoseResult, BodyResult, Keypoint
+from .types import BodyResult, HumanPoseResult, Keypoint
 
 
 class Wholebody:
     def __init__(self, onnx_det: str, onnx_pose: str):
-        # Always loads to CPU to avoid building OpenCV.
-        device = 'cpu'
-        backend = cv2.dnn.DNN_BACKEND_OPENCV if device == 'cpu' else cv2.dnn.DNN_BACKEND_CUDA
-        # You need to manually build OpenCV through cmake to work with your GPU.
-        providers = cv2.dnn.DNN_TARGET_CPU if device == 'cpu' else cv2.dnn.DNN_TARGET_CUDA
-
-        self.session_det = cv2.dnn.readNetFromONNX(onnx_det)
-        self.session_det.setPreferableBackend(backend)
-        self.session_det.setPreferableTarget(providers)
-
-        self.session_pose = cv2.dnn.readNetFromONNX(onnx_pose)
-        self.session_pose.setPreferableBackend(backend)
-        self.session_pose.setPreferableTarget(providers)
+        self.session_det = load_opencv_onnx_net(onnx_det)
+        self.session_pose = load_opencv_onnx_net(onnx_pose)
     
     def __call__(self, oriImg) -> Optional[np.ndarray]:
         det_result = inference_detector(self.session_det, oriImg)

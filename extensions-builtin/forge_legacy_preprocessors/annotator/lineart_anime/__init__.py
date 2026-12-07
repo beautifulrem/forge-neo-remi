@@ -6,8 +6,8 @@ import functools
 import os
 import cv2
 from einops import rearrange
-from modules import devices
 from annotator.annotator_path import models_path
+from annotator.util import AnnotatorModelMixin, load_model, strip_module_prefix
 
 
 class UnetGenerator(nn.Module):
@@ -110,38 +110,23 @@ class UnetSkipConnectionBlock(nn.Module):
             return torch.cat([x, self.model(x)], 1)
 
 
-class LineartAnimeDetector:
+class LineartAnimeDetector(AnnotatorModelMixin):
     model_dir = os.path.join(models_path, "lineart_anime")
 
-    def __init__(self):
-        self.model = None
-        self.device = devices.get_device_for("controlnet")
-
     def load_model(self):
-        remote_model_path = "https://huggingface.co/lllyasviel/Annotators/resolve/main/netG.pth"
-        modelpath = os.path.join(self.model_dir, "netG.pth")
-        if not os.path.exists(modelpath):
-            from modules.modelloader import load_file_from_url
-            load_file_from_url(remote_model_path, model_dir=self.model_dir)
+        modelpath = load_model(
+            "netG.pth",
+            "https://huggingface.co/lllyasviel/Annotators/resolve/main/netG.pth",
+            self.model_dir,
+        )
         norm_layer = functools.partial(nn.InstanceNorm2d, affine=False, track_running_stats=False)
         net = UnetGenerator(3, 1, 8, 64, norm_layer=norm_layer, use_dropout=False)
-        ckpt = torch.load(modelpath)
-        for key in list(ckpt.keys()):
-            if 'module.' in key:
-                ckpt[key.replace('module.', '')] = ckpt[key]
-                del ckpt[key]
-        net.load_state_dict(ckpt)
+        net.load_state_dict(strip_module_prefix(torch.load(modelpath)))
         net.eval()
         self.model = net.to(self.device)
 
-    def unload_model(self):
-        if self.model is not None:
-            self.model.cpu()
-
     def __call__(self, input_image):
-        if self.model is None:
-            self.load_model()
-        self.model.to(self.device)
+        self.ensure_loaded()
 
         H, W, C = input_image.shape
         Hn = 256 * int(np.ceil(float(H) / 256.0))

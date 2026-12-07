@@ -1,12 +1,11 @@
 import os
-import cv2
 import torch
 import numpy as np
 
 import torch.nn as nn
 from einops import rearrange
-from modules import devices
 from annotator.annotator_path import models_path
+from annotator.util import AnnotatorModelMixin, load_model
 
 
 norm_layer = nn.InstanceNorm2d
@@ -89,35 +88,24 @@ class Generator(nn.Module):
         return out
 
 
-class LineartDetector:
+class LineartDetector(AnnotatorModelMixin):
     model_dir = os.path.join(models_path, "lineart")
     model_default = 'sk_model.pth'
     model_coarse = 'sk_model2.pth'
 
     def __init__(self, model_name):
-        self.model = None
+        super().__init__()
         self.model_name = model_name
-        self.device = devices.get_device_for("controlnet")
 
     def load_model(self, name):
-        remote_model_path = "https://huggingface.co/lllyasviel/Annotators/resolve/main/" + name
-        model_path = os.path.join(self.model_dir, name)
-        if not os.path.exists(model_path):
-            from modules.modelloader import load_file_from_url
-            load_file_from_url(remote_model_path, model_dir=self.model_dir)
+        model_path = load_model(name, "https://huggingface.co/lllyasviel/Annotators/resolve/main/" + name, self.model_dir)
         model = Generator(3, 1, 3)
         model.load_state_dict(torch.load(model_path, map_location=torch.device('cpu')))
         model.eval()
         self.model = model.to(self.device)
 
-    def unload_model(self):
-        if self.model is not None:
-            self.model.cpu()
-
     def __call__(self, input_image):
-        if self.model is None:
-            self.load_model(self.model_name)
-        self.model.to(self.device)
+        self.ensure_loaded(self.model_name)
 
         assert input_image.ndim == 3
         image = input_image

@@ -3,11 +3,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from PIL import Image
-import cv2
 
 import numpy as np
-from modules import devices
 from annotator.annotator_path import models_path
+from annotator.util import AnnotatorModelMixin, load_model, strip_module_prefix
 
 import torchvision
 from torchvision import transforms
@@ -122,39 +121,22 @@ class UNet(nn.Module):
         return y
 
 
-class AnimeFaceSegment:
-
+class AnimeFaceSegment(AnnotatorModelMixin):
     model_dir = os.path.join(models_path, "anime_face_segment")
 
-    def __init__(self):
-        self.model = None
-        self.device = devices.get_device_for("controlnet")
-
     def load_model(self):
-        remote_model_path = "https://huggingface.co/bdsqlsz/qinglong_controlnet-lllite/resolve/main/Annotators/UNet.pth"
-        modelpath = os.path.join(self.model_dir, "UNet.pth")
-        if not os.path.exists(modelpath):
-            from modules.modelloader import load_file_from_url
-            load_file_from_url(remote_model_path, model_dir=self.model_dir)
+        modelpath = load_model(
+            "UNet.pth",
+            "https://huggingface.co/bdsqlsz/qinglong_controlnet-lllite/resolve/main/Annotators/UNet.pth",
+            self.model_dir,
+        )
         net = UNet()
-        ckpt = torch.load(modelpath, map_location=self.device)
-        for key in list(ckpt.keys()):
-            if 'module.' in key:
-                ckpt[key.replace('module.', '')] = ckpt[key]
-                del ckpt[key]
-        net.load_state_dict(ckpt)
+        net.load_state_dict(strip_module_prefix(torch.load(modelpath, map_location=self.device)))
         net.eval()
         self.model = net.to(self.device)
 
-    def unload_model(self):
-        if self.model is not None:
-            self.model.cpu()
-
     def __call__(self, input_image):
-
-        if self.model is None:
-            self.load_model()
-        self.model.to(self.device)
+        self.ensure_loaded()
         transform = transforms.Compose([  
             transforms.Resize(512,interpolation=transforms.InterpolationMode.BICUBIC),  
             transforms.ToTensor(),])

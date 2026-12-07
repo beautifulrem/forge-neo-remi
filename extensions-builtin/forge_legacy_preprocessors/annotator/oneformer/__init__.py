@@ -1,12 +1,12 @@
 import os
 
 from annotator.annotator_path import models_path
-from modules import devices
+from annotator.util import AnnotatorModelMixin, load_model
 
 from .api import PALETTES, make_oneformer_model, semantic_run
 
 
-class OneformerDetector:
+class OneformerDetector(AnnotatorModelMixin):
     model_dir = os.path.join(models_path, "oneformer")
     configs = {
         "coco": {
@@ -28,17 +28,12 @@ class OneformerDetector:
     }
 
     def __init__(self, config):
-        self.model = None
+        super().__init__()
         self.config = config
-        self.device = devices.get_device_for("controlnet")
 
     def load_model(self):
-        remote_model_path = "https://huggingface.co/lllyasviel/Annotators/resolve/main/" + self.config["name"]
-        modelpath = os.path.join(self.model_dir, self.config["name"])
-        if not os.path.exists(modelpath):
-            from modules.modelloader import load_file_from_url
-
-            load_file_from_url(remote_model_path, model_dir=self.model_dir)
+        name = self.config["name"]
+        modelpath = load_model(name, "https://huggingface.co/lllyasviel/Annotators/resolve/main/" + name, self.model_dir)
         self.model = make_oneformer_model(
             modelpath,
             num_labels=self.config["num_labels"],
@@ -46,15 +41,8 @@ class OneformerDetector:
             device=self.device,
         )
 
-    def unload_model(self):
-        if self.model is not None:
-            self.model.cpu()
-
     def __call__(self, img):
-        if self.model is None:
-            self.load_model()
-
-        self.model.to(self.device)
+        self.ensure_loaded()
         return semantic_run(
             img,
             self.model,

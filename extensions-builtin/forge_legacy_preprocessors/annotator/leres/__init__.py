@@ -4,6 +4,7 @@ import torch
 import os
 from modules import devices
 from annotator.annotator_path import models_path
+from annotator.util import load_model, resolve_checkpoint
 
 # AdelaiDepth/LeReS imports
 from .leres.depthmap import estimateleres, estimateboost
@@ -33,14 +34,7 @@ def unload_leres_model():
 def apply_leres(input_image, thr_a, thr_b, boost=False):
     global model, pix2pixmodel
     if model is None:
-        model_path = os.path.join(base_model_path, "res101.pth")
-        old_model_path = os.path.join(old_modeldir, "res101.pth")
-        
-        if os.path.exists(old_model_path):
-            model_path = old_model_path
-        elif not os.path.exists(model_path):
-            from modules.modelloader import load_file_from_url
-            load_file_from_url(remote_model_path_leres, model_dir=base_model_path)
+        model_path = resolve_checkpoint("res101.pth", remote_model_path_leres, base_model_path, old_modeldir)
 
         if torch.cuda.is_available():
             checkpoint = torch.load(model_path)
@@ -52,10 +46,7 @@ def apply_leres(input_image, thr_a, thr_b, boost=False):
         del checkpoint
 
     if boost and pix2pixmodel is None:
-        pix2pixmodel_path = os.path.join(base_model_path, "latest_net_G.pth")
-        if not os.path.exists(pix2pixmodel_path):
-            from modules.modelloader import load_file_from_url
-            load_file_from_url(remote_model_path_pix2pix, model_dir=base_model_path)
+        load_model("latest_net_G.pth", remote_model_path_pix2pix, base_model_path)
 
         pix2pixmodel = Pix2Pix4DepthModel()
         pix2pixmodel.save_dir = base_model_path

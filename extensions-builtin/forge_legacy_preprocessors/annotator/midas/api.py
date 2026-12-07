@@ -6,6 +6,7 @@ import torch
 import torch.nn as nn
 
 from annotator.annotator_path import models_path
+from annotator.util import resolve_checkpoint
 from .midas.dpt_depth import DPTDepthModel
 
 base_model_path = os.path.join(models_path, "midas")
@@ -30,14 +31,9 @@ def disabled_train(self, mode=True):
 def load_model(model_type):
     if model_type != "dpt_hybrid":
         raise ValueError(f"model_type '{model_type}' not implemented")
-    model_path = ISL_PATHS[model_type]
-    old_model_path = OLD_ISL_PATHS[model_type]
-    if os.path.exists(old_model_path):
-        model_path = old_model_path
-    elif not os.path.exists(model_path):
-        from modules.modelloader import load_file_from_url
-
-        load_file_from_url(remote_model_path, model_dir=base_model_path)
+    model_path = resolve_checkpoint(
+        "dpt_hybrid-midas-501f0c75.pt", remote_model_path, base_model_path, old_modeldir
+    )
 
     model = DPTDepthModel(
         path=model_path,
