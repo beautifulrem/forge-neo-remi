@@ -199,15 +199,9 @@ class LocalQwen35PUPRunner:
                 except Exception as err:
                     if isinstance(err, MemoryError) or "out of memory" in str(err).lower():
                         raise
-                    log.warning(
-                        "Multimodal model load failed for %s; falling back to text-only CausalLM (reference images ignored): %s",
-                        self.model_path,
-                        err,
-                    )
+                    log.warning("Multimodal model load failed for %s; falling back to text-only CausalLM (reference images ignored): %s", self.model_path, err)
                     self._warnings.append("Local model does not support multimodal inputs; reference images were ignored.")
-                    processor = AutoTokenizer.from_pretrained(self.model_path, local_files_only=True)
-                    model = AutoModelForCausalLM.from_pretrained(self.model_path, dtype=dtype, local_files_only=True).to(device).eval()
-            else:
+            if model is None:
                 processor = AutoTokenizer.from_pretrained(self.model_path, local_files_only=True)
                 model = AutoModelForCausalLM.from_pretrained(self.model_path, dtype=dtype, local_files_only=True).to(device).eval()
 

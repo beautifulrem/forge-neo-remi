@@ -31,6 +31,7 @@ from remi.worker.protocol import (
     WorkerProgress,
     WorkerResult,
     _BaseWorker,
+    _to_json_dict,
 )
 
 MLX_SUPPORTED_FAMILIES = ("flux3", "flux", "qwen21", "zimage")
@@ -47,16 +48,7 @@ class MlxEnvironment:
     supported_families: tuple[str, ...] = MLX_SUPPORTED_FAMILIES
     reason: str | None = None
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "available": self.available,
-            "platform_supported": self.platform_supported,
-            "mlx_version": self.mlx_version,
-            "mflux_version": self.mflux_version,
-            "unified_memory_mb": self.unified_memory_mb,
-            "supported_families": list(self.supported_families),
-            "reason": self.reason,
-        }
+    to_dict = _to_json_dict
 
 
 def _unified_memory_mb() -> int | None:
@@ -85,43 +77,15 @@ def detect_mlx_environment() -> MlxEnvironment:
     """Probe Apple Silicon + ``mlx`` / ``mflux`` availability safely without importing PyTorch."""
 
     is_apple_silicon = platform.system() == "Darwin" and platform.machine().lower() in ("arm64", "aarch64")
-    mem_mb = _unified_memory_mb() if is_apple_silicon else None
     if not is_apple_silicon:
-        return MlxEnvironment(
-            available=False,
-            platform_supported=False,
-            unified_memory_mb=mem_mb,
-            reason="MLX sidecar requires Apple Silicon (macOS arm64)",
-        )
-    mlx_ver = _pkg_version("mlx")
-    mflux_ver = _pkg_version("mflux")
-    has_cli = shutil.which("mflux-generate") is not None
+        return MlxEnvironment(False, False, reason="MLX sidecar requires Apple Silicon (macOS arm64)")
+    mem_mb = _unified_memory_mb()
+    mlx_ver, mflux_ver = _pkg_version("mlx"), _pkg_version("mflux")
     if mlx_ver is None:
-        return MlxEnvironment(
-            available=False,
-            platform_supported=True,
-            mlx_version=None,
-            mflux_version=mflux_ver,
-            unified_memory_mb=mem_mb,
-            reason="Python package 'mlx' is not installed (optional: pip install mlx mflux)",
-        )
-    if mflux_ver is None and not has_cli:
-        return MlxEnvironment(
-            available=False,
-            platform_supported=True,
-            mlx_version=mlx_ver,
-            mflux_version=None,
-            unified_memory_mb=mem_mb,
-            reason="Package 'mflux' / CLI 'mflux-generate' is not installed",
-        )
-    return MlxEnvironment(
-        available=True,
-        platform_supported=True,
-        mlx_version=mlx_ver,
-        mflux_version=mflux_ver or "cli",
-        unified_memory_mb=mem_mb,
-        reason=None,
-    )
+        return MlxEnvironment(False, True, None, mflux_ver, mem_mb, reason="Python package 'mlx' is not installed (optional: pip install mlx mflux)")
+    if mflux_ver is None and shutil.which("mflux-generate") is None:
+        return MlxEnvironment(False, True, mlx_ver, None, mem_mb, reason="Package 'mflux' / CLI 'mflux-generate' is not installed")
+    return MlxEnvironment(True, True, mlx_ver, mflux_ver or "cli", mem_mb)
 
 
 MlxRunner = Callable[[JobEnvelope, Path, ProgressCallback | None, threading.Event], dict[str, Any]]

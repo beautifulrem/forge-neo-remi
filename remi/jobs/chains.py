@@ -80,6 +80,7 @@ from remi.jobs.fingerprint import (
 from remi.jobs.queue import JobQueue, Submission
 from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, Job
 from remi.realtime import EventBus
+from remi.sqlite_util import iso_utc
 from remi.ui.sentence import Sentence
 
 log = logging.getLogger(__name__)
@@ -98,22 +99,11 @@ def _default_upsampler(stage: StageRun, upstream_prompt: str | None, upstream_ou
     base_prompt = str(stage.core.get("prompt") or upstream_prompt or "")
     if not base_prompt.strip():
         return base_prompt
-    from remi.prompt_tools.translate import TranslationError
+    from remi.prompt_tools import check_upsample_access
 
     cfg = stage.config or {}
     local_model_path = cfg.get("local_model_path")
-    if local_model_path:
-        from modules import shared
-
-        # the same guard as the upsample route: a client-given path is a server folder
-        if getattr(getattr(shared, "cmd_opts", None), "hide_ui_dir_config", False):
-            raise TranslationError(Sentence("local_model_path is disabled under --hide-ui-dir-config"), 403)
-    else:
-        from remi.prompt_tools import registry
-
-        # the endpoint is the prompt tools' provider: off with them, as the upsample route is
-        if not registry.tools_enabled:
-            raise TranslationError(Sentence("the prompt tools are disabled"), 409)
+    check_upsample_access(local_model_path)
     from remi.prompt_tools.pup import upsample_prompt
 
     res = upsample_prompt(
@@ -327,6 +317,20 @@ class ChainRunner:
             return self._advance(chain.id)
         return chain
 
+    def _require_chain(self, chain_id: str) -> JobChain:
+        chain = self.store.get_chain(chain_id)
+        if chain is None:
+            raise ChainError(Sentence("no chain {{id}}", id=repr(chain_id)), status=404)
+        return chain
+
+    def _publish_updated(self, chain_id: str, stage_index: int | None = None) -> JobChain:
+        updated = self.store.get_chain(chain_id)
+        assert updated is not None
+        if stage_index is not None:
+            self._publish_stage_completed(updated.stages[stage_index])
+        self._publish_chain(updated)
+        return updated
+
     def rerun_chain(
         self,
         chain_id: str,
@@ -337,9 +341,7 @@ class ChainRunner:
         model_fingerprint: str | None = None,
     ) -> JobChain:
         with self._lock:
-            chain = self.store.get_chain(chain_id)
-            if chain is None:
-                raise ChainError(Sentence("no chain {{id}}", id=repr(chain_id)), status=404)
+            chain = self._require_chain(chain_id)
             if chain.status == "running" or any(st.status == "running" for st in chain.stages):
                 raise ChainError(Sentence("cancel or pause the running chain before re-running"), status=409)
             if stages is not None:
@@ -357,9 +359,7 @@ class ChainRunner:
 
     def pause_chain(self, chain_id: str) -> JobChain:
         with self._lock:
-            chain = self.store.get_chain(chain_id)
-            if chain is None:
-                raise ChainError(Sentence("no chain {{id}}", id=repr(chain_id)), status=404)
+            chain = self._require_chain(chain_id)
             if chain.status in TERMINAL_CHAIN_STATUSES:
                 raise ChainError(Sentence("cannot pause chain in status {{status}}", status=repr(chain.status)), status=409)
             updated = self.store.update_chain(chain_id, status="paused")
@@ -371,9 +371,7 @@ class ChainRunner:
         """Continue a paused chain (a stage still running finishes first)."""
 
         with self._lock:
-            chain = self.store.get_chain(chain_id)
-            if chain is None:
-                raise ChainError(Sentence("no chain {{id}}", id=repr(chain_id)), status=404)
+            chain = self._require_chain(chain_id)
             if chain.status != "paused":
                 raise ChainError(Sentence("chain is {{status}}, not paused", status=repr(chain.status)), status=409)
             running = any(st.status == "running" for st in chain.stages)
@@ -386,9 +384,7 @@ class ChainRunner:
 
     def cancel_chain(self, chain_id: str) -> JobChain:
         with self._lock:
-            chain = self.store.get_chain(chain_id)
-            if chain is None:
-                raise ChainError(Sentence("no chain {{id}}", id=repr(chain_id)), status=404)
+            chain = self._require_chain(chain_id)
             if chain.status in TERMINAL_CHAIN_STATUSES:
                 raise ChainError(Sentence("chain is already {{status}}", status=chain.status), status=409)
             now = time.time()
@@ -544,9 +540,7 @@ class ChainRunner:
     def _advance(self, chain_id: str) -> JobChain:
         while True:
             with self._lock:
-                chain = self.store.get_chain(chain_id)
-                if chain is None:
-                    raise ChainError(Sentence("no chain {{id}}", id=repr(chain_id)), status=404)
+                chain = self._require_chain(chain_id)
                 if chain.status in ("paused", *TERMINAL_CHAIN_STATUSES):
                     return chain
                 if any(st.status == "running" for st in chain.stages):
@@ -600,10 +594,7 @@ class ChainRunner:
                 started=now,
                 finished=now,
             )
-            updated_chain = self.store.get_chain(chain_id)
-            assert updated_chain is not None
-            self._publish_stage_completed(updated_chain.stages[next_stage.index])
-            self._publish_chain(updated_chain)
+            self._publish_updated(chain_id, next_stage.index)
             return None
 
         if next_stage.kind == "prompt_upsample":
@@ -622,10 +613,7 @@ class ChainRunner:
             except BaseException:
                 self._threads.discard(thread)
                 raise
-            updated_chain = self.store.get_chain(chain_id)
-            assert updated_chain is not None
-            self._publish_chain(updated_chain)
-            return updated_chain
+            return self._publish_updated(chain_id)
 
         # Queue a generation stage job (the completion hook waits for this lock,
         # so it sees the job id even when the job ends at once).
@@ -635,27 +623,10 @@ class ChainRunner:
         if next_stage.started is not None and callable(find_orphan):
             existing = find_orphan(chain_id, next_stage.index, stage_started=next_stage.started)
             if existing is not None:
-                self.store.update_stage(
-                    chain_id,
-                    next_stage.index,
-                    status="running",
-                    stage_hash=stage_hash,
-                    cached=False,
-                    job_id=existing.id,
-                    started=next_stage.started,
-                )
-                updated_chain = self.store.get_chain(chain_id)
-                assert updated_chain is not None
-                self._publish_chain(updated_chain)
-                return updated_chain
+                self.store.update_stage(chain_id, next_stage.index, status="running", stage_hash=stage_hash, cached=False, job_id=existing.id, started=next_stage.started)
+                return self._publish_updated(chain_id)
 
-        self.store.update_stage(
-            chain_id,
-            next_stage.index,
-            stage_hash=stage_hash,
-            cached=False,
-            started=now,
-        )
+        self.store.update_stage(chain_id, next_stage.index, stage_hash=stage_hash, cached=False, started=now)
         try:
             submission = self._build_stage_submission(chain, next_stage, upstream_outputs, upstream_prompt)
             submission.meta = {**(submission.meta or {}), "stage_started": now}
@@ -663,20 +634,8 @@ class ChainRunner:
         except Exception as error:
             return self._fail_chain(chain_id, next_stage.index, f"{type(error).__name__}: {error}", stage_hash=stage_hash, started=now)
 
-        job = jobs[0]
-        self.store.update_stage(
-            chain_id,
-            next_stage.index,
-            status="running",
-            stage_hash=stage_hash,
-            cached=False,
-            job_id=job.id,
-            started=now,
-        )
-        updated_chain = self.store.get_chain(chain_id)
-        assert updated_chain is not None
-        self._publish_chain(updated_chain)
-        return updated_chain
+        self.store.update_stage(chain_id, next_stage.index, status="running", stage_hash=stage_hash, cached=False, job_id=jobs[0].id, started=now)
+        return self._publish_updated(chain_id)
 
     def _run_upsample(self, chain_id: str, stage: StageRun, stage_hash: str, started: float, upstream_prompt: str | None, upstream_outputs: list[str]) -> None:
         from remi.prompt_tools.translate import GenerationInterrupted, TranslationError
@@ -728,11 +687,7 @@ class ChainRunner:
                     return
                 self.store.update_stage(chain_id, stage.index, status="completed", output_prompt=result, finished=time.time())
                 self.store.put_cached(stage_hash, stage.kind, output_prompt=result)
-                updated = self.store.get_chain(chain_id)
-                assert updated is not None
-                self._publish_stage_completed(updated.stages[stage.index])
-                self._publish_chain(updated)
-                should_advance = updated.status in ("running", "queued")
+                should_advance = self._publish_updated(chain_id, stage.index).status in ("running", "queued")
             if should_advance and self._advance(chain_id).status in ("completed", "failed"):
                 self.queue.recheck_done()  # the last stage, or the next one refused: as above
         except Exception:
@@ -784,21 +739,9 @@ class ChainRunner:
                         fingerprint=self._fingerprint(chain.model_fingerprint, model=run_fingerprint),
                         chain_id=chain.id,
                     )
-                self.store.update_stage(
-                    chain_id,
-                    stage_index,
-                    status="completed",
-                    stage_hash=stage_hash,
-                    output_file_ids=output_ids,
-                    infotext=job.infotext,
-                    finished=time.time(),
-                )
+                self.store.update_stage(chain_id, stage_index, status="completed", stage_hash=stage_hash, output_file_ids=output_ids, infotext=job.infotext, finished=time.time())
                 self.store.put_cached(stage_hash, stage.kind, output_file_ids=output_ids, infotext=job.infotext, job_id=job.id)
-                updated = self.store.get_chain(chain_id)
-                assert updated is not None
-                self._publish_stage_completed(updated.stages[stage_index])
-                self._publish_chain(updated)
-                should_advance = updated.status in ("running", "queued")
+                should_advance = self._publish_updated(chain_id, stage_index).status in ("running", "queued")
             elif job.status in (CANCELLED, INTERRUPTED):
                 self._fail_chain(chain_id, stage_index, job.error or texts.STAGE_JOB_STOPPED, status="cancelled")
             elif job.status == FAILED:
@@ -822,12 +765,7 @@ class ChainRunner:
     def _publish_chain(self, chain: JobChain) -> None:
         """``chain.updated`` carries the whole chain, as ``GET /chains/{id}`` returns it."""
 
-        from datetime import UTC, datetime
-
-        def _iso(ts: float | None) -> str | None:
-            return datetime.fromtimestamp(ts, UTC).isoformat() if ts is not None else None
-
-        self.bus.publish("chain.updated", chain_id=chain.id, **chain_json(chain, _iso))
+        self.bus.publish("chain.updated", chain_id=chain.id, **chain_json(chain, iso_utc))
 
 
 __all__ = [

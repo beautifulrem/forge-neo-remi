@@ -356,16 +356,6 @@ class SubprocessWorker(_BaseWorker):
             raise queue.Empty
         return lines.get(timeout=remaining)
 
-    def _finish_job(self, status: str) -> None:
-        with self._lock:
-            self._current_job_id = None
-            if self._state == "busy":
-                self._state = "idle"
-            if status == "completed":
-                self._jobs_completed += 1
-            elif status == "failed":
-                self._jobs_failed += 1
-
     def _parse_payload(self, kind: str, loader: Callable[[dict[str, Any]], Any], payload: dict[str, Any]) -> Any | None:
         try:
             return loader(payload)
@@ -522,7 +512,7 @@ def default_forge_handler(
 
     from remi.core import JobContext
     from remi.files import FileStore
-    from remi.jobs.runner import run_job
+    from remi.jobs.runner import register_result_outputs, run_job
     from remi.jobs.store import Job
     from remi.realtime import FORMAT_WEBP, EventBus, JobRef, PreviewEncoder, ProgressMonitor
 
@@ -595,17 +585,7 @@ def default_forge_handler(
         job = Job(id=envelope.job_id, seq=envelope.seq, tab=envelope.tab, core=envelope.core, scripts=envelope.scripts, meta=envelope.meta)
         ctx = JobContext(id_task=job.id_task, resolve_upload=files.resolve_upload, on_begin=_on_begin)
         result = run_job(job, ctx)
-        outputs: list[dict[str, Any]] = []
-        file_ids: list[str] = []
-        for idx, img in enumerate(result.images):
-            infotext = result.infotexts[idx] if idx < len(result.infotexts) else result.info
-            saved = getattr(img, "already_saved_as", None)
-            if saved and os.path.isfile(saved):
-                rec = files.register_output(saved, job_id=job.id, tab=job.tab, infotext=infotext, width=img.width, height=img.height)
-            else:
-                rec = files.save_output_image(img, infotext, job_id=job.id, tab=job.tab)
-            file_ids.append(rec.id)
-            outputs.append({"id": rec.id, "kind": "image", "width": rec.width, "height": rec.height, "infotext": infotext})
+        outputs, file_ids = register_result_outputs(files, job.id, job.tab, result)
         status = "cancelled" if (cancel_event.is_set() or ctx.interrupted) else "completed"
         return WorkerResult(job_id=envelope.job_id, status=status, output_file_ids=file_ids, outputs=outputs, infotext=result.info, warnings=result.warnings)
     finally:

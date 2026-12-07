@@ -8,6 +8,8 @@ the worker only indexes the files for ``/api/v2/files/{id}``.
 
 from __future__ import annotations
 
+import logging
+import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -15,6 +17,8 @@ from typing import Any
 from remi.core import JobContext
 from remi.jobs.store import Job
 from remi.ui.sentence import Sentence
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -203,3 +207,34 @@ def run_inline(func: Callable[..., Any], *args: Any) -> Any:
     """Dispatch on the calling thread (tests, API-only tools)."""
 
     return func(*args)
+
+
+def register_result_outputs(files: Any, job_id: str, tab: str, result: JobResult, *, log_errors: bool = False) -> tuple[list[dict[str, Any]], list[str]]:
+    """Index a :class:`JobResult`'s images and extra files in ``files``; returns ``(outputs, file_ids)``."""
+
+    outputs: list[dict[str, Any]] = []
+    file_ids: list[str] = []
+    for index, image in enumerate(result.images):
+        infotext = result.infotexts[index] if index < len(result.infotexts) else result.info
+        try:
+            saved = getattr(image, "already_saved_as", None)
+            if saved and os.path.isfile(saved):
+                record = files.register_output(saved, job_id=job_id, tab=tab, infotext=infotext, width=image.width, height=image.height)
+            else:
+                record = files.save_output_image(image, infotext, job_id=job_id, tab=tab)
+        except Exception:
+            if not log_errors:
+                raise
+            log.exception("registering an output of job %s", job_id)
+            continue
+        role = result.roles[index] if index < len(result.roles) else None
+        file_ids.append(record.id)
+        outputs.append({"id": record.id, "kind": "image", "width": record.width, "height": record.height, "infotext": infotext, **({"role": role} if role else {})})
+    for path in result.files:
+        try:
+            record = files.register_output(path, job_id=job_id, tab=tab, infotext=result.info)
+        except OSError:
+            continue
+        file_ids.append(record.id)
+        outputs.append({"id": record.id, "kind": "video" if record.mime.startswith("video/") else "file", "infotext": result.info})
+    return outputs, file_ids

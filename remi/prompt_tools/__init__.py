@@ -100,6 +100,18 @@ def unregister_tool_data(group_tags: str | os.PathLike[str]) -> None:
     _groups.directories = list(registry.group_dirs)
 
 
+def check_upsample_access(local_model_path: str | os.PathLike[str] | None) -> None:
+    """Enforce ``--hide-ui-dir-config`` (for local paths) and prompt-tools enablement (for VLM endpoints)."""
+
+    if local_model_path:
+        from modules import shared
+
+        if getattr(getattr(shared, "cmd_opts", None), "hide_ui_dir_config", False):
+            raise TranslationError(Sentence("local_model_path is disabled under --hide-ui-dir-config"), 403)
+    elif not registry.tools_enabled:
+        raise TranslationError(Sentence("the prompt tools are disabled"), 409)
+
+
 def tag_dir() -> str | None:
     return registry.tag_dirs[0] if registry.tag_dirs else None
 

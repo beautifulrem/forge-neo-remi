@@ -46,11 +46,11 @@ import zlib
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
-from remi.files import readonly_uri
+from remi.jobs.queue import _summary
 from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, QUEUED, Job
+from remi.sqlite_util import parse_iso_timestamp, readonly_connection
 from remi.ui.errors import DomainError
 
 log = logging.getLogger(__name__)
@@ -666,12 +666,9 @@ def _connect_readonly(path: str) -> Generator[sqlite3.Connection, None, None]:
     """A read-only connection, closed on exit (sqlite3's own context manager
     only ends the transaction and leaves the connection open)."""
 
-    db = sqlite3.connect(readonly_uri(path), uri=True, timeout=10)
-    try:
+    with readonly_connection(path, timeout=10) as db:
         db.row_factory = sqlite3.Row
         yield db
-    finally:
-        db.close()
 
 
 def _error_text(error: BaseException) -> str:
@@ -708,18 +705,7 @@ def count_prompt_queue(path: str) -> int:
         return 0
 
 
-def _timestamp(value: Any) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.timestamp()
+_timestamp = parse_iso_timestamp
 
 
 def _signing_key(db_path: str) -> bytes | None:
@@ -768,12 +754,6 @@ def _is_image(path: str) -> bool:
     except OSError:
         return False
     return found is not None and found.kind == "image"
-
-
-def _summary(core: Mapping[str, Any], tab: str) -> str:
-    prompt = core.get("prompt")
-    text = prompt if isinstance(prompt, str) and prompt.strip() else tab
-    return " ".join(text.split())[:200]
 
 
 _RUN_LOCK = threading.Lock()

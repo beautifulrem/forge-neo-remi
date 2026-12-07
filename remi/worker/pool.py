@@ -129,19 +129,11 @@ class InProcessWorker(_BaseWorker):
             self._state = "busy"
             self._current_job_id = envelope.job_id
         try:
-            if self._executor is not None:
-                res = self._executor(envelope)
-            else:
-                res = WorkerResult(job_id=envelope.job_id, status="failed", error="in-process executor runs through JobQueue directly")
-            with self._lock:
-                if res.status == "completed":
-                    self._jobs_completed += 1
-                elif res.status == "failed":
-                    self._jobs_failed += 1
+            res = self._executor(envelope) if self._executor is not None else WorkerResult(job_id=envelope.job_id, status="failed", error="in-process executor runs through JobQueue directly")
+            self._finish_job(res.status)
             return res
         except Exception as error:
-            with self._lock:
-                self._jobs_failed += 1
+            self._finish_job("failed")
             return WorkerResult(job_id=envelope.job_id, status="failed", error=f"{type(error).__name__}: {error}")
         finally:
             with self._lock:

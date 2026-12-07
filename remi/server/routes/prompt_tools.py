@@ -379,14 +379,10 @@ def upsample(body: PromptUpsampleRequest, tools: ToolsDep, services: ServicesDep
         if not isinstance(item, str) or not item.startswith("data:image/"):
             raise ValidationError([ParamError("reference_images entries must be data:image/... URIs; pass uploaded/output images via reference_file_ids", param="reference_images")])
         resolved_refs.append(item)
-    if body.local_model_path:
-        from modules import shared
-
-        if getattr(shared.cmd_opts, "hide_ui_dir_config", False):
-            raise Refused(Sentence("local_model_path is disabled under --hide-ui-dir-config"), 403)
-    elif not pt.registry.tools_enabled:
-        # the endpoint is the prompt tools' provider: off with them, as translating and writing are
-        raise Refused(Sentence("the prompt tools are disabled"))
+    try:
+        pt.check_upsample_access(body.local_model_path)
+    except pt.TranslationError as error:
+        raise _tool_error(error) from error
 
     def run(should_stop: Callable[[], bool] | None = None) -> Any:
         return upsample_prompt(

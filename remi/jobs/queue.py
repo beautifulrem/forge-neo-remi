@@ -30,7 +30,7 @@ from typing import Any, Generic, TypeVar
 from remi.core import JobContext
 from remi.files import FileStore
 from remi.jobs import completion
-from remi.jobs.runner import Executor, JobResult, run_job, run_on_main_thread
+from remi.jobs.runner import Executor, JobResult, register_result_outputs, run_job, run_on_main_thread
 from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, QUEUED, RUNNING, Job, JobStore
 from remi.jobs.texts import DELETED, END_NOT_SAVED, MODEL_NOT_LOADED, OUT_OF_MEMORY
 from remi.realtime import EventBus, JobRef
@@ -173,36 +173,27 @@ class IdempotencyCache(Generic[_T]):
         create: Callable[[], _T],
         *,
         on_conflict: Callable[[], Exception],
+        digest: str | None = None,
     ) -> tuple[bool, _T]:
         """Run ``create()`` or replay a cached entry for ``(user, key)``; returns ``(replayed, value)``."""
 
         if key is None:
             return False, create()
-        digest = self.digest(payload)
+        digest_val = self.digest(payload) if digest is None else digest
         with self.lock:
             found = self.lookup(user, key)
             if found is not None:
                 prev_digest, cached = found
-                if prev_digest and prev_digest != digest:
+                if prev_digest and prev_digest != digest_val:
                     raise on_conflict()
                 return True, cached
             created = create()
-            self.put(user, key, created, digest=digest)
+            self.put(user, key, created, digest=digest_val)
             return False, created
 
 
 class RecentSubmissions(IdempotencyCache[list[Job]]):
-    """The jobs each recent keyed submission queued (``Idempotency-Key``).
-    Reusing a key with different parameters raises :class:`JobError` (409)."""
-
-    def get(self, user: str | None, key: str, *, digest: str | None = None) -> list[Job] | None:
-        found = self.lookup(user, key)
-        if found is None:
-            return None
-        stored_digest, jobs = found
-        if digest is not None and stored_digest and stored_digest != digest:
-            raise JobError(Sentence("Idempotency-Key was already used with different parameters"), status=409)
-        return jobs
+    """The jobs each recent keyed submission queued (``Idempotency-Key``)."""
 
 
 class JobError(DomainError, ValueError):
@@ -360,8 +351,6 @@ class JobQueue:
         self._busy_checks: list[Callable[[], bool]] = []
         self.recent = RecentSubmissions()
         """keyed submissions and their jobs (``submit(key=...)``)"""
-        self._keyed = threading.Lock()
-        """held across a keyed submission: a second one with the same key waits, then finds the answer"""
 
     def _register_hook(self, hooks: list[Any], callback: Any) -> Callable[[], None]:
         with self._cv:
@@ -521,14 +510,16 @@ class JobQueue:
 
         if key is None:
             return self._submit(submission, user=user)
-        digest = submission_digest(submission)
-        # its own lock, not ``_cv``: the worker claims jobs under ``_cv`` while this one validates
-        with self._keyed:
-            jobs = self.recent.get(user, key, digest=digest)
-            if jobs is None:
-                jobs = self._submit(submission, user=user)
-                self.recent.put(user, key, jobs, digest=digest)
-            return jobs
+        # its own lock (recent.lock), not ``_cv``: the worker claims jobs under ``_cv`` while this one validates
+        _, jobs = self.recent.run(
+            user,
+            key,
+            None,
+            lambda: self._submit(submission, user=user),
+            on_conflict=lambda: JobError(Sentence("Idempotency-Key was already used with different parameters"), status=409),
+            digest=submission_digest(submission),
+        )
+        return jobs
 
     def _submit(self, submission: Submission, *, user: str | None) -> list[Job]:
         from remi.ui import ParamError, ValidationError
@@ -1065,26 +1056,7 @@ class JobQueue:
         return f"{type(error).__name__}: {error}"
 
     def _register(self, job: Job, result: JobResult) -> list[dict[str, Any]]:
-        outputs: list[dict[str, Any]] = []
-        for index, image in enumerate(result.images):
-            infotext = result.infotexts[index] if index < len(result.infotexts) else result.info
-            try:
-                saved = getattr(image, "already_saved_as", None)
-                if saved and os.path.isfile(saved):
-                    record = self.files.register_output(saved, job_id=job.id, tab=job.tab, infotext=infotext, width=image.width, height=image.height)
-                else:
-                    record = self.files.save_output_image(image, infotext, job_id=job.id, tab=job.tab)
-            except Exception:
-                log.exception("registering an output of job %s", job.id)
-                continue
-            role = result.roles[index] if index < len(result.roles) else None
-            outputs.append({"id": record.id, "kind": "image", "width": record.width, "height": record.height, "infotext": infotext, **({"role": role} if role else {})})
-        for path in result.files:
-            try:
-                record = self.files.register_output(path, job_id=job.id, tab=job.tab, infotext=result.info)
-            except OSError:
-                continue
-            outputs.append({"id": record.id, "kind": "video" if record.mime.startswith("video/") else "file", "infotext": result.info})
+        outputs, _ = register_result_outputs(self.files, job.id, job.tab, result, log_errors=True)
         return outputs
 
     # endregion

@@ -185,28 +185,25 @@ ERNIE_T2I_PROMPT = (
 ANIMA_T2I_PROMPT = DEFAULT_INSTRUCTIONS
 
 
+_T2I_PROMPTS = {"fibo": FIBO_VGL_PROMPT, "zimage": ZIMAGE_T2I_PROMPT, "ernie": ERNIE_T2I_PROMPT, "anima": ANIMA_T2I_PROMPT}
+
+
 def get_pup_system_prompt(model_family: str, mode: str, *, negative: bool = False) -> str:
     """Select the official or model-family-tailored system prompt."""
 
     if negative:
         return NEGATIVE_INSTRUCTIONS
-
     family = (model_family or "generic").strip().lower()
-    if family == "flux3":
-        return flux3_layout.SYSTEM_PROMPTS["t2i_bbox"] if mode in ("t2i_bbox", "i2i_bbox") else flux3_layout.SYSTEM_PROMPTS["t2i"]
+    is_i2i = mode in ("i2i", "i2i_bbox")
     if family == "qwen21":
-        return QWEN21_I2I_PROMPT if mode in ("i2i", "i2i_bbox") else QWEN21_T2I_PROMPT
+        return QWEN21_I2I_PROMPT if is_i2i else QWEN21_T2I_PROMPT
     if family == "moss":
-        return MOSS_I2I_PROMPT if mode in ("i2i", "i2i_bbox") else MOSS_T2I_PROMPT
-    if family == "fibo" or mode == "vgl_json":
+        return MOSS_I2I_PROMPT if is_i2i else MOSS_T2I_PROMPT
+    if mode == "vgl_json":
         return FIBO_VGL_PROMPT
-    if family == "zimage":
-        return ZIMAGE_T2I_PROMPT
-    if family == "ernie":
-        return ERNIE_T2I_PROMPT
-    if family == "anima":
-        return ANIMA_T2I_PROMPT
-    return flux3_layout.SYSTEM_PROMPTS["t2i_bbox"] if mode in ("t2i_bbox", "i2i_bbox") else flux3_layout.SYSTEM_PROMPTS["t2i"]
+    if family in _T2I_PROMPTS:
+        return _T2I_PROMPTS[family]
+    return flux3_layout.SYSTEM_PROMPTS["t2i_bbox" if mode in ("t2i_bbox", "i2i_bbox") else "t2i"]
 
 
 # endregion
