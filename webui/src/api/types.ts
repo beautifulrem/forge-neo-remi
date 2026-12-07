@@ -4,16 +4,10 @@
  * after `tools/export_openapi.py`); only the free-form JSON the server types
  * as `dict` (schemas, param values, action patches) is refined here.
  */
-import type { AdviceItem, ChoiceOption, ModelCapabilitySummary, PageSchema, SettingsSchema, TabSchema as UiTabSchema } from "@/ui/schema"
+import type { AdviceItem, ChoiceOption, ModelCapabilitySummary, PageSchema, SettingsSchema, TabSchema } from "@/ui/schema"
 import type { components, paths } from "./gen/schema"
 
-export type { PageSchema, SettingsSchema }
-
-/** `GET /schema/{tab}`: UI tab schema plus server-declared `advice_params` triggers. */
-export type TabSchema = UiTabSchema & {
-  /** `"owner.param"` references whose edits trigger debounced `core/__advice__`. */
-  advice_params?: string[] | null
-}
+export type { PageSchema, SettingsSchema, TabSchema }
 
 type Schemas = components["schemas"]
 

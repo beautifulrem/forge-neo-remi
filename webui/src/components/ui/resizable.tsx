@@ -1,5 +1,3 @@
-"use client"
-
 /**
  * Resizable panels: a row (or column) of panels with draggable separators,
  * the subset of react-resizable-panels (v4) the app uses, with its API and

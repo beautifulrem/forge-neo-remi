@@ -300,6 +300,8 @@ export type TabSchema = {
   capabilities?: ModelCapabilitySummary | null
   /** Initial pre-submit workflow advice items for the current form defaults/options. */
   advice?: AdviceItem[]
+  /** `"owner.param"` references whose edits trigger debounced `core/__advice__`. */
+  advice_params?: string[] | null
 }
 
 /**

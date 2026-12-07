@@ -1,5 +1,3 @@
-"use client"
-
 /**
  * Popover with shadcn's API whose implementation (Base UI Popover,
  * `popover-impl.tsx`) loads on demand: the trigger is rendered here, a

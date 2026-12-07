@@ -1,4 +1,3 @@
-import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
 function Empty({ className, ...props }: React.ComponentProps<"div">) {
@@ -24,31 +23,23 @@ function EmptyHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-const emptyMediaVariants = cva(
-  "mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0",
-  {
-    variants: {
-      variant: {
-        default: "bg-transparent",
-        icon: "flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground [&_svg:not([class*='size-'])]:size-4",
-      },
-    },
-    defaultVariants: {
-      variant: "default",
-    },
-  }
-)
+const EMPTY_MEDIA_BASE = "mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0"
+
+const EMPTY_MEDIA_VARIANT = {
+  default: "bg-transparent",
+  icon: "flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground [&_svg:not([class*='size-'])]:size-4",
+} as const
 
 function EmptyMedia({
   className,
   variant = "default",
   ...props
-}: React.ComponentProps<"div"> & VariantProps<typeof emptyMediaVariants>) {
+}: React.ComponentProps<"div"> & { variant?: keyof typeof EMPTY_MEDIA_VARIANT }) {
   return (
     <div
       data-slot="empty-icon"
       data-variant={variant}
-      className={cn(emptyMediaVariants({ variant, className }))}
+      className={cn(EMPTY_MEDIA_BASE, EMPTY_MEDIA_VARIANT[variant], className)}
       {...props}
     />
   )

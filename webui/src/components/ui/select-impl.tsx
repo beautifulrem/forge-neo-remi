@@ -1,5 +1,3 @@
-"use client"
-
 /**
  * The select's implementation (Base UI Select). Import
  * `@/components/ui/select` instead: it renders a stand-in of the closed

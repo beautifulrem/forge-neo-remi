@@ -1,5 +1,3 @@
-"use client"
-
 /**
  * Select with shadcn's API whose implementation (Base UI Select,
  * `select-impl.tsx`) loads on demand. Until a select is used it renders a

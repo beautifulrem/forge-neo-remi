@@ -132,7 +132,7 @@ describe("the focus ring token", () => {
     // important: the base layer loses to the utilities' outline-none otherwise
     expect(rule?.[2]?.trim()).toBe("outline: 3px solid Highlight !important;")
     expect(sources["../components/ui/combobox.tsx"] ?? "").toMatch(/data-slot="combobox-item"[\s\S]*data-highlighted:bg-accent/)
-    expect(sources["../components/ui/command.tsx"] ?? "").toMatch(/data-slot="command-item"[\s\S]*data-selected:bg-muted/)
+    expect(sources["../app/CommandPalette.tsx"] ?? "").toMatch(/data-slot="command-item"[\s\S]*data-selected:bg-muted/)
   })
 
   it("gives a floating surface an edge in forced colours", () => {

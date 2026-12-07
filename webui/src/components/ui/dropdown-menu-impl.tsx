@@ -1,5 +1,3 @@
-"use client"
-
 /**
  * The dropdown menu's implementation (Base UI Menu). Import
  * `@/components/ui/dropdown-menu` instead: it renders the trigger itself and

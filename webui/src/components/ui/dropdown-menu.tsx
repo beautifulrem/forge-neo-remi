@@ -1,5 +1,3 @@
-"use client"
-
 /**
  * Dropdown menu with shadcn's API whose implementation (Base UI Menu,
  * `dropdown-menu-impl.tsx`) loads on demand: the trigger is rendered here, a

@@ -6,7 +6,7 @@
  * only without a commercial license from Bria).
  */
 import { check, DraftError, isObject } from "./compile"
-import type { Box, Label, LayoutDraft } from "./decompile"
+import { splitPrompt, type Box, type Label, type LayoutDraft } from "./decompile"
 
 export const VGL_LICENSE = "CC BY-NC 4.0"
 
@@ -204,23 +204,12 @@ export function finalVglPrompt(state: DraftLike): string {
 function splitVglJson(text: string): { doc: Record<string, unknown> | null; extra: string } {
   const trimmed = text.trim()
   if (!trimmed.startsWith("{")) return { doc: null, extra: "" }
-  // Fast path: whole text is JSON
+  const { json, extra } = splitPrompt(trimmed)
   try {
-    const parsed: unknown = JSON.parse(trimmed)
-    if (isObject(parsed)) return { doc: parsed, extra: "" }
+    const parsed: unknown = JSON.parse(json)
+    if (isObject(parsed)) return { doc: parsed, extra: extra.replace(/\r?\n+/g, " ").trim() }
   } catch {
-    // Try separating trailing extra line(s)
-  }
-  const lines = trimmed.split(/\r?\n/)
-  for (let cut = lines.length - 1; cut > 0; cut--) {
-    const body = lines.slice(0, cut).join("\n").trim()
-    const extra = lines.slice(cut).join(" ").trim()
-    try {
-      const parsed: unknown = JSON.parse(body)
-      if (isObject(parsed)) return { doc: parsed, extra }
-    } catch {
-      // keep searching
-    }
+    // not valid JSON
   }
   return { doc: null, extra: "" }
 }

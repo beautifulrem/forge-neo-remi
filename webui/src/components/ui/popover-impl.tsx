@@ -1,5 +1,3 @@
-"use client"
-
 /**
  * The popover's implementation (Base UI Popover). Import
  * `@/components/ui/popover` instead: it renders the trigger itself and loads

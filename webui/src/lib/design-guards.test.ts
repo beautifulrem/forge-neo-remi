@@ -208,7 +208,7 @@ describe("button washes", () => {
 describe("letter spacing", () => {
   // Wide tracking is the eyebrow-label look the type rules leave out. A menu's shortcut keys keep
   // shadcn's spacing: a run of key glyphs (⌘⇧K), not words.
-  const SHORTCUTS = new Set(["components/ui/command.tsx", "components/ui/dropdown-menu-impl.tsx", "components/ui/dropdown-menu.tsx"])
+  const SHORTCUTS = new Set(["app/CommandPalette.tsx", "components/ui/dropdown-menu-impl.tsx", "components/ui/dropdown-menu.tsx"])
 
   it("never widens text", () => {
     const wide = occurrences(/\btracking-wide(?:r|st)?\b/g).filter(({ file }) => !SHORTCUTS.has(file))

@@ -1,5 +1,3 @@
-"use client"
-
 /**
  * Shared shell for on-demand Base UI popups (`dropdown-menu.tsx`, `popover.tsx`):
  * renders the light trigger immediately, fetches the implementation module on
