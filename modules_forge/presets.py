@@ -135,18 +135,31 @@ def is_video(arch: str) -> int:
 
 
 def register(options_templates: dict):
-    from remi import ui
-
     from modules.options import OptionInfo, OptionRow, options_section
-    from modules.shared_items import list_samplers, list_schedulers
     from modules.shared import cmd_opts
+    from modules.shared_items import list_samplers, list_schedulers
+    from remi import ui
 
     # (getattr: modules_forge.shared adds the flag; a bare import of modules.shared, as in tests, parses without it)
     disabled = getattr(cmd_opts, "disable_preset", None) or ()
+    sampler_args = lambda: {"choices": [x.name for x in list_samplers()], "allow_custom": True}  # noqa: E731
+    scheduler_args = lambda: {"choices": list_schedulers(), "allow_custom": True}  # noqa: E731
+
+    def _row(row_id: str, entries: dict) -> dict:
+        return {f"{row_id}1": OptionRow(), **entries, f"{row_id}0": OptionRow()}
+
+    def _triple(name: str, row_key: str, suffix: str, default, label: str, slider: dict) -> dict:
+        return _row(
+            f"{name}_{row_key}",
+            {
+                f"{name}_t2i_{suffix}": OptionInfo(default, f"txt2img {label}", ui.Slider, slider),
+                f"{name}_t2i_hr_{suffix}": OptionInfo(default, f"txt2img Hires. {label}", ui.Slider, slider),
+                f"{name}_i2i_{suffix}": OptionInfo(default, f"img2img {label}", ui.Slider, slider),
+            },
+        )
 
     for arch in PresetArch:
         name = arch.name
-
         if name in disabled:
             continue
 
@@ -162,119 +175,55 @@ def register(options_templates: dict):
         )
 
         sampler, scheduler = SAMPLERS[arch], SCHEDULERS[arch]
-
-        options_templates.update(
-            options_section(
-                (f"ui_{name}", name.upper(), "presets"),
-                {
-                    f"{name}_t2i_ss1": OptionRow(),
-                    f"{name}_t2i_sampler": OptionInfo(sampler, "txt2img Sampler", ui.Choice, lambda: {"choices": [x.name for x in list_samplers()], "allow_custom": True}),
-                    f"{name}_t2i_scheduler": OptionInfo(scheduler, "txt2img Scheduler", ui.Choice, lambda: {"choices": list_schedulers(), "allow_custom": True}),
-                    f"{name}_t2i_ss0": OptionRow(),
-                    f"{name}_i2i_ss1": OptionRow(),
-                    f"{name}_i2i_sampler": OptionInfo(sampler, "img2img Sampler", ui.Choice, lambda: {"choices": [x.name for x in list_samplers()], "allow_custom": True}),
-                    f"{name}_i2i_scheduler": OptionInfo(scheduler, "img2img Scheduler", ui.Choice, lambda: {"choices": list_schedulers(), "allow_custom": True}),
-                    f"{name}_i2i_ss0": OptionRow(),
-                },
-            )
-        )
-
-        step = STEPS[arch]
-
-        options_templates.update(
-            options_section(
-                (f"ui_{name}", name.upper(), "presets"),
-                {
-                    f"{name}_steps1": OptionRow(),
-                    f"{name}_t2i_step": OptionInfo(step, "txt2img Steps", ui.Slider, {"minimum": 0, "maximum": 150, "step": 1}),
-                    f"{name}_t2i_hr_step": OptionInfo(step, "txt2img Hires. Steps", ui.Slider, {"minimum": 0, "maximum": 150, "step": 1}),
-                    f"{name}_i2i_step": OptionInfo(step, "img2img Steps", ui.Slider, {"minimum": 0, "maximum": 150, "step": 1}),
-                    f"{name}_steps0": OptionRow(),
-                },
-            )
-        )
-
-        cfg = CFG[arch]
-
-        options_templates.update(
-            options_section(
-                (f"ui_{name}", name.upper(), "presets"),
-                {
-                    f"{name}_cfg1": OptionRow(),
-                    f"{name}_t2i_cfg": OptionInfo(cfg, "txt2img CFG", ui.Slider, {"minimum": 0, "maximum": 24, "step": 0.5}),
-                    f"{name}_t2i_hr_cfg": OptionInfo(cfg, "txt2img Hires. CFG", ui.Slider, {"minimum": 0, "maximum": 24, "step": 0.5}),
-                    f"{name}_i2i_cfg": OptionInfo(cfg, "img2img CFG", ui.Slider, {"minimum": 0, "maximum": 24, "step": 0.5}),
-                    f"{name}_cfg0": OptionRow(),
-                },
-            )
-        )
-
-        if (distill := DISTILL.get(arch, None)) is not None:
-            options_templates.update(
-                options_section(
-                    (f"ui_{name}", name.upper(), "presets"),
+        section_opts: dict = {}
+        for tab_key, tab_label in (("t2i", "txt2img"), ("i2i", "img2img")):
+            section_opts.update(
+                _row(
+                    f"{name}_{tab_key}_ss",
                     {
-                        f"{name}_dcfg1": OptionRow(),
-                        f"{name}_t2i_dcfg": OptionInfo(distill, "txt2img Distilled CFG", ui.Slider, {"minimum": 1, "maximum": 24, "step": 0.5}),
-                        f"{name}_t2i_hr_dcfg": OptionInfo(distill, "txt2img Hires. Distilled CFG", ui.Slider, {"minimum": 1, "maximum": 24, "step": 0.5}),
-                        f"{name}_i2i_dcfg": OptionInfo(distill, "img2img Distilled CFG", ui.Slider, {"minimum": 1, "maximum": 24, "step": 0.5}),
-                        f"{name}_dcfg0": OptionRow(),
+                        f"{name}_{tab_key}_sampler": OptionInfo(sampler, f"{tab_label} Sampler", ui.Choice, sampler_args),
+                        f"{name}_{tab_key}_scheduler": OptionInfo(scheduler, f"{tab_label} Scheduler", ui.Choice, scheduler_args),
                     },
                 )
             )
+        section_opts.update(_triple(name, "steps", "step", STEPS[arch], "Steps", {"minimum": 0, "maximum": 150, "step": 1}))
+        section_opts.update(_triple(name, "cfg", "cfg", CFG[arch], "CFG", {"minimum": 0, "maximum": 24, "step": 0.5}))
 
-        if (shift := SHIFT.get(arch, None)) is not None:
-            options_templates.update(
-                options_section(
-                    (f"ui_{name}", name.upper(), "presets"),
-                    {
-                        f"{name}_show_shift": OptionInfo((shift > 0.0), "Display Shift Slider"),
-                        f"{name}_dcfg1": OptionRow(),
-                        f"{name}_t2i_dcfg": OptionInfo(abs(shift), "txt2img Shift", ui.Slider, {"minimum": 1, "maximum": 24, "step": 0.5}),
-                        f"{name}_t2i_hr_dcfg": OptionInfo(abs(shift), "txt2img Hires. Shift", ui.Slider, {"minimum": 1, "maximum": 24, "step": 0.5}),
-                        f"{name}_i2i_dcfg": OptionInfo(abs(shift), "img2img Shift", ui.Slider, {"minimum": 1, "maximum": 24, "step": 0.5}),
-                        f"{name}_dcfg0": OptionRow(),
-                    },
-                )
-            )
+        if (distill := DISTILL.get(arch)) is not None:
+            section_opts.update(_triple(name, "dcfg", "dcfg", distill, "Distilled CFG", {"minimum": 1, "maximum": 24, "step": 0.5}))
+        if (shift := SHIFT.get(arch)) is not None:
+            section_opts[f"{name}_show_shift"] = OptionInfo(shift > 0.0, "Display Shift Slider")
+            section_opts.update(_triple(name, "dcfg", "dcfg", abs(shift), "Shift", {"minimum": 1, "maximum": 24, "step": 0.5}))
 
-        if (fps := FRAMES.get(arch.name, 1)) > 1:
-            options_templates.update(
-                options_section(
-                    (f"ui_{name}", name.upper(), "presets"),
-                    {
-                        f"{name}_batch1": OptionRow(),
-                        f"{name}_t2i_batch_size": OptionInfo(1, "txt2img Frames", ui.Slider, {"minimum": 1, "maximum": fps * 15 + 1, "step": fps}),
-                        f"{name}_i2i_batch_size": OptionInfo(1, "img2img Frames", ui.Slider, {"minimum": 1, "maximum": fps * 15 + 1, "step": fps}),
-                        f"{name}_batch0": OptionRow(),
-                    },
-                )
-            )
-        else:
-            options_templates.update(
-                options_section(
-                    (f"ui_{name}", name.upper(), "presets"),
-                    {
-                        f"{name}_batch1": OptionRow(),
-                        f"{name}_t2i_batch_size": OptionInfo(1, "txt2img Batch Size", ui.Slider, {"minimum": 1, "maximum": 8, "step": 1}),
-                        f"{name}_i2i_batch_size": OptionInfo(1, "img2img Batch Size", ui.Slider, {"minimum": 1, "maximum": 8, "step": 1}),
-                        f"{name}_batch0": OptionRow(),
-                    },
-                )
-            )
-
-        options_templates.update(
-            options_section(
-                (f"ui_{name}", name.upper(), "presets"),
+        fps = FRAMES.get(name, 1)
+        batch_label = "Frames" if fps > 1 else "Batch Size"
+        batch_slider = {"minimum": 1, "maximum": fps * 15 + 1, "step": fps} if fps > 1 else {"minimum": 1, "maximum": 8, "step": 1}
+        section_opts.update(
+            _row(
+                f"{name}_batch",
                 {
-                    f"{name}_t2i_dim1": OptionRow(),
-                    f"{name}_t2i_width": OptionInfo(0, "txt2img Width", ui.Slider, {"minimum": 0, "maximum": 2048, "step": 64}),
-                    f"{name}_i2i_width": OptionInfo(0, "img2img Width", ui.Slider, {"minimum": 0, "maximum": 2048, "step": 64}),
-                    f"{name}_t2i_dim0": OptionRow(),
-                    f"{name}_i2i_dim1": OptionRow(),
-                    f"{name}_t2i_height": OptionInfo(0, "txt2img Height", ui.Slider, {"minimum": 0, "maximum": 2048, "step": 64}),
-                    f"{name}_i2i_height": OptionInfo(0, "img2img Height", ui.Slider, {"minimum": 0, "maximum": 2048, "step": 64}),
-                    f"{name}_i2i_dim0": OptionRow(),
+                    f"{name}_t2i_batch_size": OptionInfo(1, f"txt2img {batch_label}", ui.Slider, batch_slider),
+                    f"{name}_i2i_batch_size": OptionInfo(1, f"img2img {batch_label}", ui.Slider, batch_slider),
                 },
             )
         )
+        dim_slider = {"minimum": 0, "maximum": 2048, "step": 64}
+        section_opts.update(
+            _row(
+                f"{name}_t2i_dim",
+                {
+                    f"{name}_t2i_width": OptionInfo(0, "txt2img Width", ui.Slider, dim_slider),
+                    f"{name}_i2i_width": OptionInfo(0, "img2img Width", ui.Slider, dim_slider),
+                },
+            )
+        )
+        section_opts.update(
+            _row(
+                f"{name}_i2i_dim",
+                {
+                    f"{name}_t2i_height": OptionInfo(0, "txt2img Height", ui.Slider, dim_slider),
+                    f"{name}_i2i_height": OptionInfo(0, "img2img Height", ui.Slider, dim_slider),
+                },
+            )
+        )
+        options_templates.update(options_section((f"ui_{name}", name.upper(), "presets"), section_opts))

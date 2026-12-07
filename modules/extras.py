@@ -164,6 +164,34 @@ def _run_modelmerger(primary_model_name: str, secondary_model_name: str, tertiar
         if progress is not None and (index % 64 == 0 or index == total):
             progress(text, (done + index / max(total, 1)) / steps)
 
+    def merge_pass(left: dict[str, torch.Tensor], right: dict[str, torch.Tensor], pair_label: str, combine, *, zero_missing: bool) -> None:
+        nonlocal done
+        keys = list(left.keys())
+        label = f"Merging {pair_label}"
+        stage(label, done / steps)
+        shared.state.sampling_steps = total = len(keys)
+        missing = 0
+
+        for index, key in enumerate(tqdm.tqdm(keys), 1):
+            shared.state.sampling_step += 1
+            loop_progress(label, index, total)
+
+            if key in right:
+                a = left.pop(key)
+                b = right.pop(key)
+                if a.shape != b.shape:
+                    raise ValueError(f"Shape Mismatch ({tuple(a.shape)} != {tuple(b.shape)})")
+                left[key] = combine(a.float(), b.float()).to(a)
+            else:
+                if zero_missing:
+                    left[key] = torch.zeros_like(left.pop(key))
+                missing += 1
+
+        shared.state.nextjob()
+        done += 1
+        if missing > total * 0.25:
+            raise SystemError(f"Keys Mismatch between {pair_label.replace(' and ', ' & ')}...")
+
     if theta_func2:
         stage("Loading B", done / steps)
         print(f"Loading {secondary_model_info.filename}...")
@@ -173,40 +201,12 @@ def _run_modelmerger(primary_model_name: str, secondary_model_name: str, tertiar
         theta_1 = None
 
     if theta_func1:
-        _keys = list(theta_1.keys())
-
         stage("Loading C", done / steps)
         print(f"Loading {tertiary_model_info.filename}...")
         theta_2 = _load_state_dict(tertiary_model_info.filename)
         done += 1
-
-        stage("Merging B and C", done / steps)
-        shared.state.sampling_steps = total = len(_keys)
-        missing = 0
-
-        for index, key in enumerate(tqdm.tqdm(_keys), 1):
-            shared.state.sampling_step += 1
-            loop_progress("Merging B and C", index, total)
-
-            if key in theta_2:
-                a = theta_1.pop(key)
-                b = theta_2.pop(key)
-
-                if a.shape != b.shape:
-                    raise ValueError(f"Shape Mismatch ({tuple(a.shape)} != {tuple(b.shape)})")
-
-                theta_1[key] = theta_func1(a.float(), b.float()).to(a)
-            else:
-                w = theta_1.pop(key)
-                theta_1[key] = torch.zeros_like(w)
-                missing += 1
-
+        merge_pass(theta_1, theta_2, "B and C", theta_func1, zero_missing=True)
         del theta_2
-        shared.state.nextjob()
-        done += 1
-
-        if missing > total * 0.25:
-            raise SystemError("Keys Mismatch between B & C...")
 
     stage("Loading A", done / steps)
     print(f"Loading {primary_model_info.filename}...")
@@ -214,34 +214,8 @@ def _run_modelmerger(primary_model_name: str, secondary_model_name: str, tertiar
     done += 1
 
     if theta_func2:
-        _keys = list(theta_0.keys())
-
-        stage("Merging A and B", done / steps)
-        shared.state.sampling_steps = total = len(_keys)
-        missing = 0
-
-        for index, key in enumerate(tqdm.tqdm(_keys), 1):
-            shared.state.sampling_step += 1
-            loop_progress("Merging A and B", index, total)
-
-            if key not in theta_1:
-                missing += 1
-                continue
-
-            a = theta_0.pop(key)
-            b = theta_1.pop(key)
-
-            if a.shape != b.shape:
-                raise ValueError(f"Shape Mismatch ({tuple(a.shape)} != {tuple(b.shape)})")
-
-            theta_0[key] = theta_func2(a.float(), b.float(), multiplier).to(a)
-
+        merge_pass(theta_0, theta_1, "A and B", lambda a, b: theta_func2(a, b, multiplier), zero_missing=False)
         del theta_1
-        shared.state.nextjob()
-        done += 1
-
-        if missing > total * 0.25:
-            raise SystemError("Keys Mismatch between A & B...")
 
     if discard is not None:
         for key in list(theta_0.keys()):

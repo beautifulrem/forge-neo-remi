@@ -786,50 +786,26 @@ class Script(scripts.Script):
             else:
                 valslist = csv_string_to_list_strip(vals)
 
-            if opt.type is int:
+            if opt.type in (int, float):
+                is_int = opt.type is int
+                re_rng = re_range if is_int else re_range_float
+                re_cnt = re_range_count if is_int else re_range_count_float
                 valslist_ext = []
 
                 for val in valslist:
                     if val.strip() == "":
                         continue
-                    m = re_range.fullmatch(val)
-                    mc = re_range_count.fullmatch(val)
+                    m = re_rng.fullmatch(val)
+                    mc = re_cnt.fullmatch(val)
                     if m is not None:
-                        start = int(m.group(1))
-                        end = int(m.group(2)) + 1
-                        step = int(m.group(3)) if m.group(3) is not None else 1
-
-                        valslist_ext += list(range(start, end, step))
+                        start, end = opt.type(m.group(1)), opt.type(m.group(2))
+                        step = opt.type(m.group(3)) if m.group(3) is not None else 1
+                        valslist_ext += list(range(start, end + 1, step)) if is_int else np.arange(start, end + step, step).tolist()
                     elif mc is not None:
-                        start = int(mc.group(1))
-                        end = int(mc.group(2))
+                        start, end = opt.type(mc.group(1)), opt.type(mc.group(2))
                         num = int(mc.group(3)) if mc.group(3) is not None else 1
-
-                        valslist_ext += [int(x) for x in np.linspace(start=start, stop=end, num=num).tolist()]
-                    else:
-                        valslist_ext.append(val)
-
-                valslist = valslist_ext
-            elif opt.type is float:
-                valslist_ext = []
-
-                for val in valslist:
-                    if val.strip() == "":
-                        continue
-                    m = re_range_float.fullmatch(val)
-                    mc = re_range_count_float.fullmatch(val)
-                    if m is not None:
-                        start = float(m.group(1))
-                        end = float(m.group(2))
-                        step = float(m.group(3)) if m.group(3) is not None else 1
-
-                        valslist_ext += np.arange(start, end + step, step).tolist()
-                    elif mc is not None:
-                        start = float(mc.group(1))
-                        end = float(mc.group(2))
-                        num = int(mc.group(3)) if mc.group(3) is not None else 1
-
-                        valslist_ext += np.linspace(start=start, stop=end, num=num).tolist()
+                        seq = np.linspace(start=start, stop=end, num=num).tolist()
+                        valslist_ext += [int(x) for x in seq] if is_int else seq
                     else:
                         valslist_ext.append(val)
 
@@ -874,26 +850,18 @@ class Script(scripts.Script):
             ys = fix_axis_seeds(y_opt, ys)
             zs = fix_axis_seeds(z_opt, zs)
 
-        if x_opt.label == "Steps":
-            total_steps = sum(xs) * len(ys) * len(zs)
-        elif y_opt.label == "Steps":
-            total_steps = sum(ys) * len(xs) * len(zs)
-        elif z_opt.label == "Steps":
-            total_steps = sum(zs) * len(xs) * len(ys)
-        else:
-            total_steps = p.steps * len(xs) * len(ys) * len(zs)
+        def axis_total_steps(label: str, fallback: int) -> int:
+            for opt_i, vals_i, other_a, other_b in ((x_opt, xs, ys, zs), (y_opt, ys, xs, zs), (z_opt, zs, xs, ys)):
+                if opt_i.label == label:
+                    return sum(vals_i) * len(other_a) * len(other_b)
+            return fallback
+
+        grid_cells = len(xs) * len(ys) * len(zs)
+        total_steps = axis_total_steps("Steps", p.steps * grid_cells)
 
         if isinstance(p, StableDiffusionProcessingTxt2Img) and p.enable_hr:
-            if x_opt.label == "Hires steps":
-                total_steps += sum(xs) * len(ys) * len(zs)
-            elif y_opt.label == "Hires steps":
-                total_steps += sum(ys) * len(xs) * len(zs)
-            elif z_opt.label == "Hires steps":
-                total_steps += sum(zs) * len(xs) * len(ys)
-            elif p.hr_second_pass_steps:
-                total_steps += p.hr_second_pass_steps * len(xs) * len(ys) * len(zs)
-            else:
-                total_steps *= 2
+            hr_fallback = p.hr_second_pass_steps * grid_cells if p.hr_second_pass_steps else total_steps
+            total_steps += axis_total_steps("Hires steps", hr_fallback)
 
         total_steps *= p.n_iter
 

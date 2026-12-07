@@ -762,52 +762,46 @@ class ModelRef(NamedTuple):
     relative_path: str
 
 
+_A1111_REFS = (
+    ModelRef("--embeddings-dir", "embeddings"),
+    ModelRef("--esrgan-models-path", "ESRGAN"),
+    ModelRef("--lora-dirs", "Lora"),
+    ModelRef("--ckpt-dirs", "Stable-diffusion"),
+    ModelRef("--text-encoder-dirs", "text_encoder"),
+    ModelRef("--vae-dirs", "VAE"),
+    ModelRef("--controlnet-dir", "ControlNet"),
+    ModelRef("--controlnet-preprocessor-models-dir", "ControlNetPreprocessor"),
+)
+
+_COMFY_REFS = (
+    ModelRef("--ckpt-dirs", "checkpoints"),
+    ModelRef("--ckpt-dirs", "diffusion_models"),
+    ModelRef("--ckpt-dirs", "unet"),
+    ModelRef("--text-encoder-dirs", "clip"),
+    ModelRef("--text-encoder-dirs", "text_encoders"),
+    ModelRef("--lora-dirs", "loras"),
+    ModelRef("--vae-dirs", "vae"),
+    ModelRef("--controlnet-dirs", "controlnet"),
+)
+
+
+def _configure_reference(home: Path, refs: tuple[ModelRef, ...]):
+    for ref in refs:
+        target_path = home / ref.relative_path
+        if not target_path.exists():
+            target_path = home / "models" / ref.relative_path
+        if target_path.exists():
+            sys.argv.extend([ref.arg_name, str(target_path.absolute())])
+
+
 def configure_a1111_reference(a1111_home: Path):
     """Append model paths based on an existing A1111 installation"""
-
-    refs = (
-        ModelRef(arg_name="--embeddings-dir", relative_path="embeddings"),
-        ModelRef(arg_name="--esrgan-models-path", relative_path="ESRGAN"),
-        ModelRef(arg_name="--lora-dirs", relative_path="Lora"),
-        ModelRef(arg_name="--ckpt-dirs", relative_path="Stable-diffusion"),
-        ModelRef(arg_name="--text-encoder-dirs", relative_path="text_encoder"),
-        ModelRef(arg_name="--vae-dirs", relative_path="VAE"),
-        ModelRef(arg_name="--controlnet-dir", relative_path="ControlNet"),
-        ModelRef(arg_name="--controlnet-preprocessor-models-dir", relative_path="ControlNetPreprocessor"),
-    )
-
-    for ref in refs:
-        target_path = a1111_home / ref.relative_path
-        if not target_path.exists():
-            target_path = a1111_home / "models" / ref.relative_path
-        if not target_path.exists():
-            continue
-
-        sys.argv.extend([ref.arg_name, str(target_path.absolute())])
+    _configure_reference(a1111_home, _A1111_REFS)
 
 
 def configure_comfy_reference(comfy_home: Path):
     """Append model paths based on an existing Comfy installation"""
-
-    refs = (
-        ModelRef(arg_name="--ckpt-dirs", relative_path="checkpoints"),
-        ModelRef(arg_name="--ckpt-dirs", relative_path="diffusion_models"),
-        ModelRef(arg_name="--ckpt-dirs", relative_path="unet"),
-        ModelRef(arg_name="--text-encoder-dirs", relative_path="clip"),
-        ModelRef(arg_name="--text-encoder-dirs", relative_path="text_encoders"),
-        ModelRef(arg_name="--lora-dirs", relative_path="loras"),
-        ModelRef(arg_name="--vae-dirs", relative_path="vae"),
-        ModelRef(arg_name="--controlnet-dirs", relative_path="controlnet"),
-    )
-
-    for ref in refs:
-        target_path = comfy_home / ref.relative_path
-        if not target_path.exists():
-            target_path = comfy_home / "models" / ref.relative_path
-        if not target_path.exists():
-            continue
-
-        sys.argv.extend([ref.arg_name, str(target_path.absolute())])
+    _configure_reference(comfy_home, _COMFY_REFS)
 
 
 def _configure_yaml(base: str, config: str | list, arg: str):
@@ -834,14 +828,8 @@ def configure_comfy_yaml(comfy_yaml: Path):
 
     for config in configs.values():
         base = config.get("base_path", "")
-        _configure_yaml(base, config.get("checkpoints", None), "--ckpt-dirs")
-        _configure_yaml(base, config.get("diffusion_models", None), "--ckpt-dirs")
-        _configure_yaml(base, config.get("unet", None), "--ckpt-dirs")
-        _configure_yaml(base, config.get("clip", None), "--text-encoder-dirs")
-        _configure_yaml(base, config.get("text_encoders", None), "--text-encoder-dirs")
-        _configure_yaml(base, config.get("loras", None), "--lora-dirs")
-        _configure_yaml(base, config.get("vae", None), "--vae-dirs")
-        _configure_yaml(base, config.get("controlnet", None), "--controlnet-dirs")
+        for ref in _COMFY_REFS:
+            _configure_yaml(base, config.get(ref.relative_path, None), ref.arg_name)
 
 
 def start():
