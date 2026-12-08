@@ -7,12 +7,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import Field
 
 from remi import prompt_tools as pt
-from remi.jobs import JobError
-from remi.prompt_tools.translate import GenerationInterrupted
 from remi.server import models as m
 from remi.server.deps import Responses, ServicesDep, behind_generation, error_responses
 from remi.ui import ParamError, Sentence, ValidationError
@@ -39,19 +37,6 @@ def tools(services: ServicesDep) -> pt.PromptTools:
 
 
 ToolsDep = Annotated[pt.PromptTools, Depends(tools)]
-
-
-def _tool_error(error: pt.TranslationError) -> Exception:
-    """A failed prompt tool as its HTTP error: a refused value (422) as a rejected value, whose
-    message (a catalog key or a ``Sentence``) the UI translates; a tool that cannot run (409), was
-    given too much (413) or whose service failed (502) as a refused request, with its ``Sentence``
-    (a failed service's own words are one of its values); a message without one as ``detail``."""
-
-    if error.status == 422:
-        return ValidationError([ParamError(error.message, param=error.param)])
-    if isinstance(error.message, Sentence):
-        return Refused(error.message, error.status)
-    return HTTPException(status_code=error.status, detail=str(error))
 
 
 # region Models
@@ -345,19 +330,12 @@ def refresh() -> dict[str, Any]:
 
 @router.post("/translate", response_model=PromptTranslation, responses=TOOL_ERRORS, summary="Translate prompt pieces with the configured provider")
 def translate(body: PromptTranslateRequest, tools: ToolsDep) -> dict[str, Any]:
-    try:
-        translations = tools.translate(body.texts, body.target)
-    except pt.TranslationError as error:
-        raise _tool_error(error) from error
-    return {"provider": tools.translation_config().provider, "translations": translations}
+    return {"provider": tools.translation_config().provider, "translations": tools.translate(body.texts, body.target)}
 
 
 @router.post("/generate", response_model=PromptGenerated, responses=TOOL_ERRORS, summary="Write a prompt from a description with the OpenAI-compatible provider")
 def generate(body: PromptGenerateRequest, tools: ToolsDep) -> dict[str, Any]:
-    try:
-        return {"prompt": tools.generate(body.description, current=body.prompt, negative=body.negative)}
-    except pt.TranslationError as error:
-        raise _tool_error(error) from error
+    return {"prompt": tools.generate(body.description, current=body.prompt, negative=body.negative)}
 
 
 @router.post(
@@ -379,10 +357,7 @@ def upsample(body: PromptUpsampleRequest, tools: ToolsDep, services: ServicesDep
         if not isinstance(item, str) or not item.startswith("data:image/"):
             raise ValidationError([ParamError("reference_images entries must be data:image/... URIs; pass uploaded/output images via reference_file_ids", param="reference_images")])
         resolved_refs.append(item)
-    try:
-        pt.check_upsample_access(body.local_model_path)
-    except pt.TranslationError as error:
-        raise _tool_error(error) from error
+    pt.check_upsample_access(body.local_model_path)
 
     def run(should_stop: Callable[[], bool] | None = None) -> Any:
         return upsample_prompt(
@@ -407,17 +382,7 @@ def upsample(body: PromptUpsampleRequest, tools: ToolsDep, services: ServicesDep
         with services.queue.interruptible() as interrupted:
             return run(interrupted)
 
-    try:
-        if body.local_model_path:
-            # a local model loads on the GPU: behind the running job, like a pipeline's upsample stage
-            result = behind_generation(services, run_local)
-        else:
-            result = run()
-    except GenerationInterrupted as error:
-        # stopped by Interrupt: refused as a queue operation is, with the sentence the UI translates
-        raise JobError(Sentence("the prompt upsampling was interrupted"), 409) from error
-    except pt.TranslationError as error:
-        raise _tool_error(error) from error
+    result = behind_generation(services, run_local) if body.local_model_path else run()
     return result.to_dict()
 
 

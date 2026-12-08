@@ -10,7 +10,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Query, Request
 from fastapi.concurrency import run_in_threadpool
 
-from remi.networks import SidecarUnreadable
+from remi.network_files import SidecarUnreadable
 from remi.server import models as m
 from remi.server import network_models as nm
 from remi.server.deps import Responses, ServicesDep, error_responses, not_found, require_local_folders

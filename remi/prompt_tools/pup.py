@@ -36,21 +36,7 @@ from typing import Any, Literal
 from PIL import Image, UnidentifiedImageError
 
 from backend.nn import flux3_layout
-from remi.prompt_tools.pup_local import (
-    MODEL_CONFIGS as MODEL_CONFIGS,
-)
-from remi.prompt_tools.pup_local import (
-    LocalQwen35PUPRunner as LocalQwen35PUPRunner,
-)
-from remi.prompt_tools.pup_local import (
-    asks_for_own_code as asks_for_own_code,
-)
-from remi.prompt_tools.pup_local import (
-    refuse_own_code as refuse_own_code,
-)
-from remi.prompt_tools.pup_local import (
-    webui_interrupted as webui_interrupted,
-)
+from remi.prompt_tools.pup_local import LocalQwen35PUPRunner, webui_interrupted
 from remi.prompt_tools.translate import (
     DEFAULT_INSTRUCTIONS,
     NEGATIVE_INSTRUCTIONS,

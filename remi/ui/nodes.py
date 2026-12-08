@@ -13,10 +13,11 @@ import math
 import re
 import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from typing import Any, ClassVar, TypeAlias
+from typing import Any, ClassVar, TypeAlias, cast
 
+import remi.ui.conditions as conditions
 from remi.setting_values import first_non_finite
-from remi.ui import conditions
+from remi.ui.actions import _choice_pair
 from remi.ui.context import Context
 from remi.ui.errors import ParamError, SchemaError
 from remi.ui.sentence import Sentence
@@ -142,7 +143,7 @@ class Node:
             data["visible_if"] = self.visible_if
         if self.enabled_if is not None:
             data["enabled_if"] = self.enabled_if
-        return data  # type: ignore[return-value]
+        return cast(NodeSchema, data)
 
     def _schema(self, ctx: Context) -> dict[str, Any]:
         return {}
@@ -483,13 +484,6 @@ class Text(Input):
 ChoiceItem: TypeAlias = ChoiceValue | tuple[str, ChoiceValue]
 """A choice value, or a ``(label, value)`` pair."""
 Choices: TypeAlias = Iterable[ChoiceItem] | Callable[[], Iterable[ChoiceItem]]
-
-
-def _choice_pair(item: ChoiceItem) -> tuple[str, Any]:
-    if isinstance(item, (tuple, list)) and len(item) == 2:
-        label, value = item
-        return str(label), value
-    return str(item), item
 
 
 def _same_value(choice: Any, value: Any) -> bool:

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import warnings
-from typing import Any
+from typing import Any, cast
 
 from remi.core.model_refresh import refresh_extension_models
 from remi.setting_values import setting
@@ -56,7 +56,7 @@ def apply_warning_filters(show: bool) -> None:
 
     for entry in _warning_filters:
         if entry in warnings.filters:
-            warnings.filters.remove(entry)
+            cast(list[Any], warnings.filters).remove(entry)
     _warning_filters.clear()
     if not show:
         for category in QUIET_WARNINGS:

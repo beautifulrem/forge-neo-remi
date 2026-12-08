@@ -417,14 +417,12 @@ def prompt_text(source: Any, user: Any) -> str | None:
 
 
 def preferred_weight(user: Any, default_weight: float) -> float:
-    """A LoRA's preferred weight (user metadata; unset or 0: the default)."""
+    """A LoRA's preferred weight (user metadata; unset, 0, or non-finite: the default)."""
 
-    weight = user.get("preferred weight") if isinstance(user, dict) else None
-    try:
-        value = float(weight) if weight not in (None, "") else 0.0
-    except (TypeError, ValueError):
-        value = 0.0
-    return value if value and value == value else float(default_weight)
+    from remi import network_metadata as nm
+
+    value = nm.preferred_weight(user) if isinstance(user, dict) else None
+    return value if value else float(default_weight)
 
 
 # endregion

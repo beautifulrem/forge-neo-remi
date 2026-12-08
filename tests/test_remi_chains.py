@@ -219,7 +219,9 @@ def test_chains_edge_cases_errors_disabled_stages_and_routes(tmp_path, monkeypat
         with pytest.raises(ChainError):
             store.create_chain([])
         with pytest.raises(ChainError):
-            store.create_chain([StageSpec(kind="generate")] * (chains_mod.MAX_STAGES + 1))
+            from remi.jobs.chain_store import MAX_STAGES
+
+            store.create_chain([StageSpec(kind="generate")] * (MAX_STAGES + 1))
 
         c1 = store.create_chain([StageSpec(kind="generate", core={"prompt": "a"})], name="One")
         c2 = store.create_chain([StageSpec(kind="generate", core={"prompt": "b"})], name="Two", status="paused")
@@ -258,7 +260,9 @@ def test_chains_edge_cases_errors_disabled_stages_and_routes(tmp_path, monkeypat
     fake_pup.upsample_prompt = lambda prompt, **kw: (_ for _ in ()).throw(RuntimeError("pup offline"))
     with pytest.raises(RuntimeError, match="pup offline"):  # fails the stage, never passes the prompt on as upsampled
         chains_mod._default_upsampler(StageRun(chain_id="c", index=0, kind="prompt_upsample", name="PUP", enabled=True, tab="txt2img", core={"prompt": "sky"}), None, [])
-    assert isinstance(chains_mod._default_model_fingerprint(), str)
+    from remi.jobs import fingerprint as fp_mod
+
+    assert isinstance(fp_mod._default_model_fingerprint(), str)
 
     # 3. ChainRunner failure paths, disabled stages, pause/resume/cancel/delete guards, and finish tabs
     files = FileStore(tmp_path / "files2")
@@ -724,9 +728,10 @@ def test_model_fingerprint_resolves_basenames_sharded_dirs_vae_and_loras(tmp_pat
     import sys
     import types
 
-    from remi.jobs import chains as chains_mod
+    from remi.jobs import chain_store as cs_mod
+    from remi.jobs import fingerprint as fp_mod
 
-    assert chains_mod.STAGE_HASH_VERSION >= 3
+    assert cs_mod.STAGE_HASH_VERSION >= 3
 
     vae_dir = tmp_path / "models" / "VAE"
     te_dir = tmp_path / "models" / "text_encoder"
@@ -770,20 +775,20 @@ def test_model_fingerprint_resolves_basenames_sharded_dirs_vae_and_loras(tmp_pat
     monkeypatch.setattr("modules.paths", fake_paths, raising=False)
     monkeypatch.setattr("modules.shared", fake_shared, raising=False)
 
-    fp1 = chains_mod._default_model_fingerprint()
+    fp1 = fp_mod._default_model_fingerprint()
     # Replacing short-basename module file changes fingerprint
     mod_file.write_bytes(b"ae-v2-modified!")
-    fp2 = chains_mod._default_model_fingerprint()
+    fp2 = fp_mod._default_model_fingerprint()
     assert fp2 != fp1
 
     # Replacing shard inside sharded HF dir changes fingerprint
     shard_file.write_bytes(b"shard-v2-longer-weights")
-    fp3 = chains_mod._default_model_fingerprint()
+    fp3 = fp_mod._default_model_fingerprint()
     assert fp3 != fp2
 
     # Replacing VAE file changes fingerprint
     vae_file.write_bytes(b"vae-v2-longer")
-    fp4 = chains_mod._default_model_fingerprint()
+    fp4 = fp_mod._default_model_fingerprint()
     assert fp4 != fp3
 
     # Stage hash detects replaced LoRA file referenced in prompt
@@ -811,7 +816,7 @@ def test_chain_store_nan_cursors_and_begin_immediate_update_stage(tmp_path):
 
     import pytest
 
-    from remi.files import encode_cursor
+    from remi.sqlite_util import encode_cursor
 
     with ChainStore(tmp_path / "chains.db") as store:
         chain = store.create_chain([StageSpec(kind="generate", core={"prompt": "p"})], name="One")

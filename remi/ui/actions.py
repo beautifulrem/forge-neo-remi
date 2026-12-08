@@ -93,7 +93,8 @@ def action(name: str | None = None, *, gpu: bool = False, timeout: float | None 
 
 
 def actions_of(owner: Any) -> dict[str, ActionSpec]:
-    """The actions declared on ``owner``'s class (or module/namespace)."""
+    """The actions declared on ``owner``'s class (or module/namespace) and any
+    instance-adopted actions stored in ``owner._remi_actions``."""
 
     found: dict[str, ActionSpec] = {}
     source = owner if inspect.ismodule(owner) or isinstance(owner, type) else type(owner)
@@ -108,18 +109,30 @@ def actions_of(owner: Any) -> dict[str, ActionSpec]:
             if spec.name in found:
                 raise SchemaError(f"action {spec.name!r} is declared twice on {source!r}")
             found[spec.name] = spec
+    extra = getattr(owner, "_remi_actions", None) if not isinstance(owner, type) else None
+    if isinstance(extra, Mapping):
+        for name, entry in extra.items():
+            spec = entry[0] if isinstance(entry, tuple) else entry
+            if isinstance(spec, ActionSpec):
+                if name in found:
+                    raise SchemaError(f"action {name!r} is declared twice on {source!r}")
+                found[name] = spec
     return found
 
 
 def _prepare_action(owner: Any, name: str, ctx: ActionContext, values: Mapping[str, Any] | None) -> tuple[ActionSpec, Callable[..., Any], dict[str, Any]]:
-    spec = actions_of(owner).get(name)
-    if spec is None:
-        raise KeyError(f"no action {name!r}")
+    extra = getattr(owner, "_remi_actions", None) if not isinstance(owner, type) else None
+    if isinstance(extra, Mapping) and name in extra:
+        spec, bound = extra[name]
+    else:
+        spec = actions_of(owner).get(name)
+        if spec is None:
+            raise KeyError(f"no action {name!r}")
+        bound = spec.func if inspect.ismodule(owner) else types.MethodType(spec.func, owner)
     if values is None:
         values = {}
     if not isinstance(values, Mapping):
         raise ValidationError([ParamError(Sentence("expected an object of named values, got {{type}}", type=type(values).__name__), owner=ctx.owner or None)])
-    bound = spec.func if inspect.ismodule(owner) else types.MethodType(spec.func, owner)
     return spec, bound, dict(values)
 
 
@@ -137,15 +150,13 @@ def _answered(error: BaseException) -> bool:
     else's: an action whose call to a remote service got a 401 or a 429 back
     (``urllib``'s ``HTTPError.status``, an SDK's ``status_code``) has failed."""
 
-    from starlette.exceptions import HTTPException
-
-    if isinstance(error, HTTPException):
-        status = error.status_code
-    elif isinstance(error, DomainError):
+    if isinstance(error, DomainError):
         status = error.status
+    elif any(cls.__name__ == "HTTPException" and cls.__module__.startswith(("starlette.", "fastapi.")) for cls in type(error).__mro__):
+        status = getattr(error, "status_code", 0)
     else:
         return False
-    return 400 <= status < 500
+    return isinstance(status, int) and 400 <= status < 500
 
 
 def _handle_action_error(error: BaseException, diag_owner: str, name: str, *, return_toast: bool, exc_info: bool = False) -> Patch:
@@ -291,11 +302,16 @@ def message_english(value: str | Mapping[str, Any]) -> str:
     return text
 
 
+def _choice_pair(item: Any) -> tuple[str, Any]:
+    if isinstance(item, (tuple, list)) and len(item) == 2:
+        label, value = item
+        return str(label), value
+    return str(item), item
+
+
 def normalize_choices(choices: Any) -> list[dict]:
     """``[{"value", "label"}]`` from values, ``(label, value)`` pairs or
     already normalized entries."""
-
-    from remi.ui.nodes import _choice_pair
 
     normalized = []
     for item in choices:

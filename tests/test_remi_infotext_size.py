@@ -13,9 +13,9 @@ import time
 import pytest
 from PIL import Image
 
+from remi.compare import diff_parameters, parse_infotext_fields
 from remi.files import FileStore
 from remi.image_meta import MAX_INFOTEXT_CHARS
-from remi.library import diff_parameters, parse_infotext_fields
 from remi.server.testing import server_app
 from remi.testing import webui_state
 

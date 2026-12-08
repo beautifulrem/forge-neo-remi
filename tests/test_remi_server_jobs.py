@@ -512,8 +512,9 @@ def test_a_new_job_goes_after_jobs_moved_to_the_end(tmp_path):
 
 
 def test_a_cursor_beyond_sqlite_integers_reads_the_first_page(tmp_path):
-    from remi.files import FileStore, encode_cursor
+    from remi.files import FileStore
     from remi.library import GalleryIndex, _cursor
+    from remi.sqlite_util import encode_cursor
 
     store = JobStore(tmp_path / "jobs.db")
     job = store.add("txt2img", {"prompt": "cat"}, {})
@@ -1146,7 +1147,7 @@ def test_job_store_mutations_are_atomic_and_nan_cursors_are_ignored(tmp_path):
 
     import sqlite3
 
-    from remi.files import encode_cursor
+    from remi.sqlite_util import encode_cursor
 
     store = JobStore(tmp_path / "jobs.db")
     try:

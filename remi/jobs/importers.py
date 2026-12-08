@@ -46,7 +46,7 @@ import zlib
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from remi.jobs.queue import _summary
 from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, QUEUED, Job
@@ -128,9 +128,6 @@ class ImportFailed(DomainError, ValueError):
     """An import that cannot start (no database, unreadable file)."""
 
     status = 404
-
-    def __init__(self, message: str, status: int = 404):
-        super().__init__(message, status)
 
 
 @dataclass
@@ -241,7 +238,7 @@ def _array_class() -> type:
             dtype = _plain_dtype(dtype)
             if version != 1 or not isinstance(data, bytes) or any(size < 0 for size in shape) or math.prod(shape) * dtype.itemsize != len(data):
                 raise pickle.UnpicklingError(f"the numpy array data does not fit its shape {shape}"[:200])
-            np.ndarray.__setstate__(self, (version, shape, dtype, bool(fortran), data))
+            np.ndarray.__setstate__(self, (version, shape, dtype, np.bool(fortran), data))
 
     return ndarray
 
@@ -326,7 +323,7 @@ class SafeUnpickler(pickle.Unpickler):
                 checked_image_size(state[2])
             except ValueError as error:
                 raise pickle.UnpicklingError(str(error)) from None
-            cls.__setstate__(image, list(state))
+            cast(Any, cls).__setstate__(image, list(state))
             images.append((image, cls))
 
         checked = self._image_classes[cls] = type(cls.__name__, (cls,), {"__init__": __init__, "__setstate__": __setstate__, "__module__": __name__})

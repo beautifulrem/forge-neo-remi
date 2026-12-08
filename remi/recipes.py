@@ -32,14 +32,9 @@ MAX_IMPORT_RECIPES = 500
 
 
 class RecipeError(DomainError, ValueError):
-    """A recipe validation or state error with an HTTP status code. Its
-    ``message`` is a :class:`Sentence`: the error body carries its template,
-    which the UI translates."""
+    """A recipe validation or state error with an HTTP status code."""
 
     status = 422
-
-    def __init__(self, message: Sentence, status: int = 422) -> None:
-        super().__init__(message, status)
 
 
 @dataclass

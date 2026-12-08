@@ -52,8 +52,9 @@ def power_command(action: str, platform: str = sys.platform) -> list[str] | None
 def _windows_sleep() -> None:
     import ctypes
 
-    if not ctypes.windll.PowrProf.SetSuspendState(False, False, False):  # type: ignore[attr-defined]
-        log.error("Could not put the computer to sleep (error %s)", ctypes.GetLastError())  # type: ignore[attr-defined]
+    win_ctypes: Any = ctypes
+    if not win_ctypes.windll.PowrProf.SetSuspendState(False, False, False):
+        log.error("Could not put the computer to sleep (error %s)", win_ctypes.GetLastError())
 
 
 def _stop_server() -> None:

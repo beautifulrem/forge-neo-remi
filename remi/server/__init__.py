@@ -19,7 +19,16 @@ for _type, _extensions in (
     for _extension in _extensions:
         mimetypes.add_type(_type, _extension)
 
-from remi.server.app import create_app  # noqa: E402
-from remi.server.services import Services, default_services  # noqa: E402
-
 __all__ = ["Services", "create_app", "default_services"]
+
+
+def __getattr__(name: str):
+    if name == "create_app":
+        from remi.server.app import create_app
+
+        return create_app
+    if name in ("Services", "default_services"):
+        from remi.server import services
+
+        return getattr(services, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

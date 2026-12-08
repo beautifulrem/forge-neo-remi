@@ -15,10 +15,11 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from html.parser import HTMLParser
+from types import MappingProxyType
 from typing import Any
 
+import remi.ui.nodes as nodes
 from remi.setting_values import setting
-from remi.ui import nodes
 from remi.ui.context import Context, ensure_context
 from remi.ui.errors import ParamError, ValidationError
 from remi.ui.schema import SCHEMA_VERSION, jsonable
@@ -267,7 +268,7 @@ def validate_settings(
     *,
     mode: str = "webui",
     unet_dtypes: Any = None,
-    checkpoint_aliases: Mapping[str, Any] = (),  # type: ignore[assignment]
+    checkpoint_aliases: Mapping[str, Any] = MappingProxyType({}),
 ) -> dict[str, Any]:
     """Single validation/coercion engine for ``PATCH /api/v2/options`` (``mode="webui"``)
     and ``POST /sdapi/v1/options`` (``mode="api"`` or ``mode="api_values"``)."""

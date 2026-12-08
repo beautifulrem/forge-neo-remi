@@ -23,12 +23,19 @@ from typing import Any
 
 from remi.jobs.texts import NOT_REPLAYABLE, SERVER_STOPPED
 from remi.sqlite_util import SqliteStore, build_updates, ensure_columns, like_terms, parse_json_ids, place_between, placeholders, walk_strings
+from remi.ui.errors import DomainError
 
 QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, INTERRUPTED = "queued", "running", "completed", "failed", "cancelled", "interrupted"
 STATUSES = (QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED, INTERRUPTED)
 FINISHED = frozenset({COMPLETED, FAILED, CANCELLED, INTERRUPTED})
 MAX_REORDER = 500
 """ids :meth:`JobStore.reorder` considers (SQLite's variable limit)"""
+
+
+class JobError(DomainError, ValueError):
+    """A queue operation that cannot be done (``status``: HTTP status)."""
+
+    status = 409
 
 
 @dataclass

@@ -27,14 +27,13 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass, replace
 from typing import Any, Generic, TypeVar
 
+import remi.jobs.completion as completion
 from remi.core import JobContext
 from remi.files import FileStore
-from remi.jobs import completion
 from remi.jobs.runner import Executor, JobResult, register_result_outputs, run_job, run_on_main_thread
-from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, QUEUED, RUNNING, Job, JobStore
+from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, QUEUED, RUNNING, Job, JobError, JobStore
 from remi.jobs.texts import DELETED, END_NOT_SAVED, MODEL_NOT_LOADED, OUT_OF_MEMORY
 from remi.realtime import EventBus, JobRef
-from remi.ui.errors import DomainError
 from remi.ui.sentence import Sentence
 
 log = logging.getLogger(__name__)
@@ -197,17 +196,6 @@ class IdempotencyCache(Generic[_T]):
 
 class RecentSubmissions(IdempotencyCache[list[Job]]):
     """The jobs each recent keyed submission queued (``Idempotency-Key``)."""
-
-
-class JobError(DomainError, ValueError):
-    """A queue operation that cannot be done (``status``: HTTP status). Its
-    ``message`` is a :class:`Sentence`: the error body carries its template,
-    which the UI translates."""
-
-    status = 409
-
-    def __init__(self, message: Sentence, status: int = 409):
-        super().__init__(message, status)
 
 
 @dataclass

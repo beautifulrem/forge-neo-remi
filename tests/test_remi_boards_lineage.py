@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from PIL import Image
 
+from remi.compare import compare_outputs, diff_parameters
 from remi.files import FileStore
 from remi.jobs import Job, JobStore
-from remi.library import BoardError, GalleryIndex, GalleryQuery, compare_outputs, diff_parameters
+from remi.library import BoardError, GalleryIndex, GalleryQuery
 from remi.server.testing import server_app
 from remi.testing import webui_state
 

@@ -7,8 +7,9 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field
 
+from remi.compare import compare_outputs
 from remi.image_meta import MAX_INFOTEXT_CHARS
-from remi.library import board_json, compare_outputs, gallery_for
+from remi.library import board_json, gallery_for
 from remi.server import models as m
 from remi.server.deps import Responses, ServicesDep, error_responses, iso, require_found
 

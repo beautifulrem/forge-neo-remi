@@ -12,7 +12,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.dependencies.utils import get_flat_params
@@ -197,8 +197,11 @@ def _validation_error(request: Request, error: ValidationError) -> JSONResponse:
 
 def _domain_error(request: Request, error: DomainError) -> JSONResponse:
     """A domain operation the server refuses: its English ``detail`` plus
-    ``template``/``params`` whenever its message is a translatable ``Sentence``."""
+    ``template``/``params`` whenever its message is a translatable ``Sentence``.
+    422 errors carrying ``as_validation_error=True`` format as a ``ValidationError``."""
 
+    if error.status == 422 and getattr(error, "as_validation_error", False):
+        return ErrorResponse(status_code=422, content=ValidationError([ParamError(error.message, param=getattr(error, "param", None))]).to_json())
     return ErrorResponse(status_code=error.status, content={"detail": str(error), **error_fields(error.message)})
 
 
@@ -532,7 +535,7 @@ def create_app(
         docs_url=None,
         redoc_url=None,
         default_response_class=TextSafeResponse,
-        exception_handlers={Exception: handle_exception, RequestValidationError: _request_validation_error, ValidationError: _validation_error, DomainError: _domain_error, UnusableModel: _unusable_model},
+        exception_handlers=cast(Any, {Exception: handle_exception, RequestValidationError: _request_validation_error, ValidationError: _validation_error, DomainError: _domain_error, UnusableModel: _unusable_model}),
         # every route's JSON body, /sdapi's (added below) included
         dependencies=[Depends(refuse_broken_text)],
         # A body without a Content-Type is read as JSON, as Forge Neo's FastAPI reads it: A1111 API
@@ -547,7 +550,7 @@ def create_app(
     app.state.sdapi = sdapi
     app.state.source = current_source()  # where users get the source (AGPL-3.0 section 13)
     # extension_route_guard asks the app who is logged in
-    app.auth_dependency = auth.user_for  # type: ignore[attr-defined]
+    cast(Any, app).auth_dependency = auth.user_for
 
     from remi.server.routes import admin, boards, chains, core, extensions, files, jobs, library, networks, prompt_tools, queue_tools, recipes, system, workers
 
@@ -563,7 +566,7 @@ def create_app(
         from modules.api.api import Api
         from modules.call_queue import queue_lock
 
-        Api(app, queue_lock)
+        Api(app, cast(Any, queue_lock))
     elif server_stop if server_stop is not None else _cmd_flag("api_server_stop"):
         # --api-server-stop on its own: just /sdapi/v1/server-kill|restart|stop
         from modules.api.api import Api

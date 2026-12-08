@@ -220,6 +220,31 @@ def replacing(target: str | os.PathLike[str], *, fsync: bool = False, mode: int 
         raise
 
 
+def same_file(a: str, b: str) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def path_inside(path: str, folder: str) -> str | None:
+    """The part of ``path`` below ``folder`` (``""``: the folder itself), also
+    when ``path`` spells the folder another way on a volume that ignores case;
+    None when it is not inside."""
+
+    prefix = folder.rstrip(os.sep)
+    if path in (folder, prefix):
+        return ""
+    if path.startswith(prefix + os.sep):
+        return path[len(prefix) + 1 :]
+    lowered = path.lower()
+    if len(lowered) != len(path) or not (lowered == prefix.lower() or lowered.startswith(prefix.lower() + os.sep)):
+        return None
+    if not same_file(path[: len(prefix)], prefix):
+        return None
+    return path[len(prefix) + 1 :]
+
+
 def unique_archive_name(name: str, used: set[str], fallback: str = "image") -> str:
     """Return a case-insensitively unique filename within ``used`` and record it."""
 
@@ -358,7 +383,7 @@ def place_between(
 
 
 _OwnerT = TypeVar("_OwnerT")
-_StoreT = TypeVar("_StoreT", bound="SqliteStore")
+_StoreT = TypeVar("_StoreT")
 
 
 class AttachedStoreRegistry(Generic[_OwnerT, _StoreT]):
@@ -388,7 +413,9 @@ class AttachedStoreRegistry(Generic[_OwnerT, _StoreT]):
         with self._lock:
             store = self._stores.pop(owner, None)
         if store is not None:
-            store.close()
+            close_fn = getattr(store, "close", None)
+            if callable(close_fn):
+                close_fn()
 
 
 class SqliteStore:

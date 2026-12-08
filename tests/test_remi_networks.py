@@ -516,7 +516,9 @@ def test_placeholders_are_computed_in_the_background(lora):
 def test_failed_placeholder_flush_can_be_retried(tmp_path, monkeypatch):
     path = tmp_path / "placeholders.json"
     cache = module.PlaceholderCache(path)
-    monkeypatch.setattr(module, "placeholder_data_uri", lambda _path: "placeholder")
+    from remi import network_files
+
+    monkeypatch.setattr(network_files, "placeholder_data_uri", lambda _path: "placeholder")
     cache._process("first", "first.png")
     cache.flush()
     cache._process("second", "second.png")

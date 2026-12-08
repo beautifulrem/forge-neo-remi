@@ -31,7 +31,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from remi.compare import compare_outputs, diff_parameters, parse_infotext_fields
 from remi.desktop import reveal as reveal
 from remi.files import ID_RE, FileRecord, FileStore, path_inside
 from remi.sqlite_util import AttachedStoreRegistry, SqliteStore, atomic_replace, chunks, ensure_columns, like_terms, placeholders, unique_archive_name, walk_strings
@@ -130,9 +129,6 @@ class BoardError(DomainError, ValueError):
     """Board operation error carrying an HTTP status code."""
 
     status = 422
-
-    def __init__(self, message: str, status: int = 422) -> None:
-        super().__init__(message, status)
 
 _COLUMNS = "f.id, f.kind, f.path, f.name, f.mime, f.size, f.width, f.height, f.created, f.job_id, f.tab, f.infotext"
 
@@ -868,10 +864,10 @@ class GalleryIndex(SqliteStore):
         job_id = getattr(job, "id", None)
         now = time.time()
         rows = [
-            (child_id, parent_id, relation, job_id, chain_id, stage_index, now)
+            (child_id, parent_id, relation, job_id, chain_id, stage_index, now + idx * 1e-6)
             for child_id in output_file_ids
             if isinstance(child_id, str) and child_id
-            for parent_id, relation in parents
+            for idx, (parent_id, relation) in enumerate(parents)
             if parent_id != child_id
         ]
         if rows:
@@ -1187,12 +1183,9 @@ __all__ = [
     "board_json",
     "category_of",
     "close_gallery",
-    "compare_outputs",
-    "diff_parameters",
     "extract_job_parents",
     "gallery_for",
     "item_json",
     "model_of",
-    "parse_infotext_fields",
     "reveal",
 ]

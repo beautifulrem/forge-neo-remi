@@ -129,7 +129,7 @@ def test_actions_from_an_object_and_a_module():
     assert ui.call_action(page, "hello", ctx, {"name": "x"}) == {"__toast__": {"level": "info", "message": ">x"}}
     assert ui.call_action(other, "ping", ctx, {}) == {"name": {"value": "pong"}}
     assert "hello" not in ui.actions_of(other) and {"__task__", "__cancel__"} <= set(ui.actions_of(page))
-    assert isinstance(page, pages.Page) and type(page) is not type(other)
+    assert isinstance(page, pages.Page) and set(ui.actions_of(page)) != set(ui.actions_of(other))
 
     class Clash:
         @ui.action("__task__")

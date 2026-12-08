@@ -7,7 +7,7 @@ Layering: lives in ``remi.core`` (never imports ``remi.server``).
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from typing import Any
+from typing import Any, cast
 
 from backend.nn.dit_registry import AdviceItem, derive_model_advice
 from backend.nn.model_capabilities import (
@@ -19,6 +19,7 @@ from backend.nn.model_capabilities import (
 )
 from remi.setting_values import setting
 from remi.ui.sentence import sentence_fields
+from remi.ui.types import AdviceItemSchema, ModelCapabilitySchema
 
 
 def _resolve_opts(opts: Any = None) -> Any:
@@ -56,13 +57,13 @@ def active_capability_summary(
     *,
     preset: str | None = None,
     sd_model: Any = None,
-) -> dict[str, Any]:
+) -> ModelCapabilitySchema:
     """JSON capability summary for the currently selected preset/model."""
 
     active_opts = _resolve_opts(opts)
     target_preset = normalize_preset_name(preset) if preset else active_preset(active_opts)
     model = _resolve_sd_model(sd_model)
-    return capability_summary_for_preset(target_preset, sd_model=model, opts=active_opts)
+    return cast(ModelCapabilitySchema, capability_summary_for_preset(target_preset, sd_model=model, opts=active_opts))
 
 
 def active_capabilities(
@@ -121,7 +122,7 @@ def derive_advice(
     *,
     preset: str | None = None,
     opts: Any = None,
-) -> list[dict[str, Any]]:
+) -> list[AdviceItemSchema]:
     """Evaluate pre-submit structured model advice for ``tab`` and ``values``,
     returned as JSON-ready ``AdviceItem`` dicts."""
 
@@ -129,4 +130,4 @@ def derive_advice(
     active_opts = _resolve_opts(opts)
     target_preset = normalize_preset_name(preset) if preset else active_preset(active_opts)
     items: list[AdviceItem] = derive_model_advice(target_preset, tab, values, opts=active_opts)
-    return [item.to_dict() for item in items]
+    return [cast(AdviceItemSchema, item.to_dict()) for item in items]

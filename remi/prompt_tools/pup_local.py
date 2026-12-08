@@ -120,8 +120,10 @@ class LocalQwen35PUPRunner:
                 torch.mps.empty_cache()
 
     def _run_gguf(self, system: str, user_text: str, image_uris: Sequence[str]) -> str:
+        import importlib
+
         try:
-            from llama_cpp import Llama
+            Llama = importlib.import_module("llama_cpp").Llama
         except ImportError as err:
             raise TranslationError(
                 Sentence("local GGUF PUP requires 'llama-cpp-python' (or serve the GGUF via llama.cpp server and configure the OpenAI-compatible provider)"),
@@ -205,6 +207,7 @@ class LocalQwen35PUPRunner:
                 processor = AutoTokenizer.from_pretrained(self.model_path, local_files_only=True)
                 model = AutoModelForCausalLM.from_pretrained(self.model_path, dtype=dtype, local_files_only=True).to(device).eval()
 
+            assert processor is not None
             messages = [{"role": "system", "content": system}, {"role": "user", "content": user_text}]
             if hasattr(processor, "apply_chat_template"):
                 prompt_text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)

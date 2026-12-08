@@ -32,9 +32,6 @@ OUTPUT_FOLDERS = {
 class GalleryError(DomainError, ValueError):
     status = 400
 
-    def __init__(self, message: str, status: int = 400):
-        super().__init__(message, status)
-
 
 class SavedParams:
     """What ``FilenameGenerator`` reads from ``p``, from an infotext (as the

@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from modules.proc_util import git_environment, installer_environment, kill_tree, run_bounded
+from modules.proc_util import git_environment, installer_environment, run_bounded
 from remi import net as _net
 from remi.network_files import replacing
 from remi.ui.errors import DomainError
@@ -284,9 +284,6 @@ def iso(timestamp: float | None) -> str | None:
 # endregion
 
 # region Git
-
-
-_kill_tree = kill_tree
 
 
 def _reason(output: str) -> str:
@@ -775,7 +772,7 @@ def check_index_url(url: str, *, public: bool) -> None:
 
 def _create_public_connection(
     address: tuple[str, int],
-    timeout: float = socket._GLOBAL_DEFAULT_TIMEOUT,  # type: ignore[assignment]
+    timeout: Any = _net._SOCKET_DEFAULT_TIMEOUT,
     source_address: tuple[str, int] | None = None,
 ) -> socket.socket:
     return _net.create_public_connection(address, timeout=timeout, source_address=source_address, on_refuse=lambda: AdminError(_NON_PUBLIC_INDEX_MSG))

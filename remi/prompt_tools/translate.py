@@ -24,6 +24,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from remi.ui.errors import DomainError
 from remi.ui.sentence import Sentence
 
 log = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 """what is read of a provider's answer (a long prompt and its JSON envelope fit well within)"""
 
 
-class TranslationError(RuntimeError):
+class TranslationError(DomainError, RuntimeError):
     """A prompt tool that failed, with the HTTP status that says why. A refused value (422) names
     its request field (``param``), and its ``message`` is a catalog key or a :class:`Sentence`: the
     route lists it as a rejected value, which the UI translates. A tool that cannot run (409) or was
@@ -45,10 +46,11 @@ class TranslationError(RuntimeError):
     prompt"): the service's own words (its answer, the connection error) are a value of the
     sentence, never its template."""
 
+    status = 502
+    as_validation_error = True
+
     def __init__(self, message: str, status: int = 502, *, param: str | None = None) -> None:
-        super().__init__(message)
-        self.message = message
-        self.status = status
+        super().__init__(message, status)
         self.param = param
 
 

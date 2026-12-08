@@ -37,11 +37,15 @@ class StageSpecModel(m.Model):
     config: dict[str, Any] = {}
 
 
-class StageRunModel(StageSpecModel):
+class StageRunModel(m.Model):
     index: int
+    kind: StageKind
     name: str
     enabled: bool
     tab: str
+    core: dict[str, Any] = {}
+    scripts: dict[str, Any] = {}
+    config: dict[str, Any] = {}
     status: StageStatus
     stage_hash: str | None = None
     cached: bool = False

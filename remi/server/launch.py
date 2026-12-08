@@ -178,7 +178,7 @@ class ServerThread:
             ssl_keyfile=ssl_keyfile,
             ssl_certfile=ssl_certfile,
             timeout_keep_alive=timeout_keep_alive,
-            timeout_graceful_shutdown=graceful_shutdown,
+            timeout_graceful_shutdown=int(graceful_shutdown),
             proxy_headers=bool(forwarded_allow_ips),
             forwarded_allow_ips=forwarded_allow_ips or None,
             # No permessage-deflate: the WebSocket's large frames are live previews, already

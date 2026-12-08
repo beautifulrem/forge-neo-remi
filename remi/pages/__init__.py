@@ -440,18 +440,17 @@ class Page:
 
     def _adopt_actions(self, source: Any) -> None:
         """Make ``source``'s actions (an object's methods, or a module's
-        functions) this page's: actions are looked up on the owner's class,
-        so the page gets a subclass of its own."""
+        functions) this page's without mutating ``self.__class__``."""
 
         specs = actions_of(source)
-        clash = sorted(set(specs) & set(actions_of(type(self))))
+        clash = sorted(set(specs) & set(actions_of(self)))
         if clash:
             raise SchemaError(f"page {self.id!r}: actions {clash} clash with the page's own")
-        members = {}
-        for index, (name, spec) in enumerate(specs.items()):
+        adopted: dict[str, tuple[ActionSpec, Callable[..., Any]]] = dict(getattr(self, "_remi_actions", ()))
+        for name, spec in specs.items():
             bound = spec.func if isinstance(source, types.ModuleType) else types.MethodType(spec.func, source)
-            members[f"_remi_action_{index}"] = _forward(name, spec, bound)
-        self.__class__ = type(f"{type(self).__name__}[{self.id}]", (type(self),), members)
+            adopted[name] = (spec, bound)
+        self._remi_actions = adopted
 
 
 def _caller_file(page: Page) -> str | None:
@@ -469,14 +468,6 @@ def _caller_file(page: Page) -> str | None:
 def _initializes(frame: types.FrameType, page: Page) -> bool:
     code = frame.f_code
     return code.co_name == "__init__" and code.co_argcount > 0 and frame.f_locals.get(code.co_varnames[0]) is page
-
-
-def _forward(name: str, spec: ActionSpec, bound: Callable[..., Any]) -> Callable[..., Any]:
-    def call(self: Page, ctx: ui.ActionContext, values: dict[str, Any]) -> Any:
-        return bound(ctx, values)
-
-    call.__name__ = name
-    return ui.action(name, gpu=spec.gpu, timeout=spec.timeout)(call)
 
 
 def _failure_toast(task: Task) -> dict[str, Any]:

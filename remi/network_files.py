@@ -12,7 +12,6 @@ import json
 import logging
 import os
 import queue
-import sys
 import threading
 import time
 from collections.abc import Iterable
@@ -272,9 +271,7 @@ class PlaceholderCache:
                 self.flush()
 
     def _process(self, file_id: str, path: str) -> None:
-        networks_mod = sys.modules.get("remi.networks")
-        builder = getattr(networks_mod, "placeholder_data_uri", placeholder_data_uri)
-        uri = builder(path) or ""
+        uri = placeholder_data_uri(path) or ""
         with self._lock:
             self._pending.discard(file_id)
             if len(self._data) >= self.LIMIT:

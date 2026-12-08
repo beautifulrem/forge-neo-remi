@@ -12,8 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from remi.files import FileStore
-from remi.jobs.queue import JobError
-from remi.jobs.store import CHAIN_SCHEMA, JobStore
+from remi.jobs.store import CHAIN_SCHEMA, JobError, JobStore
 from remi.setting_values import first_non_finite
 from remi.sqlite_util import SqliteStore, build_updates, parse_json_ids, placeholders
 from remi.ui.sentence import Sentence

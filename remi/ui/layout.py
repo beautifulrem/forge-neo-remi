@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from remi.ui import conditions
+import remi.ui.conditions as conditions
 from remi.ui.context import Context, ensure_context
 from remi.ui.errors import ParamError, SchemaError, ValidationError
 from remi.ui.nodes import _NO_VALUE, Choice, Input, Node, Tabs

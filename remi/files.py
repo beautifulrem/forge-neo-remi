@@ -32,37 +32,13 @@ from remi.sqlite_util import (
     SqliteStore,
     atomic_replace,
     chunks,
+    like_terms,
+    path_inside,
     placeholders,
+    transaction,
 )
 from remi.sqlite_util import (
-    close_db as close_db,
-)
-from remi.sqlite_util import (
-    connect as connect,
-)
-from remi.sqlite_util import (
-    decode_created_cursor as decode_created_cursor,
-)
-from remi.sqlite_util import (
-    decode_cursor as decode_cursor,
-)
-from remi.sqlite_util import (
-    decode_offset as decode_offset,
-)
-from remi.sqlite_util import (
-    encode_cursor as encode_cursor,
-)
-from remi.sqlite_util import (
-    like_pattern as like_pattern,
-)
-from remi.sqlite_util import (
-    like_terms as like_terms,
-)
-from remi.sqlite_util import (
-    readonly_uri as readonly_uri,
-)
-from remi.sqlite_util import (
-    transaction as transaction,
+    same_file as _same_file,
 )
 from remi.ui.errors import DomainError
 
@@ -83,9 +59,6 @@ class FileError(DomainError, ValueError):
     """A rejected upload; ``status`` is the HTTP status to answer with."""
 
     status = 400
-
-    def __init__(self, message: str, status: int = 400):
-        super().__init__(message, status)
 
 
 @dataclass(frozen=True)
@@ -418,13 +391,13 @@ class FileStore(SqliteStore):
         return self._valid_record(self._record(self._one(query, (sha, name) if name is not None else (sha,))))
 
     def _validated_upload(self, node: Any, file_id: str) -> tuple[FileRecord, bool]:
-        from remi.ui import ParamError, Sentence
-        from remi.ui.nodes import File
+        from remi.ui.errors import ParamError
+        from remi.ui.sentence import Sentence
 
         record = self.get(file_id)
         if record is None or record.kind not in ("upload", "output"):
             raise ParamError(Sentence("unknown upload {{id}}", id=repr(file_id)))
-        is_file = isinstance(node, File)
+        is_file = getattr(node, "type", None) == "file"
         if not is_file and not record.is_image:
             raise ParamError("the upload is not an image")
         return record, is_file
@@ -871,33 +844,6 @@ def _overwritten(record: FileRecord, job_id: str | None) -> bool:
     """``record`` is another job's output that the job ``job_id`` wrote over."""
 
     return bool(job_id) and record.job_id not in (None, job_id)
-
-
-def _same_file(a: str, b: str) -> bool:
-    try:
-        return os.path.samefile(a, b)
-    except OSError:
-        return False
-
-
-def path_inside(path: str, folder: str) -> str | None:
-    """The part of ``path`` below ``folder`` (``""``: the folder itself), also
-    when ``path`` spells the folder another way on a volume that ignores
-    case (macOS and Windows keep the spelling they are given); None when it
-    is not inside. Both are compared as given: resolve them first if links
-    matter."""
-
-    prefix = folder.rstrip(os.sep)
-    if path in (folder, prefix):
-        return ""
-    if path.startswith(prefix + os.sep):
-        return path[len(prefix) + 1 :]
-    lowered = path.lower()
-    if len(lowered) != len(path) or not (lowered == prefix.lower() or lowered.startswith(prefix.lower() + os.sep)):
-        return None
-    if not _same_file(path[: len(prefix)], prefix):
-        return None
-    return path[len(prefix) + 1 :]
 
 
 def _walk_images_under(directories: Iterable[str | os.PathLike]) -> Iterator[tuple[str, str]]:
