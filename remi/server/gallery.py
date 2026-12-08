@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import io
 import os
 import shutil
+import threading
 import zipfile
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,7 +18,10 @@ from typing import Any
 from remi.files import FileRecord
 from remi.image_meta import image_read_error, load_checked_image, prepare_image_mode
 from remi.setting_values import setting
+from remi.sqlite_util import replacing
 from remi.ui.errors import DomainError
+
+_log_csv_lock = threading.Lock()
 
 LOG_FIELDS = ["prompt", "seed", "width", "height", "sampler", "cfgs", "steps", "filename", "negative_prompt", "sd_model_name", "sd_model_hash"]
 
@@ -81,8 +86,10 @@ def update_logfile(path: str, fields: list[str]) -> None:
     rows[0] = fields
     for row in rows[1:]:
         row.extend([""] * (len(fields) - len(row)))
-    with open(path, "w", encoding="utf8", newline="") as file:
-        csv.writer(file).writerows(rows)
+    buf = io.StringIO()
+    csv.writer(buf).writerows(rows)
+    with replacing(path) as file:
+        file.write(buf.getvalue().encode("utf-8"))
 
 
 def _copy_non_image_output(record: FileRecord, folder: str, result: SaveResult) -> None:
@@ -132,13 +139,14 @@ def _save_image_output(record: FileRecord, folder: str, result: SaveResult, rows
 
 def _append_save_log_csv(folder: str, rows: list[list[Any]]) -> None:
     log_path = os.path.join(folder, "log.csv")
-    if os.path.exists(log_path):
-        update_logfile(log_path, LOG_FIELDS)
-    with open(log_path, "a", encoding="utf8", newline="") as file:
-        writer = csv.writer(file)
-        if file.tell() == 0:
-            writer.writerow(LOG_FIELDS)
-        writer.writerows(rows)
+    with _log_csv_lock:
+        if os.path.exists(log_path):
+            update_logfile(log_path, LOG_FIELDS)
+        with open(log_path, "a", encoding="utf8", newline="") as file:
+            writer = csv.writer(file)
+            if file.tell() == 0:
+                writer.writerow(LOG_FIELDS)
+            writer.writerows(rows)
 
 
 def save_outputs(records: list[FileRecord], *, make_zip: bool = False) -> SaveResult:

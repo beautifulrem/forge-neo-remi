@@ -900,10 +900,12 @@ def flatten(img, bgcolor):
 
 
 def read(fp, **kwargs):
-    image = Image.open(fp, **kwargs)
-    image = fix_image(image)
+    opened = Image.open(fp, **kwargs)
+    fixed = fix_image(opened)
+    if fixed is not opened:
+        opened.close()
 
-    return image
+    return fixed
 
 
 def fix_image(image: Image.Image):
@@ -911,8 +913,11 @@ def fix_image(image: Image.Image):
         return None
 
     try:
-        image = ImageOps.exif_transpose(image)
-        image = fix_png_transparency(image)
+        transposed = ImageOps.exif_transpose(image)
+        fixed = fix_png_transparency(transposed)
+        if transposed is not image and fixed is not transposed:
+            transposed.close()
+        image = fixed
     except Exception:
         pass
 
@@ -1010,8 +1015,12 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
             proc.stdin.write(frame.tobytes())
     except BrokenPipeError:
         pass
-    finally:
+    except BaseException:
         proc.stdin.close()
+        proc.kill()
+        proc.wait()
+        raise
+    proc.stdin.close()
     rc = proc.wait()
     if rc != 0:
         raise RuntimeError(f"ffmpeg failed with exit status {rc}")

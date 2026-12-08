@@ -706,3 +706,219 @@ def test_batch_8b_hardening_postproc_encodable_nodes_prompt_tools_and_sysinfo(tm
             assert resp.status_code == 409 and resp.json()["template"] == "this setting is frozen"
 
 
+def test_batch_11a_sysinfo_queue_fingerprint_net_and_reliability_fixes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Batch 11A regression tests: sysinfo git, cross-thread script_errors, fingerprint LoRA traversal,
+    CheckpointHasher serialization, fetch_public_bytes trust_env, launch_utils builtin filter,
+    encode_image_bytes non-RGB modes, STATE_ID_RE NUL rejection, and Services housekeeping join."""
+    import json
+    import os
+    import stat
+    import subprocess
+    import threading
+    import time
+
+    from PIL import Image
+
+    from modules import launch_utils, sysinfo
+    from remi import extensions_admin, net
+    from remi.files import FileStore
+    from remi.image_meta import encode_image_bytes
+    from remi.jobs import fingerprint as fp
+    from remi.jobs.queue import JobQueue, JobResult, JobStore, Submission
+    from remi.realtime import EventBus
+    from remi.server.routes.admin import CheckpointHasher
+    from remi.server.services import Services
+
+    # 1. sysinfo.run_git works without TypeError and get_info_from_repo_path tolerates missing origin remote.
+    repo = tmp_path / "gitrepo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    assert sysinfo.run_git(repo, "status") is not None
+    assert "unexpected keyword argument" not in (sysinfo.run_git(repo, "status") or "")
+    info = sysinfo.get_info_from_repo_path(repo)
+    assert info["remote"] is None
+
+    # 2. JobQueue captures modules.errors.report() when dispatch executes on a different thread.
+    import modules.errors as mod_errors
+
+    def _cross_thread_dispatch(fn, *args, **kwargs):
+        box: list[object] = []
+        exc: list[BaseException] = []
+
+        def _run():
+            try:
+                box.append(fn(*args, **kwargs))
+            except BaseException as e:
+                exc.append(e)
+
+        t = threading.Thread(target=_run)
+        t.start()
+        t.join(timeout=5)
+        if exc:
+            raise exc[0]
+        return box[0]
+
+    def _exec(_job, _ctx):
+        mod_errors.report("Error running process: /ext/demo.py", exc_info=False)
+        return JobResult()
+
+    store = JobStore(tmp_path / "jobs.db")
+    files = FileStore(tmp_path / "files")
+    bus = EventBus()
+    q = JobQueue(
+        store,
+        files,
+        bus,
+        executor=_exec,
+        dispatch=_cross_thread_dispatch,
+        lock=threading.Lock(),
+        validate=lambda *a: None,
+        hash_layout=lambda _tab: "h",
+        state=lambda: types.SimpleNamespace(interrupted=False, skipped=False, stopping_generation=False, job_count=0, job_no=0, sampling_step=0, sampling_steps=0, id_live_preview=0, current_image=None),
+    )
+    q.start()
+    try:
+        job = q.submit(Submission(tab="txt2img", core={}, scripts={}))[0]
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            cur = store.get(job.id)
+            if cur and cur.status == "completed":
+                break
+            time.sleep(0.02)
+        done = store.get(job.id)
+        assert done is not None and done.status == "completed"
+        assert any("demo.py" in str(w.get("values", {}).get("script", "")) for w in done.meta.get("warnings", ()))
+    finally:
+        q.stop()
+        files.close()
+        store.close()
+
+    # 3. Prompt LoRA tags never probe arbitrary paths or os.walk("/"); _find_in_dirs enforces containment.
+    walked: list[str] = []
+    monkeypatch.setattr(fp, "_lora_search_dirs", list)
+    orig_walk = os.walk
+    monkeypatch.setattr(os, "walk", lambda p, *a, **kw: (walked.append(str(p)), orig_walk(p, *a, **kw))[1])
+    secret = tmp_path / "secret.txt"
+    secret.write_text("top-secret", encoding="utf-8")
+    assert fp._prompt_lora_identities(f"<lora:/:1> <lora:{secret}:1>") == f"/@,{secret}@"
+    assert walked == []
+    root = tmp_path / "root"
+    root.mkdir()
+    assert fp._find_in_dirs("../secret.txt", [str(root)]) is None
+
+    # 4. CheckpointHasher serializes calculate_shorthash across threads (no overlapping mutations).
+    in_critical = 0
+    overlapped = False
+
+    class _Ckpt:
+        def __init__(self, name: str):
+            self.name = name
+
+        def calculate_shorthash(self):
+            nonlocal in_critical, overlapped
+            in_critical += 1
+            if in_critical > 1:
+                overlapped = True
+            time.sleep(0.02)
+            in_critical -= 1
+
+    hasher = CheckpointHasher()
+    hasher.start(threads=4, checkpoints=[_Ckpt(f"m{i}") for i in range(8)])
+    deadline = time.monotonic() + 5.0
+    while hasher.status()["running"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert hasher.status()["done"] == 8 and hasher.status()["failed"] == [] and not overlapped
+
+    # 5. fetch_public_bytes disables requests Session.trust_env when using default requests.get.
+    import requests
+
+    seen_trust_env: list[bool] = []
+
+    class _FakeResp:
+        is_redirect = False
+        headers: dict[str, str] = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_content(self, chunk_size=1024):
+            yield b"ok"
+
+    def _fake_session_get(self, url, **kwargs):
+        seen_trust_env.append(self.trust_env)
+        return _FakeResp()
+
+    monkeypatch.setattr(requests.Session, "get", _fake_session_get)
+    data, err = net.fetch_public_bytes(
+        "https://example.com/a.png",
+        {"example.com"},
+        headers={},
+        max_bytes=1024,
+        resolve_fn=lambda _h: ["93.184.216.34"],
+        getter=requests.get,
+    )
+    assert err is None and data == b"ok" and seen_trust_env == [False]
+
+    # 6. launch_utils.list_extensions_builtin keeps built-ins when disable_all_extensions == "extra".
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"disable_all_extensions": "extra"}), encoding="utf-8")
+    ext_dir = tmp_path / "ext"
+    builtin_dir = tmp_path / "ext_builtin"
+    (ext_dir / "user_ext").mkdir(parents=True)
+    (builtin_dir / "core_ext").mkdir(parents=True)
+    monkeypatch.setattr(launch_utils, "extensions_dir", str(ext_dir))
+    monkeypatch.setattr(launch_utils, "extensions_builtin_dir", str(builtin_dir))
+    monkeypatch.setattr(launch_utils.args, "disable_extra_extensions", False, raising=False)
+    monkeypatch.setattr(launch_utils.args, "disable_all_extensions", False, raising=False)
+    assert launch_utils.list_extensions(str(cfg)) == []
+    assert launch_utils.list_extensions_builtin(str(cfg)) == ["core_ext"]
+
+    # 7. encode_image_bytes handles LA, 1, I;16 for JPEG and WebP cleanly; STATE_ID_RE blocks NUL; _make_writable keeps dir +rx.
+    for mode in ("LA", "1", "I;16"):
+        im = Image.new(mode, (8, 8))
+        assert len(encode_image_bytes(im, "jpeg", with_metadata=False)) > 0
+        assert len(encode_image_bytes(im, "webp", with_metadata=False)) > 0
+    assert extensions_admin.STATE_ID_RE.match("a\x00b.json") is None
+    assert extensions_admin._read_state_file("a\x00b.json") is None
+    ro_dir = tmp_path / "ro_dir"
+    ro_dir.mkdir()
+    os.chmod(ro_dir, 0o555)
+    try:
+        extensions_admin._make_writable(lambda _p: None, str(ro_dir), None)
+        mode = stat.S_IMODE(os.stat(ro_dir).st_mode)
+        assert (mode & stat.S_IRUSR) and (mode & stat.S_IXUSR) and (mode & stat.S_IWUSR)
+    finally:
+        os.chmod(ro_dir, 0o755)
+
+    # 8. Services.close() joins an in-flight housekeeping thread before closing SQLite stores.
+    started_hk = threading.Event()
+    finish_hk = threading.Event()
+    hk_finished_before_close = False
+    svc = Services.create(tmp_path / "svc", realtime=False, housekeeping=True)
+    orig_close = svc.files.close
+
+    def _slow_hk():
+        started_hk.set()
+        finish_hk.wait(timeout=2.0)
+
+    def _checked_close():
+        nonlocal hk_finished_before_close
+        hk_finished_before_close = svc._housekeeping_thread is None
+        orig_close()
+
+    monkeypatch.setattr(svc, "housekeeping", _slow_hk)
+    monkeypatch.setattr(svc.files, "close", _checked_close)
+    svc.start()
+    assert started_hk.wait(timeout=2.0)
+    threading.Timer(0.05, finish_hk.set).start()
+    svc.close()
+    assert hk_finished_before_close is True
+
+
+

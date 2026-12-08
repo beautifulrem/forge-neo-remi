@@ -48,7 +48,7 @@ from typing import Any
 
 from modules.proc_util import git_environment, installer_environment, run_bounded
 from remi import net as _net
-from remi.network_files import replacing
+from remi.sqlite_util import replacing
 from remi.ui.errors import DomainError
 
 # The Forge Neo extension index (upstream e67193d9), maintained by a third party:
@@ -72,7 +72,7 @@ MAX_CONFIG_STATES = 50
 DIRNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 GIT_URL_RE = re.compile(r"^(https?|ssh|git)://[^\s]+$|^git@[^\s:]+:[^\s]+$")
 BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
-STATE_ID_RE = re.compile(r"^[^/\\]{1,200}\.json$")
+STATE_ID_RE = re.compile(r"^[^/\\\x00]{1,200}\.json$")
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)), *(f"lpt{n}" for n in range(1, 10))}
 INSTALL_PROTOCOLS = "https:http:ssh:git"
 """transports a clone (and its submodules) may use: no ``file``/``ext::`` helpers"""
@@ -704,8 +704,11 @@ def install(url: str, branch: str | None = None, dirname: str | None = None) -> 
 
 
 def _make_writable(function: Callable[..., Any], path: str, _excinfo: Any) -> None:
-    # git marks pack files read-only; Windows refuses to delete them otherwise
-    os.chmod(path, stat.S_IWRITE)
+    # git marks pack files read-only; Windows refuses to delete them otherwise.
+    # Preserve existing permission bits (especially r+x on POSIX directories).
+    mode = os.stat(path).st_mode
+    extra = stat.S_IWUSR | (stat.S_IRUSR | stat.S_IXUSR if stat.S_ISDIR(mode) else 0)
+    os.chmod(path, mode | extra)
     function(path)
 
 
@@ -939,9 +942,9 @@ def save_config_state(name: str = "", *, max_states: int = MAX_CONFIG_STATES) ->
 
 
 def _read_state_file(path: str) -> dict[str, Any] | None:
-    if not os.path.isfile(path):
-        return None
     try:
+        if not os.path.isfile(path):
+            return None
         with open(path, encoding="utf-8") as file:
             state = json.load(file)
     except (OSError, ValueError):

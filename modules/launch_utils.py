@@ -286,7 +286,7 @@ def _list_extensions_in(settings_file, folder, extra_disabled=(), *, is_builtin=
     disabled_extensions = set(settings.get("disabled_extensions", [])) | set(extra_disabled)
     disable_all_extensions = settings.get("disable_all_extensions", "none")
 
-    if disable_all_extensions != "none" or (not is_builtin and args.disable_extra_extensions) or args.disable_all_extensions or not os.path.isdir(folder):
+    if disable_all_extensions == "all" or (not is_builtin and (disable_all_extensions == "extra" or args.disable_extra_extensions)) or args.disable_all_extensions or not os.path.isdir(folder):
         return []
 
     return [x for x in os.listdir(folder) if x not in disabled_extensions]

@@ -233,7 +233,10 @@ def register_result_outputs(files: Any, job_id: str, tab: str, result: JobResult
     for path in result.files:
         try:
             record = files.register_output(path, job_id=job_id, tab=tab, infotext=result.info)
-        except OSError:
+        except Exception:
+            if not log_errors:
+                raise
+            log.exception("registering a file output of job %s", job_id)
             continue
         file_ids.append(record.id)
         outputs.append({"id": record.id, "kind": "video" if record.mime.startswith("video/") else "file", "infotext": result.info})

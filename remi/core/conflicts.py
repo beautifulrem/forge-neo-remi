@@ -43,7 +43,7 @@ def bindings(tab: str, layouts: Mapping[str, Any] | None = None) -> tuple[dict[s
     return roles, groups
 
 
-def _ref(owner: str, name: str) -> str:
+def param_ref(owner: str, name: str) -> str:
     return name if owner == "core" else f"{owner}.{name}"
 
 
@@ -75,7 +75,7 @@ def _format_conflict_patch(
             entry["enabled"] = enabled[ref]
         if ref in choices:
             entry["choices"] = [{"value": choice, "label": choice} for choice in choices[ref]]
-        patch[_ref(*ref)] = entry
+        patch[param_ref(*ref)] = entry
     if messages:
         # the notes are the runtime's rule texts (modules/anima_feature_conflicts.py): a parameter of a catalog message
         patch["__toast__"] = {"level": "warning", "message": catalog_message("Compatibility: {{notes}}", notes="; ".join(messages))}

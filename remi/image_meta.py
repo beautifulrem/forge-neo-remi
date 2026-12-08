@@ -203,7 +203,18 @@ def encode_image_bytes(image: Any, fmt: str = "png", *, quality: int = 85, webp_
             if converted is not None:
                 converted.close()
     else:
-        target = image.convert("RGB") if ext in ("jpg", "jpeg") and image.mode in ("RGBA", "P") else image
+        converted = None
+        if image.mode == "I;16":
+            converted = image.point(lambda p: p * (255 / 65535)).convert("L")
+            target = converted
+        elif ext in ("jpg", "jpeg") and image.mode not in ("L", "RGB", "CMYK", "YCbCr"):
+            converted = image.convert("RGB")
+            target = converted
+        elif ext == "webp" and image.mode not in ("L", "LA", "RGB", "RGBA"):
+            converted = image.convert("RGBA" if image.has_transparency_data else "RGB")
+            target = converted
+        else:
+            target = image
         try:
             kwargs: dict[str, Any] = {"quality": quality}
             if with_metadata:
@@ -217,8 +228,8 @@ def encode_image_bytes(image: Any, fmt: str = "png", *, quality: int = 85, webp_
             else:
                 target.save(out, format="JPEG", **kwargs)
         finally:
-            if target is not image:
-                target.close()
+            if converted is not None:
+                converted.close()
     return out.getvalue()
 
 

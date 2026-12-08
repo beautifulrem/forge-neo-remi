@@ -1106,7 +1106,13 @@ class NetworkIndex:
         entry = self.entry(kind, name)
         require_file(entry)
         with replacing(f"{entry.base}.preview.png") as file:
-            preview_image(image).save(file, format="PNG", optimize=True)
+            preview = preview_image(image)
+            try:
+                preview.save(file, format="PNG", optimize=True)
+            finally:
+                close = getattr(preview, "close", None)
+                if callable(close):
+                    close()
         self._forget(entry)
         return self.item(self.record(kind, name))
 

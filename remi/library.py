@@ -288,9 +288,13 @@ class GalleryIndex(SqliteStore):
         with self._lock:
             state = self._files_state()
             if not force and state == self._synced:
-                if self._has_missing:
-                    self._restore_returned(force=False)
-                return 0
+                need_restore = self._has_missing
+            else:
+                need_restore = None
+        if need_restore is not None:
+            if need_restore:
+                self._restore_returned(force=False)
+            return 0
         folders = self.folders()
         self._folder_roots(folders)
         categories: dict[tuple[str, str | None], str] = {}
@@ -309,15 +313,17 @@ class GalleryIndex(SqliteStore):
                     (batch,),
                 ).fetchall()
                 if rows:
-                    self._db.executemany(
-                        "INSERT OR IGNORE INTO gallery_meta (file_id, model, category) VALUES (?, ?, ?)",
-                        [(file_id, model_of(infotext), category(path, tab)) for file_id, path, tab, infotext in rows],
-                    )
-                if len(rows) < batch:
-                    self._restore_returned(force=force)
-                    self._synced = self._files_state()
-                    return added + len(rows)
+                    with self._tx() as db:
+                        db.executemany(
+                            "INSERT OR IGNORE INTO gallery_meta (file_id, model, category) VALUES (?, ?, ?)",
+                            [(file_id, model_of(infotext), category(path, tab)) for file_id, path, tab, infotext in rows],
+                        )
             added += len(rows)
+            if len(rows) < batch:
+                self._restore_returned(force=force)
+                with self._lock:
+                    self._synced = self._files_state()
+                return added
 
     def _restore_returned(self, *, force: bool = False) -> None:
         """Clear ``missing_since`` on files that reappeared on disk."""

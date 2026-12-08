@@ -888,9 +888,13 @@ class JobQueue:
         ctx = JobContext(id_task=job.id_task, user=job.user, resolve_upload=self.files.resolve_upload, on_begin=lambda: self._on_begin(job.id))
         self._note_model_loading()
         warnings: list[dict[str, Any]] = []
-        try:
+
+        def _execute(j: Job, c: JobContext) -> Any:
             with script_errors(warnings):
-                result = self.dispatch(self.executor, job, ctx)
+                return self.executor(j, c)
+
+        try:
+            result = self.dispatch(_execute, job, ctx)
         except ValidationError as error:
             self._fail(job, str(error), errors=error.to_json()["errors"])
             return

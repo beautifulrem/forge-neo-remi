@@ -46,12 +46,14 @@ def _file_identity(path: Any) -> str:
 
 
 def _find_in_dirs(name: str, search_dirs: Sequence[Any], *, allow_dirs: bool = False) -> str | None:
+    from remi.sqlite_util import path_inside
+
     base = os.path.basename(name)
     for root_dir in search_dirs:
         if not root_dir or not os.path.isdir(root_dir):
             continue
         direct = os.path.join(root_dir, name)
-        if os.path.exists(direct):
+        if os.path.exists(direct) and path_inside(os.path.realpath(direct), os.path.realpath(root_dir)) is not None:
             return direct
         for cur, dirs, files in os.walk(root_dir):
             if base in files or (allow_dirs and base in dirs):
@@ -132,11 +134,16 @@ def _scan_lora_dirs() -> dict[str, str]:
     return found
 
 
-def _resolve_lora_identity(name: str, *, _scanned: list[dict[str, str] | None] | None = None) -> str:
+def _resolve_lora_identity(
+    name: str,
+    *,
+    allow_direct_path: bool = False,
+    _scanned: list[dict[str, str] | None] | None = None,
+) -> str:
     clean = name.strip()
     if not clean or clean == "None":
         return ""
-    if os.path.exists(clean):
+    if allow_direct_path and os.path.exists(clean):
         return _file_identity(clean)
     networks_mod = sys.modules.get("networks")
     if networks_mod is not None:
@@ -197,7 +204,7 @@ def _default_model_fingerprint() -> str:
         vae = str(setting("sd_vae", "") or "")
         vae_id = _resolve_vae_identity(vae)
         sd_lora = str(setting("sd_lora", "") or "")
-        lora_id = _resolve_lora_identity(sd_lora) if sd_lora and sd_lora != "None" else ""
+        lora_id = _resolve_lora_identity(sd_lora, allow_direct_path=True) if sd_lora and sd_lora != "None" else ""
         parts = [
             checkpoint,
             identity,

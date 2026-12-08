@@ -275,10 +275,11 @@ def anima_preset_patch(
     choices are patched)."""
 
     from modules.anima_presets import PRESET_CONFLICT_CONTROLS, PRESETS, SAFE_BASE_AESTHETIC_LABEL, preset_named_values
-    from remi.core.conflicts import _layouts, _ref, conflict_patch
+    from remi.core.conflicts import conflict_patch, param_ref
+    from remi.core.tabs import tab_layouts
 
     label = label if label in PRESETS else SAFE_BASE_AESTHETIC_LABEL
-    layouts = layouts if layouts is not None else _layouts(tab)
+    layouts = layouts if layouts is not None else tab_layouts(tab)
     bound = preset_bindings(layouts)
     preset_values = preset_named_values(label, bound)
     unlock = {(owner, name) for field, owner, name, _own in bound if field in PRESET_CONFLICT_CONTROLS}
@@ -286,12 +287,12 @@ def anima_preset_patch(
     patch: Patch = {}
     for owner, owner_values in preset_values.items():
         for name, value in owner_values.items():
-            patch[_ref(owner, name)] = {"value": value, **({"enabled": True} if (owner, name) in unlock else {})}
+            patch[param_ref(owner, name)] = {"value": value, **({"enabled": True} if (owner, name) in unlock else {})}
 
     merged: dict[str, dict[str, Any]] = {owner: dict(owner_values) for owner, owner_values in (values or {}).items() if isinstance(owner_values, Mapping)}
     for owner, owner_values in preset_values.items():
         merged.setdefault(owner, {}).update(owner_values)
-    known = {_ref(owner, name) for owner, owner_values in merged.items() for name in owner_values}
+    known = {param_ref(owner, name) for owner, owner_values in merged.items() for name in owner_values}
     for key, entry in conflict_patch(tab, merged, ctx=ctx, layouts=layouts).items():
         if key.startswith("__"):
             continue  # the panels' compatibility notes explain the locks

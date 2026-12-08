@@ -54,6 +54,7 @@ class Services:
     bridge: RuntimeBridge = field(init=False)
     workers: WorkerPool = field(init=False)
     _threads: list[Any] = field(default_factory=list)
+    _housekeeping_thread: threading.Thread | None = None
     _started: bool = False
     _stop: threading.Event = field(default_factory=threading.Event)
     gpu_requests: threading.BoundedSemaphore = field(default_factory=lambda: threading.BoundedSemaphore(GPU_REQUESTS), init=False)
@@ -165,8 +166,9 @@ class Services:
             self._threads = [monitor, PreviewEncoder(self.bus, self.queue.current_ref, state=self.state, before_frame=monitor.publish_now)]
             for thread in self._threads:
                 thread.start()
-        if self.housekeeping_enabled:
-            threading.Thread(target=self._housekeeping_loop, name="remi-housekeeping", daemon=True).start()
+        if self.housekeeping_enabled and (self._housekeeping_thread is None or not self._housekeeping_thread.is_alive()):
+            self._housekeeping_thread = threading.Thread(target=self._housekeeping_loop, name="remi-housekeeping", daemon=True)
+            self._housekeeping_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -190,6 +192,10 @@ class Services:
         from remi.recipes import close_recipes
 
         self.stop()
+        if self._housekeeping_thread is not None:
+            if self._housekeeping_thread is not threading.current_thread():
+                self._housekeeping_thread.join(timeout=5.0)
+            self._housekeeping_thread = None
         self.workers.shutdown()
         self.chains.close()
         close_recipes(self.files)

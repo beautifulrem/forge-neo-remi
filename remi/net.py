@@ -7,9 +7,11 @@ Shared by ``modules/api/api.py`` (``/sdapi/v1`` URL image fetching),
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import ipaddress
 import socket
+import sys
 import urllib.request
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
@@ -295,38 +297,48 @@ def fetch_public_bytes(
     host_error: str = "{host} is not an allowed host",
 ) -> tuple[bytes | None, str | None]:
     """Fetch bounded response bytes over HTTPS, checking every redirect hop and pinning DNS."""
-    if getter is None:
-        import requests
-
-        getter = requests.get
+    use_session = getter is None
+    if not use_session:
+        requests_mod = sys.modules.get("requests")
+        use_session = requests_mod is not None and getter is getattr(requests_mod, "get", None)
 
     current = url
     max_mib = max_bytes // (1024 * 1024)
     try:
-        for _hop in range(max_redirects + 1):
-            problem, pinned = check_public_https_url(current, allowed_hosts, resolve_fn=resolve_fn, host_error=host_error)
-            if problem:
-                return None, f"Download refused: {problem}"
-            with pin_dns(pinned), getter(current, headers=headers, timeout=timeout, stream=True, allow_redirects=False) as resp:
-                if resp.is_redirect:
-                    current = urljoin(current, resp.headers.get("Location", ""))
-                    continue
-                resp.raise_for_status()
-                declared = resp.headers.get("Content-Length")
-                if declared:
-                    try:
-                        if int(declared) > max_bytes:
-                            return None, f"Download rejected: server reports an image larger than {max_mib} MiB."
-                    except ValueError:
-                        pass
-                data = bytearray()
-                for chunk in resp.iter_content(chunk_size=chunk_bytes):
-                    if not chunk:
+        with contextlib.ExitStack() as stack:
+            if use_session:
+                import requests
+
+                session = stack.enter_context(requests.Session())
+                session.trust_env = False
+                fetch = session.get
+            else:
+                assert getter is not None
+                fetch = getter
+            for _hop in range(max_redirects + 1):
+                problem, pinned = check_public_https_url(current, allowed_hosts, resolve_fn=resolve_fn, host_error=host_error)
+                if problem:
+                    return None, f"Download refused: {problem}"
+                with pin_dns(pinned), fetch(current, headers=headers, timeout=timeout, stream=True, allow_redirects=False) as resp:
+                    if resp.is_redirect:
+                        current = urljoin(current, resp.headers.get("Location", ""))
                         continue
-                    if len(data) + len(chunk) > max_bytes:
-                        return None, f"Download rejected: image exceeded the {max_mib} MiB limit."
-                    data.extend(chunk)
-                return bytes(data), None
-        return None, "Download failed: too many redirects"
+                    resp.raise_for_status()
+                    declared = resp.headers.get("Content-Length")
+                    if declared:
+                        try:
+                            if int(declared) > max_bytes:
+                                return None, f"Download rejected: server reports an image larger than {max_mib} MiB."
+                        except ValueError:
+                            pass
+                    data = bytearray()
+                    for chunk in resp.iter_content(chunk_size=chunk_bytes):
+                        if not chunk:
+                            continue
+                        if len(data) + len(chunk) > max_bytes:
+                            return None, f"Download rejected: image exceeded the {max_mib} MiB limit."
+                        data.extend(chunk)
+                    return bytes(data), None
+            return None, "Download failed: too many redirects"
     except Exception as exc:
         return None, f"Download failed: {exc}"

@@ -102,6 +102,7 @@ class CheckpointHasher:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._registry_lock = threading.Lock()
         self._state: dict[str, Any] = {"running": False, "done": 0, "total": 0, "failed": [], "current": [], "finished_at": None}
 
     def status(self) -> dict[str, Any]:
@@ -130,7 +131,16 @@ class CheckpointHasher:
         with self._lock:
             self._state["current"].append(name)
         try:
-            checkpoint.calculate_shorthash()
+            # Pre-compute slow disk SHA-256 in parallel, then serialize calculate_shorthash()
+            # so CheckpointInfo.register() / replace_key(checkpoints_list, ...) cannot race.
+            hash_target = getattr(checkpoint, "_hash_file", getattr(checkpoint, "filename", None))
+            ckpt_name = getattr(checkpoint, "name", None)
+            if isinstance(hash_target, (str, os.PathLike)) and isinstance(ckpt_name, str) and os.path.isfile(hash_target):
+                from modules import hashes
+
+                hashes.sha256(os.fspath(hash_target), f"checkpoint/{ckpt_name}")
+            with self._registry_lock:
+                checkpoint.calculate_shorthash()
         except Exception:
             log.exception("hashing %s", name)
             with self._lock:

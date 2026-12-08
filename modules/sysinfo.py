@@ -156,7 +156,7 @@ def run_git(path, *args):
     from modules.proc_util import run_git as _run_git
 
     try:
-        return _run_git(path, *args, timeout=10, check=True)
+        return _run_git(path, *args, timeout=10)
     except Exception as e:
         return str(e)
 
@@ -168,12 +168,13 @@ def git_status(path):
 
 def get_info_from_repo_path(path: Path):
     is_repo = (path / ".git").is_dir()
+    remote = run_git(path, "remote", "get-url", "origin") if is_repo else None
     return {
         "name": path.name,
         "path": str(path),
         "commit": run_git(path, "rev-parse", "HEAD") if is_repo else None,
         "branch": run_git(path, "branch", "--show-current") if is_repo else None,
-        "remote": redact.url(run_git(path, "remote", "get-url", "origin")) if is_repo else None,
+        "remote": redact.url(remote) if remote else None,
     }
 
 

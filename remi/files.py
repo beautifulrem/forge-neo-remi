@@ -27,7 +27,7 @@ from typing import Any
 
 from PIL import Image, PngImagePlugin
 
-from remi.image_meta import clip_infotext, open_checked_image, utf8_text
+from remi.image_meta import clip_infotext, open_checked_image, prepare_image_mode, utf8_text
 from remi.sqlite_util import (
     SqliteStore,
     atomic_replace,
@@ -35,6 +35,7 @@ from remi.sqlite_util import (
     like_terms,
     path_inside,
     placeholders,
+    replacing,
     transaction,
 )
 from remi.sqlite_util import (
@@ -411,7 +412,10 @@ class FileStore(SqliteStore):
             return record.path
         from modules import images
 
-        image = images.read(record.path)
+        opened = open_checked_image(record.path)
+        image = images.fix_image(opened)
+        if image is not opened:
+            opened.close()
         try:
             image.load()
         except BaseException:
@@ -601,7 +605,13 @@ class FileStore(SqliteStore):
         for key, value in texts.items():
             metadata.add_text(key, value)
         path = self.outputs_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}.png"
-        image.save(path, pnginfo=metadata if texts else None)
+        ready, converted = prepare_image_mode(image, "png")
+        try:
+            with replacing(path) as file:
+                ready.save(file, format="PNG", pnginfo=metadata if texts else None)
+        finally:
+            if converted is not None:
+                converted.close()
         return self.register_output(path, infotext=infotext, width=image.width, height=image.height, **fields)
 
     def list_outputs(self, *, cursor: str | None = None, limit: int = 50, query: str | None = None, tab: str | None = None) -> tuple[list[FileRecord], str | None, int]:

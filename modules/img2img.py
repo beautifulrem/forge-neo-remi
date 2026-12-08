@@ -86,109 +86,129 @@ def process_batch(p: StableDiffusionProcessingImg2Img, input, output_dir, inpain
         if state.interrupted or state.stopping_generation:
             break
 
+        owned_images: list[Image.Image] = []
         try:
-            img = image if isinstance(image, Image.Image) else images.read(image)
-        except UnidentifiedImageError as e:
-            print(e)
-            continue
-        # Use the EXIF orientation of photos taken by smartphones.
-        img = ImageOps.exif_transpose(img)
-
-        if to_scale:
-            p.width = snap_resolution(img.width * scale_by)
-            p.height = snap_resolution(img.height * scale_by)
-        else:
-            p.width = width
-            p.height = height
-
-        _w, _h = img.size
-        if p.resize_mode < 4 and not (_w % step == 0 and _h % step == 0):
-            img = images.resize_image(1, img, snap_resolution(_w), snap_resolution(_h))
-
-        p.init_images = [img] * p.batch_size
-
-        image_path = _batch_name(image, i)
-        if is_inpaint_batch:
-            # try to find corresponding mask for an image using simple filename matching
-            if len(inpaint_masks) == 1:
-                mask_image_path = inpaint_masks[0]
-            else:
-                # try to find corresponding mask for an image using simple filename matching
-                mask_image_dir = Path(inpaint_mask_dir)
-                masks_found = list(mask_image_dir.glob(f"{glob.escape(image_path.stem)}.*"))
-
-                if len(masks_found) == 0:
-                    print(f"Warning: mask is not found for {image_path} in {mask_image_dir}. Skipping it.")
-                    continue
-
-                # it should contain only 1 matching mask
-                # otherwise user has many masks with the same name but different extensions
-                mask_image_path = masks_found[0]
-
-            mask_image = images.read(mask_image_path)
-            p.image_mask = mask_image
-
-        if use_png_info:
             try:
-                info_img = img
-                if png_info_dir:
-                    info_img_path = os.path.join(png_info_dir, image_path.name)
-                    info_img = images.read(info_img_path)
-                geninfo, _ = images.read_info_from_image(info_img)
-                parsed_parameters = parse_generation_parameters(geninfo, infotext_styles="Ignore")
-                parsed_parameters = {k: v for k, v in parsed_parameters.items() if k in (png_info_props or [])}
-            except Exception:
-                parsed_parameters = {}
+                if isinstance(image, Image.Image):
+                    img = image
+                else:
+                    img = images.read(image)
+                    owned_images.append(img)
+            except UnidentifiedImageError as e:
+                print(e)
+                continue
+            # Use the EXIF orientation of photos taken by smartphones.
+            transposed = ImageOps.exif_transpose(img)
+            if transposed is not img:
+                owned_images.append(transposed)
+                img = transposed
 
-            if "Filename" in (png_info_props or []):
-                filename = image_path.stem
-                parsed_parameters["Filename"] = filename.replace("(", "\\(").replace(")", "\\)")
-
-            p.prompt = "".join(
-                [
-                    prompt,
-                    (" " + parsed_parameters["Prompt"] if "Prompt" in parsed_parameters else ""),
-                    (" " + parsed_parameters["Filename"] if "Filename" in parsed_parameters else ""),
-                ]
-            )
-            p.negative_prompt = negative_prompt + (" " + parsed_parameters["Negative prompt"] if "Negative prompt" in parsed_parameters else "")
-            p.seed = int(parsed_parameters.get("Seed", seed))
-            p.cfg_scale = float(parsed_parameters.get("CFG scale", cfg_scale))
-            p.sampler_name = parsed_parameters.get("Sampler", sampler_name)
-            p.steps = int(parsed_parameters.get("Steps", steps))
-
-            model_info = get_closet_checkpoint_match(parsed_parameters.get("Model hash", None))
-            if model_info is not None:
-                p.override_settings["sd_model_checkpoint"] = model_info.name
-            elif sd_model_checkpoint_override:
-                p.override_settings["sd_model_checkpoint"] = sd_model_checkpoint_override.name
+            if to_scale:
+                p.width = snap_resolution(img.width * scale_by)
+                p.height = snap_resolution(img.height * scale_by)
             else:
-                p.override_settings.pop("sd_model_checkpoint", None)
+                p.width = width
+                p.height = height
 
-        if output_dir:
-            p.outpath_samples = output_dir
-            p.override_settings["save_to_dirs"] = False
+            _w, _h = img.size
+            if p.resize_mode < 4 and not (_w % step == 0 and _h % step == 0):
+                resized = images.resize_image(1, img, snap_resolution(_w), snap_resolution(_h))
+                if resized is not img:
+                    owned_images.append(resized)
+                img = resized
 
-        if opts.img2img_batch_use_original_name:
-            filename_pattern = f"{image_path.stem}-[generation_number]" if p.n_iter > 1 or p.batch_size > 1 else f"{image_path.stem}"
-            p.override_settings["samples_filename_pattern"] = filename_pattern
+            p.init_images = [img] * p.batch_size
 
-        proc = modules.scripts.scripts_img2img.run(p, *args)
+            image_path = _batch_name(image, i)
+            if is_inpaint_batch:
+                # try to find corresponding mask for an image using simple filename matching
+                if len(inpaint_masks) == 1:
+                    mask_image_path = inpaint_masks[0]
+                else:
+                    # try to find corresponding mask for an image using simple filename matching
+                    mask_image_dir = Path(inpaint_mask_dir)
+                    masks_found = list(mask_image_dir.glob(f"{glob.escape(image_path.stem)}.*"))
 
-        if proc is None:
-            proc = process_images(p)
+                    if len(masks_found) == 0:
+                        print(f"Warning: mask is not found for {image_path} in {mask_image_dir}. Skipping it.")
+                        continue
 
-        if not discard_further_results and proc:
-            if batch_results:
-                batch_results.images.extend(proc.images)
-                batch_results.infotexts.extend(proc.infotexts)
-            else:
-                batch_results = proc
+                    # it should contain only 1 matching mask
+                    # otherwise user has many masks with the same name but different extensions
+                    mask_image_path = masks_found[0]
 
-            if 0 <= shared.opts.img2img_batch_show_results_limit < len(batch_results.images):
-                discard_further_results = True
-                batch_results.images = batch_results.images[: int(shared.opts.img2img_batch_show_results_limit)]
-                batch_results.infotexts = batch_results.infotexts[: int(shared.opts.img2img_batch_show_results_limit)]
+                mask_image = images.read(mask_image_path)
+                owned_images.append(mask_image)
+                p.image_mask = mask_image
+
+            if use_png_info:
+                try:
+                    info_img = img
+                    if png_info_dir:
+                        info_img_path = os.path.join(png_info_dir, image_path.name)
+                        info_img = images.read(info_img_path)
+                        owned_images.append(info_img)
+                    geninfo, _ = images.read_info_from_image(info_img)
+                    parsed_parameters = parse_generation_parameters(geninfo, infotext_styles="Ignore")
+                    parsed_parameters = {k: v for k, v in parsed_parameters.items() if k in (png_info_props or [])}
+                except Exception:
+                    parsed_parameters = {}
+
+                if "Filename" in (png_info_props or []):
+                    filename = image_path.stem
+                    parsed_parameters["Filename"] = filename.replace("(", "\\(").replace(")", "\\)")
+
+                p.prompt = "".join(
+                    [
+                        prompt,
+                        (" " + parsed_parameters["Prompt"] if "Prompt" in parsed_parameters else ""),
+                        (" " + parsed_parameters["Filename"] if "Filename" in parsed_parameters else ""),
+                    ]
+                )
+                p.negative_prompt = negative_prompt + (" " + parsed_parameters["Negative prompt"] if "Negative prompt" in parsed_parameters else "")
+                p.seed = int(parsed_parameters.get("Seed", seed))
+                p.cfg_scale = float(parsed_parameters.get("CFG scale", cfg_scale))
+                p.sampler_name = parsed_parameters.get("Sampler", sampler_name)
+                p.steps = int(parsed_parameters.get("Steps", steps))
+
+                model_info = get_closet_checkpoint_match(parsed_parameters.get("Model hash", None))
+                if model_info is not None:
+                    p.override_settings["sd_model_checkpoint"] = model_info.name
+                elif sd_model_checkpoint_override:
+                    p.override_settings["sd_model_checkpoint"] = sd_model_checkpoint_override.name
+                else:
+                    p.override_settings.pop("sd_model_checkpoint", None)
+
+            if output_dir:
+                p.outpath_samples = output_dir
+                p.override_settings["save_to_dirs"] = False
+
+            if opts.img2img_batch_use_original_name:
+                filename_pattern = f"{image_path.stem}-[generation_number]" if p.n_iter > 1 or p.batch_size > 1 else f"{image_path.stem}"
+                p.override_settings["samples_filename_pattern"] = filename_pattern
+
+            proc = modules.scripts.scripts_img2img.run(p, *args)
+
+            if proc is None:
+                proc = process_images(p)
+
+            if not discard_further_results and proc:
+                if batch_results:
+                    batch_results.images.extend(proc.images)
+                    batch_results.infotexts.extend(proc.infotexts)
+                else:
+                    batch_results = proc
+
+                if 0 <= shared.opts.img2img_batch_show_results_limit < len(batch_results.images):
+                    discard_further_results = True
+                    batch_results.images = batch_results.images[: int(shared.opts.img2img_batch_show_results_limit)]
+                    batch_results.infotexts = batch_results.infotexts[: int(shared.opts.img2img_batch_show_results_limit)]
+        finally:
+            for handle in owned_images:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
 
     return batch_results
 
