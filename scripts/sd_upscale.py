@@ -100,6 +100,8 @@ class SDUpscale(scripts.Script):
 
             work_results = []
             for i in range(batch_count):
+                if state.interrupted or state.stopping_generation:
+                    break
                 p.batch_size = batch_size
                 p.init_images = work[i * batch_size : (i + 1) * batch_size]
 
@@ -151,6 +153,7 @@ class SDUpscale(scripts.Script):
 
         new_w, new_h = img.size
         pattern = r"Size: (\d+)x(\d+)"
-        initial_info = re.sub(pattern, f"Size: {new_w}x{new_h}", initial_info)
+        if initial_info:
+            initial_info = re.sub(pattern, f"Size: {new_w}x{new_h}", initial_info)
 
-        return Processed(p, result_images, seed, initial_info)
+        return Processed(p, result_images, seed, initial_info or "")

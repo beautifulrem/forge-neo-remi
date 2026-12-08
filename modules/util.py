@@ -28,7 +28,20 @@ def walk_files(path, allowed_extensions=None):
     if allowed_extensions is not None:
         allowed_extensions = set(allowed_extensions)
 
-    items = list(os.walk(path, followlinks=True))
+    items = []
+    seen_dirs: set[tuple[int, int]] = set()
+    for root, dirs, files in os.walk(path, followlinks=True):
+        try:
+            st = os.stat(root)
+        except OSError:
+            dirs[:] = []
+            continue
+        dir_id = (st.st_dev, st.st_ino)
+        if dir_id in seen_dirs:
+            dirs[:] = []
+            continue
+        seen_dirs.add(dir_id)
+        items.append((root, list(dirs), files))
     items = sorted(items, key=lambda x: natural_sort_key(x[0]))
 
     for root, _, files in items:
@@ -193,22 +206,28 @@ def load_file_from_url(
         os.makedirs(model_dir, exist_ok=True)
         temp_file = os.path.join(model_dir, f"{file_name}.tmp")
         print(f'\nDownloading: "{url}" to {cached_file}')
-        response = requests.get(url, stream=True)
-        response.raise_for_status()
-        total_size = int(response.headers.get("content-length", 0))
-        with tqdm(total=total_size, unit="B", unit_scale=True, desc=file_name, disable=not progress) as progress_bar:
-            with open(temp_file, "wb") as file:
-                for chunk in response.iter_content(chunk_size=1024):
-                    if chunk:
-                        file.write(chunk)
-                        progress_bar.update(len(chunk))
+        try:
+            with requests.get(url, stream=True, timeout=60) as response:
+                response.raise_for_status()
+                total_size = int(response.headers.get("content-length", 0))
+                with tqdm(total=total_size, unit="B", unit_scale=True, desc=file_name, disable=not progress) as progress_bar:
+                    with open(temp_file, "wb") as file:
+                        for chunk in response.iter_content(chunk_size=65536):
+                            if chunk:
+                                file.write(chunk)
+                                progress_bar.update(len(chunk))
 
-        if hash_prefix and not compare_sha256(temp_file, hash_prefix):
-            print(f"Hash mismatch for {temp_file}. Deleting the temporary file.")
-            os.remove(temp_file)
-            raise ValueError(f"File hash does not match the expected hash prefix {hash_prefix}!")
+            if hash_prefix and not compare_sha256(temp_file, hash_prefix):
+                print(f"Hash mismatch for {temp_file}. Deleting the temporary file.")
+                raise ValueError(f"File hash does not match the expected hash prefix {hash_prefix}!")
 
-        os.rename(temp_file, cached_file)
+            os.replace(temp_file, cached_file)
+        finally:
+            if os.path.exists(temp_file):
+                try:
+                    os.remove(temp_file)
+                except OSError:
+                    pass
     return cached_file
 
 
@@ -216,10 +235,6 @@ def compare_sha256(file_path: str, hash_prefix: str) -> bool:
     """Check if the SHA256 hash of the file matches the given prefix."""
     import hashlib
 
-    hash_sha256 = hashlib.sha256()
-    blksize = 1024 * 1024
-
     with open(file_path, "rb") as f:
-        for chunk in iter(lambda: f.read(blksize), b""):
-            hash_sha256.update(chunk)
-    return hash_sha256.hexdigest().startswith(hash_prefix.strip().lower())
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    return digest.startswith(hash_prefix.strip().lower())

@@ -51,7 +51,7 @@ def restore_old_hires_fix_params(res: dict):
     try:
         firstpass_width = int(res.get("First pass size-1", None))
         firstpass_height = int(res.get("First pass size-2", None))
-    except TypeError:
+    except (TypeError, ValueError):
         return
 
     width = int(res.get("Size-1", 512))
@@ -66,8 +66,9 @@ def restore_old_hires_fix_params(res: dict):
     res["Hires resize-2"] = height
 
 
-def _extract_styles(res: dict, prompt: str, negative_prompt: str) -> tuple[str, str]:
-    if shared.opts.infotext_styles == "Ignore":
+def _extract_styles(res: dict, prompt: str, negative_prompt: str, *, infotext_styles: str | None = None) -> tuple[str, str]:
+    mode = shared.opts.infotext_styles if infotext_styles is None else infotext_styles
+    if mode == "Ignore":
         return prompt, negative_prompt
 
     found_styles, prompt_no_styles, negative_prompt_no_styles = shared.prompt_styles.extract_styles_from_prompt(prompt, negative_prompt)
@@ -82,7 +83,7 @@ def _extract_styles(res: dict, prompt: str, negative_prompt: str) -> tuple[str, 
 
     if same_hr_styles:
         prompt, negative_prompt = prompt_no_styles, negative_prompt_no_styles
-        if (shared.opts.infotext_styles == "Apply if any" and found_styles) or shared.opts.infotext_styles == "Apply":
+        if (mode == "Apply if any" and found_styles) or mode == "Apply":
             res["Styles array"] = found_styles
 
     return prompt, negative_prompt
@@ -151,7 +152,7 @@ def module_infotext_name(path: str) -> str:
     return stem if ext.lower() in _MODULE_WEIGHT_EXTENSIONS else name
 
 
-def parse_generation_parameters(x: str, skip_fields: list[str] | None = None):
+def parse_generation_parameters(x: str, skip_fields: list[str] | None = None, *, infotext_styles: str | None = None):
     """
     parses infotext (the string under the Gallery in UI)
     returns a dict with field values
@@ -201,7 +202,7 @@ def parse_generation_parameters(x: str, skip_fields: list[str] | None = None):
         except Exception:
             print(f'Error parsing "{k}: {v}"')
 
-    res["Prompt"], res["Negative prompt"] = prompt, negative_prompt = _extract_styles(res, prompt, negative_prompt)
+    res["Prompt"], res["Negative prompt"] = prompt, negative_prompt = _extract_styles(res, prompt, negative_prompt, infotext_styles=infotext_styles)
 
     _populate_defaults(res)
     _restore_locked_schedulers(res)
@@ -295,7 +296,10 @@ def create_override_settings_dict(text_pairs: list[str]) -> dict[str, Any]:
             continue
 
         if setting_name == "forge_additional_modules":
-            res[setting_name] = literal_eval(value)
+            try:
+                res[setting_name] = literal_eval(value)
+            except (SyntaxError, ValueError):
+                pass
             continue
 
         res[setting_name] = shared.opts.cast_value(setting_name, value)

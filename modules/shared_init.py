@@ -28,7 +28,3 @@ def initialize():
 
     from modules import shared_total_tqdm
     shared.total_tqdm = shared_total_tqdm.TotalTQDM()
-
-    from modules import memmon, devices
-    shared.mem_mon = memmon.MemUsageMonitor("MemMon", devices.device, shared.opts)
-    shared.mem_mon.start()

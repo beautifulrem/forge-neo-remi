@@ -54,7 +54,7 @@ class ExtensionMetadata:
             errors.report(f"Error reading {self.filename} for extension {canonical_name}.", exc_info=True)
 
         self.canonical_name = self.config.get("Extension", "Name", fallback=canonical_name)
-        self.canonical_name = canonical_name.lower().strip()
+        self.canonical_name = self.canonical_name.lower().strip()
 
         self.requires = None
 
@@ -123,7 +123,7 @@ class Extension:
         self.remote = None
         self.have_info_from_repo = False
         self.metadata = metadata if metadata else ExtensionMetadata(self.path, name.lower())
-        self.canonical_name = metadata.canonical_name
+        self.canonical_name = self.metadata.canonical_name
 
     def to_dict(self):
         return {x: getattr(self, x) for x in self.cached_fields}
@@ -139,13 +139,14 @@ class Extension:
         def read_from_repo():
             with self.lock:
                 if self.have_info_from_repo:
-                    return
+                    return self.to_dict()
                 self.do_read_info_from_repo()
                 return self.to_dict()
 
         try:
             d = cache.cached_data_for_file("extensions-git", self.name, os.path.join(self.path, ".git"), read_from_repo)
-            self.from_dict(d)
+            if d is not None:
+                self.from_dict(d)
         except FileNotFoundError:
             pass
 
@@ -240,7 +241,7 @@ def list_extensions():
 
             extensions.append(extension)
             extension_paths[extension.path] = extension
-            loaded_extensions[canonical_name] = extension
+            loaded_extensions[metadata.canonical_name] = extension
 
     for extension in extensions:
         extension.metadata.requires = extension.metadata.get_script_requirements("Requires", "Extension")

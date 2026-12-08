@@ -142,7 +142,9 @@ class ScriptPostprocessingUpscale(scripts_postprocessing.ScriptPostprocessing):
                 upscale_by = max(upscale_to_width / image.width, upscale_to_height / image.height)
                 info["Max side length"] = max_side_length
 
-        cache_key = (hash(np.asarray(image).tobytes()), image.size, image.mode, upscaler.name, upscale_mode, upscale_by, upscale_to_width, upscale_to_height, upscale_crop)
+        import hashlib
+
+        cache_key = (hashlib.blake2b(np.ascontiguousarray(image), digest_size=16).digest(), image.size, image.mode, upscaler.name, upscale_mode, upscale_by, upscale_to_width, upscale_to_height, upscale_crop)
         cached_image = upscale_cache.pop(cache_key, None)
 
         if cached_image is not None:
@@ -151,8 +153,8 @@ class ScriptPostprocessingUpscale(scripts_postprocessing.ScriptPostprocessing):
             image = upscaler.scaler.upscale(image, upscale_by, upscaler.data_path)
 
         upscale_cache[cache_key] = image
-        if len(upscale_cache) > shared.opts.upscaling_max_images_in_cache:
-            upscale_cache.pop(next(iter(upscale_cache), None), None)
+        while len(upscale_cache) > max(0, shared.opts.upscaling_max_images_in_cache):
+            upscale_cache.pop(next(iter(upscale_cache)), None)
 
         if upscale_mode == 1 and upscale_crop:
             cropped = Image.new("RGB", (upscale_to_width, upscale_to_height))

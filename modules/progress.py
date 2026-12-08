@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import string
+import threading
 import time
 from collections import OrderedDict
 from typing import List
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field
 
 import modules.shared as shared
 
+_lock = threading.Lock()
 current_task = None
 pending_tasks = OrderedDict()
 finished_tasks = []
@@ -18,19 +20,22 @@ finished_tasks = []
 def start_task(id_task):
     global current_task
 
-    current_task = id_task
-    pending_tasks.pop(id_task, None)
+    with _lock:
+        current_task = id_task
+        pending_tasks.pop(id_task, None)
 
 
 def finish_task(id_task):
     global current_task
 
-    if current_task == id_task:
-        current_task = None
+    with _lock:
+        pending_tasks.pop(id_task, None)
+        if current_task == id_task:
+            current_task = None
 
-    finished_tasks.append(id_task)
-    if len(finished_tasks) > 16:
-        finished_tasks.pop(0)
+        finished_tasks.append(id_task)
+        if len(finished_tasks) > 16:
+            finished_tasks.pop(0)
 
 
 def create_task_id(task_type):
@@ -40,7 +45,8 @@ def create_task_id(task_type):
 
 
 def add_task_to_queue(id_job):
-    pending_tasks[id_job] = time.time()
+    with _lock:
+        pending_tasks[id_job] = time.time()
 
 
 class PendingTasksResponse(BaseModel):
@@ -71,20 +77,23 @@ def setup_progress_api(app):
 
 
 def get_pending_tasks():
-    pending_tasks_ids = list(pending_tasks)
+    with _lock:
+        pending_tasks_ids = list(pending_tasks)
     pending_len = len(pending_tasks_ids)
     return PendingTasksResponse(size=pending_len, tasks=pending_tasks_ids)
 
 
 def progressapi(req: ProgressRequest):
-    active = req.id_task == current_task
-    queued = req.id_task in pending_tasks
-    completed = req.id_task in finished_tasks
+    with _lock:
+        active = req.id_task == current_task
+        pending_snapshot = dict(pending_tasks)
+        queued = req.id_task in pending_snapshot
+        completed = req.id_task in finished_tasks
 
     if not active:
         textinfo = "Waiting..."
         if queued:
-            sorted_queued = sorted(pending_tasks.keys(), key=lambda x: pending_tasks[x])
+            sorted_queued = sorted(pending_snapshot.keys(), key=lambda x: pending_snapshot[x])
             queue_index = sorted_queued.index(req.id_task)
             textinfo = "In queue: {}/{}".format(queue_index + 1, len(sorted_queued))
         return ProgressResponse(active=active, queued=queued, completed=completed, id_live_preview=-1, textinfo=textinfo)

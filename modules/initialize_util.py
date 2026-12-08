@@ -159,4 +159,5 @@ def configure_opts_onchange():
     shared.opts.onchange("fibo_do_reference", clear_references)
     shared.opts.onchange("fibo1_do_reference", clear_references)
     shared.opts.onchange("zimage_do_reference", clear_references)
+    shared.opts.onchange("qwen21_do_reference", clear_references)
     startup_timer.record("opts onchange")

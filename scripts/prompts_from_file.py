@@ -161,6 +161,8 @@ class PromptsFromTexts(scripts.Script):
         all_subseeds = []
         infotexts = []
         for args in jobs:
+            if state.interrupted or state.stopping_generation:
+                break
             state.job = f"{state.job_no + 1} out of {state.job_count}"
 
             copy_p = copy.copy(p)
@@ -168,6 +170,8 @@ class PromptsFromTexts(scripts.Script):
             for k, v in args.items():
                 if k == "sd_model":
                     copy_p.override_settings["sd_model_checkpoint"] = v
+                elif k == "styles" and isinstance(v, str):
+                    copy_p.styles = [s.strip() for s in v.split(",") if s.strip()]
                 else:
                     setattr(copy_p, k, v)
 

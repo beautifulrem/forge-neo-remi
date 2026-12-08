@@ -106,53 +106,7 @@ class ScriptRefiner(scripts.ScriptBuiltinUI):
         if sd_samplers_common.ORIGINAL_CHECKPOINT is None:
             return
 
-        sd_model = shared.sd_model
-
-        import huggingface_guess
-
-        from backend.loader import preprocess_state_dict
-        from backend.memory_management import LoadedModel, current_loaded_models
-        from backend.patcher.unet import UnetPatcher
-        from backend.state_dict import (
-            convert_quantization,
-            load_state_dict,
-            try_filter_state_dict,
-        )
-        from backend.utils import load_torch_file
-        from modules_forge.main_entry import logger
-
-        idx = None
-
-        for i, loaded_models in enumerate(current_loaded_models):
-            if isinstance(loaded_models.model, UnetPatcher):
-                idx = i
-                break
-
-        if idx is not None:
-            mdl: LoadedModel = current_loaded_models.pop(idx)
-            mdl.model_unload()
-            del mdl
-
-        model = sd_model.forge_objects.unet.model.diffusion_model
-
-        sd, metadata = load_torch_file(sd_samplers_common.ORIGINAL_CHECKPOINT, return_metadata=True)
-        sd, metadata = convert_quantization(sd, metadata)
-        sd = preprocess_state_dict(sd)
-
-        guess = huggingface_guess.guess(sd)
-
-        sd = try_filter_state_dict(sd, guess.unet_key_prefix)
-
-        logger.info("Restoring state_dict...")
-        load_state_dict(model, sd, ignore_start="llm")
-
-        if sd_samplers_common.ORIGINAL_CHECKPOINT.lower().endswith(".gguf"):
-
-            from backend.memory_management import bake_gguf_model
-
-            sd_model.forge_objects.unet.model.gguf_baked = False
-            sd_model.forge_objects.unet.model = bake_gguf_model(sd_model.forge_objects.unet.model)
-
+        sd_samplers_common.swap_unet_state_dict(shared.sd_model, sd_samplers_common.ORIGINAL_CHECKPOINT, "Restoring state_dict...")
         sd_samplers_common.ORIGINAL_CHECKPOINT = None
 
 

@@ -432,7 +432,7 @@ class FilenameGenerator:
         "batch_size": lambda self: self.p.batch_size,
         "generation_number": lambda self: NOTHING_AND_SKIP_PREVIOUS_TEXT if (self.p.n_iter == 1 and self.p.batch_size == 1) or self.zip else self.p.iteration * self.p.batch_size + self.p.batch_index + 1,
         "hasprompt": lambda self, *args: self.hasprompt(*args),  # accepts formats:[hasprompt<prompt1|default><prompt2>..]
-        "clip_skip": lambda self: opts.data["CLIP_stop_at_last_layers"],
+        "clip_skip": lambda self: opts.CLIP_stop_at_last_layers,
         "denoising": lambda self: self.p.denoising_strength if self.p and self.p.denoising_strength else NOTHING_AND_SKIP_PREVIOUS_TEXT,
         "user": lambda self: self.p.user,
         "vae_filename": lambda self: self.get_vae_filename(),
@@ -465,9 +465,9 @@ class FilenameGenerator:
             return split_file_name[0]
 
     def hasprompt(self, *args):
-        lower = self.prompt.lower()
         if self.p is None or self.prompt is None:
             return None
+        lower = self.prompt.lower()
         outres = ""
         for arg in args:
             if arg != "":
@@ -641,11 +641,11 @@ def save_image_with_geninfo(image, geninfo, filename, extension=None, existing_p
         extension = os.path.splitext(filename)[1]
 
     ext = extension.lower()
-    image_format = Image.registered_extensions()[extension]
+    image_format = Image.registered_extensions()[ext]
     image = _process_alpha(image)
 
     if ext == ".png":
-        existing_pnginfo = existing_pnginfo or {}
+        existing_pnginfo = dict(existing_pnginfo or {})
         if opts.enable_pnginfo:
             existing_pnginfo[pnginfo_section_name] = geninfo
             pnginfo_data = PngImagePlugin.PngInfo()
@@ -742,7 +742,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
     else:
         fullfn = os.path.join(path, f"{forced_filename}.{extension}")
 
-    pnginfo = existing_info or {}
+    pnginfo = dict(existing_info or {})
     if info is not None:
         pnginfo[pnginfo_section_name] = info
 
@@ -758,19 +758,25 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
         save image with .tmp extension to avoid race condition when another process detects new image in the directory
         """
         temp_file_path = f"{filename_without_extension}.tmp"
+        try:
+            save_image_with_geninfo(image_to_save, info, temp_file_path, extension, existing_pnginfo=params.pnginfo, pnginfo_section_name=pnginfo_section_name)
 
-        save_image_with_geninfo(image_to_save, info, temp_file_path, extension, existing_pnginfo=params.pnginfo, pnginfo_section_name=pnginfo_section_name)
-
-        filename = filename_without_extension + extension
-        without_extension = filename_without_extension
-        if shared.opts.save_images_replace_action != "Override":
-            n = 0
-            while os.path.exists(filename):
-                n += 1
-                without_extension = f"{filename_without_extension}-{n}"
-                filename = without_extension + extension
-        os.replace(temp_file_path, filename)
-        return without_extension
+            filename = filename_without_extension + extension
+            without_extension = filename_without_extension
+            if shared.opts.save_images_replace_action != "Override":
+                n = 0
+                while os.path.exists(filename):
+                    n += 1
+                    without_extension = f"{filename_without_extension}-{n}"
+                    filename = without_extension + extension
+            os.replace(temp_file_path, filename)
+            return without_extension
+        finally:
+            if os.path.exists(temp_file_path):
+                try:
+                    os.unlink(temp_file_path)
+                except OSError:
+                    pass
 
     fullfn_without_extension, extension = os.path.splitext(params.filename)
     if hasattr(os, "statvfs"):

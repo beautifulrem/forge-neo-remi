@@ -1371,8 +1371,6 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
     hr_checkpoint_info: dict = field(default=None, init=False)
     hr_upscale_to_x: int = field(default=0, init=False)
     hr_upscale_to_y: int = field(default=0, init=False)
-    truncate_x: int = field(default=0, init=False)
-    truncate_y: int = field(default=0, init=False)
     applied_old_hires_behavior_to: tuple = field(default=None, init=False)
     latent_scale_mode: dict = field(default=None, init=False)
     hr_c: tuple | None = field(default=None, init=False)
@@ -1538,6 +1536,11 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
                 main_entry.modules_change(fp_additional_modules, preset=None, save=False, refresh=False)
                 main_entry.checkpoint_change(fp_checkpoint, preset=None, save=False, refresh=False)
                 main_entry.refresh_model_loading_parameters()
+            self.clear_prompt_cache()
+            try:
+                return self.sample_hr_pass(samples, decoded_samples, seeds, subseeds, subseed_strength, prompts)
+            finally:
+                self.clear_prompt_cache()
 
         return self.sample_hr_pass(samples, decoded_samples, seeds, subseeds, subseed_strength, prompts)
 
@@ -1622,8 +1625,6 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
             image_conditioning = self.img2img_image_conditioning(decoded_samples, samples)
 
         shared.state.nextjob()
-
-        samples = samples[:, :, self.truncate_y // 2 : samples.shape[2] - (self.truncate_y + 1) // 2, self.truncate_x // 2 : samples.shape[3] - (self.truncate_x + 1) // 2]
 
         self.rng = rng.ImageRNG(samples.shape[1:], self.seeds, subseeds=self.subseeds, subseed_strength=self.subseed_strength, seed_resize_from_h=self.seed_resize_from_h, seed_resize_from_w=self.seed_resize_from_w)
         noise = self.rng.next()
@@ -1788,14 +1789,6 @@ class StableDiffusionProcessingImg2Img(StableDiffusionProcessing):
         self.image_mask = self.mask
         self.mask = None
         self.initial_noise_multiplier = opts.initial_noise_multiplier if self.initial_noise_multiplier is None else self.initial_noise_multiplier
-
-    @property
-    def mask_blur_x(self):
-        return self.mask_blur
-
-    @property
-    def mask_blur_y(self):
-        return self.mask_blur
 
     def init(self, all_prompts, all_seeds, all_subseeds):
         self.extra_generation_params["Denoising strength"] = self.denoising_strength

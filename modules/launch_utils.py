@@ -214,22 +214,23 @@ def git_clone(*args, **kwargs):
 
 
 def git_pull_recursive(dir):
+    from modules.proc_util import git_environment, run_bounded
+
     pull_timeout = float(os.environ.get("REMI_GIT_PULL_TIMEOUT", "120"))
-    git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    git_env = git_environment()
     for subdir, _, _ in os.walk(dir):
         if os.path.exists(os.path.join(subdir, ".git")):
             try:
-                output = subprocess.check_output(
+                returncode, stdout, stderr = run_bounded(
                     [git, "-C", subdir, "pull", "--autostash"],
                     env=git_env,
-                    stdin=subprocess.DEVNULL,
-                    stderr=subprocess.STDOUT,
                     timeout=pull_timeout,
                 )
-                print(f"Pulled changes for repository in '{subdir}':\n{output.decode('utf-8', errors='replace').strip()}\n")
-            except subprocess.CalledProcessError as e:
-                out = e.output.decode("utf-8", errors="replace").strip() if e.output else str(e)
-                print(f"Couldn't perform 'git pull' on repository in '{subdir}':\n{out}\n")
+                output = (stdout or stderr or "").strip()
+                if returncode == 0:
+                    print(f"Pulled changes for repository in '{subdir}':\n{output}\n")
+                else:
+                    print(f"Couldn't perform 'git pull' on repository in '{subdir}':\n{output}\n")
             except subprocess.TimeoutExpired:
                 print(f"Timed out after {pull_timeout:.0f}s performing 'git pull' on repository in '{subdir}'\n")
 
@@ -268,7 +269,7 @@ def run_extension_installer(extension_dir, *, timeout: float | None = None) -> b
     return True
 
 
-def _list_extensions_in(settings_file, folder, extra_disabled=()):
+def _list_extensions_in(settings_file, folder, extra_disabled=(), *, is_builtin=False):
     settings = {}
 
     try:
@@ -278,12 +279,14 @@ def _list_extensions_in(settings_file, folder, extra_disabled=()):
         pass
     except Exception:
         errors.report(f'\nCould not load settings\nThe config file "{settings_file}" is likely corrupted\nIt has been moved to the "tmp/config.json"\nReverting config to default\n\n' "", exc_info=True)
-        os.replace(settings_file, os.path.join(script_path, "tmp", "config.json"))
+        tmp_dir = os.path.join(script_path, "tmp")
+        os.makedirs(tmp_dir, exist_ok=True)
+        os.replace(settings_file, os.path.join(tmp_dir, "config.json"))
 
     disabled_extensions = set(settings.get("disabled_extensions", [])) | set(extra_disabled)
     disable_all_extensions = settings.get("disable_all_extensions", "none")
 
-    if disable_all_extensions != "none" or args.disable_extra_extensions or args.disable_all_extensions or not os.path.isdir(folder):
+    if disable_all_extensions != "none" or (not is_builtin and args.disable_extra_extensions) or args.disable_all_extensions or not os.path.isdir(folder):
         return []
 
     return [x for x in os.listdir(folder) if x not in disabled_extensions]
@@ -294,7 +297,7 @@ def list_extensions(settings_file):
 
 
 def list_extensions_builtin(settings_file):
-    return _list_extensions_in(settings_file, extensions_builtin_dir)
+    return _list_extensions_in(settings_file, extensions_builtin_dir, is_builtin=True)
 
 
 def run_extensions_installers(settings_file):
@@ -515,13 +518,13 @@ torch.ones([1], device=device).mul_(2.0).cpu()
     if os.name == "nt":
         sage_package = os.environ.get("SAGE_PACKAGE", f"https://github.com/woct0rdho/SageAttention/releases/download/v{ver_SAGE}-windows.post6/sageattention-{ver_SAGE}+{ver_CUDA}torch2.10.0andhigher.post6-cp310-abi3-win_amd64.whl")
         flash_package = os.environ.get("FLASH_PACKAGE", f"https://github.com/mjun0812/flash-attention-prebuild-wheels/releases/download/v0.10.2/flash_attn-{ver_FLASH}+{ver_CUDA}torch{v_TORCH}-{ver_PY}-{ver_PY}-win_amd64.whl")
-        triton_package = os.environ.get("TRITION_PACKAGE", f'"triton-windows<{ver_TRITON}"')  # quoted: run() uses shell=True and cmd.exe reads a bare < as a redirect
+        triton_package = os.environ.get("TRITON_PACKAGE") or os.environ.get("TRITION_PACKAGE", f'"triton-windows<{ver_TRITON}"')  # quoted: run() uses shell=True and cmd.exe reads a bare < as a redirect
         nunchaku_package = os.environ.get("NUNCHAKU_PACKAGE", f"https://huggingface.co/tonera/vitoom-nunchaku/resolve/main/nunchaku-{ver_NUNCHAKU}%2B{v_CUDA}torch{v_TORCH}-{ver_PY}-{ver_PY}-win_amd64.whl")
 
     else:
         sage_package = os.environ.get("SAGE_PACKAGE", f"sageattention=={ver_SAGE}")
         flash_package = os.environ.get("FLASH_PACKAGE", f"https://github.com/mjun0812/flash-attention-prebuild-wheels/releases/download/v0.10.0/flash_attn-{ver_FLASH}+{ver_CUDA}torch{v_TORCH}-{ver_PY}-{ver_PY}-linux_x86_64.whl")
-        triton_package = os.environ.get("TRITION_PACKAGE", f'"triton<{ver_TRITON}"')
+        triton_package = os.environ.get("TRITON_PACKAGE") or os.environ.get("TRITION_PACKAGE", f'"triton<{ver_TRITON}"')
         nunchaku_package = os.environ.get("NUNCHAKU_PACKAGE", f"https://huggingface.co/tonera/vitoom-nunchaku/resolve/main/nunchaku-{ver_NUNCHAKU}%2B{v_CUDA}torch{v_TORCH}-{ver_PY}-{ver_PY}-linux_x86_64.whl")
 
     if args.xformers and (not is_installed("xformers") or args.reinstall_xformers):

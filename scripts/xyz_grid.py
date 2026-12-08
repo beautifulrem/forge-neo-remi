@@ -133,10 +133,10 @@ def apply_face_restore(p: StableDiffusionProcessing, x: str, _):
     opt = x.lower()
     if opt == "codeformer":
         is_active = True
-        p.face_restoration_model = "CodeFormer"
+        p.override_settings["face_restoration_model"] = "CodeFormer"
     elif opt == "gfpgan":
         is_active = True
-        p.face_restoration_model = "GFPGAN"
+        p.override_settings["face_restoration_model"] = "GFPGAN"
     else:
         is_active = opt in ("true", "yes", "y", "1")
 
@@ -451,14 +451,6 @@ def draw_xyz_grid(p, xs, ys, zs, x_labels, y_labels, z_labels, cell, draw_legend
     processed_result.infotexts.insert(0, processed_result.infotexts[0])
 
     return processed_result
-
-
-class SharedSettingsStackHelper:
-    def __enter__(self):
-        pass
-
-    def __exit__(self, *args, **kwargs):
-        pass
 
 
 re_range = re.compile(r"\s*([+-]?\s*\d+)\s*-\s*([+-]?\s*\d+)(?:\s*\(([+-]\d+)\s*\))?\s*")
@@ -904,8 +896,7 @@ class Script(scripts.Script):
         prev_max_image_pixels = Image.MAX_IMAGE_PIXELS
         Image.MAX_IMAGE_PIXELS = None  # rely on the opts.img_max_size_mp check above for large grids
         try:
-            with SharedSettingsStackHelper():
-                processed = draw_xyz_grid(p, xs=xs, ys=ys, zs=zs, x_labels=[x_opt.format_value(p, x_opt, x) for x in xs], y_labels=[y_opt.format_value(p, y_opt, y) for y in ys], z_labels=[z_opt.format_value(p, z_opt, z) for z in zs], cell=cell, draw_legend=draw_legend, include_lone_images=include_lone_images, include_sub_grids=include_sub_grids, first_axes_processed=first_axes_processed, second_axes_processed=second_axes_processed, margin_size=margin_size)
+            processed = draw_xyz_grid(p, xs=xs, ys=ys, zs=zs, x_labels=[x_opt.format_value(p, x_opt, x) for x in xs], y_labels=[y_opt.format_value(p, y_opt, y) for y in ys], z_labels=[z_opt.format_value(p, z_opt, z) for z in zs], cell=cell, draw_legend=draw_legend, include_lone_images=include_lone_images, include_sub_grids=include_sub_grids, first_axes_processed=first_axes_processed, second_axes_processed=second_axes_processed, margin_size=margin_size)
         finally:
             Image.MAX_IMAGE_PIXELS = prev_max_image_pixels
 

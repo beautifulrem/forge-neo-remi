@@ -1,3 +1,4 @@
+import os
 import re
 from functools import lru_cache
 
@@ -68,7 +69,6 @@ class UpscalerESRGAN(Upscaler):
             tile_overlap=opts.ESRGAN_tile_overlap,
         )
 
-    @lru_cache(maxsize=4, typed=False)
     def load_model(self, path: str):
         if not path.startswith("http"):
             filename = path
@@ -78,7 +78,11 @@ class UpscalerESRGAN(Upscaler):
                 model_dir=self.model_download_path,
                 file_name=path.rsplit("/", 1)[-1],
             )
+        return _load_esrgan_model(os.path.abspath(filename))
 
-        model = modelloader.load_spandrel_model(filename, device=devices.cpu, prefer_half=PREFER_HALF)
-        model.to(devices.device_esrgan)
-        return model
+
+@lru_cache(maxsize=4, typed=False)
+def _load_esrgan_model(filename: str):
+    model = modelloader.load_spandrel_model(filename, device=devices.cpu, prefer_half=PREFER_HALF)
+    model.to(devices.device_esrgan)
+    return model

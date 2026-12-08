@@ -8,8 +8,7 @@ from typing import Any, Union, get_args, get_origin
 from urllib.parse import unquote_to_bytes, urljoin, urlparse
 
 import requests
-import uvicorn
-from fastapi import APIRouter, Depends, FastAPI, Response
+from fastapi import Depends, FastAPI, Response
 from fastapi.exceptions import HTTPException
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
@@ -331,7 +330,6 @@ class Api:
     def __init__(self, app: FastAPI, queue_lock: Lock):
         self._read_api_auth()
 
-        self.router = APIRouter()
         self.app = app
         self.queue_lock = queue_lock
         # (no api_middleware: errors go through remi.server.app.handle_exception,
@@ -451,7 +449,7 @@ class Api:
 
     def get_script(self, script_name, script_runner):
         if script_name is None or script_name == "":
-            return None, None
+            return None
 
         script_idx = script_name_to_index(script_name, script_runner.scripts)
         return script_runner.scripts[script_idx]
@@ -477,7 +475,9 @@ class Api:
 
         # position 0 in script_arg is the idx+1 of the selectable script that is going to be run when using scripts.scripts_*2img.run()
         if selectable_scripts:
-            script_args[selectable_scripts.args_from : selectable_scripts.args_to] = request.script_args
+            max_args = selectable_scripts.args_to - selectable_scripts.args_from
+            for idx in range(min(max_args, len(request.script_args))):
+                script_args[selectable_scripts.args_from + idx] = request.script_args[idx]
             script_args[0] = selectable_idx + 1
 
         # Now check for always on scripts
@@ -880,18 +880,6 @@ class Api:
                     }
                 )
         return ext_list
-
-    def launch(self, server_name, port, root_path):
-        self.app.include_router(self.router)
-        uvicorn.run(
-            self.app,
-            host=server_name,
-            port=port,
-            timeout_keep_alive=shared.cmd_opts.timeout_keep_alive,
-            root_path=root_path,
-            ssl_keyfile=shared.cmd_opts.tls_keyfile,
-            ssl_certfile=shared.cmd_opts.tls_certfile,
-        )
 
     def kill_webui(self):
         restart.stop_program()

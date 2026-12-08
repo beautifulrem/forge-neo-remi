@@ -556,6 +556,71 @@ def test_remi_1b_batch_scan_outputs_bulk_favorites_and_lora_dirs(tmp_path: Path,
     assert walks <= 2  # scanned once across all tags, not once per tag
 
 
+def test_legacy_runtime_4b1_api_progress_extensions_images_styles(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
 
+    from PIL import Image
 
+    from modules import shared
+
+    if getattr(shared, "opts", None) is None:
+        monkeypatch.setattr(shared, "opts", SimpleNamespace(hide_schedulers=[], enable_pnginfo=True, jpeg_quality=80, webp_lossless=False, CLIP_stop_at_last_layers=1), raising=False)
+    else:
+        monkeypatch.setattr(shared.opts, "enable_pnginfo", True, raising=False)
+        monkeypatch.setattr(shared.opts, "jpeg_quality", 80, raising=False)
+
+    from modules import extensions as mod_ext
+    from modules import images as mod_images
+    from modules import progress as mod_progress
+    from modules import styles
+    from modules.api.api import Api
+    from modules_forge import main_entry
+
+    # 1. Api.get_script("") returns None & init_script_args does not shift alwayson slots
+    api = object.__new__(Api)
+    sel_script = SimpleNamespace(args_from=1, args_to=3, alwayson=False, title=lambda: "Sel")
+    ao_script = SimpleNamespace(args_from=3, args_to=5, alwayson=True, title=lambda: "AO")
+    runner = SimpleNamespace(scripts=[sel_script, ao_script])
+    assert api.get_script("", runner) is None
+    req = SimpleNamespace(script_args=["only-one"], alwayson_scripts={"AO": {"args": ["a", "b"]}})
+    out_args = api.init_script_args(req, [0, "d1", "d2", "d3", "d4"], sel_script, 0, runner)
+    assert out_args == [1, "only-one", "d2", "a", "b"]
+
+    # 2. progress.finish_task clears pending_tasks even when start_task never ran
+    tid = "task(test-leak)"
+    mod_progress.add_task_to_queue(tid)
+    assert tid in mod_progress.get_pending_tasks().tasks
+    mod_progress.finish_task(tid)
+    assert tid not in mod_progress.get_pending_tasks().tasks
+
+    # 3. ExtensionMetadata preserves [Extension] Name & Extension handles metadata=None
+    ext_dir = tmp_path / "My-MixedCase-Ext"
+    ext_dir.mkdir()
+    (ext_dir / "metadata.ini").write_text("[Extension]\nName = Custom_Name\n", encoding="utf-8")
+    ext = mod_ext.Extension("My-MixedCase-Ext", str(ext_dir))
+    assert ext.canonical_name == "custom_name"
+
+    # 4. images: uppercase .PNG, non-mutating existing_pnginfo, hasprompt with prompt=None
+    orig_info = {"existing": "1"}
+    png_path = tmp_path / "UPPER.PNG"
+    with Image.new("RGB", (8, 8)) as img:
+        mod_images.save_image_with_geninfo(img, "prompt text", str(png_path), extension=".PNG", existing_pnginfo=orig_info)
+    assert png_path.is_file()
+    assert orig_info == {"existing": "1"}
+    fg = mod_images.FilenameGenerator(None, 1, None, None)
+    assert fg.hasprompt("cat|dog") is None
+
+    # 5. styles short CSV row does not produce None & main_entry.find_files_with_extensions matches .GGUF only
+    csv_path = tmp_path / "styles.csv"
+    csv_path.write_text("name,prompt,negative_prompt\nshort_row,hello\n", encoding="utf-8")
+    db = styles.StyleDatabase([str(csv_path)])
+    assert db.styles["short_row"].prompt == "hello"
+    assert db.styles["short_row"].negative_prompt == ""
+
+    scan_dir = tmp_path / "models"
+    scan_dir.mkdir()
+    (scan_dir / "good.GGUF").write_bytes(b"x")
+    (scan_dir / "bad_pt").write_bytes(b"x")
+    found = main_entry.find_files_with_extensions(scan_dir, ["pt", "gguf"])
+    assert "good.GGUF" in found and "bad_pt" not in found
 

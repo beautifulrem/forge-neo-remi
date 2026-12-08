@@ -236,6 +236,7 @@ def upscale_with_model_cpu(
 
     grid = images.split_grid(img, tile_size, tile_size, tile_overlap)
     newtiles = []
+    scale_factor = None
 
     with tqdm.tqdm(
         total=grid.tile_count,
@@ -243,6 +244,8 @@ def upscale_with_model_cpu(
         disable=not shared.opts.enable_upscale_progressbar,
     ) as p:
         for y, h, row in grid.tiles:
+            if shared.state.interrupted:
+                break
             newrow = []
             for x, w, tile in row:
                 if shared.state.interrupted:
@@ -253,7 +256,11 @@ def upscale_with_model_cpu(
                 logger.debug("=> %s (scale factor %s)", output, scale_factor)
                 newrow.append([x * scale_factor, w * scale_factor, output])
                 p.update(1)
-            newtiles.append([y * scale_factor, h * scale_factor, newrow])
+            if scale_factor is not None and newrow:
+                newtiles.append([y * scale_factor, h * scale_factor, newrow])
+
+    if scale_factor is None or not newtiles:
+        return img
 
     newgrid = images.Grid(
         newtiles,

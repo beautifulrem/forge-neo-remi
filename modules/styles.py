@@ -135,8 +135,8 @@ class StyleDatabase:
                     if not isinstance(name, str) or not name or name.startswith("#"):
                         continue
                     # Support loading old CSV format with "name, text"-columns
-                    prompt = row["prompt"] if "prompt" in row else row.get("text", "")
-                    negative_prompt = row.get("negative_prompt", "")
+                    prompt = (row["prompt"] if "prompt" in row else row.get("text")) or ""
+                    negative_prompt = row.get("negative_prompt") or ""
                     # Add style to database
                     with self._lock:
                         self.styles[name] = PromptStyle(name, prompt, negative_prompt, str(path))

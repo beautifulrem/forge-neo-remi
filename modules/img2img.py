@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import glob
 import os
 from contextlib import closing
 from pathlib import Path
@@ -114,7 +115,7 @@ def process_batch(p: StableDiffusionProcessingImg2Img, input, output_dir, inpain
             else:
                 # try to find corresponding mask for an image using simple filename matching
                 mask_image_dir = Path(inpaint_mask_dir)
-                masks_found = list(mask_image_dir.glob(f"{image_path.stem}.*"))
+                masks_found = list(mask_image_dir.glob(f"{glob.escape(image_path.stem)}.*"))
 
                 if len(masks_found) == 0:
                     print(f"Warning: mask is not found for {image_path} in {mask_image_dir}. Skipping it.")
@@ -134,13 +135,7 @@ def process_batch(p: StableDiffusionProcessingImg2Img, input, output_dir, inpain
                     info_img_path = os.path.join(png_info_dir, image_path.name)
                     info_img = images.read(info_img_path)
                 geninfo, _ = images.read_info_from_image(info_img)
-                _orig: str = shared.opts.infotext_styles
-                shared.opts.infotext_styles = "Ignore"
-                try:
-                    parsed_parameters = parse_generation_parameters(geninfo)
-                finally:
-                    # a parse error must not leave the setting at "Ignore" for every later paste
-                    shared.opts.infotext_styles = _orig
+                parsed_parameters = parse_generation_parameters(geninfo, infotext_styles="Ignore")
                 parsed_parameters = {k: v for k, v in parsed_parameters.items() if k in (png_info_props or [])}
             except Exception:
                 parsed_parameters = {}
@@ -166,7 +161,7 @@ def process_batch(p: StableDiffusionProcessingImg2Img, input, output_dir, inpain
             if model_info is not None:
                 p.override_settings["sd_model_checkpoint"] = model_info.name
             elif sd_model_checkpoint_override:
-                p.override_settings["sd_model_checkpoint"] = sd_model_checkpoint_override
+                p.override_settings["sd_model_checkpoint"] = sd_model_checkpoint_override.name
             else:
                 p.override_settings.pop("sd_model_checkpoint", None)
 
@@ -220,9 +215,11 @@ def _fit(layer: Image.Image | None, size: tuple[int, int]) -> Image.Image | None
     return layer.resize(size, Image.Resampling.BILINEAR)
 
 
-def _over(image: Image.Image, layer: Image.Image | None) -> Image.Image:
+def _over(image: Image.Image | None, layer: Image.Image | None) -> Image.Image | None:
     """``layer`` (a color sketch) composited over ``image``."""
 
+    if image is None:
+        return layer
     if layer is None:
         return image
     return Image.alpha_composite(_rgba(image), _fit(_rgba(layer), image.size))

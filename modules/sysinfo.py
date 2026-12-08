@@ -148,8 +148,10 @@ def get_torch_sysinfo():
 
 
 def run_git(path, *args):
+    from modules.proc_util import run_git as _run_git
+
     try:
-        return subprocess.check_output([launch_utils.git, "-C", path, *args], shell=False, encoding="utf8").strip()
+        return _run_git(path, *args, timeout=10, check=True)
     except Exception as e:
         return str(e)
 

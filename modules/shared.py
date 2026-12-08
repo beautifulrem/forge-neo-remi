@@ -8,7 +8,7 @@ from modules.paths_internal import data_path, extensions_builtin_dir, extensions
 
 if TYPE_CHECKING:
     from backend.diffusion_engine.base import ForgeDiffusionEngine
-    from modules import face_restoration, memmon, shared_state, shared_total_tqdm, styles, upscaler
+    from modules import face_restoration, shared_state, shared_total_tqdm, styles, upscaler
 
 cmd_opts = shared_cmd_options.cmd_opts
 parser = shared_cmd_options.parser
@@ -52,8 +52,6 @@ sd_upscalers: list["upscaler.Upscaler"] = []
 progress_print_out = sys.stdout
 
 total_tqdm: "shared_total_tqdm.TotalTQDM" = None
-
-mem_mon: "memmon.MemUsageMonitor" = None
 
 options_section = options.options_section
 OptionInfo = options.OptionInfo

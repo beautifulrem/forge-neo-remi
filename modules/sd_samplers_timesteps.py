@@ -67,88 +67,86 @@ class CompVisSampler(sd_samplers_common.Sampler):
 
     def sample_img2img(self, p, x, noise, conditioning, unconditional_conditioning, steps=None, image_conditioning=None):
         unet_patcher = self.model_wrap.inner_model.forge_objects.unet
-        sampling_prepare(self.model_wrap.inner_model.forge_objects.unet, x=x)
+        sampling_prepare(unet_patcher, x=x)
+        try:
+            self.model_wrap.inner_model.alphas_cumprod = self.model_wrap.inner_model.alphas_cumprod.to(x.device)
 
-        self.model_wrap.inner_model.alphas_cumprod = self.model_wrap.inner_model.alphas_cumprod.to(x.device)
+            steps, t_enc = sd_samplers_common.setup_img2img_steps(p, steps)
 
-        steps, t_enc = sd_samplers_common.setup_img2img_steps(p, steps)
+            timesteps = self.get_timesteps(p, steps).to(x.device)
+            timesteps_sched = timesteps[:t_enc]
 
-        timesteps = self.get_timesteps(p, steps).to(x.device)
-        timesteps_sched = timesteps[:t_enc]
+            alphas_cumprod = shared.sd_model.alphas_cumprod
+            sqrt_alpha_cumprod = torch.sqrt(alphas_cumprod[timesteps[t_enc]])
+            sqrt_one_minus_alpha_cumprod = torch.sqrt(1 - alphas_cumprod[timesteps[t_enc]])
 
-        alphas_cumprod = shared.sd_model.alphas_cumprod
-        sqrt_alpha_cumprod = torch.sqrt(alphas_cumprod[timesteps[t_enc]])
-        sqrt_one_minus_alpha_cumprod = torch.sqrt(1 - alphas_cumprod[timesteps[t_enc]])
+            xi = x.to(noise) * sqrt_alpha_cumprod + noise * sqrt_one_minus_alpha_cumprod
 
-        xi = x.to(noise) * sqrt_alpha_cumprod + noise * sqrt_one_minus_alpha_cumprod
+            if opts.img2img_extra_noise > 0:
+                p.extra_generation_params["Extra noise"] = opts.img2img_extra_noise
+                extra_noise_params = ExtraNoiseParams(noise, x, xi)
+                extra_noise_callback(extra_noise_params)
+                noise = extra_noise_params.noise
+                xi += noise * opts.img2img_extra_noise * sqrt_alpha_cumprod
 
-        if opts.img2img_extra_noise > 0:
-            p.extra_generation_params["Extra noise"] = opts.img2img_extra_noise
-            extra_noise_params = ExtraNoiseParams(noise, x, xi)
-            extra_noise_callback(extra_noise_params)
-            noise = extra_noise_params.noise
-            xi += noise * opts.img2img_extra_noise * sqrt_alpha_cumprod
+            extra_params_kwargs = self.initialize(p)
+            parameters = inspect.signature(self.func).parameters
 
-        extra_params_kwargs = self.initialize(p)
-        parameters = inspect.signature(self.func).parameters
+            if "timesteps" in parameters:
+                extra_params_kwargs["timesteps"] = timesteps_sched
+            if "is_img2img" in parameters:
+                extra_params_kwargs["is_img2img"] = True
 
-        if "timesteps" in parameters:
-            extra_params_kwargs["timesteps"] = timesteps_sched
-        if "is_img2img" in parameters:
-            extra_params_kwargs["is_img2img"] = True
+            self.model_wrap_cfg.init_latent = x
+            self.sampler_extra_args = {
+                "cond": conditioning,
+                "image_cond": image_conditioning,
+                "uncond": unconditional_conditioning,
+                "cond_scale": p.cfg_scale,
+                "s_min_uncond": self.s_min_uncond,
+            }
 
-        self.model_wrap_cfg.init_latent = x
-        self.sampler_extra_args = {
-            "cond": conditioning,
-            "image_cond": image_conditioning,
-            "uncond": unconditional_conditioning,
-            "cond_scale": p.cfg_scale,
-            "s_min_uncond": self.s_min_uncond,
-        }
+            samples = self.launch_sampling(
+                t_enc + 1,
+                lambda: self.func(self.model_wrap_cfg, xi, extra_args=self.sampler_extra_args, disable=False, callback=self.callback_state, **extra_params_kwargs),
+            )
 
-        samples = self.launch_sampling(
-            t_enc + 1,
-            lambda: self.func(self.model_wrap_cfg, xi, extra_args=self.sampler_extra_args, disable=False, callback=self.callback_state, **extra_params_kwargs),
-        )
-
-        self.add_infotext(p)
-
-        sampling_cleanup(unet_patcher)
-
-        return samples
+            self.add_infotext(p)
+            return samples
+        finally:
+            sampling_cleanup(unet_patcher)
 
     def sample(self, p, x, conditioning, unconditional_conditioning, steps=None, image_conditioning=None):
         unet_patcher = self.model_wrap.inner_model.forge_objects.unet
-        sampling_prepare(self.model_wrap.inner_model.forge_objects.unet, x=x)
+        sampling_prepare(unet_patcher, x=x)
+        try:
+            self.model_wrap.inner_model.alphas_cumprod = self.model_wrap.inner_model.alphas_cumprod.to(x.device)
 
-        self.model_wrap.inner_model.alphas_cumprod = self.model_wrap.inner_model.alphas_cumprod.to(x.device)
+            steps = steps or p.steps
+            timesteps = self.get_timesteps(p, steps).to(x.device)
 
-        steps = steps or p.steps
-        timesteps = self.get_timesteps(p, steps).to(x.device)
+            extra_params_kwargs = self.initialize(p)
+            parameters = inspect.signature(self.func).parameters
 
-        extra_params_kwargs = self.initialize(p)
-        parameters = inspect.signature(self.func).parameters
+            if "timesteps" in parameters:
+                extra_params_kwargs["timesteps"] = timesteps
 
-        if "timesteps" in parameters:
-            extra_params_kwargs["timesteps"] = timesteps
+            self.sampler_extra_args = {
+                "cond": conditioning,
+                "image_cond": image_conditioning,
+                "uncond": unconditional_conditioning,
+                "cond_scale": p.cfg_scale,
+                "s_min_uncond": self.s_min_uncond,
+            }
+            samples = self.launch_sampling(
+                steps,
+                lambda: self.func(self.model_wrap_cfg, x, extra_args=self.sampler_extra_args, disable=False, callback=self.callback_state, **extra_params_kwargs),
+            )
 
-        self.sampler_extra_args = {
-            "cond": conditioning,
-            "image_cond": image_conditioning,
-            "uncond": unconditional_conditioning,
-            "cond_scale": p.cfg_scale,
-            "s_min_uncond": self.s_min_uncond,
-        }
-        samples = self.launch_sampling(
-            steps,
-            lambda: self.func(self.model_wrap_cfg, x, extra_args=self.sampler_extra_args, disable=False, callback=self.callback_state, **extra_params_kwargs),
-        )
-
-        self.add_infotext(p)
-
-        sampling_cleanup(unet_patcher)
-
-        return samples
+            self.add_infotext(p)
+            return samples
+        finally:
+            sampling_cleanup(unet_patcher)
 
 
 sys.modules["modules.sd_samplers_compvis"] = sys.modules[__name__]

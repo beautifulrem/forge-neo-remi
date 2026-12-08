@@ -260,6 +260,45 @@ def apply_lora_for_refiner(loras: list[extra_networks.ExtraNetworkParams], repla
 ORIGINAL_CHECKPOINT: str = None
 
 
+def swap_unet_state_dict(sd_model: "ForgeDiffusionEngine", filename: str, log_message: str) -> None:
+    """Unload the active UNet, swap its state_dict from ``filename``, and re-bake GGUF weights."""
+    import huggingface_guess
+
+    from backend.loader import preprocess_state_dict
+    from backend.memory_management import LoadedModel, current_loaded_models
+    from backend.patcher.unet import UnetPatcher
+    from backend.state_dict import (
+        convert_quantization,
+        load_state_dict,
+        try_filter_state_dict,
+    )
+    from backend.utils import load_torch_file
+
+    idx = next((i for i, loaded in enumerate(current_loaded_models) if isinstance(loaded.model, UnetPatcher)), None)
+    if idx is not None:
+        mdl: LoadedModel = current_loaded_models.pop(idx)
+        mdl.model_unload()
+        del mdl
+
+    model = sd_model.forge_objects.unet.model.diffusion_model
+
+    sd, metadata = load_torch_file(filename, return_metadata=True)
+    sd, metadata = convert_quantization(sd, metadata)
+    sd = preprocess_state_dict(sd)
+
+    guess = huggingface_guess.guess(sd)
+    sd = try_filter_state_dict(sd, guess.unet_key_prefix)
+
+    main_entry.logger.info(log_message)
+    load_state_dict(model, sd, ignore_start="llm")
+
+    if filename.lower().endswith(".gguf"):
+        from backend.memory_management import bake_gguf_model
+
+        sd_model.forge_objects.unet.model.gguf_baked = False
+        sd_model.forge_objects.unet.model = bake_gguf_model(sd_model.forge_objects.unet.model)
+
+
 def apply_refiner(cfg_denoiser: "CFGDenoiser", x: torch.Tensor, sigma: torch.Tensor) -> bool:
     if not (refiner_switch_at := cfg_denoiser.p.refiner_switch_at):
         return False
@@ -294,48 +333,8 @@ def apply_refiner(cfg_denoiser: "CFGDenoiser", x: torch.Tensor, sigma: torch.Ten
 
     if opts.refiner_fast_sd:
         sd_model: "ForgeDiffusionEngine" = shared.sd_model
-
-        import huggingface_guess
-
-        from backend.loader import preprocess_state_dict
-        from backend.memory_management import LoadedModel, current_loaded_models
-        from backend.patcher.unet import UnetPatcher
-        from backend.state_dict import (
-            convert_quantization,
-            load_state_dict,
-            try_filter_state_dict,
-        )
-        from backend.utils import load_torch_file
-
-        for i, loaded_models in enumerate(current_loaded_models):
-            if isinstance(loaded_models.model, UnetPatcher):
-                idx = i
-                break
-
-        mdl: LoadedModel = current_loaded_models.pop(idx)
-        mdl.model_unload()
-        del mdl
-
-        model = sd_model.forge_objects.unet.model.diffusion_model
-
-        sd, metadata = load_torch_file(refiner_checkpoint_info.filename, return_metadata=True)
-        sd, metadata = convert_quantization(sd, metadata)
-        sd = preprocess_state_dict(sd)
-
-        guess = huggingface_guess.guess(sd)
-
-        sd = try_filter_state_dict(sd, guess.unet_key_prefix)
-
-        main_entry.logger.info("Reloading state_dict...")
         ORIGINAL_CHECKPOINT = shared.sd_model.sd_checkpoint_info.filename
-        load_state_dict(model, sd, ignore_start="llm")
-
-        if refiner_checkpoint_info.filename.lower().endswith(".gguf"):
-
-            from backend.memory_management import bake_gguf_model
-
-            sd_model.forge_objects.unet.model.gguf_baked = False
-            sd_model.forge_objects.unet.model = bake_gguf_model(sd_model.forge_objects.unet.model)
+        swap_unet_state_dict(sd_model, refiner_checkpoint_info.filename, "Reloading state_dict...")
 
         # 1. reset the current_lora_hash so networks.py load_networks() parse the LoRA again
         sd_model.current_lora_hash = str([])

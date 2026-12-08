@@ -200,16 +200,11 @@ class KDiffusionSampler(sd_samplers_common.Sampler):
 
         self.add_infotext(p)
 
-        sampling_cleanup(unet_patcher)
-
         return samples
 
     def sample_img2img(self, p, x, noise, conditioning, unconditional_conditioning, steps=None, image_conditioning=None):
         if getattr(p, "denoising_strength", 1.0) <= 0:
             return x
-
-        unet_patcher = self.model_wrap.inner_model.forge_objects.unet
-        sampling_prepare(unet_patcher, x=x)
 
         steps, t_enc = sd_samplers_common.setup_img2img_steps(p, steps)
 
@@ -218,59 +213,66 @@ class KDiffusionSampler(sd_samplers_common.Sampler):
         if len(sigma_sched) < 2:
             return x
 
-        x = x.to(noise)
+        unet_patcher = self.model_wrap.inner_model.forge_objects.unet
+        sampling_prepare(unet_patcher, x=x)
+        try:
+            x = x.to(noise)
 
-        xi = self.model_wrap.predictor.noise_scaling(sigma_sched[0], noise, x, max_denoise=False)
+            xi = self.model_wrap.predictor.noise_scaling(sigma_sched[0], noise, x, max_denoise=False)
 
-        if opts.img2img_extra_noise > 0:
-            p.extra_generation_params["Extra noise"] = opts.img2img_extra_noise
-            extra_noise_params = ExtraNoiseParams(noise, x, xi)
-            extra_noise_callback(extra_noise_params)
-            noise = extra_noise_params.noise
-            xi += noise * opts.img2img_extra_noise
+            if opts.img2img_extra_noise > 0:
+                p.extra_generation_params["Extra noise"] = opts.img2img_extra_noise
+                extra_noise_params = ExtraNoiseParams(noise, x, xi)
+                extra_noise_callback(extra_noise_params)
+                noise = extra_noise_params.noise
+                xi += noise * opts.img2img_extra_noise
 
-        extra_params_kwargs = self.initialize(p)
-        parameters = self._func_parameters()
+            extra_params_kwargs = self.initialize(p)
+            parameters = self._func_parameters()
 
-        if "sigma_min" in parameters:
-            ## last sigma is zero which isn't allowed by DPM Fast & Adaptive so taking value before last
-            extra_params_kwargs["sigma_min"] = sigma_sched[-2]
-        if "sigma_max" in parameters:
-            extra_params_kwargs["sigma_max"] = sigma_sched[0]
-        if "n" in parameters:
-            extra_params_kwargs["n"] = len(sigma_sched) - 1
-        if "sigma_sched" in parameters:
-            extra_params_kwargs["sigma_sched"] = sigma_sched
-        if "sigmas" in parameters:
-            extra_params_kwargs["sigmas"] = sigma_sched
+            if "sigma_min" in parameters:
+                ## last sigma is zero which isn't allowed by DPM Fast & Adaptive so taking value before last
+                extra_params_kwargs["sigma_min"] = sigma_sched[-2]
+            if "sigma_max" in parameters:
+                extra_params_kwargs["sigma_max"] = sigma_sched[0]
+            if "n" in parameters:
+                extra_params_kwargs["n"] = len(sigma_sched) - 1
+            if "sigma_sched" in parameters:
+                extra_params_kwargs["sigma_sched"] = sigma_sched
+            if "sigmas" in parameters:
+                extra_params_kwargs["sigmas"] = sigma_sched
 
-        self.model_wrap_cfg.init_latent = x
-        return self._run_sampling(p, unet_patcher, xi, x, sigmas, extra_params_kwargs, t_enc + 1, conditioning, unconditional_conditioning, image_conditioning)
+            self.model_wrap_cfg.init_latent = x
+            return self._run_sampling(p, unet_patcher, xi, x, sigmas, extra_params_kwargs, t_enc + 1, conditioning, unconditional_conditioning, image_conditioning)
+        finally:
+            sampling_cleanup(unet_patcher)
 
     def sample(self, p, x, conditioning, unconditional_conditioning, steps=None, image_conditioning=None):
         unet_patcher = self.model_wrap.inner_model.forge_objects.unet
         sampling_prepare(unet_patcher, x=x)
+        try:
+            steps = steps or p.steps
 
-        steps = steps or p.steps
+            sigmas = self.get_sigmas(p, steps).to(x.device)
 
-        sigmas = self.get_sigmas(p, steps).to(x.device)
+            if opts.sgm_noise_multiplier:
+                p.extra_generation_params["SGM noise multiplier"] = True
 
-        if opts.sgm_noise_multiplier:
-            p.extra_generation_params["SGM noise multiplier"] = True
+            x = self.model_wrap.predictor.noise_scaling(sigmas[0], x, torch.zeros_like(x), max_denoise=opts.sgm_noise_multiplier)
 
-        x = self.model_wrap.predictor.noise_scaling(sigmas[0], x, torch.zeros_like(x), max_denoise=opts.sgm_noise_multiplier)
+            extra_params_kwargs = self.initialize(p)
+            parameters = self._func_parameters()
 
-        extra_params_kwargs = self.initialize(p)
-        parameters = self._func_parameters()
+            if "n" in parameters:
+                extra_params_kwargs["n"] = steps
 
-        if "n" in parameters:
-            extra_params_kwargs["n"] = steps
+            if "sigma_min" in parameters:
+                extra_params_kwargs["sigma_min"] = self.model_wrap.sigmas[0].item()
+                extra_params_kwargs["sigma_max"] = self.model_wrap.sigmas[-1].item()
 
-        if "sigma_min" in parameters:
-            extra_params_kwargs["sigma_min"] = self.model_wrap.sigmas[0].item()
-            extra_params_kwargs["sigma_max"] = self.model_wrap.sigmas[-1].item()
+            if "sigmas" in parameters:
+                extra_params_kwargs["sigmas"] = sigmas
 
-        if "sigmas" in parameters:
-            extra_params_kwargs["sigmas"] = sigmas
-
-        return self._run_sampling(p, unet_patcher, x, x, sigmas, extra_params_kwargs, steps, conditioning, unconditional_conditioning, image_conditioning)
+            return self._run_sampling(p, unet_patcher, x, x, sigmas, extra_params_kwargs, steps, conditioning, unconditional_conditioning, image_conditioning)
+        finally:
+            sampling_cleanup(unet_patcher)

@@ -75,7 +75,7 @@ def pad64(x: int) -> int:
 
 def safer_memory(x: np.ndarray) -> np.ndarray:
     # Fix many macOS / AMD problems
-    return np.ascontiguousarray(x.copy()).copy()
+    return np.ascontiguousarray(x.copy())
 
 
 def resize_image_with_pad(input_image: np.ndarray, resolution: int, *, skip_hwc3: bool = False):

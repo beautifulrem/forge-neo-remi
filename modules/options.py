@@ -335,7 +335,7 @@ class Options:
 
                 # Get the info related to the setting being changed
                 info = self.data_labels.get(key, None)
-                if info.do_not_save:
+                if info is not None and info.do_not_save:
                     return
 
                 # Restrict component arguments
@@ -344,7 +344,7 @@ class Options:
                     raise RuntimeError(f"not possible to set '{key}' because it is restricted")
 
                 # Check that this section isn't frozen
-                if cmd_opts.freeze_settings_in_sections is not None:
+                if cmd_opts.freeze_settings_in_sections is not None and info is not None:
                     frozen_sections = list(map(str.strip, cmd_opts.freeze_settings_in_sections.split(','))) # Trim whitespace from section names
                     section_key = info.section[0]
                     section_name = info.section[1]
