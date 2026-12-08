@@ -1,7 +1,7 @@
 /** Shared persisted canvas tool settings (`remi-canvas-tools`). */
 import { create } from "zustand"
-import { createJSONStorage, persist } from "zustand/middleware"
-import { isRecord, mergeTyped } from "@/lib/persist"
+import { persist } from "zustand/middleware"
+import { bestEffortStorage, isRecord, mergeTyped } from "@/lib/persist"
 
 export const TOOLS = ["brush", "eraser", "fill", "rect", "lasso", "eyedropper", "hand"] as const
 export type Tool = (typeof TOOLS)[number]
@@ -90,7 +90,7 @@ export const useTools = create<ToolState & ToolActions>()(
     {
       name: "remi-canvas-tools",
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      storage: bestEffortStorage(() => localStorage),
       merge: (persisted, current) => {
         const p = mergeTyped<ToolState & ToolActions>(persisted, current, RULES)
         return {

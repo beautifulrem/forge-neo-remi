@@ -303,7 +303,8 @@ describe("mock workbench routes", () => {
     const diag = await call("GET", "/extensions/diagnostics")
     expect(diag.status).toBe(200)
     expect(diag.data.api_version).toBe("1.0")
-    expect(diag.data.summary.total).toBe(4)
+    expect(diag.data.summary.total).toBe(5)
+    expect(diag.data.items).toHaveLength(5)
     expect(Array.isArray(diag.data.items[0].recent_errors)).toBe(true)
     expect("disabled_reason" in diag.data.items[4]).toBe(false)
 

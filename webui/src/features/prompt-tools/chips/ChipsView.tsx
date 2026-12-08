@@ -1,16 +1,14 @@
 /** Tag-chips prompt view: editable chips with category colours, translations, weights, drag reorder, and tag autocomplete input. */
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { Eye, EyeOff, Layers, MessageSquare, Minus, Plus, RotateCcw, Shuffle, Star, Trash2 } from "@/components/icons"
 import { type KeyboardEvent, type PointerEvent, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Combobox, ComboboxChipsInput, ComboboxContent, ComboboxItem, ComboboxList } from "@/components/ui/combobox"
 import { Input } from "@/components/ui/input"
 import { NumberField } from "@/components/ui/number-field"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Slider } from "@/components/ui/slider"
-import { failureText } from "@/features/errors/error-text"
 import type { PromptKind } from "@/features/prompt-editor/facets"
 import type { PromptDecoratorProps } from "@/features/prompt-editor/PromptDecorators"
 import { isComposing } from "@/lib/ime"
@@ -19,6 +17,7 @@ import { cn } from "@/lib/utils"
 import { type CompletionItem, type PromptToolsConfig, promptToolsApi, type TagInfo, toolKeys } from "../api"
 import { categoryColor, categoryName, compactCount } from "../completion/colors"
 import { tagText } from "../completion/insert"
+import { useAddFavorite } from "../panels/helpers"
 import { translatedKey, translatedTags } from "../translate"
 import { appendChips, canToggle, type Chip, displayText, formatChip, moveChip, parsePrompt, type PromptDoc, removeChip, serializePrompt, setChipText, setChipWeight, toggleChip } from "./parse"
 
@@ -39,7 +38,7 @@ function ChipEditor({ doc, index, info, translation, config, setValue, close }: 
   doc: PromptDoc; index: number; info: TagInfo | undefined; translation: string | undefined; config: PromptToolsConfig; setValue: (value: string) => void; close: () => void
 }) {
   const { t, i18n } = useTranslation()
-  const client = useQueryClient()
+  const addFavorite = useAddFavorite()
   const textId = useId()
   const chip = doc.chips[index]
   const [text, setText] = useState(chip?.text ?? "")
@@ -70,16 +69,7 @@ function ChipEditor({ doc, index, info, translation, config, setValue, close }: 
   }
   const category = categoryName(config.tags.source, info?.category, i18n.language)
 
-  const favorite = async () => {
-    try {
-      await promptToolsApi.favorites.add({ text: formatChip(chip, {}), kind: "tags" })
-      await client.invalidateQueries({ queryKey: ["prompt-tools", "favorites"] })
-      await client.invalidateQueries({ queryKey: toolKeys.collections })
-      toast.success(t("Saved to favorites"))
-    } catch (err) {
-      toast.error(t("Could not save to favorites"), { description: failureText(err) })
-    }
-  }
+  const favorite = () => addFavorite({ text: formatChip(chip, {}), kind: "tags" })
 
   return (
     <div className="flex flex-col gap-3">

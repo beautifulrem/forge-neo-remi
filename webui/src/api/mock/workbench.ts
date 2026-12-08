@@ -161,7 +161,7 @@ const diagItem = (name: string, extra: Record<string, unknown> = {}) => ({
 
 const MOCK_DIAGNOSTICS = {
   api_version: "1.0", schema_version: 1,
-  summary: { total: 4, healthy: 2, degraded: 1, error: 0, disabled: 1, with_manifest: 3 },
+  summary: { total: 5, healthy: 3, degraded: 1, error: 0, disabled: 1, with_manifest: 4 },
   items: [
     diagItem("sd_forge_image_stitch", { manifest: { api_version: "1.0", min_remi_version: "1.0.0", requires_capabilities: ["multi_reference"], requires_widgets: ["image-list"], license: "MIT", homepage: "https://github.com/forge-neo/remi" } }),
     diagItem("sd_forge_anima_dave", { load_time_ms: 14.2, manifest: { api_version: "1.0", requires_capabilities: ["anima_hooks"], requires_widgets: [], license: "Apache-2.0" } }),

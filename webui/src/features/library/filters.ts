@@ -1,8 +1,8 @@
 /** Persisted gallery view state (filters, sort, layout, tile size) and query builder. */
 import { create } from "zustand"
-import { createJSONStorage, persist } from "zustand/middleware"
+import { persist } from "zustand/middleware"
 import type { GalleryCategory, GalleryQuery, GallerySort } from "@/api/types"
-import { type FieldRules, mergeTyped } from "@/lib/persist"
+import { bestEffortStorage, type FieldRules, mergeTyped } from "@/lib/persist"
 import { CATEGORY_LABELS, SORT_LABELS } from "./labels"
 import { TILE_SIZES, type TileSize } from "./layout"
 
@@ -54,7 +54,7 @@ export const useGalleryView = create<GalleryView>()(
     {
       name: "remi-gallery-view",
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      storage: bestEffortStorage(() => localStorage),
       partialize: ({ category, folder, model, boardId, from, to, starred, sort, layout, size }) => ({ category, folder, model, boardId, from, to, starred, sort, layout, size }),
       merge: (persisted, current) => mergeTyped(persisted, current, VIEW_RULES),
     },

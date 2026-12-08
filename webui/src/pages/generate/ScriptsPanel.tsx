@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
 import { resetOwners, resetParams } from "@/ui/actions"
 import { evaluate } from "@/ui/conditions"
 import { EnabledProvider, OwnerProvider } from "@/ui/context"
-import { DEFAULT_SLOT, inputsIn, scriptsForSlot } from "@/ui/form-index"
+import { DEFAULT_SLOT, inputNames, inputsIn, scriptsForSlot } from "@/ui/form-index"
 import { anyModified, type FormState } from "@/ui/form-store"
 import { useForm, useFormState } from "@/ui/hooks"
 import { PanelDepthContext, panelClass, panelTitleClass, usePanelDepth } from "@/ui/layout/panel"
@@ -24,15 +24,7 @@ import { RenderLayout, RenderNode } from "@/ui/Renderer"
 import { sentenceText } from "@/ui/messages"
 import type { ChoiceNode, ChoiceOption, Node, ScriptSchema, TabSchema } from "@/ui/schema"
 
-const scriptNamesCache = new WeakMap<ScriptSchema, readonly string[]>()
-
-function scriptNames(script: ScriptSchema): readonly string[] {
-  const cached = scriptNamesCache.get(script)
-  if (cached) return cached
-  const names = inputsIn(script.layout).map((input) => input.name)
-  scriptNamesCache.set(script, names)
-  return names
-}
+const scriptNames = (script: ScriptSchema) => inputNames(script.layout)
 
 /** Enabled = the section's enable toggle is on (scripts without one count as enabled when modified). */
 function isActive(s: FormState, script: ScriptSchema): boolean {

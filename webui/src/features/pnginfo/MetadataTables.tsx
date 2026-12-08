@@ -1,35 +1,10 @@
 /** PNG Info tables: parsed parameters, every metadata entry by group, and the PNG chunk list. */
-import { Check, Copy } from "@/components/icons"
-import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { ImageMetadata, MetadataEntry } from "@/api/types"
-import { Button } from "@/components/ui/button"
-import { copyText } from "@/features/gallery/files"
+import { CopyButton } from "@/components/CopyButton"
 import { cn } from "@/lib/utils"
 import { infotextKeyLabel } from "@/features/infotext/display"
 import { groupEntries } from "./group"
-
-function CopyValue({ value, label }: { value: string; label: string }) {
-  const { t } = useTranslation()
-  const [copied, setCopied] = useState(false)
-  return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label={t("Copy {{name}}", { name: label })}
-      className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
-      onClick={() =>
-        void copyText(value).then((ok) => {
-          if (!ok) return
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1200)
-        })
-      }
-    >
-      {copied ? <Check className="text-success" /> : <Copy />}
-    </Button>
-  )
-}
 
 /** `label`: what the key column shows (a translated infotext key); the raw key is its tooltip. */
 function Rows({ rows, caption, empty }: { rows: { key: string; label?: string; value: string; kind?: string }[]; caption: string; empty?: string }) {
@@ -52,7 +27,15 @@ function Rows({ rows, caption, empty }: { rows: { key: string; label?: string; v
             <td className={cn("py-1.5 align-top break-words whitespace-pre-wrap select-text", row.kind === "binary" && "font-mono text-xs text-muted-foreground", row.kind === "number" && "tabular-nums")}>
               {row.value.length > 4000 ? `${row.value.slice(0, 4000)}…` : row.value}
             </td>
-            <td className="py-1 align-top">{row.kind === "binary" ? null : <CopyValue value={row.value} label={row.label ?? row.key} />}</td>
+            <td className="py-1 align-top">
+              {row.kind === "binary" ? null : (
+                <CopyButton
+                  text={row.value}
+                  label={t("Copy {{name}}", { name: row.label ?? row.key })}
+                  className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                />
+              )}
+            </td>
           </tr>
         ))}
       </tbody>

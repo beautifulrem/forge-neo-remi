@@ -4,6 +4,7 @@ import { ChevronRight, ExternalLink } from "@/components/icons"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
+import type { components } from "@/api/gen/schema"
 import { request, ROOT } from "@/api/http"
 import { useLoadFailure } from "@/api/load-failure"
 import { useSession } from "@/api/session"
@@ -13,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
 
-type Entry = { id: string; name: string; url?: string | null; description?: string; license_url?: string | null }
+type Entry = components["schemas"]["LicenseEntry"]
 
 function LicenseText({ url }: { url: string }) {
   const { t } = useTranslation()

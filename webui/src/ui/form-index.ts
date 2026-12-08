@@ -35,6 +35,7 @@ export function walk(node: Node | null | undefined, visit: (node: Node) => void)
 }
 
 const inputsCache = new WeakMap<Node, readonly InputNode[]>()
+const inputNamesCache = new WeakMap<Node, readonly string[]>()
 
 /** Input nodes of a subtree, in declaration order (memoized per layout node). */
 export function inputsIn(node: Node | null | undefined): readonly InputNode[] {
@@ -47,6 +48,16 @@ export function inputsIn(node: Node | null | undefined): readonly InputNode[] {
   })
   inputsCache.set(node, found)
   return found
+}
+
+/** Input names of a subtree, in declaration order (memoized per layout node). */
+export function inputNames(node: Node | null | undefined): readonly string[] {
+  if (!node) return []
+  const cached = inputNamesCache.get(node)
+  if (cached) return cached
+  const names = inputsIn(node).map((input) => input.name)
+  inputNamesCache.set(node, names)
+  return names
 }
 
 /** Records, for every input under `node`, the collapsibles and unbound tabs around it. */

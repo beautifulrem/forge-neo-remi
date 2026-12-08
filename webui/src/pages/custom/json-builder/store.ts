@@ -1,6 +1,7 @@
 /** Persisted JSON Builder draft store (`localStorage` key `remi-json-builder`). */
 import { create } from "zustand"
-import { createJSONStorage, persist } from "zustand/middleware"
+import { persist } from "zustand/middleware"
+import { bestEffortStorage } from "@/lib/persist"
 import {
   ASPECT_RATIOS,
   type AspectRatio,
@@ -72,7 +73,7 @@ export const useBuilder = create<BuilderState>()(
     {
       name: "remi-json-builder",
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      storage: bestEffortStorage(() => localStorage),
       partialize: ({ committedWidth, committedHeight, caption, meta, extra, canvas, items, mp, ar, lastId, format, vgl }) => ({
         width: committedWidth,
         height: committedHeight,

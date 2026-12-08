@@ -1,6 +1,6 @@
 import { Collapsible } from "@base-ui/react/collapsible"
 import { ChevronDown } from "@/components/icons"
-import { useId } from "react"
+import { type ReactNode, useId } from "react"
 import { useTranslation } from "react-i18next"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
@@ -8,7 +8,7 @@ import { resetParams } from "../actions"
 import { useForm, useFormState, useInheritedEnabled, useOwner, useParam } from "../hooks"
 import { errorTextId } from "../a11y"
 import { FieldError, ModifiedDot } from "../Field"
-import { inputsIn, sectionKey } from "../form-index"
+import { inputNames, inputsIn, sectionKey } from "../form-index"
 import { anyModified } from "../form-store"
 import { ContainerTitleContext } from "../hooks"
 import { RenderChildren } from "../Renderer"
@@ -16,30 +16,43 @@ import type { SectionNode, ToggleNode } from "../schema"
 import { summarizeSection } from "../section-summary"
 import { PanelDepthContext, panelClass, panelTitleClass, usePanelDepth } from "./panel"
 
-function EnableSwitch({ node, id, title, onEnabled }: { node: ToggleNode; id: string; title: string; onEnabled: () => void }) {
+/** Header wrapper when a section has an enable toggle: shares one `useParam` between switch and error. */
+function SectionHeaderWithEnable({
+  node,
+  id,
+  title,
+  onEnabled,
+  children,
+}: {
+  node: ToggleNode
+  id: string
+  title: string
+  onEnabled: () => void
+  children: ReactNode
+}) {
   const { t } = useTranslation()
   const param = useParam<boolean>(node)
   return (
-    <Switch
-      checked={Boolean(param.value)}
-      onCheckedChange={(checked) => {
-        param.setValue(checked)
-        if (checked) onEnabled()
-      }}
-      disabled={!param.enabled}
-      aria-label={t("Enable {{title}}", { title })}
-      aria-invalid={param.error ? true : undefined}
-      aria-describedby={param.error ? errorTextId(id) : undefined}
-      // the row's gap plus this margin hold the switch's 12 px after: box off the title before it
-      className="ml-1"
-    />
+    <>
+      <div className="flex min-h-8 items-center gap-2">
+        {children}
+        <Switch
+          checked={Boolean(param.value)}
+          onCheckedChange={(checked) => {
+            param.setValue(checked)
+            if (checked) onEnabled()
+          }}
+          disabled={!param.enabled}
+          aria-label={t("Enable {{title}}", { title })}
+          aria-invalid={param.error ? true : undefined}
+          aria-describedby={param.error ? errorTextId(id) : undefined}
+          // the row's gap plus this margin hold the switch's 12 px after: box off the title before it
+          className="ml-1"
+        />
+      </div>
+      {param.error ? <FieldError id={id} message={param.error} className="mt-1" /> : null}
+    </>
   )
-}
-
-/** The server's message for a refused enable switch, under the section's title. */
-function EnableError({ node, id }: { node: ToggleNode; id: string }) {
-  const param = useParam<boolean>(node)
-  return param.error ? <FieldError id={id} message={param.error} className="mt-1" /> : null
 }
 
 /**
@@ -58,7 +71,7 @@ export function Section({ node }: { node: SectionNode }) {
   const key = sectionKey(owner, node)
   const open = useFormState((s) => s.open[key] ?? node.open ?? false)
   const inputs = inputsIn(node)
-  const names = inputs.map((input) => input.name)
+  const names = inputNames(node)
   const summary = useFormState((s) => summarizeSection(s.values[owner], inputs))
   const modified = useFormState((s) => anyModified(s, owner, names))
   const enabled = useFormState((s) => (node.enable ? Boolean(s.values[owner]?.[node.enable.name]) : false))
@@ -75,36 +88,45 @@ export function Section({ node }: { node: SectionNode }) {
       // An inspector panel, not a card (`panel.ts`): a hairline above, the title on the column's edge.
       className={cn("group/section", panelClass(depth))}
     >
-      <div className="flex min-h-8 items-center gap-2">
-        <Collapsible.Trigger
-          className={cn(
-            "group/trigger flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-sm text-left outline-none",
-            panelTitleClass(depth),
-            "focus-visible:ring-3 focus-visible:ring-focus-ring",
-          )}
-        >
-          <span id={`${id}-title`} title={title} className={cn("truncate", enabled && "text-foreground")}>
-            {title}
-          </span>
-          {summary ? (
-            <span title={summary} className="min-w-0 shrink truncate text-xs font-normal text-primary">{summary}</span>
-          ) : null}
-          {/* at the row's end: the title keeps the column's left edge */}
-          <ChevronDown
-            aria-hidden
-            className="ml-auto size-4 shrink-0 -rotate-90 text-muted-foreground transition-transform duration-150 group-data-[panel-open]/trigger:rotate-0"
-          />
-        </Collapsible.Trigger>
-        {modified ? (
-          <ModifiedDot
-            label={title}
-            disabled={!inheritedEnabled}
-            onReset={() => resetParams({ store, tab: formId }, owner, names)}
-          />
-        ) : null}
-        {node.enable ? <EnableSwitch node={node.enable} id={`${id}-enable`} title={title} onEnabled={() => setOpen(true)} /> : null}
-      </div>
-      {node.enable ? <EnableError node={node.enable} id={`${id}-enable`} /> : null}
+      {(() => {
+        const triggerAndDot = (
+          <>
+            <Collapsible.Trigger
+              className={cn(
+                "group/trigger flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-sm text-left outline-none",
+                panelTitleClass(depth),
+                "focus-visible:ring-3 focus-visible:ring-focus-ring",
+              )}
+            >
+              <span id={`${id}-title`} title={title} className={cn("truncate", enabled && "text-foreground")}>
+                {title}
+              </span>
+              {summary ? (
+                <span title={summary} className="min-w-0 shrink truncate text-xs font-normal text-primary">{summary}</span>
+              ) : null}
+              {/* at the row's end: the title keeps the column's left edge */}
+              <ChevronDown
+                aria-hidden
+                className="ml-auto size-4 shrink-0 -rotate-90 text-muted-foreground transition-transform duration-150 group-data-[panel-open]/trigger:rotate-0"
+              />
+            </Collapsible.Trigger>
+            {modified ? (
+              <ModifiedDot
+                label={title}
+                disabled={!inheritedEnabled}
+                onReset={() => resetParams({ store, tab: formId }, owner, names)}
+              />
+            ) : null}
+          </>
+        )
+        return node.enable ? (
+          <SectionHeaderWithEnable node={node.enable} id={`${id}-enable`} title={title} onEnabled={() => setOpen(true)}>
+            {triggerAndDot}
+          </SectionHeaderWithEnable>
+        ) : (
+          <div className="flex min-h-8 items-center gap-2">{triggerAndDot}</div>
+        )
+      })()}
       <Collapsible.Panel
         className={cn(
           // 4 px of room either side (-mx-1 / px-1): the clip keeps the fields' focus rings

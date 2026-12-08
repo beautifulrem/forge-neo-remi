@@ -1,6 +1,6 @@
 /** Virtualized network card grid / list with keyboard listbox navigation. */
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { NetworkItem, NetworkKind } from "@/api/types"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -11,8 +11,6 @@ import { GAP, gridLayout, isEditable, type MenuAnchor, moveIndex } from "./actio
 import { type ItemAction, NetworkCard, NetworkRow } from "./NetworkCard"
 import { type IndexRange, itemKey } from "./queries"
 import type { CardSize, ViewMode } from "./store"
-
-export type GridHandle = { focus: () => void }
 
 type GridProps = {
   items: readonly (NetworkItem | undefined)[]
@@ -27,13 +25,12 @@ type GridProps = {
   onAction: (action: ItemAction, item: NetworkItem, anchor: MenuAnchor) => void
   label: string
   className?: string
-  ref?: Ref<GridHandle>
 }
 
 const mismatchOf = (item: NetworkItem, kind: NetworkKind | undefined, current: string | null | undefined) =>
   Boolean(item.arch && current && item.arch !== current && (kind?.action === "prompt" || kind?.action === "checkpoint"))
 
-export function NetworkGrid({ items, total, kind, view, size, isActive, currentArch, onRangeChange, onApply, onAction, label, className, ref }: GridProps) {
+export function NetworkGrid({ items, total, kind, view, size, isActive, currentArch, onRangeChange, onApply, onAction, label, className }: GridProps) {
   "use no memo"
   const { t } = useTranslation()
   const id = useId()
@@ -45,8 +42,6 @@ export function NetworkGrid({ items, total, kind, view, size, isActive, currentA
   const cursor = Math.min(cursorState, count - 1)
   const cursorRef = useRef(cursor)
   cursorRef.current = cursor
-
-  useImperativeHandle(ref, () => ({ focus: () => scroller?.focus() }), [scroller])
 
   // oxlint-disable-next-line react/incompatible-library -- opted out of memoisation above
   const virtualizer = useVirtualizer({

@@ -41,7 +41,7 @@ import { applyItem, copyPath, type MenuAnchor, openFolder, useActiveTest, useNet
 import { FolderTree } from "./FolderTree"
 import { ItemMenu, type MenuCommand } from "./ItemMenu"
 import type { ItemAction } from "./NetworkCard"
-import { type GridHandle, NetworkGrid } from "./NetworkGrid"
+import { NetworkGrid } from "./NetworkGrid"
 import { usePromptTarget } from "./prompt-target"
 import { facetsQuery, type IndexRange, kindsQuery, type ListParams, useNetworkWindow } from "./queries"
 import { type CardSize, type SortKey, type SortOrder, type Surface, TREE_WIDTH, useNetworksUi, useSurface } from "./store"
@@ -51,7 +51,7 @@ type DialogType = "metadata" | "edit" | "preview"
 type DialogState = { type: DialogType; item: NetworkItem } | null
 
 const MetadataDialog = retryableLazy(() => import("./MetadataDialog").then((m) => ({ default: m.MetadataDialog })))
-const EditMetadataDialog = retryableLazy(() => import("./MetadataDialog").then((m) => ({ default: m.EditMetadataDialog })))
+const EditMetadataDialog = retryableLazy(() => import("./EditMetadataDialog").then((m) => ({ default: m.EditMetadataDialog })))
 const PreviewDialog = retryableLazy(() => import("./PreviewDialog").then((m) => ({ default: m.PreviewDialog })))
 
 const KIND_LABELS: Record<string, string> = {
@@ -169,7 +169,6 @@ export function NetworkBrowser({ surface, form, toolbarEnd, tabsEnd, toastOnAppl
   const target = usePromptTarget()
   const wide = useMediaQuery("(min-width: 64rem)")
   const searchRef = useRef<HTMLInputElement>(null)
-  const gridRef = useRef<GridHandle>(null)
   const searchPlaceholder = useFittingPlaceholder(searchRef, [t("Search names, folders, tags…"), t("Search…")])
   const [dialog, setDialogState] = useState<DialogState>(null)
   const [mounted, setMounted] = useState<ReadonlySet<DialogType>>(() => new Set())
@@ -337,7 +336,6 @@ export function NetworkBrowser({ surface, form, toolbarEnd, tabsEnd, toastOnAppl
           ) : null}
           <NetworkGrid
             key={gridKey}
-            ref={gridRef}
             items={items}
             total={total}
             kind={kind}

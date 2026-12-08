@@ -1,7 +1,7 @@
 /** Opening, editing, and enqueuing jobs against generation forms. */
 import { toast } from "sonner"
 import { create } from "zustand"
-import { createJSONStorage, persist } from "zustand/middleware"
+import { persist } from "zustand/middleware"
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
 import { keys, queryClient } from "@/api/queries"
@@ -13,7 +13,7 @@ import { DOUBLE_PRESS_MS } from "@/features/progress/run-machine"
 import { prepareTabRequest, reportValidationError } from "@/features/progress/submit-job"
 import { deliver } from "@/features/send-to/send-to"
 import { t } from "@/i18n"
-import { isRecord } from "@/lib/persist"
+import { bestEffortStorage, isRecord } from "@/lib/persist"
 import { getFormStore } from "@/ui/form-store"
 import { lockNote } from "@/ui/locks"
 
@@ -30,7 +30,7 @@ export const useQueueEdit = create<EditState>()(
   persist(() => ({ sessions: {}, saving: {} }) as EditState, {
     name: "remi-queue-edit",
     version: 1,
-    storage: createJSONStorage(() => sessionStorage),
+    storage: bestEffortStorage(() => sessionStorage),
     partialize: ({ sessions }) => ({ sessions }),
     merge: (persisted, current) => {
       const sessions = isRecord(persisted) && isRecord(persisted.sessions) ? persisted.sessions : {}

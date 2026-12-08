@@ -4,6 +4,7 @@ import { Archive, Info, Loader2, RotateCcw, Save, Trash2 } from "@/components/ic
 import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
+import type { components } from "@/api/gen/schema"
 import { queryClient } from "@/api/queries"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import { QueryState } from "@/components/LoadFailed"
@@ -20,7 +21,7 @@ import { cn } from "@/lib/utils"
 import { webUrl } from "@/ui/rich-text"
 import { adminErrorMessage, backupDiffers, type ConfigStateDetail, extensionKeys, formatDate, stateQuery, statesQuery } from "./extensions-model"
 
-type Repo = { commit_hash?: string | null; commit_url?: string | null; branch?: string | null; remote?: string | null; enabled?: boolean } | null | undefined
+type Repo = components["schemas"]["RepoState"] | components["schemas"]["ExtensionRepoState"] | null | undefined
 
 function Commit({ repo }: { repo: Repo }) {
   if (!repo?.commit_hash) return <span className="text-muted-foreground">—</span>
@@ -66,7 +67,7 @@ function StateDetail({ detail }: { detail: ConfigStateDetail }) {
                       <span className="flex flex-wrap items-center gap-1.5">
                         <Commit repo={repo} />
                         {repo.branch ? <span className="text-muted-foreground">{repo.branch}</span> : null}
-                        {repo.enabled === false ? <Badge variant="outline" className="h-4 px-1 text-[0.625rem]">{t("disabled")}</Badge> : null}
+                        {"enabled" in repo && repo.enabled === false ? <Badge variant="outline" className="h-4 px-1 text-[0.625rem]">{t("disabled")}</Badge> : null}
                       </span>
                     ) : (
                       <span className="text-muted-foreground">{i === 0 ? t("not in the backup") : t("not installed")}</span>

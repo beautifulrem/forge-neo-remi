@@ -1,9 +1,8 @@
 /** Style editor dialog: select/name a style, edit prompts, copy from current form, save or delete. */
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { ClipboardCopy, Save, Trash2 } from "@/components/icons"
 import { Suspense, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { useLoadFailure } from "@/api/load-failure"
 import { keys, queryClient, stylesQuery } from "@/api/queries"
@@ -15,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { failureText } from "@/features/errors/error-text"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { LazyPromptEditor } from "../index"
 import { recountStyledTokens } from "../use-token-count"
 
@@ -44,15 +44,19 @@ export function StyleEditorDialog({ open, onOpenChange, currentPrompts, initial 
     if (!open && !dirty) setEdited(null)
   }
 
-  const save = useMutation({
+  const save = useActionMutation({
     mutationFn: (style: PromptStyle) => api.styles.save(style),
-    onSuccess: (saved, style) => { refreshStyles(); toast.success(t("Style “{{name}}” saved", { name: saved?.name ?? style.name })) },
-    onError: (err) => toast.error(t("Could not save the style"), { description: failureText(err) }),
+    onSuccess: refreshStyles,
+    success: (saved, style) => t("Style “{{name}}” saved", { name: saved?.name ?? style.name }),
+    error: t("Could not save the style"),
+    formatError: failureText,
   })
-  const remove = useMutation({
+  const remove = useActionMutation({
     mutationFn: (name: string) => api.styles.remove(name),
-    onSuccess: (_data, name) => { refreshStyles(); toast.success(t("Style “{{name}}” deleted", { name })); setEdited({ name: "", prompt: "", negative_prompt: "" }) },
-    onError: (err) => toast.error(t("Could not delete the style"), { description: failureText(err) }),
+    onSuccess: () => { refreshStyles(); setEdited({ name: "", prompt: "", negative_prompt: "" }) },
+    success: (_data, name) => t("Style “{{name}}” deleted", { name }),
+    error: t("Could not delete the style"),
+    formatError: failureText,
   })
 
   return (

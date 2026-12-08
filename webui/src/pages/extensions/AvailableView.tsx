@@ -1,5 +1,5 @@
 /** Available extensions tab: virtualized searchable/filterable third-party extension index. */
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { Check, Download, ExternalLink, Loader2, Package, Star } from "@/components/icons"
 import type { TFunction } from "i18next"
@@ -21,6 +21,7 @@ import { FIELD_BUTTON_CLASS, OptionSelect } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
 import { requestServerCommand } from "@/features/server-control/server-control"
+import { useActionMutation } from "@/lib/use-action-mutation"
 import { useScrollMargin } from "@/lib/use-virtual"
 import { cn } from "@/lib/utils"
 import { safeUrl } from "@/ui/rich-text"
@@ -151,10 +152,11 @@ export function AvailableView() {
     placeholderData: keepPreviousData,
   })
   const indexFailure = useLoadFailure(index)
-  const reload = useMutation({
+  const reload = useActionMutation({
     mutationFn: () => api.extensions.index({ url: source, refresh: true }),
     onSuccess: (data) => queryClient.setQueryData(extensionKeys.index(source), data),
-    onError: (err) => toast.error(t("Could not load the index"), { description: adminErrorMessage(err, t) }),
+    error: t("Could not load the index"),
+    formatError: (err) => adminErrorMessage(err, t),
   })
   const items = useMemo(() => (index.data ? filterIndex(index.data.items, { query, tags: tagSet, tagMode, match, sort, recentOnly }) : []), [index.data, query, tagSet, tagMode, match, sort, recentOnly])
   const allTags = index.data ? Object.keys(index.data.tags).sort() : []

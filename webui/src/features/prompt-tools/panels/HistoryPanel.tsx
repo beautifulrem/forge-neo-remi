@@ -11,7 +11,7 @@ import { useLocale } from "@/i18n"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { useNow } from "@/lib/use-now"
 import { type HistoryItem, promptToolsApi, toolKeys } from "../api"
-import { appendText, notifyPromptReplaced, type PanelProps, timeAgo } from "./helpers"
+import { appendText, notifyPromptReplaced, type PanelProps, timeAgo, useAddFavorite } from "./helpers"
 import { InlineConfirm, InlineNameForm, PagedPanelBody, PanelAction as Action, PanelHeader, PromptRow, SearchBox } from "./panel"
 
 export default function HistoryPanel({ value, setValue, kind, disabled, close }: PanelProps) {
@@ -38,14 +38,9 @@ export default function HistoryPanel({ value, setValue, kind, disabled, close }:
   const textOf = (item: HistoryItem) => (field === "negative" ? item.negative_prompt : item.prompt)
   const fail = (title: string, err: unknown) => toast.error(title, { description: failureText(err) })
 
-  const favorite = async (item: HistoryItem) => {
-    try {
-      await promptToolsApi.favorites.add({ text: textOf(item), kind: field === "negative" ? "negative" : "prompt", name: item.name })
-      await client.invalidateQueries({ queryKey: ["prompt-tools", "favorites"] })
-      await client.invalidateQueries({ queryKey: toolKeys.collections })
-      toast.success(t("Saved to favorites"))
-    } catch (err) { fail(t("Could not save to favorites"), err) }
-  }
+  const addFavorite = useAddFavorite()
+  const favorite = (item: HistoryItem) =>
+    addFavorite({ text: textOf(item), kind: field === "negative" ? "negative" : "prompt", name: item.name })
 
   const rename = async (id: string, name: string) => {
     if (savingName) return

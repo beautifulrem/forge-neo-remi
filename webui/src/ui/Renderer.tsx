@@ -6,8 +6,9 @@
 import type { ComponentType } from "react"
 import { useTranslation } from "react-i18next"
 import { Separator } from "@/components/ui/separator"
+import { evaluate } from "./conditions"
 import { EnabledProvider } from "./context"
-import { InactiveContext, useCondition, useFormState, useOwner } from "./hooks"
+import { InactiveContext, useFormState, useOwner } from "./hooks"
 import { Choice } from "./inputs/Choice"
 import { Color } from "./inputs/Color"
 import { Custom } from "./inputs/Custom"
@@ -110,20 +111,26 @@ function LayoutView({ node }: { node: Exclude<Node, InputNode> }) {
 /** Renders one node (and its subtree) for the current owner. */
 export function RenderNode({ node, inRow = false }: { node: Node; inRow?: boolean }) {
   const owner = useOwner()
-  const visible = useCondition(node.visible_if)
-  const enabled = useCondition(node.enabled_if)
-  const inactive = useCondition(isInput(node) ? (node.inactive_if ?? false) : false)
-  // Action patches can hide an input (`visible: false`), ANDed with visible_if.
-  const hiddenByPatch = useFormState((s) => isInput(node) && s.overrides[owner]?.[node.name]?.visible === false)
-  if (!visible || hiddenByPatch) return null
-  if (isInput(node) && (node.type === "state" || node.hidden)) return null
+  const input = isInput(node)
+  // Pack visibility, enabled, inactive, and patch-hidden into 1 primitive selector (4x fewer subscriptions).
+  const flags = useFormState((s) => {
+    const read = (o: string, n: string) => s.values[o]?.[n]
+    let bits = 0
+    if (evaluate(node.visible_if, owner, read)) bits |= 1
+    if (evaluate(node.enabled_if, owner, read)) bits |= 2
+    if (input && evaluate(node.inactive_if ?? false, owner, read)) bits |= 4
+    if (input && s.overrides[owner]?.[node.name]?.visible === false) bits |= 8
+    return bits
+  })
+  if (!(flags & 1) || (flags & 8)) return null
+  if (input && (node.type === "state" || node.hidden)) return null
 
-  const content = isInput(node) ? (
-    <InactiveContext value={inactive}>
+  const content = input ? (
+    <InactiveContext value={Boolean(flags & 4)}>
       <InputView node={node as Exclude<InputNode, { type: "state" }>} />
     </InactiveContext>
   ) : (
-    <EnabledProvider enabled={enabled}>
+    <EnabledProvider enabled={Boolean(flags & 2)}>
       <LayoutView node={node} />
     </EnabledProvider>
   )

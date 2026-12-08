@@ -12,7 +12,7 @@ import { itemKey, sectionOfRow, sectionRowIndex, type SettingsRowItem } from "./
 import { SETTINGS_FORM, SETTINGS_OWNER, settingsForm } from "./settings-store"
 import { SettingItemView } from "./SettingRow"
 
-export type SettingsListHandle = { scrollToSection: (id: string) => void; scrollToTop: () => void }
+export type SettingsListHandle = { scrollToSection: (id: string) => void }
 
 const estimate = (row: SettingsRowItem | undefined) =>
   !row ? 80 : row.kind === "category" ? 72 : row.kind === "section" ? 44 : row.item.kind === "row" ? 120 : row.item.kind === "separator" ? 20 : 96
@@ -43,7 +43,6 @@ export function SettingsList({ rows, terms, onSectionInView, onClearFilters, fil
 
   useImperativeHandle(ref, () => ({
     scrollToSection: (id) => { const idx = sectionRowIndex(rows, id); if (idx >= 0) virtualizer.scrollToIndex(idx, { align: "start" }) },
-    scrollToTop: () => scroller.current?.scrollTo({ top: 0 }),
   }))
 
   const inView = rows.length ? sectionOfRow(rows, virtualizer.range?.startIndex ?? 0) : null
