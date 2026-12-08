@@ -66,11 +66,34 @@ def _is_num(value: Any) -> bool:
     return isinstance(value, (int, float))
 
 
+def _high_steps_or_cfg(steps: Any, cfg: Any, step_limit: int | float, cfg_limit: float = 1.5, *, strict_steps: bool = False) -> bool:
+    step_hit = _is_num(steps) and (steps > step_limit if strict_steps else steps >= step_limit)
+    return step_hit or (_is_num(cfg) and cfg > cfg_limit)
+
+
+def _low_steps_cfg(steps: Any, cfg: Any, step_limit: int | float, cfg_limit: float, *, either: bool = False, strict_steps: bool = False) -> bool:
+    step_hit = _is_num(steps) and (steps < step_limit if strict_steps else steps <= step_limit)
+    cfg_hit = _is_num(cfg) and cfg <= cfg_limit
+    return (step_hit or cfg_hit) if either else (step_hit and cfg_hit)
+
+
+def _opt_bool(opts: Any, key: str, default: bool) -> bool:
+    return bool(getattr(opts, key, default)) if opts is not None else default
+
+
+def _model_for(p: Any, flag: str, cls_name: str | None = None) -> Any | None:
+    sd_model = getattr(p, "sd_model", None)
+    if sd_model is not None and (getattr(sd_model, flag, False) or (cls_name is not None and type(sd_model).__name__ == cls_name)):
+        return sd_model
+    return None
+
+
+def _combined(ckpt_name: str, lora_names: list[str]) -> str:
+    return " ".join([ckpt_name, *lora_names]).strip()
+
+
 def _step_cfg_patch(steps: int, cfg: float, **extra: Any) -> dict[str, Any]:
-    patch: dict[str, Any] = {"sampler.steps": {"value": steps}, "cfg_scale": {"value": cfg}}
-    for key, val in extra.items():
-        patch[key] = {"value": val}
-    return patch
+    return {"sampler.steps": {"value": steps}, "cfg_scale": {"value": cfg}, **{key: {"value": val} for key, val in extra.items()}}
 
 
 def _opt_patch(opt_key: str, opt_val: Any) -> dict[str, Any]:
@@ -127,19 +150,14 @@ def _workflow_messages(structured_fn: Callable[..., list[AdviceItem]]) -> Callab
     return _advice
 
 
-def _too_many_refs_item(code: str, message: Sentence) -> AdviceItem:
-    return AdviceItem(code=code, severity="warning", message=message, patch=None)
-
-
 def _rgba_jpeg_item(code: str, message: Sentence) -> AdviceItem:
-    return AdviceItem(code=code, severity="warning", message=message, patch=_opt_patch("samples_format", "png"), action_label="Switch Output to PNG")
+    return AdviceItem(code, "warning", message, _opt_patch("samples_format", "png"), action_label="Switch Output to PNG")
 
 
 def _zimage_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     """Structured workflow advice for Z-Image (Turbo, Base, Omni / Edit)."""
 
-    sd_model = getattr(p, "sd_model", None)
-    if sd_model is None or not (getattr(sd_model, "is_zimage_engine", False) or type(sd_model).__name__ == "ZImage"):
+    if (sd_model := _model_for(p, "is_zimage_engine", "ZImage")) is None:
         return []
 
     from backend.nn.zimage_variant import DEFAULT_VARIANT, LABELS, REFERENCE_VARIANTS, SAMPLING, TURBO, TURBO_NAME_RE, variant_from_name
@@ -153,58 +171,35 @@ def _zimage_structured_advice(p, *, opts=None) -> list[AdviceItem]:
 
     items: list[AdviceItem] = []
     if variant == TURBO:
-        if (_is_num(steps) and steps >= 16) or (_is_num(cfg) and cfg > 1.5):
-            items.append(
-                AdviceItem(
-                    "zimage.turbo_mismatch",
-                    "warning",
-                    Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the 8-step distilled Turbo variant works best at ~8 steps with CFG 1.0.", label=label, steps=steps, cfg=cfg),
-                    _step_cfg_patch(SAMPLING["turbo"]["steps"], SAMPLING["turbo"]["cfg"]),
-                )
-            )
-    elif _is_num(steps) and steps <= 10 and _is_num(cfg) and cfg <= 1.2:
+        if _high_steps_or_cfg(steps, cfg, 16):
+            items.append(AdviceItem("zimage.turbo_mismatch", "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the 8-step distilled Turbo variant works best at ~8 steps with CFG 1.0.", label=label, steps=steps, cfg=cfg), _step_cfg_patch(SAMPLING["turbo"]["steps"], SAMPLING["turbo"]["cfg"])))
+    elif _low_steps_cfg(steps, cfg, 10, 1.2):
         if variant in REFERENCE_VARIANTS:
-            items.append(
-                AdviceItem(
-                    "zimage.omni_low_steps",
-                    "warning",
-                    Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled Omni / Edit models run ~{{rec_steps}} steps with CFG.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]),
-                    _step_cfg_patch(SAMPLING["omni"]["steps"], SAMPLING["omni"]["cfg"]),
-                )
-            )
+            items.append(AdviceItem("zimage.omni_low_steps", "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled Omni / Edit models run ~{{rec_steps}} steps with CFG.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]), _step_cfg_patch(SAMPLING["omni"]["steps"], SAMPLING["omni"]["cfg"])))
         else:
-            items.append(
-                AdviceItem(
-                    "zimage.base_low_steps",
-                    "warning",
-                    Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: undistilled Z-Image Base typically needs ~28-50 steps, CFG 3.0-5.0 and Shift {{shift}} (or use Z-Image-Turbo for 8-step CFG 1.0).", label=label, steps=steps, cfg=cfg, shift=rec["shift"]),
-                    _step_cfg_patch(SAMPLING["base"]["steps"], SAMPLING["base"]["cfg"], distilled_cfg_scale=SAMPLING["base"]["shift"]),
-                )
-            )
+            items.append(AdviceItem("zimage.base_low_steps", "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: undistilled Z-Image Base typically needs ~28-50 steps, CFG 3.0-5.0 and Shift {{shift}} (or use Z-Image-Turbo for 8-step CFG 1.0).", label=label, steps=steps, cfg=cfg, shift=rec["shift"]), _step_cfg_patch(SAMPLING["base"]["steps"], SAMPLING["base"]["cfg"], distilled_cfg_scale=SAMPLING["base"]["shift"])))
 
     if variant in REFERENCE_VARIANTS:
-        do_ref = bool(getattr(opts, "zimage_do_reference", True)) if opts is not None else True
+        do_ref = _opt_bool(opts, "zimage_do_reference", True)
         if _count_sd_model_refs(sd_model) > 0 and not do_ref:
             items.append(AdviceItem("zimage.ref_disabled", "warning", Sentence("Z-Image: reference images are attached while [Z-Image] Enable Reference is off."), _opt_patch("zimage_do_reference", True)))
         elif do_ref and getattr(sd_model, "zimage_siglip_available", None) is False:
-            items.append(AdviceItem("zimage.info", "info", Sentence("Z-Image: no SigLIP2 image encoder was found next to this Omni / Edit checkpoint; reference images condition through their VAE latents only."), None))
+            items.append(AdviceItem("zimage.info", "info", Sentence("Z-Image: no SigLIP2 image encoder was found next to this Omni / Edit checkpoint; reference images condition through their VAE latents only.")))
     return items
 
 
 def _ernie_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     """Structured workflow advice for ERNIE-Image (Base vs Turbo)."""
 
-    sd_model = getattr(p, "sd_model", None)
-    if sd_model is None or not (getattr(sd_model, "is_ernie_engine", False) or type(sd_model).__name__ == "ErnieImage"):
+    if _model_for(p, "is_ernie_engine", "ErnieImage") is None:
         return []
 
-    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
-    combined = " ".join([ckpt_name, *lora_names]).strip()
+    combined = _combined(*_prompt_and_checkpoint_names(p))
     steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
     if combined and _ERNIE_TURBO_RE.search(combined):
-        if (_is_num(steps) and steps >= 16) or (_is_num(cfg) and cfg > 1.5):
+        if _high_steps_or_cfg(steps, cfg, 16):
             return [AdviceItem("ernie.turbo_mismatch", "warning", Sentence("ERNIE-Image Turbo detected with steps={{steps}}, cfg={{cfg}}: the distilled Turbo variant works best at ~8 steps with CFG 1.0.", steps=steps, cfg=cfg), _step_cfg_patch(8, 1.0))]
-    elif _is_num(steps) and steps <= 12 and _is_num(cfg) and cfg <= 1.2:
+    elif _low_steps_cfg(steps, cfg, 12, 1.2):
         return [AdviceItem("ernie.base_low_steps", "warning", Sentence("ERNIE-Image Base (8B Apache-2.0) detected with steps={{steps}}, cfg={{cfg}}: undistilled Base typically needs ~28-50 steps with CFG 3.5-4.5.", steps=steps, cfg=cfg), _step_cfg_patch(32, 4.0))]
     return []
 
@@ -212,35 +207,33 @@ def _ernie_structured_advice(p, *, opts=None) -> list[AdviceItem]:
 def _fibo_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     """Structured workflow advice for Bria Fibo 2.0 (Edit Turbo vs Dev, VGL JSON, reference cap)."""
 
-    sd_model = getattr(p, "sd_model", None)
-    if sd_model is None or not (getattr(sd_model, "is_fibo_engine", False) or type(sd_model).__name__ == "Fibo2"):
+    if (sd_model := _model_for(p, "is_fibo_engine", "Fibo2")) is None:
         return []
 
     from backend.nn.fibo import FIBO_MAX_REFERENCES, parse_vgl_prompt, validate_vgl_prompt
 
-    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
-    combined = " ".join([ckpt_name, *lora_names]).strip()
+    combined = _combined(*_prompt_and_checkpoint_names(p))
     is_turbo = bool(getattr(sd_model, "is_fibo_turbo", False)) or bool(combined and _FIBO_TURBO_RE.search(combined))
     steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
 
     items: list[AdviceItem] = []
     if is_turbo:
-        if (_is_num(steps) and steps > 8) or (_is_num(cfg) and cfg > 1.5):
+        if _high_steps_or_cfg(steps, cfg, 8, strict_steps=True):
             items.append(AdviceItem("fibo.turbo_mismatch", "warning", Sentence("Bria Fibo 2.0 Edit Turbo detected with steps={{steps}}, cfg={{cfg}}: the 4-step Edit Turbo variant works best at 4 steps with CFG 1.0.", steps=steps, cfg=cfg), _step_cfg_patch(4, 1.0)))
-    elif _is_num(steps) and steps <= 8 and _is_num(cfg) and cfg <= 1.2:
+    elif _low_steps_cfg(steps, cfg, 8, 1.2):
         items.append(AdviceItem("fibo.dev_low_steps", "warning", Sentence("Bria Fibo 2.0 Dev detected with steps={{steps}}, cfg={{cfg}}: the undistilled 8.1B Dev checkpoint typically needs ~28-50 steps and CFG 3.5-5.0.", steps=steps, cfg=cfg), _step_cfg_patch(30, 5.0)))
 
     prompt = getattr(p, "prompt", None)
     if isinstance(prompt, str) and prompt.strip().startswith("{"):
         parsed = parse_vgl_prompt(prompt)
         if parsed is None:
-            items.append(AdviceItem("fibo.vgl_or_ref", "warning", Sentence("Bria Fibo 2.0: prompt begins with '{' but is not valid JSON; fix syntax or use the VGL JSON Builder."), None))
+            items.append(AdviceItem("fibo.vgl_or_ref", "warning", Sentence("Bria Fibo 2.0: prompt begins with '{' but is not valid JSON; fix syntax or use the VGL JSON Builder.")))
         else:
-            items.extend(AdviceItem("fibo.vgl_or_ref", "warning", msg, None) for msg in validate_vgl_prompt(parsed))
+            items.extend(AdviceItem("fibo.vgl_or_ref", "warning", msg) for msg in validate_vgl_prompt(parsed))
 
     ref_count = _count_sd_model_refs(sd_model)
     if ref_count > FIBO_MAX_REFERENCES:
-        items.append(AdviceItem("fibo.vgl_or_ref", "warning", Sentence("Bria Fibo 2.0 supports at most {{max}} reference images; {{count}} are attached.", max=FIBO_MAX_REFERENCES, count=ref_count), None))
+        items.append(AdviceItem("fibo.vgl_or_ref", "warning", Sentence("Bria Fibo 2.0 supports at most {{max}} reference images; {{count}} are attached.", max=FIBO_MAX_REFERENCES, count=ref_count)))
     return items
 
 
@@ -250,8 +243,7 @@ _FIBO1_DISTILLED_CODES = {"edit-turbo": "fibo1.turbo_mismatch", "1.5": "fibo1.v1
 def _fibo1_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     """Structured workflow advice for Bria FIBO v1 (base, 1.5, lite, edit, edit-turbo)."""
 
-    sd_model = getattr(p, "sd_model", None)
-    if sd_model is None or not getattr(sd_model, "is_fibo1_engine", False):
+    if (sd_model := _model_for(p, "is_fibo1_engine")) is None:
         return []
 
     from backend.nn.fibo import parse_vgl_prompt
@@ -263,36 +255,35 @@ def _fibo1_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     items: list[AdviceItem] = []
 
     if variant in FIBO1_DISTILLED:
-        if (_is_num(steps) and steps > 2 * rec["steps"]) or (_is_num(cfg) and cfg > 1.5):
+        if _high_steps_or_cfg(steps, cfg, 2 * rec["steps"], strict_steps=True):
             items.append(AdviceItem(_FIBO1_DISTILLED_CODES[variant], "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the distilled checkpoint works best at {{rec_steps}} steps with CFG 1.0.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]), _step_cfg_patch(rec["steps"], 1.0)))
-    elif _is_num(steps) and steps <= 12 and _is_num(cfg) and cfg <= 1.2:
+    elif _low_steps_cfg(steps, cfg, 12, 1.2):
         items.append(AdviceItem("fibo1.low_steps", "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled checkpoint needs ~30-50 steps and CFG 5.0.", label=label, steps=steps, cfg=cfg), _step_cfg_patch(FIBO1_SAMPLING["base"]["steps"], FIBO1_SAMPLING["base"]["cfg"])))
 
     refs = len(getattr(sd_model, "ref_latents", None) or ()) + (1 if getattr(sd_model, "ini_latent", None) is not None or getattr(p, "init_images", None) else 0)
     if variant in ("edit", "edit-turbo"):
-        do_ref = bool(getattr(opts, "fibo1_do_reference", True)) if opts is not None else True
+        do_ref = _opt_bool(opts, "fibo1_do_reference", True)
         if refs and not do_ref:
             items.append(AdviceItem("fibo1.ref_disabled", "warning", Sentence("Bria Fibo-Edit: an image to edit is attached while [FIBO Edit] Enable Reference is off: it runs plain img2img."), _opt_patch("fibo1_do_reference", True)))
         elif do_ref and getattr(p, "init_images", None) and _is_num(strength := getattr(p, "denoising_strength", None)) and strength < 1.0:
             items.append(AdviceItem("fibo1.denoise", "warning", Sentence("Bria Fibo-Edit edits from noise: Denoising strength {{strength}} keeps part of the input image's latent; set it to 1.0.", strength=strength), {"denoising_strength": {"value": 1.0}}))
         limit = getattr(sd_model, "fibo1_max_references", FIBO1_MAX_REFERENCES)
         if refs > limit == FIBO1_EDIT10_REFERENCES:
-            items.append(AdviceItem("fibo1.edit10_one_image", "warning", Sentence("Bria Fibo-Edit 1.0 edits one image: the other {{count}} attached are not used (Fibo-Edit 1.5 takes up to {{max}}).", count=refs - limit, max=FIBO1_MAX_REFERENCES), None))
+            items.append(AdviceItem("fibo1.edit10_one_image", "warning", Sentence("Bria Fibo-Edit 1.0 edits one image: the other {{count}} attached are not used (Fibo-Edit 1.5 takes up to {{max}}).", count=refs - limit, max=FIBO1_MAX_REFERENCES)))
         elif refs > limit:
-            items.append(AdviceItem("fibo1.info", "info", Sentence("Bria Fibo-Edit supports at most {{max}} images to edit; {{count}} are attached.", max=limit, count=refs), None))
+            items.append(AdviceItem("fibo1.info", "info", Sentence("Bria Fibo-Edit supports at most {{max}} images to edit; {{count}} are attached.", max=limit, count=refs)))
         prompt = getattr(p, "prompt", None)
         if isinstance(prompt, str) and prompt.strip():
             parsed = parse_vgl_prompt(prompt)
             if parsed is None or "edit_instruction" not in parsed:
-                items.append(AdviceItem("fibo1.info", "info", Sentence("Bria Fibo-Edit was trained on VGL JSON prompts with an \"edit_instruction\" field (the edited image's caption, then the instruction)."), None))
+                items.append(AdviceItem("fibo1.info", "info", Sentence("Bria Fibo-Edit was trained on VGL JSON prompts with an \"edit_instruction\" field (the edited image's caption, then the instruction).")))
     return items
 
 
 def _sd3_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     """One-click patches to the detected release's model-card steps and CFG (backend.nn.sd3.SD3_SAMPLING)."""
 
-    sd_model = getattr(p, "sd_model", None)
-    if sd_model is None or not getattr(sd_model, "is_sd3_engine", False):
+    if (sd_model := _model_for(p, "is_sd3_engine")) is None:
         return []
 
     from backend.nn.sd3 import SD3_LABELS, SD3_SAMPLING
@@ -302,9 +293,9 @@ def _sd3_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
     patch = _step_cfg_patch(rec["steps"], rec["cfg"])
     if variant == "sd3.5-large-turbo":
-        if (_is_num(steps) and steps > 2 * rec["steps"]) or (_is_num(cfg) and cfg > 1.5):
+        if _high_steps_or_cfg(steps, cfg, 2 * rec["steps"], strict_steps=True):
             return [AdviceItem("sd3.turbo_mismatch", "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the distilled checkpoint works best at {{rec_steps}} steps with CFG 1.0.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]), patch)]
-    elif _is_num(steps) and steps <= 12 and _is_num(cfg) and cfg <= 1.2:
+    elif _low_steps_cfg(steps, cfg, 12, 1.2):
         return [AdviceItem("sd3.low_steps", "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled checkpoint needs ~{{rec_steps}} steps and CFG {{rec_cfg}}.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"], rec_cfg=rec["cfg"]), patch)]
     return []
 
@@ -409,50 +400,18 @@ def _evaluate_anima_advice(
 
     if _is_num(steps) and _is_num(cfg):
         if is_turbo and (cfg > 1.5 or steps > 16):
-            items.append(
-                AdviceItem(
-                    "anima.turbo_mismatch",
-                    "warning",
-                    Sentence("Anima-Turbo checkpoint with CFG {{cfg}} / {{steps}} steps: it is distilled for CFG 1 and 8-12 steps (see the Official Turbo preset); higher values over-cook it.", cfg=f"{cfg:g}", steps=int(steps)),
-                    _step_cfg_patch(10, 1.0, **{"sampler.sampler_name": "Euler"}),
-                    action_label="Set Turbo (10 steps · CFG 1.0)",
-                )
-            )
+            items.append(AdviceItem("anima.turbo_mismatch", "warning", Sentence("Anima-Turbo checkpoint with CFG {{cfg}} / {{steps}} steps: it is distilled for CFG 1 and 8-12 steps (see the Official Turbo preset); higher values over-cook it.", cfg=f"{cfg:g}", steps=int(steps)), _step_cfg_patch(10, 1.0, **{"sampler.sampler_name": "Euler"}), action_label="Set Turbo (10 steps · CFG 1.0)"))
         elif not is_turbo and "anima" in lower_ckpt and cfg <= 1.0 and steps <= 12 and not has_distilled_lora:
-            items.append(
-                AdviceItem(
-                    "anima.base_low_steps",
-                    "warning",
-                    Sentence("Non-Turbo Anima checkpoint with CFG {{cfg}} / {{steps}} steps: Base/Aesthetic need about 30-50 steps and CFG 4-5 (Turbo checkpoints are meant for these settings).", cfg=f"{cfg:g}", steps=int(steps)),
-                    _step_cfg_patch(36, 4.5),
-                    action_label="Set Base (36 steps · CFG 4.5)",
-                )
-            )
+            items.append(AdviceItem("anima.base_low_steps", "warning", Sentence("Non-Turbo Anima checkpoint with CFG {{cfg}} / {{steps}} steps: Base/Aesthetic need about 30-50 steps and CFG 4-5 (Turbo checkpoints are meant for these settings).", cfg=f"{cfg:g}", steps=int(steps)), _step_cfg_patch(36, 4.5), action_label="Set Base (36 steps · CFG 4.5)"))
 
     has_edit_hint = bool(_ANIMA_EDIT_RE.search(ckpt_name)) or any(_ANIMA_EDIT_RE.search(n) for n in lora_names)
-    if opts is not None and not bool(getattr(opts, "anima_do_reference", False)) and has_edit_hint and has_refs:
-        items.append(
-            AdviceItem(
-                "anima.edit_ref_disabled",
-                "warning",
-                "Anima Edit model/LoRA detected with an input or reference image while '[Anima] Enable Reference' (anima_do_reference) is off: enable it so Anima stacks the reference frame instead of running plain img2img.",
-                _opt_patch("anima_do_reference", True),
-                action_label="Enable Anima Reference",
-            )
-        )
+    if opts is not None and not _opt_bool(opts, "anima_do_reference", False) and has_edit_hint and has_refs:
+        items.append(AdviceItem("anima.edit_ref_disabled", "warning", message="Anima Edit model/LoRA detected with an input or reference image while '[Anima] Enable Reference' (anima_do_reference) is off: enable it so Anima stacks the reference frame instead of running plain img2img.", patch=_opt_patch("anima_do_reference", True), action_label="Enable Anima Reference"))
 
     if vae_is_rgba and has_transparent_init:
         bg = getattr(opts, "img2img_background_color", "#808080") if opts is not None else "#808080"
         if not _is_white_color(bg):
-            items.append(
-                AdviceItem(
-                    "anima.rgba_non_white_bg",
-                    "warning",
-                    Sentence("Anima RGBA (4-channel) VAE with a transparent img2img input and img2img_background_color={{color}}: set img2img_background_color to #ffffff (white) to avoid dark-fringe alpha artifacts.", color=repr(bg)),
-                    _opt_patch("img2img_background_color", "#ffffff"),
-                    action_label="Set White Background (#ffffff)",
-                )
-            )
+            items.append(AdviceItem("anima.rgba_non_white_bg", "warning", Sentence("Anima RGBA (4-channel) VAE with a transparent img2img input and img2img_background_color={{color}}: set img2img_background_color to #ffffff (white) to avoid dark-fringe alpha artifacts.", color=repr(bg)), _opt_patch("img2img_background_color", "#ffffff"), action_label="Set White Background (#ffffff)"))
 
     fmt = _samples_format(opts)
     if (vae_is_rgba or "rgba" in lower_ckpt or (isinstance(prompt, str) and bool(_RGBA_PROMPT_RE.search(prompt)))) and fmt in ("jpg", "jpeg"):
@@ -500,41 +459,17 @@ def _evaluate_moss_advice(*, ckpt_name: str, lora_names: list[str], steps: int |
     items: list[AdviceItem] = []
     ref_mode = getattr(opts, "moss_do_reference", "Disable") if opts is not None else "Disable"
     if has_refs and ref_mode == "Disable":
-        items.append(
-            AdviceItem(
-                "moss.ref_disabled",
-                "warning",
-                "MOSS-Image: reference images are attached while [Moss-Image] Reference Method is 'Disable'; switch it to 'Moss-Image-Edit' (for chinoll/Edit-HQ LoRAs) or 'ai-toolkit' (for vision+latent Edit LoRAs).",
-                _opt_patch("moss_do_reference", "Moss-Image-Edit"),
-                action_label="Enable Moss-Image-Edit",
-            )
-        )
+        items.append(AdviceItem("moss.ref_disabled", "warning", message="MOSS-Image: reference images are attached while [Moss-Image] Reference Method is 'Disable'; switch it to 'Moss-Image-Edit' (for chinoll/Edit-HQ LoRAs) or 'ai-toolkit' (for vision+latent Edit LoRAs).", patch=_opt_patch("moss_do_reference", "Moss-Image-Edit"), action_label="Enable Moss-Image-Edit"))
 
-    combined = " ".join([ckpt_name, *lora_names]).strip()
+    combined = _combined(ckpt_name, lora_names)
     if combined and _MOSS_FEW_STEP_RE.search(combined):
         is_fast = bool(_MOSS_DMD2_8STEP_RE.search(combined) or _MOSS_4STEP_RE.search(combined))
-        if (_is_num(steps) and steps >= (20 if is_fast else 30)) or (_is_num(cfg) and cfg > (1.5 if is_fast else 2.0)):
+        if _high_steps_or_cfg(steps, cfg, 20 if is_fast else 30, 1.5 if is_fast else 2.0):
             target_steps = _moss_recommended_steps(combined)
             variant = "MOSS-Image / Kromoss Turbo/DMD2" if _MOSS_KROMOSS_RE.search(combined) or "dmd2" in combined.lower() else "MOSS-Image Turbo/DMD"
-            items.append(
-                AdviceItem(
-                    "moss.dmd_turbo_mismatch",
-                    "warning",
-                    Sentence("{{variant}} detected with steps={{steps}}, cfg={{cfg}}: distilled/Turbo variants typically work best at 4-16 steps and CFG 1.0 (with SLG automatically disabled at CFG 1).", variant=variant, steps=steps, cfg=cfg),
-                    _step_cfg_patch(target_steps, 1.0),
-                    action_label="Set 4 steps · CFG 1.0" if target_steps == 4 else "Set 16 steps · CFG 1.0" if target_steps == 16 else "Set 8 steps · CFG 1.0",
-                )
-            )
+            items.append(AdviceItem("moss.dmd_turbo_mismatch", "warning", Sentence("{{variant}} detected with steps={{steps}}, cfg={{cfg}}: distilled/Turbo variants typically work best at 4-16 steps and CFG 1.0 (with SLG automatically disabled at CFG 1).", variant=variant, steps=steps, cfg=cfg), _step_cfg_patch(target_steps, 1.0), action_label="Set 4 steps · CFG 1.0" if target_steps == 4 else "Set 16 steps · CFG 1.0" if target_steps == 16 else "Set 8 steps · CFG 1.0"))
     if combined and _MOSS_EDIT_RE.search(combined) and ref_mode == "Disable" and not has_refs:
-        items.append(
-            AdviceItem(
-                "moss.edit_lora_ref_disabled",
-                "info",
-                "MOSS-Image Edit LoRA detected while [Moss-Image] Reference Method is 'Disable'; enable 'Moss-Image-Edit' or 'ai-toolkit' in Settings when supplying reference images.",
-                _opt_patch("moss_do_reference", "Moss-Image-Edit"),
-                action_label="Enable Moss-Image-Edit",
-            )
-        )
+        items.append(AdviceItem("moss.edit_lora_ref_disabled", "info", message="MOSS-Image Edit LoRA detected while [Moss-Image] Reference Method is 'Disable'; enable 'Moss-Image-Edit' or 'ai-toolkit' in Settings when supplying reference images.", patch=_opt_patch("moss_do_reference", "Moss-Image-Edit"), action_label="Enable Moss-Image-Edit"))
     return items
 
 
@@ -556,66 +491,26 @@ moss_workflow_advice = _workflow_messages(moss_structured_advice)
 
 def _evaluate_krea2_advice(*, ckpt_name: str, lora_names: list[str], steps: int | float | None, cfg: int | float | None, has_refs: bool, opts: Any) -> list[AdviceItem]:
     items: list[AdviceItem] = []
-    do_ref = bool(getattr(opts, "krea2_do_reference", False)) if opts is not None else False
+    do_ref = _opt_bool(opts, "krea2_do_reference", False)
     if has_refs and not do_ref:
-        items.append(
-            AdviceItem(
-                "krea2.ref_disabled",
-                "warning",
-                "Krea 2: reference images are attached while [Krea2] Enable Reference is off; enable it in Settings when using a Krea 2 Edit LoRA.",
-                _opt_patch("krea2_do_reference", True),
-                action_label="Enable Krea 2 Reference",
-            )
-        )
+        items.append(AdviceItem("krea2.ref_disabled", "warning", message="Krea 2: reference images are attached while [Krea2] Enable Reference is off; enable it in Settings when using a Krea 2 Edit LoRA.", patch=_opt_patch("krea2_do_reference", True), action_label="Enable Krea 2 Reference"))
 
-    combined = " ".join([ckpt_name, *lora_names]).strip()
+    combined = _combined(ckpt_name, lora_names)
     is_turbo = bool(combined and _KREA2_TURBO_RE.search(combined))
     is_raw_only = bool(ckpt_name and _KREA2_RAW_RE.search(ckpt_name)) and not is_turbo
 
     if is_turbo:
-        if (_is_num(steps) and steps >= 20) or (_is_num(cfg) and cfg > 1.5):
-            items.append(
-                AdviceItem(
-                    "krea2.turbo_mismatch",
-                    "warning",
-                    Sentence("Krea-2-Turbo detected with steps={{steps}}, cfg={{cfg}}: Turbo is step-distilled and typically works best at ~8 steps with CFG 1.0.", steps=steps, cfg=cfg),
-                    _step_cfg_patch(8, 1.0),
-                    action_label="Set Turbo (8 steps · CFG 1.0)",
-                )
-            )
-    elif is_raw_only and ((_is_num(steps) and steps <= 12) or (_is_num(cfg) and cfg <= 1.0)):
-        items.append(
-            AdviceItem(
-                "krea2.raw_low_steps",
-                "warning",
-                Sentence("Krea-2-Raw detected with steps={{steps}}, cfg={{cfg}}: the undistilled Raw base typically needs ~28-52 steps and CFG 3.5-4.5 (or a Krea-2 Turbo LoRA for 8-step CFG 1.0).", steps=steps, cfg=cfg),
-                _step_cfg_patch(32, 4.0),
-                action_label="Set Raw (32 steps · CFG 4.0)",
-            )
-        )
+        if _high_steps_or_cfg(steps, cfg, 20):
+            items.append(AdviceItem("krea2.turbo_mismatch", "warning", Sentence("Krea-2-Turbo detected with steps={{steps}}, cfg={{cfg}}: Turbo is step-distilled and typically works best at ~8 steps with CFG 1.0.", steps=steps, cfg=cfg), _step_cfg_patch(8, 1.0), action_label="Set Turbo (8 steps · CFG 1.0)"))
+    elif is_raw_only and _low_steps_cfg(steps, cfg, 12, 1.0, either=True):
+        items.append(AdviceItem("krea2.raw_low_steps", "warning", Sentence("Krea-2-Raw detected with steps={{steps}}, cfg={{cfg}}: the undistilled Raw base typically needs ~28-52 steps and CFG 3.5-4.5 (or a Krea-2 Turbo LoRA for 8-step CFG 1.0).", steps=steps, cfg=cfg), _step_cfg_patch(32, 4.0), action_label="Set Raw (32 steps · CFG 4.0)"))
     if combined and _KREA2_EDIT_RE.search(combined) and not do_ref and not has_refs:
-        items.append(
-            AdviceItem(
-                "krea2.edit_lora_ref_disabled",
-                "info",
-                "Krea 2 Edit LoRA detected while [Krea2] Enable Reference is off; enable [Krea2] Enable Reference in Settings when supplying reference images.",
-                _opt_patch("krea2_do_reference", True),
-                action_label="Enable Krea 2 Reference",
-            )
-        )
+        items.append(AdviceItem("krea2.edit_lora_ref_disabled", "info", message="Krea 2 Edit LoRA detected while [Krea2] Enable Reference is off; enable [Krea2] Enable Reference in Settings when supplying reference images.", patch=_opt_patch("krea2_do_reference", True), action_label="Enable Krea 2 Reference"))
     boost = getattr(opts, "krea2_ref_boost", 1.0) if opts is not None else 1.0
     if do_ref and has_refs and _is_num(boost) and boost == 1.0:
         for pattern, name, recommended in _KREA2_EDIT_V2_BOOST:
             if pattern.search(combined):
-                items.append(
-                    AdviceItem(
-                        "krea2.edit_v2_ref_boost",
-                        "info",
-                        Sentence("Krea 2 {{name}} LoRA with [Krea2] Reference Boost at 1 (off): the LoRA's recommended setting is {{boost}}.", name=name, boost=f"{recommended:g}"),
-                        _opt_patch("krea2_ref_boost", recommended),
-                        action_label="Set the recommended Reference Boost",
-                    )
-                )
+                items.append(AdviceItem("krea2.edit_v2_ref_boost", "info", Sentence("Krea 2 {{name}} LoRA with [Krea2] Reference Boost at 1 (off): the LoRA's recommended setting is {{boost}}.", name=name, boost=f"{recommended:g}"), _opt_patch("krea2_ref_boost", recommended), action_label="Set the recommended Reference Boost"))
                 break
     return items
 
@@ -628,40 +523,17 @@ def _evaluate_flux3_advice(*, distilled: bool | None, prompt: str | None, steps:
     items: list[AdviceItem] = []
     if distilled is True:
         if _is_num(cfg) and cfg > 1.0:
-            items.append(
-                AdviceItem(
-                    "flux3.distilled_cfg",
-                    "warning",
-                    Sentence("FLUX.3 Klein (step-distilled) with cfg={{cfg}}: the distilled flow-map model samples without classifier-free guidance; use CFG 1.0 (the negative prompt is then skipped) and about 16 steps.", cfg=cfg),
-                    _step_cfg_patch(16, 1.0),
-                    action_label="Set Distilled (16 steps · CFG 1.0)",
-                )
-            )
-    elif distilled is False and ((_is_num(steps) and steps < 28) or (_is_num(cfg) and cfg <= 1.0)):
-        items.append(
-            AdviceItem(
-                "flux3.base_low_steps",
-                "warning",
-                Sentence("FLUX.3 Klein Base with steps={{steps}}, cfg={{cfg}}: the undistilled base typically needs about 50 steps with CFG around 3.5 (use the distilled Klein checkpoint for 16-step CFG 1 sampling).", steps=steps, cfg=cfg),
-                _step_cfg_patch(50, 3.5),
-                action_label="Set Base (50 steps · CFG 3.5)",
-            )
-        )
+            items.append(AdviceItem("flux3.distilled_cfg", "warning", Sentence("FLUX.3 Klein (step-distilled) with cfg={{cfg}}: the distilled flow-map model samples without classifier-free guidance; use CFG 1.0 (the negative prompt is then skipped) and about 16 steps.", cfg=cfg), _step_cfg_patch(16, 1.0), action_label="Set Distilled (16 steps · CFG 1.0)"))
+    elif distilled is False and _low_steps_cfg(steps, cfg, 28, 1.0, either=True, strict_steps=True):
+        items.append(AdviceItem("flux3.base_low_steps", "warning", Sentence("FLUX.3 Klein Base with steps={{steps}}, cfg={{cfg}}: the undistilled base typically needs about 50 steps with CFG around 3.5 (use the distilled Klein checkpoint for 16-step CFG 1 sampling).", steps=steps, cfg=cfg), _step_cfg_patch(50, 3.5), action_label="Set Base (50 steps · CFG 3.5)"))
 
-    if ref_count > 0 and not bool(getattr(opts, "flux3_do_reference", True) if opts is not None else True):
-        items.append(AdviceItem("flux3.ref_disabled", "warning", "FLUX.3: reference images are attached while [FLUX.3] Enable Reference is off; they are ignored (plain img2img).", _opt_patch("flux3_do_reference", True), action_label="Enable FLUX.3 Reference"))
+    if ref_count > 0 and not _opt_bool(opts, "flux3_do_reference", True):
+        items.append(AdviceItem("flux3.ref_disabled", "warning", message="FLUX.3: reference images are attached while [FLUX.3] Enable Reference is off; they are ignored (plain img2img).", patch=_opt_patch("flux3_do_reference", True), action_label="Enable FLUX.3 Reference"))
     if ref_count > FLUX3_MAX_REFERENCES:
-        items.append(_too_many_refs_item("flux3.too_many_refs", Sentence("FLUX.3 was trained with at most {{max}} reference images; {{count}} are attached.", max=FLUX3_MAX_REFERENCES, count=ref_count)))
+        items.append(AdviceItem("flux3.too_many_refs", "warning", Sentence("FLUX.3 was trained with at most {{max}} reference images; {{count}} are attached.", max=FLUX3_MAX_REFERENCES, count=ref_count)))
 
     if isinstance(prompt, str) and (not require_non_empty_prompt_for_short or prompt.strip()) and len(re.findall(r"[\w']+", prompt)) < 8 and "[" not in prompt:
-        items.append(
-            AdviceItem(
-                "flux3.short_prompt",
-                "info",
-                "FLUX.3 is trained on long, detailed captions (about 100-350 words, as written by its prompt upsampler); a short prompt leaves the scene under-specified. Describe medium, scene, subjects and layout, or place elements with the FLUX.3 Layout panel.",
-                None,
-            )
-        )
+        items.append(AdviceItem("flux3.short_prompt", "info", message="FLUX.3 is trained on long, detailed captions (about 100-350 words, as written by its prompt upsampler); a short prompt leaves the scene under-specified. Describe medium, scene, subjects and layout, or place elements with the FLUX.3 Layout panel."))
     return items
 
 
@@ -673,14 +545,7 @@ def flux3_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     if not dynamic_args.flux3:
         return []
     sd_model = getattr(p, "sd_model", None)
-    return _evaluate_flux3_advice(
-        distilled=bool(getattr(sd_model, "is_flux3_distilled", False)),
-        prompt=getattr(p, "prompt", None),
-        steps=getattr(p, "steps", None),
-        cfg=getattr(p, "cfg_scale", None),
-        ref_count=_count_sd_model_refs(sd_model),
-        opts=_resolve_opts(opts),
-    )
+    return _evaluate_flux3_advice(distilled=bool(getattr(sd_model, "is_flux3_distilled", False)), prompt=getattr(p, "prompt", None), steps=getattr(p, "steps", None), cfg=getattr(p, "cfg_scale", None), ref_count=_count_sd_model_refs(sd_model), opts=_resolve_opts(opts))
 
 
 flux3_workflow_advice = _workflow_messages(flux3_structured_advice)
@@ -689,31 +554,15 @@ flux3_workflow_advice = _workflow_messages(flux3_structured_advice)
 def _evaluate_qwen21_advice(*, is_turbo: bool | None, prompt: str | None, steps: int | float | None, cfg: int | float | None, ref_count: int, opts: Any) -> list[AdviceItem]:
     items: list[AdviceItem] = []
     if is_turbo is True:
-        if (_is_num(steps) and steps >= 16) or (_is_num(cfg) and cfg > 1.5):
-            items.append(
-                AdviceItem(
-                    "qwen21.turbo_mismatch",
-                    "warning",
-                    Sentence("Qwen-Image-2.1 Turbo detected with steps={{steps}}, cfg={{cfg}}: the 8-step distilled Turbo checkpoint/LoRA works best at ~8 steps with CFG 1.0.", steps=steps, cfg=cfg),
-                    _step_cfg_patch(8, 1.0),
-                    action_label="Set Turbo (8 steps · CFG 1.0)",
-                )
-            )
-    elif is_turbo is False and (_is_num(steps) and steps <= 12) and (_is_num(cfg) and cfg <= 1.0):
-        items.append(
-            AdviceItem(
-                "qwen21.base_low_steps",
-                "warning",
-                Sentence("Qwen-Image-2.1 Base detected with steps={{steps}}, cfg={{cfg}}: the undistilled Base model typically needs ~32-40 steps and CFG 2.5-4.0 (use Qwen-Image-2.1-Turbo or a Turbo LoRA for 8-step CFG 1.0).", steps=steps, cfg=cfg),
-                _step_cfg_patch(32, 2.5),
-                action_label="Set Base (32 steps · CFG 2.5)",
-            )
-        )
+        if _high_steps_or_cfg(steps, cfg, 16):
+            items.append(AdviceItem("qwen21.turbo_mismatch", "warning", Sentence("Qwen-Image-2.1 Turbo detected with steps={{steps}}, cfg={{cfg}}: the 8-step distilled Turbo checkpoint/LoRA works best at ~8 steps with CFG 1.0.", steps=steps, cfg=cfg), _step_cfg_patch(8, 1.0), action_label="Set Turbo (8 steps · CFG 1.0)"))
+    elif is_turbo is False and _low_steps_cfg(steps, cfg, 12, 1.0):
+        items.append(AdviceItem("qwen21.base_low_steps", "warning", Sentence("Qwen-Image-2.1 Base detected with steps={{steps}}, cfg={{cfg}}: the undistilled Base model typically needs ~32-40 steps and CFG 2.5-4.0 (use Qwen-Image-2.1-Turbo or a Turbo LoRA for 8-step CFG 1.0).", steps=steps, cfg=cfg), _step_cfg_patch(32, 2.5), action_label="Set Base (32 steps · CFG 2.5)"))
 
-    if ref_count > 0 and not bool(getattr(opts, "qwen21_do_reference", True) if opts is not None else True):
-        items.append(AdviceItem("qwen21.ref_disabled", "warning", "Qwen-Image-2.1: reference images are attached while [Qwen 2.1] Enable Reference is off; they are ignored (plain img2img).", _opt_patch("qwen21_do_reference", True), action_label="Enable Qwen 2.1 Reference"))
+    if ref_count > 0 and not _opt_bool(opts, "qwen21_do_reference", True):
+        items.append(AdviceItem("qwen21.ref_disabled", "warning", message="Qwen-Image-2.1: reference images are attached while [Qwen 2.1] Enable Reference is off; they are ignored (plain img2img).", patch=_opt_patch("qwen21_do_reference", True), action_label="Enable Qwen 2.1 Reference"))
     if ref_count > QWEN21_MAX_REFERENCES:
-        items.append(_too_many_refs_item("qwen21.too_many_refs", Sentence("Qwen-Image-2.1 was trained with at most {{max}} reference images; {{count}} are attached.", max=QWEN21_MAX_REFERENCES, count=ref_count)))
+        items.append(AdviceItem("qwen21.too_many_refs", "warning", Sentence("Qwen-Image-2.1 was trained with at most {{max}} reference images; {{count}} are attached.", max=QWEN21_MAX_REFERENCES, count=ref_count)))
 
     fmt = _samples_format(opts)
     if isinstance(prompt, str) and _QWEN21_RGBA_PROMPT_RE.search(prompt) and fmt in ("jpg", "jpeg"):
@@ -729,8 +578,7 @@ def qwen21_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     if not dynamic_args.qwen21:
         return []
     sd_model = getattr(p, "sd_model", None)
-    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
-    combined = " ".join([ckpt_name, *lora_names]).strip()
+    combined = _combined(*_prompt_and_checkpoint_names(p))
     is_turbo = bool(combined and _QWEN21_TURBO_RE.search(combined)) or not getattr(sd_model, "use_dynamic_shifting", True)
     return _evaluate_qwen21_advice(is_turbo=is_turbo, prompt=getattr(p, "prompt", None), steps=getattr(p, "steps", None), cfg=getattr(p, "cfg_scale", None), ref_count=_count_sd_model_refs(sd_model), opts=_resolve_opts(opts))
 

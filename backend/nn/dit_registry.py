@@ -21,23 +21,26 @@ from typing import Any
 import torch
 from torch import nn
 
-from backend.nn.dit_advice import (
-    _KREA2_EDIT_RE as _KREA2_EDIT_RE,
-)
-from backend.nn.dit_advice import (
+from backend.nn.dit_advice import (  # noqa: F401 -- backward-compat re-exports
+    _KREA2_EDIT_RE,
     FLUX3_MAX_REFERENCES,
     QWEN21_MAX_REFERENCES,
     AdviceItem,
     _call_advice_fn,
     _ernie_structured_advice,
     _evaluate_form_for_dit,
+    _evaluate_krea2_advice,
     _extract_form_state,
     _fibo1_structured_advice,
     _fibo_structured_advice,
+    _has_transparent_alpha_image,
+    _is_white_color,
+    _prompt_and_checkpoint_names,
     _resolve_opts,
     _sd3_structured_advice,
     _zimage_structured_advice,
     anima_structured_advice,
+    anima_workflow_advice,
     ernie_workflow_advice,
     fibo1_workflow_advice,
     fibo_workflow_advice,
@@ -52,21 +55,6 @@ from backend.nn.dit_advice import (
     qwen21_workflow_advice,
     sd3_workflow_advice,
     zimage_workflow_advice,
-)
-from backend.nn.dit_advice import (
-    _evaluate_krea2_advice as _evaluate_krea2_advice,
-)
-from backend.nn.dit_advice import (
-    _has_transparent_alpha_image as _has_transparent_alpha_image,
-)
-from backend.nn.dit_advice import (
-    _is_white_color as _is_white_color,
-)
-from backend.nn.dit_advice import (
-    _prompt_and_checkpoint_names as _prompt_and_checkpoint_names,
-)
-from backend.nn.dit_advice import (
-    anima_workflow_advice as anima_workflow_advice,
 )
 
 
@@ -113,8 +101,8 @@ class DiTCapability:
 
 
 _REGISTRY: dict[str, DiTCapability] = {}
-_PRESET_TO_DIT = {"krea": "krea2", "krea2": "krea2", "zit": "zimage", "zimage": "zimage"}
-_DIT_TO_PRESET = {"krea2": "krea", "zimage": "zit"}
+_PRESET_TO_DIT = {"krea": "krea2", "zit": "zimage"}
+_DIT_TO_PRESET = {v: k for k, v in _PRESET_TO_DIT.items()}
 
 
 def _find(pred: Callable[[DiTCapability], bool]) -> DiTCapability | None:

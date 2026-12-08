@@ -12,7 +12,7 @@ import importlib
 import logging
 import re
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from backend.nn.dit_registry import DiTCapability, all_dit_capabilities, capability_for_preset, get_dit_capability
@@ -199,28 +199,12 @@ class ModelCapabilitySummary:
     badges: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "preset": self.preset,
-            "dit_name": self.dit_name,
-            "engine_label": self.engine_label,
-            "capabilities": sorted(self.capabilities),
-            "max_references": int(self.max_references),
-            "reference_slot_format": self.reference_slot_format,
-            "reference_slot_start": int(self.reference_slot_start),
-            "supports_rgba": bool(self.supports_rgba),
-            "supports_control_blocks": bool(self.supports_control_blocks),
-            "supports_cfg_guidance": bool(self.supports_cfg_guidance),
-            "supports_negative_prompt": bool(self.supports_negative_prompt),
-            "attention_backends": list(self.attention_backends),
-            "quant_formats": list(self.quant_formats),
-            "compile_preset": self.compile_preset,
-            "is_video": bool(self.is_video),
-            "frames": int(self.frames),
-            "use_distill": bool(self.use_distill),
-            "use_shift": bool(self.use_shift),
-            "defaults": dict(self.defaults) if self.defaults else {},
-            "badges": list(self.badges),
-        }
+        data = asdict(self)
+        data["capabilities"] = sorted(self.capabilities)
+        for key in ("attention_backends", "quant_formats", "badges"):
+            data[key] = list(getattr(self, key))
+        data["defaults"] = dict(self.defaults) if self.defaults else {}
+        return data
 
 
 def _find_registered_dit(preset: str, baseline: _PresetBaseline | None) -> DiTCapability | None:
