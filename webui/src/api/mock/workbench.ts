@@ -6,7 +6,7 @@ import { mockAdviceFor, mockCapabilitiesForPreset, normalizeMockPreset } from ".
 import { bootstrap } from "./fixtures"
 import { findLibraryItem } from "./library"
 import { findOr404, idempotent, MockHttpError, type MockRoute, paginate, refused, removeOr404, route } from "./router"
-import { conflictPatch } from "./server"
+import { conflictPatch, infotextParamsToPatch } from "./server"
 import { broadcast } from "./socket"
 
 type Values = Record<string, unknown>
@@ -203,18 +203,7 @@ export function coerceCompareScalar(value: string | null): string | number | boo
 }
 
 function buildAdoptPatch(raw: Record<string, string>) {
-  const core: Values = {}
-  const scripts: Record<string, Values> = {}
-  const sampler: Values = {}
-  if (raw["CFG scale"] !== undefined) core.cfg_scale = Number(raw["CFG scale"])
-  if (raw["Denoising strength"] !== undefined) core.denoising_strength = Number(raw["Denoising strength"])
-  const size = /^(\d+)x(\d+)$/.exec(raw.Size ?? "")
-  if (size) Object.assign(core, { width: Number(size[1]), height: Number(size[2]) })
-  if (raw.Steps !== undefined) sampler.steps = Number(raw.Steps)
-  if (raw.Sampler) sampler.sampler_name = raw.Sampler
-  if (raw["Schedule type"]) sampler.scheduler = raw["Schedule type"]
-  if (Object.keys(sampler).length) scripts.sampler = sampler
-  if (raw.Seed !== undefined) scripts.seed = { seed: Number(raw.Seed) }
+  const { core, scripts } = infotextParamsToPatch(raw)
   return { core, scripts, raw_params: raw }
 }
 

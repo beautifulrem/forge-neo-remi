@@ -47,7 +47,6 @@ async def extension_diagnostics() -> dict[str, Any]:
 _BUILTIN_WIDGETS = (
     "artist-mix-table",
     "block-weight-grid",
-    "block-weights",
     "controlnet-unit",
     "image-list",
     "pp-send",

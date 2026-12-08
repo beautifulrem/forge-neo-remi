@@ -1,4 +1,5 @@
 /** Pure mock capability summaries & pre-submit workflow advice helpers. */
+import { detectQuantBadge } from "@/features/model-bar/model-badges"
 import type { AdviceItem, ModelCapabilitySummary } from "@/ui/schema"
 
 type Values = Record<string, unknown>
@@ -73,15 +74,7 @@ export function mockCapabilitiesForPreset(p: string | null | undefined, checkpoi
   const combined = `${ckpt} ${String(dtype ?? "").toLowerCase()}`
   const badges: string[] = []
   if (ckpt.includes("diffusers") || ckpt.includes("model_index.json")) badges.push("Diffusers")
-  const quantBadge = (
-    [
-      [/gguf/, "GGUF"],
-      [/nvfp4|\bfp4\b/, "NVFP4"],
-      [/svdq|nunchaku/, "SVDQuant"],
-      [/convrot|int8/, "INT8-ConvRot"],
-      [/fp8|float8|e4m3|e5m2/, "FP8"],
-    ] as const
-  ).find(([re]) => re.test(combined))?.[1]
+  const quantBadge = combined.includes("gguf") ? "GGUF" : detectQuantBadge(combined)
   if (quantBadge) badges.push(quantBadge)
   if (spec.use_distill || /turbo|distill|lightning|dmd/.test(ckpt)) badges.push("Turbo")
   if (spec.supports_rgba) badges.push("RGBA")

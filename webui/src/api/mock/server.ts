@@ -1,4 +1,5 @@
 /** Mock /api/v2 server (VITE_MOCK=1): fixtures, simulated jobs, WebSocket events and binary previews. */
+import { splitInfotext } from "@/features/infotext/display"
 import { buildIndex } from "@/ui/form-index"
 import type { InputNode, ValidationError } from "@/ui/schema"
 import { missingInputs, tabOwners } from "@/ui/tab"
@@ -352,43 +353,43 @@ function countTokens({ text }: TokenCountRequest) {
   return { tokens, max_length: Math.max(75, Math.ceil(tokens / 75) * 75) }
 }
 
-const PARAM_LINE = /\s*(\w[\w \-/]+):\s*("(?:\\.|[^\\"])+"|[^,]*)(?:,|$)/g
-
-function parseInfotextMock(text: string, tab: FormTab | null | undefined): InfotextParsed {
-  const lines = (text.trim() || lastInfotext).split("\n")
-  const params: Record<string, string> = {}
-  const pairs = [...(lines.at(-1) ?? "").matchAll(PARAM_LINE)]
-  if (pairs.length >= 3) {
-    lines.pop()
-    for (const m of pairs) params[m[1]!.trim()] = m[2]!.trim().replace(/^"(.*)"$/, "$1")
-  }
-  const negAt = lines.findIndex((l) => l.startsWith("Negative prompt:"))
-  const prompt = (negAt === -1 ? lines : lines.slice(0, negAt)).join("\n").trim()
-  const negative = negAt === -1 ? "" : lines.slice(negAt).join("\n").replace(/^Negative prompt:\s*/, "").trim()
-  params.Prompt = prompt
-  if (negAt !== -1) params["Negative prompt"] = negative
-
-  const detected: FormTab = tab ?? ("Denoising strength" in params && !("Hires upscale" in params) ? "img2img" : "txt2img")
+export function infotextParamsToPatch(
+  params: Record<string, string>,
+  opts: { hires?: boolean; validateSampler?: boolean } = {},
+): { core: Values; scripts: Record<string, Values>; problems: InfotextParsed["problems"] } {
   const core: Values = {}
   const scripts: Record<string, Values> = {}
   const problems: InfotextParsed["problems"] = []
   const num = (k: string) => (k in params ? Number(params[k]) : undefined)
-  if (prompt) core.prompt = prompt
-  if (negAt !== -1) core.negative_prompt = negative
   if (num("CFG scale") !== undefined) core.cfg_scale = num("CFG scale")
   const size = /^(\d+)x(\d+)$/.exec(params.Size ?? "")
   if (size) Object.assign(core, { width: Number(size[1]), height: Number(size[2]) })
   if (num("Denoising strength") !== undefined) core.denoising_strength = num("Denoising strength")
-  if (detected === "txt2img" && num("Hires upscale") !== undefined) Object.assign(core, { enable_hr: true, hr_scale: num("Hires upscale") })
+  if (opts.hires && num("Hires upscale") !== undefined) Object.assign(core, { enable_hr: true, hr_scale: num("Hires upscale") })
   const sampler: Values = {}
   if (num("Steps") !== undefined) sampler.steps = num("Steps")
   if (params.Sampler) {
-    if (models.samplers.some((s) => s.name === params.Sampler)) sampler.sampler_name = params.Sampler
+    if (!opts.validateSampler || models.samplers.some((s) => s.name === params.Sampler)) sampler.sampler_name = params.Sampler
     else problems.push({ owner: "sampler", param: "sampler_name", ...notAChoice(params.Sampler, models.samplers.map((s) => s.name)) })
   }
   if (params["Schedule type"]) sampler.scheduler = params["Schedule type"]
   if (Object.keys(sampler).length) scripts.sampler = sampler
   if (num("Seed") !== undefined) scripts.seed = { seed: num("Seed") }
+  return { core, scripts, problems }
+}
+
+function parseInfotextMock(text: string, tab: FormTab | null | undefined): InfotextParsed {
+  const src = text.trim() || lastInfotext
+  const parts = splitInfotext(src)
+  const params: Record<string, string> = Object.fromEntries(parts.params)
+  const hasNegative = parts.negative !== "" || /(?:^|\n)Negative prompt:/.test(src)
+  params.Prompt = parts.prompt
+  if (hasNegative) params["Negative prompt"] = parts.negative
+
+  const detected: FormTab = tab ?? ("Denoising strength" in params && !("Hires upscale" in params) ? "img2img" : "txt2img")
+  const { core, scripts, problems } = infotextParamsToPatch(params, { hires: detected === "txt2img", validateSampler: true })
+  if (parts.prompt) core.prompt = parts.prompt
+  if (hasNegative) core.negative_prompt = parts.negative
   return { tab: detected, core, scripts, params, problems }
 }
 

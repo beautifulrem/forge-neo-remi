@@ -2,6 +2,8 @@
 import type { Bootstrap, Models, PageSchema, PromptStyle } from "@/api/types"
 import type { ChoiceOption, Node, RequiredInput, ScriptSchema, TabSchema, ToggleNode } from "@/ui/schema"
 import { mockAdviceFor, mockCapabilitiesForPreset } from "./capabilities"
+import img2imgContract from "./contract/img2img.json"
+import txt2imgContract from "./contract/txt2img.json"
 
 const options = (values: string[]): ChoiceOption[] => values.map((value) => ({ value, label: value }))
 
@@ -34,12 +36,8 @@ export const SAMPLERS = options(["Euler a", "Euler", "DPM++ 2M", "DPM++ 2M SDE",
 export const SCHEDULERS = options(["Automatic", "Simple", "Karras", "Exponential", "SGM Uniform", "Beta"])
 
 const IMG2IMG_MODES = ["img2img", "Sketch", "Inpaint", "Inpaint sketch", "Inpaint upload"]
-const IMG2IMG_REQUIRED: RequiredInput[] = [
-  { param: "init_img", message: "an image is required", when: { param: "mode", in: IMG2IMG_MODES } },
-  { param: "mask", message: "paint a mask over the image", when: { param: "mode", eq: "Inpaint" } },
-  { param: "sketch", message: "paint the area to inpaint", when: { param: "mode", eq: "Inpaint sketch" } },
-  { param: "mask_upload", message: "a mask image is required", when: { param: "mode", eq: "Inpaint upload" } },
-]
+const MOCK_IMG2IMG_REQUIRED = new Set(["init_img", "mask", "sketch", "mask_upload"])
+const IMG2IMG_REQUIRED = (img2imgContract.core.required as RequiredInput[]).filter((r) => MOCK_IMG2IMG_REQUIRED.has(r.param))
 
 const sizeSlider = (tab: "txt2img" | "img2img", name: "width" | "height", extra: { on_change?: string }) =>
   slider(name, name === "width" ? "Width" : "Height", 64, tab === "txt2img" ? 4096 : 2048, 8, { integer: true, infotext: name === "width" ? "Size-1" : "Size-2", ...extra })
@@ -168,8 +166,8 @@ const ANIMA: ScriptSchema = {
         ]),
         tabNode("Blocks", [
           {
-            type: "custom", name: "block_weights", label: "Block weights", widget: "block-weights",
-            props: { blocks: ["IN0", "IN1", "IN2", "IN3", "MID", "OUT0", "OUT1", "OUT2", "OUT3"], minimum: 0, maximum: 1.5, step: 0.05, presets: [{ label: "All 1", values: [1, 1, 1, 1, 1, 1, 1, 1, 1] }, { label: "Style only", values: [0, 0, 0, 0, 0, 1, 1, 1, 1] }] },
+            type: "custom", name: "block_weights", label: "Block weights", widget: "block-weight-grid",
+            props: { mode: "blocks", layouts: [28], minimum: 0, maximum: 1.5, step: 0.05, presets: [{ label: "All 1", value: "all=1.0" }, { label: "Style only", value: "all=0, 19-27=1" }] },
           },
           jsonNode("advanced", "Advanced (JSON)", { info: "Raw options passed to the sampler patch." }),
           { type: "state", name: "internal_state", label: "" },
@@ -178,7 +176,7 @@ const ANIMA: ScriptSchema = {
     ],
     { open: true, enable: toggle("enable", "Enable Anima") },
   ),
-  defaults: { enable: false, preset: "balanced", shift: 3, rescale: 0, quality_tags: ["masterpiece", "best quality"], lock_steps: false, lock_cfg: false, tint: "#ff9ec7", block_weights: [1, 1, 1, 1, 1, 1, 1, 1, 1], advanced: { sigma_max: 14.6, rho: 7 }, internal_state: { version: 2 } },
+  defaults: { enable: false, preset: "balanced", shift: 3, rescale: 0, quality_tags: ["masterpiece", "best quality"], lock_steps: false, lock_cfg: false, tint: "#ff9ec7", block_weights: "all=1.0", advanced: { sigma_max: 14.6, rho: 7 }, internal_state: { version: 2 } },
   args: ["enable", "preset", "shift", "rescale", "quality_tags", "lock_steps", "lock_cfg", "tint", "block_weights", "advanced", "internal_state"],
 }
 
@@ -283,13 +281,15 @@ export function tabSchema(tab: "txt2img" | "img2img"): TabSchema {
       : { ...ANIMA, applicable: true },
     CONTROLNET, BATCH, XYZ, PROMPT_MATRIX, MISC,
   ]
+  const contract = tab === "txt2img" ? txt2imgContract : img2imgContract
   const scriptDefaults = Object.fromEntries(scripts.map((s) => [s.id, s.defaults]))
   return {
     version: 1, tab,
     core: { owner: "core", layout: coreLayout(tab), defaults: coreDefaultValues, required: tab === "img2img" ? IMG2IMG_REQUIRED : [] },
     scripts, capabilities,
     advice: mockAdviceFor(preset, coreDefaultValues, scriptDefaults, bootstrap.options as Record<string, unknown>),
-    conflict_params: [...(tab === "txt2img" ? ["core.enable_hr"] : []), "anima.lock_cfg", "anima.lock_steps", "refiner.checkpoint", "refiner.enable", "sampler.sampler_name", "sampler.scheduler"],
+    advice_params: [...(contract.advice_params ?? []), "batch-tools.references"],
+    conflict_params: [...(contract.conflict_params ?? []), "anima.lock_cfg", "anima.lock_steps"],
   }
 }
 

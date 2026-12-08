@@ -368,14 +368,14 @@ describe("input kinds", () => {
         {
           type: "column",
           children: [
-            { type: "custom", name: "w", label: "Weights", widget: "block-weights", props: { blocks: ["IN", "OUT"] } },
+            { type: "custom", name: "w", label: "Range", widget: "range-slider", props: { minimum: 0, maximum: 1, step: 0.05 } },
             { type: "custom", name: "u", label: "Unknown", widget: "does-not-exist" },
           ],
         },
-        { w: [1, 0.5], u: [1, 2] },
+        { w: [0.2, 0.8], u: [1, 2] },
       ),
     )
-    const group = await screen.findByRole("group", { name: "Weights" }, { timeout: 5000 })
+    const group = await screen.findByRole("group", { name: "Range" }, { timeout: 5000 })
     expect(group.querySelectorAll("input[type=range]")).toHaveLength(2)
     expect(screen.getByLabelText("Unknown")).toHaveValue("[\n  1,\n  2\n]")
   })
