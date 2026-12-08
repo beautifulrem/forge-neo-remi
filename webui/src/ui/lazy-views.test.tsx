@@ -22,15 +22,15 @@ const slow = { timeout: 15_000 }
 
 describe("deferred node views", { timeout: 30_000 }, () => {
   it("show a placeholder until their code has loaded, then render at once on later mounts", async () => {
-    const { container } = renderNode({ type: "color", name: "tint", label: "Tint" }, { tint: "#ff0000" })
+    const { container } = renderNode({ type: "output", name: "result", label: "Result" }, {})
     // first render: the view's chunk is still loading
-    expect(screen.queryByLabelText("Pick a color for Tint")).toBeNull()
+    expect(screen.queryByText("No output yet")).toBeNull()
     expect(container.querySelector('[data-slot="skeleton"]')).not.toBeNull()
-    expect(await screen.findByLabelText("Pick a color for Tint", {}, slow)).toHaveAttribute("type", "color")
+    expect(await screen.findByText("No output yet", {}, slow)).toBeInTheDocument()
     cleanup()
     // loaded once: a new form renders it without the placeholder
-    renderNode({ type: "color", name: "tint", label: "Tint" }, { tint: "#00ff00" })
-    expect(screen.getByLabelText("Pick a color for Tint")).toHaveAttribute("type", "color")
+    renderNode({ type: "output", name: "result", label: "Result" }, {})
+    expect(screen.getByText("No output yet")).toBeInTheDocument()
   })
 
   // An image field's placeholder was a 160 px block where the empty field (its label over the drop
@@ -95,7 +95,17 @@ describe("deferred node views", { timeout: 30_000 }, () => {
   })
 
   it("keeps the eagerly rendered kinds synchronous", () => {
-    renderNode({ type: "toggle", name: "on", label: "Enable thing" }, { on: false })
+    renderNode(
+      {
+        type: "column",
+        children: [
+          { type: "toggle", name: "on", label: "Enable thing" },
+          { type: "color", name: "tint", label: "Tint" },
+        ],
+      },
+      { on: false, tint: "#ff0000" },
+    )
     expect(screen.getByRole("switch", { name: "Enable thing" })).toBeInTheDocument()
+    expect(screen.getByLabelText("Pick a color for Tint")).toHaveAttribute("type", "color")
   })
 })

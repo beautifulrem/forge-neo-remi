@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { declaredInOpenApi, recordFetch } from "@/test/fetch-recorder"
 import { api } from "./endpoints"
-import { ApiError, client } from "./http"
+import { ApiError, req } from "./http"
 
 type Case = {
   call: () => Promise<unknown>
@@ -297,7 +297,7 @@ describe("api endpoints", () => {
   it("uploads a file as multipart form data, named after the file", async () => {
     const fetch = recordFetch(() => ({ status: 201, body: { id: "u1" } }))
     // jsdom's File is not undici's, so the multipart body is checked before the Request encodes it
-    const post = vi.spyOn(client, "POST")
+    const post = vi.spyOn(req, "POST")
     await expect(api.upload(new File(["png"], "cat.png", { type: "image/png" }))).resolves.toEqual({ id: "u1" })
     const sent = fetch.last()
     expect({ method: sent.method, path: sent.path }).toEqual({ method: "POST", path: "/api/v2/uploads" })

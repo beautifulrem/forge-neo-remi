@@ -35,7 +35,7 @@ export const historyQuery = (query: JobsQuery) =>
     staleTime: 5_000,
   })
 
-export const importSourcesQuery = queryOptions({ queryKey: queueKeys.sources, queryFn: ({ signal }) => api.queue.importSources(signal), staleTime: 60_000 })
+export const importSourcesQuery = () => queryOptions({ queryKey: queueKeys.sources, queryFn: ({ signal }) => api.queue.importSources(signal), staleTime: 60_000 })
 
 export function useQueueStatus(enabled = true): QueueStatus | undefined {
   const status = useQuery({ ...queueStatusQuery, enabled })

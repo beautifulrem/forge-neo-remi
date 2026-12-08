@@ -21,4 +21,10 @@ export const MODAL_CENTER_CLASS =
 export const MODAL_FOOTER_CLASS =
   "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end"
 
+/**
+ * A button that sits in a row of selects (header, toolbars) wears their flat field fill. Its hover is
+ * repeated under `dark:` so it matches selects in both themes and stays flat while expanded.
+ */
+export const FIELD_BUTTON_CLASS = "rounded-sm border-transparent bg-field hover:bg-field-hover aria-expanded:bg-field dark:hover:bg-field-hover"
+
 export type PositionerAlignKeys = "align" | "alignOffset" | "side" | "sideOffset"

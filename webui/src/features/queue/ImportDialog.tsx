@@ -73,7 +73,7 @@ function Report({ report }: { report: ImportReport }) {
 
 export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation()
-  const sources = useQuery({ ...importSourcesQuery, enabled: open })
+  const sources = useQuery({ ...importSourcesQuery(), enabled: open })
   const failure = useLoadFailure(sources)
   const openRef = useRef(open)
   useEffect(() => {

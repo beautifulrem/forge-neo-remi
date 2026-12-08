@@ -9,7 +9,10 @@ import { Separator } from "@/components/ui/separator"
 import { EnabledProvider } from "./context"
 import { InactiveContext, useCondition, useFormState, useOwner } from "./hooks"
 import { Choice } from "./inputs/Choice"
+import { Color } from "./inputs/Color"
 import { Custom } from "./inputs/Custom"
+import { FileInput } from "./inputs/File"
+import { JsonInput } from "./inputs/Json"
 import { MultiChoice } from "./inputs/MultiChoice"
 import { NumberInput } from "./inputs/Number"
 import { Seed } from "./inputs/Seed"
@@ -21,9 +24,9 @@ import { Group } from "./layout/Group"
 import { Section } from "./layout/Section"
 import { cellProps } from "./layout/sizing"
 import { Slot } from "./layout/Slot"
-import { Markdown, SafeHtml } from "./RichText"
-// image, file, color and JSON inputs, tabs and outputs load when one first renders
-import { Color, FileInput, GalleryView, ImageInput, ImageListInput, JsonInput, OutputView, TabsView } from "./lazy-views"
+import { Markdown, SafeHtml } from "./rich-text"
+// heavy image, tabs and outputs views load when one first renders
+import { GalleryView, ImageInput, ImageListInput, OutputView, TabsView } from "./lazy-views"
 import { type InputNode, type InputType, isInput, type Node } from "./schema"
 
 // oxlint-disable-next-line typescript/no-explicit-any -- each entry receives its own node variant

@@ -1,9 +1,8 @@
 /**
- * HTTP transport for /api/v2: the typed client generated from the server's
- * /openapi.json (`gen/schema.d.ts`, `pnpm gen:api`) and the error mapping.
+ * HTTP transport for /api/v2: native typed fetch client backed by the generated
+ * /openapi.json (`gen/schema.d.ts`, `pnpm gen:api`) and error mapping.
  * Callers use the functions in `endpoints.ts`, never URLs.
  */
-import createClient, { type ClientPathsWithMethod, type MaybeOptionalInit, type MethodResponse } from "openapi-fetch"
 import type { RefusedValue, SentenceParams, ValidationError } from "@/ui/schema"
 import type { paths } from "./gen/schema"
 import { sessionRefused } from "./session"
@@ -62,7 +61,7 @@ export function isAbort(error: unknown): boolean {
 }
 
 /** `error`, marked as a {@link RequestError} unless it is an answer (`ApiError`), already marked or an abort. */
-export function requestFailure(error: unknown): unknown {
+function requestFailure(error: unknown): unknown {
   return error instanceof ApiError || error instanceof RequestError || isAbort(error) ? error : new RequestError(error)
 }
 
@@ -84,7 +83,7 @@ export function idempotencyKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-export type QueryValue = string | number | boolean | null | undefined
+type QueryValue = string | number | boolean | null | undefined
 export type Query = Record<string, QueryValue | readonly QueryValue[]>
 
 /** Drops unset query values (`undefined`, `null`, `""`) and encodes scalars or repeated arrays. */
@@ -117,42 +116,99 @@ async function transport(sent: Request): Promise<Response> {
   return response
 }
 
-/** The generated, path-typed client. Paths are the server's (`/api/v2/...`); `ROOT` is the base URL. */
-export const client = createClient<paths>({
-  baseUrl: typeof location === "undefined" ? ROOT : `${location.origin}${ROOT}`,
-  headers: { Accept: "application/json" },
-  fetch: transport,
-  querySerializer: (query) => encodeQuery((query ?? {}) as Query),
-})
+type HttpVerb = "get" | "post" | "put" | "patch" | "delete"
+type PathsWithMethod<M extends HttpVerb> = { [P in keyof paths]: paths[P] extends { [K in M]: unknown } ? P : never }[keyof paths]
+type Op<P extends keyof paths, M extends HttpVerb> = M extends keyof paths[P] ? paths[P][M] : never
+type ContentOf<T> = T extends { content: { "application/json": infer B } }
+  ? B
+  : T extends { content: { "multipart/form-data": infer B } }
+    ? B
+    : T extends { content: { "application/octet-stream": infer B } }
+      ? B
+      : never
+type OpParams<O> = O extends { parameters: infer P } ? P : never
+type OpBody<O> = O extends { requestBody: infer B }
+  ? ContentOf<B>
+  : O extends { requestBody?: infer B }
+    ? ContentOf<NonNullable<B>> | undefined
+    : never
+type ReqInit<O> = { signal?: AbortSignal } & ([OpParams<O>] extends [never]
+  ? { params?: never }
+  : Record<string, never> extends OpParams<O>
+    ? { params?: OpParams<O> }
+    : { params: OpParams<O> }) &
+  ([OpBody<O>] extends [never]
+    ? { body?: never }
+    : undefined extends OpBody<O>
+      ? { body?: OpBody<O> }
+      : { body: OpBody<O> })
+type OkResponse<O> = O extends { responses: infer R }
+  ? { [K in keyof R]: K extends 200 | 201 | 202 ? ContentOf<R[K]> : K extends 204 ? undefined : never }[keyof R]
+  : unknown
+type MethodFn<M extends HttpVerb> = <P extends PathsWithMethod<M>, I extends ReqInit<Op<P, M>>>(
+  url: P,
+  ...init: Record<string, never> extends I ? [I?] : [I]
+) => Promise<OkResponse<Op<P, M>>>
 
-type Result<T> = { data?: T; error?: unknown; response: Response }
-
-/** The data of a generated-client call, or an `ApiError` for any non-2xx answer. */
-export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
-  let result: Result<T>
-  try {
-    result = await call
-  } catch (error) {
-    throw requestFailure(error) // no answer, or a body that is not JSON
-  }
-  const { data, error, response } = result
-  if (!response.ok) throw new ApiError(response.status, errorMessage(response.status, error), error)
-  return data as T
+type RawInit = {
+  params?: { path?: Record<string, unknown>; query?: Query; header?: Record<string, string | null | undefined> }
+  body?: unknown
+  signal?: AbortSignal
 }
 
-type HttpVerb = "get" | "post" | "put" | "patch" | "delete"
-type UnwrapMethod<M extends HttpVerb> = <
-  P extends ClientPathsWithMethod<typeof client, M>,
-  I extends MaybeOptionalInit<paths[P], M & keyof paths[P]>,
->(
-  url: P,
-  ...init: undefined extends I ? [I?] : [I]
-) => Promise<MethodResponse<typeof client, M, P, I>>
+async function sendRequest(method: Uppercase<HttpVerb>, template: string, init?: RawInit): Promise<unknown> {
+  const pathParams = init?.params?.path
+  const resolved = pathParams
+    ? template.replace(/\{([^}]+)\}/g, (_, key: string) => encodeURIComponent(String(pathParams[key] ?? "")))
+    : template
+  const qs = init?.params?.query ? encodeQuery(init.params.query) : ""
+  const base = typeof location === "undefined" ? ROOT : `${location.origin}${ROOT}`
+  const headers = new Headers({ Accept: "application/json" })
+  for (const [k, v] of Object.entries(init?.params?.header ?? {})) {
+    if (v !== undefined && v !== null) headers.set(k, v)
+  }
+  let body: BodyInit | undefined
+  if (init?.body instanceof FormData) {
+    body = init.body
+  } else if (init?.body !== undefined) {
+    headers.set("Content-Type", "application/json")
+    body = JSON.stringify(init.body)
+  }
+  const sent = new Request(`${base}${resolved}${qs ? `?${qs}` : ""}`, { method, headers, body, signal: init?.signal })
+  let response: Response
+  try {
+    response = await transport(sent)
+  } catch (error) {
+    throw requestFailure(error)
+  }
+  if (!response.ok) {
+    let errBody: unknown
+    try {
+      const text = await response.text()
+      if (text) {
+        try {
+          errBody = JSON.parse(text)
+        } catch {
+          errBody = text
+        }
+      }
+    } catch {
+      errBody = undefined
+    }
+    throw new ApiError(response.status, errorMessage(response.status, errBody), errBody)
+  }
+  if (response.status === 204 || response.headers.get("content-length") === "0") return undefined
+  try {
+    return await response.json()
+  } catch (error) {
+    throw requestFailure(error)
+  }
+}
 
 const wrap = <M extends Uppercase<HttpVerb>>(m: M) =>
-  ((url: never, ...init: never[]) => unwrap((client[m] as (...a: unknown[]) => Promise<Result<unknown>>)(url, ...init))) as UnwrapMethod<Lowercase<M>>
+  ((url: string, init?: RawInit) => sendRequest(m, url, init)) as MethodFn<Lowercase<M>>
 
-/** Unwrapped typed client wrappers delegating to `client.GET/POST/PUT/PATCH/DELETE`. */
+/** Typed native fetch wrappers checked against generated OpenAPI `paths`. */
 export const req = { GET: wrap("GET"), POST: wrap("POST"), PUT: wrap("PUT"), PATCH: wrap("PATCH"), DELETE: wrap("DELETE") }
 
 /** A rejected value as the server sends it: `owner` and `param` are null when it names no single field. */

@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
-import { Markdown, SafeHtml } from "./RichText"
+import { Markdown, SafeHtml } from "./rich-text"
 import { safeUrl } from "./rich-text"
 
 describe("safeUrl", () => {

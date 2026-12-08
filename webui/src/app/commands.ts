@@ -3,7 +3,7 @@
  * appearance commands; pages and widgets add their own with
  * `useRegisterCommands` while mounted.
  */
-import { useEffect } from "react"
+import { type ComponentProps, type ComponentType, useEffect } from "react"
 import type { IconComponent } from "@/components/icons"
 import { create } from "zustand"
 import { isTyping } from "@/lib/keyboard"
@@ -16,7 +16,7 @@ export type Command = {
   label: string
   /** English group heading. */
   group: string
-  icon?: IconComponent
+  icon?: ComponentType<ComponentProps<IconComponent>>
   /** Extra search terms (not shown). */
   keywords?: string[]
   /** Display-only shortcut hint, e.g. "Mod+Enter". */

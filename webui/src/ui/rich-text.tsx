@@ -8,6 +8,7 @@
  * code, fenced code, links / autolinks, images, ordered / unordered lists
  * (one nesting level via indentation), block quotes and rules.
  */
+// oxlint-disable react/only-export-components -- co-locates Markdown/SafeHtml wrappers with rich-text helpers (avoids case-insensitive FS collision)
 import { createElement, Fragment, type ReactNode } from "react"
 
 const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"])
@@ -305,5 +306,22 @@ function convert(node: globalThis.Node, key: string): ReactNode {
 export function sanitizeHtml(html: string): ReactNode {
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html")
   return Array.from(doc.body.childNodes, (node, i) => convert(node, `h${i}`))
+}
+
+export function Markdown({ text, className }: { text: string; className?: string }) {
+  return <div className={className ?? "space-y-2 text-sm leading-relaxed text-foreground/90"}>{renderMarkdown(text)}</div>
+}
+
+export function SafeHtml({ html, className }: { html: string; className?: string }) {
+  return (
+    <div
+      className={
+        className ??
+        "space-y-2 text-sm leading-relaxed [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_a:hover]:decoration-2 [&_code]:font-mono [&_table]:w-full [&_td]:border [&_td]:px-2 [&_th]:border [&_th]:px-2"
+      }
+    >
+      {sanitizeHtml(html)}
+    </div>
+  )
 }
 

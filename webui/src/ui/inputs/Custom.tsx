@@ -5,8 +5,9 @@ import { ParamField } from "../Field"
 import { useFieldParam } from "../hooks"
 import type { Json, WidgetNode } from "../schema"
 import { getWidget } from "../widgets"
-// fallbacks for an unknown widget only: loaded when one is needed
-import { ImageListInput, JsonInput } from "../lazy-views"
+import { JsonInput } from "./Json"
+// fallback for an unknown image_list widget only: loaded when one is needed
+import { ImageListInput } from "../lazy-views"
 
 export function Custom({ node }: { node: WidgetNode }) {
   const field = useFieldParam<Json>(node)

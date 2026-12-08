@@ -228,7 +228,7 @@ export const api = {
   upload: (file: Blob, name = file instanceof File ? file.name : "upload") => {
     const form = new FormData()
     form.append("file", file, name)
-    // SAFETY: openapi-fetch sends FormData as-is while generated schema types multipart as `{ file: string }`.
+    // SAFETY: http.ts sends FormData as-is while generated schema types multipart as `{ file: string }`.
     return req.POST("/api/v2/uploads", { body: form as unknown as { file: string } })
   },
 

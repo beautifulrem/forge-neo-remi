@@ -1,10 +1,9 @@
 /**
- * Node views that the default views' first screen does not show: image,
- * file, color and JSON inputs, tabs and output views. txt2img has them only
- * in collapsed sections, settings not at all, so their code (with the image
- * editor's form glue and the tabs primitives) is fetched the first time one
- * renders instead of with every form (docs/remi-webui/frontend.md,
- * "Performance"). A skeleton as tall as what it stands for fills in while one
+ * Node views that the default views' first screen does not show: image
+ * inputs, tabs and output views. txt2img has them only in collapsed sections,
+ * settings not at all, so their code (with the image editor's form glue and
+ * the tabs primitives) is fetched the first time one renders instead of with
+ * every form (docs/remi-webui/frontend.md, "Performance"). A skeleton as tall as what it stands for fills in while one
  * loads (the content below must not jump when it arrives); `preloadViews()`
  * fetches them all (tests, or a view that is about to show them).
  */
@@ -93,9 +92,6 @@ export const ImageInput = deferred(
   (node: ImageNode) => <ImagePlaceholder node={node} />,
 )
 export const ImageListInput = deferred(() => import("./inputs/Image").then((m) => m.ImageListInput), "h-24 w-full rounded-lg")
-export const Color = deferred(() => import("./inputs/Color").then((m) => m.Color), "h-9 w-full rounded-md")
-export const FileInput = deferred(() => import("./inputs/File").then((m) => m.FileInput), "h-9 w-full rounded-md")
-export const JsonInput = deferred(() => import("./inputs/Json").then((m) => m.JsonInput), "h-20 w-full rounded-md")
 /** A tab's content as `TabPanel` lays it out (`TabsContent`'s text size, a column, `enabled_if`). */
 function TabContent({ tab }: { tab: TabNode }) {
   const enabled = useCondition(tab.enabled_if)

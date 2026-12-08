@@ -29,14 +29,13 @@ describe("API chunks", () => {
   afterEach(() => vi.restoreAllMocks())
 
   it("splits long lists into requests the server accepts", async () => {
-    const { client } = await import("@/api/http")
+    const { req } = await import("@/api/http")
     const { chunks } = await import("./api")
     expect(chunks([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]])
-    const post = vi.spyOn(client, "POST").mockImplementation((async (path: string, init: { body: { tags?: string[]; texts?: string[] } }) => {
-      const data = path.endsWith("/lookup")
+    const post = vi.spyOn(req, "POST").mockImplementation((async (path: string, init: { body: { tags?: string[]; texts?: string[] } }) => {
+      return path.endsWith("/lookup")
         ? { tags: Object.fromEntries(init.body.tags!.map((tag) => [tag, { category: 0, count: 1, translation: null }])) }
         : { provider: "dictionary", translations: init.body.texts!.map((text) => text.toUpperCase()) }
-      return { data, response: new Response(null, { status: 200 }) }
     }) as never)
     const tags = Array.from({ length: 1201 }, (_, i) => `tag${i}`)
     expect(Object.keys(await promptToolsApi.lookup(tags))).toHaveLength(1201)

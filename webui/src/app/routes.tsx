@@ -1,5 +1,5 @@
 /** Navigation entries and the lazily loaded page for each route. */
-import type { ComponentType } from "react"
+import { type ComponentProps, type ComponentType, useEffect, useState } from "react"
 import { retryableLazy } from "@/lib/retryable-lazy"
 import {
   FileSearch,
@@ -14,8 +14,38 @@ import {
   Sparkles,
 } from "@/components/icons"
 import type { PageInfo } from "@/api/types"
-import { pageIcon } from "./icons"
 import { type Route, routeKey } from "./router"
+
+export type NavIcon = ComponentType<ComponentProps<IconComponent>>
+
+let loadedIcons: ((name: string | null | undefined) => IconComponent) | null = null
+let iconsLoading: Promise<(name: string | null | undefined) => IconComponent> | null = null
+const loadPageIcons = () => (iconsLoading ??= import("./icons").then((m) => (loadedIcons = m.pageIcon)))
+const lazyIconCache = new Map<string, NavIcon>()
+
+function lazyPageIcon(name: string | null | undefined): NavIcon {
+  if (!name || name === "puzzle") return Puzzle
+  if (loadedIcons) return loadedIcons(name)
+  const existing = lazyIconCache.get(name)
+  if (existing) return existing
+  const LazyPageIcon: NavIcon = function LazyPageIcon(props) {
+    const [resolved, setResolved] = useState<IconComponent | null>(() => (loadedIcons ? loadedIcons(name) : null))
+    useEffect(() => {
+      if (resolved) return
+      let active = true
+      void loadPageIcons().then((lookup) => {
+        if (active) setResolved(() => lookup(name))
+      })
+      return () => {
+        active = false
+      }
+    }, [resolved])
+    const Icon = resolved ?? Puzzle
+    return <Icon {...props} />
+  }
+  lazyIconCache.set(name, LazyPageIcon)
+  return LazyPageIcon
+}
 
 type PageModule = { default: ComponentType<{ route: never }> }
 
@@ -54,7 +84,7 @@ export type NavItem = {
   id: string
   /** English label; translated at render time. */
   label: string
-  icon: IconComponent
+  icon: NavIcon
   route: Route
   group: NavGroup
   /** Shown in the mobile bottom bar. */
@@ -92,7 +122,7 @@ export function buildNav(tabs: readonly string[] | undefined, extPages: readonly
   const extensions: NavItem[] = (extPages ?? []).map((page) => ({
     id: `page:${page.id}`,
     label: page.title,
-    icon: pageIcon(page.icon),
+    icon: lazyPageIcon(page.icon),
     route: { name: "page", id: page.id },
     group: "pages",
   }))

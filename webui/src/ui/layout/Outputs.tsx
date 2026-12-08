@@ -2,7 +2,7 @@ import { CircleAlert, CircleCheck, CircleX, ImageOff, Info } from "@/components/
 import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 import { useFormState, useOwner } from "../hooks"
-import { SafeHtml } from "../RichText"
+import { SafeHtml } from "../rich-text"
 import { type ImageRef, parseStatus, type StatusTone, toImageRef } from "../image-ref"
 import { isMessage, messageText } from "../messages"
 import type { GalleryNode, OutputNode } from "../schema"
