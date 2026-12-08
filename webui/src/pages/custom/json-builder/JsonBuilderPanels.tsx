@@ -75,7 +75,7 @@ function loadCompiledPrompt(text: string, width: number, height: number) {
 }
 
 export function Section({ title, children, className, actions }: { title: string; children: ReactNode; className?: string; actions?: ReactNode }) {
-  return <InspectorPanel depth={0} title={title} actions={actions} className={cn("gap-2.5", className)}>{children}</InspectorPanel>
+  return <InspectorPanel depth={0} title={title} actions={actions} className={cn("gap-2.5", className)} headerClassName="min-h-7">{children}</InspectorPanel>
 }
 
 export function FieldLabel({ htmlFor, children }: { htmlFor: string; children: ReactNode }) {

@@ -27,6 +27,7 @@ export function InspectorPanel({
   actions,
   depth: depthProp,
   className,
+  headerClassName,
   onPaste,
   children,
 }: {
@@ -35,6 +36,7 @@ export function InspectorPanel({
   actions?: ReactNode
   depth?: number
   className?: string
+  headerClassName?: string
   onPaste?: (event: React.ClipboardEvent) => void
   children: ReactNode
 }) {
@@ -43,17 +45,20 @@ export function InspectorPanel({
   const depth = depthProp ?? contextDepth
   return (
     <section aria-labelledby={id} onPaste={onPaste} className={cn("flex min-w-0 flex-col gap-3", panelClass(depth), className)}>
-      <div className={cn("flex gap-2", description ? "items-start gap-3" : "min-h-8 items-center")}>
-        {description ? (
+      {description ? (
+        <div className={cn("flex items-start gap-3", headerClassName)}>
           <div className="min-w-0 flex-1">
             <h2 id={id} className={panelTitleClass(depth)}>{title}</h2>
             <p className="text-[0.8rem] text-muted-foreground">{description}</p>
           </div>
-        ) : (
+          {actions}
+        </div>
+      ) : (
+        <div className={cn("flex min-h-8 items-center gap-2", headerClassName)}>
           <h2 id={id} className={panelTitleClass(depth)}>{title}</h2>
-        )}
-        {actions ? <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div> : null}
-      </div>
+          {actions ? <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div> : null}
+        </div>
+      )}
       {children}
     </section>
   )
