@@ -6,6 +6,7 @@
  * server's source code (GNU AGPL v3 section 13: whoever reaches the server
  * is offered it, signed in or not).
  */
+import { Dialog } from "@base-ui/react/dialog"
 import { ExternalLink, LogIn } from "@/components/icons"
 import { type FormEvent, useEffect, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -16,6 +17,7 @@ import { useWs } from "@/api/ws"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { renderModalPopup } from "@/components/ui/modal-inert"
 import { Spinner } from "@/components/ui/spinner"
 import { signInError } from "./session-actions"
 import { documentTitle } from "@/app/route-title"
@@ -121,19 +123,28 @@ export function SignInScreen() {
   )
 }
 
-/** The session ended while the app was open: the form over it, then everything is refetched. */
+/** The session ended while the app was open: modal dialog over it, then everything is refetched. */
 export function SignInDialog() {
   const { t } = useTranslation()
   return (
-    <div role="dialog" aria-modal="true" aria-label={t("Sign in")} className="fixed inset-0 z-[100] grid place-items-center bg-background p-4">
-      <SignInForm
-        expired
-        onSignedIn={(user) => {
-          useSession.setState({ state: "signed-in", user })
-          void queryClient.invalidateQueries()
-          useWs.getState().connect()
-        }}
-      />
-    </div>
+    <Dialog.Root open modal onOpenChange={() => {}}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-[100] bg-background" />
+        <Dialog.Popup
+          render={renderModalPopup}
+          aria-label={t("Sign in")}
+          className="fixed inset-0 z-[100] grid place-items-center bg-background p-4 outline-none"
+        >
+          <SignInForm
+            expired
+            onSignedIn={(user) => {
+              useSession.setState({ state: "signed-in", user })
+              void queryClient.invalidateQueries()
+              useWs.getState().connect()
+            }}
+          />
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }

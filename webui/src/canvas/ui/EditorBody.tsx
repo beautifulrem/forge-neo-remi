@@ -1,4 +1,4 @@
-/** One view of an editor document: Konva surface, brush cursor, toolbars, staging overlay, hotkeys, and drop/paste. */
+/** One view of an editor document: canvas surface, brush cursor, toolbars, staging overlay, hotkeys, and drop/paste. */
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Loader2 } from "@/components/icons"
@@ -113,6 +113,7 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   const staging = useCanvasStaging((s) => s.sessions[editor.docKey] ?? null)
   const stagedCandidate = staging ? (staging.candidates[staging.index] ?? null) : null
   const accent = useAppearance((s) => s.accent)
+  const theme = useAppearance((s) => s.theme)
   const hasImage = useDocValue(doc, (d) => d.hasImage)
   const width = useDocValue(doc, (d) => d.width)
   const height = useDocValue(doc, (d) => d.height)
@@ -232,14 +233,14 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
     })
     interactionRef.current = interaction
 
-    let sized = false
+    let prevSize: { width: number; height: number } | null = null
     const observer = new ResizeObserver(() => {
       const box = viewport()
       if (box.width === 0 || box.height === 0) return
-      const before = { width: renderer.element.clientWidth, height: renderer.element.clientHeight }
+      const before = prevSize
+      prevSize = box
       renderer.setSize(box.width, box.height)
-      if (!sized || autoFit) {
-        sized = true
+      if (!before || autoFit) {
         fit()
         return
       }
@@ -272,7 +273,7 @@ export function EditorBody({ doc, editor, screenBrush, plainColor, toolbarAlways
   useEffect(() => {
     const color = cssToHex(getComputedStyle(rootRef.current ?? document.documentElement).getPropertyValue("--primary").trim())
     if (color) rendererRef.current?.setAccent(color)
-  }, [accent, hasImage])
+  }, [accent, theme, hasImage])
 
   const inpaint = editor.inpaint ?? null
   const scaleBy = editor.frame?.scale ?? null

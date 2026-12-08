@@ -200,7 +200,7 @@ export function ModulesChecklist({
       ) : models.isPending ? (
         // a first load: the list is not empty yet, it is on its way
         <p role="status" className="px-2 py-3 text-center text-sm text-muted-foreground">{t("Loading…")}</p>
-      ) : (showSize ? modules.length === 0 : rows.length === 0) ? (
+      ) : rows.length === 0 ? (
         <p className="px-2 py-3 text-center text-sm text-muted-foreground">{t("No modules found")}</p>
       ) : null}
     </div>

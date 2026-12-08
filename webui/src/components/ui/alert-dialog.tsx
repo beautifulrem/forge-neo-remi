@@ -2,10 +2,14 @@ import * as React from "react"
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
-import { renderModalPopup } from "@/components/ui/modal-inert"
+import { ModalRootContext, renderModalPopup } from "@/components/ui/modal-inert"
 import { MODAL_CENTER_CLASS, MODAL_FOOTER_CLASS, MODAL_OVERLAY_CLASS } from "./popup-styles"
 
-export const AlertDialog = (props: AlertDialogPrimitive.Root.Props) => <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
+export const AlertDialog = (props: AlertDialogPrimitive.Root.Props) => (
+  <ModalRootContext value={true}>
+    <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
+  </ModalRootContext>
+)
 
 export function AlertDialogContent({ className, size = "default", ...props }: Omit<AlertDialogPrimitive.Popup.Props, "render"> & { size?: "default" | "sm" }) {
   return (

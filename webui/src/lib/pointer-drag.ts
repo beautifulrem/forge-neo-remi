@@ -15,14 +15,19 @@ export function startPointerDrag(
   target.setPointerCapture?.(pointerId)
   const previousCursor = cursor ? document.body.style.cursor : undefined
   if (cursor) document.body.style.cursor = cursor
+  let ended = false
   const finish = () => {
+    if (ended) return
+    ended = true
     target.removeEventListener("pointermove", onMove)
     target.removeEventListener("pointerup", finish)
     target.removeEventListener("pointercancel", finish)
+    target.removeEventListener("lostpointercapture", finish)
     if (previousCursor !== undefined) document.body.style.cursor = previousCursor
     onEnd?.()
   }
   target.addEventListener("pointermove", onMove)
   target.addEventListener("pointerup", finish)
   target.addEventListener("pointercancel", finish)
+  target.addEventListener("lostpointercapture", finish)
 }

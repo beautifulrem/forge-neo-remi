@@ -154,6 +154,25 @@ export default function GalleryPage() {
 
   const toSend = (item: GalleryItem) => ({ fileId: item.id, width: item.width, height: item.height })
   const selectedItems = selectedIds.map((id) => byId.get(id)).filter((i): i is GalleryItem => Boolean(i))
+  const gridCtx = useRef({ selection, order, fetchNextPage: list.fetchNextPage })
+  useEffect(() => {
+    gridCtx.current = { selection, order, fetchNextPage: list.fetchNextPage }
+  })
+  const handleLoadMore = () => {
+    void gridCtx.current.fetchNextPage()
+  }
+  const handleActivate = (item: GalleryItem, e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
+    const { selection: cur, order: ids } = gridCtx.current
+    if (cur.ids.size > 0 || e.ctrlKey || e.metaKey || e.shiftKey) setSelection(select(cur, ids, item.id, modeOf(e)))
+    else setViewing(item.id)
+  }
+  const handleToggleSelect = (item: GalleryItem, e: { shiftKey: boolean }) => {
+    const { selection: cur, order: ids } = gridCtx.current
+    setSelection(select(cur, ids, item.id, modeOf({ ...e, ctrlKey: false, metaKey: false })))
+  }
+  const handleStar = (item: GalleryItem) => {
+    void starOutputs([item.id], !item.starred)
+  }
 
   let body: React.ReactNode
   if (failure) {
@@ -191,13 +210,10 @@ export default function GalleryPage() {
         hasMore={list.hasNextPage}
         loadingMore={list.isFetchingNextPage}
         loadFailed={list.isFetchNextPageError}
-        onLoadMore={() => void list.fetchNextPage()}
-        onActivate={(item, e) => {
-          if (selection.ids.size > 0 || e.ctrlKey || e.metaKey || e.shiftKey) setSelection(select(selection, order, item.id, modeOf(e)))
-          else setViewing(item.id)
-        }}
-        onToggleSelect={(item, e) => setSelection(select(selection, order, item.id, modeOf({ ...e, ctrlKey: false, metaKey: false })))}
-        onStar={(item) => void starOutputs([item.id], !item.starred)}
+        onLoadMore={handleLoadMore}
+        onActivate={handleActivate}
+        onToggleSelect={handleToggleSelect}
+        onStar={handleStar}
       />
     )
   }

@@ -153,6 +153,7 @@ export class EditorDocument {
     this.cancelStroke()
     this.image = image
     this.imageId = id
+    if (this.sampleRaster) disposeRaster(this.sampleRaster)
     this.sampleRaster = null
     if (resized) {
       for (const layer of this.layers.values()) {
@@ -617,6 +618,7 @@ export class EditorDocument {
   dispose() {
     this.cancelStroke()
     for (const layer of this.layers.values()) {
+      layer.sync.adopt(null)
       layer.sync.dispose()
       disposeRaster(layer.raster)
     }

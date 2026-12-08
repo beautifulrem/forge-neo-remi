@@ -96,18 +96,20 @@ export function HistoryGrid({ onOpen, orientation = "grid", className }: { onOpe
           return (
             <div
               key={row.key}
+              role="none"
               className="absolute top-0 left-0 flex"
               style={strip ? { transform: `translateX(${row.start}px)`, height: STRIP_CELL_PX } : { transform: `translateY(${row.start}px)`, width: "100%", gap: GAP_PX }}
             >
-              {rowItems.map((item) => {
+              {rowItems.map((item, col) => {
                 const selected = item.key === current
+                const itemIndex = strip ? row.index : row.index * columns + col
                 return (
                   <div
                     key={item.key}
                     id={optionId(item.key)}
                     role="option"
                     aria-selected={selected}
-                    aria-label={t("Result {{index}}, {{tab}}", { index: items.indexOf(item) + 1, tab: item.tab })}
+                    aria-label={t("Result {{index}}, {{tab}}", { index: itemIndex + 1, tab: item.tab })}
                     onClick={() => {
                       useSession.getState().select(item.key)
                       useSession.getState().setFollow(false)

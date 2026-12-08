@@ -59,17 +59,36 @@ export function formatBytes(bytes: number | null | undefined): string | null {
   return `${value >= 100 || exponent === 0 ? Math.round(value) : value.toFixed(1)} ${units[exponent]}`
 }
 
+/** Optimistically writes options into `keys.app`, rolling back patched keys on failure. */
+export function patchOptionsOptimistic(patch: Record<string, unknown>): Promise<unknown> {
+  void queryClient.cancelQueries({ queryKey: keys.app }) // an older answer must not flick the picker back
+  const before = queryClient.getQueryData<Bootstrap>(keys.app)?.options as Record<string, unknown> | undefined
+  const previous = before ? Object.fromEntries(Object.keys(patch).map((k) => [k, before[k]])) : null
+  queryClient.setQueryData<Bootstrap>(keys.app, (data) => (data ? { ...data, options: { ...data.options, ...patch } } : data))
+  return api
+    .patchOptions(patch)
+    .catch((error: unknown) => {
+      if (previous) {
+        queryClient.setQueryData<Bootstrap>(keys.app, (data) => {
+          if (!data) return data
+          const opts = { ...(data.options as Record<string, unknown>) }
+          for (const [k, v] of Object.entries(previous)) {
+            if (opts[k] === patch[k]) opts[k] = v
+          }
+          return { ...data, options: opts as Bootstrap["options"] }
+        })
+      }
+      toast.error(t("Could not change the model settings"), { description: failureText(error) })
+      throw error
+    })
+    .finally(() => void queryClient.invalidateQueries({ queryKey: keys.app }))
+}
+
 /** Writes one option with `PATCH /options`, showing the new value at once. */
 export function useOptionWrite<T>(key: string) {
   return useMutation({
     mutationKey: ["option", key],
-    mutationFn: (value: T) => api.patchOptions({ [key]: value }),
-    onMutate: async (value: T) => {
-      await queryClient.cancelQueries({ queryKey: keys.app }) // an older answer must not flick the picker back
-      queryClient.setQueryData<Bootstrap>(keys.app, (data) => (data ? { ...data, options: { ...data.options, [key]: value } } : data))
-    },
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: keys.app }),
-    onError: (error) => toast.error(t("Could not change the model settings"), { description: failureText(error) }),
+    mutationFn: (value: T) => patchOptionsOptimistic({ [key]: value }),
   })
 }
 
@@ -81,13 +100,7 @@ export function useOptionWrite<T>(key: string) {
 export function writeModules(next: readonly string[]) {
   const current = clientOption("forge_additional_modules").map(fileName)
   if (next.length === current.length && next.every((name, i) => name === current[i])) return
-  const key = MODEL_OPTION_KEYS.modules
-  void queryClient.cancelQueries({ queryKey: keys.app }) // an older answer must not flick the picker back
-  queryClient.setQueryData<Bootstrap>(keys.app, (data) => (data ? { ...data, options: { ...data.options, [key]: [...next] } } : data))
-  void api
-    .patchOptions({ [key]: next })
-    .catch((error: unknown) => toast.error(t("Could not change the model settings"), { description: failureText(error) }))
-    .finally(() => void queryClient.invalidateQueries({ queryKey: keys.app }))
+  void patchOptionsOptimistic({ [MODEL_OPTION_KEYS.modules]: [...next] }).catch(() => {})
 }
 
 /** The generation form the preset's form patch applies to: the one on screen, else txt2img. */

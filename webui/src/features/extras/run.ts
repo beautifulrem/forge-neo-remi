@@ -13,7 +13,6 @@ import { keys, queryClient } from "@/api/queries"
 import type { Job, JobOutput, TabSchema } from "@/api/types"
 import { onWsEvent } from "@/api/ws"
 import { submitTabJob } from "@/features/progress/submit-job"
-import { t } from "@/i18n"
 import type { RefusedValue } from "@/ui/schema"
 import { bestEffortStorage, isRecord, isText, keepEntries, mergeTyped } from "@/lib/persist"
 import { sessionIsOwn } from "@/lib/tab-identity"
@@ -200,11 +199,19 @@ export async function resyncExtras(): Promise<void> {
       try {
         job = await api.jobs.get(id)
       } catch (error) {
-        if (error instanceof ApiError && error.status === 404) finishExtras({ jobId: id, outputs: [], error: t("The job is gone") })
+        // Raw catalog key: `jobErrorText` translates it in the current UI language at render time.
+        if (error instanceof ApiError && error.status === 404) finishExtras({ jobId: id, outputs: [], error: "The job is gone" })
         return
       }
       if (job.status === "queued" || job.status === "running") return
-      finishExtras({ jobId: id, outputs: job.outputs, infotext: job.infotext, error: job.status === "failed" ? (job.error ?? undefined) : undefined })
+      const errors = job.status === "failed" ? fieldMessages(job.errors) : []
+      finishExtras({
+        jobId: id,
+        outputs: job.outputs,
+        infotext: job.infotext,
+        error: job.status === "failed" ? (job.error ?? undefined) : undefined,
+        ...(errors.length ? { errors } : {}),
+      })
     }),
   )
 }

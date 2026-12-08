@@ -242,6 +242,8 @@ const OWN_EDGE = ["popover-content"]
 const FILLS_THE_SCREEN = [
   // the image viewer covers the whole window: there is no page beside it for an edge to divide it from
   { file: "features/lightbox/Lightbox.tsx", look: "fixed inset-0" },
+  // the expired-session sign-in dialog covers the whole window over the inert app
+  { file: "features/auth/SignIn.tsx", look: "fixed inset-0" },
 ]
 
 /** The app's floating surfaces whose edge is their shadow alone (frontend.md), by slot, with the files that draw them. */

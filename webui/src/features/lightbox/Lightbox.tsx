@@ -1,6 +1,6 @@
 /** Full-screen image viewer over session results: wheel/pinch zoom, pan, keyboard/gamepad/swipe navigation, and live preview. */
 import { Dialog } from "@base-ui/react/dialog"
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from "react"
+import { type CSSProperties, type ReactNode, useCallback, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useClientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
@@ -64,9 +64,9 @@ export function Lightbox({ open, onOpenChange, items, current, onNavigate, live,
     setViewport(node)
   }, [])
   const viewportSize = useElementSize(viewport)
-  const [natural, setNatural] = useState<Size | null>(null)
-  const [view, setView] = useState<ViewState>({ scale: 1, x: 0, y: 0 })
-  const [tiled, setTiled] = useState(false)
+  const [loaded, setLoaded] = useState<{ key: string | undefined; size: Size } | null>(null)
+  const [viewOverride, setViewOverride] = useState<{ key: string | null; view: ViewState } | null>(null)
+  const [tiledKey, setTiledKey] = useState<string | undefined>(undefined)
   const [backdrop, setBackdrop] = useState<BackdropMode>("checker")
   const pointers = useRef(new Map<number, Point>())
   const gesture = useRef<{ view: ViewState; from: Map<number, Point> } | null>(null)
@@ -75,20 +75,18 @@ export function Lightbox({ open, onOpenChange, items, current, onNavigate, live,
   const index = Math.max(0, items.findIndex((i) => i.key === current))
   const item = items[index] ?? null
   const src = live ?? (item ? api.fileUrl(item.fileId) : null)
+  const imageKey = live ? "live" : item?.key
+  const natural = loaded && loaded.key === imageKey ? loaded.size : null
+  const viewKey = natural && viewportSize.width > 0 ? `${imageKey}:${natural.width}x${natural.height}:${viewportSize.width}x${viewportSize.height}` : null
+  const view = viewOverride?.key === viewKey ? viewOverride.view : natural && viewportSize.width > 0 ? initialView(natural, viewportSize, zoomedByDefault) : { scale: 1, x: 0, y: 0 }
+  const setView = (next: ViewState) => setViewOverride({ key: viewKey, view: next })
+  const tiled = tiledKey === imageKey
+  const setTiled = (next: boolean | ((v: boolean) => boolean)) => {
+    const on = typeof next === "function" ? next(tiled) : next
+    setTiledKey(on ? imageKey : undefined)
+  }
   const fitted = natural ? fitScale(natural, viewportSize) : 1
   const isFitted = Math.abs(view.scale - fitted) < 1e-3
-
-  const imageKey = live ? "live" : item?.key
-  useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect
-    setNatural(null)
-    setTiled(false)
-  }, [imageKey])
-  useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect
-    if (natural && viewportSize.width > 0) setView(initialView(natural, viewportSize, zoomedByDefault))
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [natural, viewportSize.width, viewportSize.height])
 
   const go = (delta: number) => {
     if (items.length === 0 || live) return
@@ -241,7 +239,9 @@ export function Lightbox({ open, onOpenChange, items, current, onNavigate, live,
                   draggable={false}
                   onLoad={(e) => {
                     const { naturalWidth: width, naturalHeight: height } = e.currentTarget
-                    setNatural((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }))
+                    setLoaded((prev) =>
+                      prev && prev.key === imageKey && prev.size.width === width && prev.size.height === height ? prev : { key: imageKey, size: { width, height } },
+                    )
                   }}
                   className={cn("absolute top-1/2 left-1/2 max-w-none origin-center", (tiled || !natural) && "opacity-0")}
                   style={{ width: natural?.width, height: natural?.height, transform, imageRendering: view.scale > 2 ? "pixelated" : undefined }}

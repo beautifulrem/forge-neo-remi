@@ -178,15 +178,21 @@ async function loadServer(locale: string): Promise<Record<string, string> | null
   }
 }
 
+let cancelOnlineRetry: (() => void) | null = null
+
 /**
  * Asks for `locale` again once its chrome catalog may load: the browser back online, or a failed
  * load retried ("Try again"). Only while it is still the language asked for last (`call`).
  */
 function retryLater(call: number, locale: string) {
+  cancelOnlineRetry?.()
   const retry = () => {
     window.removeEventListener("online", retry)
+    if (cancelOnlineRetry === cleanup) cancelOnlineRetry = null
     if (call === activation) void activateLocale(locale)
   }
+  const cleanup = () => window.removeEventListener("online", retry)
+  cancelOnlineRetry = cleanup
   window.addEventListener("online", retry)
   retryWithFailedLoads(retry)
 }
@@ -196,6 +202,8 @@ function retryLater(call: number, locale: string) {
  * cannot be fetched, the language stays as it is and is asked for again later (`retryLater`).
  */
 export async function activateLocale(locale: string): Promise<void> {
+  cancelOnlineRetry?.()
+  cancelOnlineRetry = null
   const call = ++activation
   const lng = languageTag(locale)
   if (lng !== DEFAULT_LOCALE && !loaded.has(lng)) {

@@ -116,6 +116,7 @@ export function Timeline(props: Props) {
         }}
         onPointerUp={() => (dragging.current = null)}
         onPointerCancel={() => (dragging.current = null)}
+        onLostPointerCapture={() => (dragging.current = null)}
         onKeyDown={(event) => onKeyDown(event, name)}
       >
         {name === "peak" ? (

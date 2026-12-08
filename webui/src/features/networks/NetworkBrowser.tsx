@@ -29,6 +29,8 @@ import { Tabs, TabsTrigger } from "@/components/ui/tabs"
 import { PRESSED_TINT_CLASS, Toggle } from "@/components/ui/toggle"
 import { errorText, failureText } from "@/features/errors/error-text"
 import { presetLabel } from "@/features/model-bar/model-options"
+import { isTyping } from "@/lib/keyboard"
+import { modalOpen } from "@/lib/modal-open"
 import { retryableLazy } from "@/lib/retryable-lazy"
 import { useActionMutation } from "@/lib/use-action-mutation"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
@@ -193,6 +195,14 @@ export function NetworkBrowser({ surface, form, toolbarEnd, tabsEnd, toastOnAppl
     written.current = debounced
     if (debounced !== useNetworksUi.getState().surfaces[surface].query) update(surface, { query: debounced })
   }, [debounced, surface, update])
+  const [prevQuery, setPrevQuery] = useState(state.query)
+  if (state.query !== prevQuery) {
+    setPrevQuery(state.query)
+    if (state.query !== search) setSearch(state.query)
+  }
+  useEffect(() => {
+    written.current = state.query
+  }, [state.query])
 
   const query = state.query.trim().replace(/\s+/g, " ")
   const folder = state.folder[kindId] ?? ""
@@ -262,7 +272,7 @@ export function NetworkBrowser({ surface, form, toolbarEnd, tabsEnd, toastOnAppl
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return
-    if ((event.target as HTMLElement).closest("input, textarea, [contenteditable=true]")) return
+    if (modalOpen() || isTyping(event.target)) return
     event.preventDefault()
     searchRef.current?.focus()
   }

@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
 import { pendingWrite } from "@/ui/pending-writes"
 import { describeFile, imageFiles, previewUrlOf, uploadFile, useUploadInfo } from "@/ui/uploads"
 import type { LayerKind } from "../core/modes"
-import { getDocument, loadImage } from "../engine/registry"
+import { disposeDocument, getDocument, loadImage } from "../engine/registry"
 import { type StagedCandidate, useCanvasStaging } from "../state/staging"
 import type { ImageEditorProps } from "../types"
 import { EditorBody } from "./EditorBody"
@@ -25,6 +25,10 @@ const errorText = (error: unknown) =>
 export default function Editor(props: ImageEditorProps) {
   const { t } = useTranslation()
   const doc = getDocument(props.docKey, props.pendingKey)
+  useEffect(() => {
+    if (!props.disposeOnUnmount) return
+    return () => disposeDocument(props.docKey)
+  }, [props.docKey, props.disposeOnUnmount])
   const screenBrush = useClientOption("forge_canvas_consistent_brush")
   const plain = useClientOption("forge_canvas_plain")
   const plainColor = useClientOption("forge_canvas_plain_color")
@@ -103,18 +107,23 @@ export default function Editor(props: ImageEditorProps) {
     }
   }, [doc, ready, layerValues, t])
 
+  const bgSeq = useRef(0)
+
   const uploadBackground = (file: File) => {
+    const seq = ++bgSeq.current
     const write = async () => {
       setUploading((n) => n + 1)
       try {
         const info = await uploadFile(file)
         const image = await loadImage(info.url ?? api.fileUrl(info.id))
+        if (seq !== bgSeq.current) return
         const size = { width: image.naturalWidth, height: image.naturalHeight }
         await doc.flush().catch(() => {})
+        if (seq !== bgSeq.current) return
         doc.setBackground(image, size, info.id)
         await handlers.current.onImageChange?.({ id: info.id, ...size })
       } catch (error) {
-        showToast("error", t("Upload failed"), errorText(error))
+        if (seq === bgSeq.current) showToast("error", t("Upload failed"), errorText(error))
       } finally {
         setUploading((n) => n - 1)
       }
@@ -144,7 +153,9 @@ export default function Editor(props: ImageEditorProps) {
   }
 
   const onRemove = async () => {
+    const seq = ++bgSeq.current
     await doc.flush().catch(() => {})
+    if (seq !== bgSeq.current) return
     doc.setBackground(null, { width: 0, height: 0 }, null)
     handlers.current.onImageChange?.(null)
   }
@@ -155,18 +166,21 @@ export default function Editor(props: ImageEditorProps) {
   }
 
   const onAcceptStaged = async (candidate: StagedCandidate) => {
+    const seq = ++bgSeq.current
     setUploading((n) => n + 1)
     try {
       const image = await loadImage(previewUrlOf(candidate.fileId) ?? api.fileUrl(candidate.fileId))
+      if (seq !== bgSeq.current) return
       const size = { width: image.naturalWidth, height: image.naturalHeight }
       describeFile(candidate.fileId, size)
       await doc.flush().catch(() => {})
+      if (seq !== bgSeq.current) return
       doc.setBackground(image, size, candidate.fileId)
       useCanvasStaging.getState().discardAll(props.docKey)
       handlers.current.onImageChange?.({ id: candidate.fileId, ...size })
       showToast("success", t("Accepted candidate as new base layer"))
     } catch (error) {
-      showToast("error", t("Could not load the image"), errorText(error))
+      if (seq === bgSeq.current) showToast("error", t("Could not load the image"), errorText(error))
     } finally {
       setUploading((n) => n - 1)
     }

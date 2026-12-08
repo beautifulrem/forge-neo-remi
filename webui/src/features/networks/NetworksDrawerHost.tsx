@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
 import { renderFailureText } from "@/features/errors/error-text"
+import { modalOpen } from "@/lib/modal-open"
 import { retryableLazy, retryFailedLoads } from "@/lib/retryable-lazy"
 import { cn } from "@/lib/utils"
 import { useTrackPromptFocus } from "./prompt-focus"
@@ -68,8 +69,7 @@ export function NetworksDrawerHost() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!isNetworksShortcut(event) || event.repeat || event.isComposing) return
-      const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]')
-      if ([...dialogs].some((d) => !d.closest(`#${DRAWER_ID}`))) return
+      if (modalOpen()) return
       event.preventDefault()
       const next = !useNetworksUi.getState().drawerOpen
       toggleNetworksDrawer(next)

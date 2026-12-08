@@ -1,4 +1,4 @@
-/** Public props of the image editor (no Konva here: importing types is free). */
+/** Public props of the image editor (importing types is free). */
 import type { Size } from "./core/geometry"
 import type { LayerKind } from "./core/modes"
 
@@ -13,11 +13,10 @@ export type EditorLayer = {
 }
 
 export type ImageEditorProps = {
-  /**
-   * Identity of the editor's document: layers and undo history survive
-   * remounts under the same key (e.g. `"img2img"`, `"controlnet-0-input"`).
-   */
+  /** Identity of the editor's document: layers and undo history survive remounts under the same key. */
   docKey: string
+  /** Release the document's rasters and history when this editor unmounts (transient previews). */
+  disposeOnUnmount?: boolean
   /** The form id whose submit waits for this editor's uploads (`ui/pending-writes`). */
   pendingKey?: string
   /** Background image upload id. */

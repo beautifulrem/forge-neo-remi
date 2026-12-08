@@ -34,12 +34,18 @@ export function walk(node: Node | null | undefined, visit: (node: Node) => void)
   for (const child of childrenOf(node)) walk(child, visit)
 }
 
-/** Input nodes of a subtree, in declaration order. */
-export function inputsIn(node: Node | null | undefined): InputNode[] {
+const inputsCache = new WeakMap<Node, readonly InputNode[]>()
+
+/** Input nodes of a subtree, in declaration order (memoized per layout node). */
+export function inputsIn(node: Node | null | undefined): readonly InputNode[] {
+  if (!node) return []
+  const cached = inputsCache.get(node)
+  if (cached) return cached
   const found: InputNode[] = []
   walk(node, (n) => {
     if (isInput(n)) found.push(n)
   })
+  inputsCache.set(node, found)
   return found
 }
 

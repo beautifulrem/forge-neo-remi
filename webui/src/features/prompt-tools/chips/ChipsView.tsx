@@ -62,7 +62,12 @@ function ChipEditor({ doc, index, info, translation, config, setValue, close }: 
     setDraft(next)
     pending.current = () => setValue(setChipWeight(doc, index, round2(Math.max(-5, Math.min(5, next)))))
   }
-  const applyText = () => { if (text.trim() !== chip.text) setValue(setChipText(doc, index, text)) }
+  const applyText = () => {
+    if (text.trim() !== chip.text) {
+      pending.current = null
+      setValue(setChipText(doc, index, text))
+    }
+  }
   const category = categoryName(config.tags.source, info?.category, i18n.language)
 
   const favorite = async () => {
@@ -115,7 +120,7 @@ function ChipEditor({ doc, index, info, translation, config, setValue, close }: 
       ) : null}
       <div className="flex items-center gap-1 border-t pt-2">
         {config.tools.comments && canToggle(chip) ? (
-          <Button variant="ghost" size="sm" onClick={() => setValue(toggleChip(doc, index))}>
+          <Button variant="ghost" size="sm" onClick={() => { pending.current = null; setValue(toggleChip(doc, index)) }}>
             {chip.disabled ? <Eye /> : <EyeOff />}
             {chip.disabled ? t("Enable") : t("Disable")}
           </Button>
@@ -125,7 +130,7 @@ function ChipEditor({ doc, index, info, translation, config, setValue, close }: 
             <Star />{t("Favorite")}
           </Button>
         ) : null}
-        <Button variant="ghost" size="sm" className="ml-auto text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/20" onClick={() => { close(); setValue(removeChip(doc, index)) }}>
+        <Button variant="ghost" size="sm" className="ml-auto text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/20" onClick={() => { pending.current = null; close(); setValue(removeChip(doc, index)) }}>
           <Trash2 />{t("Delete")}
         </Button>
       </div>
@@ -365,24 +370,30 @@ export default function ChipsView({ value, setValue, label, disabled, editor, co
         onPointerCancel={() => { press.current = null; setDrag(null) }}
         className={cn("flex min-h-16 flex-wrap content-start items-start gap-1 rounded-sm border border-transparent bg-field p-1.5 transition-colors", drag && "cursor-grabbing", disabled && "pointer-events-none opacity-60")}
       >
-        {doc.chips.map((chip, index) => {
-          const key = displayText(chip.text)
-          return (
-            <ChipItem
-              key={index} chip={chip} index={index} info={chip.kind === "tag" ? lookup.data?.[key] : undefined}
-              translation={chip.kind === "tag" ? (lookup.data?.[key]?.translation ?? translated.data?.[key] ?? undefined) : undefined}
-              config={config} focused={index === focusIndex} dragging={drag?.from === index}
-              dropBefore={drag !== null && drag.drop === index && drag.from !== index && drag.from + 1 !== index}
-              disabled={disabled} open={editing === index}
-              onOpenChange={(open) => { if (!open || !justDragged.current) setEditing(open ? index : null) }}
-              onKeyDown={onKeyDown(index)}
-              onPointerDown={(e) => { if (!disabled && e.button === 0) press.current = { index, x: e.clientX, y: e.clientY, pointer: e.pointerId } }}
-              onFocus={() => setFocus(index)}
-              register={(node) => { nodes.current[index] = node }}
-              doc={doc} setValue={setValue}
-            />
-          )
-        })}
+        {(() => {
+          const seen = new Map<string, number>()
+          return doc.chips.map((chip, index) => {
+            const key = displayText(chip.text)
+            const base = `${chip.kind}:${chip.text}`
+            const occ = seen.get(base) ?? 0
+            seen.set(base, occ + 1)
+            return (
+              <ChipItem
+                key={`${base}:${occ}`} chip={chip} index={index} info={chip.kind === "tag" ? lookup.data?.[key] : undefined}
+                translation={chip.kind === "tag" ? (lookup.data?.[key]?.translation ?? translated.data?.[key] ?? undefined) : undefined}
+                config={config} focused={index === focusIndex} dragging={drag?.from === index}
+                dropBefore={drag !== null && drag.drop === index && drag.from !== index && drag.from + 1 !== index}
+                disabled={disabled} open={editing === index}
+                onOpenChange={(open) => { if (!open || !justDragged.current) setEditing(open ? index : null) }}
+                onKeyDown={onKeyDown(index)}
+                onPointerDown={(e) => { if (!disabled && e.button === 0) press.current = { index, x: e.clientX, y: e.clientY, pointer: e.pointerId } }}
+                onFocus={() => setFocus(index)}
+                register={(node) => { nodes.current[index] = node }}
+                doc={doc} setValue={setValue}
+              />
+            )
+          })
+        })()}
         {drag !== null && drag.drop === count && drag.from !== count - 1 ? <li aria-hidden className="h-6 w-0.5 self-center rounded-full bg-primary" /> : null}
         <li className="min-w-32 flex-1">
           <AddTags doc={doc} setValue={setValue} disabled={disabled} empty={count === 0} config={config} kind={kind} />

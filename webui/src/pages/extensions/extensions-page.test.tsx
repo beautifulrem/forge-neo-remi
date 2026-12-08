@@ -109,7 +109,7 @@ describe("extensions page", { timeout: 20_000 }, () => {
     fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }))
     // Disabled and built-in extensions are skipped.
     await waitFor(() => expect(check).toHaveBeenCalledTimes(1))
-    expect(check).toHaveBeenCalledWith("tagger")
+    expect(check).toHaveBeenCalledWith("tagger", expect.any(AbortSignal))
     expect(await screen.findByText("Update available")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("checkbox", { name: "Update" }))
     expect(await screen.findByText("0 switched, 1 to update")).toBeInTheDocument()

@@ -7,6 +7,7 @@ import { validationErrors } from "@/api/http"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { failureText, validationMessage } from "@/features/errors/error-text"
+import { useAbortable } from "@/lib/use-abortable"
 import type { FieldMessage } from "@/ui/schema"
 import { type ImportPlan, planImport } from "./settings-model"
 import { editorValues, stageValues, useSettingsEditor } from "./settings-store"
@@ -17,27 +18,29 @@ export function ImportDialog({ open, onOpenChange, onStaged }: { open: boolean; 
   const { t, i18n } = useTranslation()
   const inputId = useId()
   const [checked, setChecked] = useState<Checked | null>(null)
-  const [failed, setFailed] = useState<{ error: unknown } | null>(null)
-  const [busy, setBusy] = useState(false)
-  const reset = () => { setChecked(null); setFailed(null) }
+  const { busy, failed, clearError, run } = useAbortable<Checked>(open)
+  const reset = () => { setChecked(null); clearError() }
 
-  const read = async (file: File) => {
+  const read = (file: File) => {
     reset()
-    setBusy(true)
-    try {
-      const { inputs } = useSettingsEditor.getState()
-      const editable = new Set([...inputs].filter(([, n]) => n.enabled_if !== false && !n.locked).map(([k]) => k))
-      const plan = planImport(await file.text(), editorValues(), editable)
-      const rejected: Record<string, FieldMessage> = {}
-      if (Object.keys(plan.changes).length) {
-        try { await api.validateOptions(plan.changes) } catch (err) {
-          const errs = validationErrors(err)
-          if (!errs) throw err
-          for (const item of errs) rejected[item.param] = item
+    void run(
+      async (signal) => {
+        const { inputs } = useSettingsEditor.getState()
+        const editable = new Set([...inputs].filter(([, n]) => n.enabled_if !== false && !n.locked).map(([k]) => k))
+        const plan = planImport(await file.text(), editorValues(), editable)
+        const rejected: Record<string, FieldMessage> = {}
+        if (Object.keys(plan.changes).length) {
+          try { await api.validateOptions(plan.changes, signal) } catch (err) {
+            if (signal.aborted) throw err
+            const errs = validationErrors(err)
+            if (!errs) throw err
+            for (const item of errs) rejected[item.param] = item
+          }
         }
-      }
-      setChecked({ plan, rejected })
-    } catch (error) { setFailed({ error }) } finally { setBusy(false) }
+        return { plan, rejected }
+      },
+      setChecked,
+    )
   }
 
   const valid = checked ? Object.entries(checked.plan.changes).filter(([k]) => !Object.hasOwn(checked.rejected, k)) : []

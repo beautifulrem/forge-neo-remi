@@ -299,6 +299,33 @@ describe("LayerSync", () => {
     expect(commit).not.toHaveBeenCalled()
     expect(sync.value).toBe("external")
   })
+
+  it("cancels scheduled idle callbacks and drops in-flight commits on dispose", async () => {
+    vi.useFakeTimers()
+    let idleCb: (() => void) | null = null
+    const cancel = vi.fn(() => { idleCb = null })
+    const win = globalThis as unknown as { requestIdleCallback?: (fn: () => void) => number; cancelIdleCallback?: (id: number) => void }
+    const origReq = win.requestIdleCallback
+    const origCancel = win.cancelIdleCallback
+    win.requestIdleCallback = (fn) => { idleCb = fn; return 77 }
+    win.cancelIdleCallback = cancel
+    try {
+      const upload = vi.fn(async () => "id-1")
+      const sync = new LayerSync(deps(() => new Uint8ClampedArray([1, 2, 3, 255]), upload))
+      const commit = vi.fn()
+      sync.bind(commit)
+      sync.touch()
+      await vi.advanceTimersByTimeAsync(120)
+      expect(idleCb).not.toBeNull()
+      sync.dispose()
+      expect(cancel).toHaveBeenCalledWith(77)
+      expect(upload).not.toHaveBeenCalled()
+      expect(commit).not.toHaveBeenCalled()
+    } finally {
+      win.requestIdleCallback = origReq
+      win.cancelIdleCallback = origCancel
+    }
+  })
 })
 
 describe("upload cache", () => {

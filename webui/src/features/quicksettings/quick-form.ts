@@ -52,18 +52,25 @@ export function createQuickForm(write: Writer = (values) => api.patchOptions(val
     const values = store.getState().values[QUICK_OWNER] ?? {}
     const changes = Object.fromEntries(nodes.filter((node) => !jsonEqual(values[node.name], saved[node.name])).map((node) => [node.name, values[node.name]]))
     if (Object.keys(changes).length === 0) return
-    const previous = saved
+    const previous = Object.fromEntries(Object.keys(changes).map((key) => [key, saved[key]]))
     saved = { ...saved, ...changes }
     try {
       await write(changes)
       void queryClient.invalidateQueries({ queryKey: keys.options })
       void queryClient.invalidateQueries({ queryKey: keys.app })
     } catch (error) {
-      saved = previous
-      const reverted = Object.fromEntries(Object.keys(changes).map((key) => [key, previous[key]]))
-      loading = true
-      store.getState().setValues(QUICK_OWNER, reverted, { quiet: true })
-      loading = false
+      saved = { ...saved, ...previous }
+      const latest = store.getState().values[QUICK_OWNER] ?? {}
+      const reverted = Object.fromEntries(
+        Object.keys(changes)
+          .filter((key) => jsonEqual(latest[key], changes[key]))
+          .map((key) => [key, previous[key]]),
+      )
+      if (Object.keys(reverted).length > 0) {
+        loading = true
+        store.getState().setValues(QUICK_OWNER, reverted, { quiet: true })
+        loading = false
+      }
       const errors = validationErrors(error)
       if (errors) store.getState().setErrors(errors.map((e) => ({ ...e, owner: QUICK_OWNER })))
       toast.error(t("Could not change the setting"), { description: failureText(error) })

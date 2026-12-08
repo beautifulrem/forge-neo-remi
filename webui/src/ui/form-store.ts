@@ -207,11 +207,15 @@ const storage = createJSONStorage<Persisted>(() => draftStorage())
 
 export const draftKey = (formId: string) => `remi-form:${formId}`
 
-/** Every store created in this session (upload previews check them for references). */
-const liveStores = new Set<FormStore>()
+/** Every live store created in this session (upload previews check them for references). */
+const liveStores = new Set<WeakRef<FormStore>>()
 
-export function allFormStores(): Iterable<FormStore> {
-  return liveStores
+export function* allFormStores(): Iterable<FormStore> {
+  for (const ref of liveStores) {
+    const store = ref.deref()
+    if (store) yield store
+    else liveStores.delete(ref)
+  }
 }
 
 export function createFormStore(formId: string, { persistDrafts = true } = {}): FormStore {
@@ -408,7 +412,7 @@ export function createFormStore(formId: string, { persistDrafts = true } = {}): 
         }),
       )
     : createStore<FormState & FormActions>()(initializer)
-  liveStores.add(store)
+  liveStores.add(new WeakRef(store))
   return store
 }
 

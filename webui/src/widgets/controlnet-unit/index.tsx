@@ -251,7 +251,7 @@ export default function ControlNetUnitWidget({ value, onChange, props, disabled,
                   <X aria-hidden />
                 </Button>
               </div>
-              <ImageEditor docKey={`${doc}:preview`} image={unit.generated_image} noUpload noScribble height={256} label={tw("Preprocessor preview")} />
+              <ImageEditor docKey={`${doc}:preview`} disposeOnUnmount image={unit.generated_image} noUpload noScribble height={256} label={tw("Preprocessor preview")} />
             </div>
           ) : null}
 

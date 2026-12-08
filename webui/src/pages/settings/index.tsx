@@ -57,7 +57,7 @@ function useShortcuts(onApply: () => void, search: RefObject<HTMLInputElement | 
         if (!modalOpen()) onApply()
         return
       }
-      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable=true], .cm-editor")) {
+      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !modalOpen() && !(e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable=true], .cm-editor")) {
         e.preventDefault()
         search.current?.focus()
         search.current?.select()

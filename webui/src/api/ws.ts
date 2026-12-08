@@ -187,17 +187,23 @@ export const useWs = create<WsState>()((set, get) => {
       const from = epoch
       // Decoded first, then shown with the step's progress in one frame (api/paint-batch).
       const release = holdPaint()
-      for (const listener of frameListeners) listener({ jobSeq: frame.jobSeq, step: frame.step })
-      void decoded(url).then(() => {
-        paintBatch(() => {
-          if (from !== epoch || order < shown) URL.revokeObjectURL(url)
-          else {
-            shown = order
-            setPreview({ jobSeq: frame.jobSeq, step: frame.step, url })
-          }
-        })
+      try {
+        for (const listener of frameListeners) listener({ jobSeq: frame.jobSeq, step: frame.step })
+      } catch (error) {
         release()
-      })
+        throw error
+      }
+      void decoded(url)
+        .then(() => {
+          paintBatch(() => {
+            if (from !== epoch || order < shown) URL.revokeObjectURL(url)
+            else {
+              shown = order
+              setPreview({ jobSeq: frame.jobSeq, step: frame.step, url })
+            }
+          })
+        })
+        .finally(release)
     } catch (error) {
       if (error instanceof FrameError) console.warn("[ws]", error.message)
       else throw error
@@ -281,6 +287,7 @@ export const useWs = create<WsState>()((set, get) => {
     socket = ws
     ws.binaryType = "arraybuffer"
     ws.onopen = () => {
+      if (socket !== ws) return
       set({ status: "open", attempt: 0 })
       const hello: WsClientMessage = { type: "hello", features: [...CLIENT_FEATURES], visible: pageVisible() }
       try {
@@ -292,6 +299,7 @@ export const useWs = create<WsState>()((set, get) => {
       scheduleHeartbeat(ws)
     }
     ws.onmessage = (ev) => {
+      if (socket !== ws) return
       scheduleHeartbeat(ws)
       if (typeof ev.data === "string") handleText(ev.data)
       else if (ev.data instanceof ArrayBuffer) handleBinary(ev.data)

@@ -1,6 +1,6 @@
 /** Single stage card in `PipelineBuilder`: enable toggle, inline cache/run status, parameter fields, and reorder/rerun actions. */
 import { ArrowDown, ArrowUp, CircleCheck, CircleX, ClipboardPaste, RotateCw, Trash2 } from "@/components/icons"
-import { type ComponentProps, useState } from "react"
+import { type ComponentProps, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import { Button } from "@/components/ui/button"
@@ -65,6 +65,7 @@ export function PipelineStageCard({
   onUpdate, onPullFromForm, onRerunFromStage, onMoveEarlier, onMoveLater, onRemove,
 }: PipelineStageCardProps) {
   const { t, i18n } = useTranslation()
+  const pupId = useId()
   const enabled = stage.enabled !== false
   const core = stage.core ?? {}
   const sampler = stage.scripts?.sampler ?? {}
@@ -109,10 +110,10 @@ export function PipelineStageCard({
           </label>
         ) : null}
         {stage.kind === "prompt_upsample" ? (
-          <label className="flex flex-col gap-1">
-            <span className="text-[0.6875rem] font-medium text-muted-foreground">{t("PUP mode")}</span>
-            <OptionSelect size="sm" options={pupModeItems} value={String(stage.config?.mode ?? "auto")} disabled={!enabled} onValueChange={(mode) => onUpdate((p) => ({ ...p, config: { ...p.config, mode } }))} />
-          </label>
+          <div className="flex flex-col gap-1">
+            <span id={pupId} className="text-[0.6875rem] font-medium text-muted-foreground">{t("PUP mode")}</span>
+            <OptionSelect aria-labelledby={pupId} size="sm" options={pupModeItems} value={String(stage.config?.mode ?? "auto")} disabled={!enabled} onValueChange={(mode) => onUpdate((p) => ({ ...p, config: { ...p.config, mode } }))} />
+          </div>
         ) : null}
         {stage.kind === "generate" ? (
           <div className="grid grid-cols-2 gap-2">

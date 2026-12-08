@@ -9,7 +9,7 @@ import { bootstrapQuery, keys, queryClient } from "@/api/queries"
 import type { Bootstrap, NetworkItem, NetworkKind, NetworkMeta } from "@/api/types"
 import { failureText } from "@/features/errors/error-text"
 import { copyText } from "@/features/gallery/files"
-import { checkpointLabel, fileName, MODEL_OPTION_KEYS, presetLabel, writeModules } from "@/features/model-bar/model-options"
+import { checkpointLabel, fileName, MODEL_OPTION_KEYS, patchOptionsOptimistic, presetLabel, writeModules } from "@/features/model-bar/model-options"
 import { t } from "@/i18n"
 import { isInPrompt } from "./prompt-insert"
 import { planInsertion, readPrompts, useFormPrompts, writePrompts } from "./prompt-target"
@@ -111,8 +111,7 @@ export function useNetworkSettings() {
 export function selectCheckpoint(title: string, modules: readonly string[] = []) {
   const patch: Record<string, unknown> = { [MODEL_OPTION_KEYS.checkpoint]: title }
   if (modules.length) patch[MODEL_OPTION_KEYS.modules] = [...modules]
-  queryClient.setQueryData<Bootstrap>(keys.app, (d) => (d ? { ...d, options: { ...d.options, ...patch } } : d))
-  void api.patchOptions(patch).catch((e: unknown) => toast.error(t("Could not change the model settings"), { description: failureText(e) })).finally(() => void queryClient.invalidateQueries({ queryKey: keys.app }))
+  void patchOptionsOptimistic(patch).catch(() => {})
 }
 
 export function toggleModule(name: string): boolean {

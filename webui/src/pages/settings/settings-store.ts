@@ -108,6 +108,7 @@ export async function applyChanges(): Promise<ApplyResult> {
   } catch (err) {
     const errors = (validationErrors(err) ?? []).filter((e) => e.owner === SETTINGS_OWNER)
     useSettingsEditor.setState((s) => ({ saved: { ...s.saved, ...prev } }))
+    queryClient.setQueryData<SettingsSchema>(keys.options, (d) => (d ? { ...d, values: { ...d.values, ...(prev as SettingsSchema["values"]) } } : d))
     if (errors.length) settingsForm.getState().setErrors(errors.map((e) => ({ ...e, owner: SETTINGS_OWNER })))
     return { applied: [], errors, message: errors.length ? validationText(errors) : failureText(err) }
   } finally {

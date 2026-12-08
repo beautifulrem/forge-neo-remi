@@ -125,7 +125,7 @@ function SourceImages({ binding }: { binding: EditorBinding }) {
   const layers = useModeLayers(binding)
   const source = useUploader()
   const mask = useUploader()
-  const { formId } = useForm()
+  const { formId, store } = useForm()
   const image = useFormState((s) => (s.values.core?.[binding.background] as string | null | undefined) ?? null)
   const imageError = fieldErrorText(useFormState((s) => s.errors.core?.[binding.background]), i18n.language)
   const active = layers.active
@@ -168,7 +168,13 @@ function SourceImages({ binding }: { binding: EditorBinding }) {
           mask
           emptyText={t("White (or opaque) areas are redrawn")}
           busy={mask.busy}
-          onFile={(file) => uploadTo(mask, file, (id) => { setCoreValues({ [active.param]: id }); if (layerValue) releaseUpload(layerValue) })}
+          onFile={(file) =>
+            uploadTo(mask, file, (id) => {
+              const prev = store.getState().values.core?.[active.param]
+              setCoreValues({ [active.param]: id })
+              if (typeof prev === "string" && prev !== id) releaseUpload(prev)
+            })
+          }
           onRemove={() => { setCoreValues({ [active.param]: null }); if (layerValue) releaseUpload(layerValue) }}
         />
       ) : active ? (

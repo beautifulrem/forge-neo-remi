@@ -81,7 +81,8 @@ export function ResultActions({ item, tab, tone, removable = true, upscalable = 
           <DropdownMenuItem
             onClick={() => {
               if (!item) return
-              void saveResults(useSession.getState().items.filter((o) => o.jobId === item.jobId).map((o) => o.fileId), true)
+              const siblings = item.jobId ? useSession.getState().items.filter((o) => o.jobId === item.jobId).map((o) => o.fileId) : []
+              void saveResults(siblings.length > 0 ? siblings : [item.fileId], true)
             }}
           >
             <FileArchive />

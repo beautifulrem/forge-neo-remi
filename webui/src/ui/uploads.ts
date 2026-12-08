@@ -72,7 +72,7 @@ export function detectAlphaFromBytes(bytes: Uint8Array): boolean {
 async function detectFileAlpha(file: File): Promise<boolean> {
   if (file.type !== "image/png" && file.type !== "image/webp" && !/\.(png|webp)$/i.test(file.name)) return false
   try {
-    const slice = file.slice(0, 256)
+    const slice = file.slice(0, 4096)
     const buffer = typeof slice.arrayBuffer === "function" ? await slice.arrayBuffer() : null
     return buffer ? detectAlphaFromBytes(new Uint8Array(buffer)) : false
   } catch {

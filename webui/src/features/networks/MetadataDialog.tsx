@@ -4,7 +4,7 @@
  * sidecar fields and checkpoint preferred VAE / text encoders.
  */
 import { useQuery } from "@tanstack/react-query"
-import { clientOption } from "@/api/app-options"
+import { useClientOption } from "@/api/app-options"
 import { ChevronDown, Copy, Dices, Save } from "@/components/icons"
 import { type ReactNode, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -186,7 +186,7 @@ function Field({ id, label, info, span, children }: { id: string; label: string;
 
 export function PreferredModules({ id, value, onChange }: { id: string; value: string[]; onChange: (next: string[]) => void }) {
   const { t } = useTranslation()
-  const current = clientOption("forge_additional_modules").map(fileName)
+  const current = useClientOption("forge_additional_modules").map(fileName)
   return (
     <div className="flex flex-col gap-1.5 sm:col-span-2">
       <div className="flex items-center gap-2">

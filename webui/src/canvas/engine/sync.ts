@@ -50,13 +50,20 @@ export type SyncDeps = {
   busy?: () => boolean
 }
 
-type IdleWindow = { requestIdleCallback?: (fn: () => void, options?: { timeout: number }) => number }
+type IdleWindow = {
+  requestIdleCallback?: (fn: () => void, options?: { timeout: number }) => number
+  cancelIdleCallback?: (id: number) => void
+}
 
-/** Runs `fn` when the main thread is idle (an export reads and hashes the whole layer). */
-function whenIdle(fn: () => void) {
-  const idle = (globalThis as IdleWindow).requestIdleCallback
-  if (idle) idle(fn, { timeout: 1000 })
-  else fn()
+/** Runs `fn` when the main thread is idle (an export reads and hashes the whole layer); returns a cancel handle. */
+function whenIdle(fn: () => void): () => void {
+  const win = globalThis as IdleWindow
+  if (win.requestIdleCallback) {
+    const id = win.requestIdleCallback(fn, { timeout: 1000 })
+    return () => win.cancelIdleCallback?.(id)
+  }
+  fn()
+  return () => {}
 }
 
 export class LayerSync {
@@ -66,6 +73,8 @@ export class LayerSync {
   private synced = 0
   private id: string | null = null
   private timer: ReturnType<typeof setTimeout> | undefined
+  private cancelIdle: (() => void) | null = null
+  private disposed = false
   private running: Promise<void> | null = null
   private commitFn: (id: string | null) => void = () => {}
   private errorFn: (error: unknown) => void = () => {}
@@ -103,22 +112,33 @@ export class LayerSync {
 
   /** The content changed by an edit: schedule an export. */
   touch() {
+    if (this.disposed) return
     this.version++
     this.schedule()
     this.emit()
   }
 
-  private schedule() {
+  private clearScheduled() {
     clearTimeout(this.timer)
-    this.timer = setTimeout(
-      () =>
-        whenIdle(() => {
-          // Painting again: wait for the pause after this stroke.
-          if (this.deps.busy?.()) this.schedule()
-          else if (this.pending) void this.run().catch(this.errorFn)
-        }),
-      this.deps.delay ?? 600,
-    )
+    this.timer = undefined
+    this.cancelIdle?.()
+    this.cancelIdle = null
+  }
+
+  private schedule() {
+    this.clearScheduled()
+    if (this.disposed) return
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      if (this.disposed) return
+      this.cancelIdle = whenIdle(() => {
+        this.cancelIdle = null
+        if (this.disposed) return
+        // Painting again: wait for the pause after this stroke.
+        if (this.deps.busy?.()) this.schedule()
+        else if (this.pending) void this.run().catch(this.errorFn)
+      })
+    }, this.deps.delay ?? 600)
   }
 
   /**
@@ -126,7 +146,7 @@ export class LayerSync {
    * `null`): nothing to upload, pending edits are dropped.
    */
   adopt(id: string | null) {
-    clearTimeout(this.timer)
+    this.clearScheduled()
     this.version++
     this.synced = this.version
     this.id = id
@@ -135,12 +155,14 @@ export class LayerSync {
 
   /** Exports now and resolves once the committed value matches the content. */
   async flush(): Promise<void> {
-    clearTimeout(this.timer)
+    this.clearScheduled()
+    if (this.disposed) return
     await this.run()
   }
 
   dispose() {
-    clearTimeout(this.timer)
+    this.disposed = true
+    this.clearScheduled()
     this.listeners.clear()
   }
 
@@ -157,7 +179,7 @@ export class LayerSync {
   }
 
   private async loop() {
-    while (this.synced !== this.version) {
+    while (this.synced !== this.version && !this.disposed) {
       const version = this.version
       const png = await this.deps.png()
       let id: string | null = null
@@ -170,6 +192,7 @@ export class LayerSync {
           this.deps.cache.set(hash, id)
         }
       }
+      if (this.disposed) return
       // Adopted (replaced from outside) meanwhile: that value wins.
       if (this.synced > version) continue
       this.synced = version

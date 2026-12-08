@@ -132,13 +132,17 @@ describe("update checks", () => {
     expect(progress.at(-1)).toBe(5)
   })
 
-  it("stops scheduling when aborted", async () => {
+  it("stops scheduling when aborted and does not record abort errors as failures", async () => {
     const controller = new AbortController()
     const check = vi.fn(async (name: string) => {
-      if (name === "b") controller.abort()
+      if (name === "b") {
+        controller.abort()
+        throw new DOMException("Aborted", "AbortError")
+      }
     })
-    await runChecks(["a", "b", "c", "d"], check, { concurrency: 1, signal: controller.signal })
+    const failed = await runChecks(["a", "b", "c", "d"], check, { concurrency: 1, signal: controller.signal })
     expect(check.mock.calls.map(([name]) => name)).toEqual(["a", "b"])
+    expect(failed).toEqual([])
   })
 })
 

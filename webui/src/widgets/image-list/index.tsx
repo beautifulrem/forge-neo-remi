@@ -187,7 +187,7 @@ export default function ImageListWidget({ value, onChange, props, disabled, id, 
                   <span aria-hidden className="pointer-events-none absolute right-1 bottom-1 rounded-xs bg-background/75 p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/thumb:opacity-100">
                     <GripVertical className="size-3" />
                   </span>
-                  <Button variant="secondary" size="icon-xs" tabIndex={-1} aria-hidden title={tw("Remove image {{n}}", { n: index + 1 })} disabled={disabled} onClick={(e) => { e.stopPropagation(); remove(index) }} className="absolute top-1 right-1 opacity-0 group-hover/thumb:opacity-100 [@media(hover:none)]:opacity-100">
+                  <Button variant="secondary" size="icon-xs" tabIndex={-1} aria-hidden onMouseDown={(e) => e.preventDefault()} title={tw("Remove image {{n}}", { n: index + 1 })} disabled={disabled} onClick={(e) => { e.stopPropagation(); remove(index) }} className="absolute top-1 right-1 opacity-0 group-hover/thumb:opacity-100 [@media(hover:none)]:opacity-100">
                     <X />
                   </Button>
                 </li>

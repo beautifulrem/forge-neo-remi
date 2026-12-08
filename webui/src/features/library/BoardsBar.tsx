@@ -19,6 +19,7 @@ import { errorText } from "@/features/errors/error-text"
 import { ON_BACKDROP } from "@/features/lightbox/tone"
 import { sendToReferenceWithFeedback } from "@/features/send-to/result-actions"
 import type { SendItem } from "@/features/send-to/send-to"
+import { rovingIndex } from "@/lib/keyboard"
 import { useActionMutation } from "@/lib/use-action-mutation"
 import { cn } from "@/lib/utils"
 import { refreshGallery } from "./cache"
@@ -78,22 +79,44 @@ export function BoardsBar({ activeItems, count, total, failed = false }: { activ
     error: t("Could not delete board"),
   })
 
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const tabIds = [null, ...boards.map((b) => b.id)]
+  const onTabKeyDown = (index: number, e: React.KeyboardEvent) => {
+    const next = rovingIndex(e.key, index, tabIds.length, "horizontal", true)
+    if (next === null) return
+    e.preventDefault()
+    tabRefs.current[next]?.focus()
+    setView({ boardId: tabIds[next] ?? null })
+  }
+
   return (
     <div className="flex h-8 items-center gap-2 border-b border-border bg-background px-3">
       <FadeStrip role="tablist" aria-label={t("Boards")} className="-mx-1 flex min-w-0 flex-1 items-stretch gap-1 px-1 *:shrink-0">
-        <button type="button" role="tab" aria-selected={boardId === null} onClick={() => setView({ boardId: null })} className={TAB_CLS(boardId === null)}>
+        <button
+          ref={(el) => { tabRefs.current[0] = el }}
+          type="button"
+          role="tab"
+          tabIndex={boardId === null ? 0 : -1}
+          aria-selected={boardId === null}
+          onClick={() => setView({ boardId: null })}
+          onKeyDown={(e) => onTabKeyDown(0, e)}
+          className={TAB_CLS(boardId === null)}
+        >
           {t("All boards")}
         </button>
-        {boards.map((board) => {
+        {boards.map((board, index) => {
           const selected = boardId === board.id
           return (
             <button
+              ref={(el) => { tabRefs.current[index + 1] = el }}
               key={board.id}
               type="button"
               role="tab"
+              tabIndex={selected ? 0 : -1}
               aria-selected={selected}
               title={board.description || board.name}
               onClick={() => setView({ boardId: selected ? null : board.id })}
+              onKeyDown={(e) => onTabKeyDown(index + 1, e)}
               className={cn(TAB_CLS(selected), "max-w-48")}
             >
               <span title={board.name} className="truncate">{board.name}</span>
@@ -238,23 +261,23 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
   const boards = boardsList.data ?? []
 
   const mutateItems = useActionMutation({
-    mutationFn: async ({ board, remove }: { board: Board; remove?: boolean }) => {
-      await (remove ? api.boards.removeItems : api.boards.addItems)(board.id, fileIds)
-      return { board, remove }
+    mutationFn: async ({ board, ids, remove }: { board: Board; ids: readonly string[]; remove?: boolean }) => {
+      await (remove ? api.boards.removeItems : api.boards.addItems)(board.id, ids)
+      return { board, remove, count: ids.length }
     },
     onSuccess: () => { refreshBoards(); refreshGallery(); setOpen(false) },
-    success: ({ board, remove }) => remove ? t("Removed from “{{name}}”", { name: board.name }) : t("Added {{count}} images to “{{name}}”", { count: fileIds.length, name: board.name }),
+    success: ({ board, remove, count }) => remove ? t("Removed from “{{name}}”", { name: board.name }) : t("Added {{count}} images to “{{name}}”", { count, name: board.name }),
     error: t("Could not update board items"),
   })
 
   const createAndAssign = useActionMutation({
-    mutationFn: async (name: string) => {
+    mutationFn: async ({ name, ids }: { name: string; ids: readonly string[] }) => {
       const board = await api.boards.create({ name })
-      await api.boards.addItems(board.id, fileIds)
-      return board
+      await api.boards.addItems(board.id, ids)
+      return { board, count: ids.length }
     },
     onSuccess: () => { refreshBoards(); refreshGallery(); setQuickName(""); setOpen(false) },
-    success: (board) => t("Added {{count}} images to “{{name}}”", { count: fileIds.length, name: board.name }),
+    success: ({ board, count }) => t("Added {{count}} images to “{{name}}”", { count, name: board.name }),
     error: t("Could not create board"),
     errorMap: { 409: t("A board with this name already exists.") },
   })
@@ -282,7 +305,7 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
                   <button
                     type="button"
                     disabled={mutateItems.isPending}
-                    onClick={() => mutateItems.mutate({ board })}
+                    onClick={() => mutateItems.mutate({ board, ids: [...fileIds] })}
                     className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-focus-ring"
                   >
                     <Folder className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -305,7 +328,7 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
               size="sm"
               className="h-7 justify-start px-2 text-xs text-destructive hover:text-destructive"
               disabled={mutateItems.isPending}
-              onClick={() => mutateItems.mutate({ board: activeBoard, remove: true })}
+              onClick={() => mutateItems.mutate({ board: activeBoard, ids: [...fileIds], remove: true })}
             >
               <Trash2 className="size-3.5" aria-hidden />
               {t("Remove from “{{name}}”", { name: activeBoard.name })}
@@ -316,7 +339,7 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
             onSubmit={(e) => {
               e.preventDefault()
               const name = quickName.trim()
-              if (name && !createAndAssign.isPending) createAndAssign.mutate(name)
+              if (name && !createAndAssign.isPending) createAndAssign.mutate({ name, ids: [...fileIds] })
             }}
           >
             <Input value={quickName} onChange={(e) => setQuickName(e.target.value)} placeholder={t("New board")} aria-label={t("New board")} className="h-7 flex-1 text-xs" />

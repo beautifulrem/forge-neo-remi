@@ -45,13 +45,13 @@ export function StyleEditorDialog({ open, onOpenChange, currentPrompts, initial 
   }
 
   const save = useMutation({
-    mutationFn: () => api.styles.save({ ...draft, name: draft.name.trim() }),
-    onSuccess: (saved) => { refreshStyles(); toast.success(t("Style “{{name}}” saved", { name: saved?.name ?? draft.name })) },
+    mutationFn: (style: PromptStyle) => api.styles.save(style),
+    onSuccess: (saved, style) => { refreshStyles(); toast.success(t("Style “{{name}}” saved", { name: saved?.name ?? style.name })) },
     onError: (err) => toast.error(t("Could not save the style"), { description: failureText(err) }),
   })
   const remove = useMutation({
-    mutationFn: () => api.styles.remove(draft.name),
-    onSuccess: () => { refreshStyles(); toast.success(t("Style “{{name}}” deleted", { name: draft.name })); setEdited({ name: "", prompt: "", negative_prompt: "" }) },
+    mutationFn: (name: string) => api.styles.remove(name),
+    onSuccess: (_data, name) => { refreshStyles(); toast.success(t("Style “{{name}}” deleted", { name })); setEdited({ name: "", prompt: "", negative_prompt: "" }) },
     onError: (err) => toast.error(t("Could not delete the style"), { description: failureText(err) }),
   })
 
@@ -74,7 +74,7 @@ export function StyleEditorDialog({ open, onOpenChange, currentPrompts, initial 
             ) : (
               <div className="flex flex-col gap-3">
                 <div className="flex flex-col gap-1.5">
-                  <label id={`${id}-name`} className="text-[0.8rem] font-medium">{t("Style", { context: "prompt" })}</label>
+                  <span id={`${id}-name`} className="text-[0.8rem] font-medium">{t("Style", { context: "prompt" })}</span>
                   <SearchSelect
                     aria-labelledby={`${id}-name`}
                     options={styles.data.map((s) => ({ value: s.name, label: s.name }))}
@@ -104,12 +104,12 @@ export function StyleEditorDialog({ open, onOpenChange, currentPrompts, initial 
             </Button>
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
               <Button variant="outline" disabled={!existing || remove.isPending} onClick={() => setConfirmDelete(true)}><Trash2 />{t("Delete")}</Button>
-              <Button disabled={!styles.data || styles.isFetching || !draft.name.trim() || !dirty || save.isPending} onClick={() => save.mutate()}><Save />{t("Save")}</Button>
+              <Button disabled={!styles.data || styles.isFetching || !draft.name.trim() || !dirty || save.isPending} onClick={() => save.mutate({ ...draft, name: draft.name.trim() })}><Save />{t("Save")}</Button>
             </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <ConfirmDialogView open={confirmDelete} onOpenChange={setConfirmDelete} title={t("Delete style “{{name}}”?", { name: draft.name })} description={t("The style is removed from styles.csv.")} confirmLabel={t("Delete")} destructive onConfirm={() => { setConfirmDelete(false); remove.mutate() }} />
+      <ConfirmDialogView open={confirmDelete} onOpenChange={setConfirmDelete} title={t("Delete style “{{name}}”?", { name: draft.name })} description={t("The style is removed from styles.csv.")} confirmLabel={t("Delete")} destructive onConfirm={() => { setConfirmDelete(false); remove.mutate(draft.name) }} />
     </>
   )
 }

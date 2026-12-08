@@ -14,7 +14,7 @@ export function FileInput({ node }: { node: FileNode }) {
   const { id, param, label, disabled, t } = field
   const hintId = `${id}-hint`
   const { upload, busy } = useUploader()
-  const { formId } = useForm()
+  const { formId, store } = useForm()
   const value = typeof param.value === "string" ? param.value : null
   const uploaded = useUploadInfo(value)
 
@@ -23,8 +23,9 @@ export function FileInput({ node }: { node: FileNode }) {
     pendingWrite(formId, async () => {
       const [first] = await upload(files.slice(0, 1))
       if (!first) return
+      const prev = store.getState().values[param.owner]?.[node.name]
       param.setValue(first.id)
-      if (value) releaseUpload(value)
+      if (typeof prev === "string" && prev !== first.id) releaseUpload(prev)
     })
 
   return (

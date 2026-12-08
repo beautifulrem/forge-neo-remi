@@ -199,7 +199,7 @@ export function InstalledView() {
     if (res.busy) return
     if (!res.total) toast.info(t("No user extensions to check"), { description: t("Only enabled extensions installed from a Git repository are checked; built-in ones update with the WebUI.") })
     else if (res.failed.length) toast.warning(t("{{count}} extensions could not be checked", { count: res.failed.length }), { description: res.failed.join(", ") })
-    else if (res.checked > 0) toast.success(res.available > 0 ? t("{{count}} updates available", { count: res.available }) : t("Everything is up to date"))
+    else if (!res.cancelled && res.checked > 0) toast.success(res.available > 0 ? t("{{count}} updates available", { count: res.available }) : t("Everything is up to date"))
   }
 
   if (failure) return <LoadFailed error={failure.error} retrying={failure.retrying} message={adminErrorMessage(failure.error, t)} onRetry={() => void list.refetch()} />

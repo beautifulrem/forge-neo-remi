@@ -275,13 +275,13 @@ export const api = {
     remove: (name: string) => req.DELETE("/api/v2/styles/{name}", by({ name })),
   },
 
-  validateOptions: (values: Record<string, unknown>) => req.POST("/api/v2/options/validate", { body: values }),
+  validateOptions: (values: Record<string, unknown>, signal?: AbortSignal) => req.POST("/api/v2/options/validate", { body: values, signal }),
 
   extensions: {
     list: (signal?: AbortSignal) => req.GET("/api/v2/extensions", { signal }),
     diagnostics: (signal?: AbortSignal) => req.GET("/api/v2/extensions/diagnostics", { signal }),
     configure: (body: { disabled?: string[]; disable_all?: "none" | "extra" | "all" }) => req.PATCH("/api/v2/extensions", { body }),
-    check: (name: string) => req.POST("/api/v2/extensions/{name}/check", by({ name })),
+    check: (name: string, signal?: AbortSignal) => req.POST("/api/v2/extensions/{name}/check", by({ name }, signal)),
     update: (names: string[]) => req.POST("/api/v2/extensions/update", { body: { names } }),
     install: (body: { url: string; branch?: string | null; dirname?: string | null }) => req.POST("/api/v2/extensions/install", { body }),
     uninstall: (name: string) => req.DELETE("/api/v2/extensions/{name}", by({ name })),

@@ -53,7 +53,7 @@ function UploadImageInput({ node }: { node: ImageNode }) {
   const { id, param, label, disabled, t } = field
   const hintId = `${id}-hint`
   const { upload, busy } = useUploader()
-  const { formId } = useForm()
+  const { formId, store } = useForm()
   const value = typeof param.value === "string" ? param.value : null
 
   // a submit pressed while it uploads (Extras' Process) waits for the image
@@ -61,8 +61,9 @@ function UploadImageInput({ node }: { node: ImageNode }) {
     pendingWrite(formId, async () => {
       const [first] = await upload(imageFiles(files))
       if (!first) return
+      const prev = store.getState().values[param.owner]?.[node.name]
       param.setValue(first.id)
-      if (value) releaseUpload(value)
+      if (typeof prev === "string" && prev !== first.id) releaseUpload(prev)
     })
   // A paste with no image field hovered or focused goes to the first empty one on screen.
   usePasteTarget(!disabled, { element: () => document.getElementById(id), empty: () => !value, deliver: (files) => void onFiles(files) })
@@ -127,14 +128,17 @@ export function ImageListInput({ node }: { node: ImageListNode }) {
   const { id, param, label, disabled, t } = field
   const hintId = `${id}-hint`
   const { upload, busy } = useUploader()
-  const { formId } = useForm()
+  const { formId, store } = useForm()
   const ids = Array.isArray(param.value) ? param.value : []
 
   // a submit pressed while they upload (Extras' Process) waits for the images
   const onFiles = (files: File[]) =>
     pendingWrite(formId, async () => {
       const uploaded = await upload(imageFiles(files))
-      if (uploaded.length > 0) param.setValue([...ids, ...uploaded.map((u) => u.id)])
+      if (uploaded.length === 0) return
+      const latest = store.getState().values[param.owner]?.[node.name]
+      const current = Array.isArray(latest) ? (latest as string[]) : []
+      param.setValue([...current, ...uploaded.map((u) => u.id)])
     })
   usePasteTarget(!disabled, { element: () => document.getElementById(id), empty: () => ids.length === 0, deliver: (files) => void onFiles(files) })
 

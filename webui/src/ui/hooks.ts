@@ -120,17 +120,30 @@ export function useParam<T = unknown>(node: InputNode): ParamBinding<T> {
   const enabled = inherited && conditionEnabled && override.enabled !== false
 
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(timer.current), [])
+  const pendingRun = useRef<(() => void) | null>(null)
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current)
+      const flush = pendingRun.current
+      pendingRun.current = null
+      flush?.()
+    },
+    [],
+  )
 
   const changed = () => {
     clearTimeout(timer.current)
+    pendingRun.current = null
     const run = () => {
+      pendingRun.current = null
       runChangeEffects({ store, tab: formId }, owner, [node.name])
       // User edits only: pastes and bulk changes go through runChangeEffects alone
       if (node.on_input && node.on_input !== node.on_change) void runAction({ store, tab: formId }, owner, node.on_input)
     }
-    if (CONTINUOUS.has(node.type)) timer.current = setTimeout(run, 300)
-    else run()
+    if (CONTINUOUS.has(node.type)) {
+      pendingRun.current = run
+      timer.current = setTimeout(run, 300)
+    } else run()
   }
 
   return {

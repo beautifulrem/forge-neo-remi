@@ -142,6 +142,13 @@ describe("result actions", { timeout: 20_000 }, () => {
     expect(saveResults).toHaveBeenLastCalledWith(["f1", "f2"], true)
   })
 
+  it("zips the single item when it has no session siblings or empty jobId", async () => {
+    useSession.getState().addJob({ jobId: "", tab: "txt2img", outputs: [{ id: "unrelated" }] as never, infotext: INFOTEXT })
+    show({ item: result({ jobId: "", fileId: "gallery-1" }) })
+    await pick("Save", /Save this generation as zip/)
+    expect(saveResults).toHaveBeenLastCalledWith(["gallery-1"], true)
+  })
+
   it("sends a txt2img result with its parameters and tells the lightbox it was sent", async () => {
     const { onSent } = show()
     await pick("Send to", /^img2img$/)

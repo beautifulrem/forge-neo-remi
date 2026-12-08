@@ -79,14 +79,16 @@ export function RecipeManager() {
   }
   const captured = capture?.overrides ?? { core_patch: {}, scripts_patch: {}, count: 0 }
 
+  type SaveRecipePayload =
+    | { editId: string; name: string; description: string; tags: string[]; model_family: string | null }
+    | { editId?: undefined; name: string; description: string; tags: string[]; model_family: string; tab: FormTab; core_patch: CapturedOverrides["core_patch"]; scripts_patch: CapturedOverrides["scripts_patch"] }
+
   const save = useActionMutation({
-    mutationFn: (editId?: string) => {
-      const common = { name: draft.name.trim(), description: draft.description.trim(), tags: parseTags(draft.tagsText) }
-      return editId
-        ? api.recipes.update(editId, { ...common, model_family: draft.modelFamily.trim() || null })
-        : api.recipes.create({ ...common, model_family: draft.modelFamily.trim(), tab: captureTab, core_patch: captured.core_patch, scripts_patch: captured.scripts_patch })
+    mutationFn: (payload: SaveRecipePayload) => {
+      const { editId, ...body } = payload
+      return editId ? api.recipes.update(editId, body) : api.recipes.create(body as Parameters<typeof api.recipes.create>[0])
     },
-    onSuccess: (_, editId) => { refreshRecipes(); setDialog(null); if (!editId) setCaptureDraft(EMPTY_DRAFT) },
+    onSuccess: (_, payload) => { refreshRecipes(); setDialog(null); if (!payload.editId) setCaptureDraft(EMPTY_DRAFT) },
     success: t("Recipe saved"),
     error: t("Could not save recipe"),
   })
@@ -313,10 +315,13 @@ export function RecipeManager() {
             onSubmit={(e) => {
               e.preventDefault()
               if (!draft.name.trim() || save.isPending) return
+              const common = { name: draft.name.trim(), description: draft.description.trim(), tags: parseTags(draft.tagsText) }
               if (isCapture) {
-                if (capture?.overrides) save.mutate(undefined)
+                if (capture?.overrides) {
+                  save.mutate({ ...common, model_family: draft.modelFamily.trim(), tab: captureTab, core_patch: captured.core_patch, scripts_patch: captured.scripts_patch })
+                }
               } else if (dialog?.kind === "edit") {
-                save.mutate(dialog.recipe.id)
+                save.mutate({ editId: dialog.recipe.id, ...common, model_family: draft.modelFamily.trim() || null })
               }
             }}
           >

@@ -181,6 +181,7 @@ export function useWsBridge() {
 
     return () => {
       offs.forEach((off) => off())
+      gate.flush()
       clearTimeout(loadingTimer)
       document.removeEventListener("visibilitychange", wake)
       window.removeEventListener("online", wake)

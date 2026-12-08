@@ -233,18 +233,18 @@ describe("JSON Builder page", () => {
     renderPage()
     const box = within(screen.getByTestId("json-builder-canvas")).getByRole("group")
     fireEvent.pointerDown(box, { button: 0, clientX: 100, clientY: 100 })
-    fireEvent.pointerMove(window, { clientX: 101, clientY: 100 }) // under the threshold
+    fireEvent.pointerMove(box, { clientX: 101, clientY: 100 }) // under the threshold
     expect(useBuilder.getState().items[0]!.bbox).toEqual([102, 102, 409, 409])
-    fireEvent.pointerMove(window, { clientX: 150, clientY: 90 })
-    fireEvent.pointerUp(window)
+    fireEvent.pointerMove(box, { clientX: 150, clientY: 90 })
+    fireEvent.pointerUp(box)
     expect(useBuilder.getState().items[0]!.bbox).toEqual([202, 82, 509, 389])
-    fireEvent.pointerMove(window, { clientX: 400, clientY: 400 }) // released: no effect
+    fireEvent.pointerMove(box, { clientX: 400, clientY: 400 }) // released: no effect
     expect(useBuilder.getState().items[0]!.bbox).toEqual([202, 82, 509, 389])
 
     const handle = box.querySelector(".cursor-nwse-resize")!
     fireEvent.pointerDown(handle, { button: 0, clientX: 0, clientY: 0 })
-    fireEvent.pointerMove(window, { clientX: 1000, clientY: -1000 })
-    fireEvent.pointerUp(window)
+    fireEvent.pointerMove(handle, { clientX: 1000, clientY: -1000 })
+    fireEvent.pointerUp(handle)
     expect(useBuilder.getState().items[0]!.bbox).toEqual([202, 82, 1024, 98])
   })
 

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useFilePicker } from "@/components/use-file-picker"
 import { selectedItem, useSession } from "@/features/gallery/session-store"
+import { startPointerDrag } from "@/lib/pointer-drag"
 import { useElementSize } from "@/lib/use-element-width"
 import { useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
@@ -20,17 +21,13 @@ const ZOOM_STRIP = 36
 const DRAG_THRESHOLD = 3
 const CORNER_TICKS = ["top-0 left-0 border-t-[1.5px] border-l-[1.5px]", "top-0 right-0 border-t-[1.5px] border-r-[1.5px]", "bottom-0 left-0 border-b-[1.5px] border-l-[1.5px]", "bottom-0 right-0 border-b-[1.5px] border-r-[1.5px]"]
 
-function track(start: { clientX: number; clientY: number }, move: (dx: number, dy: number) => void, end?: () => void) {
-  const onMove = (e: PointerEvent) => move(e.clientX - start.clientX, e.clientY - start.clientY)
-  const onUp = () => {
-    window.removeEventListener("pointermove", onMove)
-    window.removeEventListener("pointerup", onUp)
-    window.removeEventListener("pointercancel", onUp)
-    end?.()
-  }
-  window.addEventListener("pointermove", onMove)
-  window.addEventListener("pointerup", onUp)
-  window.addEventListener("pointercancel", onUp)
+function track(event: ReactPointerEvent<HTMLElement>, move: (dx: number, dy: number) => void, end?: () => void) {
+  const startX = event.clientX
+  const startY = event.clientY
+  startPointerDrag(event.currentTarget, event.pointerId, {
+    onMove: (e) => move(e.clientX - startX, e.clientY - startY),
+    onEnd: end,
+  })
 }
 
 function ToolBtn({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {
@@ -71,7 +68,7 @@ function BoxView({
     return r && r.width > 0 && r.height > 0 ? { x: width / r.width, y: height / r.height } : null
   }
 
-  const startPointer = (event: ReactPointerEvent, mode: "move" | "resize") => {
+  const startPointer = (event: ReactPointerEvent<HTMLElement>, mode: "move" | "resize") => {
     const scale = pixelScale()
     if (!scale) return
     const from = item.bbox

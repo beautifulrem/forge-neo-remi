@@ -146,7 +146,7 @@ export function pruneStaged(staged: Staged, items: readonly ExtensionInfo[]): St
 // ── Concurrent update checks ─────────────────────────────────────────────────
 
 export type CheckProgress = { done: number; total: number; current: string[]; failed: string[] }
-export type CheckResult = { total: number; checked: number; available: number; failed: string[]; busy?: boolean }
+export type CheckResult = { total: number; checked: number; available: number; failed: string[]; busy?: boolean; cancelled?: boolean }
 export const useUpdateCheck = create<{ progress: CheckProgress | null; controller: AbortController | null }>()(() => ({ progress: null, controller: null }))
 export const stopUpdateCheck = () => useUpdateCheck.getState().controller?.abort()
 
@@ -164,9 +164,15 @@ export async function runChecks(
       const name = queue.shift()!
       progress.current.push(name)
       report()
-      try { await check(name) } catch { progress.failed.push(name) }
+      let ok = false
+      try {
+        await check(name)
+        ok = true
+      } catch {
+        if (!signal?.aborted) progress.failed.push(name)
+      }
       progress.current = progress.current.filter((n) => n !== name)
-      progress.done++
+      if (ok || !signal?.aborted) progress.done++
       report()
     }
   }
@@ -180,18 +186,20 @@ export async function checkForUpdates(items: readonly ExtensionInfo[]): Promise<
   if (!names.length) return { total: 0, checked: 0, available: 0, failed: [] }
   const controller = new AbortController()
   let available = 0
+  let checked = 0
   useUpdateCheck.setState({ controller, progress: { done: 0, total: names.length, current: [], failed: [] } })
   try {
     const failed = await runChecks(
       names,
       async (name) => {
-        const info = await api.extensions.check(name)
+        const info = await api.extensions.check(name, controller.signal)
         putExtension(info)
+        checked++
         if (info.can_update) available++
       },
       { signal: controller.signal, onProgress: (progress) => useUpdateCheck.setState({ progress }) },
     )
-    return { total: names.length, checked: names.length - failed.length, available, failed }
+    return { total: names.length, checked, available, failed, cancelled: controller.signal.aborted }
   } finally {
     useUpdateCheck.setState({ controller: null, progress: null })
   }

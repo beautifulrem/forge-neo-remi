@@ -77,7 +77,21 @@ export function useToastBottomOffset(): number {
     window.addEventListener("resize", update)
     window.addEventListener("scroll", update, { capture: true, passive: true })
     // obstacles come and go with the page (a route change, a collapsed pane)
-    const mutations = new MutationObserver(update)
+    const obstacleSel = `[${OBSTACLE_ATTRIBUTE}]`
+    const hasObstacle = (node: Node) =>
+      node instanceof Element && (node.hasAttribute(OBSTACLE_ATTRIBUTE) || node.querySelector(obstacleSel) !== null)
+    const mutations = new MutationObserver((records) => {
+      if (
+        records.some(
+          (r) =>
+            (r.target instanceof Element && r.target.closest(obstacleSel) !== null) ||
+            Array.from(r.addedNodes).some(hasObstacle) ||
+            Array.from(r.removedNodes).some(hasObstacle),
+        )
+      ) {
+        update()
+      }
+    })
     const root = document.getElementById("root") ?? document.body
     mutations.observe(root, { childList: true, subtree: true })
     return () => {

@@ -172,6 +172,7 @@ export function NumberField({
           onKeyDown={(e) => {
             if (e.key === "Enter") { if (draft !== null) commitText(draft.text); return }
             if (e.key === "Escape" && draft !== null) {
+              e.stopPropagation()
               const original = preEditRef.current
               setDraft(null)
               if (current !== original) emit(original)

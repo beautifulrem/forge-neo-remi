@@ -35,7 +35,7 @@ export function isTaskStatus(value: unknown): value is TaskStatus {
   return typeof status.id === "string" && typeof status.state === "string" && typeof status.done === "boolean"
 }
 
-const followers = new Map<string, Promise<void>>()
+const followers = new Map<string, { id: string; promise: Promise<void> }>()
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export function isFollowing(ctx: ActionContext, owner: string, task: string): boolean {
@@ -80,18 +80,21 @@ function giveUp(ctx: ActionContext, owner: string, task: string, id: string, err
 export function followTask(ctx: ActionContext, owner: string, task: string, id: string, interval = 750): Promise<void> {
   const key = `${ctx.tab}/${owner}/${task}`
   const running = followers.get(key)
-  if (running) return running
+  if (running?.id === id) return running.promise
+  const entry = { id, promise: Promise.resolve() }
   const loop = (async () => {
     let delay = interval
     let failures = 0
     for (;;) {
       await sleep(delay)
+      if (followers.get(key) !== entry) return
       try {
         const status = await poll(ctx, owner, task, { id })
         delay = interval
         failures = 0
-        if (!status || status.done || status.id !== id) return
+        if (!status || status.done || status.id !== id || followers.get(key) !== entry) return
       } catch (error) {
+        if (followers.get(key) !== entry) return
         if (signedOut(error)) {
           delay = Math.min(delay * 2, 5000) // not a failure: asked again until the user is back
           continue
@@ -104,8 +107,11 @@ export function followTask(ctx: ActionContext, owner: string, task: string, id: 
         delay = Math.min(delay * 2, 5000)
       }
     }
-  })().finally(() => followers.delete(key))
-  followers.set(key, loop)
+  })().finally(() => {
+    if (followers.get(key) === entry) followers.delete(key)
+  })
+  entry.promise = loop
+  followers.set(key, entry)
   return loop
 }
 

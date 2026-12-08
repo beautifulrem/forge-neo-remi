@@ -106,4 +106,14 @@ describe("tag chips view", () => {
     fireEvent.keyDown(input, { key: "Enter" })
     expect(setValue).toHaveBeenLastCalledWith("a, b, c")
   })
+
+  it("does not resurrect a deleted chip after previewing its weight", async () => {
+    const { setValue } = show("alpha, beta")
+    act(() => screen.getByRole("button", { name: "alpha" }).click())
+    const weight = await screen.findByRole("textbox", { name: "Weight" })
+    fireEvent.change(weight, { target: { value: "1.4" } })
+    act(() => screen.getByRole("button", { name: "Delete" }).click())
+    expect(setValue).toHaveBeenLastCalledWith("beta")
+    expect(setValue).toHaveBeenCalledTimes(1)
+  }, 20_000)
 })

@@ -31,11 +31,13 @@ function hueOf(text: string): number {
 }
 
 export function Preview({ item, width, className, rounded = "" }: { item: NetworkItem; width: number; className?: string; rounded?: string }) {
-  const [loaded, setLoaded] = useState(false)
-  const [failed, setFailed] = useState(false)
   const still = useMediaQuery("(prefers-reduced-motion: reduce)")
   const dpr = typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 2)
-  if (!item.preview || failed) {
+  const src = item.preview ? (item.preview_type === "video" ? api.fileUrl(item.preview) : api.thumbUrl(item.preview, thumbWidth(width * dpr))) : null
+  const [status, setStatus] = useState<{ src: string; state: "loaded" | "failed" } | null>(null)
+  const loaded = status?.src === src && status.state === "loaded"
+  const failed = status?.src === src && status.state === "failed"
+  if (!src || failed) {
     const Icon = KIND_ICON[item.kind] ?? Layers
     const hue = hueOf(item.name)
     return (
@@ -49,9 +51,9 @@ export function Preview({ item, width, className, rounded = "" }: { item: Networ
     <div aria-hidden className={cn("relative overflow-hidden bg-muted", rounded, className)}>
       {item.placeholder && !loaded ? <img src={item.placeholder} alt="" className="absolute inset-0 size-full scale-110 object-cover blur-md" draggable={false} /> : null}
       {item.preview_type === "video" ? (
-        <video src={api.fileUrl(item.preview)} muted loop playsInline autoPlay={!still} preload={still ? "metadata" : "auto"} disablePictureInPicture data-loaded={loaded || undefined} onLoadedData={() => setLoaded(true)} onError={() => setFailed(true)} className={media} />
+        <video src={src} muted loop playsInline autoPlay={!still} preload={still ? "metadata" : "auto"} disablePictureInPicture data-loaded={loaded || undefined} onLoadedData={() => setStatus({ src, state: "loaded" })} onError={() => setStatus({ src, state: "failed" })} className={media} />
       ) : (
-        <img src={api.thumbUrl(item.preview, thumbWidth(width * dpr))} alt="" loading="lazy" decoding="async" draggable={false} data-loaded={loaded || undefined} onLoad={() => setLoaded(true)} onError={() => setFailed(true)} className={media} />
+        <img src={src} alt="" loading="lazy" decoding="async" draggable={false} data-loaded={loaded || undefined} onLoad={() => setStatus({ src, state: "loaded" })} onError={() => setStatus({ src, state: "failed" })} className={media} />
       )}
     </div>
   )

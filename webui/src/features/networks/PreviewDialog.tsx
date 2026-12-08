@@ -87,10 +87,9 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
 
   const gallery = useInfiniteQuery({ ...galleryQuery, enabled: open && tab === "gallery" })
   const apply = useActionMutation({
-    mutationFn: async (source: { fileId: string } | { file: File }) => {
-      if (!item) throw new Error("no item")
-      const fileId = "fileId" in source ? source.fileId : (await api.upload(source.file)).id
-      return api.networks.setPreview(item.kind, item.name, fileId)
+    mutationFn: async (input: { kind: string; name: string; source: { fileId: string } | { file: File } }) => {
+      const fileId = "fileId" in input.source ? input.source.fileId : (await api.upload(input.source.file)).id
+      return api.networks.setPreview(input.kind, input.name, fileId)
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["networks"] })
@@ -101,7 +100,10 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
     formatError: failureText,
   })
 
-  const uploadPicker = useFilePicker((image) => apply.mutate({ file: image }), { accept: "image/*", testId: "preview-upload" })
+  const applyForItem = (source: { fileId: string } | { file: File }) => {
+    if (item) apply.mutate({ kind: item.kind, name: item.name, source })
+  }
+  const uploadPicker = useFilePicker((image) => applyForItem({ file: image }), { accept: "image/*", testId: "preview-upload" })
   const galleryIds = (gallery.data?.pages ?? []).flatMap((p) => p.items).filter((o) => o.kind === "image").map((o) => o.id)
   const tabOpts = [
     { value: "session", label: t("This session") },
@@ -160,7 +162,7 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
               onDrop={(e) => {
                 e.preventDefault()
                 const image = [...e.dataTransfer.files].find((f) => f.type.startsWith("image/"))
-                if (image) apply.mutate({ file: image })
+                if (image) applyForItem({ file: image })
               }}
               className="flex w-full flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed px-4 py-12 text-sm text-muted-foreground transition-colors outline-none hover:border-ring/50 hover:text-foreground focus-visible:ring-3 focus-visible:ring-focus-ring"
             >
@@ -172,7 +174,7 @@ export function PreviewDialog({ item, open, onOpenChange }: { item: NetworkItem 
         </Tabs>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
-          <Button disabled={!selected || apply.isPending} onClick={() => selected && apply.mutate({ fileId: selected })}>
+          <Button disabled={!selected || !item || apply.isPending} onClick={() => selected && applyForItem({ fileId: selected })}>
             {apply.isPending ? <Loader2 className="animate-spin" aria-hidden /> : null}
             {t("Use as preview")}
           </Button>

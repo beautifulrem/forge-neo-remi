@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { api } from "@/api/endpoints"
 import * as toasts from "@/lib/toast"
 import { FormProvider, OwnerProvider } from "@/ui/context"
 import { createFormStore } from "@/ui/form-store"
@@ -219,6 +220,27 @@ describe("task-runner widget", () => {
     } finally {
       await i18n.changeLanguage("en")
     }
+  })
+
+  it("follows a replacement task id when a new task supersedes a running one", async () => {
+    const polled: string[] = []
+    vi.spyOn(api, "action").mockImplementation(async (_owner, _action, body) => {
+      const id = String((body as { id?: string }).id ?? "")
+      polled.push(id)
+      return {
+        __outputs__: {
+          "task:caption": id === "t2" ? status("completed", { id: "t2", done: true }) : status("running", { id: "t1", done: false }),
+        },
+      }
+    })
+    const { followTask } = await import("./follow")
+    const store = createFormStore("follow-replace", { persistDrafts: false })
+    const ctx = { store, tab: "ext/test" }
+    const first = followTask(ctx, OWNER, "caption", "t1", 5)
+    const second = followTask(ctx, OWNER, "caption", "t2", 5)
+    await Promise.all([first, second])
+    expect(polled).toContain("t2")
+    expect(store.getState().outputs[OWNER]?.["task:caption"]).toMatchObject({ id: "t2", state: "completed", done: true })
   })
 
   it("translates every chrome string", () => {

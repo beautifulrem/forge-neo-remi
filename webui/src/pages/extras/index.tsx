@@ -7,7 +7,7 @@
  */
 import { Ban, Image, ImageUpscale, Loader2, Maximize2 } from "@/components/icons"
 import { useQuery } from "@tanstack/react-query"
-import { Suspense, useEffect, useLayoutEffect, useState } from "react"
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import { progressFraction, runningFor, useProgress } from "@/api/progress"
@@ -38,6 +38,8 @@ import { ImageFieldSkeleton, LabelSkeleton } from "@/ui/lazy-views"
 import { RenderLayout } from "@/ui/Renderer"
 import { schemaIndex } from "@/ui/tab"
 import { retryableLazy } from "@/lib/retryable-lazy"
+import { rovingIndex } from "@/lib/keyboard"
+import { modalOpen } from "@/lib/modal-open"
 import { usePinnedBar } from "@/lib/use-pinned-bar"
 
 const Lightbox = retryableLazy(() => import("@/features/lightbox/Lightbox").then((m) => ({ default: m.Lightbox })))
@@ -158,6 +160,7 @@ function ResultStage() {
   const items = result ? asItems(result) : []
   const [current, setCurrent] = useState<string | null>(null)
   const item = items.find((entry) => entry.key === current) ?? items[0] ?? null
+  const thumbRefs = useRef<(HTMLButtonElement | null)[]>([])
   const [mode, setMode] = useState<"compare" | "result">("compare")
   const [viewer, setViewer] = useState(false)
   const job = useProgress((s) => runningFor(s, "extras"))
@@ -240,24 +243,36 @@ function ResultStage() {
       {items.length > 1 ? (
         // 4 px of room around the thumbnails: the scroll box would cut their focus ring
         <div role="listbox" aria-label={t("Images of this run")} className="-mx-1 flex gap-1.5 overflow-x-auto p-1">
-          {items.map((entry) => (
-            <button
-              key={entry.key}
-              type="button"
-              role="option"
-              aria-selected={entry.key === item?.key}
-              onClick={() => setCurrent(entry.key)}
-              className={cn(
-                // the focus ring outside the thumbnail, the selection a layer inside it over the image:
-                // the selected one shows the focus too (a ring drawn inside sat under that layer)
-                "relative size-16 shrink-0 overflow-hidden rounded-md bg-checker outline-none focus-visible:ring-3 focus-visible:ring-focus-ring",
-                "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit]",
-                entry.key === item?.key && "after:shadow-[inset_0_0_0_2px_var(--primary),inset_0_0_0_3px_var(--background)]",
-              )}
-            >
-              <img src={api.thumbUrl(entry.fileId, 128)} alt="" className="size-full object-cover" />
-            </button>
-          ))}
+          {items.map((entry, idx) => {
+            const active = entry.key === item?.key
+            return (
+              <button
+                ref={(el) => { thumbRefs.current[idx] = el }}
+                key={entry.key}
+                type="button"
+                role="option"
+                tabIndex={active ? 0 : -1}
+                aria-selected={active}
+                onClick={() => setCurrent(entry.key)}
+                onKeyDown={(e) => {
+                  const next = rovingIndex(e.key, idx, items.length, "horizontal")
+                  if (next === null) return
+                  e.preventDefault()
+                  thumbRefs.current[next]?.focus()
+                  setCurrent(items[next]!.key)
+                }}
+                className={cn(
+                  // the focus ring outside the thumbnail, the selection a layer inside it over the image:
+                  // the selected one shows the focus too (a ring drawn inside sat under that layer)
+                  "relative size-16 shrink-0 overflow-hidden rounded-md bg-checker outline-none focus-visible:ring-3 focus-visible:ring-focus-ring",
+                  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit]",
+                  active && "after:shadow-[inset_0_0_0_2px_var(--primary),inset_0_0_0_3px_var(--background)]",
+                )}
+              >
+                <img src={api.thumbUrl(entry.fileId, 128)} alt="" className="size-full object-cover" />
+              </button>
+            )
+          })}
         </div>
       ) : null}
       {result?.info ? <p title={result.info} className="line-clamp-3 text-xs break-words text-muted-foreground select-text">{result.info}</p> : null}
@@ -275,23 +290,34 @@ function RecentRuns() {
   const { t } = useTranslation()
   const results = useExtrasRuns((s) => s.results)
   const selected = useExtrasRuns((s) => s.selected) ?? results[0]?.jobId
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([])
   if (results.length < 2) return null
   return (
     <div className="flex flex-col gap-1">
       <h2 className="text-[0.8rem] font-medium text-muted-foreground">{t("This session")}</h2>
       {/* 4 px of room around the thumbnails: the scroll box would cut their rings */}
       <div role="listbox" aria-label={t("Recent runs")} className="-mx-1 flex gap-1.5 overflow-x-auto p-1">
-        {results.map((result) => {
+        {results.map((result, idx) => {
           const first = result.outputs.find((output) => (output.kind ?? "image") === "image")
+          const active = result.jobId === selected
           return (
             <button
+              ref={(el) => { optionRefs.current[idx] = el }}
               key={result.jobId}
               type="button"
               role="option"
-              aria-selected={result.jobId === selected}
+              tabIndex={active ? 0 : -1}
+              aria-selected={active}
               aria-label={first ? t("Images of this run: {{count}}", { count: result.outputs.length }) : t("Run without images")}
               onClick={() => useExtrasRuns.setState({ selected: result.jobId })}
-              className={cn("grid size-12 shrink-0 place-items-center overflow-hidden rounded-md bg-muted outline-none focus-visible:ring-3 focus-visible:ring-focus-ring", result.jobId === selected && "ring-2 ring-primary")}
+              onKeyDown={(e) => {
+                const next = rovingIndex(e.key, idx, results.length, "horizontal")
+                if (next === null) return
+                e.preventDefault()
+                optionRefs.current[next]?.focus()
+                useExtrasRuns.setState({ selected: results[next]!.jobId })
+              }}
+              className={cn("grid size-12 shrink-0 place-items-center overflow-hidden rounded-md bg-muted outline-none focus-visible:ring-3 focus-visible:ring-focus-ring", active && "ring-2 ring-primary")}
             >
               {first ? <img src={api.thumbUrl(first.id, 96)} alt="" className="size-full object-cover" /> : result.error ? <Ban className="size-4 text-destructive" aria-hidden /> : <Image className="size-4 text-muted-foreground" aria-hidden />}
             </button>
@@ -307,7 +333,7 @@ function useExtrasShortcuts() {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.repeat) return
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-        if (document.querySelector("[role=dialog][data-open], [role=alertdialog]")) return
+        if (modalOpen()) return
         event.preventDefault()
         // Ctrl/Cmd+Shift+Enter: "Add to queue", as on the Generate page
         if (event.shiftKey) void enqueueForm("extras")

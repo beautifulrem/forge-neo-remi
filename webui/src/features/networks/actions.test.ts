@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { api } from "@/api/endpoints"
-import { queryClient } from "@/api/queries"
-import type { NetworkItem } from "@/api/types"
+import { keys, queryClient } from "@/api/queries"
+import type { Bootstrap, NetworkItem } from "@/api/types"
+import { patchOptionsOptimistic } from "@/features/model-bar/model-options"
 import { getFormStore } from "@/ui/form-store"
 import { applyItem } from "./actions"
 
@@ -51,5 +52,12 @@ describe("applying a checkpoint card", () => {
     applyItem(checkpoint({ preferred_modules: ["qwen_image_vae.safetensors", "qwen_3_06b_base.safetensors"] }), KIND, "txt2img", "positive")
     expect(patch).toHaveBeenCalledTimes(1)
     expect(patch).toHaveBeenCalledWith({ sd_model_checkpoint: "anima.safetensors [abc]", forge_additional_modules: ["qwen_image_vae.safetensors", "qwen_3_06b_base.safetensors"] })
+  })
+
+  it("rolls back optimistic bootstrap options when patchOptions fails", async () => {
+    queryClient.setQueryData<Bootstrap>(keys.app, { options: { sd_model_checkpoint: "old.safetensors" } } as unknown as Bootstrap)
+    vi.spyOn(api, "patchOptions").mockRejectedValue(new Error("boom"))
+    await expect(patchOptionsOptimistic({ sd_model_checkpoint: "new.safetensors" })).rejects.toThrow("boom")
+    expect(queryClient.getQueryData<Bootstrap>(keys.app)?.options.sd_model_checkpoint).toBe("old.safetensors")
   })
 })

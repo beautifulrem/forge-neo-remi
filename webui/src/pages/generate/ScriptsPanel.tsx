@@ -24,8 +24,14 @@ import { RenderLayout, RenderNode } from "@/ui/Renderer"
 import { sentenceText } from "@/ui/messages"
 import type { ChoiceNode, ChoiceOption, Node, ScriptSchema, TabSchema } from "@/ui/schema"
 
-function scriptNames(script: ScriptSchema): string[] {
-  return inputsIn(script.layout).map((input) => input.name)
+const scriptNamesCache = new WeakMap<ScriptSchema, readonly string[]>()
+
+function scriptNames(script: ScriptSchema): readonly string[] {
+  const cached = scriptNamesCache.get(script)
+  if (cached) return cached
+  const names = inputsIn(script.layout).map((input) => input.name)
+  scriptNamesCache.set(script, names)
+  return names
 }
 
 /** Enabled = the section's enable toggle is on (scripts without one count as enabled when modified). */

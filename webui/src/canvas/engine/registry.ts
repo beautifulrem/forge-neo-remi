@@ -9,7 +9,7 @@ import { DEFAULT_MAX_BYTES } from "../core/history"
 import { EditorDocument } from "./document"
 import { createCanvasRaster, encodePng } from "./raster"
 
-const documents = new Map<string, EditorDocument>()
+const documents = new Map<string, { doc: EditorDocument; unregister?: () => void }>()
 
 const MiB = 1024 * 1024
 
@@ -37,9 +37,9 @@ export function historyBudget(
 }
 
 export function getDocument(key: string, pendingKey?: string | null): EditorDocument {
-  let doc = documents.get(key)
-  if (!doc) {
-    doc = new EditorDocument({
+  let entry = documents.get(key)
+  if (!entry) {
+    const doc = new EditorDocument({
       createRaster: createCanvasRaster,
       sync: {
         encode: encodePng,
@@ -47,11 +47,20 @@ export function getDocument(key: string, pendingKey?: string | null): EditorDocu
       },
       history: { maxBytes: historyBudget() },
     })
-    documents.set(key, doc)
-    const created = doc
-    if (pendingKey) registerPendingWrite(pendingKey, () => created.flush())
+    const unregister = pendingKey ? registerPendingWrite(pendingKey, () => doc.flush()) : undefined
+    entry = { doc, unregister }
+    documents.set(key, entry)
   }
-  return doc
+  return entry.doc
+}
+
+/** Releases a document's rasters, history, and pending-write hook (transient previews). */
+export function disposeDocument(key: string) {
+  const entry = documents.get(key)
+  if (!entry) return
+  documents.delete(key)
+  entry.unregister?.()
+  entry.doc.dispose()
 }
 
 /** Loads an image (same origin: uploads, outputs, object URLs) fully decoded. */

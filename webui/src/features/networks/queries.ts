@@ -9,7 +9,7 @@
  * refetches the pages on screen.
  */
 import { queryOptions, useQueries, useQuery } from "@tanstack/react-query"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { api } from "@/api/endpoints"
 import { type LoadFailure, useLoadFailure } from "@/api/load-failure"
 import type { NetworkItem, NetworkQuery } from "@/api/types"
@@ -126,18 +126,24 @@ export function useNetworkWindow(kind: string, params: ListParams, range: IndexR
   })
   const failure = useLoadFailure(first)
   const total = first.data?.total ?? 0
-  const more = first.isPlaceholderData ? [] : pagesFor(range, total).filter((page) => page > 0)
+  const more = useMemo(
+    () => (first.isPlaceholderData ? [] : pagesFor(range, total).filter((page) => page > 0)),
+    [first.isPlaceholderData, range, total],
+  )
   const rest = useQueries({ queries: more.map((page) => ({ ...pageQuery(kind, params, page), enabled })) })
 
-  const items: (NetworkItem | undefined)[] = Array.from({ length: Math.max(total, first.data?.items.length ?? 0) })
-  const place = (page: number, data: { items: readonly NetworkItem[] } | undefined) => {
-    data?.items.forEach((item, index) => {
-      const at = page * PAGE_SIZE + index
-      if (at < items.length) items[at] = item
-    })
-  }
-  place(0, first.data)
-  more.forEach((page, index) => place(page, rest[index]?.data))
+  const items = useMemo<(NetworkItem | undefined)[]>(() => {
+    const out: (NetworkItem | undefined)[] = Array.from({ length: Math.max(total, first.data?.items.length ?? 0) })
+    const place = (page: number, data: { items: readonly NetworkItem[] } | undefined) => {
+      data?.items.forEach((item, index) => {
+        const at = page * PAGE_SIZE + index
+        if (at < out.length) out[at] = item
+      })
+    }
+    place(0, first.data)
+    more.forEach((page, index) => place(page, rest[index]?.data))
+    return out
+  }, [total, first.data, more, rest])
 
   const failed = first.isError ? first : rest.find((query) => query.isError)
   // A later window has no items to keep: a retry sends it back to "pending", which drops its error.
