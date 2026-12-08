@@ -78,7 +78,7 @@ class Anima(ForgeDiffusionEngine):
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-        self._sync_latent_references(prompt, bool(opts.anima_do_reference))
+        ForgeDiffusionEngine._sync_latent_references(self, prompt, bool(opts.anima_do_reference))
 
         engine = self.text_processing_engine_anima
         # modules.anima_support.native_text_encoding: extra prompts (Regional, Artist Mixer)

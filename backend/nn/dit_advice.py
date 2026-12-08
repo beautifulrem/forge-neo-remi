@@ -185,9 +185,9 @@ def _zimage_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     if variant in REFERENCE_VARIANTS:
         do_ref = bool(getattr(opts, "zimage_do_reference", True)) if opts is not None else True
         if _count_sd_model_refs(sd_model) > 0 and not do_ref:
-            items.append(AdviceItem("zimage.ref_disabled", "warning", "Z-Image: reference images are attached while [Z-Image] Enable Reference is off.", _opt_patch("zimage_do_reference", True)))
+            items.append(AdviceItem("zimage.ref_disabled", "warning", Sentence("Z-Image: reference images are attached while [Z-Image] Enable Reference is off."), _opt_patch("zimage_do_reference", True)))
         elif do_ref and getattr(sd_model, "zimage_siglip_available", None) is False:
-            items.append(AdviceItem("zimage.info", "info", "Z-Image: no SigLIP2 image encoder was found next to this Omni / Edit checkpoint; reference images condition through their VAE latents only.", None))
+            items.append(AdviceItem("zimage.info", "info", Sentence("Z-Image: no SigLIP2 image encoder was found next to this Omni / Edit checkpoint; reference images condition through their VAE latents only."), None))
     return items
 
 
@@ -234,7 +234,7 @@ def _fibo_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     if isinstance(prompt, str) and prompt.strip().startswith("{"):
         parsed = parse_vgl_prompt(prompt)
         if parsed is None:
-            items.append(AdviceItem("fibo.vgl_or_ref", "warning", "Bria Fibo 2.0: prompt begins with '{' but is not valid JSON; fix syntax or use the VGL JSON Builder.", None))
+            items.append(AdviceItem("fibo.vgl_or_ref", "warning", Sentence("Bria Fibo 2.0: prompt begins with '{' but is not valid JSON; fix syntax or use the VGL JSON Builder."), None))
         else:
             items.extend(AdviceItem("fibo.vgl_or_ref", "warning", msg, None) for msg in validate_vgl_prompt(parsed))
 
@@ -272,7 +272,7 @@ def _fibo1_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     if variant in ("edit", "edit-turbo"):
         do_ref = bool(getattr(opts, "fibo1_do_reference", True)) if opts is not None else True
         if refs and not do_ref:
-            items.append(AdviceItem("fibo1.ref_disabled", "warning", "Bria Fibo-Edit: an image to edit is attached while [FIBO Edit] Enable Reference is off: it runs plain img2img.", _opt_patch("fibo1_do_reference", True)))
+            items.append(AdviceItem("fibo1.ref_disabled", "warning", Sentence("Bria Fibo-Edit: an image to edit is attached while [FIBO Edit] Enable Reference is off: it runs plain img2img."), _opt_patch("fibo1_do_reference", True)))
         elif do_ref and getattr(p, "init_images", None) and _is_num(strength := getattr(p, "denoising_strength", None)) and strength < 1.0:
             items.append(AdviceItem("fibo1.denoise", "warning", Sentence("Bria Fibo-Edit edits from noise: Denoising strength {{strength}} keeps part of the input image's latent; set it to 1.0.", strength=strength), {"denoising_strength": {"value": 1.0}}))
         limit = getattr(sd_model, "fibo1_max_references", FIBO1_MAX_REFERENCES)
@@ -284,7 +284,7 @@ def _fibo1_structured_advice(p, *, opts=None) -> list[AdviceItem]:
         if isinstance(prompt, str) and prompt.strip():
             parsed = parse_vgl_prompt(prompt)
             if parsed is None or "edit_instruction" not in parsed:
-                items.append(AdviceItem("fibo1.info", "info", "Bria Fibo-Edit was trained on VGL JSON prompts with an \"edit_instruction\" field (the edited image's caption, then the instruction).", None))
+                items.append(AdviceItem("fibo1.info", "info", Sentence("Bria Fibo-Edit was trained on VGL JSON prompts with an \"edit_instruction\" field (the edited image's caption, then the instruction)."), None))
     return items
 
 

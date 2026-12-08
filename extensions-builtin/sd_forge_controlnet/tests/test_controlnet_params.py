@@ -1900,6 +1900,7 @@ def test_units_report_the_img2img_image_and_the_qwen21_reference_note(cn, regist
 
 def test_hide_ui_dir_config_restricts_controlnet_paths(cn, registry, monkeypatch, tmp_path):
     from lib_controlnet import global_state
+
     from modules import shared
 
     saved_labels = dict(shared.opts.data_labels)

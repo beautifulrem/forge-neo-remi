@@ -757,6 +757,7 @@ def test_get_i2i_p_preserves_distilled_cfg_scale_and_three_slot_prompt_caches(ad
 
 def test_hide_ui_dir_config_restricts_adetailer_paths(ad, monkeypatch, tmp_path):
     from lib_adetailer import settings as ad_settings
+
     from modules import shared
 
     saved_labels = dict(shared.opts.data_labels)

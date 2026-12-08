@@ -20,8 +20,10 @@ SOURCES = ("modules", "modules_forge", "backend", "remi", "scripts", "extensions
 SKIP_PARTS = ("/tests/", "/node_modules/", "/webui/src/api/gen/", "/webui/src/api/mock/")
 DEFINITION = "modules/shared_options.py"
 
-# Options kept without a reader, each with its reason (none today).
-KEPT: dict[str, str] = {}
+# Options kept without a reader, each with its reason.
+KEPT: dict[str, str] = {
+    "memmon_poll_rate": "kept in shared_options.py for upstream /sdapi/v1 OptionsModel contract after retiring the idle MemMon thread",
+}
 
 
 def _words() -> set[str]:
