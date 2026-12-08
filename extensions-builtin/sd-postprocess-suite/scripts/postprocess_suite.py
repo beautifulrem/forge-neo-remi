@@ -105,10 +105,16 @@ def load_preset_file(name: str):
 
 
 def delete_preset_file(name: str) -> None:
-    try:
-        os.remove(_preset_path(name))
-    except Exception as e:
-        print(f"[PP Suite] delete preset failed: {e}")
+    safe = _sanitize(name)
+    if not safe:
+        return
+    for directory in (_PRESET_DIR, _LEGACY_PRESET_DIR):
+        path = os.path.join(directory, safe + ".json")
+        if os.path.isfile(path):
+            try:
+                os.remove(path)
+            except Exception as e:
+                print(f"[PP Suite] delete preset failed: {e}")
 
 
 APPLY_MODES = ["Final output", "img2img input (pre-diffusion)", "Both"]

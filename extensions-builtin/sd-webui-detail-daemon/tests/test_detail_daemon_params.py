@@ -117,6 +117,7 @@ def test_registers_its_xyz_axes(dd, monkeypatch):
     spec.loader.exec_module(xyz)
     monkeypatch.setattr(scripts, "scripts_data", [SimpleNamespace(path=str(path), module=xyz)])
     dd.xyz_support()
+    dd.xyz_support()  # idempotent when called via both import and on_before_ui
     labels = [x.label for x in xyz.axis_options if x.label.startswith("[Detail Daemon]")]
     assert labels[:3] == ["[Detail Daemon] Mode", "[Detail Daemon] Amount", "[Detail Daemon] Start"] and len(labels) == 10
     # the X/Y/Z axis dropdown shows them: zh_CN translates each one

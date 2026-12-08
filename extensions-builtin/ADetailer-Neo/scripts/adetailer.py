@@ -101,7 +101,9 @@ def scan_models(download: bool = False) -> dict[str, str]:
     """Detector models by name (the stock ones listed before their download,
     which happens when a unit first runs with one: never at startup)."""
 
-    extra_models_dirs: str = opts.data.get("ad_extra_models_dir", "")
+    extra_models_dirs: str = (
+        "" if getattr(shared.cmd_opts, "hide_ui_dir_config", False) else opts.data.get("ad_extra_models_dir", "")
+    )
     return get_models(adetailer_dir, *extra_models_dirs.split("|"), download=download)
 
 
@@ -467,7 +469,9 @@ class AfterDetailerScript(scripts.Script):
         save_prompt = self._pick_at(p.all_prompts, get_i(p), p.prompt)
         seed, _ = self._seed_pair(p)
 
-        ad_save_images_dir: str = opts.data.get("ad_save_images_dir", "")
+        ad_save_images_dir: str = (
+            "" if getattr(shared.cmd_opts, "hide_ui_dir_config", False) else opts.data.get("ad_save_images_dir", "")
+        )
 
         if not ad_save_images_dir.strip():
             ad_save_images_dir = p.outpath_samples
@@ -753,9 +757,10 @@ class AfterDetailerScript(scripts.Script):
 
             self.fix_p2(p, p2, pp, args, pred, j)
 
-            processed = process_images(p2)
-
-            p2.close()
+            try:
+                processed = process_images(p2)
+            finally:
+                p2.close()
 
             if not processed.images:
                 processed = None

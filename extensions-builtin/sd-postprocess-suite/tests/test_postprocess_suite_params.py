@@ -284,3 +284,20 @@ def test_zh_cn_covers_every_string(pp):
     for tab in ("txt2img", "img2img"):
         strings |= contract.schema_strings(make(pp, tab).layout.schema(ui.Context()))
     assert contract.missing_translations(strings, EXT / "localizations" / "zh_CN.json") == []
+
+
+def test_delete_preset_guards_empty_name_and_clears_legacy_dir(pp, presets, tmp_path):
+    legacy = tmp_path / "legacy"
+    legacy.mkdir(parents=True, exist_ok=True)
+    legacy_file = legacy / "old.json"
+    legacy_file.write_text("{}", encoding="utf-8")
+    dot_json = presets / ".json"
+    presets.mkdir(parents=True, exist_ok=True)
+    dot_json.write_text("{}", encoding="utf-8")
+
+    pp.delete_preset_file("///")
+    assert dot_json.is_file()
+
+    assert "old" in pp.list_presets()
+    pp.delete_preset_file("old")
+    assert not legacy_file.exists() and "old" not in pp.list_presets()

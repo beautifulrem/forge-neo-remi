@@ -314,7 +314,7 @@ class InsightFaceModel:
             raise Exception("Insightface: No face found in image.")
         if len(face_info) > 1:
             print("Insightface: More than one face is detected in the image. Only the biggest one will be used.")
-        face_info = sorted(face_info, key=lambda x: (x["bbox"][2] - x["bbox"][0]) * x["bbox"][3] - x["bbox"][1])[-1]
+        face_info = sorted(face_info, key=lambda x: (x["bbox"][2] - x["bbox"][0]) * (x["bbox"][3] - x["bbox"][1]))[-1]
         if return_keypoints:
             return remove_pad(draw_kps(img, face_info["kps"])), True
         return torch.from_numpy(face_info["embedding"]), False

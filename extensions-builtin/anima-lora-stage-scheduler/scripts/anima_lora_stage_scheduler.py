@@ -150,3 +150,4 @@ class Script(scripts.Script):
 
     def cleanup(self, p, *args, **kwargs):
         _cleanup_runtime(p)
+        restore_run_prompts(p)

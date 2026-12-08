@@ -1,4 +1,5 @@
 import os
+import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -13,22 +14,52 @@ from modules.shared import opts
 from ..utils import ensure_pil_image
 from .common import PredictOutput, create_mask_from_bbox
 
+_SCREW_YOLO_LOCK = threading.Lock()
+_SUPPRESSED_THREADS: dict[int, int] = {}
+_ORIG_MAKEDIRS = None
+_ORIG_MKDIR = None
+
+
+def _guarded_makedirs(*args, **kwargs):
+    if threading.get_ident() in _SUPPRESSED_THREADS:
+        return None
+    return _ORIG_MAKEDIRS(*args, **kwargs)
+
+
+def _guarded_mkdir(*args, **kwargs):
+    if threading.get_ident() in _SUPPRESSED_THREADS:
+        return None
+    return _ORIG_MKDIR(*args, **kwargs)
+
 
 @contextmanager
 def screw_yolo():
-    # why the actual #### do I need to do this?
-
-    orig1 = os.makedirs
-    orig2 = os.mkdir
-
-    os.makedirs = lambda *args, **kwargs: None
-    os.mkdir = lambda *args, **kwargs: None
+    # Suppress Ultralytics' directory creation on this thread only without
+    # breaking concurrent threads (uploads, gallery, SQLite).
+    global _ORIG_MAKEDIRS, _ORIG_MKDIR
+    tid = threading.get_ident()
+    with _SCREW_YOLO_LOCK:
+        if not _SUPPRESSED_THREADS:
+            _ORIG_MAKEDIRS = os.makedirs
+            _ORIG_MKDIR = os.mkdir
+            os.makedirs = _guarded_makedirs
+            os.mkdir = _guarded_mkdir
+        _SUPPRESSED_THREADS[tid] = _SUPPRESSED_THREADS.get(tid, 0) + 1
 
     try:
         yield
-    finally:  # a failed prediction must not leave every os.makedirs of the process a no-op
-        os.makedirs = orig1
-        os.mkdir = orig2
+    finally:  # a failed prediction must not leave os.makedirs patched
+        with _SCREW_YOLO_LOCK:
+            remaining = _SUPPRESSED_THREADS.get(tid, 1) - 1
+            if remaining <= 0:
+                _SUPPRESSED_THREADS.pop(tid, None)
+            else:
+                _SUPPRESSED_THREADS[tid] = remaining
+            if not _SUPPRESSED_THREADS:
+                os.makedirs = _ORIG_MAKEDIRS
+                os.mkdir = _ORIG_MKDIR
+                _ORIG_MAKEDIRS = None
+                _ORIG_MKDIR = None
 
 
 def ultralytics_predict(

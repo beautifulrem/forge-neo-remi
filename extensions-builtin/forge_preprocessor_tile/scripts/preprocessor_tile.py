@@ -29,6 +29,12 @@ class PreprocessorTile(Preprocessor):
         self.latent = latent_image
         return self.latent
 
+    def release(self):
+        self.latent = None
+
+    def process_after_every_sampling(self, process, params, *args, **kwargs):
+        self.release()
+
 
 class PreprocessorTileColorFix(PreprocessorTile):
     def __init__(self):
@@ -37,6 +43,13 @@ class PreprocessorTileColorFix(PreprocessorTile):
         self.slider_1 = PreprocessorParameter(label='Variation', value=8.0, minimum=3.0, maximum=32.0, step=1.0, visible=True)
         self.variation = 8
         self.sharpness = None
+        self.x_input = None
+        self.x_input_sigma_space = None
+
+    def release(self):
+        super().release()
+        self.x_input = None
+        self.x_input_sigma_space = None
 
     def process_before_every_sampling(self, process, cond, mask, *args, **kwargs):
         self.variation = int(kwargs['unit'].threshold_a)
@@ -91,6 +104,8 @@ class PreprocessorTileColorFix(PreprocessorTile):
                     denoised = (1 - cond_mark) * denoised + cond_mark * neg
 
                 eps_modified = (self.x_input_sigma_space - denoised) / sigma
+                self.x_input = None
+                self.x_input_sigma_space = None
 
                 return eps_modified
 

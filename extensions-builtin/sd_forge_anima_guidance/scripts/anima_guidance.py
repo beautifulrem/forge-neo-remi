@@ -20,6 +20,7 @@ from lib_anima_guidance.modulation import (
     ModulationPatch,
     block_layout,
     check_adapter_for_dit,
+    clear_caches as clear_modulation_caches,
     clip_prompt_text,
     dit_block_count,
     encode_clip_pooled,
@@ -164,6 +165,7 @@ def _stash_nag_negative(params) -> None:
 
 
 script_callbacks.on_cfg_denoiser(_stash_nag_negative, name="anima_nag_negative_context")
+script_callbacks.on_script_unloaded(clear_modulation_caches, name="anima_modulation_caches")
 
 
 def _cns_strength(args: SimpleNamespace) -> float:
@@ -553,13 +555,22 @@ class AnimaGuidanceScript(scripts.Script):
     def process_before_every_sampling(self, p, *values, **kwargs):
         self._process_before_every_sampling(p, self._arguments(values))
 
+    def _clear_run_state(self, p):
+        p._anima_dcw_state = None
+        p._anima_nag_modifier = None
+        clear_stateful_guidance(p)
+
+    def postprocess(self, p, processed, *args, **kwargs):
+        self._clear_run_state(p)
+
+    def cleanup(self, p, *args, **kwargs):
+        self._clear_run_state(p)
+
     def _process_before_every_sampling(self, p, args: SimpleNamespace):
         # The global pre-denoiser hook applies whatever DCW state p holds: a
         # pass without DCW (e.g. hires after it was dropped for the sampler)
         # must not keep correcting towards the previous pass's history.
-        p._anima_dcw_state = None
-        p._anima_nag_modifier = None
-        clear_stateful_guidance(p)
+        self._clear_run_state(p)
         active_sampler = (
             (getattr(p, "hr_sampler_name", None) or p.sampler_name)
             if getattr(p, "is_hr_pass", False)

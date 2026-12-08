@@ -593,5 +593,6 @@ def jpeg_crush(arr, quality=60):
     buf = io.BytesIO()
     pil.save(buf, format="JPEG", quality=int(np.clip(quality, 1, 100)))
     buf.seek(0)
-    re = Image.open(buf).convert("RGB")
+    with Image.open(buf) as opened:
+        re = opened.convert("RGB")
     return np.asarray(re, dtype=np.float32) / 255.0

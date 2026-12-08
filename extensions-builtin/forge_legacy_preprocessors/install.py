@@ -9,7 +9,7 @@ main_req_file = repo_root / "requirements.txt"
 
 
 def install_requirements(req_file):
-    with open(req_file, "r") as file:
+    with open(req_file, "r", encoding="utf-8") as file:
         for package in file.readlines():
             try:
                 package = package.strip()

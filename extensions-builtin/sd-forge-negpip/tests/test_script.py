@@ -526,3 +526,11 @@ def test_sd_a_batch_with_the_same_targets_and_other_editing_still_gets_negpip(sd
     assert script.active and encoded == [("dog", -1.0)]
     assert p.prompts == ["a cat, , [red:blue:5]", "a cat, "]
     assert "NegPiP skipped" not in str(p.extra_generation_params)
+
+
+def test_instantiating_negpip_does_not_leak_cfg_callbacks():
+    from modules import script_callbacks
+
+    before = len(script_callbacks.callback_map["callbacks_cfg_denoiser"])
+    _a, _b, _c = negpip.NegPiP(), negpip.NegPiP(), negpip.NegPiP()
+    assert len(script_callbacks.callback_map["callbacks_cfg_denoiser"]) == before

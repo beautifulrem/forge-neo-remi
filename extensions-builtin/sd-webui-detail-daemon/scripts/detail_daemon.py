@@ -3,7 +3,7 @@ import numpy as np
 from tqdm import tqdm
 
 import modules.scripts as scripts
-from modules.script_callbacks import on_cfg_denoiser, remove_callbacks_for_function, on_infotext_pasted, on_ui_settings
+from modules.script_callbacks import on_before_ui, on_cfg_denoiser, remove_callbacks_for_function, on_infotext_pasted, on_ui_settings
 from modules import shared
 from remi import ui
 
@@ -539,18 +539,21 @@ def xyz_support():
     for scriptDataTuple in scripts.scripts_data:
         if os.path.basename(scriptDataTuple.path) == 'xyz_grid.py':
             xy_grid = scriptDataTuple.module
+            existing = {opt.label for opt in xy_grid.axis_options}
 
             def confirm_mode(p, xs):
                 for x in xs:
                     if x not in ('both', 'cond', 'uncond'):
                         raise RuntimeError(f'Invalid Detail Daemon Mode: {x}')
 
-            xy_grid.axis_options.extend([
+            candidates = [
                 xy_grid.AxisOption('[Detail Daemon] Mode', str, xy_grid.apply_field('DD_mode'), confirm=confirm_mode),
                 *(xy_grid.AxisOption(label, kind, xy_grid.apply_field(field)) for label, kind, field in _XYZ_FIELDS),
-            ])
+            ]
+            xy_grid.axis_options.extend(opt for opt in candidates if opt.label not in existing)
 
 
+on_before_ui(xyz_support)
 try:
     xyz_support()
 except Exception as e:

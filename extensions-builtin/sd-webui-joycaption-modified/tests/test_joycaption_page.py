@@ -503,3 +503,13 @@ def test_zh_cn_covers_the_page(page):
     port = importlib.util.module_from_spec(port_spec)
     port_spec.loader.exec_module(port)
     port.assert_localized(EXT, [], extra=harness.page_strings(page, SCRIPT))
+
+
+def test_build_prompt_does_not_evaluate_format_specifiers(jc):
+    out = jc.jcp.build_prompt(
+        "Straightforward",
+        "short",
+        ["If there is a person/character in the image you must refer to them as {name}."],
+        "{0.__class__} {length}",
+    )
+    assert "{0.__class__} {length}" in out

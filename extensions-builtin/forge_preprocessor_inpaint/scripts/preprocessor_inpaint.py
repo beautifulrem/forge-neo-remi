@@ -43,6 +43,11 @@ class PreprocessorInpaintOnly(PreprocessorInpaint):
         self.mask = None
         self.latent = None
 
+    def release(self):
+        self.image = None
+        self.mask = None
+        self.latent = None
+
     @torch.inference_mode()
     def process_before_every_sampling(self, process: "StableDiffusionProcessing", cond: torch.Tensor, mask: torch.Tensor, *args, **kwargs):
         mask = mask.round()
@@ -97,43 +102,46 @@ class PreprocessorInpaintOnly(PreprocessorInpaint):
         return mixed_cond, None
 
     def process_after_every_sampling(self, process, params, *args, **kwargs):
-        a1111_batch_result = args[0]
-        new_results = []
+        try:
+            a1111_batch_result = args[0]
+            new_results = []
 
-        own = getattr(params, "inpaint_only_image", None), getattr(params, "inpaint_only_mask", None)
-        if own[0] is None and self.image is None:
-            return  # this unit never sampled (interrupted before it): nothing to blend
-        for img in a1111_batch_result.images:
-            image, image_mask = own if own[0] is not None else (self.image, self.mask)
-            hr_image, hr_mask = getattr(params, "control_cond_for_hr_fix", None), getattr(params, "control_mask_for_hr_fix", None)
-            if image_mask.shape[2:] != img.shape[1:] and isinstance(hr_image, torch.Tensor) and isinstance(hr_mask, torch.Tensor) and hr_mask.shape[2:] == img.shape[1:]:
-                # A unit that sat out the hires pass ("Low res only"): the hires image takes the
-                # original and its mask prepared at its size (as a unit in both passes would have)
-                image, image_mask = hr_image, hr_mask.round()
+            own = getattr(params, "inpaint_only_image", None), getattr(params, "inpaint_only_mask", None)
+            if own[0] is None and self.image is None:
+                return  # this unit never sampled (interrupted before it): nothing to blend
+            for img in a1111_batch_result.images:
+                image, image_mask = own if own[0] is not None else (self.image, self.mask)
+                hr_image, hr_mask = getattr(params, "control_cond_for_hr_fix", None), getattr(params, "control_mask_for_hr_fix", None)
+                if image_mask.shape[2:] != img.shape[1:] and isinstance(hr_image, torch.Tensor) and isinstance(hr_mask, torch.Tensor) and hr_mask.shape[2:] == img.shape[1:]:
+                    # A unit that sat out the hires pass ("Low res only"): the hires image takes the
+                    # original and its mask prepared at its size (as a unit in both passes would have)
+                    image, image_mask = hr_image, hr_mask.round()
 
-            sigma = 7
-            mask = image_mask[0, 0].detach().cpu().numpy().astype(np.float32)
-            mask = cv2.dilate(mask, np.ones((sigma, sigma), dtype=np.uint8))
-            mask = cv2.blur(mask, (sigma, sigma))[None]
-            mask = torch.from_numpy(np.ascontiguousarray(mask).copy()).to(img).clip(0, 1)
-            raw = image[0].to(img).clip(0, 1)
-            img = img.clip(0, 1)
+                sigma = 7
+                mask = image_mask[0, 0].detach().cpu().numpy().astype(np.float32)
+                mask = cv2.dilate(mask, np.ones((sigma, sigma), dtype=np.uint8))
+                mask = cv2.blur(mask, (sigma, sigma))[None]
+                mask = torch.from_numpy(np.ascontiguousarray(mask).copy()).to(img).clip(0, 1)
+                raw = image[0].to(img).clip(0, 1)
+                img = img.clip(0, 1)
 
-            if img.shape[1:] != mask.shape[1:]:
-                # An interrupted run (or no hires original): fit the original and its mask to the
-                # image (scaling the image down to them would undo the hires pass)
-                size = (img.shape[1], img.shape[2])
-                mask = F.interpolate(mask.unsqueeze(0), size=size, mode="bilinear").squeeze(0).clip(0, 1)
-                raw = F.interpolate(raw.unsqueeze(0), size=size, mode="bilinear").squeeze(0).clip(0, 1)
+                if img.shape[1:] != mask.shape[1:]:
+                    # An interrupted run (or no hires original): fit the original and its mask to the
+                    # image (scaling the image down to them would undo the hires pass)
+                    size = (img.shape[1], img.shape[2])
+                    mask = F.interpolate(mask.unsqueeze(0), size=size, mode="bilinear").squeeze(0).clip(0, 1)
+                    raw = F.interpolate(raw.unsqueeze(0), size=size, mode="bilinear").squeeze(0).clip(0, 1)
 
-            if img.shape[0] > raw.shape[0]:
-                # Remi: an RGBA result (Qwen-Image-2.1 decodes four channels) over the RGB original:
-                # blend the colour, keep the result's alpha (upstream raised on the channel count)
-                new_results.append(torch.cat([raw * (1.0 - mask) + img[: raw.shape[0]] * mask, img[raw.shape[0] :]]))
-                continue
-            new_results.append(raw * (1.0 - mask) + img * mask)
+                if img.shape[0] > raw.shape[0]:
+                    # Remi: an RGBA result (Qwen-Image-2.1 decodes four channels) over the RGB original:
+                    # blend the colour, keep the result's alpha (upstream raised on the channel count)
+                    new_results.append(torch.cat([raw * (1.0 - mask) + img[: raw.shape[0]] * mask, img[raw.shape[0] :]]))
+                    continue
+                new_results.append(raw * (1.0 - mask) + img * mask)
 
-        a1111_batch_result.images = new_results
+            a1111_batch_result.images = new_results
+        finally:
+            self.latent = None
 
 
 class PreprocessorInpaintLama(PreprocessorInpaintOnly):

@@ -39,8 +39,13 @@ def get_all_models(path: str, sort_by: str, filter_by: None | str = None) -> dic
 def _scan_controlnet_filenames() -> dict[str, str | None]:
     found_all: dict[str, str | None] = {"None": None}
 
+    ui_models_path = (
+        None
+        if getattr(shared.cmd_opts, "hide_ui_dir_config", False)
+        else getattr(shared.opts, "control_net_models_path", None)
+    )
     ext_dirs = (
-        getattr(shared.opts, "control_net_models_path", None),
+        ui_models_path,
         getattr(shared.cmd_opts, "controlnet_dir", None),
         *getattr(shared.cmd_opts, "controlnet_dirs", []),
     )

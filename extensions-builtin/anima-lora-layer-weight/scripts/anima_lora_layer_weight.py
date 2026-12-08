@@ -804,3 +804,4 @@ class Script(scripts.Script):
     def cleanup(self, p, *args, **kwargs):
         global _ACTIVE_RULE
         _ACTIVE_RULE = None
+        restore_run_prompts(p)

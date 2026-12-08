@@ -8,15 +8,15 @@ from .common import PredictOutput, create_bbox_from_mask, create_mask_from_bbox
 
 
 def mediapipe_predict(
-    model_path: os.PathLike, image: Image.Image, confidence: float = 0.3
+    model_path: os.PathLike | str, image: Image.Image, confidence: float = 0.3
 ) -> PredictOutput:
-
-    if "landmarker" in model_path:
-        return _mediapipe_face_mesh(model_path, image, confidence)
-    elif "face" in model_path:
-        return _mediapipe_face_detection(model_path, image, confidence)
+    path_str = os.fspath(model_path)
+    if "landmarker" in path_str:
+        return _mediapipe_face_mesh(path_str, image, confidence)
+    elif "face" in path_str:
+        return _mediapipe_face_detection(path_str, image, confidence)
     else:
-        raise RuntimeError(f'[ADetailer]: Invalid MediaPipe Model: "{model_path}"')
+        raise RuntimeError(f'[ADetailer]: Invalid MediaPipe Model: "{path_str}"')
 
 
 def _draw_preview(

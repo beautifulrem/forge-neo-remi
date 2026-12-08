@@ -753,3 +753,68 @@ def test_get_i2i_p_preserves_distilled_cfg_scale_and_three_slot_prompt_caches(ad
     script.fix_p2(p, i2i, SimpleNamespace(image=img), args, SimpleNamespace(bboxes=[[0, 0, 32, 32]]), 0)
     assert i2i.cached_c == [None, None, None]
     assert i2i.cached_uc == [None, None, None]
+
+
+def test_hide_ui_dir_config_restricts_adetailer_paths(ad, monkeypatch, tmp_path):
+    from lib_adetailer import settings as ad_settings
+    from modules import shared
+
+    saved_labels = dict(shared.opts.data_labels)
+    saved_restricted = set(shared.opts.restricted_opts)
+    monkeypatch.setattr(shared, "hide_dirs", {"visible": False})
+    monkeypatch.setattr(shared.cmd_opts, "hide_ui_dir_config", True, raising=False)
+    try:
+        ad_settings.on_ui_settings()
+        for key in ("ad_extra_models_dir", "ad_save_images_dir"):
+            assert key in shared.opts.restricted_opts
+            assert shared.opts.data_labels[key].component_args["visible"] is False
+
+        extra_dir = tmp_path / "extra_models"
+        extra_dir.mkdir()
+        (extra_dir / "custom_secret.pt").write_bytes(b"x")
+        monkeypatch.setitem(shared.opts.data, "ad_extra_models_dir", str(extra_dir))
+        assert "custom_secret.pt" not in ad.scan_models(download=False)
+    finally:
+        shared.opts.data_labels.clear()
+        shared.opts.data_labels.update(saved_labels)
+        shared.opts.restricted_opts.clear()
+        shared.opts.restricted_opts.update(saved_restricted)
+
+
+def test_screw_yolo_is_thread_scoped_and_mediapipe_accepts_path(tmp_path, monkeypatch):
+    import os
+    import threading
+    from pathlib import Path
+
+    from lib_adetailer.detection import mediapipe as mp_det
+    from lib_adetailer.detection import ultralytics
+    from PIL import Image
+
+    entered, release = threading.Event(), threading.Event()
+    other_dir = tmp_path / "from_other_thread"
+    own_dir = tmp_path / "from_yolo_thread"
+    errors = []
+
+    def worker():
+        try:
+            entered.wait(timeout=5)
+            os.makedirs(other_dir, exist_ok=True)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            release.set()
+
+    t = threading.Thread(target=worker)
+    t.start()
+    with ultralytics.screw_yolo():
+        os.makedirs(own_dir, exist_ok=True)
+        entered.set()
+        release.wait(timeout=5)
+    t.join(timeout=5)
+    assert not errors
+    assert other_dir.is_dir() and not own_dir.exists()
+
+    seen = []
+    monkeypatch.setattr(mp_det, "_mediapipe_face_detection", lambda path, img, conf: seen.append(path) or mp_det.PredictOutput())
+    mp_det.mediapipe_predict(Path("blaze_face_short_range.tflite"), Image.new("RGB", (8, 8)))
+    assert seen == ["blaze_face_short_range.tflite"]

@@ -1896,3 +1896,69 @@ def test_units_report_the_img2img_image_and_the_qwen21_reference_note(cn, regist
     p2 = P(extra_generation_params={}, comments={}, sd_model=engine, control_net_disabled=True)
     script.process(p2)
     assert not engine.init_image_reference_off and not p2.comments
+
+
+def test_hide_ui_dir_config_restricts_controlnet_paths(cn, registry, monkeypatch, tmp_path):
+    from lib_controlnet import global_state
+    from modules import shared
+
+    saved_labels = dict(shared.opts.data_labels)
+    saved_restricted = set(shared.opts.restricted_opts)
+    monkeypatch.setattr(shared, "hide_dirs", {"visible": False})
+    monkeypatch.setattr(shared.cmd_opts, "hide_ui_dir_config", True, raising=False)
+    try:
+        cn.on_ui_settings()
+        for key in ("control_net_models_path", "control_net_detectedmap_dir"):
+            assert key in shared.opts.restricted_opts
+            assert shared.opts.data_labels[key].component_args["visible"] is False
+
+        secret_dir = tmp_path / "secret_cn"
+        secret_dir.mkdir()
+        (secret_dir / "hidden_cn.safetensors").write_bytes(b"x")
+        with pytest.raises(RuntimeError, match="restricted"):
+            shared.opts.control_net_models_path = str(secret_dir)
+        monkeypatch.setitem(shared.opts.data, "control_net_models_path", str(secret_dir))
+        assert "hidden_cn" not in global_state._scan_controlnet_filenames()
+    finally:
+        shared.opts.data_labels.clear()
+        shared.opts.data_labels.update(saved_labels)
+        shared.opts.restricted_opts.clear()
+        shared.opts.restricted_opts.update(saved_restricted)
+
+
+def test_preprocessors_release_tensors_and_legacy_entries_wire_unload(cn, monkeypatch):
+    import sys
+
+    import torch
+
+    from modules_forge import shared as forge_shared
+
+    monkeypatch.setattr(forge_shared, "supported_preprocessors", dict(forge_shared.supported_preprocessors))
+    inpaint = harness.load_script(harness.REPO / "extensions-builtin" / "forge_preprocessor_inpaint" / "scripts" / "preprocessor_inpaint.py", "preprocessor_inpaint_release_test")
+    tile = harness.load_script(harness.REPO / "extensions-builtin" / "forge_preprocessor_tile" / "scripts" / "preprocessor_tile.py", "preprocessor_tile_release_test")
+
+    inp = inpaint.PreprocessorInpaintOnly()
+    inp.image, inp.mask, inp.latent = torch.zeros(1), torch.zeros(1), torch.zeros(1)
+    tl = tile.PreprocessorTileColorFix()
+    tl.latent = tl.x_input = tl.x_input_sigma_space = torch.zeros(1)
+
+    script = cn.ControlNetForForgeOfficial()
+    script.current_params = {0: SimpleNamespace(preprocessor=inp), 1: SimpleNamespace(preprocessor=tl)}
+    script.postprocess(SimpleNamespace(), None)
+    assert inp.image is None and inp.mask is None and inp.latent is None
+    assert tl.latent is None and tl.x_input is None and tl.x_input_sigma_space is None
+
+    legacy_dir = str(harness.REPO / "extensions-builtin" / "forge_legacy_preprocessors")
+    if legacy_dir not in sys.path:
+        sys.path.insert(0, legacy_dir)
+    legacy = harness.load_script(harness.REPO / "extensions-builtin" / "forge_legacy_preprocessors" / "scripts" / "legacy_preprocessors.py", "legacy_preprocessors_audit_test")
+    for name in ("depth_leres++", "openpose_faceonly", "scribble_hed", "scribble_pidinet", "softedge_hedsafe", "softedge_pidisafe", "t2ia_sketch_pidi"):
+        assert legacy.legacy_preprocessors[name]["unload_function"] is not None, name
+    assert forge_shared.supported_preprocessors["invert (from white bg & black line)"].slider_resolution.slider_kwargs["visible"] is False
+    assert "instantid" in forge_shared.supported_preprocessors["instant_id_face_keypoints"].model_filename_filters
+
+    unloaded = []
+    failing = legacy.LegacyPreprocessor({**legacy.legacy_preprocessors["invert (from white bg & black line)"], "call_function": lambda **kw: (_ for _ in ()).throw(RuntimeError("boom")), "unload_function": lambda: unloaded.append(True)})
+    with pytest.raises(RuntimeError, match="boom"):
+        failing(np.zeros((8, 8, 3), dtype=np.uint8), 512)
+    assert unloaded == [True]

@@ -322,8 +322,9 @@ def build_prompt(caption_type: str, caption_length: str, extra_options: list, na
     if extra_options:
         extras = " ".join(extra_options)
         prompt = (prompt + " " + extras).strip() if prompt else extras
-    return prompt.format(
-        name=(name_input or "{NAME}"),
-        length=caption_length,
-        word_count=caption_length,
+    length_str = str(caption_length)
+    return (
+        prompt.replace("{length}", length_str)
+        .replace("{word_count}", length_str)
+        .replace("{name}", name_input or "{NAME}")
     )

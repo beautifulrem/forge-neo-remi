@@ -183,7 +183,11 @@ class DynamicShiftScript(scripts.Script):
                 elif hr_mode == "Static (built-in shift)":
                     # constant-shift schedule using the model's current (hires)
                     # shift value, i.e. what FlowMatchEulerDiscrete would do
-                    s0 = s1 = flow_shift(p.sd_model)
+                    static = flow_shift(p.sd_model)
+                    if static is None:
+                        logger.warning("Hires model is not a flow/shift model; falling back to shift 1.0")
+                        static = 1.0
+                    s0 = s1 = static
                 else:
                     s0, s1 = shift_start, shift_end
             else:
@@ -193,6 +197,7 @@ class DynamicShiftScript(scripts.Script):
             logger.info("%d steps | shift %g -> %g (%s)", steps, s0, s1, curve)
             return torch.tensor(sigmas, dtype=torch.float32)
 
+        self._active_override = override
         p.sampler_noise_scheduler_override = override
 
         p.extra_generation_params[K_ENABLED] = True
@@ -204,6 +209,15 @@ class DynamicShiftScript(scripts.Script):
             if hr_mode == "Custom":
                 p.extra_generation_params[K_HR_START] = hr_start
                 p.extra_generation_params[K_HR_END] = hr_end
+
+    def before_hr(self, p, *args):
+        active = getattr(self, "_active_override", None)
+        if active is not None and getattr(p, "sampler_noise_scheduler_override", None) is active and flow_shift(p.sd_model) is None:
+            logger.warning("Hires checkpoint is not a flow/shift model; Dynamic Shift disabled for Hires pass")
+            p.sampler_noise_scheduler_override = None
+
+    def cleanup(self, p, *args):
+        self._active_override = None
 
 
 def _on_infotext_pasted(infotext, params):

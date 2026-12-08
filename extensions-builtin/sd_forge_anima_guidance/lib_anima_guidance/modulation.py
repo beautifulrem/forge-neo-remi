@@ -58,6 +58,14 @@ _POOLED_CACHE: dict[tuple, torch.Tensor] = {}
 _POOLED_CACHE_SIZE = 8
 
 
+def clear_caches() -> None:
+    """Drop cached adapter, CLIP-L encoder, and pooled prompt embeddings."""
+    with _LOAD_LOCK, _ENCODE_LOCK:
+        _ADAPTER_CACHE.clear()
+        _CLIP_CACHE.clear()
+        _POOLED_CACHE.clear()
+
+
 def _is_inside(path: str, root: str) -> bool:
     try:
         return os.path.commonpath([os.path.normcase(path), os.path.normcase(root)]) == os.path.normcase(root)

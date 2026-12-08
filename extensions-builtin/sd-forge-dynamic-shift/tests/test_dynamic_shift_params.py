@@ -184,3 +184,28 @@ def test_constant_ramp_is_the_flow_match_euler_discrete_schedule(env, steps, shi
     scheduler = FlowMatchEulerDiscreteScheduler.from_config({"num_train_timesteps": 1000, "shift": shift, "use_dynamic_shifting": False, "time_shift_type": "exponential"})
     scheduler.set_timesteps(steps, mu=0.0)
     assert env.module.compute_sigmas(steps, shift, shift, "Cosine") == pytest.approx([float(x) for x in scheduler.sigmas], abs=1e-6)
+
+
+def test_hires_non_flow_checkpoint_disables_override_and_static_fallback_is_safe(env):
+    script, layout = env.kit.layout_of(env.module.DynamicShiftScript, "txt2img")
+    args = layout.values_to_args({"enabled": True, "shift_start": 4.0, "shift_end": 1.0, "curve": "Linear", "hr_mode": "Static (built-in shift)"})
+    p = SimpleNamespace(
+        sd_model=SimpleNamespace(use_shift=True),
+        sampler_name="Euler",
+        scheduler="Normal",
+        sampler_noise_scheduler_override=None,
+        extra_generation_params={},
+        enable_hr=True,
+        is_hr_pass=False,
+    )
+    script.process(p, *args)
+    override = p.sampler_noise_scheduler_override
+    assert override is not None
+
+    # Hires swaps to a non-flow checkpoint: Static fallback does not crash, and before_hr clears the override.
+    p.sd_model = SimpleNamespace(use_shift=False)
+    p.is_hr_pass = True
+    assert len(override(8)) == 9
+    script.before_hr(p, *args)
+    assert p.sampler_noise_scheduler_override is None
+    script.cleanup(p, *args)

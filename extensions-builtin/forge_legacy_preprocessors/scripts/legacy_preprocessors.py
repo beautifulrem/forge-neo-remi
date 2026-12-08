@@ -56,7 +56,7 @@ class LegacyPreprocessor(Preprocessor):
             't2i-adapter': ['t2i_adapter', 't2iadapter', 't2ia'],
             'ip-adapter': ['ip_adapter', 'ipadapter'],
             'openpose': ['openpose', 'densepose'],
-            'instant-iD': ['instant_id', 'instantid'],
+            'instant-id': ['instant_id', 'instantid'],
         }
 
         if legacy_dict.get('use_soft_projection_in_hr_fix', False):
@@ -69,11 +69,10 @@ class LegacyPreprocessor(Preprocessor):
             self.model_filename_filters += filters_aliases.get(tag_lower, [])
 
         if legacy_dict['resolution'] is None:
-            self.resolution = PreprocessorParameter(visible=False)
+            self.slider_resolution = PreprocessorParameter(visible=False)
         else:
-            legacy_dict['resolution']['label'] = 'Resolution'
-            legacy_dict['resolution']['step'] = 8
-            self.resolution = PreprocessorParameter(**legacy_dict['resolution'], visible=True)
+            res_kwargs = {**legacy_dict['resolution'], 'label': 'Resolution', 'step': 8}
+            self.slider_resolution = PreprocessorParameter(**res_kwargs, visible=True)
 
         if legacy_dict['slider_1'] is None:
             self.slider_1 = PreprocessorParameter(visible=False)
@@ -99,14 +98,15 @@ class LegacyPreprocessor(Preprocessor):
         else:
             context = contextlib.nullcontext
 
-        with context():
-            result, is_image = self.call_function(img=input_image, res=resolution, thr_a=slider_1, thr_b=slider_2, **kwargs)
+        try:
+            with context():
+                result, is_image = self.call_function(img=input_image, res=resolution, thr_a=slider_1, thr_b=slider_2, **kwargs)
+        finally:
+            if self.unload_function is not None:
+                self.unload_function()
 
         if is_image:
             result = HWC3(result)
-
-        if self.unload_function is not None:
-            self.unload_function()
 
         return result
 

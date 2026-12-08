@@ -37,6 +37,7 @@ def _verify_ext(p: "StableDiffusionProcessing"):
 
 class NegPiP(scripts.Script):
     _patched: list[bool] = [False, False]
+    _active_instance: "NegPiP | None" = None
 
     def __init__(self):
         self.active: bool = False
@@ -63,10 +64,10 @@ class NegPiP(scripts.Script):
         self.unconds_all: list[list[tuple[int, torch.Tensor | None, int]]]
         self.hr_unconds_all: list[list[tuple[int, torch.Tensor | None, int]]]
 
-        on_cfg_denoiser(self.denoiser_callback)
-
     def reset(self):
         self.active = False
+        if NegPiP._active_instance is self:
+            NegPiP._active_instance = None
 
         self.is_xl = False
         self.is_anima = False
@@ -110,6 +111,7 @@ class NegPiP(scripts.Script):
                 reset_prompt_cache(p)
                 p.extra_generation_params["NegPiP"] = True
                 self.active = True
+                NegPiP._active_instance = self
             return
 
         if not any_negative_target(p):
@@ -169,6 +171,7 @@ class NegPiP(scripts.Script):
         reset_prompt_cache(p)
         p.extra_generation_params["NegPiP"] = True
         self.active = True
+        NegPiP._active_instance = self
 
         if self.conds_all[0][0][2] > 0:
             logger.info("NegPiP Enable (Positive: %s)", self.conds_all[0][0][2])
@@ -344,3 +347,11 @@ class NegPiP(scripts.Script):
                     stepconds.append((step, None, 0))
             outconds.append(stepconds)
         return outconds
+
+
+def _cfg_denoiser_dispatch(params: CFGDenoiserParams):
+    if (active := NegPiP._active_instance) is not None:
+        active.denoiser_callback(params)
+
+
+on_cfg_denoiser(_cfg_denoiser_dispatch, name="negpip")

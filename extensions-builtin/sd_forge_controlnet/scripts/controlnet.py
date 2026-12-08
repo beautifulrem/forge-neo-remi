@@ -240,8 +240,8 @@ class ControlNetForForgeOfficial(scripts.Script):
 
             if matched_path:
                 try:
-                    img = Image.open(matched_path)
-                    image = HWC3(np.asarray(img))
+                    with Image.open(matched_path) as img:
+                        image = HWC3(np.asarray(img))
                     logger.info(f"[Batch Dir] (unit={unit._idx}, idx={i}) {os.path.basename(src_path)} <- {os.path.basename(matched_path)}")
                     using_a1111_data = False
                 except Exception as e:
@@ -413,7 +413,12 @@ class ControlNetForForgeOfficial(scripts.Script):
             if (module := unit.module) == "None":
                 return
 
-            detectmap_dir = os.path.join(shared.opts.data.get("control_net_detectedmap_dir", ""), module)
+            configured_dir = (
+                "detected_maps"
+                if getattr(shared.cmd_opts, "hide_ui_dir_config", False)
+                else shared.opts.data.get("control_net_detectedmap_dir", "")
+            )
+            detectmap_dir = os.path.join(configured_dir, module)
             if not os.path.isabs(detectmap_dir):
                 detectmap_dir = os.path.join(p.outpath_samples, detectmap_dir)
 
@@ -675,6 +680,9 @@ class ControlNetForForgeOfficial(scripts.Script):
     def postprocess(self, p, processed, *args):
         if getattr(p, "control_net_disabled", False):
             return
+        for params in (getattr(self, "current_params", None) or {}).values():
+            if params is not None and (release := getattr(params.preprocessor, "release", None)) is not None:
+                release()
         self.current_params = {}
         self.current_units = None
         restore_init_image_reference(getattr(p, "sd_model", None))
@@ -701,21 +709,24 @@ class ControlNetForForgeOfficial(scripts.Script):
 def on_ui_settings():
     opts = dict(section=("control_net", "ControlNet"), category_id="sd")
     specs = (
-        ("control_net_models_path", "", "Extra Path to look for ControlNet Models", None, None, "e.g. training output directory", False),
-        ("control_net_unit_count", 3, "Number of ControlNet Units", ui.Slider, {"minimum": 1, "maximum": 5, "step": 1}, None, True),
-        ("control_net_model_cache_size", 1, "Number of Models to Cache in Memory", ui.Slider, {"minimum": 0, "maximum": 10, "step": 1}, None, True),
-        ("control_net_sync_field_args", True, "Read ControlNet parameters from Infotext", None, None, None, True),
-        ("control_net_no_detectmap", False, "Do not append DetectMap to output Gallery", None, None, None, False),
-        ("control_net_detectmap_autosaving", False, "Save DetectMap to disk", None, None, None, False),
-        ("control_net_detectedmap_dir", "detected_maps", "Directory to save DetectMap", None, None, None, False),
+        ("control_net_models_path", "", "Extra Path to look for ControlNet Models", None, None, "e.g. training output directory", False, True),
+        ("control_net_unit_count", 3, "Number of ControlNet Units", ui.Slider, {"minimum": 1, "maximum": 5, "step": 1}, None, True, False),
+        ("control_net_model_cache_size", 1, "Number of Models to Cache in Memory", ui.Slider, {"minimum": 0, "maximum": 10, "step": 1}, None, True, False),
+        ("control_net_sync_field_args", True, "Read ControlNet parameters from Infotext", None, None, None, True, False),
+        ("control_net_no_detectmap", False, "Do not append DetectMap to output Gallery", None, None, None, False, False),
+        ("control_net_detectmap_autosaving", False, "Save DetectMap to disk", None, None, None, False, False),
+        ("control_net_detectedmap_dir", "detected_maps", "Directory to save DetectMap", None, None, None, False, True),
     )
-    for key, default, label, comp, comp_args, info, reload_ui in specs:
-        entry = shared.OptionInfo(default, label, comp, comp_args, **opts)
+    for key, default, label, comp, comp_args, info, reload_ui, restrict_dir in specs:
+        args = {**(comp_args or {}), **shared.hide_dirs} if restrict_dir else comp_args
+        entry = shared.OptionInfo(default, label, comp, args, **opts)
         if info:
             entry = entry.info(info)
         if reload_ui:
             entry = entry.needs_reload_ui()
         shared.opts.add_option(key, entry)
+        if restrict_dir and isinstance(getattr(shared.opts, "restricted_opts", None), set):
+            shared.opts.restricted_opts.add(key)
 
 
 script_callbacks.on_ui_settings(on_ui_settings)

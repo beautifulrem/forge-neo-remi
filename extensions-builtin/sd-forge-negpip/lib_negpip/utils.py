@@ -10,6 +10,8 @@ from modules.anima_support import negpip_extra_prompts
 
 
 def reset_prompt_cache(p: "StableDiffusionProcessing"):
+    if callable(clear := getattr(p, "clear_prompt_cache", None)):
+        clear()
     c = 3 if IS_NEO else 2
 
     p.cached_c = [None] * c
