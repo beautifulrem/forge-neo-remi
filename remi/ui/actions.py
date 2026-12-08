@@ -35,6 +35,8 @@ log = logging.getLogger(__name__)
 PATCH_KEYS = frozenset({"value", "choices", "visible", "enabled", "label", "info", "hint", "minimum", "maximum", "step"})
 SPECIAL_KEYS = frozenset({"__toast__", "__outputs__", "__settings__", "__refresh__", "__advice__", "__capabilities__"})
 TOAST_LEVELS = ("info", "success", "warning", "error")
+MAX_TIMED_ACTION_THREADS: int = 32
+_TIMED_ACTION_SLOTS = threading.BoundedSemaphore(MAX_TIMED_ACTION_THREADS)
 
 
 class ActionTimeoutError(TimeoutError):
@@ -193,6 +195,14 @@ def call_action_isolated(
         except BaseException as error:
             return _handle_action_error(error, diag_owner, name, return_toast=return_toast, exc_info=True)
 
+    if not _TIMED_ACTION_SLOTS.acquire(timeout=effective_timeout):
+        msg = f"timed out after {effective_timeout:.1f}s"
+        log.warning("isolated action %s.%s %s (action worker slots saturated)", diag_owner, name, msg)
+        diagnostics.record_action_error(diag_owner, name, msg, timed_out=True)
+        if not return_toast:
+            raise ActionTimeoutError(f"action {name!r} {msg}")
+        return toast(message("Action {{name}} timed out after {{seconds}} s", name=name, seconds=f"{effective_timeout:.1f}"), level="error")
+
     result_box: dict[str, Any] = {}
     done = threading.Event()
 
@@ -203,9 +213,14 @@ def call_action_isolated(
             result_box["error"] = error
         finally:
             done.set()
+            _TIMED_ACTION_SLOTS.release()
 
     thread = threading.Thread(target=_worker, name=f"remi-action-{name}", daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except BaseException:
+        _TIMED_ACTION_SLOTS.release()
+        raise
     if not done.wait(effective_timeout):
         msg = f"timed out after {effective_timeout:.1f}s"
         log.warning("isolated action %s.%s %s", diag_owner, name, msg)
@@ -369,6 +384,10 @@ def merge_patches(*patches: Mapping[str, Any]) -> Patch:
                         if code:
                             seen_codes.add(code)
                 merged[key] = existing
+            elif key == "__refresh__":
+                prev_keys = merged.get(key, {}).get("keys") or ()
+                next_keys = entry.get("keys") if isinstance(entry, Mapping) else ()
+                merged[key] = {"keys": list(dict.fromkeys([*prev_keys, *(next_keys or ())]))}
             else:
                 merged[key] = {**merged.get(key, {}), **entry}
     return merged

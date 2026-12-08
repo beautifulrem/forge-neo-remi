@@ -86,9 +86,12 @@ def script_errors(sink: list[dict[str, Any]]) -> Generator[None, None, None]:
     from remi.ui.manifest import diagnostics, extension_of
 
     original = errors.report
+    owner_tid = threading.get_ident()
 
     def report(message: str, *, exc_info: bool = False) -> None:
         original(message, exc_info=exc_info)
+        if threading.get_ident() != owner_tid:
+            return
         error = sys.exc_info()[1] if exc_info else None
         detail = f"{type(error).__name__}: {error}" if error is not None else ""
         match = _SCRIPT_ERROR.match(message.splitlines()[0] if message else "")

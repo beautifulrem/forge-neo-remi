@@ -363,4 +363,137 @@ def test_ipadapter_image_add_noise_preserves_global_rng() -> None:
     assert torch.equal(expected_next, actual_next)
 
 
+def test_remi_1a_merge_patches_refresh_keys_and_node_bool_rejection() -> None:
+    from remi import ui
+
+    merged = ui.merge_patches({"__refresh__": {"keys": ["models", "vaes"]}}, {"__refresh__": {"keys": ["vaes", "upscalers"]}})
+    assert merged["__refresh__"] == {"keys": ["models", "vaes", "upscalers"]}
+
+    with pytest.raises(ui.SchemaError):
+        ui.Number("n", 0, precision=True)
+    with pytest.raises(ui.SchemaError):
+        ui.Text("t", "", lines=True)
+
+
+def test_remi_1a_script_errors_filters_by_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from modules import errors as mod_errors
+    from remi.jobs.queue import script_errors
+
+    monkeypatch.setattr(mod_errors, "report", lambda *_a, **_kw: None)
+    sink: list[dict[str, object]] = []
+    with script_errors(sink):
+        other = threading.Thread(target=lambda: mod_errors.report("from other thread"))
+        other.start()
+        other.join()
+        mod_errors.report("from owner thread")
+    assert len(sink) == 1
+    assert sink[0]["values"] == {"error": "from owner thread"}
+
+
+def test_remi_1a_importers_ndarray_bounds_and_read_metadata_bomb_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import base64
+    import zlib
+
+    from PIL import Image
+
+    from remi import files, image_meta
+    from remi.jobs import importers
+
+    empty = base64.b64encode(zlib.compress(b"")).decode()
+    with pytest.raises((ValueError, Exception)):
+        importers.deserialize_image({"cls": "ndarray", "dtype": "object", "shape": [2, 2], "data": empty})
+    with pytest.raises(ValueError):
+        importers.deserialize_image({"cls": "ndarray", "dtype": "uint8", "shape": [100_000, 100_000, 3], "data": empty})
+
+    img_path = tmp_path / "sample.png"
+    with Image.new("RGB", (8, 8)) as img:
+        img.save(img_path)
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", None)
+    monkeypatch.setattr(image_meta, "MAX_IMAGE_PIXELS", 16)
+    with pytest.raises(Image.DecompressionBombError):
+        image_meta.read_metadata(str(img_path))
+    assert files.MAX_UPLOAD_PIXELS > 0
+
+
+def test_remi_1a_thumbnail_missing_404_and_pup_private_url_blocked(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from remi.files import FileError, FileStore
+    from remi.prompt_tools import pup
+    from remi.prompt_tools.translate import TranslationError
+
+    with FileStore(tmp_path / "files") as store:
+        out_img = tmp_path / "out.png"
+        with Image.new("RGB", (16, 16)) as img:
+            img.save(out_img)
+        rec = store.register_output(str(out_img))
+        out_img.unlink()
+        with pytest.raises(FileError) as err:
+            store.thumbnail(rec, 128)
+        assert err.value.status == 404
+
+    for bad_url in ("http://127.0.0.1/secret.png", "http://localhost:8080/a.png", "http://169.254.169.254/latest/meta-data/"):
+        with pytest.raises(TranslationError) as pup_err:
+            pup.prepare_reference_images([bad_url])
+        assert pup_err.value.status == 422
+
+
+def test_remi_1a_workers_busy_and_mlx_safe_output_path(tmp_path: Path) -> None:
+    import threading
+
+    from remi.worker.mlx_sidecar import MlxEnvironment, MlxSidecarWorker
+    from remi.worker.pool import InProcessWorker
+    from remi.worker.protocol import JobEnvelope, WorkerResult
+
+    started = threading.Event()
+    release = threading.Event()
+    seen_paths: list[Path] = []
+
+    def fake_runner(_env, out_path: Path, _prog, _cancel):
+        seen_paths.append(out_path)
+        started.set()
+        release.wait(timeout=5.0)
+        from PIL import Image
+
+        with Image.new("RGB", (4, 4)) as img:
+            img.save(out_path)
+        return {"infotext": "ok"}
+
+    env = MlxEnvironment(available=True, platform_supported=True)
+    mlx = MlxSidecarWorker(env_probe=lambda: env, runner=fake_runner)
+    first_res: list[WorkerResult] = []
+    t = threading.Thread(target=lambda: first_res.append(mlx.execute(JobEnvelope(job_id="../../escape", seq=1, tab="txt2img", core={}))))
+    t.start()
+    assert started.wait(timeout=5.0)
+    busy_res = mlx.execute(JobEnvelope(job_id="second", seq=2, tab="txt2img", core={}))
+    assert busy_res.status == "failed" and "busy" in (busy_res.error or "").lower()
+    release.set()
+    t.join(timeout=5.0)
+    assert first_res[0].status == "completed"
+    assert seen_paths[0].name == "output.png"
+
+    ip_started = threading.Event()
+    ip_release = threading.Event()
+
+    def slow_exec(envelope: JobEnvelope) -> WorkerResult:
+        ip_started.set()
+        ip_release.wait(timeout=5.0)
+        return WorkerResult(job_id=envelope.job_id, status="completed")
+
+    bridge = types.SimpleNamespace(capabilities=dict, is_busy=lambda: False, interrupt=lambda: None)
+    ipw = InProcessWorker(bridge=bridge, executor=slow_exec)
+    ip_res: list[WorkerResult] = []
+    t2 = threading.Thread(target=lambda: ip_res.append(ipw.execute(JobEnvelope(job_id="j1", seq=1, tab="txt2img", core={}))))
+    t2.start()
+    assert ip_started.wait(timeout=5.0)
+    ip_busy = ipw.execute(JobEnvelope(job_id="j2", seq=2, tab="txt2img", core={}))
+    assert ip_busy.status == "failed" and "busy" in (ip_busy.error or "").lower()
+    ip_release.set()
+    t2.join(timeout=5.0)
+    assert ip_res[0].status == "completed"
+
+
+
 

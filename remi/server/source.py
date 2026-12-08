@@ -22,12 +22,13 @@ import functools
 import logging
 import os
 import re
-import subprocess
 import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from modules.proc_util import run_git
 
 log = logging.getLogger(__name__)
 
@@ -82,19 +83,7 @@ def _repository(remote: str) -> str:
 def _git(root: Path, *args: str) -> str | None:
     """The output of a git command in ``root``, None when it fails."""
 
-    git = os.environ.get("GIT", "git")
-    try:
-        result = subprocess.run(
-            [git, "-C", str(root), *args],
-            capture_output=True,
-            text=True,
-            timeout=GIT_TIMEOUT,
-            stdin=subprocess.DEVNULL,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.stdout.strip() if result.returncode == 0 else None
+    return run_git(root, *args, timeout=GIT_TIMEOUT)
 
 
 def published_commit(root: Path, repository: str = DEFAULT_SOURCE_URL) -> str | None:

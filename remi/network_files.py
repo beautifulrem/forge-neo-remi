@@ -7,23 +7,22 @@ generation stay cleanly separated from provider discovery and search indexing.
 from __future__ import annotations
 
 import base64
-import contextlib
 import io
 import json
 import logging
 import os
 import queue
-import secrets
 import sys
 import threading
 import time
-from collections.abc import Generator, Iterable
+from collections.abc import Iterable
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any
 
 from remi import network_metadata as nm
 from remi.image_meta import utf8_text
 from remi.setting_values import MAX_NESTING, nested_deeper
+from remi.sqlite_util import replacing
 from remi.ui.errors import DomainError, Refused
 from remi.ui.sentence import Sentence
 
@@ -110,49 +109,6 @@ def read_user_metadata(entry: NetworkEntry) -> dict[str, Any]:
         return read_sidecar(entry)
     except SidecarUnreadable:
         return {}
-
-
-def _replace(temp: str, target: str, *, attempts: int = 20) -> None:
-    """``os.replace``, retried on Windows for a moment: there it fails with "Access is denied" while
-    another writer renames onto the same file, or a reader has it open, and succeeds once they are
-    done. Elsewhere a rename never waits for others."""
-
-    for attempt in range(attempts):
-        try:
-            os.replace(temp, target)
-            return
-        except PermissionError:
-            if sys.platform != "win32" or attempt == attempts - 1:
-                raise
-            time.sleep(0.025 * (attempt + 1))
-
-
-@contextlib.contextmanager
-def replacing(target: str | os.PathLike, *, fsync: bool = False) -> Generator[IO[bytes], None, None]:
-    """A file to write that replaces ``target`` whole once it is written: a
-    reader never sees half of it, a failed write leaves the old one, and two
-    writers at once each write a temporary file of their own."""
-
-    folder, name = os.path.split(os.fspath(target))
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    while True:
-        temp = os.path.join(folder, f".{name}.{secrets.token_hex(6)}.tmp")
-        try:
-            descriptor = os.open(temp, flags, 0o666)  # the umask applies, as it does for open()
-            break
-        except FileExistsError:
-            continue
-    try:
-        with os.fdopen(descriptor, "wb") as file:
-            yield file
-            if fsync:
-                file.flush()
-                os.fsync(file.fileno())
-        _replace(temp, os.fspath(target))
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(temp)
-        raise
 
 
 def editable(entry: NetworkEntry) -> bool:

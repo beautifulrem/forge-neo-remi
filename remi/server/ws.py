@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import threading
 from collections import deque
 from collections.abc import Callable
 from typing import Any
@@ -157,6 +158,7 @@ class Hub:
         self.send_timeout = float(send_timeout)
         self.clients: set[Client] = set()
         self._pending: set[Client] = set()
+        self._clients_lock = threading.Lock()
         self.loop: asyncio.AbstractEventLoop | None = None
 
     def bind(self, loop: asyncio.AbstractEventLoop) -> None:
@@ -229,7 +231,7 @@ class Hub:
             await websocket.accept()
             if client.close_code is not None or self._session_revoked(websocket):
                 with contextlib.suppress(Exception):
-                    await asyncio.wait_for(websocket.close(code=client.close_code or 1008), timeout=min(self.send_timeout, 2.0))
+                    await client._close(client.close_code or 1008)
                 return
             client.push_event({"type": "hello", "features": list(SERVER_FEATURES), "version": self.version})
             try:
@@ -238,7 +240,8 @@ class Hub:
             except Exception:
                 log.exception("websocket snapshot")
             self._pending.discard(client)
-            self.clients.add(client)
+            with self._clients_lock:
+                self.clients.add(client)
             sender = asyncio.create_task(client.send_loop())
             receiver = asyncio.create_task(self._receive(client))
             try:
@@ -252,7 +255,8 @@ class Hub:
                         await task
         finally:
             self._pending.discard(client)
-            self.clients.discard(client)
+            with self._clients_lock:
+                self.clients.discard(client)
 
     async def _receive(self, client: Client) -> None:
         while True:
@@ -281,13 +285,17 @@ class Hub:
                 client.push_event({"type": "pong"})
 
     def wants_frames(self) -> bool:
-        """Whether a visible client accepts binary previews (any thread: the tuple copies the set in one step)."""
+        """Whether a visible client accepts binary previews (safe from any thread)."""
 
-        return any(client.visible and client.accepts_previews() for client in tuple(self.clients))
+        with self._clients_lock:
+            clients = tuple(self.clients)
+        return any(client.visible and client.accepts_previews() for client in clients)
 
     async def close_all(self) -> None:
-        for client in [*self.clients, *self._pending]:
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(client.websocket.close(code=1001), timeout=min(self.send_timeout, 2.0))
-        self.clients.clear()
+        with self._clients_lock:
+            clients = [*self.clients, *self._pending]
+            self.clients.clear()
         self._pending.clear()
+        for client in clients:
+            with contextlib.suppress(Exception):
+                await client._close(1001)

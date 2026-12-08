@@ -674,20 +674,23 @@ class ChainRunner:
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
             should_advance = False
+            should_recheck = False
             with self._lock:
                 if not self._stage_running(chain_id, stage.index, stage_hash, started):
                     return  # cancelled, deleted, or re-run (another thread runs it now)
                 if interrupted:  # as an interrupted generation stage: the pipeline is cancelled, nothing cached
                     self._fail_chain(chain_id, stage.index, error or "", status="cancelled")
-                    self.queue.recheck_done()
-                    return
-                if error is not None or result is None:
+                    should_recheck = True
+                elif error is not None or result is None:
                     self._fail_chain(chain_id, stage.index, error or texts.UPSAMPLE_NOTHING)
-                    self.queue.recheck_done()  # the pipeline ended here, where no job's end looks at the queue
-                    return
-                self.store.update_stage(chain_id, stage.index, status="completed", output_prompt=result, finished=time.time())
-                self.store.put_cached(stage_hash, stage.kind, output_prompt=result)
-                should_advance = self._publish_updated(chain_id, stage.index).status in ("running", "queued")
+                    should_recheck = True  # the pipeline ended here, where no job's end looks at the queue
+                else:
+                    self.store.update_stage(chain_id, stage.index, status="completed", output_prompt=result, finished=time.time())
+                    self.store.put_cached(stage_hash, stage.kind, output_prompt=result)
+                    should_advance = self._publish_updated(chain_id, stage.index).status in ("running", "queued")
+            if should_recheck:
+                self.queue.recheck_done()
+                return
             if should_advance and self._advance(chain_id).status in ("completed", "failed"):
                 self.queue.recheck_done()  # the last stage, or the next one refused: as above
         except Exception:

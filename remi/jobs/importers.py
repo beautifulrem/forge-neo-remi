@@ -413,14 +413,22 @@ def deserialize_image(value: Any) -> Any:
     if isinstance(value, Mapping) and value.get("cls") == "ndarray":
         import numpy as np
 
+        dtype = _plain_dtype(np.dtype(value.get("dtype", "uint8")))
+        shape = tuple(operator.index(size) for size in value["shape"])
+        if len(shape) not in (2, 3) or any(size <= 0 for size in shape):
+            raise ValueError(f"invalid ndarray image shape {shape!r}")
+        checked_image_size((shape[1], shape[0]))
         data = zlib.decompressobj().decompress(base64.b64decode(value["data"]), MAX_PICKLE_BYTES)
-        array = np.frombuffer(data, dtype=np.dtype(value.get("dtype", "uint8"))).reshape(tuple(value["shape"]))
+        array = np.frombuffer(data, dtype=dtype).reshape(shape)
         return Image.fromarray(array.astype("uint8"))
     if isinstance(value, str) and value.startswith("data:image/") and "," in value:
-        image = Image.open(io.BytesIO(base64.b64decode(value.split(",", 1)[1])))
-        checked_image_size(image.size)  # from the header: nothing is decoded yet
-        image.load()
-        return image
+        from remi import files
+        from remi.image_meta import load_checked_image
+
+        try:
+            return load_checked_image(io.BytesIO(base64.b64decode(value.split(",", 1)[1])), max_pixels=files.MAX_UPLOAD_PIXELS)
+        except Image.DecompressionBombError as error:
+            raise ValueError(f"image is too large: {error}") from None
     try:
         import numpy as np
 

@@ -35,6 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from remi.sqlite_util import replacing
 from remi.ui.version import REMI_VERSION
 
 log = logging.getLogger(__name__)
@@ -80,9 +81,9 @@ def read_stamp(root: Path) -> Stamp | None:
 
 def write_stamp(root: Path, stamp: Stamp) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    temp = root / f"{STAMP}.tmp"
-    temp.write_text(json.dumps({"version": stamp.version, "generation": stamp.generation, "commit": stamp.commit, "updated": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, indent=2) + "\n", encoding="utf-8")
-    os.replace(temp, root / STAMP)
+    payload = (json.dumps({"version": stamp.version, "generation": stamp.generation, "commit": stamp.commit, "updated": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, indent=2) + "\n").encode("utf-8")
+    with replacing(root / STAMP) as handle:
+        handle.write(payload)
 
 
 def _copy_database(source: Path, target: Path) -> None:

@@ -30,6 +30,7 @@ from PIL import Image, PngImagePlugin
 from remi.image_meta import clip_infotext, utf8_text
 from remi.sqlite_util import (
     SqliteStore,
+    atomic_replace,
     chunks,
     placeholders,
 )
@@ -390,7 +391,7 @@ class FileStore(SqliteStore):
                         target = Path(stored.path)
                     else:
                         target.parent.mkdir(parents=True, exist_ok=True)
-                        os.replace(temp, target)
+                        atomic_replace(temp, target)
                         moved_to_target = True
                         self._db.execute("DELETE FROM files WHERE kind = 'upload' AND path = ?", (str(target),))  # its file was gone
                     record = FileRecord(secrets.token_urlsafe(16), "upload", str(target), name, sniffed.mime, size, width, height, time.time())
@@ -735,7 +736,10 @@ class FileStore(SqliteStore):
         width = snap_width(width)
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
         target = self.thumbs_dir / f"{record.id}-{width}.webp"
-        source_mtime = os.path.getmtime(record.path)
+        try:
+            source_mtime = os.path.getmtime(record.path)
+        except FileNotFoundError as error:
+            raise FileError("file not found", 404) from error
         if target.is_file() and target.stat().st_mtime >= source_mtime:
             return target
         temp = target.with_suffix(f".{secrets.token_hex(4)}.tmp")
@@ -748,7 +752,7 @@ class FileStore(SqliteStore):
                 if image.width > width:
                     image.thumbnail((width, max(1, round(image.height * width / image.width))), Image.Resampling.LANCZOS)
                 image.save(temp, format="WEBP", quality=82, method=4)
-            os.replace(temp, target)
+            atomic_replace(temp, target)
         finally:
             temp.unlink(missing_ok=True)
         return target

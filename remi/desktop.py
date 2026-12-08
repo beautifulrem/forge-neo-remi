@@ -9,7 +9,7 @@ from typing import Any, cast
 
 
 def _wsl_path(path: str) -> str:
-    return subprocess.check_output(["wslpath", "-w", path], text=True).strip()
+    return subprocess.check_output(["wslpath", "-w", path], text=True, encoding="utf-8", errors="replace", timeout=5).strip()
 
 
 def open_folder(path: str) -> None:

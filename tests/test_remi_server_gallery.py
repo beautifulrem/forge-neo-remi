@@ -181,7 +181,7 @@ def test_open_folder_uses_the_platforms_file_manager(tmp_path, monkeypatch, syst
     monkeypatch.setattr(desktop.platform, "system", lambda: system)
     monkeypatch.setattr(desktop.platform, "uname", lambda: SimpleNamespace(release=release))
     monkeypatch.setattr(desktop.subprocess, "Popen", calls.append)
-    monkeypatch.setattr(desktop.subprocess, "check_output", lambda command, text: "C:\\out\n" if command[0] == "wslpath" else pytest.fail(command))
+    monkeypatch.setattr(desktop.subprocess, "check_output", lambda command, **_kw: "C:\\out\n" if command[0] == "wslpath" else pytest.fail(command))
     gallery.open_folder(str(tmp_path) + "/")
     target = [str(tmp_path)] if expected == ["xdg-open"] else []
     assert calls == [expected + target]

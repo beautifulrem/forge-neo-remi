@@ -414,7 +414,7 @@ class Number(Input):
         for value, what in ((minimum, "minimum"), (maximum, "maximum"), (step, "step")):
             if value is not None:
                 _finite(value, f"{name}: {what}")
-        if precision is not None and (not isinstance(precision, int) or precision < 0):
+        if precision is not None and (not _is_int(precision) or precision < 0):
             raise SchemaError(f"{name}: precision must be a non-negative int")
         self.minimum, self.maximum, self.step, self.precision = minimum, maximum, step, precision
         super().__init__(name, default, **common)
@@ -450,7 +450,7 @@ class Text(Input):
     type = "text"
 
     def __init__(self, name: str, default: str = "", *, lines: int = 1, max_lines: int | None = None, placeholder: str | None = None, prompt: bool = False, **common):
-        if not isinstance(lines, int) or lines < 1:
+        if not _is_int(lines) or lines < 1:
             raise SchemaError(f"{name}: lines must be >= 1")
         self.lines, self.max_lines, self.placeholder, self.prompt = lines, max_lines, placeholder, bool(prompt)
         super().__init__(name, default, **common)

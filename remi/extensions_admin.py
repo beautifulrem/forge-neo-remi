@@ -1065,11 +1065,14 @@ def config_state_detail(state_id: str) -> dict[str, Any]:
 
 def delete_config_state(state_id: str) -> None:
     check_access()
-    state = _state(state_id)
-    if _is_legacy(state):
-        raise AdminError("the backup {{name}} is in the installation folder's config_states/, which is only read: move it to the data folder to delete it here", name=state_id)
     with lock:
-        os.remove(state["filepath"])
+        state = _state(state_id)
+        if _is_legacy(state):
+            raise AdminError("the backup {{name}} is in the installation folder's config_states/, which is only read: move it to the data folder to delete it here", name=state_id)
+        try:
+            os.remove(state["filepath"])
+        except FileNotFoundError as error:
+            raise NotFound("no backup {{name}}", name=state_id) from error
 
 
 def restore_config_state(state_id: str, what: str = "extensions") -> dict[str, Any]:

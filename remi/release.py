@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import functools
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from modules.proc_util import run_git
 from remi.ui.version import REMI_RELEASE_STAGE, REMI_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,11 +68,7 @@ class Release:
 def _git(root: Path, *args: str) -> str | None:
     if not (root / ".git").exists():  # not a checkout: never the git repository of a folder above it
         return None
-    try:
-        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=5, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout.strip() if done.returncode == 0 else None
+    return run_git(root, *args, timeout=5)
 
 
 def detect(root: Path = ROOT, *, version: str = REMI_VERSION, stage: str = REMI_RELEASE_STAGE) -> Release:

@@ -138,7 +138,7 @@ def _default_mflux_runner(
     cmd = build_mflux_command(envelope, output_path)
     if on_progress is not None:
         on_progress(WorkerProgress(job_id=envelope.job_id, seq=envelope.seq, step=0, steps=1, progress=0.05, text="MLX sidecar generating"))
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
         # communicate() reads both pipes while it waits (mflux's progress output would otherwise fill
         # one and block it); a timed-out call loses nothing and is simply called again
@@ -269,6 +269,12 @@ class MlxSidecarWorker(_BaseWorker):
                     status="failed",
                     error="MLX sidecar is stopped",
                 )
+            if self._state == "busy":
+                return WorkerResult(
+                    job_id=envelope.job_id,
+                    status="failed",
+                    error="MLX sidecar is busy",
+                )
             cancel_ev = threading.Event()
             self._cancel_event = cancel_ev
             self._current_job_id = envelope.job_id
@@ -276,7 +282,7 @@ class MlxSidecarWorker(_BaseWorker):
 
         try:
             with tempfile.TemporaryDirectory(prefix="remi-mlx-") as tmpdir:
-                out_path = Path(tmpdir) / f"{envelope.job_id}.png"
+                out_path = Path(tmpdir) / "output.png"
                 info = self._runner(envelope, out_path, on_progress, cancel_ev) or {}
                 if cancel_ev.is_set():
                     return WorkerResult(job_id=envelope.job_id, status="cancelled", error="Cancelled")

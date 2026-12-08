@@ -114,13 +114,19 @@ class TagGroups:
 
     def groups(self, locale: str | None) -> list[dict[str, Any]]:
         files = self._files(locale)
-        stamp = tuple((path, os.path.getmtime(path)) for path in files)
+        stamps: list[tuple[str, float]] = []
+        for path in files:
+            try:
+                stamps.append((path, os.path.getmtime(path)))
+            except OSError:
+                continue
+        stamp = tuple(stamps)
         key = locale_file(locale)
         with self._lock:
             cached = self._cache.get(key)
             if cached and cached[0] == stamp:
                 return cached[1]
-        categories = [category for path in files for raw in _read(path) if (category := _category(raw))]
+        categories = [category for path, _ in stamps for raw in _read(path) if (category := _category(raw))]
         with self._lock:
             self._cache[key] = (stamp, categories)
         return categories

@@ -21,12 +21,14 @@ from __future__ import annotations
 import base64
 import contextlib
 import io
+import ipaddress
 import json
 import logging
 import math
 import os
 import re
 import sys
+import urllib.parse
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -373,6 +375,22 @@ def _open_and_encode_reference(source: Any, idx: int, num_refs: int, *, error_pa
         raise TranslationError(Sentence("cannot read the image"), 422, param=error_param) from error
 
 
+def _reject_private_reference_url(url: str, idx: int) -> None:
+    """Block literal loopback, link-local, private-IP, and local-domain reference URLs."""
+
+    from remi.net import addresses_are_public
+
+    host = (urllib.parse.urlsplit(url).hostname or "").strip("[]").lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        raise TranslationError(Sentence("reference_images[{{index}}] URL must target a public host", index=idx), 422, param="reference_images")
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return
+    if not addresses_are_public((ip,)):
+        raise TranslationError(Sentence("reference_images[{{index}}] URL must target a public host", index=idx), 422, param="reference_images")
+
+
 def prepare_reference_images(
     reference_images: Sequence[str | os.PathLike[str] | bytes | Any] | None,
     *,
@@ -416,6 +434,7 @@ def prepare_reference_images(
                         data_uris.append(text)
                         continue
                 elif text.startswith(("http://", "https://")):
+                    _reject_private_reference_url(text, idx)
                     data_uris.append(text)
                     continue
                 elif os.path.isfile(text):

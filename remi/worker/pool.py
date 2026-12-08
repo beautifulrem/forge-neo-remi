@@ -126,6 +126,10 @@ class InProcessWorker(_BaseWorker):
         on_preview: PreviewCallback | None = None,
     ) -> WorkerResult:
         with self._lock:
+            if self._state == "stopped":
+                return WorkerResult(job_id=envelope.job_id, status="failed", error="in-process worker is stopped")
+            if self._current_job_id is not None:
+                return WorkerResult(job_id=envelope.job_id, status="failed", error="in-process worker is busy")
             self._state = "busy"
             self._current_job_id = envelope.job_id
         try:

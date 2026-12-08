@@ -280,7 +280,7 @@ class Auth:
             loaded: dict[str, int] = {}
             if self.revoked_path is not None:
                 try:
-                    data = json.loads(self.revoked_path.read_text())
+                    data = json.loads(self.revoked_path.read_text(encoding="utf-8"))
                     if isinstance(data, dict):
                         now = time.time()
                         loaded = {str(key): int(value) for key, value in data.items() if int(value) >= now}
@@ -307,12 +307,11 @@ class Auth:
             revoked[signature] = expiry
             if self.revoked_path is not None:
                 try:
+                    from remi.sqlite_util import replacing
+
                     self.revoked_path.parent.mkdir(parents=True, exist_ok=True)
-                    temp = self.revoked_path.with_suffix(".tmp")
-                    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                        handle.write(json.dumps(revoked))
-                    os.replace(temp, self.revoked_path)
+                    with replacing(self.revoked_path, mode=0o600) as handle:
+                        handle.write(json.dumps(revoked).encode("utf-8"))
                     st = self.revoked_path.stat()
                     self._revoked_stat = (st.st_mtime_ns, st.st_size)
                 except OSError:

@@ -121,20 +121,21 @@ def sanitize_pnginfo_items(items: Mapping[Any, Any] | None) -> dict[str, Any]:
     return root
 
 
-def open_checked_image(source: Any, *, max_pixels: int = MAX_IMAGE_PIXELS) -> Any:
+def open_checked_image(source: Any, *, max_pixels: int | None = None) -> Any:
     """Open ``source`` with Pillow and enforce ``max_pixels`` before decoding
     pixels, regardless of Pillow's process-wide ``Image.MAX_IMAGE_PIXELS``."""
 
     from PIL import Image
 
+    limit = MAX_IMAGE_PIXELS if max_pixels is None else max_pixels
     image = Image.open(source)
-    if image.width * image.height > max_pixels:
+    if image.width * image.height > limit:
         image.close()
-        raise Image.DecompressionBombError(f"Image size ({image.width * image.height} pixels) exceeds limit of {max_pixels} pixels")
+        raise Image.DecompressionBombError(f"Image size ({image.width * image.height} pixels) exceeds limit of {limit} pixels")
     return image
 
 
-def load_checked_image(source: Any, *, max_pixels: int = MAX_IMAGE_PIXELS, copy: bool = False) -> Any:
+def load_checked_image(source: Any, *, max_pixels: int | None = None, copy: bool = False) -> Any:
     """Open and fully decode ``source`` under ``max_pixels``, closing the handle on error."""
 
     image = open_checked_image(source, max_pixels=max_pixels)
@@ -321,12 +322,10 @@ def _user_comment(data: bytes) -> str:
 def read_metadata(path: str, name: str | None = None) -> dict[str, Any]:
     """PNG Info of the image file at ``path``."""
 
-    from PIL import Image
-
     from modules import images
 
     size = os.path.getsize(path)
-    with Image.open(path) as image:
+    with open_checked_image(path) as image:
         infotext, items = images.read_info_from_image(image)
         info = dict(image.info or {})
         entries: list[dict[str, str]] = []

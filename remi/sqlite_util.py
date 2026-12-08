@@ -8,12 +8,15 @@ import datetime
 import logging
 import math
 import os
+import secrets
 import sqlite3
+import sys
 import threading
+import time
 import weakref
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Generic, Self, TypeVar
+from typing import IO, Any, Generic, Self, TypeVar
 
 log = logging.getLogger(__name__)
 
@@ -177,6 +180,46 @@ def parse_iso_timestamp(value: Any, *, allow_numeric: bool = True) -> float | No
     return dt.timestamp()
 
 
+def atomic_replace(temp: str | os.PathLike[str], target: str | os.PathLike[str], *, attempts: int = 20) -> None:
+    """``os.replace``, retried on Windows while another reader/writer holds ``target``."""
+
+    src, dst = os.fspath(temp), os.fspath(target)
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if sys.platform != "win32" or attempt == attempts - 1:
+                raise
+            time.sleep(0.025 * (attempt + 1))
+
+
+@contextlib.contextmanager
+def replacing(target: str | os.PathLike[str], *, fsync: bool = False, mode: int = 0o666) -> Generator[IO[bytes], None, None]:
+    """Yield a binary file handle that atomically replaces ``target`` on exit."""
+
+    folder, name = os.path.split(os.fspath(target))
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    while True:
+        temp = os.path.join(folder, f".{name}.{secrets.token_hex(6)}.tmp")
+        try:
+            descriptor = os.open(temp, flags, mode)
+            break
+        except FileExistsError:
+            continue
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            yield file
+            if fsync:
+                file.flush()
+                os.fsync(file.fileno())
+        atomic_replace(temp, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp)
+        raise
+
+
 def unique_archive_name(name: str, used: set[str], fallback: str = "image") -> str:
     """Return a case-insensitively unique filename within ``used`` and record it."""
 
@@ -302,7 +345,8 @@ def place_between(
         tied = db.execute(f"SELECT COUNT(*) - COUNT(DISTINCT position) FROM {table} WHERE {scope_sql} AND id != ?", (*scope_args, id_val)).fetchone()[0]
         if not tied:
             if low is None:
-                return high - 1.0  # type: ignore[operator]
+                assert high is not None
+                return high - 1.0
             if high is None:
                 return low + 1.0
             middle = (low + high) / 2

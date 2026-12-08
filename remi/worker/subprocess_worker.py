@@ -419,8 +419,12 @@ class SubprocessWorker(_BaseWorker):
             lines = _pipes(proc).lines
             deadline = (time.monotonic() + max(0.0, effective_timeout)) if math.isfinite(effective_timeout) else None
             try:
-                proc.stdin.write(encode_message(WorkerMessage("run_job", envelope.to_dict())))
-                proc.stdin.flush()
+                try:
+                    proc.stdin.write(encode_message(WorkerMessage("run_job", envelope.to_dict())))
+                    proc.stdin.flush()
+                except ValueError as error:
+                    rc = proc.poll() if proc is not None else -1
+                    return self._handle_crash(envelope.job_id, rc, proc, detail=str(error))
                 while True:
                     try:
                         line = self._read_line(lines, deadline)

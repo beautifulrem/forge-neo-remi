@@ -89,3 +89,14 @@ def run_bounded(
             process.communicate(timeout=5)
         raise
     return process.returncode, stdout, stderr
+
+
+def run_git(root: str | os.PathLike[str], *args: str, timeout: float = 5.0) -> str | None:
+    """Run a non-interactive git command in ``root`` with UTF-8 decoding; return stripped stdout or ``None``."""
+
+    git = os.environ.get("GIT", "git")
+    try:
+        rc, stdout, _stderr = run_bounded([git, "-C", os.fspath(root), *args], env=git_environment(), timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return stdout.strip() if rc == 0 else None

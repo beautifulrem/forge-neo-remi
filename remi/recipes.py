@@ -325,7 +325,7 @@ class RecipeStore(SqliteStore):
         return created
 
     def update(self, recipe_id: str, changes: Mapping[str, Any]) -> Recipe:
-        # read, merge and write under the lock: a concurrent update of another field is kept
+        # read, merge and write under the lock: composes inside import_recipes's transaction
         with self._lock:
             existing = self.get(recipe_id)
             if existing is None:

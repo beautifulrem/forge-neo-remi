@@ -34,7 +34,7 @@ from typing import Any, Literal
 from remi.compare import compare_outputs, diff_parameters, parse_infotext_fields
 from remi.desktop import reveal as reveal
 from remi.files import ID_RE, FileRecord, FileStore, path_inside
-from remi.sqlite_util import AttachedStoreRegistry, SqliteStore, chunks, ensure_columns, like_terms, placeholders, unique_archive_name, walk_strings
+from remi.sqlite_util import AttachedStoreRegistry, SqliteStore, atomic_replace, chunks, ensure_columns, like_terms, placeholders, unique_archive_name, walk_strings
 from remi.ui.errors import DomainError, ParamError, ValidationError
 from remi.ui.sentence import Sentence
 
@@ -432,7 +432,7 @@ class GalleryIndex(SqliteStore):
             db.executemany("DELETE FROM gallery_meta WHERE file_id = ?", single)
             db.executemany("DELETE FROM board_items WHERE file_id = ?", single)
             db.executemany("DELETE FROM asset_lineage WHERE child_id = ? OR parent_id = ?", [(file_id, file_id) for file_id in ids])
-        self.files._files_rev += 1
+            self.files._files_rev += 1
         for file_id in ids:
             self.files.delete_thumbnails(file_id)
 
@@ -710,7 +710,7 @@ class GalleryIndex(SqliteStore):
                     packed += 1
             if not packed:
                 raise ValueError("nothing to pack")
-            os.replace(temp, path)
+            atomic_replace(temp, path)
         finally:
             temp.unlink(missing_ok=True)
         return path, packed
