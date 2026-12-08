@@ -36,6 +36,14 @@ def iso(timestamp: float | None) -> str | None:
     return datetime.fromtimestamp(timestamp, UTC).isoformat()
 
 
+def hide_paths() -> bool:
+    """Whether ``--hide-ui-dir-config`` is active (suppress server filesystem paths in responses)."""
+
+    from modules import shared
+
+    return bool(getattr(shared.cmd_opts, "hide_ui_dir_config", False))
+
+
 def not_found(message: str = "Not Found") -> HTTPException:
     return HTTPException(status_code=404, detail=message)
 

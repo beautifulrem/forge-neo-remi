@@ -757,3 +757,56 @@ def test_an_imported_job_and_its_import_record_are_stored_together(server):
     with pytest.raises(sqlite3.OperationalError):
         server.services.queue.add_imported(job, source="prompt-queue", source_id="x")
     assert count() == before and not store._db.in_transaction
+
+
+def test_safe_unpickler_blocks_bytearray_range_reconstructor_oom_and_zlib_truncation():
+    import copyreg
+
+    class _BytearrayBomb:
+        def __reduce__(self):
+            return (bytearray, (10_000_000_000,))
+
+    class _SetRangeBomb:
+        def __reduce__(self):
+            return (set, (range(10**9),))
+
+    class _ReconstructorBomb:
+        def __reduce__(self):
+            return (copyreg._reconstructor, (bytearray, bytearray, 10_000_000_000))
+
+    for payload in (_BytearrayBomb(), _SetRangeBomb(), _ReconstructorBomb()):
+        with pytest.raises(pickle.UnpicklingError):
+            importers.safe_loads(pickle.dumps(payload, protocol=4))
+
+    # Legitimate bytearrays and small ranges still unpickle cleanly.
+    assert importers.safe_loads(pickle.dumps(bytearray(b"ok"), protocol=4)) == bytearray(b"ok")
+    assert importers.safe_loads(pickle.dumps(range(5), protocol=4)) == range(5)
+
+    # Oversized zlib streams raise instead of silently truncating.
+    big = zlib.compress(b"A" * 2048)
+    with pytest.raises(ValueError, match="exceeds"):
+        importers._decompress_limited(big, limit=512)
+
+
+def test_importer_hardening_cmyk_image_non_image_core_and_prompt_queue_item_errors(server, tmp_path):
+    importer = importers.Importer(server.services.queue)
+
+    # CMYK image saves cleanly to PNG via encode_image_bytes.
+    cmyk = Image.new("CMYK", (8, 8), (0, 255, 0, 0))
+    upload_id = importer.store_image(cmyk)
+    assert upload_id
+
+    # Non-image core value for an ImageNode does not crash core_value().
+    mapper = importers.Mapper("img2img", importer.store_image)
+    assert mapper.core_value("init_img", 7) == 7
+
+    # Prompt Queue isolates per-item exceptions (e.g. lone surrogates rejected by SQLite UTF-8)
+    # without aborting valid items in the same import batch.
+    pq_path = tmp_path / "pq.json"
+    pq_path.write_text(
+        json.dumps({"items": [{"prompt": "bad \ud800", "status": "pending"}, {"prompt": "good prompt", "status": "pending"}]}),
+        encoding="utf-8",
+    )
+    report = importer.prompt_queue(str(pq_path))
+    assert report.errors == 1 and report.queued == 1
+

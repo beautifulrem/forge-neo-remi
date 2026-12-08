@@ -137,11 +137,13 @@ def readonly_uri(path: str | os.PathLike) -> str:
 
 
 @contextlib.contextmanager
-def readonly_connection(path: str | os.PathLike, *, timeout: float = 30) -> Generator[sqlite3.Connection, None, None]:
+def readonly_connection(path: str | os.PathLike, *, timeout: float = 30, row_factory: Any = None) -> Generator[sqlite3.Connection, None, None]:
     """Open ``path`` read-only and close the connection on exit."""
 
     db = sqlite3.connect(readonly_uri(path), uri=True, timeout=timeout)
     try:
+        if row_factory is not None:
+            db.row_factory = row_factory
         yield db
     finally:
         db.close()

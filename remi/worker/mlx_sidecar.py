@@ -9,6 +9,7 @@ and returning standard :class:`WorkerResult` envelopes.
 from __future__ import annotations
 
 import importlib.util
+import math
 import os
 import platform
 import shutil
@@ -32,10 +33,12 @@ from remi.worker.protocol import (
     WorkerResult,
     _BaseWorker,
     _to_json_dict,
+    terminate_process,
 )
 
 MLX_SUPPORTED_FAMILIES = ("flux3", "flux", "qwen21", "zimage")
 MLX_QUANT_FORMATS = ("4bit", "6bit", "8bit", "bf16")
+DEFAULT_MLX_JOB_TIMEOUT = 3600.0
 
 
 @dataclass(frozen=True)
@@ -106,7 +109,10 @@ def build_mflux_command(envelope: JobEnvelope, output_path: Path, *, quantize: i
     width = int(core.get("width") or 1024)
     height = int(core.get("height") or 1024)
     steps = int(sampler.get("steps") or core.get("steps") or 20)
-    seed = int(seed_cfg.get("seed", -1))
+    raw_seed = seed_cfg.get("seed")
+    seed = -1 if raw_seed is None else int(raw_seed)
+    raw_quant = envelope.meta.get("mlx_quantize")
+    quant_val = quantize if raw_quant is None else int(raw_quant)
     model_name = str(envelope.model_checkpoint or envelope.meta.get("mlx_model") or "schnell")
 
     cmd = [
@@ -120,7 +126,7 @@ def build_mflux_command(envelope: JobEnvelope, output_path: Path, *, quantize: i
         "--steps",
         str(steps),
         "--quantize",
-        str(int(envelope.meta.get("mlx_quantize", quantize))),
+        str(quant_val),
         "--output",
         str(output_path),
     ]
@@ -134,23 +140,24 @@ def _default_mflux_runner(
     output_path: Path,
     on_progress: ProgressCallback | None,
     cancel_event: threading.Event,
+    *,
+    timeout: float = DEFAULT_MLX_JOB_TIMEOUT,
 ) -> dict[str, Any]:
     cmd = build_mflux_command(envelope, output_path)
     if on_progress is not None:
         on_progress(WorkerProgress(job_id=envelope.job_id, seq=envelope.seq, step=0, steps=1, progress=0.05, text="MLX sidecar generating"))
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    deadline = (time.monotonic() + max(0.0, float(timeout))) if math.isfinite(timeout) else None
     try:
         # communicate() reads both pipes while it waits (mflux's progress output would otherwise fill
         # one and block it); a timed-out call loses nothing and is simply called again
         while True:
             if cancel_event.is_set():
-                proc.terminate()
-                try:
-                    proc.communicate(timeout=3.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.communicate()
+                terminate_process(proc, term_timeout=3.0, kill_timeout=2.0)
                 raise InterruptedError("cancelled")
+            if deadline is not None and time.monotonic() >= deadline:
+                terminate_process(proc, term_timeout=3.0, kill_timeout=2.0)
+                raise TimeoutError(f"mflux-generate timed out after {timeout:g}s")
             try:
                 stdout_text, stderr_text = proc.communicate(timeout=0.25)
                 break
@@ -304,9 +311,9 @@ class MlxSidecarWorker(_BaseWorker):
                     finally:
                         files.close()
                 with self._lock:
-                    self._jobs_completed += 1
                     self._loaded_model = envelope.model_checkpoint or info.get("model") or self._loaded_model
                     self._last_heartbeat = time.time()
+                self._finish_job("completed", job_id=envelope.job_id)
                 return WorkerResult(
                     job_id=envelope.job_id,
                     status="completed",
@@ -317,15 +324,11 @@ class MlxSidecarWorker(_BaseWorker):
         except InterruptedError:
             return WorkerResult(job_id=envelope.job_id, status="cancelled", error="Cancelled")
         except Exception as error:
-            with self._lock:
-                self._jobs_failed += 1
+            self._finish_job("failed", job_id=envelope.job_id)
             return WorkerResult(job_id=envelope.job_id, status="failed", error=f"{type(error).__name__}: {error}")
         finally:
+            self._finish_job("cancelled", job_id=envelope.job_id)
             with self._lock:
-                if self._current_job_id == envelope.job_id:
-                    self._current_job_id = None
-                    if self._state == "busy":
-                        self._state = "idle"
                 if self._cancel_event is cancel_ev:
                     self._cancel_event = None
 

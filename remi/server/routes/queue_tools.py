@@ -11,11 +11,10 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter
-from fastapi.concurrency import run_in_threadpool
 from pydantic import Field
 
 from remi.server import models as m
-from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, error_responses
+from remi.server.deps import Responses, ServicesDep, UserDep, deep_json_response, error_responses, hide_paths
 from remi.server.routes.jobs import job_json
 
 router = APIRouter()
@@ -76,12 +75,6 @@ class ImportReport(m.Model):
     items: list[ImportItem]
 
 
-def _hide_paths() -> bool:
-    from modules import shared
-
-    return bool(getattr(shared.cmd_opts, "hide_ui_dir_config", False))
-
-
 @router.post("/jobs/{job_id}/duplicate", response_model=m.JobCreated, status_code=201, responses=error_responses(404, 409, validation=True), summary="Queue a copy of a job (right after it while it is queued)")
 def duplicate_job(job_id: str, services: ServicesDep, user: UserDep) -> dict[str, Any]:
     job = services.queue.duplicate(job_id, user=user)
@@ -114,20 +107,17 @@ def import_sources() -> list[dict[str, Any]]:
     from remi.jobs.importers import sources
 
     found = sources()
-    if _hide_paths():
+    if hide_paths():
         for source in found:
             source["path"] = None
     return found
 
 
 @router.post("/queue/import/{source}", response_model=ImportReport, responses=error_responses(404, 422), summary="Import a replaced extension's queue and history (idempotent)")
-async def import_queue(source: ImportSource, services: ServicesDep, user: UserDep) -> dict[str, Any]:
+def import_queue(source: ImportSource, services: ServicesDep, user: UserDep) -> dict[str, Any]:
     from remi.jobs.importers import Importer
 
-    def run() -> dict[str, Any]:
-        report = Importer(services.queue, user=user).run(source).json()
-        if _hide_paths():
-            report["path"] = None
-        return report
-
-    return await run_in_threadpool(run)
+    report = Importer(services.queue, user=user).run(source).json()
+    if hide_paths():
+        report["path"] = None
+    return report

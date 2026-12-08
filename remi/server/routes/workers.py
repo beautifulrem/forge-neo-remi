@@ -10,13 +10,12 @@ from remi.server import models as m
 from remi.server.deps import ServicesDep, error_responses, iso, require_found
 from remi.worker.mlx_sidecar import detect_mlx_environment
 from remi.worker.pool import InProcessWorker
+from remi.worker.protocol import WorkerBackend, WorkerState
 from remi.worker.subprocess_worker import SubprocessWorker
 
 router = APIRouter(prefix="/workers")
 
 WorkerMode = Literal["inprocess", "subprocess", "pool"]
-WorkerState = Literal["starting", "idle", "busy", "restarting", "stopped", "error", "unavailable"]
-WorkerBackend = Literal["inprocess", "forge-pytorch", "mlx-mflux"]
 
 
 class WorkerStatusModel(m.Model):
@@ -68,7 +67,7 @@ class WorkerRestartResponse(m.Model):
 @router.get("", response_model=WorkersResponse, summary="Inference worker pool & MLX sidecar status")
 def list_workers(services: ServicesDep) -> dict[str, Any]:
     pool = services.workers
-    dispatch_active = bool(getattr(pool, "dispatch_active", False))
+    dispatch_active = bool(pool.dispatch_active)
     workers = pool.workers()
     preview = (not dispatch_active) and (pool.mode != "inprocess" or any(not isinstance(w, InProcessWorker) for w in workers))
     if dispatch_active:
@@ -95,7 +94,7 @@ def get_worker(worker_id: str, services: ServicesDep) -> dict[str, Any]:
 @router.post("/{worker_id}/restart", response_model=WorkerRestartResponse, responses=error_responses(404, 409), summary="Restart a worker cleanly")
 def restart_worker(worker_id: str, services: ServicesDep) -> dict[str, Any]:
     pool = services.workers
-    dispatch_active = bool(getattr(pool, "dispatch_active", False))
+    dispatch_active = bool(pool.dispatch_active)
     worker = require_found(pool.get_worker(worker_id), f"no worker {worker_id!r}")
     if not dispatch_active and isinstance(worker, SubprocessWorker):
         raise HTTPException(

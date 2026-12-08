@@ -1137,3 +1137,54 @@ def test_workers_route_reports_dispatch_active_and_refuses_preview_subprocess_re
             assert sub.status().restarts == 0
         finally:
             server.services.workers.shutdown()
+
+
+def test_worker_protocol_hardening_null_fields_stale_result_bad_payload_and_mlx_defaults():
+    from remi.worker.mlx_sidecar import build_mflux_command
+    from remi.worker.protocol import WorkerHeartbeat, decode_message
+
+    # Null protocol_version / timestamp raise ValueError (never escaping TypeError).
+    for raw in (b'{"type":"ping","protocol_version":null}', b'{"type":"ping","timestamp":null}', b'{"type":"ping","timestamp":true}'):
+        with pytest.raises(ValueError):
+            decode_message(raw)
+
+    # Non-list sequence fields are rejected instead of iterating strings into chars.
+    with pytest.raises(ValueError):
+        WorkerResult.from_dict({"job_id": "j1", "output_file_ids": "abc"})
+
+    # build_mflux_command tolerates explicit None seed and mlx_quantize.
+    cmd = build_mflux_command(JobEnvelope(job_id="j1", seq=1, tab="txt2img", scripts={"seed": {"seed": None}}, meta={"mlx_quantize": None}), Path("/tmp/out.png"))
+    assert "--quantize" in cmd and "--seed" not in cmd
+
+    # WorkerPool._eligible_hb rejects busy / starting / restarting workers.
+    for state in ("busy", "starting", "restarting", "stopped", "unavailable", "error"):
+        hb = WorkerHeartbeat(worker_id="w", pid=1, state=state, capabilities=WorkerCapabilities())
+        assert WorkerPool._eligible_hb(hb, preferred_backend=None, model_family=None) is False
+    idle_hb = WorkerHeartbeat(worker_id="w", pid=1, state="idle", capabilities=WorkerCapabilities())
+    assert WorkerPool._eligible_hb(idle_hb, preferred_backend=None, model_family=None) is True
+
+    # SubprocessWorker ignores stale result frames for a different job_id and does not kill a healthy worker on local NaN payload.
+    w = SubprocessWorker(worker_id="w-hard", auto_restart=False)
+    stale_msg = WorkerMessage("result", WorkerResult(job_id="old-job", status="completed").to_dict())
+    assert w._handle_message("cur-job", stale_msg, None, None) is None
+
+    # Local NaN in envelope fails cleanly without crashing the worker process.
+    echo_child = (
+        "import json, sys\n"
+        "for raw in sys.stdin:\n"
+        "    m = json.loads(raw)\n"
+        "    if m['type'] == 'ping':\n"
+        "        print(json.dumps({'protocol_version': 1, 'type': 'pong', 'payload': {'worker_id': 'w-nan'}}), flush=True)\n"
+        "    elif m['type'] == 'shutdown':\n"
+        "        break\n"
+    )
+    w_nan = SubprocessWorker(worker_id="w-nan", command=[sys.executable, "-c", echo_child], auto_restart=False, startup_timeout=10.0)
+    w_nan.start()
+    try:
+        res = w_nan.execute(JobEnvelope(job_id="j-nan", seq=1, tab="txt2img", core={"bad": float("nan")}))
+        assert res.status == "failed" and "invalid job payload" in (res.error or "")
+        assert w_nan.is_alive() is True
+        assert w_nan.status().state == "idle"
+    finally:
+        w_nan.stop()
+

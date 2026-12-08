@@ -41,6 +41,7 @@ from remi.worker.protocol import (
     _BaseWorker,
     decode_message,
     encode_message,
+    terminate_process,
 )
 
 log = logging.getLogger(__name__)
@@ -50,6 +51,8 @@ DEFAULT_STARTUP_TIMEOUT = 15.0
 DEFAULT_JOB_TIMEOUT = 3600.0
 STDERR_TAIL_BYTES = 64 * 1024
 """how much of a worker's stderr is kept for the crash message"""
+STDOUT_QUEUE_MAX = 4096
+"""upper bound on unread stdout lines so a chatty idle worker cannot grow memory unbounded"""
 
 
 class _Pipes:
@@ -60,8 +63,9 @@ class _Pipes:
     queue lets the supervisor wait for a line with a timeout."""
 
     def __init__(self, proc: Any) -> None:
-        self.lines: queue.Queue[bytes | None] = queue.Queue()
+        self.lines: queue.Queue[bytes | None] = queue.Queue(maxsize=STDOUT_QUEUE_MAX)
         self._stderr: deque[bytes] = deque()
+        self._stderr_lock = threading.Lock()
         self._stderr_size = 0
         self._threads = [
             threading.Thread(target=self._read_lines, args=(proc.stdout,), name=f"worker-stdout-{proc.pid}", daemon=True),
@@ -78,22 +82,31 @@ class _Pipes:
         except (OSError, ValueError):  # closed
             pass
         finally:
-            self.lines.put(None)
+            while True:
+                try:
+                    self.lines.put_nowait(None)
+                    break
+                except queue.Full:
+                    with contextlib.suppress(queue.Empty):
+                        self.lines.get_nowait()
 
     def _read_stderr(self, stream: Any) -> None:
         with contextlib.suppress(OSError, ValueError):
             while stream is not None and (chunk := stream.read1(8192)):
-                self._stderr.append(chunk)
-                self._stderr_size += len(chunk)
-                while self._stderr_size - len(self._stderr[0]) >= STDERR_TAIL_BYTES:
-                    self._stderr_size -= len(self._stderr.popleft())
+                with self._stderr_lock:
+                    self._stderr.append(chunk)
+                    self._stderr_size += len(chunk)
+                    while self._stderr_size - len(self._stderr[0]) >= STDERR_TAIL_BYTES:
+                        self._stderr_size -= len(self._stderr.popleft())
 
     def stderr_tail(self, limit: int) -> str:
         """The last ``limit`` characters the process wrote to stderr (after
         waiting a moment for what a process that just ended wrote last)."""
 
         self._threads[1].join(timeout=1.0)
-        return b"".join(tuple(self._stderr)).decode("utf-8", errors="replace")[-limit:]
+        with self._stderr_lock:
+            snapshot = tuple(self._stderr)
+        return b"".join(snapshot).decode("utf-8", errors="replace")[-limit:]
 
     def join(self, timeout: float) -> bool:
         """Wait for both readers to reach the end; whether they did."""
@@ -104,6 +117,7 @@ class _Pipes:
 
 
 _PIPES: weakref.WeakKeyDictionary[Any, _Pipes] = weakref.WeakKeyDictionary()
+_SEEN_PROCS: weakref.WeakSet[Any] = weakref.WeakSet()
 _PIPES_LOCK = threading.Lock()
 
 
@@ -114,7 +128,15 @@ def _pipes(proc: Any) -> _Pipes:
         pipes = _PIPES.get(proc)
         if pipes is None:
             pipes = _PIPES[proc] = _Pipes(proc)
+            _SEEN_PROCS.add(proc)
         return pipes
+
+
+def _peek_pipes(proc: Any) -> _Pipes | None:
+    """Return existing output readers for ``proc`` without spawning new threads."""
+
+    with _PIPES_LOCK:
+        return _PIPES.get(proc)
 
 
 class SubprocessWorker(_BaseWorker):
@@ -146,7 +168,9 @@ class SubprocessWorker(_BaseWorker):
         self.job_timeout = float(job_timeout)
 
         self._exec_lock = threading.RLock()
-        """one job at a time; :meth:`restart` takes it to start the new process (re-entered by the crash path)"""
+        """one job at a time; :meth:`start`/:meth:`restart` take it to serialize handshake & process lifecycle"""
+        self._stdin_lock = threading.Lock()
+        """serializes writes/close on the active process stdin"""
         self._proc: subprocess.Popen[bytes] | None = None
         self._stop_gen: int = 0
         self._capabilities = WorkerCapabilities(
@@ -181,37 +205,42 @@ class SubprocessWorker(_BaseWorker):
         env.update(self._extra_env)
         return env
 
+    def _write_stdin(self, stdin: Any, raw: bytes) -> None:
+        with self._stdin_lock:
+            stdin.write(raw)
+            stdin.flush()
+
     def start(self) -> None:
-        with self._lock:
-            if self._proc is not None and self._proc.poll() is None:
-                return
-            self._state = "starting"
-            proc = subprocess.Popen(
-                self._build_command(),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=self._build_env(),
-            )
-            self._proc = proc
-            self._started_at = time.time()
-            _pipes(proc)  # read from the start: a child writing to an unread pipe blocks
-        # Wait for initial capabilities/heartbeat handshake
-        try:
-            self._handshake(proc)
-        except BaseException:
-            self._terminate_proc(proc, timeout=0.2)  # it did not answer: no grace period
+        with self._exec_lock:
             with self._lock:
-                if self._proc is proc:
-                    self._proc = None
-                if self._state != "stopped":
-                    self._state = "error"
-            raise
+                if self._proc is not None and self._proc.poll() is None:
+                    return
+                self._state = "starting"
+                proc = subprocess.Popen(
+                    self._build_command(),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=self._build_env(),
+                )
+                self._proc = proc
+                self._started_at = time.time()
+                _pipes(proc)  # read from the start: a child writing to an unread pipe blocks
+            # Wait for initial capabilities/heartbeat handshake
+            try:
+                self._handshake(proc)
+            except BaseException:
+                self._terminate_proc(proc, timeout=0.2, stdin_lock=self._stdin_lock)  # it did not answer: no grace period
+                with self._lock:
+                    if self._proc is proc:
+                        self._proc = None
+                    if self._state != "stopped":
+                        self._state = "error"
+                raise
 
     def _handshake(self, proc: subprocess.Popen[bytes]) -> None:
         assert proc.stdin is not None and proc.stdout is not None
-        proc.stdin.write(encode_message(WorkerMessage("ping", {"worker_id": self.worker_id})))
-        proc.stdin.flush()
+        self._write_stdin(proc.stdin, encode_message(WorkerMessage("ping", {"worker_id": self.worker_id})))
         lines = _pipes(proc).lines
         deadline = time.monotonic() + self.startup_timeout
         while True:
@@ -226,7 +255,8 @@ class SubprocessWorker(_BaseWorker):
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.wait(timeout=1.0)
                 rc = proc.poll()
-                stderr_text = _pipes(proc).stderr_tail(500)
+                pipes = _peek_pipes(proc)
+                stderr_text = pipes.stderr_tail(500) if pipes is not None else ""
                 raise RuntimeError(f"worker {self.worker_id} exited during startup (code={rc}): {stderr_text}")
             try:
                 msg = decode_message(line)
@@ -248,36 +278,35 @@ class SubprocessWorker(_BaseWorker):
                 return
 
     @staticmethod
-    def _terminate_proc(proc: subprocess.Popen[bytes] | None, timeout: float = 3.0) -> None:
+    def _terminate_proc(
+        proc: subprocess.Popen[bytes] | None,
+        timeout: float = 3.0,
+        *,
+        stdin_lock: threading.Lock | None = None,
+    ) -> None:
         if proc is None:
             return
-        with contextlib.suppress(Exception):
+        with (stdin_lock if stdin_lock is not None else contextlib.nullcontext()), contextlib.suppress(Exception):
             if proc.stdin and not proc.stdin.closed:
                 proc.stdin.write(encode_message(WorkerMessage("shutdown")))
                 proc.stdin.flush()
                 proc.stdin.close()
-        if proc.poll() is None:
-            try:
-                proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                with contextlib.suppress(OSError):
-                    proc.terminate()
-                try:
-                    proc.wait(timeout=2.0)
-                except subprocess.TimeoutExpired:
-                    with contextlib.suppress(OSError):
-                        proc.kill()
-                    with contextlib.suppress(Exception):
-                        proc.wait(timeout=2.0)
+        terminate_process(proc, graceful_timeout=timeout, term_timeout=2.0, kill_timeout=2.0)
         with _PIPES_LOCK:
             pipes = _PIPES.pop(proc, None)
-        # the readers reach the end once the process is gone; a pipe is not closed under a reader still
-        # blocked on it (a grandchild holding it open), which would block the close as well
-        readers_done = pipes is None or pipes.join(timeout=2.0)
-        for pipe in (proc.stdin, proc.stdout, proc.stderr) if readers_done else (proc.stdin,):
-            if pipe is not None and not pipe.closed:
-                with contextlib.suppress(Exception):
-                    pipe.close()
+            had_pipes = proc in _SEEN_PROCS
+        # Only close stdout/stderr if this caller reclaimed the readers (or none were ever started)
+        # and both reader threads finished; never close under a reader still blocked on the pipe.
+        if pipes is not None:
+            close_outputs = pipes.join(timeout=2.0)
+        else:
+            close_outputs = not had_pipes
+        pipes_to_close = (proc.stdin, proc.stdout, proc.stderr) if close_outputs else (proc.stdin,)
+        with (stdin_lock if stdin_lock is not None else contextlib.nullcontext()):
+            for pipe in pipes_to_close:
+                if pipe is not None and not pipe.closed:
+                    with contextlib.suppress(Exception):
+                        pipe.close()
 
     def stop(self, timeout: float = 5.0) -> None:
         with self._lock:
@@ -286,7 +315,7 @@ class SubprocessWorker(_BaseWorker):
             self._state = "stopped"
             self._current_job_id = None
             self._stop_gen += 1
-        self._terminate_proc(proc, timeout=timeout)
+        self._terminate_proc(proc, timeout=timeout, stdin_lock=self._stdin_lock)
 
     def restart(self) -> WorkerHeartbeat:
         """Replace the process. A job running in the old one ends as a
@@ -301,7 +330,7 @@ class SubprocessWorker(_BaseWorker):
             self._proc = None
             self._current_job_id = None
             self._restarts += 1
-        self._terminate_proc(proc, timeout=2.0)
+        self._terminate_proc(proc, timeout=2.0, stdin_lock=self._stdin_lock)
         with self._exec_lock:
             if self.restart_backoff_s > 0:
                 time.sleep(self.restart_backoff_s)
@@ -341,10 +370,9 @@ class SubprocessWorker(_BaseWorker):
         if stdin is None or stdin.closed:
             return False
         try:
-            stdin.write(encode_message(WorkerMessage("cancel", {"job_id": job_id})))
-            stdin.flush()
+            self._write_stdin(stdin, encode_message(WorkerMessage("cancel", {"job_id": job_id})))
             return True
-        except OSError:
+        except (OSError, ValueError):
             return False
 
     @staticmethod
@@ -388,13 +416,16 @@ class SubprocessWorker(_BaseWorker):
                 result = WorkerResult.from_dict(msg.payload)
             except (ValueError, KeyError, TypeError) as error:
                 log.warning("worker %s received malformed result payload: %s", self.worker_id, error)
-                self._finish_job("failed")
+                self._finish_job("failed", job_id=job_id)
                 return WorkerResult(job_id=job_id, status="failed", error=f"malformed worker result: {error}")
-            self._finish_job(result.status)
+            if result.job_id != job_id:
+                log.warning("worker %s ignoring stale result for job %s while waiting for %s", self.worker_id, result.job_id, job_id)
+                return None
+            self._finish_job(result.status, job_id=job_id)
             return result
         if msg.type == "error":
             detail = str(msg.payload.get("error") or "worker error")
-            self._finish_job("failed")
+            self._finish_job("failed", job_id=job_id)
             return WorkerResult(job_id=job_id, status="failed", error=detail)
         return None
 
@@ -420,8 +451,12 @@ class SubprocessWorker(_BaseWorker):
             deadline = (time.monotonic() + max(0.0, effective_timeout)) if math.isfinite(effective_timeout) else None
             try:
                 try:
-                    proc.stdin.write(encode_message(WorkerMessage("run_job", envelope.to_dict())))
-                    proc.stdin.flush()
+                    raw = encode_message(WorkerMessage("run_job", envelope.to_dict()))
+                except (ValueError, TypeError) as error:
+                    self._finish_job("failed", job_id=envelope.job_id)
+                    return WorkerResult(job_id=envelope.job_id, status="failed", error=f"invalid job payload: {error}")
+                try:
+                    self._write_stdin(proc.stdin, raw)
                 except ValueError as error:
                     rc = proc.poll() if proc is not None else -1
                     return self._handle_crash(envelope.job_id, rc, proc, detail=str(error))
@@ -455,8 +490,8 @@ class SubprocessWorker(_BaseWorker):
                         self._state = "idle"
 
     def _handle_crash(self, job_id: str, returncode: int | None, proc: subprocess.Popen[bytes] | None, *, detail: str | None = None) -> WorkerResult:
-        pipes = _pipes(proc) if proc is not None else None
-        self._terminate_proc(proc, timeout=1.0)
+        pipes = _peek_pipes(proc) if proc is not None else None
+        self._terminate_proc(proc, timeout=1.0, stdin_lock=self._stdin_lock)
         stderr_hint = pipes.stderr_tail(2000).strip()[-300:] if pipes is not None else ""
         with self._lock:
             if self._proc is proc:
@@ -682,10 +717,9 @@ def run_worker_stdio_loop(
 
             if msg.type == "shutdown":
                 return 0
-            if msg.type == "ping":
-                send(WorkerMessage("pong", {"worker_id": worker_id, "pid": os.getpid(), "capabilities": caps.to_dict()}))
-            elif msg.type == "heartbeat":
-                send(WorkerMessage("heartbeat", {"worker_id": worker_id, "pid": os.getpid(), "capabilities": caps.to_dict()}))
+            if msg.type in ("ping", "heartbeat"):
+                reply_type = "pong" if msg.type == "ping" else "heartbeat"
+                send(WorkerMessage(reply_type, {"worker_id": worker_id, "pid": os.getpid(), "capabilities": caps.to_dict()}))
             elif msg.type == "cancel":
                 jid = str(msg.payload.get("job_id") or "")
                 with cancel_lock:
@@ -703,8 +737,14 @@ def run_worker_stdio_loop(
                     cancel_events[envelope.job_id] = cancel_ev
                 job_queue.put((envelope, cancel_ev))
     finally:
+        with cancel_lock:
+            active_events = list(cancel_events.values())
+        for ev in active_events:
+            ev.set()
+        if active_events:
+            _interrupt_shared_state()
         job_queue.put(None)
-        worker_thread.join()
+        worker_thread.join(timeout=2.0)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

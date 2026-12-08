@@ -134,16 +134,13 @@ class InProcessWorker(_BaseWorker):
             self._current_job_id = envelope.job_id
         try:
             res = self._executor(envelope) if self._executor is not None else WorkerResult(job_id=envelope.job_id, status="failed", error="in-process executor runs through JobQueue directly")
-            self._finish_job(res.status)
+            self._finish_job(res.status, job_id=envelope.job_id)
             return res
         except Exception as error:
-            self._finish_job("failed")
+            self._finish_job("failed", job_id=envelope.job_id)
             return WorkerResult(job_id=envelope.job_id, status="failed", error=f"{type(error).__name__}: {error}")
         finally:
-            with self._lock:
-                self._current_job_id = None
-                if self._state != "stopped":
-                    self._state = "idle"
+            self._finish_job("cancelled", job_id=envelope.job_id)
 
 
 class WorkerPool:
@@ -209,12 +206,15 @@ class WorkerPool:
 
     @staticmethod
     def _eligible_hb(hb: WorkerHeartbeat, *, preferred_backend: str | None, model_family: str | None) -> bool:
-        if hb.state in ("stopped", "unavailable", "error"):
+        if hb.state != "idle":
             return False
         caps = hb.capabilities
         if preferred_backend and caps.backend != preferred_backend:
             return False
         return not (model_family and caps.supported_families and model_family not in caps.supported_families)
+
+    def _idle_snapshot(self) -> list[WorkerProtocol]:
+        return [w for wid, w in self._workers.items() if wid not in self._busy]
 
     def _rank_candidates(
         self,
@@ -245,7 +245,7 @@ class WorkerPool:
         """Pick the best idle worker using model affinity + load balancing."""
 
         with self._cv:
-            snapshot = [w for wid, w in self._workers.items() if wid not in self._busy]
+            snapshot = self._idle_snapshot()
         ranked = self._rank_candidates(
             snapshot,
             preferred_model=preferred_model,
@@ -266,7 +266,7 @@ class WorkerPool:
         while True:
             with self._cv:
                 seen_gen = self._gen
-                snapshot = [w for wid, w in self._workers.items() if wid not in self._busy]
+                snapshot = self._idle_snapshot()
                 if not snapshot:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:

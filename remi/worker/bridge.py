@@ -8,6 +8,7 @@ interface without importing or locking PyTorch/Forge state directly.
 
 from __future__ import annotations
 
+import functools
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -18,6 +19,7 @@ from remi.worker.protocol import WorkerCapabilities, WorkerProgress
 _FALLBACK_FAMILIES = ("anima", "flux3", "qwen21", "moss", "krea2", "zimage", "ernie", "fibo", "sdxl", "sd")
 
 
+@functools.lru_cache(maxsize=1)
 def _supported_families() -> tuple[str, ...]:
     try:
         from backend.nn.dit_registry import all_dit_capabilities
@@ -125,23 +127,23 @@ class RuntimeBridge:
             return False
         return int(getattr(state, "job_count", 0) or 0) > 0
 
+    def _call_state(self, method: str) -> None:
+        state = self._state()
+        fn = getattr(state, method, None) if state is not None else None
+        if callable(fn):
+            fn()
+
     def interrupt(self) -> None:
         if self._remote_cancel is not None:
             self._remote_cancel()
             return
-        state = self._state()
-        if state is not None and hasattr(state, "interrupt"):
-            state.interrupt()
+        self._call_state("interrupt")
 
     def skip(self) -> None:
-        state = self._state()
-        if state is not None and hasattr(state, "skip"):
-            state.skip()
+        self._call_state("skip")
 
     def stop_generating(self) -> None:
-        state = self._state()
-        if state is not None and hasattr(state, "stop_generating"):
-            state.stop_generating()
+        self._call_state("stop_generating")
 
     def capabilities_snapshot(self) -> WorkerCapabilities:
         """Snapshot of device, VRAM and loaded model for the active runtime."""

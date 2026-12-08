@@ -8,12 +8,16 @@ shared :class:`~remi.files.FileStore` IDs (no cross-process PIL/tensor objects).
 from __future__ import annotations
 
 import base64
+import contextlib
+import functools
 import json
+import math
+import subprocess
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, fields
-from typing import Any, Literal, Protocol, runtime_checkable
+from dataclasses import MISSING, dataclass, field, fields
+from typing import Any, Literal, Protocol, get_args, get_origin, get_type_hints, runtime_checkable
 
 from remi.realtime import FORMAT_JPEG, FORMAT_WEBP, PreviewFrame
 
@@ -37,20 +41,90 @@ def _to_json_dict(obj: Any) -> dict[str, Any]:
     return out
 
 
-def _opt(fn: Callable[[Any], Any], value: Any) -> Any:
-    return fn(value) if value is not None else None
-
-
 def _lit(value: Any, allowed: tuple[str, ...], default: str) -> Any:
     s = str(value) if value is not None else default
     return s if s in allowed else default
 
 
+def _coerce_field(raw: Any, tp: Any, name: str, default: Any, lit_fallback: str | None) -> Any:
+    origin, args = get_origin(tp), get_args(tp)
+    if args and type(None) in args:
+        return None if raw is None else _coerce_field(raw, next(a for a in args if a is not type(None)), name, default, lit_fallback)
+    if origin is Literal:
+        return _lit(raw, args, lit_fallback if lit_fallback is not None else (default if default is not MISSING else args[0]))
+    if tp is str:
+        return (str(default) if default is not MISSING and default else "") if (raw is None or (raw == "" and default not in (MISSING, ""))) else str(raw)
+    if tp in (int, float):
+        if isinstance(raw, bool):
+            raise ValueError(f"{name} must be {tp.__name__}")
+        return tp(raw)
+    if origin is dict or tp is dict:
+        if raw is None:
+            return {}
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"{name} must be a mapping")
+        return dict(raw)
+    if origin in (list, tuple) or tp in (list, tuple):
+        if raw is None:
+            return [] if (origin is list or tp is list) else ()
+        if not isinstance(raw, (list, tuple)):
+            raise ValueError(f"{name} must be a sequence")
+        if origin is list or tp is list:
+            return list(raw)
+        return tuple(str(x) for x in raw) if (args and args[0] is str) else tuple(raw)
+    return raw
+
+
+@functools.cache
+def _dataclass_hints(cls: type) -> dict[str, Any]:
+    return get_type_hints(cls)
+
+
+def _from_json_dict(cls: Any, data: Mapping[str, Any], *, literal_fallbacks: Mapping[str, str] | None = None) -> Any:
+    hints = _dataclass_hints(cls)
+    fallbacks = literal_fallbacks or {}
+    kwargs: dict[str, Any] = {}
+    for f in fields(cls):
+        if f.name in data:
+            kwargs[f.name] = _coerce_field(data[f.name], hints[f.name], f.name, f.default, fallbacks.get(f.name))
+        elif f.default is MISSING and f.default_factory is MISSING:
+            raise KeyError(f.name)
+    return cls(**kwargs)
+
+
+def terminate_process(
+    proc: subprocess.Popen[Any] | None,
+    *,
+    graceful_timeout: float = 0.0,
+    term_timeout: float = 2.0,
+    kill_timeout: float = 2.0,
+) -> None:
+    """Wait (optionally), then escalate ``terminate()`` -> ``kill()`` with bounded waits."""
+
+    if proc is None or proc.poll() is not None:
+        return
+    if graceful_timeout > 0:
+        try:
+            proc.wait(timeout=graceful_timeout)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+    with contextlib.suppress(OSError):
+        proc.terminate()
+    try:
+        proc.wait(timeout=term_timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=kill_timeout)
+
+
 @dataclass(frozen=True)
 class JobEnvelope:
     job_id: str
-    seq: int
-    tab: str
+    seq: int = 0
+    tab: str = "txt2img"
     core: dict[str, Any] = field(default_factory=dict)
     scripts: dict[str, Any] = field(default_factory=dict)
     meta: dict[str, Any] = field(default_factory=dict)
@@ -60,29 +134,15 @@ class JobEnvelope:
     cancel_token: str | None = None
 
     to_dict = _to_json_dict
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> JobEnvelope:
-        return cls(
-            job_id=str(data["job_id"]),
-            seq=int(data.get("seq", 0)),
-            tab=str(data.get("tab", "txt2img")),
-            core=dict(data.get("core") or {}),
-            scripts=dict(data.get("scripts") or {}),
-            meta=dict(data.get("meta") or {}),
-            file_store_root=str(data.get("file_store_root") or ""),
-            gpu_id=data.get("gpu_id"),
-            model_checkpoint=data.get("model_checkpoint"),
-            cancel_token=data.get("cancel_token"),
-        )
+    from_dict = classmethod(_from_json_dict)
 
 
 @dataclass(frozen=True)
 class WorkerProgress:
     job_id: str
-    seq: int
-    step: int
-    steps: int
+    seq: int = 0
+    step: int = 0
+    steps: int = 0
     job_no: int = 0
     job_count: int = 1
     progress: float = 0.0
@@ -90,31 +150,19 @@ class WorkerProgress:
     text: str | None = None
 
     to_dict = _to_json_dict
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> WorkerProgress:
-        return cls(
-            job_id=str(data["job_id"]),
-            seq=int(data.get("seq", 0)),
-            step=int(data.get("step", 0)),
-            steps=int(data.get("steps", 0)),
-            job_no=int(data.get("job_no", 0)),
-            job_count=int(data.get("job_count", 1)),
-            progress=float(data.get("progress", 0.0)),
-            eta=_opt(float, data.get("eta")),
-            text=data.get("text"),
-        )
+    from_dict = classmethod(_from_json_dict)
 
 
 @dataclass(frozen=True)
 class PreviewChunk:
     job_id: str
-    seq: int
-    step: int
+    seq: int = 0
+    step: int = 0
     fmt: Literal["jpeg", "webp"] = "jpeg"
     data_b64: str = ""
 
     to_dict = _to_json_dict
+    from_dict = classmethod(_from_json_dict)
 
     def to_preview_frame(self) -> PreviewFrame:
         fmt_code = FORMAT_JPEG if self.fmt == "jpeg" else FORMAT_WEBP
@@ -124,16 +172,6 @@ class PreviewChunk:
     @classmethod
     def from_bytes(cls, job_id: str, seq: int, step: int, data: bytes, fmt: Literal["jpeg", "webp"] = "jpeg") -> PreviewChunk:
         return cls(job_id=job_id, seq=seq, step=step, fmt=fmt, data_b64=base64.b64encode(data).decode("ascii"))
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> PreviewChunk:
-        return cls(
-            job_id=str(data["job_id"]),
-            seq=int(data.get("seq", 0)),
-            step=int(data.get("step", 0)),
-            fmt=_lit(data.get("fmt"), ("jpeg", "webp"), "jpeg"),
-            data_b64=str(data.get("data_b64") or ""),
-        )
 
 
 @dataclass(frozen=True)
@@ -151,16 +189,7 @@ class WorkerResult:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorkerResult:
-        return cls(
-            job_id=str(data["job_id"]),
-            status=_lit(data.get("status", "completed"), ("completed", "failed", "interrupted", "cancelled"), "failed"),
-            output_file_ids=list(data.get("output_file_ids") or []),
-            outputs=list(data.get("outputs") or []),
-            infotext=data.get("infotext"),
-            error=data.get("error"),
-            errors=_opt(list, data.get("errors")),
-            warnings=list(data.get("warnings") or []),
-        )
+        return _from_json_dict(cls, data, literal_fallbacks={"status": "failed"})
 
 
 @dataclass(frozen=True)
@@ -175,19 +204,7 @@ class WorkerCapabilities:
     quant_formats: tuple[str, ...] = ()
 
     to_dict = _to_json_dict
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> WorkerCapabilities:
-        return cls(
-            backend=_lit(data.get("backend"), ("inprocess", "forge-pytorch", "mlx-mflux"), "inprocess"),
-            device=str(data.get("device") or "cpu"),
-            gpu_name=data.get("gpu_name"),
-            vram_total_mb=_opt(int, data.get("vram_total_mb")),
-            vram_free_mb=_opt(int, data.get("vram_free_mb")),
-            supported_families=tuple(str(x) for x in (data.get("supported_families") or ())),
-            loaded_model=data.get("loaded_model"),
-            quant_formats=tuple(str(x) for x in (data.get("quant_formats") or ())),
-        )
+    from_dict = classmethod(_from_json_dict)
 
 
 @dataclass(frozen=True)
@@ -242,7 +259,13 @@ def decode_message(raw: str | bytes) -> WorkerMessage:
     data = json.loads(text)
     if not isinstance(data, Mapping) or not isinstance(data.get("type"), str):
         raise ValueError("invalid worker message: missing 'type'")
-    version = int(data.get("protocol_version", PROTOCOL_VERSION))
+    raw_version = data.get("protocol_version", PROTOCOL_VERSION)
+    if isinstance(raw_version, bool):
+        raise ValueError("invalid worker protocol version")
+    try:
+        version = int(raw_version)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"invalid worker protocol version: {raw_version!r}") from error
     if version != PROTOCOL_VERSION:
         raise ValueError(f"unsupported worker protocol version {version} (expected {PROTOCOL_VERSION})")
     payload = data.get("payload")
@@ -250,11 +273,20 @@ def decode_message(raw: str | bytes) -> WorkerMessage:
         payload = {}
     if not isinstance(payload, Mapping):
         raise ValueError("worker message payload must be an object")
+    raw_ts = data.get("timestamp", time.time())
+    if isinstance(raw_ts, bool):
+        raise ValueError("invalid worker message timestamp")
+    try:
+        ts = float(raw_ts)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"invalid worker message timestamp: {raw_ts!r}") from error
+    if not math.isfinite(ts):
+        raise ValueError("worker message timestamp must be finite")
     return WorkerMessage(
         type=data["type"],
         payload=dict(payload),
         protocol_version=version,
-        timestamp=float(data.get("timestamp", time.time())),
+        timestamp=ts,
     )
 
 
@@ -324,11 +356,12 @@ class _BaseWorker:
         self._jobs_failed = 0
         self._restarts = 0
 
-    def _finish_job(self, status: str) -> None:
+    def _finish_job(self, status: str, *, job_id: str | None = None) -> None:
         with self._lock:
-            self._current_job_id = None
-            if self._state == "busy":
-                self._state = "idle"
+            if job_id is None or self._current_job_id == job_id:
+                self._current_job_id = None
+                if self._state == "busy":
+                    self._state = "idle"
             if status == "completed":
                 self._jobs_completed += 1
             elif status == "failed":
@@ -376,4 +409,5 @@ __all__ = [
     "_BaseWorker",
     "decode_message",
     "encode_message",
+    "terminate_process",
 ]
