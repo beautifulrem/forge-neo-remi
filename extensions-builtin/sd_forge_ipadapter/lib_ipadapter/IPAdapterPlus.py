@@ -388,41 +388,17 @@ class InsightFaceLoader:
 
     @staticmethod
     def load_insight_face(name="buffalo_l", provider="CPU"):
+        from modules_forge.insightface_loader import load_face_analysis
+
         try:
-            from insightface.app import FaceAnalysis
+            model = load_face_analysis(name, INSIGHTFACE_DIR, [provider + "ExecutionProvider"])
         except ImportError as e:
             raise Exception(e)
-
-        if name == "antelopev2":
-            from modules.modelloader import load_file_from_url
-
-            model_root = os.path.join(INSIGHTFACE_DIR, "models", "antelopev2")
-            os.makedirs(model_root, exist_ok=True)
-            for local_file, url in (
-                ("1k3d68.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/1k3d68.onnx"),
-                ("2d106det.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/2d106det.onnx"),
-                ("genderage.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/genderage.onnx"),
-                ("glintr100.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/glintr100.onnx"),
-                ("scrfd_10g_bnkps.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/scrfd_10g_bnkps.onnx"),
-            ):
-                local_path = os.path.join(model_root, local_file)
-                if not os.path.exists(local_path):
-                    load_file_from_url(url, model_dir=model_root)
 
         from insightface.utils import face_align
 
         global insightface_face_align
         insightface_face_align = face_align
-
-        model = FaceAnalysis(
-            name=name,
-            root=INSIGHTFACE_DIR,
-            providers=[
-                provider + "ExecutionProvider",
-            ],
-        )
-        model.prepare(ctx_id=0, det_size=(640, 640))
-
         return model
 
 
@@ -455,63 +431,35 @@ class IPAdapterApply:
             clip_embed = embeds[0].cpu()
             clip_embed_zeroed = embeds[1].cpu()
         else:
-            if is_instant_id:
-                insightface.det_model.input_size = (640, 640)  # reset the detection size
+            if is_instant_id or is_faceid:
+                from modules_forge.insightface_loader import detect_face_multiscale
+
                 face_img = tensorToNP(image)
-                face_embed = []
-
-                for i in range(face_img.shape[0]):
-                    for size in [(size, size) for size in range(640, 128, -64)]:
-                        insightface.det_model.input_size = size  # TODO: hacky but seems to be working
-                        face = insightface.get(face_img[i])
-                        if face:
-                            face_embed.append(torch.from_numpy(face[0].embedding).unsqueeze(0))
-
-                            if 640 not in size:
-                                print(f"\033[33mINFO: InsightFace detection resolution lowered to {size}.\033[0m")
-                            break
-                    else:
-                        raise Exception("InsightFace: No face detected.")
-
-                face_embed = torch.stack(face_embed, dim=0)
-                clip_embed = face_embed
-            elif is_faceid:
-                insightface.det_model.input_size = (640, 640)  # reset the detection size
-                face_img = tensorToNP(image)
-                face_embed = []
-                face_clipvision = []
-
-                for i in range(face_img.shape[0]):
-                    for size in [(size, size) for size in range(640, 128, -64)]:
-                        insightface.det_model.input_size = size  # TODO: hacky but seems to be working
-                        face = insightface.get(face_img[i])
-                        if face:
-                            face_embed.append(torch.from_numpy(face[0].normed_embedding).unsqueeze(0))
-                            face_clipvision.append(NPToTensor(insightface_face_align.norm_crop(face_img[i], landmark=face[0].kps, image_size=224)))
-
-                            if 640 not in size:
-                                print(f"\033[33mINFO: InsightFace detection resolution lowered to {size}.\033[0m")
-                            break
-                    else:
-                        raise Exception("InsightFace: No face detected.")
-
-                face_embed = torch.stack(face_embed, dim=0)
-                image = torch.stack(face_clipvision, dim=0)
-
-                neg_image = image_add_noise(image, noise) if noise > 0 else None
-
-                if is_plus:
-                    clip_embed = clip_vision.encode_image(image).penultimate_hidden_states
-                    if noise > 0:
-                        clip_embed_zeroed = clip_vision.encode_image(neg_image).penultimate_hidden_states
-                    else:
-                        clip_embed_zeroed = zeroed_hidden_states(clip_vision, image.shape[0])
-
-                    # TODO: check noise to the uncods too
-                    face_embed_zeroed = torch.zeros_like(face_embed)
-                else:
+                detected = [detect_face_multiscale(insightface, face_img[i]) for i in range(face_img.shape[0])]
+                if is_instant_id:
+                    face_embed = torch.stack([torch.from_numpy(f.embedding).unsqueeze(0) for f in detected], dim=0)
                     clip_embed = face_embed
-                    clip_embed_zeroed = torch.zeros_like(clip_embed)
+                else:
+                    face_embed = torch.stack([torch.from_numpy(f.normed_embedding).unsqueeze(0) for f in detected], dim=0)
+                    image = torch.stack(
+                        [NPToTensor(insightface_face_align.norm_crop(face_img[i], landmark=f.kps, image_size=224)) for i, f in enumerate(detected)],
+                        dim=0,
+                    )
+
+                    neg_image = image_add_noise(image, noise) if noise > 0 else None
+
+                    if is_plus:
+                        clip_embed = clip_vision.encode_image(image).penultimate_hidden_states
+                        if noise > 0:
+                            clip_embed_zeroed = clip_vision.encode_image(neg_image).penultimate_hidden_states
+                        else:
+                            clip_embed_zeroed = zeroed_hidden_states(clip_vision, image.shape[0])
+
+                        # TODO: check noise to the uncods too
+                        face_embed_zeroed = torch.zeros_like(face_embed)
+                    else:
+                        clip_embed = face_embed
+                        clip_embed_zeroed = torch.zeros_like(clip_embed)
             else:
                 if image.shape[1] != image.shape[2]:
                     print("\033[33mINFO: the IPAdapter reference image is not a square, CLIPImageProcessor will resize and crop it at the center. If the main focus of the picture is not in the middle the result might not be what you are expecting.\033[0m")

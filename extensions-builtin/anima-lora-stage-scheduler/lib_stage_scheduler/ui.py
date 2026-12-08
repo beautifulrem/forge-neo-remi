@@ -2,7 +2,7 @@
 does to a panel's timing, and saving, combining, renaming and deleting
 templates. Pure functions over the template store; no UI toolkit."""
 
-from modules.anima_user_data import TemplateRefused as _Refused
+from modules.anima_user_data import TemplateRefused as _Refused, resolve_template_name
 from modules.anima_support import clamp as _clamp, to_float as _to_float
 from lib_stage_scheduler.options import (
     BUILTIN_TEMPLATES,
@@ -212,9 +212,4 @@ def panel_template_after(current, choices, renamed=None):
     """A panel's template once the templates are ``choices``: it stays,
     follows a ``(old, new)`` rename, or falls back to the first template
     when its own is gone."""
-
-    if current in choices:
-        return current
-    if renamed is not None and current == renamed[0] and renamed[1] in choices:
-        return renamed[1]
-    return choices[0] if choices else None
+    return resolve_template_name(current, choices, renamed)

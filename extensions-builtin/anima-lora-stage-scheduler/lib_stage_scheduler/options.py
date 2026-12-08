@@ -16,6 +16,8 @@ from modules.anima_lora_support import (
 )
 from modules.anima_support import (
     clamp as _clamp,
+    lookup_choice as _lookup_choice,
+    option_tables as _option_tables,
     plain_number as _plain_number,
     script_arguments,
     to_bool as _to_bool,
@@ -62,13 +64,6 @@ INTRO_EN = (
     "Schedule when Anima LoRAs affect sampling: use composition, character, "
     "style, or custom timing windows, with separate base and Hires. fix controls."
 )
-
-
-def _option_tables(specs):
-    """Build ``(choices, en_map, aliases, codes)`` from ``(key, code, en)`` specs."""
-    choices = [k for k, _, _ in specs]
-    en_map = {k: en for k, _, en in specs}
-    return choices, en_map, {en: k for k, _, en in specs}, {k: code for k, code, _ in specs}
 
 
 MODE_AUTO_ANIMA, MODE_PROMPT_ALL, MODE_TARGETS = "自动识别 Anima LoRA", "提示词中的全部 LoRA", "仅目标列表"
@@ -133,13 +128,6 @@ def _target_mode_choices():
 
 def _disable_choices():
     return [(DISABLE_EN[item], item) for item in DISABLE_CHOICES]
-
-
-def _lookup_choice(value, codes, aliases=None):
-    if value in codes:
-        return value
-    by_code = {code: choice for choice, code in codes.items()}
-    return by_code.get(value) or (aliases or {}).get(value)
 
 
 def _normalize_target_mode(value):

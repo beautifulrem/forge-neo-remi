@@ -202,3 +202,15 @@ class TemplateStore:
         except TemplateRefused as refused:
             return refused.args[1] if len(refused.args) > 1 else None, refused.args[0], False
         return value, status, True
+
+
+def resolve_template_name(value, choices, renamed: tuple[str, str] | None = None):
+    """Keep ``value`` if still in ``choices``, follow ``renamed=(old, new)``, or fall back to ``choices[0]`` / ``None``."""
+    name = str(value or "").strip() if value is not None else ""
+    if value in choices:
+        return value
+    if name in choices:
+        return name
+    if renamed is not None and value == renamed[0] and renamed[1] in choices:
+        return renamed[1]
+    return choices[0] if choices else None

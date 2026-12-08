@@ -246,35 +246,22 @@ class InsightFaceModel:
     def install_antelopev2(self):
         """insightface's github release on antelopev2 model is down. Downloading
         from huggingface mirror."""
-        from modules.modelloader import load_file_from_url
+        from modules_forge.insightface_loader import ensure_antelopev2
         from modules_forge.shared import models_path
 
-        model_root = os.path.join(models_path, "insightface", "models", "antelopev2")
-        os.makedirs(model_root, exist_ok=True)
-        for local_file, url in (
-            ("1k3d68.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/1k3d68.onnx"),
-            ("2d106det.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/2d106det.onnx"),
-            ("genderage.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/genderage.onnx"),
-            ("glintr100.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/glintr100.onnx"),
-            ("scrfd_10g_bnkps.onnx", "https://huggingface.co/DIAMONIK7777/antelopev2/resolve/main/scrfd_10g_bnkps.onnx"),
-        ):
-            local_path = os.path.join(model_root, local_file)
-            if not os.path.exists(local_path):
-                load_file_from_url(url, model_dir=model_root)
+        ensure_antelopev2(os.path.join(models_path, "insightface"))
         self.antelopev2_installed = True
 
     def load_model(self):
         if self.model is None:
-            from insightface.app import FaceAnalysis
-
+            from modules_forge.insightface_loader import load_face_analysis
             from modules_forge.shared import models_path
 
-            self.model = FaceAnalysis(
-                name=self.face_analysis_model_name,
-                providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
-                root=os.path.join(models_path, "insightface"),
+            self.model = load_face_analysis(
+                self.face_analysis_model_name,
+                os.path.join(models_path, "insightface"),
+                ["CUDAExecutionProvider", "CPUExecutionProvider"],
             )
-            self.model.prepare(ctx_id=0, det_size=(640, 640))
 
     def run_model_instant_id(self, img: np.ndarray, res: int = 512, return_keypoints: bool = False, **kwargs) -> Tuple[Union[np.ndarray, torch.Tensor], bool]:
         def draw_kps(img: np.ndarray, kps, color_list=[(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255)]):

@@ -87,7 +87,7 @@ from lib_artist_mixer.schedule import (
 from modules import scripts
 from modules.anima_feature_conflicts import ARTIST_MIXER, FREEFUSE, REGIONAL, SPATIAL_GROUP, is_feature_active, set_feature_active
 from modules.anima_lora_support import model_block_set
-from modules.anima_user_data import TemplateRefused as _Refused, TemplateStore
+from modules.anima_user_data import TemplateRefused as _Refused, TemplateStore, resolve_template_name
 from modules.anima_support import (
     CORE_SHIFT_PARAMS as SHIFT_PARAMS,
     CORE_STEP_PARAMS as STEP_PARAMS,
@@ -211,11 +211,7 @@ def _template_choices():
 
 
 def _resolve_template_name(value=None, choices=None):
-    choices = choices if choices is not None else _template_choices()
-    value = str(value or "").strip()
-    if value in choices:
-        return value
-    return choices[0] if choices else None
+    return resolve_template_name(value, _template_choices() if choices is None else choices)
 
 
 def _edit_templates(edit):
@@ -653,7 +649,13 @@ def _params(tab):
             ui.Tab(
                 "Template",
                 ui.Row(
-                    _TemplateChoice("template", _template_choices, default("template"), label="Template"),
+                    ui.Choice(
+                        "template",
+                        _template_choices,
+                        default("template"),
+                        label="Template",
+                        on_missing=lambda value, choices: _resolve_template_name(value, choices),
+                    ),
                     ui.Choice("template_target", _option_choices("apply_target"), default("template_target"), label="Apply target"),
                     ui.Button("Apply template", "template_apply", "primary"),
                 ),
@@ -674,16 +676,6 @@ def _params(tab):
         enable=ui.Toggle("enable", default("enable"), label="Enable artist mixing", preset="artist.enabled", **_paste("enable", INFOTEXT_OPTIONS)),
         exclusive=(SPATIAL_GROUP, "artist"),
     )
-
-
-class _TemplateChoice(ui.Choice):
-    """The template dropdown. Templates are shared by both tabs, and a
-    delete or rename refreshes the calling form only: a name that is gone
-    reads as the first template (None without any) rather than failing the
-    job; the run ignores this control."""
-
-    def coerce(self, value, ctx):
-        return super().coerce(_resolve_template_name(value, self.values(ctx)), ctx)
 
 
 def _shifts(ctx):

@@ -602,11 +602,28 @@ class Choice(_ChoiceBase):
     type = "choice"
     styles = ("dropdown", "radio")
 
-    def __init__(self, name: str, choices: Choices, default: Any = None, *, style: str = "dropdown", allow_custom: bool = False, type: str = "value", same: Callable[[Any], Any] | None = None, **common):
+    def __init__(
+        self,
+        name: str,
+        choices: Choices,
+        default: Any = None,
+        *,
+        style: str = "dropdown",
+        allow_custom: bool = False,
+        type: str = "value",
+        same: Callable[[Any], Any] | None = None,
+        on_missing: Callable[[Any, list[Any]], Any] | None = None,
+        **common,
+    ):
         super().__init__(name, choices, default, style=style, allow_custom=allow_custom, type=type, same=same, **common)
+        self.on_missing = on_missing
 
     def coerce(self, value: Any, ctx: Context) -> Any:
         pairs = self.resolve_choices(ctx)
+        if self.on_missing is not None:
+            values = [item for _, item in pairs]
+            if value not in values:
+                value = self.on_missing(value, values)
         if value is None:
             if not pairs:
                 return None

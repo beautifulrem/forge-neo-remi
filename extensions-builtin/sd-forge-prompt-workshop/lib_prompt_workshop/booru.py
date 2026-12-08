@@ -1,6 +1,7 @@
 """Shared booru HTTP helpers and Danbooru-family tag grabber/hunter."""
 
 import threading
+from dataclasses import dataclass
 from typing import Callable, Dict, List, Tuple
 
 import requests
@@ -22,17 +23,93 @@ class _GrabCancelled(BaseException):
     ``Exception``: the grabbers' ``except Exception`` handlers let it through."""
 
 
-# The grab task running on this thread (see PromptWorkshopPage._start_grab)
+# The grab task and HTTP session running on this thread
 _grab_thread = threading.local()
+_REAL_REQUESTS_GET = requests.get
 
 
 def _http_get(*args, **kwargs):
     """``requests.get`` for the grabbers: stops before each request once the
-    user cancelled the grab (hunt mode makes many)."""
+    user cancelled the grab (hunt mode makes many), pooling keep-alive TCP
+    connections per thread when unpatched."""
     task = getattr(_grab_thread, "task", None)
     if task is not None and task.cancelled:
         raise _GrabCancelled()
-    return requests.get(*args, **kwargs)
+    if requests.get is not _REAL_REQUESTS_GET:
+        return requests.get(*args, **kwargs)
+    session = getattr(_grab_thread, "session", None)
+    if session is None:
+        session = _grab_thread.session = requests.Session()
+    return session.get(*args, **kwargs)
+
+
+@dataclass(frozen=True)
+class GrabFilter:
+    """Bundled blacklist + post-count filter parameters shared by Danbooru and Gelbooru grabbers."""
+
+    blacklist_tags: set
+    blacklist_cats: List[str]
+    count_filter_enabled: bool = False
+    count_op: str = "≥"
+    count_threshold_low: int = 0
+    count_threshold_high: int = 0
+    count_target_labels: List[str] = ()
+    count_targets: List[str] = ()
+
+    @classmethod
+    def from_args(
+        cls,
+        blacklist_tag_str: str,
+        blacklist_cat_labels: List[str],
+        count_filter_enabled: bool = False,
+        count_op: str = "≥",
+        count_threshold_low: int = 0,
+        count_threshold_high: int = 0,
+        count_target_labels: List[str] = None,
+    ) -> "GrabFilter":
+        labels = list(count_target_labels or [])
+        blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
+        return cls(
+            blacklist_tags=blacklist_tags,
+            blacklist_cats=blacklist_cats,
+            count_filter_enabled=count_filter_enabled,
+            count_op=count_op,
+            count_threshold_low=count_threshold_low,
+            count_threshold_high=count_threshold_high,
+            count_target_labels=labels,
+            count_targets=_resolve_count_targets(labels),
+        )
+
+    def finish_post(
+        self,
+        rating_text: str,
+        meta_tags: List[str],
+        general_tags: List[str],
+        character_tags: List[str],
+        series_tags: List[str],
+        artist_tags: List[str],
+        info_line: str,
+        post_url: str,
+        *,
+        counts: dict[str, int] | None = None,
+        targets: list[str] | None = None,
+    ):
+        count_filter_args = (
+            {
+                "counts": counts,
+                "op": self.count_op,
+                "low": self.count_threshold_low,
+                "high": self.count_threshold_high,
+                "targets": list(self.count_targets if targets is None else targets),
+            }
+            if counts is not None
+            else None
+        )
+        formatted = _format_categorised(
+            rating_text, meta_tags, general_tags, character_tags, series_tags, artist_tags,
+            self.blacklist_tags, self.blacklist_cats, count_filter_args,
+        )
+        return (*formatted, info_line, post_url)
 
 
 
@@ -72,27 +149,6 @@ def _tag_hunt_hit(result, matched_tag: str):
     return (consolidated, q, s, c, ser, a, g, f"🎯 Hunt hit on tag '{matched_tag}' → " + info_line, post_url)
 
 
-def _finish_grab_post(
-    rating_text: str, meta_tags: List[str], general_tags: List[str],
-    character_tags: List[str], series_tags: List[str], artist_tags: List[str],
-    blacklist_tags: set, blacklist_categories: List[str],
-    info_line: str, post_url: str, *,
-    counts: dict[str, int] | None = None, count_op: str = "≥",
-    count_threshold_low: int = 0, count_threshold_high: int = 0,
-    count_target_categories: list[str] | None = None,
-):
-    count_filter_args = (
-        {"counts": counts, "op": count_op, "low": count_threshold_low, "high": count_threshold_high, "targets": count_target_categories or []}
-        if counts is not None else None
-    )
-    formatted = _format_categorised(
-        rating_text, meta_tags, general_tags, character_tags, series_tags, artist_tags,
-        blacklist_tags, blacklist_categories, count_filter_args,
-    )
-    return (*formatted, info_line, post_url)
-
-
-
 def _build_post_meta(source: str, post: dict, image_url: str) -> tuple[str, str]:
     post_id = post.get("id", "?")
     post_url = _BOORU_SOURCES[source]["post_url"](post_id)
@@ -117,12 +173,7 @@ def _danbooru_get_json(url: str, params: dict | None = None):
     return r.json()
 
 
-def _parse_danbooru_family_post(
-    source: str, post: dict, blacklist_tags: set, blacklist_categories: List[str],
-    count_filter_enabled: bool = False, count_op: str = "≥",
-    count_threshold_low: int = 0, count_threshold_high: int = 0,
-    count_target_categories: List[str] = None,
-):
+def _parse_danbooru_family_post(source: str, post: dict, filt: GrabFilter, *, force_count: bool = False):
     """Convert a Danbooru-family post JSON into the 9-tuple shared by random-grab and grab-by-id."""
     api_base = _BOORU_SOURCES[source]["api_base"]
     fields = ("tag_string_general", "tag_string_character", "tag_string_copyright", "tag_string_artist", "tag_string_meta")
@@ -133,13 +184,14 @@ def _parse_danbooru_family_post(
     rating_text = _BOORU_SOURCES[source]["rating_map"].get(post.get("rating", ""), "")
     image_url = post.get("file_url") or post.get("large_file_url") or post.get("preview_file_url") or ""
     info_line, post_url = _build_post_meta(source, post, image_url)
-    counts = _danbooru_lookup_tag_counts([t for raw in raw_by_field for t in raw], api_base) if count_filter_enabled else None
-
-    return _finish_grab_post(
+    counts = (
+        _danbooru_lookup_tag_counts([t for raw in raw_by_field for t in raw], api_base)
+        if (force_count or filt.count_filter_enabled)
+        else None
+    )
+    return filt.finish_post(
         rating_text, meta_tags, general_tags, character_tags, series_tags, artist_tags,
-        blacklist_tags, blacklist_categories, info_line, post_url,
-        counts=counts, count_op=count_op, count_threshold_low=count_threshold_low,
-        count_threshold_high=count_threshold_high, count_target_categories=count_target_categories,
+        info_line, post_url, counts=counts,
     )
 
 
@@ -153,67 +205,41 @@ def _resolve_blacklists(blacklist_tag_str: str, blacklist_cat_labels: List[str])
     return _parse_blacklist_tags(blacklist_tag_str), _resolve_count_targets(blacklist_cat_labels)
 
 
-def grab_danbooru_family(source: str,
-                         rating_choice: str,
-                         search_tag: str,
-                         blacklist_tag_str: str,
-                         blacklist_cat_labels: List[str],
-                         count_filter_enabled: bool = False,
-                         count_op: str = "≥",
-                         count_threshold_low: int = 0,
-                         count_threshold_high: int = 0,
-                         count_target_labels: List[str] = None,
-                         hunt_mode: bool = False):
-    """
-    Fetch one random post from a Danbooru-family source (Danbooru, Aibooru)
-    optionally filtered by `search_tag`, apply blacklists, return the 9-tuple.
-
-    If `hunt_mode` is on, instead of a plain random post, first search the
-    booru's /tags.json for tags in the target categories whose post_count
-    matches the comparator -- then pick one and search posts containing it.
-    This guarantees the returned post will actually exercise the count
-    filter on the target category (vs. rolling the dice on a random post
-    which usually won't have any matching artist/character tag).
-    """
+def grab_danbooru_family(
+    source: str, rating_choice: str, search_tag: str,
+    blacklist_tag_str: str, blacklist_cat_labels: List[str],
+    count_filter_enabled: bool = False, count_op: str = "≥",
+    count_threshold_low: int = 0, count_threshold_high: int = 0,
+    count_target_labels: List[str] = None, hunt_mode: bool = False,
+):
+    """Fetch one random post from a Danbooru-family source (Danbooru, Aibooru)."""
     cfg = _BOORU_SOURCES[source]
-    api_base = cfg["api_base"]
-    anon_limit = cfg.get("anon_tag_limit")
-
+    api_base, anon_limit = cfg["api_base"], cfg.get("anon_tag_limit")
     rating_tag = cfg["rating_tag"].get(rating_choice, "")
     search_tags = _parse_search_tags(search_tag)
-    count_targets = _resolve_count_targets(count_target_labels or [])
+    filt = GrabFilter.from_args(
+        blacklist_tag_str, blacklist_cat_labels, count_filter_enabled,
+        count_op, count_threshold_low, count_threshold_high, count_target_labels,
+    )
 
-    # ---- Hunt-mode dispatch ------------------------------------------------
     if hunt_mode:
-        if err := _hunt_validation_error(count_filter_enabled, count_targets):
+        if err := _hunt_validation_error(filt.count_filter_enabled, filt.count_targets):
             return err
-        return _hunt_danbooru_family(
-            source, rating_tag, search_tags,
-            blacklist_tag_str, blacklist_cat_labels,
-            count_op, count_threshold_low, count_threshold_high,
-            count_target_labels,
-        )
+        return _hunt_danbooru_family(source, rating_tag, search_tags, filt)
 
-    # ---- Plain random grab -------------------------------------------------
-    # Honour the anonymous tag-count cap (Danbooru/Aibooru: 2 tags total).
     if anon_limit is not None:
         tag_count = len(search_tags) + (1 if rating_tag else 0)
         if tag_count > anon_limit:
-            msg = (f"[{source}'s anonymous search is limited to {anon_limit} "
-                   f"tags total, but you have {len(search_tags)} search tag(s) "
-                   f"+ {1 if rating_tag else 0} rating tag = {tag_count}. "
-                   f"Try fewer search tags or set rating filter to "
-                   f"'All ratings'.]")
-            return _grab_error(msg)
+            return _grab_error(
+                f"[{source}'s anonymous search is limited to {anon_limit} "
+                f"tags total, but you have {len(search_tags)} search tag(s) "
+                f"+ {1 if rating_tag else 0} rating tag = {tag_count}. "
+                f"Try fewer search tags or set rating filter to 'All ratings'.]"
+            )
 
     url = f"{api_base.rstrip('/')}/posts/random.json"
-    params = {}
-    query_tags = list(search_tags)
-    if rating_tag:
-        query_tags.append(rating_tag)
-    if query_tags:
-        params["tags"] = " ".join(query_tags)
-
+    query_tags = [*search_tags, *([rating_tag] if rating_tag else [])]
+    params = {"tags": " ".join(query_tags)} if query_tags else {}
     try:
         post = _danbooru_get_json(url, params=params)
     except Exception as e:
@@ -221,15 +247,9 @@ def grab_danbooru_family(source: str,
         print(f"{EXT_TAG} {msg}")
         return _grab_error(msg)
 
-    # Empty dict or no id field = no matching posts.
     if not post or not post.get("id"):
         return _grab_error(f"[no {source} posts matched that search — try different tags or a less restrictive rating filter]")
-
-    blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
-    return _parse_danbooru_family_post(
-        source, post, blacklist_tags, blacklist_cats,
-        count_filter_enabled, count_op, count_threshold_low, count_threshold_high, count_targets,
-    )
+    return _parse_danbooru_family_post(source, post, filt)
 
 
 def grab_danbooru_family_by_id(
@@ -255,12 +275,11 @@ def grab_danbooru_family_by_id(
         print(f"{EXT_TAG} {msg}")
         return _grab_error(msg)
 
-    blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
-    return _parse_danbooru_family_post(
-        source, post, blacklist_tags, blacklist_cats,
-        count_filter_enabled, count_op, count_threshold_low, count_threshold_high,
-        _resolve_count_targets(count_target_labels or []),
+    filt = GrabFilter.from_args(
+        blacklist_tag_str, blacklist_cat_labels, count_filter_enabled,
+        count_op, count_threshold_low, count_threshold_high, count_target_labels,
     )
+    return _parse_danbooru_family_post(source, post, filt)
 
 
 # Danbooru tag-category integers used by /tags.json search[category]. Same on
@@ -334,38 +353,26 @@ def _collect_danbooru_hunt_candidates(
     return candidates
 
 
-def _hunt_danbooru_family(
-    source: str, rating_tag: str, search_tags: List[str],
-    blacklist_tag_str: str, blacklist_cat_labels: List[str],
-    count_op: str, count_threshold_low: int, count_threshold_high: int,
-    count_target_labels: List[str],
-):
-    """
-    Hunt mode for Danbooru-family sources: query /tags.json for target-category
-    tags whose post_count satisfies the comparator, pick one randomly, and
-    search /posts/random.json for posts containing it.
-    """
+def _hunt_danbooru_family(source: str, rating_tag: str, search_tags: List[str], filt: GrabFilter):
+    """Hunt mode for Danbooru-family sources via /tags.json + /posts/random.json."""
     import random as _random
 
     cfg = _BOORU_SOURCES[source]
     api_base, anon_limit = cfg["api_base"], cfg.get("anon_tag_limit")
-    count_targets = _resolve_count_targets(count_target_labels)
-
-    lo, hi = _normalize_count_op_args(count_op, count_threshold_low, count_threshold_high)
-    count_queries = _count_filter_to_danbooru_query(count_op, lo, hi)
+    lo, hi = _normalize_count_op_args(filt.count_op, filt.count_threshold_low, filt.count_threshold_high)
+    count_queries = _count_filter_to_danbooru_query(filt.count_op, lo, hi)
     if not count_queries:
-        return _grab_error(f"[invalid comparator for hunt: {count_op!r}]")
+        return _grab_error(f"[invalid comparator for hunt: {filt.count_op!r}]")
 
-    blacklist_tags, blacklist_cats = _resolve_blacklists(blacklist_tag_str, blacklist_cat_labels)
-    effective_targets = [c for c in count_targets if c not in blacklist_cats]
+    effective_targets = [c for c in filt.count_targets if c not in filt.blacklist_cats]
     candidate_tag_names = [
         name for name in _collect_danbooru_hunt_candidates(source, api_base, effective_targets, count_queries)
-        if _normalize_tag(name) not in blacklist_tags
+        if _normalize_tag(name) not in filt.blacklist_tags
     ]
     if not candidate_tag_names:
         return _grab_error(
-            f"[hunt: no {source} tags in {count_target_labels} "
-            f"satisfy {_range_text(count_op, lo, hi)} — "
+            f"[hunt: no {source} tags in {filt.count_target_labels} "
+            f"satisfy {_range_text(filt.count_op, lo, hi)} — "
             "try a wider range or different category]"
         )
 
@@ -390,13 +397,7 @@ def _hunt_danbooru_family(
         if not post or not post.get("id"):
             continue
 
-        return _tag_hunt_hit(
-            _parse_danbooru_family_post(
-                source, post, blacklist_tags, blacklist_cats,
-                True, count_op, count_threshold_low, count_threshold_high, count_targets,
-            ),
-            candidate,
-        )
+        return _tag_hunt_hit(_parse_danbooru_family_post(source, post, filt, force_count=True), candidate)
 
     return _grab_error(
         f"[hunt: found {len(candidate_tag_names)} matching tag(s) on "

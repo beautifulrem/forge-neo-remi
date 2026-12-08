@@ -947,3 +947,20 @@ class AnimaPatchPanel:
         objects = p.sd_model.forge_objects
         objects.unet = patch(objects.unet)
         p.extra_generation_params.update(infotext)
+
+
+def option_tables(specs):
+    """Build ``(choices, en_map, aliases, codes)`` from ``(key, code, en)`` option specs."""
+    choices = [key for key, _, _ in specs]
+    en_map = {key: en for key, _, en in specs}
+    return choices, en_map, {en: key for key, _, en in specs}, {key: code for key, code, _ in specs}
+
+
+def lookup_choice(value, codes, aliases=None):
+    """Resolve an internal key, compact code, or localized alias back to the internal key."""
+    if value in codes:
+        return value
+    for choice, code in codes.items():
+        if code == value:
+            return choice
+    return (aliases or {}).get(value)

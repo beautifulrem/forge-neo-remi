@@ -27,7 +27,7 @@ import re
 import socket
 import threading
 from typing import Tuple, List, Dict
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, urlparse
 
 import requests
 
@@ -265,113 +265,53 @@ def _resolve_host(host: str):
     }
 
 
+_BOORU_HOST_ERROR = "{host} is not an image host of this booru"
+
+
 def _image_url_check(url: str, hosts):
     """Validate ``url`` and return ``("", (host_variants, ips))`` or ``(error, None)``."""
-    from remi.net import addresses_are_public, host_variants
+    from remi.net import check_public_https_url
 
-    try:
-        parsed = urlparse(url)
-        port = parsed.port
-    except ValueError:
-        return "not a valid URL", None
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if parsed.scheme != "https" or not host:
-        return "not an https URL", None
-    if parsed.username or parsed.password or port not in (None, 443):
-        return "unexpected credentials or port in the URL", None
-    if not any(host == allowed or host.endswith("." + allowed) for allowed in hosts):
-        return f"{host} is not an image host of this booru", None
-    try:
-        addresses = _resolve_host(host)
-    except (OSError, ValueError) as e:
-        return f"cannot resolve {host}: {e}", None
-    if not addresses:
-        return f"cannot resolve {host}", None
-    if not addresses_are_public(addresses):
-        return f"{host} resolves to a non-public address", None
-    return "", (host_variants(host), tuple(str(a) for a in addresses))
+    return check_public_https_url(url, hosts, resolve_fn=_resolve_host, host_error=_BOORU_HOST_ERROR)
 
 
 def _image_url_problem(url: str, hosts) -> str:
     return _image_url_check(url, hosts)[0]
 
 
-def _read_image_body(r, fname):
-    """The response body, bounded by MAX_IMAGE_DOWNLOAD_BYTES: (bytes, error)."""
-    declared = r.headers.get("Content-Length")
-    if declared:
-        try:
-            if int(declared) > MAX_IMAGE_DOWNLOAD_BYTES:
-                return None, (
-                    "Download rejected: server reports an image larger than "
-                    f"{MAX_IMAGE_DOWNLOAD_BYTES // (1024 * 1024)} MiB."
-                )
-        except ValueError:
-            pass
-    data = bytearray()
-    for chunk in r.iter_content(chunk_size=IMAGE_DOWNLOAD_CHUNK_BYTES):
-        if not chunk:
-            continue
-        if len(data) + len(chunk) > MAX_IMAGE_DOWNLOAD_BYTES:
-            return None, (
-                "Download rejected: image exceeded the "
-                f"{MAX_IMAGE_DOWNLOAD_BYTES // (1024 * 1024)} MiB limit."
-            )
-        data.extend(chunk)
-    return bytes(data), None
-
-
 def _download_image(url: str, pid_hint: str = "", hosts=()):
-    """Fetch the post image ``url`` from one of ``hosts`` (see
-    :func:`_image_url_problem`; redirects are followed by hand and checked
-    hop by hop) and check that PIL can decode it. Returns
-    (bytes | None, filename | None, error | None); errors never quote the
-    response."""
+    """Fetch the post image ``url`` from one of ``hosts`` via :func:`remi.net.fetch_public_bytes`
+    and verify PIL can decode it. Returns ``(bytes | None, filename | None, error | None)``."""
     from PIL import Image as _PILImage, UnidentifiedImageError
+    from remi.net import fetch_public_bytes
 
     fname = _safe_image_filename(url, pid_hint)
     headers = {"User-Agent": USER_AGENT}
-    # Some boorus (notably gelbooru) deny hot-linking unless the request
-    # looks like it came from a page on their own domain. Pointing Referer
-    # at the site root is enough; for everything else it is harmless.
-    host = urlparse(url).hostname if url else None
-    if host:
+    if host := (urlparse(url).hostname if url else None):
         headers["Referer"] = f"https://{host}/"
 
-    from remi.net import pin_dns
-
-    current = url
-    data = None
-    try:
-        for _hop in range(MAX_IMAGE_REDIRECTS + 1):
-            problem, pinned = _image_url_check(current, hosts)
-            if problem:
-                return None, None, f"Download refused: {problem}"
-            with pin_dns(pinned), requests.get(current, headers=headers, timeout=30, stream=True, allow_redirects=False) as r:
-                if r.is_redirect:
-                    current = urljoin(current, r.headers.get("Location", ""))
-                    continue
-                r.raise_for_status()
-                data, error = _read_image_body(r, fname)
-                if error:
-                    return None, fname, error
-            break
-        else:
-            return None, None, "Download failed: too many redirects"
-    except Exception as e:
-        return None, None, f"Download failed: {e}"
-
+    data, error = fetch_public_bytes(
+        url,
+        hosts,
+        headers=headers,
+        max_bytes=MAX_IMAGE_DOWNLOAD_BYTES,
+        chunk_bytes=IMAGE_DOWNLOAD_CHUNK_BYTES,
+        max_redirects=MAX_IMAGE_REDIRECTS,
+        timeout=30,
+        resolve_fn=_resolve_host,
+        getter=requests.get,
+        host_error=_BOORU_HOST_ERROR,
+    )
+    if error:
+        return None, (fname if error.startswith("Download rejected:") else None), error
     if not data:
         return None, fname, "Download failed: empty response"
-
-    # Text (HTML/JSON) instead of an image is an error or anti-hotlink page;
-    # PIL would only say "cannot identify image file".
     if data[:16].lstrip()[:1] in (b"<", b"{"):
         return None, fname, "Server returned non-image content (likely a block or error page)."
 
     try:
         with _PILImage.open(io.BytesIO(data)) as img:
-            img.load()  # full decode: can PIL read this format at all?
+            img.load()
     except UnidentifiedImageError:
         return None, fname, (
             "PIL can't identify this image. Server may have sent an "

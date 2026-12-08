@@ -160,21 +160,15 @@ def timeline_props(prefix):
     }
 
 
-class _TemplateChoice(ui.Choice):
-    """A panel's template dropdown. Templates are shared by both tabs, and a
-    delete or rename refreshes the calling form only: a template that is
-    gone runs as the default template, with a warning, rather than failing
-    the job."""
-
-    def coerce(self, value, ctx):
-        if isinstance(value, str) and value not in self.values(ctx):
-            logger.warning("Anima LoRA stage template %r no longer exists; using %r", value, self.default)
-            value = self.default
-        return super().coerce(value, ctx)
-
-
 def _panel(prefix):
     default_template = next(iter(BUILTIN_TEMPLATES))
+
+    def _missing_template(value, _choices):
+        if isinstance(value, str):
+            logger.warning("Anima LoRA stage template %r no longer exists; using %r", value, default_template)
+            return default_template
+        return value
+
     return [
         ui.Row(
             ui.Choice(f"{prefix}_target_mode", _target_mode_choices(), MODE_AUTO_ANIMA, label="Target scope", style="radio"),
@@ -192,7 +186,7 @@ def _panel(prefix):
             placeholder="Separate multiple names with commas or new lines",
             visible_if=ui.param(f"{prefix}_target_mode", eq=MODE_TARGETS),
         ),
-        _TemplateChoice(f"{prefix}_template", template_choices, default_template, label="Template", on_input=f"{prefix}_template_changed"),
+        ui.Choice(f"{prefix}_template", template_choices, default_template, label="Template", on_input=f"{prefix}_template_changed", on_missing=_missing_template),
         ui.Text(
             f"{prefix}_lora_templates",
             "",

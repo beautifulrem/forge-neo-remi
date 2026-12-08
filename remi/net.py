@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from threading import Lock
 from typing import Any, cast
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 _PINNED_DNS: ContextVar[tuple[frozenset[str], tuple[str, ...]] | None] = ContextVar("_remi_pinned_dns", default=None)
 _PIN_HOOK_LOCK = Lock()
@@ -239,3 +239,94 @@ def open_public_url(
         _HTTPHandler,
         _HTTPSHandler,
     ).open(request, timeout=timeout)
+
+
+def check_public_https_url(
+    url: str,
+    allowed_hosts: Iterable[str],
+    *,
+    resolve_fn: Callable[[str], Iterable[Any]] | None = None,
+    host_error: str = "{host} is not an allowed host",
+) -> tuple[str, tuple[frozenset[str], tuple[str, ...]] | None]:
+    """Validate an HTTPS URL against ``allowed_hosts`` and public DNS resolution.
+
+    Returns ``("", (host_variants, ip_strings))`` on success or ``(reason, None)`` on refusal.
+    """
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        return "not a valid URL", None
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if parsed.scheme != "https" or not host:
+        return "not an https URL", None
+    if parsed.username or parsed.password or port not in (None, 443):
+        return "unexpected credentials or port in the URL", None
+    if not any(host == allowed or host.endswith("." + allowed) for allowed in allowed_hosts):
+        return host_error.format(host=host), None
+    try:
+        if resolve_fn is not None:
+            addresses = list(resolve_fn(host))
+        else:
+            addresses = [
+                ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+                for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+            ]
+    except (OSError, ValueError) as exc:
+        return f"cannot resolve {host}: {exc}", None
+    if not addresses:
+        return f"cannot resolve {host}", None
+    if not addresses_are_public(addresses):
+        return f"{host} resolves to a non-public address", None
+    return "", (host_variants(host), tuple(str(a) for a in addresses))
+
+
+def fetch_public_bytes(
+    url: str,
+    allowed_hosts: Iterable[str],
+    *,
+    headers: dict[str, str],
+    max_bytes: int,
+    chunk_bytes: int = 1024 * 1024,
+    max_redirects: int = 5,
+    timeout: float = 30,
+    resolve_fn: Callable[[str], Iterable[Any]] | None = None,
+    getter: Callable[..., Any] | None = None,
+    host_error: str = "{host} is not an allowed host",
+) -> tuple[bytes | None, str | None]:
+    """Fetch bounded response bytes over HTTPS, checking every redirect hop and pinning DNS."""
+    if getter is None:
+        import requests
+
+        getter = requests.get
+
+    current = url
+    max_mib = max_bytes // (1024 * 1024)
+    try:
+        for _hop in range(max_redirects + 1):
+            problem, pinned = check_public_https_url(current, allowed_hosts, resolve_fn=resolve_fn, host_error=host_error)
+            if problem:
+                return None, f"Download refused: {problem}"
+            with pin_dns(pinned), getter(current, headers=headers, timeout=timeout, stream=True, allow_redirects=False) as resp:
+                if resp.is_redirect:
+                    current = urljoin(current, resp.headers.get("Location", ""))
+                    continue
+                resp.raise_for_status()
+                declared = resp.headers.get("Content-Length")
+                if declared:
+                    try:
+                        if int(declared) > max_bytes:
+                            return None, f"Download rejected: server reports an image larger than {max_mib} MiB."
+                    except ValueError:
+                        pass
+                data = bytearray()
+                for chunk in resp.iter_content(chunk_size=chunk_bytes):
+                    if not chunk:
+                        continue
+                    if len(data) + len(chunk) > max_bytes:
+                        return None, f"Download rejected: image exceeded the {max_mib} MiB limit."
+                    data.extend(chunk)
+                return bytes(data), None
+        return None, "Download failed: too many redirects"
+    except Exception as exc:
+        return None, f"Download failed: {exc}"

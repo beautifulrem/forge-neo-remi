@@ -251,7 +251,6 @@ CAPTION_LENGTH_CHOICES = ["any", "very short", "short", "medium", "long", "very 
 # User-defined caption types — persisted to JSON next to the model weights
 # ---------------------------------------------------------------------------
 
-import json
 from pathlib import Path
 
 
@@ -265,20 +264,14 @@ def _user_types_path() -> Path:
 
 
 def load_user_caption_types() -> dict:
-    p = _user_types_path()
-    if not p.is_file():
-        return {}
+    from modules.anima_user_data import UnreadableDataFile, read_json_object
+
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        # Normalise: each entry must be a 3-list of strings
-        out = {}
-        for k, v in data.items():
-            if isinstance(v, list) and len(v) == 3 and all(isinstance(s, str) for s in v):
-                out[k] = list(v)
-        return out
-    except Exception as e:
+        data = read_json_object(_user_types_path())
+    except UnreadableDataFile as e:
         print(f"[joycaption] Failed to load user caption types: {e}")
         return {}
+    return {k: list(v) for k, v in data.items() if isinstance(v, list) and len(v) == 3 and all(isinstance(s, str) for s in v)}
 
 
 def save_user_caption_types(d: dict) -> None:
