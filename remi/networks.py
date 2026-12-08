@@ -418,7 +418,7 @@ def module_files(kind: str) -> list[tuple[str, str, str]]:
                 dirs[:] = []
                 continue
             for name in files:
-                if name.endswith(MODEL_EXTENSIONS):
+                if name.lower().endswith(MODEL_EXTENSIONS):
                     found[name] = (name, os.path.join(current, name), root)
     return sorted(found.values())
 

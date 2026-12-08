@@ -12,8 +12,10 @@ import json
 import logging
 import os
 import shutil
+import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from modules import paths_internal
@@ -109,7 +111,14 @@ def atomic_replace(path, write, *, mode: int | None = None) -> None:
             except OSError:
                 mode = new_file_mode()
         os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        for attempt in range(20):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if sys.platform != "win32" or attempt == 19:
+                    raise
+                time.sleep(0.025 * (attempt + 1))
     except BaseException:
         if descriptor >= 0:
             os.close(descriptor)

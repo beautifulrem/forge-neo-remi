@@ -1,12 +1,10 @@
 from pathlib import Path
 from modules import errors
-import contextlib
 import csv
 import os
 import threading
 import typing
 import shutil
-import uuid
 
 
 class PromptStyle(typing.NamedTuple):
@@ -187,26 +185,23 @@ class StyleDatabase:
                 if os.path.exists(style_path):
                     shutil.copy(style_path, f"{style_path}.bak")
 
-                target_dir = os.path.dirname(os.path.abspath(style_path)) or "."
-                os.makedirs(target_dir, exist_ok=True)
-                temp_path = f"{style_path}.{uuid.uuid4().hex}.tmp"
-                try:
-                    # Write the styles to a temporary CSV file, then swap atomically
-                    with open(temp_path, "w", encoding="utf-8-sig", newline="") as file:
-                        writer = csv.DictWriter(file, fieldnames=self.prompt_fields)
-                        writer.writeheader()
-                        for style in (s for s in styles_snapshot if s.path == style_path):
-                            # Skip style list dividers, e.g. "STYLES.CSV"
-                            if style.name.lower().strip("# ") in csv_names:
-                                continue
-                            # Write style fields, ignoring the path field
-                            writer.writerow({k: v for k, v in style._asdict().items() if k != "path"})
-                        file.flush()
-                        os.fsync(file.fileno())
-                    os.replace(temp_path, style_path)
-                finally:
-                    with contextlib.suppress(OSError):
-                        os.remove(temp_path)
+                from modules.anima_user_data import atomic_replace
+
+                def _write_csv(handle, _path=style_path):
+                    import io
+
+                    buf = io.StringIO()
+                    writer = csv.DictWriter(buf, fieldnames=self.prompt_fields)
+                    writer.writeheader()
+                    for style in (s for s in styles_snapshot if s.path == _path):
+                        # Skip style list dividers, e.g. "STYLES.CSV"
+                        if style.name.lower().strip("# ") in csv_names:
+                            continue
+                        # Write style fields, ignoring the path field
+                        writer.writerow({k: v for k, v in style._asdict().items() if k != "path"})
+                    handle.write(buf.getvalue().encode("utf-8-sig"))
+
+                atomic_replace(style_path, _write_csv)
 
     def extract_styles_from_prompt(self, positive, negative):
         extracted = []

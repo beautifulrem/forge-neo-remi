@@ -37,6 +37,15 @@ def _to_json_dict(obj: Any) -> dict[str, Any]:
     return out
 
 
+def _opt(fn: Callable[[Any], Any], value: Any) -> Any:
+    return fn(value) if value is not None else None
+
+
+def _lit(value: Any, allowed: tuple[str, ...], default: str) -> Any:
+    s = str(value) if value is not None else default
+    return s if s in allowed else default
+
+
 @dataclass(frozen=True)
 class JobEnvelope:
     job_id: str
@@ -55,10 +64,16 @@ class JobEnvelope:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> JobEnvelope:
         return cls(
-            job_id=str(data["job_id"]), seq=int(data.get("seq", 0)), tab=str(data.get("tab", "txt2img")),
-            core=dict(data.get("core") or {}), scripts=dict(data.get("scripts") or {}), meta=dict(data.get("meta") or {}),
-            file_store_root=str(data.get("file_store_root") or ""), gpu_id=data.get("gpu_id"),
-            model_checkpoint=data.get("model_checkpoint"), cancel_token=data.get("cancel_token"),
+            job_id=str(data["job_id"]),
+            seq=int(data.get("seq", 0)),
+            tab=str(data.get("tab", "txt2img")),
+            core=dict(data.get("core") or {}),
+            scripts=dict(data.get("scripts") or {}),
+            meta=dict(data.get("meta") or {}),
+            file_store_root=str(data.get("file_store_root") or ""),
+            gpu_id=data.get("gpu_id"),
+            model_checkpoint=data.get("model_checkpoint"),
+            cancel_token=data.get("cancel_token"),
         )
 
 
@@ -79,9 +94,15 @@ class WorkerProgress:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorkerProgress:
         return cls(
-            job_id=str(data["job_id"]), seq=int(data.get("seq", 0)), step=int(data.get("step", 0)), steps=int(data.get("steps", 0)),
-            job_no=int(data.get("job_no", 0)), job_count=int(data.get("job_count", 1)), progress=float(data.get("progress", 0.0)),
-            eta=float(data["eta"]) if data.get("eta") is not None else None, text=data.get("text"),
+            job_id=str(data["job_id"]),
+            seq=int(data.get("seq", 0)),
+            step=int(data.get("step", 0)),
+            steps=int(data.get("steps", 0)),
+            job_no=int(data.get("job_no", 0)),
+            job_count=int(data.get("job_count", 1)),
+            progress=float(data.get("progress", 0.0)),
+            eta=_opt(float, data.get("eta")),
+            text=data.get("text"),
         )
 
 
@@ -106,8 +127,13 @@ class PreviewChunk:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> PreviewChunk:
-        fmt: Literal["jpeg", "webp"] = "webp" if str(data.get("fmt", "jpeg")) == "webp" else "jpeg"
-        return cls(job_id=str(data["job_id"]), seq=int(data.get("seq", 0)), step=int(data.get("step", 0)), fmt=fmt, data_b64=str(data.get("data_b64") or ""))
+        return cls(
+            job_id=str(data["job_id"]),
+            seq=int(data.get("seq", 0)),
+            step=int(data.get("step", 0)),
+            fmt=_lit(data.get("fmt"), ("jpeg", "webp"), "jpeg"),
+            data_b64=str(data.get("data_b64") or ""),
+        )
 
 
 @dataclass(frozen=True)
@@ -125,12 +151,15 @@ class WorkerResult:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorkerResult:
-        status_raw = str(data.get("status", "completed"))
-        status: Literal["completed", "failed", "interrupted", "cancelled"] = status_raw if status_raw in ("completed", "failed", "interrupted", "cancelled") else "failed"  # type: ignore[assignment]
         return cls(
-            job_id=str(data["job_id"]), status=status, output_file_ids=list(data.get("output_file_ids") or []),
-            outputs=list(data.get("outputs") or []), infotext=data.get("infotext"), error=data.get("error"),
-            errors=list(data["errors"]) if data.get("errors") is not None else None, warnings=list(data.get("warnings") or []),
+            job_id=str(data["job_id"]),
+            status=_lit(data.get("status", "completed"), ("completed", "failed", "interrupted", "cancelled"), "failed"),
+            output_file_ids=list(data.get("output_file_ids") or []),
+            outputs=list(data.get("outputs") or []),
+            infotext=data.get("infotext"),
+            error=data.get("error"),
+            errors=_opt(list, data.get("errors")),
+            warnings=list(data.get("warnings") or []),
         )
 
 
@@ -149,14 +178,15 @@ class WorkerCapabilities:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WorkerCapabilities:
-        backend_raw = str(data.get("backend", "inprocess"))
-        backend: WorkerBackend = backend_raw if backend_raw in ("inprocess", "forge-pytorch", "mlx-mflux") else "inprocess"  # type: ignore[assignment]
         return cls(
-            backend=backend, device=str(data.get("device") or "cpu"), gpu_name=data.get("gpu_name"),
-            vram_total_mb=int(data["vram_total_mb"]) if data.get("vram_total_mb") is not None else None,
-            vram_free_mb=int(data["vram_free_mb"]) if data.get("vram_free_mb") is not None else None,
+            backend=_lit(data.get("backend"), ("inprocess", "forge-pytorch", "mlx-mflux"), "inprocess"),
+            device=str(data.get("device") or "cpu"),
+            gpu_name=data.get("gpu_name"),
+            vram_total_mb=_opt(int, data.get("vram_total_mb")),
+            vram_free_mb=_opt(int, data.get("vram_free_mb")),
             supported_families=tuple(str(x) for x in (data.get("supported_families") or ())),
-            loaded_model=data.get("loaded_model"), quant_formats=tuple(str(x) for x in (data.get("quant_formats") or ())),
+            loaded_model=data.get("loaded_model"),
+            quant_formats=tuple(str(x) for x in (data.get("quant_formats") or ())),
         )
 
 

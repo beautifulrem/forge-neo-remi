@@ -364,10 +364,12 @@ class JobQueue:
         inline stage) that keeps the queue from counting as done."""
         return self._register_hook(self._busy_checks, check)
 
-    def _busy_elsewhere(self) -> bool:
+    def _snapshot_hooks(self, hooks: list[Any]) -> list[Any]:
         with self._cv:
-            checks = list(self._busy_checks)
-        for check in checks:
+            return list(hooks)
+
+    def _busy_elsewhere(self) -> bool:
+        for check in self._snapshot_hooks(self._busy_checks):
             try:
                 if check():
                     return True
@@ -375,29 +377,24 @@ class JobQueue:
                 log.exception("queue busy check")
         return False
 
-    def _notify_started(self, job: Job) -> None:
-        with self._cv:
-            hooks = list(self._start_hooks)
-        for hook in hooks:
+    def _dispatch_job_hooks(self, hooks: list[Any], job: Job | None, label: str) -> None:
+        if job is None:
+            return
+        for hook in self._snapshot_hooks(hooks):
             try:
                 hook(job)
             except Exception:
-                log.exception("job start hook failed for %s", job.id)
+                log.exception("job %s hook failed for %s", label, job.id)
+
+    def _notify_started(self, job: Job) -> None:
+        self._dispatch_job_hooks(self._start_hooks, job, "start")
 
     def add_completion_hook(self, callback: Callable[[Job], None]) -> Callable[[], None]:
         """Register a callback invoked whenever a job reaches a final status."""
         return self._register_hook(self._completion_hooks, callback)
 
     def _notify_finished(self, job: Job | None) -> None:
-        if job is None:
-            return
-        with self._cv:
-            hooks = list(self._completion_hooks)
-        for hook in hooks:
-            try:
-                hook(job)
-            except Exception:
-                log.exception("job completion hook failed for %s", job.id)
+        self._dispatch_job_hooks(self._completion_hooks, job, "completion")
 
     # region Lifecycle
 
