@@ -509,12 +509,44 @@ def _cfg_denoised_hook(denoiser: "CFGDenoiser"):
     return hook
 
 
+def _reference_inference_memory(unet: "UnetPatcher", shape: list[int]) -> int:
+    """Extra GPU memory needed during sampling when DiT reference latents are active
+    (e.g. MOSS-Image's per-layer cached ``ref_kv`` and Krea-2's reference tokens /
+    additive attention bias), so idle text encoders are offloaded before sampling."""
+
+    ref_latents = dynamic_args.ref_latents
+    if not ref_latents:
+        return 0
+    model = getattr(unet, "model", None)
+    dit = getattr(model, "diffusion_model", None)
+    if dit is None:
+        return 0
+    dtype_bytes = utils.dtype_to_element_size(getattr(model, "computation_dtype", torch.bfloat16))
+    if dynamic_args.moss and dynamic_args.moss_reference_method not in ("index", "index_timestep_zero", None):
+        num_layers = len(getattr(dit, "layers", ()))
+        dim = int(getattr(getattr(dit, "video_embedder", None), "out_features", 0) or 0)
+        ref_tokens = sum(int(r.shape[-2]) * int(r.shape[-1]) for r in ref_latents if hasattr(r, "shape") and len(r.shape) >= 2)
+        ref_batch = max((int(r.shape[0]) for r in ref_latents if hasattr(r, "shape") and len(r.shape) >= 1), default=1)
+        if num_layers > 0 and dim > 0 and ref_tokens > 0:
+            kv_bytes = ref_batch * num_layers * 2 * ref_tokens * dim * dtype_bytes
+            return int(kv_bytes * 1.5) + 512 * 1024 * 1024
+    if dynamic_args.krea2:
+        patch = max(1, int(getattr(dit, "patch", 2) or 2))
+        ref_tokens = sum(((int(r.shape[-2]) + patch - 1) // patch) * ((int(r.shape[-1]) + patch - 1) // patch) for r in ref_latents if hasattr(r, "shape") and len(r.shape) >= 2)
+        tgt_tokens = ((int(shape[-2]) + patch - 1) // patch) * ((int(shape[-1]) + patch - 1) // patch) if len(shape) >= 2 else 0
+        if ref_tokens > 0:
+            total_seq = tgt_tokens + ref_tokens + 512
+            # Attention bias (L^2 * dtype) + reference token projections/activations
+            return int(total_seq * total_seq * dtype_bytes + ref_tokens * 6144 * 4 * dtype_bytes)
+    return 0
+
+
 def sampling_prepare(unet: "UnetPatcher", x: torch.Tensor):
     shape = list(x.shape)
     mem_shape = [(2 if shared.batch_cond_uncond else 1) * shape[0]] + shape[1:]
 
     unet_inference_memory = unet.memory_required(mem_shape)
-    additional_inference_memory = unet.extra_preserved_memory_during_sampling
+    additional_inference_memory = unet.extra_preserved_memory_during_sampling + _reference_inference_memory(unet, shape)
     additional_model_patchers = unet.extra_model_patchers_during_sampling
 
     if unet.controlnet_linked_list is not None:

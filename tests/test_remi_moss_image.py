@@ -691,3 +691,44 @@ def test_moss_on_the_fly_quant_and_grayscale_reference_expansion(monkeypatch):
     eng.model_config = SimpleNamespace(latent_format=SimpleNamespace(latent_channels=128))
     vision, latent = eng.encode_vision(torch.zeros(1, 32, 32, 1))
     assert vision.shape[-1] == 3 and seen_vae_shapes[0][-1] == 3 and latent.shape[1] == 128
+
+
+def test_moss_reference_memory_ordering_and_ref_kv_reservation(engine, monkeypatch):
+    from backend import memory_management
+    from backend.args import dynamic_args
+    from backend.diffusion_engine import moss_image
+    from backend.sampling.sampling_function import _reference_inference_memory
+
+    # 1. VAE encode_vision runs BEFORE loading the 9B CLIP patcher onto GPU
+    events: list[str] = []
+    monkeypatch.setattr(moss_image, "opts", SimpleNamespace(moss_do_reference="Moss-Image-Edit"))
+    monkeypatch.setattr(memory_management, "load_model_gpu", lambda _m: events.append("load_clip"))
+    orig_encode = engine.encode_vision
+    engine.encode_vision = lambda img: (events.append("encode_vision"), orig_encode(img))[1]
+    engine.ref_latents = ["r1", "r2"]
+    engine.get_learned_conditioning(_prompt("edit the sky"))
+    assert events == ["encode_vision", "encode_vision", "load_clip"]
+
+    # 2. sampling_prepare reserves MOSS ref_kv memory so idle Qwen3.5-9B is evicted before sampling
+    dit = _tiny_moss_dit(num_layers=4, dim=64, ffn_dim=64, num_heads=2, text_dim=16, latent_channels=8)
+    fake_unet = SimpleNamespace(model=SimpleNamespace(diffusion_model=dit, computation_dtype=torch.bfloat16))
+    monkeypatch.setattr(dynamic_args, "moss", True)
+    monkeypatch.setattr(dynamic_args, "krea2", False)
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index_timestep_zero_text_start")
+    monkeypatch.setattr(dynamic_args, "ref_latents", [torch.empty(1, 8, 64, 64), torch.empty(1, 8, 78, 52)])
+    reserved = _reference_inference_memory(fake_unet, [1, 8, 32, 32])
+    expected_kv = 1 * 4 * 2 * (64 * 64 + 78 * 52) * 64 * 2
+    assert reserved == int(expected_kv * 1.5) + 512 * 1024 * 1024
+
+    # Non-KV modes and empty refs reserve 0
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index")
+    assert _reference_inference_memory(fake_unet, [1, 8, 32, 32]) == 0
+    monkeypatch.setattr(dynamic_args, "ref_latents", [])
+    assert _reference_inference_memory(fake_unet, [1, 8, 32, 32]) == 0
+
+    # 3. Krea-2 reference memory estimation scales with reference tokens + attention bias
+    monkeypatch.setattr(dynamic_args, "moss", False)
+    monkeypatch.setattr(dynamic_args, "krea2", True)
+    krea_unet = SimpleNamespace(model=SimpleNamespace(diffusion_model=SimpleNamespace(patch=2), computation_dtype=torch.bfloat16))
+    monkeypatch.setattr(dynamic_args, "ref_latents", [torch.empty(1, 16, 64, 96)])
+    assert _reference_inference_memory(krea_unet, [1, 16, 1, 64, 96]) > 50 * 1024 * 1024

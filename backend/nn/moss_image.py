@@ -6,6 +6,7 @@ import weakref
 import torch
 import torch.nn as nn
 
+from backend import memory_management
 from backend.args import dynamic_args
 from backend.attention import attention_function
 from backend.nn.flux import EmbedND, timestep_embedding
@@ -240,6 +241,12 @@ class MOSSImage(nn.Module):
         pe = self.rope(0, 0, 0, x.device, [ref.shape[-2:] for ref in refs])
         vec = self.time_embedding(timestep_embedding(torch.zeros(1, device=x.device), 256).to(x.dtype))
         mod = self.shared_block_modulation(vec).unflatten(-1, (6, -1)).unsqueeze(2).unbind(1)
+        if x.device.type != "cpu":
+            kv_bytes = x.shape[0] * len(self.layers) * 2 * x.shape[1] * x.shape[2] * x.element_size()
+            needed = int(kv_bytes * 1.35) + 512 * 1024 * 1024
+            if memory_management.get_free_memory(x.device) < needed:
+                keep = [m for m in memory_management.current_loaded_models if m.currently_used]
+                memory_management.free_memory(needed, x.device, keep_loaded=keep)
         kv = x.new_empty((x.shape[0], len(self.layers), 2) + x.shape[1:])
         for i, block in enumerate(self.layers):
             # One-shot KV fill runs once per generation: bypass any compiled wrapper so

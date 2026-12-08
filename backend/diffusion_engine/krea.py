@@ -51,11 +51,20 @@ class Krea2(ForgeDiffusionEngine):
         content_key = self._vision_cache_key(images)
         cache_key = (content_key, edit.fit, edit.grounding_px, target, getattr(opts, "reference_max_side", 0) if target is None else None)
 
+        encoded = False
+
         def _encode():
+            nonlocal encoded
+            encoded = True
             pairs = [self.encode_vision(image, target=target, fit=edit.fit, grounding_px=edit.grounding_px) for image in images]
             return [v for v, _ in pairs], [r.squeeze(2) for _, r in pairs]
 
         images_vl, ref_latents = self._cached_reference_encode("_vision_cache", cache_key, _encode)
+        if encoded and (patcher := getattr(getattr(getattr(self, "forge_objects", None), "clip", None), "patcher", None)) is not None:
+            # Ensure Qwen3-VL stays on GPU if VAE reference encoding offloaded it under tight VRAM.
+            from backend import memory_management
+
+            memory_management.load_model_gpu(patcher)
         dynamic_args.ref_latents = ref_latents.copy()
         if target is not None:
             # latent grid of the target: the VAE downscales 8x

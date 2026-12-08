@@ -31,8 +31,6 @@ class MOSSImage(ForgeDiffusionEngine):
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
-        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-
         if not prompt.is_negative_prompt:
             _references = self._consume_references()
             if (mode := opts.moss_do_reference) in REFERENCE_METHODS and bool(_references):
@@ -41,6 +39,7 @@ class MOSSImage(ForgeDiffusionEngine):
             dynamic_args.moss_reference_method = None
             dynamic_args.moss_ref_kv = None
 
+        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
         return self.text_processing_engine_qwen(prompt)
 
     @torch.inference_mode()
@@ -53,6 +52,8 @@ class MOSSImage(ForgeDiffusionEngine):
                     "Qwen3.5-9B or a matching mmproj GGUF). Load vision weights or switch [Moss-Image] Reference Method "
                     "to 'Moss-Image-Edit' (which does not use the vision tower)."
                 )
+        # Encode references with the VAE before moving Qwen3.5-9B (~12-14 GB) onto the GPU so
+        # VAE encode never competes with or evicts the text encoder on 16-24 GB GPUs.
         images_vl, ref_latents = [], []
         for image in images:
             v, r = self.encode_vision(image)
@@ -63,6 +64,7 @@ class MOSSImage(ForgeDiffusionEngine):
         dynamic_args.moss_reference_method = method
         dynamic_args.ref_latents = ref_latents.copy()
         dynamic_args.moss_ref_kv = None
+        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
         return self.text_processing_engine_qwen(prompt, images=images_vl)
 
     def clear_references(self):
