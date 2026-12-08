@@ -319,10 +319,29 @@ def test_caption_rejects_corrupt_image_with_validation_error(page, engine, tmp_p
 # text UTF-8 cannot write (an unpaired surrogate) raised in the middle of the write: the file was left
 # empty and every saved caption type was gone
 def test_a_caption_type_that_cannot_be_written_keeps_the_saved_ones(jc):
-    jc.jcp.save_user_caption_types({"Mine": ["A", "W", "L"]})
+    jc.jcp.edit_user_caption_types(lambda d: d.update({"Mine": ["A", "W", "L"]}))
     with pytest.raises(UnicodeEncodeError):
-        jc.jcp.save_user_caption_types({"Mine": ["A", "W", "L"], "Broken": ["x\udc80", "W", "L"]})
+        jc.jcp.edit_user_caption_types(lambda d: d.update({"Broken": ["x\udc80", "W", "L"]}))
     assert jc.jcp.load_user_caption_types() == {"Mine": ["A", "W", "L"]}
+
+
+def test_is_model_downloaded_requires_all_shards_and_configs(jc, tmp_path, monkeypatch):
+    model_dir = tmp_path / "joycaption-beta-one"
+    model_dir.mkdir()
+    monkeypatch.setattr(jc.jcm, "model_local_path", lambda: model_dir)
+    (model_dir / "config.json").write_text("{}", encoding="utf-8")
+    (model_dir / "tokenizer_config.json").write_text("{}", encoding="utf-8")
+    (model_dir / "preprocessor_config.json").write_text("{}", encoding="utf-8")
+    # Partial multi-shard download (index + shard 1 only, missing shard 2) must NOT pass.
+    (model_dir / "model.safetensors.index.json").write_text(
+        '{"weight_map": {"a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors"}}',
+        encoding="utf-8",
+    )
+    (model_dir / "model-00001-of-00002.safetensors").write_bytes(b"shard1")
+    assert jc.jcm.is_model_downloaded() is False
+    # Completing shard 2 makes it valid.
+    (model_dir / "model-00002-of-00002.safetensors").write_bytes(b"shard2")
+    assert jc.jcm.is_model_downloaded() is True
 
 
 def _choice(schema, name):

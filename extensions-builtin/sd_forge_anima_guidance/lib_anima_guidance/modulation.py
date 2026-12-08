@@ -233,12 +233,16 @@ def encode_clip_pooled(prompts, *, clip_path: str, config_dir: str, tokenizer_di
     device = torch.device(device)
     prompts = tuple(str(prompt) for prompt in prompts)
     cache_key = (file_version(os.path.abspath(clip_path)), config_dir, tokenizer_dir, device.type, prompts)
-    cached = _POOLED_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+    with _ENCODE_LOCK:
+        cached = _POOLED_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
     model, tokenizer = _load_clip(clip_path, config_dir, tokenizer_dir)
     compute_dtype = torch.float32 if device.type == "cpu" else torch.float16
     with _ENCODE_LOCK:
+        cached = _POOLED_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
         if device.type != "cpu":
             from backend import memory_management
 
@@ -263,9 +267,9 @@ def encode_clip_pooled(prompts, *, clip_path: str, config_dir: str, tokenizer_di
             # between GPU encodes, fp32 for a CPU encoder, so a CPU cache miss
             # does not convert all of CLIP-L (~235 MiB) to fp32 and back.
             model.to(device="cpu", dtype=compute_dtype)
-    if len(_POOLED_CACHE) >= _POOLED_CACHE_SIZE:
-        _POOLED_CACHE.pop(next(iter(_POOLED_CACHE)))
-    _POOLED_CACHE[cache_key] = pooled
+        if len(_POOLED_CACHE) >= _POOLED_CACHE_SIZE:
+            _POOLED_CACHE.pop(next(iter(_POOLED_CACHE)))
+        _POOLED_CACHE[cache_key] = pooled
     return pooled
 
 

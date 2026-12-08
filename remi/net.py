@@ -11,7 +11,6 @@ import contextlib
 import http.client
 import ipaddress
 import socket
-import sys
 import urllib.request
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
@@ -297,10 +296,7 @@ def fetch_public_bytes(
     host_error: str = "{host} is not an allowed host",
 ) -> tuple[bytes | None, str | None]:
     """Fetch bounded response bytes over HTTPS, checking every redirect hop and pinning DNS."""
-    use_session = getter is None
-    if not use_session:
-        requests_mod = sys.modules.get("requests")
-        use_session = requests_mod is not None and getter is getattr(requests_mod, "get", None)
+    use_session = getter is None or (getattr(getter, "__module__", "") == "requests.api" and getattr(getter, "__name__", "") == "get")
 
     current = url
     max_mib = max_bytes // (1024 * 1024)

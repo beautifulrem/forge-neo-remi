@@ -1,5 +1,7 @@
+import contextlib
 import os
 import sys
+import threading
 from typing import TYPE_CHECKING
 
 from backend import memory_management
@@ -101,4 +103,36 @@ def register_option(
     if restrict_dir and isinstance(getattr(opts, "restricted_opts", None), set):
         opts.restricted_opts.add(key)
     return opt
+
+
+_TOTAL_TQDM_PAUSE_LOCK = threading.Lock()
+_TOTAL_TQDM_PAUSE_DEPTH = 0
+_TOTAL_TQDM_PREV = object()
+_TOTAL_TQDM_UNSET = _TOTAL_TQDM_PREV
+
+
+@contextlib.contextmanager
+def pause_total_tqdm():
+    """Temporarily disable ``opts.data["multiple_tqdm"]`` without clearing ``opts.data``."""
+    global _TOTAL_TQDM_PAUSE_DEPTH, _TOTAL_TQDM_PREV
+    data = getattr(opts, "data", None)
+    if not isinstance(data, dict):
+        yield
+        return
+    with _TOTAL_TQDM_PAUSE_LOCK:
+        if _TOTAL_TQDM_PAUSE_DEPTH == 0:
+            _TOTAL_TQDM_PREV = data.get("multiple_tqdm", _TOTAL_TQDM_UNSET)
+            data["multiple_tqdm"] = False
+        _TOTAL_TQDM_PAUSE_DEPTH += 1
+    try:
+        yield
+    finally:
+        with _TOTAL_TQDM_PAUSE_LOCK:
+            _TOTAL_TQDM_PAUSE_DEPTH -= 1
+            if _TOTAL_TQDM_PAUSE_DEPTH == 0:
+                if _TOTAL_TQDM_PREV is _TOTAL_TQDM_UNSET:
+                    data.pop("multiple_tqdm", None)
+                else:
+                    data["multiple_tqdm"] = _TOTAL_TQDM_PREV
+                _TOTAL_TQDM_PREV = _TOTAL_TQDM_UNSET
 

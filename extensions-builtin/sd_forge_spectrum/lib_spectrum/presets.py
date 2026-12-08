@@ -2,7 +2,7 @@ import contextlib
 import os.path
 import threading
 from collections.abc import Iterator
-from json import dumps, load
+from json import dumps
 from typing import Final
 
 from lib_spectrum import logger
@@ -70,8 +70,9 @@ class PresetManager:
             return
 
         try:
-            with open(path, "r", encoding="utf-8") as json_file:
-                cls.presets = load(json_file)
+            from modules.anima_user_data import read_json_object
+
+            cls.presets = read_json_object(path)
         except Exception:
             logger.error("Failed to load Presets...")
             cls.presets = {}

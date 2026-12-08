@@ -1,5 +1,3 @@
-from unittest.mock import patch
-
 import cv2
 import numpy as np
 import torch
@@ -19,7 +17,7 @@ from modules.processing import (
 )
 from modules.sd_models import checkpoint_tiles
 from modules.sd_vae import vae_dict
-from modules.shared import opts, state
+from modules.shared import opts, pause_total_tqdm, state
 from modules_forge.main_entry import module_list
 from pid_state import batch_value, result_sink
 from remi import ui
@@ -130,7 +128,7 @@ class PiDForForge(scripts.Script):
                 _sample = np.clip((np.moveaxis(_samples_ddim[b], 0, 2) * 255.0).round(), 0, 255).astype(np.uint8)
                 cc_target = cv2.cvtColor(_sample, cv2.COLOR_RGB2LAB)
 
-            with patch.dict(opts.data, {"multiple_tqdm": False}, clear=False):
+            with pause_total_tqdm():
                 self._sample_inner(p, b, latent, degrade_sigma, prompt, override_settings, extra_generation_params, cc_target)
 
     @staticmethod
@@ -177,10 +175,10 @@ class PiDForForge(scripts.Script):
             height=p.height * 4,
             restore_faces=False,
             tiling=False,
-            extra_generation_params=extra_generation_params,
+            extra_generation_params=extra_generation_params.copy(),
             do_not_save_samples=True,
             do_not_save_grid=True,
-            override_settings=override_settings,
+            override_settings=override_settings.copy(),
         )
 
         i2i.cached_c = [None, None, None]

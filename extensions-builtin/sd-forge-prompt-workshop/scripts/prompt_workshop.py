@@ -32,7 +32,7 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 from modules import paths_internal
-from modules.anima_user_data import edit_json_object, migrate_legacy_file, read_json_object, write_json_atomic
+from modules.anima_user_data import edit_json_object, migrate_legacy_file, read_json_object
 from remi import pages, ui
 
 
@@ -103,14 +103,6 @@ def _load_config() -> Dict[str, str]:
     except Exception as e:
         print(f"{EXT_TAG} could not read config.json ({e}); using defaults")
         return {}
-
-
-def _save_config(cfg: Dict[str, str]) -> None:
-    try:
-        # This file contains API credentials: write atomically with owner-only mode 0600.
-        write_json_atomic(_CONFIG_PATH, cfg, mode=0o600)
-    except Exception as e:
-        print(f"{EXT_TAG} could not write config.json: {e}")
 
 
 def _get_credentials(source_key: str) -> Tuple[str, str]:

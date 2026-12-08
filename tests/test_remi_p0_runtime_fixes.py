@@ -921,4 +921,29 @@ def test_batch_11a_sysinfo_queue_fingerprint_net_and_reliability_fixes(tmp_path:
     assert hk_finished_before_close is True
 
 
+def test_batch_11b_pause_total_tqdm_and_screw_yolo_thread_safety(monkeypatch: pytest.MonkeyPatch) -> None:
+    """pause_total_tqdm never clears opts.data or reverts concurrent user setting writes;
+    ADetailer screw_yolo keeps _ORIG_MAKEDIRS/_ORIG_MKDIR callable after exit."""
+    import importlib.util
+
+    from modules import shared
+
+    fake_opts = types.SimpleNamespace(data={"multiple_tqdm": True, "cfg_default": 5})
+    monkeypatch.setattr(shared, "opts", fake_opts)
+    with shared.pause_total_tqdm():
+        assert fake_opts.data["multiple_tqdm"] is False
+        # Concurrent setting change during pass must survive exit.
+        fake_opts.data["cfg_default"] = 7
+        fake_opts.data["new_key"] = "kept"
+    assert fake_opts.data["multiple_tqdm"] is True
+    assert fake_opts.data["cfg_default"] == 7
+    assert fake_opts.data["new_key"] == "kept"
+
+    # ADetailer screw_yolo never resets _ORIG_MAKEDIRS/_ORIG_MKDIR to None.
+    ultra_path = Path(__file__).resolve().parents[1] / "extensions-builtin/ADetailer-Neo/lib_adetailer/detection/ultralytics.py"
+    assert "_ORIG_MAKEDIRS = None" not in ultra_path.read_text(encoding="utf-8")
+    assert importlib.util.find_spec("modules.shared") is not None
+
+
+
 

@@ -217,7 +217,7 @@ def select_control_type(control_type: str) -> tuple[list[str], list[str], str, s
 
     if pattern == "all":
         preprocessors = get_sorted_preprocessors().values()
-        return [[p.name for p in preprocessors], all_models, "none", "None"]
+        return [[p.name for p in preprocessors], all_models, "None", "None"]
 
     filtered_model_list = get_filtered_controlnet_names(control_type)
 

@@ -201,7 +201,7 @@ def test_the_pasted_credentials_line_is_split(page, pw):
     harness.run_action(page, "save_gelbooru", ctx, {"gel_api_key": "&api_key=def456&user_id=88", "gel_user_id": "88"})
     assert pw._get_credentials("gelbooru") == ("def456", "88")
     # a config saved before the fix is read the same way
-    pw._save_config({**pw._load_config(), "rule34_api_key": "&api_key=old999&user_id=5", "rule34_user_id": "5"})
+    pw.edit_json_object(pw._CONFIG_PATH, lambda d: d.update({"rule34_api_key": "&api_key=old999&user_id=5", "rule34_user_id": "5"}), mode=0o600)
     assert pw._get_credentials("rule34") == ("old999", "5")
     assert pw._split_pasted_credentials("plainkey", "user_id=9") == ("plainkey", "9")
 

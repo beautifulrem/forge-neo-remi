@@ -58,14 +58,15 @@ def controlnet_api(_, app: FastAPI):
 
     @app.post("/controlnet/detect")
     async def detect(
-        controlnet_module: str = Body("none", title="Controlnet Module"),
+        controlnet_module: str = Body("None", title="Controlnet Module"),
         controlnet_input_images: List[str] = Body([], title="Controlnet Input Images"),
         controlnet_processor_res: int = Body(512, title="Controlnet Processor Resolution"),
         controlnet_threshold_a: float = Body(64, title="Controlnet Threshold a"),
         controlnet_threshold_b: float = Body(64, title="Controlnet Threshold b"),
     ):
+        module_name = "None" if controlnet_module == "none" else controlnet_module
         try:
-            processor_module = get_preprocessor(controlnet_module)
+            processor_module = get_preprocessor(module_name)
         except KeyError:  # Remi: an unknown module is this 422, not a KeyError (500)
             processor_module = None
         if processor_module is None:

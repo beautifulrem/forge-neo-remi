@@ -481,7 +481,7 @@ def list_available_networks():
     available_network_aliases.clear()
     available_network_hash_lookup.clear()
     forbidden_network_aliases.clear()
-    forbidden_network_aliases.update(["none", "Addams"])
+    forbidden_network_aliases.update(["none", "addams"])
 
     os.makedirs(shared.cmd_opts.lora_dir, exist_ok=True)
 

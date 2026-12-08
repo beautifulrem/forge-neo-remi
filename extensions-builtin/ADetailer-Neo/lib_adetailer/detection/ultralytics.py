@@ -16,8 +16,10 @@ from .common import PredictOutput, create_mask_from_bbox
 
 _SCREW_YOLO_LOCK = threading.Lock()
 _SUPPRESSED_THREADS: dict[int, int] = {}
-_ORIG_MAKEDIRS = None
-_ORIG_MKDIR = None
+_REAL_MAKEDIRS = os.makedirs
+_REAL_MKDIR = os.mkdir
+_ORIG_MAKEDIRS = _REAL_MAKEDIRS
+_ORIG_MKDIR = _REAL_MKDIR
 
 
 def _guarded_makedirs(*args, **kwargs):
@@ -58,8 +60,6 @@ def screw_yolo():
             if not _SUPPRESSED_THREADS:
                 os.makedirs = _ORIG_MAKEDIRS
                 os.mkdir = _ORIG_MKDIR
-                _ORIG_MAKEDIRS = None
-                _ORIG_MKDIR = None
 
 
 def ultralytics_predict(

@@ -11,6 +11,7 @@ macOS 14) on CUDA, MPS or CPU, and 8-bit (~10 GB) or 4-bit
 from __future__ import annotations
 
 import gc
+import json
 import threading
 from pathlib import Path
 from typing import Optional
@@ -59,10 +60,31 @@ def model_local_path() -> Path:
 
 def is_model_downloaded() -> bool:
     p = model_local_path()
-    # A minimal check: the config and at least one safetensors shard.
     if not (p / "config.json").is_file():
         return False
-    return any(f.suffix == ".safetensors" for f in p.glob("*.safetensors"))
+    index_path = p / "model.safetensors.index.json"
+    if index_path.is_file():
+        try:
+            index = json.loads(index_path.read_text(encoding="utf-8"))
+            weight_map = index.get("weight_map") if isinstance(index, dict) else None
+            if not isinstance(weight_map, dict) or not weight_map:
+                return False
+            shards = {str(name) for name in weight_map.values() if isinstance(name, str) and name}
+            if not shards:
+                return False
+            for shard in shards:
+                shard_path = p / shard
+                if not shard_path.is_file() or shard_path.stat().st_size <= 0:
+                    return False
+        except (OSError, ValueError):
+            return False
+    else:
+        single = p / "model.safetensors"
+        if not single.is_file() or single.stat().st_size <= 0:
+            return False
+    has_tokenizer = (p / "tokenizer_config.json").is_file() or (p / "tokenizer.json").is_file()
+    has_processor = (p / "preprocessor_config.json").is_file() or (p / "processor_config.json").is_file()
+    return has_tokenizer and has_processor
 
 
 ALLOW_PATTERNS = [

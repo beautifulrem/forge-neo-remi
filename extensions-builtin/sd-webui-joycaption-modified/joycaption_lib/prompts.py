@@ -274,12 +274,6 @@ def load_user_caption_types() -> dict:
     return {k: list(v) for k, v in data.items() if isinstance(v, list) and len(v) == 3 and all(isinstance(s, str) for s in v)}
 
 
-def save_user_caption_types(d: dict) -> None:
-    from modules.anima_user_data import write_json_atomic
-
-    write_json_atomic(_user_types_path(), d)
-
-
 def edit_user_caption_types(mutator):
     from modules.anima_user_data import edit_json_object
 

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, TypeVar, Union
-from unittest.mock import patch
 
 import rich
 from PIL import Image
@@ -31,7 +30,7 @@ def ensure_pil_image(image: Union[Image.Image, "np.ndarray", "torch.Tensor"], mo
 
 @contextmanager
 def pause_total_tqdm():
-    with patch.dict(shared.opts.data, {"multiple_tqdm": False}, clear=False):
+    with shared.pause_total_tqdm():
         yield
 
 
