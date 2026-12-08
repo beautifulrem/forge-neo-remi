@@ -5,10 +5,11 @@
  * Not a widget (no `index.tsx`); `schedule.test.ts` checks it against Python.
  */
 
+import { clamp } from "@/lib/view-zoom"
+
+export { clamp }
 export type StageKind = "composition" | "character" | "style"
 export type Window = { start: number; end: number; peak: number }
-
-export const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high)
 
 /** The sampling-progress window of a template stage at sampler `shift`. */
 export function stageWindow(kind: StageKind, shift: number): Window {

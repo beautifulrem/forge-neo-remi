@@ -4,35 +4,15 @@
  * sampler, seed, sections (Hires. fix, refiner, …) and anything else render
  * as the schema renderer draws them.
  */
-import type { ReactNode } from "react"
-import { useId } from "react"
 import { useTranslation } from "react-i18next"
-import { cn } from "@/lib/utils"
 import { Img2imgSourcePanel } from "@/canvas/img2img/lazy"
 import { OwnerProvider } from "@/ui/context"
-import { panelClass, panelTitleClass, usePanelDepth } from "@/ui/layout/panel"
+import { InspectorPanel } from "@/ui/layout/panel"
 import { RenderNode } from "@/ui/Renderer"
 import type { Node } from "@/ui/schema"
 import type { BlockKind, CuratedForm } from "./curate"
 import { usePasteSize } from "./size"
 import { SizeTools } from "./SizeTools"
-
-export function Card({ title, actions, children, className, onPaste }: { title: string; actions?: ReactNode; children: ReactNode; className?: string; onPaste?: (event: React.ClipboardEvent) => void }) {
-  const id = useId()
-  const depth = usePanelDepth()
-  // an inspector panel, not a card (`ui/layout/panel.ts`)
-  return (
-    <section aria-labelledby={id} onPaste={onPaste} className={cn("flex min-w-0 flex-col gap-3", panelClass(depth), className)}>
-      <div className="flex min-h-8 items-center gap-2">
-        <h2 id={id} className={panelTitleClass(depth)}>
-          {title}
-        </h2>
-        {actions ? <div className="ml-auto flex items-center gap-1">{actions}</div> : null}
-      </div>
-      {children}
-    </section>
-  )
-}
 
 function Blocks({ nodes }: { nodes: readonly Node[] }) {
   return nodes.map((node, index) => <RenderNode key={index} node={node} />)
@@ -66,15 +46,15 @@ export function CoreForm({ curated }: { curated: CuratedForm }) {
           switch (kind) {
             case "size":
               return (
-                <Card key={index} title={t("Size")} actions={<SizeTools />} onPaste={pasteSize}>
+                <InspectorPanel key={index} title={t("Size")} actions={<SizeTools />} onPaste={pasteSize}>
                   <Blocks nodes={nodes} />
-                </Card>
+                </InspectorPanel>
               )
             case "guidance":
               return (
-                <Card key={index} title={t("Guidance")}>
+                <InspectorPanel key={index} title={t("Guidance")}>
                   <Blocks nodes={nodes} />
-                </Card>
+                </InspectorPanel>
               )
             default:
               // Slots frame their scripts; sections are panels already.
@@ -100,10 +80,10 @@ export function SourceSlot({ curated }: { curated: CuratedForm }) {
   const nodes = curated.blocks.filter((block) => block.kind === "source").map((block) => block.node)
   if (nodes.length === 0) return null
   return (
-    <Card title={t("Source")}>
+    <InspectorPanel title={t("Source")}>
       <div data-slot="img2img-source">
         <Img2imgSourcePanel nodes={nodes} />
       </div>
-    </Card>
+    </InspectorPanel>
   )
 }

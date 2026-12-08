@@ -6,10 +6,10 @@
  * props: { accept?: string, lines?: number, max_lines?: number, placeholder?: string }   value: string
  */
 import { FileText } from "@/components/icons"
-import { useRef } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { useFilePicker } from "@/components/use-file-picker"
 import { showToast } from "@/lib/toast"
 import type { WidgetProps } from "@/ui/widgets"
 import { registerWidgetCatalogs } from "../_lib/i18n"
@@ -24,17 +24,16 @@ type Props = { accept?: string; lines?: number; max_lines?: number; placeholder?
 
 export default function TextFile({ value, onChange, props, disabled, id, label }: WidgetProps<string | null, Props>) {
   const { t: tw } = useTranslation(NS)
-  const picker = useRef<HTMLInputElement>(null)
   const lines = Math.max(1, props.lines ?? 2)
 
-  const load = async (file: File | undefined) => {
-    if (!file) return
+  const load = async (file: File) => {
     try {
       onChange(fileLines(await file.text()))
     } catch (error) {
       showToast("error", tw("Could not read the file"), error instanceof Error ? error.message : String(error))
     }
   }
+  const picker = useFilePicker((file) => void load(file), { accept: props.accept, testId: "text-file-picker" })
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -52,18 +51,8 @@ export default function TextFile({ value, onChange, props, disabled, id, label }
           maxHeight: props.max_lines ? `${props.max_lines * LINE_HEIGHT_REM + 1}rem` : undefined,
         }}
       />
-      <input
-        ref={picker}
-        type="file"
-        accept={props.accept}
-        hidden
-        data-testid="text-file-picker"
-        onChange={(event) => {
-          void load(event.target.files?.[0])
-          event.target.value = ""
-        }}
-      />
-      <Button type="button" variant="outline" size="sm" className="self-start" disabled={disabled} onClick={() => picker.current?.click()}>
+      {picker.input}
+      <Button type="button" variant="outline" size="sm" className="self-start" disabled={disabled} onClick={picker.open}>
         <FileText aria-hidden />
         {tw("Load from a text file")}
       </Button>

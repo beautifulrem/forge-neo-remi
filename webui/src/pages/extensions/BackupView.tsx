@@ -1,12 +1,13 @@
 /** Extension commit backup and restore view (`#/extensions?tab=backup`). */
 import { useQuery } from "@tanstack/react-query"
 import { Archive, Info, Loader2, RotateCcw, Save, Trash2 } from "@/components/icons"
-import { useRef, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import type { components } from "@/api/gen/schema"
 import { queryClient } from "@/api/queries"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
+import { FadeStrip } from "@/components/FadeStrip"
 import { QueryState } from "@/components/LoadFailed"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -16,7 +17,6 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { runServerCommandAfterApply } from "@/features/server-control/server-control"
 import { rovingIndex } from "@/lib/keyboard"
 import { useActionMutation } from "@/lib/use-action-mutation"
-import { useScrollFade } from "@/lib/use-scroll-fade"
 import { cn } from "@/lib/utils"
 import { webUrl } from "@/ui/rich-text"
 import { adminErrorMessage, backupDiffers, type ConfigStateDetail, extensionKeys, formatDate, stateQuery, statesQuery } from "./extensions-model"
@@ -32,8 +32,6 @@ function Commit({ repo }: { repo: Repo }) {
 
 function StateDetail({ detail }: { detail: ConfigStateDetail }) {
   const { t } = useTranslation()
-  const scroller = useRef<HTMLDivElement>(null)
-  const fade = useScrollFade(scroller, null, "x")
   const changed = detail.items.filter((r) => backupDiffers(r.saved, r.current)).length
   const webuiDiffers = (detail.webui.saved.commit_hash || null) !== (detail.webui.current.commit_hash || null)
   return (
@@ -45,7 +43,7 @@ function StateDetail({ detail }: { detail: ConfigStateDetail }) {
         </span>
         <span className="text-muted-foreground">{t("{{count}} extensions differ from now", { count: changed })}</span>
       </div>
-      <div ref={scroller} className="overflow-x-auto" style={fade}>
+      <FadeStrip className="my-0 py-0 [scrollbar-width:auto]">
         <table className="w-full min-w-[32rem] text-left text-xs">
           <caption className="sr-only">{t("Extensions in the backup and now")}</caption>
           <thead className="bg-muted/50 text-muted-foreground">
@@ -78,7 +76,7 @@ function StateDetail({ detail }: { detail: ConfigStateDetail }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </FadeStrip>
     </div>
   )
 }

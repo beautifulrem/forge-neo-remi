@@ -4,10 +4,11 @@
  * editor's render did.
  */
 import { Download, Play, Upload } from "@/components/icons"
-import { useId, useRef, useState } from "react"
+import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { useFilePicker } from "@/components/use-file-picker"
 import { errorTextId } from "@/ui/a11y"
 import { FieldError } from "@/ui/Field"
 import { NS } from "./i18n"
@@ -30,7 +31,6 @@ export function PosePanel({ pose, busy, disabled, onApply }: PosePanelProps) {
   const [text, setText] = useState(initial)
   // the problem itself, said at render: a language picked after it says it again
   const [problem, setProblem] = useState<PoseProblem | null>(null)
-  const file = useRef<HTMLInputElement>(null)
 
   const problemText = (problem: PoseProblem): string => {
     switch (problem.reason) {
@@ -59,14 +59,15 @@ export function PosePanel({ pose, busy, disabled, onApply }: PosePanelProps) {
     onApply(parsed.pose)
   }
 
-  const upload = async (files: FileList | null) => {
-    const picked = files?.[0]
-    if (file.current) file.current.value = ""
-    if (!picked) return
-    const source = await picked.text()
-    setText(source)
-    apply(source)
-  }
+  const picker = useFilePicker(
+    (picked) => {
+      void picked.text().then((source) => {
+        setText(source)
+        apply(source)
+      })
+    },
+    { accept: ".json,application/json" },
+  )
 
   const download = () => downloadText(text, "pose.json")
 
@@ -76,7 +77,7 @@ export function PosePanel({ pose, busy, disabled, onApply }: PosePanelProps) {
         <span id={`${id}-title`} className={cn("mr-auto", panelTitleClass(1))}>
           {tw("Pose (OpenPose JSON)")}
         </span>
-        <Button size="xs" variant="ghost" onClick={() => file.current?.click()} disabled={disabled || busy}>
+        <Button size="xs" variant="ghost" onClick={picker.open} disabled={disabled || busy}>
           <Upload aria-hidden />
           {tw("Upload JSON")}
         </Button>
@@ -88,7 +89,7 @@ export function PosePanel({ pose, busy, disabled, onApply }: PosePanelProps) {
           <Play aria-hidden />
           {tw("Apply pose")}
         </Button>
-        <input ref={file} type="file" accept=".json,application/json" hidden onChange={(event) => void upload(event.target.files)} />
+        {picker.input}
       </div>
       <Textarea
         id={id}

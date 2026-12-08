@@ -1,5 +1,6 @@
 /** Shared persisted canvas tool settings (`remi-canvas-tools`). */
 import { create } from "zustand"
+import { clamp } from "@/lib/view-zoom"
 import { persist } from "zustand/middleware"
 import { bestEffortStorage, isRecord, mergeTyped } from "@/lib/persist"
 
@@ -43,7 +44,6 @@ export const MASK_COLOR_NAMES: Record<(typeof MASK_COLORS)[number], string> = {
 }
 export const SWATCHES = ["#000000", "#ffffff", "#7f7f7f", "#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#00c7be", "#007aff", "#5856d6", "#af52de", "#ff2d55"] as const
 
-const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 export const sizeToSlider = (size: number) => (Math.log(clamp(size, MIN_SIZE, MAX_SIZE)) / Math.log(MAX_SIZE)) * 100
 export const sliderToSize = (value: number) => Math.round(clamp(MAX_SIZE ** (value / 100), MIN_SIZE, MAX_SIZE))
 export const stepSize = (size: number, dir: 1 | -1) => Math.round(clamp(dir > 0 ? Math.max(size + 1, size * 1.12) : Math.min(size - 1, size / 1.12), MIN_SIZE, MAX_SIZE))

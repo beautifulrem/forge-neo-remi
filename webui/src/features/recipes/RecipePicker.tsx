@@ -5,10 +5,10 @@
  * and importing stay in the library, which the popover links to.
  */
 import { BookOpen, ChevronDown } from "@/components/icons"
-import { Suspense, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { FormTab } from "@/api/types"
-import { ErrorBoundary } from "@/components/ErrorBoundary"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -44,11 +44,9 @@ export function RecipePicker({ tab, className }: { tab: FormTab; className?: str
       <PopoverContent aria-label={t("Apply a recipe")} align="start" className="w-[min(22rem,calc(100vw-2rem))]" initialFocus={searchRef}>
         {/* mounted while open only: code and list load on the first open, not with the form */}
         {open ? (
-          <ErrorBoundary inline>
-            <Suspense fallback={<Skeleton className="h-28 w-full" />}>
-              <RecipePickerList tab={tab} searchRef={searchRef} onApplied={() => setOpen(false)} />
-            </Suspense>
-          </ErrorBoundary>
+          <LazyBoundary inline fallback={<Skeleton className="h-28 w-full" />}>
+            <RecipePickerList tab={tab} searchRef={searchRef} onApplied={() => setOpen(false)} />
+          </LazyBoundary>
         ) : null}
       </PopoverContent>
     </Popover>

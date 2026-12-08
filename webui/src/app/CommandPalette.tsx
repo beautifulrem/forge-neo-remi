@@ -3,6 +3,7 @@ import { type RefObject, useId, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Search } from "@/components/icons"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { rovingIndex } from "@/lib/keyboard"
 import { type Command, formatShortcut, useCommands } from "./commands"
 
 type IndexedCommand = { command: Command; label: string; score: number; index: number }
@@ -72,26 +73,11 @@ function CommandPaletteBody({ onClose, inputRef }: { onClose: () => void; inputR
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    const count = flat.length
-    if (count === 0) return
-    if (event.key === "ArrowDown") {
+    const next = rovingIndex(event.key, clampedIndex, flat.length, "vertical", true)
+    if (next !== null) {
       event.preventDefault()
-      const next = (clampedIndex + 1) % count
       setActiveIndex(next)
       scrollOptionIntoView(next)
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault()
-      const next = (clampedIndex - 1 + count) % count
-      setActiveIndex(next)
-      scrollOptionIntoView(next)
-    } else if (event.key === "Home") {
-      event.preventDefault()
-      setActiveIndex(0)
-      scrollOptionIntoView(0)
-    } else if (event.key === "End") {
-      event.preventDefault()
-      setActiveIndex(count - 1)
-      scrollOptionIntoView(count - 1)
     } else if (event.key === "Enter") {
       const selected = flat[clampedIndex]
       if (selected) {

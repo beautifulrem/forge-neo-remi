@@ -6,6 +6,8 @@ type ButtonProps = ComponentProps<typeof Button>
 
 type TooltipButtonProps = {
   label: string
+  /** Optional custom tooltip content (defaults to `label`). */
+  tooltip?: ReactNode
   /** Optional `aria-keyshortcuts` value. */
   shortcut?: string
   variant?: ButtonProps["variant"]
@@ -22,6 +24,7 @@ type TooltipButtonProps = {
 /** Icon button with a matching Tooltip and `aria-label`. */
 export function TooltipButton({
   label,
+  tooltip,
   shortcut,
   variant = "ghost",
   size = "icon-sm",
@@ -52,7 +55,7 @@ export function TooltipButton({
       >
         {children}
       </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent>{tooltip ?? label}</TooltipContent>
     </Tooltip>
   )
 }

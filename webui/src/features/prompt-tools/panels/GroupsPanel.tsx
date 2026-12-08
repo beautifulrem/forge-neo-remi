@@ -1,13 +1,14 @@
 /** Quick tag groups popover: toggle categorized tags in/out of the prompt. */
 import { useQuery } from "@tanstack/react-query"
-import { useDeferredValue, useMemo, useRef, useState } from "react"
+import { useDeferredValue, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { FadeStrip } from "@/components/FadeStrip"
 import { QueryState } from "@/components/LoadFailed"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
 import { toServerLocale, useLocale } from "@/i18n"
-import { useScrollFade } from "@/lib/use-scroll-fade"
+import { rovingIndex } from "@/lib/keyboard"
 import { cn } from "@/lib/utils"
 import { promptToolsApi, type TagCategory, toolKeys } from "../api"
 import { findTag, parsePrompt, tagKey, toggleTag } from "../chips/parse"
@@ -123,17 +124,16 @@ export default function GroupsPanel({ value, setValue, disabled, config }: Panel
 
 function CategoryStrip({ categories, current, onSelect }: { categories: readonly TagCategory[]; current: TagCategory | undefined; onSelect: (index: number) => void }) {
   const { t } = useTranslation()
-  const strip = useRef<HTMLDivElement>(null)
-  const fade = useScrollFade(strip, current?.name)
   return (
-    <div
-      ref={strip} style={fade} role="tablist" aria-label={t("Tag categories")}
-      className="flex shrink-0 gap-1 overflow-x-auto border-b px-2 py-1.5 [scrollbar-width:none]"
+    <FadeStrip
+      active={current?.name}
+      role="tablist"
+      aria-label={t("Tag categories")}
+      className="my-0 flex shrink-0 gap-1 border-b px-2 py-1.5"
       onKeyDown={(e) => {
-        const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0
-        if (!step && e.key !== "Home" && e.key !== "End") return
+        const next = rovingIndex(e.key, Math.max(0, current ? categories.indexOf(current) : 0), categories.length, "horizontal", true)
+        if (next === null) return
         e.preventDefault()
-        const next = e.key === "Home" ? 0 : e.key === "End" ? categories.length - 1 : (categories.indexOf(current!) + step + categories.length) % categories.length
         onSelect(next)
         e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus()
       }}
@@ -150,6 +150,6 @@ function CategoryStrip({ categories, current, onSelect }: { categories: readonly
           {cat.name}
         </button>
       ))}
-    </div>
+    </FadeStrip>
   )
 }

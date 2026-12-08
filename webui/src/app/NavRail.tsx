@@ -1,15 +1,15 @@
 /** Slim left navigation rail (desktop) and bottom bar (mobile). */
 import { Ellipsis } from "@/components/icons"
-import { Suspense, useRef, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
+import { FadeStrip } from "@/components/FadeStrip"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { useScrollFade } from "@/lib/use-scroll-fade"
 import { cn } from "@/lib/utils"
 import { useProgress } from "@/api/progress"
 import { useQueuedCount } from "@/features/queue/queries"
 import { isActive, preloadRoute, type NavItem } from "./routes"
 import { type Route, routeHref, routeKey } from "./router"
-import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { retryableLazy } from "@/lib/retryable-lazy"
 
 const MoreSheet = retryableLazy(() => import("./MoreSheet"))
@@ -100,9 +100,6 @@ export function NavRail({ items, route }: { items: NavItem[]; route: Route }) {
   const { t } = useTranslation()
   const main = items.filter((item) => item.group !== "system")
   const system = items.filter((item) => item.group === "system")
-  // a short window (a phone held sideways) scrolls the pages: their links keep their size, the cut edge fades
-  const scroller = useRef<HTMLDivElement>(null)
-  const fade = useScrollFade(scroller, routeKey(route), "y")
 
   return (
     <nav
@@ -110,7 +107,8 @@ export function NavRail({ items, route }: { items: NavItem[]; route: Route }) {
       className="hidden w-14 shrink-0 flex-col items-center gap-1 border-r border-border bg-rail pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:flex"
     >
       <Logo />
-      <div ref={scroller} style={fade} className="no-scrollbar mt-2 flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto px-2 py-1">
+      {/* a short window (a phone held sideways) scrolls the pages: their links keep their size, the cut edge fades */}
+      <FadeStrip axis="y" active={routeKey(route)} className="no-scrollbar mt-2 flex min-h-0 flex-1 flex-col items-center gap-1 px-2 py-1">
         {main.map((item, index) => {
           const separator = index > 0 && main[index - 1]?.group !== item.group
           return (
@@ -120,7 +118,7 @@ export function NavRail({ items, route }: { items: NavItem[]; route: Route }) {
             </div>
           )
         })}
-      </div>
+      </FadeStrip>
       <div className="flex flex-col items-center gap-1 border-t border-border/80 px-2 pt-2">
         {system.map((item) => (
           <RailLink key={item.id} item={item} active={isActive(item, route)} />
@@ -160,11 +158,9 @@ export function BottomBar({ items, route }: { items: NavItem[]; route: Route }) 
         <span>{t("More")}</span>
       </button>
       {more ? (
-        <ErrorBoundary fallback={null}>
-          <Suspense fallback={null}>
-            <MoreSheet items={rest} route={route} onClose={() => setMore(false)} />
-          </Suspense>
-        </ErrorBoundary>
+        <LazyBoundary>
+          <MoreSheet items={rest} route={route} onClose={() => setMore(false)} />
+        </LazyBoundary>
       ) : null}
     </nav>
   )

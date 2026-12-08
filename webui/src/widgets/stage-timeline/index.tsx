@@ -8,6 +8,7 @@ import { NumberField } from "@/components/ui/number-field"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
 import { copyWithToast } from "@/features/gallery/files"
+import { round4 } from "@/lib/format"
 import { labelId } from "@/ui/a11y"
 import type { WidgetProps } from "@/ui/widgets"
 import { useFirstNumber, useOwnerOutput, useShift, useSibling } from "../_anima/params"
@@ -18,7 +19,6 @@ import { TemplateEditor } from "./TemplateEditor"
 import { Timeline } from "./Timeline"
 
 const NS = registerWidgetCatalogs("stage-timeline", import.meta.glob("./locales/*.json", { eager: true, import: "default" }))
-const round4 = (v: number) => Number(v.toFixed(4))
 
 type Props = {
   panel?: string

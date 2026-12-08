@@ -4,8 +4,9 @@
  * comfortably under the 150 KB gzip budget.
  */
 import { RotateCcw, Sparkles } from "@/components/icons"
-import { Suspense, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { TooltipButton } from "@/components/TooltipButton"
 import { retryableLazy } from "@/lib/retryable-lazy"
 
@@ -45,7 +46,7 @@ export function PupTrigger({ value, setValue, disabled }: { value: string; setVa
         <Sparkles />
       </TooltipButton>
       {loaded ? (
-        <Suspense fallback={null}>
+        <LazyBoundary resetKey={open} errorMessage={t("The dialog could not be shown")} onError={() => { setLoaded(false); setOpen(false) }}>
           <PupUpsamplerDialog
             open={open}
             onOpenChange={setOpen}
@@ -63,7 +64,7 @@ export function PupTrigger({ value, setValue, disabled }: { value: string; setVa
               setApplied(null)
             }}
           />
-        </Suspense>
+        </LazyBoundary>
       ) : null}
     </>
   )

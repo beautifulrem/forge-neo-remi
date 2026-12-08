@@ -5,9 +5,9 @@
  * reconnecting overlay.
  */
 import { RefreshCw, Power } from "@/components/icons"
-import { Suspense, useEffect, useMemo } from "react"
+import { useEffect, useMemo } from "react"
 import { type Command, useRegisterCommands } from "@/app/commands"
-import { ErrorBoundary } from "@/components/ErrorBoundary"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { requestServerCommand, useServerControl } from "./server-control"
 import { installBeforeUnloadGuard } from "./unsaved"
 import { retryableLazy } from "@/lib/retryable-lazy"
@@ -27,10 +27,8 @@ export function ServerControlHost() {
   useRegisterCommands("server-control", commands)
   // its own boundary: a chunk that cannot load (the server is restarting) must not take the app down
   return active ? (
-    <ErrorBoundary fallback={null}>
-      <Suspense fallback={null}>
-        <ServerOverlay />
-      </Suspense>
-    </ErrorBoundary>
+    <LazyBoundary>
+      <ServerOverlay />
+    </LazyBoundary>
   ) : null
 }

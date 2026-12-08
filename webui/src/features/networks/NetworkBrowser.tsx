@@ -1,7 +1,7 @@
 /** Network browser shared by the Networks page and Generate drawer. */
 import { useQuery } from "@tanstack/react-query"
 import {
-  ArrowDownAZ, ArrowDownWideNarrow, ArrowUpAZ, ArrowUpNarrowWide, Check, CircleAlert,
+  ArrowDownAZ, ArrowUpAZ, Check, CircleAlert,
   Ellipsis, FolderTree as FolderTreeIcon, LayoutGrid, List, Loader2, RefreshCw, Search, ShieldCheck, X,
 } from "@/components/icons"
 import { type ReactNode, type Ref, Suspense, useEffect, useImperativeHandle, useRef, useState } from "react"
@@ -14,7 +14,7 @@ import type { NetworkItem, NetworkKind } from "@/api/types"
 import { FadeStrip } from "@/components/FadeStrip"
 import { FitTabsList } from "@/components/FitTabsList"
 import { useFocusAfterRetry } from "@/components/focus-after-retry"
-import { LoadFailed } from "@/components/LoadFailed"
+import { LoadFailed, QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
 import { Button } from "@/components/ui/button"
 import {
@@ -121,7 +121,7 @@ function SortMenu({ sort, order, onChange }: { sort: SortKey; order: SortOrder; 
   const { t } = useTranslation()
   const labels: Record<SortKey, string> = { name: t("Name"), path: t("Path"), created: t("Date created"), date: t("Date modified"), size: t("Size") }
   const numeric = NUMERIC_SORTS.has(sort)
-  const Icon = numeric ? (order === "asc" ? ArrowUpNarrowWide : ArrowDownWideNarrow) : order === "asc" ? ArrowDownAZ : ArrowUpAZ
+  const Icon = order === "asc" ? ArrowDownAZ : ArrowUpAZ
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" aria-label={t("Sort: {{key}}", { key: labels[sort] })} />}>
@@ -215,7 +215,6 @@ export function NetworkBrowser({ surface, form, toolbarEnd, tabsEnd, toastOnAppl
   const settled = useDebouncedValue(seen, 120)
   const list = useNetworkWindow(kindId, params, settled.key === gridKey ? settled : { start: 0, end: 0 }, Boolean(kind))
   const facets = useQuery({ ...facetsQuery(kindId, { q: query, folder, archs, compatible }), enabled: Boolean(kind) })
-  const facetsFailure = useLoadFailure(facets)
   const { items, total } = list
   const isActive = useActiveTest(kind, form)
   const currentArch = facets.data?.current_arch
@@ -299,12 +298,14 @@ export function NetworkBrowser({ surface, form, toolbarEnd, tabsEnd, toastOnAppl
   }
 
   const showTree = state.tree && wide && surface === "page"
-  const folderTree = facetsFailure ? (
-    <LoadFailed error={facetsFailure.error} retrying={facetsFailure.retrying} onRetry={() => void facets.refetch()} className="px-2" />
-  ) : facets.data ? (
-    <FolderTree folders={facets.data.folders} total={facets.data.folder_total ?? facets.data.total} selected={folder} onSelect={(path) => setKindFilter(surface, "folder", kindId, path || undefined)} />
-  ) : (
-    <div className="flex flex-col gap-1.5 p-2" aria-hidden>{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-5" />)}</div>
+  const folderTree = (
+    <QueryState query={facets} isLoading={!facets.data} className="px-2" loading={<SkeletonRows count={6} rowClassName="h-5" className="gap-1.5 p-2" />}>
+      {() =>
+        facets.data ? (
+          <FolderTree folders={facets.data.folders} total={facets.data.folder_total ?? facets.data.total} selected={folder} onSelect={(path) => setKindFilter(surface, "folder", kindId, path || undefined)} />
+        ) : null
+      }
+    </QueryState>
   )
 
   const archFacets = facets.data?.archs ?? []

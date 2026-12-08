@@ -3,7 +3,7 @@ import { useRef } from "react"
 /** Hidden `<input type="file">` paired with an `open()` callback; resets the input value after each pick. */
 export function useFilePicker(
   onPick: (file: File) => void,
-  options: { accept?: string; testId?: string; id?: string } = {},
+  options: { accept?: string; testId?: string; id?: string; multiple?: boolean; onPickMany?: (files: File[]) => void } = {},
 ) {
   const ref = useRef<HTMLInputElement>(null)
   const open = () => ref.current?.click()
@@ -13,12 +13,15 @@ export function useFilePicker(
       id={options.id}
       type="file"
       accept={options.accept}
+      multiple={options.multiple}
       hidden
       data-testid={options.testId}
       onChange={(event) => {
-        const file = event.target.files?.[0]
+        const files = Array.from(event.target.files ?? [])
         event.target.value = ""
-        if (file) onPick(file)
+        if (files.length === 0) return
+        if (options.onPickMany) options.onPickMany(files)
+        else onPick(files[0]!)
       }}
     />
   )

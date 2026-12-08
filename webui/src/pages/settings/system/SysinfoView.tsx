@@ -1,17 +1,16 @@
 /** Settings → System info: sysinfo report summary + collapsible sections, download, copy, and file integrity check. */
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { Check, ChevronRight, Copy, Download, FileCheck2, Loader2, X } from "@/components/icons"
+import { Check, Copy, Download, FileCheck2, Loader2, X } from "@/components/icons"
 import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import { QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { errorText } from "@/features/errors/error-text"
 import { copyWithToast } from "@/features/gallery/files"
 import { cn } from "@/lib/utils"
-import { panelClass, panelTitleClass } from "@/ui/layout/panel"
+import { CollapsiblePanel, panelClass } from "@/ui/layout/panel"
 
 const SUMMARY_KEYS = ["Platform", "Python", "Version", "Git status", "Script path", "Data path", "Extensions dir"]
 const formatValue = (v: unknown) => (typeof v === "string" ? v : (JSON.stringify(v, null, 2) ?? String(v)))
@@ -20,18 +19,10 @@ const sizeHint = (v: unknown) => (Array.isArray(v) ? String(v.length) : v && typ
 function Section({ name, value }: { name: string; value: unknown }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const hint = sizeHint(value)
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className={panelClass(0)}>
-      <CollapsibleTrigger className={cn("flex min-h-8 w-full items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-focus-ring", panelTitleClass(0))}>
-        <span className="flex-1">{t(name)}</span>
-        {hint ? <span className="text-xs font-normal text-muted-foreground tabular-nums">{hint}</span> : null}
-        <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        {open ? <pre className="max-h-96 overflow-auto pt-2 pb-1 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">{formatValue(value)}</pre> : null}
-      </CollapsibleContent>
-    </Collapsible>
+    <CollapsiblePanel title={t(name)} meta={sizeHint(value)} open={open} onOpenChange={setOpen}>
+      {open ? <pre className="max-h-96 overflow-auto pt-2 pb-1 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">{formatValue(value)}</pre> : null}
+    </CollapsiblePanel>
   )
 }
 

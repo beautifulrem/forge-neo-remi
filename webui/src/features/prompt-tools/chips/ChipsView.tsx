@@ -12,6 +12,7 @@ import { Slider } from "@/components/ui/slider"
 import type { PromptKind } from "@/features/prompt-editor/facets"
 import type { PromptDecoratorProps } from "@/features/prompt-editor/PromptDecorators"
 import { isComposing } from "@/lib/ime"
+import { rovingIndex } from "@/lib/keyboard"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { cn } from "@/lib/utils"
 import { type CompletionItem, type PromptToolsConfig, promptToolsApi, type TagInfo, toolKeys } from "../api"
@@ -305,10 +306,10 @@ export default function ChipsView({ value, setValue, label, disabled, editor, co
       e.preventDefault()
       return move(index, index + (e.key === "ArrowLeft" ? -1 : 1))
     }
-    const nav: Record<string, number> = { ArrowLeft: index - 1, ArrowUp: index - 1, ArrowRight: index + 1, ArrowDown: index + 1, Home: 0, End: count - 1 }
-    if (e.key in nav) {
+    const next = rovingIndex(e.key, index, count, "both")
+    if (next !== null) {
       e.preventDefault()
-      focusChip(nav[e.key]!)
+      focusChip(next)
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault()
       setAnnouncement(t("Removed “{{tag}}”", { tag: displayText(doc.chips[index]!.text) }))

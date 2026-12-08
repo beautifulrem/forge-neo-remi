@@ -4,9 +4,9 @@ import { useQuery } from "@tanstack/react-query"
 import { Keyboard, Languages, Monitor, Moon, Rows3, Rows4, Sun } from "@/components/icons"
 import { Suspense, useEffect, useMemo } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import { bootstrapQuery } from "@/api/queries"
 import { ErrorBoundary } from "@/components/ErrorBoundary"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { PageSkeleton } from "@/components/PageSkeleton"
 import { Toaster } from "@/components/ui/sonner"
 import { useSignOutCommand } from "@/features/auth/session-actions"
@@ -25,7 +25,7 @@ import { navigate, routeKey, useRoute } from "./router"
 import { toastSideOffsets, useToastBottomOffset } from "./toast-offset"
 import { useUserStylesheet } from "./user-stylesheet"
 import { useWsBridge } from "./ws-bridge"
-import { retryFailedLoads, retryableLazy } from "@/lib/retryable-lazy"
+import { retryableLazy } from "@/lib/retryable-lazy"
 import { useSafeAreaInsets } from "@/lib/safe-area"
 
 const CommandPalette = retryableLazy(() => import("./CommandPalette"))
@@ -161,34 +161,14 @@ function AppShell() {
           </div>
         </div>
         {paletteLoaded ? (
-          <ErrorBoundary
-            fallback={null}
-            resetKey={paletteOpen}
-            onError={() => {
-              retryFailedLoads()
-              toast.error(t("The dialog could not be shown"))
-              useCommands.getState().setPalette(false)
-            }}
-          >
-            <Suspense fallback={null}>
-              <CommandPalette />
-            </Suspense>
-          </ErrorBoundary>
+          <LazyBoundary resetKey={paletteOpen} errorMessage={t("The dialog could not be shown")} onError={() => useCommands.getState().setPalette(false)}>
+            <CommandPalette />
+          </LazyBoundary>
         ) : null}
         {shortcutsLoaded ? (
-          <ErrorBoundary
-            fallback={null}
-            resetKey={shortcutsOpen}
-            onError={() => {
-              retryFailedLoads()
-              toast.error(t("The dialog could not be shown"))
-              useShortcutsHelp.getState().setOpen(false)
-            }}
-          >
-            <Suspense fallback={null}>
-              <ShortcutsDialog />
-            </Suspense>
-          </ErrorBoundary>
+          <LazyBoundary resetKey={shortcutsOpen} errorMessage={t("The dialog could not be shown")} onError={() => useShortcutsHelp.getState().setOpen(false)}>
+            <ShortcutsDialog />
+          </LazyBoundary>
         ) : null}
         <NetworksDrawerHost />
         <AppToaster />

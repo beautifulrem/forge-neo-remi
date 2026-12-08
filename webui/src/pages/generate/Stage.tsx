@@ -4,7 +4,7 @@
  * result), with step / percent / ETA over the image, the result actions and
  * the generation parameters.
  */
-import { ChevronDown, Expand, Radio } from "@/components/icons"
+import { ChevronDown, Maximize, Radio } from "@/components/icons"
 import { Suspense, type ReactNode, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useStore } from "zustand"
@@ -277,7 +277,7 @@ export function Stage({ tab, onOpenViewer, className, leading, trailing, toolbar
     <>
       <ResultActions item={live ? null : item} tab={tab} upscalable collapsible />
       <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label={t("Open image viewer")} onClick={onOpenViewer} disabled={!src}>
-        <Expand />
+        <Maximize />
       </Button>
       <Button
         variant="ghost"

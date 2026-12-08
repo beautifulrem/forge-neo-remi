@@ -5,11 +5,11 @@
  * page. The model bar next to it covers checkpoint, VAE / TE, dtype, preset.
  */
 import { Loader2, Settings2, Zap } from "@/components/icons"
-import { Suspense } from "react"
 import { useTranslation } from "react-i18next"
 import { optionsQuery, queryClient } from "@/api/queries"
 import { ICON_SQUARE_BELOW_SM } from "@/app/header-slot"
 import { navigate } from "@/app/router"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { usePopupTooltip } from "@/components/popup-tooltip"
@@ -76,7 +76,8 @@ export default function QuickSettings() {
           </Button>
         </div>
         {open ? (
-          <Suspense
+          <LazyBoundary
+            inline
             fallback={
               <div className="grid place-items-center py-8" aria-busy="true">
                 <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label={t("Loading…")} />
@@ -84,7 +85,7 @@ export default function QuickSettings() {
             }
           >
             <QuickSettingsPanel keys={pinned} />
-          </Suspense>
+          </LazyBoundary>
         ) : null}
         <p className="px-2 pb-1 text-xs text-muted-foreground">{t("Changes apply at once. Pin more from Settings.")}</p>
       </PopoverContent>

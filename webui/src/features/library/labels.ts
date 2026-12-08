@@ -17,16 +17,7 @@ export const SORT_LABELS: Record<GallerySort, string> = {
   largest: "Largest first",
 }
 
-export function formatBytes(size: number, locale?: string): string {
-  const units = ["B", "KB", "MB", "GB"]
-  let value = size
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit++
-  }
-  return `${value.toLocaleString(locale, { maximumFractionDigits: unit === 0 ? 0 : 1 })} ${units[unit]}`
-}
+export { formatBytes } from "@/lib/format"
 
 /** Local date `YYYY-MM-DD`, `days` before today. */
 export function daysAgo(days: number, now = new Date()): string {

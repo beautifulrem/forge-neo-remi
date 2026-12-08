@@ -1,6 +1,6 @@
 /** Wraps a prompt editor with the lazy prompt-tools toolbar and tag-chips view. */
-import { type ReactNode, Suspense } from "react"
-import { ErrorBoundary } from "@/components/ErrorBoundary"
+import type { ReactNode } from "react"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { retryableLazy } from "@/lib/retryable-lazy"
 import type { PromptKind } from "./facets"
 import type { PromptEditorHandle } from "./PromptEditor"
@@ -21,10 +21,8 @@ const LazyPromptToolsDecorator = retryableLazy(() => import("@/features/prompt-t
 
 export function PromptDecorators(props: PromptDecoratorProps) {
   return (
-    <ErrorBoundary fallback={props.children}>
-      <Suspense fallback={props.children}>
-        <LazyPromptToolsDecorator {...props} />
-      </Suspense>
-    </ErrorBoundary>
+    <LazyBoundary fallback={props.children} errorFallback={props.children}>
+      <LazyPromptToolsDecorator {...props} />
+    </LazyBoundary>
   )
 }

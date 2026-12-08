@@ -15,14 +15,15 @@ import { Toggle } from "@/components/ui/toggle"
 import { cn } from "@/lib/utils"
 import { resetOwners, resetParams } from "@/ui/actions"
 import { evaluate } from "@/ui/conditions"
-import { EnabledProvider, OwnerProvider } from "@/ui/context"
+import { OwnerProvider } from "@/ui/context"
 import { DEFAULT_SLOT, inputNames, inputsIn, scriptsForSlot } from "@/ui/form-index"
 import { anyModified, type FormState } from "@/ui/form-store"
 import { useForm, useFormState } from "@/ui/hooks"
-import { PanelDepthContext, panelClass, panelTitleClass, usePanelDepth } from "@/ui/layout/panel"
-import { RenderLayout, RenderNode } from "@/ui/Renderer"
+import { PanelDepthContext, panelClass, panelTitleClass } from "@/ui/layout/panel"
+import { ScriptFrame } from "@/ui/layout/Slot"
+import { RenderNode } from "@/ui/Renderer"
 import { sentenceText } from "@/ui/messages"
-import type { ChoiceNode, ChoiceOption, Node, ScriptSchema, TabSchema } from "@/ui/schema"
+import type { ChoiceNode, ChoiceOption, ScriptSchema, TabSchema } from "@/ui/schema"
 
 const scriptNames = (script: ScriptSchema) => inputNames(script.layout)
 
@@ -62,54 +63,27 @@ function ScriptCard({ script, reason }: { script: ScriptSchema; reason?: string 
   const { store, formId } = useForm()
   const names = scriptNames(script)
   const modified = useFormState((s) => anyModified(s, script.id, names))
-  const visible = useFormState((s) => evaluate(script.visible_if, script.id, (o, n) => s.values[o]?.[n]))
-  const depth = usePanelDepth()
-  if (!visible || !script.layout) return null
   const inapplicable = script.applicable === false
-  const layout = script.layout
-  const titled = layout.type === "section" || (layout.type === "group" && Boolean(layout.title))
-  const body: Node = layout.type === "group" && !titled ? { ...layout, type: "column" } : layout
-  // Listed extensions start closed; the chosen selectable script stays open.
-  const collapsed: Node | null = !titled && script.kind !== "selectable" ? { type: "section", title: script.title, open: false, children: [body] } : null
   return (
-    <OwnerProvider owner={script.id}>
-      <div data-script={script.id} data-applicable={inapplicable ? "false" : undefined} aria-disabled={inapplicable || undefined} className="min-w-0">
-        {reason ? (
-          <p className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Info className="size-3 shrink-0" aria-hidden />
-            <span className="truncate" title={reason}>
-              {reason}
-            </span>
-          </p>
-        ) : null}
-        <EnabledProvider enabled={!inapplicable}>
-          {titled ? (
-            <RenderLayout layout={layout} />
-          ) : collapsed ? (
-            <RenderLayout layout={collapsed} />
-          ) : (
-            <div role="group" aria-label={t(script.title)} className={cn("flex flex-col gap-3", panelClass(depth))}>
-              <div className="flex min-h-8 items-center gap-2">
-                <span className={panelTitleClass(depth)}>{t(script.title)}</span>
-                {modified ? (
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={inapplicable}
-                    className="relative after:absolute after:-inset-2 ml-auto"
-                    aria-label={t("Reset {{label}} to default", { label: t(script.title) })}
-                    onClick={() => resetParams({ store, tab: formId }, script.id, names)}
-                  >
-                    <RotateCcw />
-                  </Button>
-                ) : null}
-              </div>
-              <RenderLayout layout={body} />
-            </div>
-          )}
-        </EnabledProvider>
-      </div>
-    </OwnerProvider>
+    <ScriptFrame
+      script={script}
+      reason={reason}
+      collapseUntitled
+      headerAction={
+        modified ? (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            disabled={inapplicable}
+            className="relative ml-auto after:absolute after:-inset-2"
+            aria-label={t("Reset {{label}} to default", { label: t(script.title) })}
+            onClick={() => resetParams({ store, tab: formId }, script.id, names)}
+          >
+            <RotateCcw />
+          </Button>
+        ) : null
+      }
+    />
   )
 }
 

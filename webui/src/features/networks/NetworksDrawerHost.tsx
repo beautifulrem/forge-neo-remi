@@ -1,19 +1,17 @@
 /** Header Networks button, Alt+N shortcut, palette command, and lazy drawer host. */
 import { Layers } from "@/components/icons"
-import { Suspense, useEffect, useMemo } from "react"
+import { useEffect, useMemo } from "react"
 import { useTranslation } from "react-i18next"
-import { toast } from "sonner"
 import { create } from "zustand"
 import { type Command, formatShortcut, useRegisterCommands } from "@/app/commands"
 import { ICON_SQUARE_BELOW_LG } from "@/app/header-slot"
 import { useRoute } from "@/app/router"
-import { ErrorBoundary } from "@/components/ErrorBoundary"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
-import { renderFailureText } from "@/features/errors/error-text"
 import { modalOpen } from "@/lib/modal-open"
-import { retryableLazy, retryFailedLoads } from "@/lib/retryable-lazy"
+import { retryableLazy } from "@/lib/retryable-lazy"
 import { cn } from "@/lib/utils"
 import { useTrackPromptFocus } from "./prompt-focus"
 import { useNetworksUi } from "./store"
@@ -87,20 +85,13 @@ export function NetworksDrawerHost() {
 
   if (!open) return null
   return (
-    <ErrorBoundary
-      fallback={null}
-      onError={(error) => {
-        toggleNetworksDrawer(false)
-        toast.error(t("The networks panel could not be shown"), {
-          description: renderFailureText(error),
-          action: { label: t("Retry"), onClick: () => toggleNetworksDrawer(true) },
-        })
-        retryFailedLoads()
-      }}
+    <LazyBoundary
+      errorMessage={t("The networks panel could not be shown")}
+      includeErrorDescription
+      retryAction={() => toggleNetworksDrawer(true)}
+      onError={() => toggleNetworksDrawer(false)}
     >
-      <Suspense fallback={null}>
-        <NetworksDrawer tab={form} chooseForm={!onGenerate} autoFocus={userOpened} onClose={() => toggleNetworksDrawer(false)} returnFocus={focusTrigger} />
-      </Suspense>
-    </ErrorBoundary>
+      <NetworksDrawer tab={form} chooseForm={!onGenerate} autoFocus={userOpened} onClose={() => toggleNetworksDrawer(false)} returnFocus={focusTrigger} />
+    </LazyBoundary>
   )
 }

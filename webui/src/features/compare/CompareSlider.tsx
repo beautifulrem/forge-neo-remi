@@ -8,6 +8,7 @@
 import { ChevronsLeftRight } from "@/components/icons"
 import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { startPointerDrag } from "@/lib/pointer-drag"
 import { cn } from "@/lib/utils"
 import { type BackdropMode, backdropSurface } from "./backdrop-modes"
 import { clampPosition, keyPosition } from "./position"
@@ -33,7 +34,6 @@ export function CompareSlider({ before, after, beforeLabel, afterLabel, aspect, 
   const [position, setPosition] = useState(clampPosition(initial))
   const [natural, setNatural] = useState<number | null>(null)
   const frame = useRef<HTMLDivElement>(null)
-  const dragging = useRef(false)
   const ratio = aspect ?? natural ?? 1
 
   const fromPointer = (clientX: number) => {
@@ -57,13 +57,9 @@ export function CompareSlider({ before, after, beforeLabel, afterLabel, aspect, 
       }}
       onPointerDown={(event) => {
         if (event.button !== 0) return
-        dragging.current = true
-        event.currentTarget.setPointerCapture?.(event.pointerId)
         fromPointer(event.clientX)
+        startPointerDrag(event.currentTarget, event.pointerId, { onMove: (e) => fromPointer(e.clientX) })
       }}
-      onPointerMove={(event) => dragging.current && fromPointer(event.clientX)}
-      onPointerUp={() => (dragging.current = false)}
-      onPointerCancel={() => (dragging.current = false)}
     >
       <img
         src={before}

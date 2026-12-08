@@ -76,42 +76,28 @@ export function cropRegion(maskBounds: Rect, pad: number, image: Size): [number,
 
 const floorDiv = (a: number, b: number) => Math.floor(a / b)
 
+function expandSpan(a: number, b: number, desired: number, limit: number): [number, number] {
+  const diff = Math.trunc(desired - (b - a))
+  let lo = a - floorDiv(diff, 2)
+  let hi = b + diff - floorDiv(diff, 2)
+  if (hi >= limit) {
+    const over = hi - limit
+    hi -= over
+    lo -= over
+  }
+  if (lo < 0) {
+    hi -= lo
+    lo = 0
+  }
+  return [lo, Math.min(hi, limit)]
+}
+
 /** `expand_crop_region`: grows a crop region to the processing ratio, kept inside the image. */
 export function expandCropRegion(region: [number, number, number, number], processing: Size, image: Size): [number, number, number, number] {
   let [x1, y1, x2, y2] = region
-  const ratioCrop = (x2 - x1) / (y2 - y1)
   const ratioProcessing = processing.width / processing.height
-  if (ratioCrop > ratioProcessing) {
-    const desired = (x2 - x1) / ratioProcessing
-    const diff = Math.trunc(desired - (y2 - y1))
-    y1 -= floorDiv(diff, 2)
-    y2 += diff - floorDiv(diff, 2)
-    if (y2 >= image.height) {
-      const over = y2 - image.height
-      y2 -= over
-      y1 -= over
-    }
-    if (y1 < 0) {
-      y2 -= y1
-      y1 = 0
-    }
-    if (y2 >= image.height) y2 = image.height
-  } else {
-    const desired = (y2 - y1) * ratioProcessing
-    const diff = Math.trunc(desired - (x2 - x1))
-    x1 -= floorDiv(diff, 2)
-    x2 += diff - floorDiv(diff, 2)
-    if (x2 >= image.width) {
-      const over = x2 - image.width
-      x2 -= over
-      x1 -= over
-    }
-    if (x1 < 0) {
-      x2 -= x1
-      x1 = 0
-    }
-    if (x2 >= image.width) x2 = image.width
-  }
+  if ((x2 - x1) / (y2 - y1) > ratioProcessing) [y1, y2] = expandSpan(y1, y2, (x2 - x1) / ratioProcessing, image.height)
+  else [x1, x2] = expandSpan(x1, x2, (y2 - y1) * ratioProcessing, image.width)
   return [x1, y1, x2, y2]
 }
 

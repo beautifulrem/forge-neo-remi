@@ -44,7 +44,6 @@ export function PipelineBuilder() {
   const [saveOpen, setSaveOpen] = useState(false)
   const [templateName, setTemplateName] = useState("")
   const chains = useQuery(chainsQuery)
-  const chainsFailure = useLoadFailure(chains)
   const templates = useQuery(chainTemplatesQuery)
 
   const previewKey = useMemo(() => JSON.stringify([stages, activeRunId, activeRun?.updated_at, previewNonce]), [stages, activeRunId, activeRun?.updated_at, previewNonce])
@@ -239,7 +238,7 @@ export function PipelineBuilder() {
       </ol>
 
       <RecentPipelineRuns
-        items={chains.data?.items} isPending={chains.isPending} failure={chainsFailure} onRetry={() => void chains.refetch()}
+        query={chains}
         onLoadRun={(chain) => {
           setName(chain.name)
           setStages(chain.stages.map(({ kind, name: n, enabled, tab, core, scripts, config }) => ({

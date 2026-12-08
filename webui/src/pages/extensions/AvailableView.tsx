@@ -1,16 +1,14 @@
 /** Available extensions tab: virtualized searchable/filterable third-party extension index. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { useVirtualizer } from "@tanstack/react-virtual"
 import { Check, Download, ExternalLink, Loader2, Package, Star } from "@/components/icons"
 import type { TFunction } from "i18next"
-import { useMemo, useRef, useState } from "react"
+import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
-import { useLoadFailure } from "@/api/load-failure"
 import { queryClient } from "@/api/queries"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
-import { LoadFailed, SkeletonRows } from "@/components/LoadFailed"
+import { QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
 import { Segmented } from "@/components/Segmented"
 import { Badge } from "@/components/ui/badge"
@@ -21,8 +19,8 @@ import { FIELD_BUTTON_CLASS, OptionSelect } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
 import { requestServerCommand } from "@/features/server-control/server-control"
+import { VirtualList } from "@/components/VirtualList"
 import { useActionMutation } from "@/lib/use-action-mutation"
-import { useScrollMargin } from "@/lib/use-virtual"
 import { cn } from "@/lib/utils"
 import { safeUrl } from "@/ui/rich-text"
 import {
@@ -69,16 +67,8 @@ function EntryRow({ entry, tags, access, installing, onInstall }: { entry: Index
 }
 
 function IndexList({ items, tags, access, onClearFilters }: { items: IndexEntry[]; tags: Record<string, string>; access: boolean; onClearFilters?: () => void }) {
-  "use no memo"
   const { t } = useTranslation()
-  const list = useRef<HTMLDivElement>(null)
   const [installing, setInstalling] = useState<ReadonlySet<string>>(new Set())
-  const { scrollRoot, margin } = useScrollMargin(list, !items.length)
-
-  // oxlint-disable-next-line react/incompatible-library
-  const virtualizer = useVirtualizer({
-    count: items.length, getScrollElement: () => scrollRoot, estimateSize: () => 92, overscan: 8, scrollMargin: margin, getItemKey: (i) => items[i]?.url ?? i,
-  })
 
   const install = async (entry: IndexEntry) => {
     setInstalling((s) => new Set(s).add(entry.url))
@@ -112,25 +102,21 @@ function IndexList({ items, tags, access, onClearFilters }: { items: IndexEntry[
     )
   }
   return (
-    <div>
-      <div ref={list} role="list" aria-label={t("Available extensions")} className="relative" style={{ height: virtualizer.getTotalSize() }}>
-        {virtualizer.getVirtualItems().map((row) => {
-          const entry = items[row.index]
-          return entry ? (
-            <div key={row.key} ref={virtualizer.measureElement} data-index={row.index} role="listitem" aria-posinset={row.index + 1} aria-setsize={items.length} className="absolute inset-x-0 top-0" style={{ transform: `translateY(${row.start - margin}px)` }}>
-              <EntryRow entry={entry} tags={tags} access={access} installing={installing.has(entry.url)} onInstall={() => void install(entry)} />
-            </div>
-          ) : null
-        })}
-      </div>
-    </div>
+    <VirtualList
+      items={items}
+      scroll="ancestor"
+      estimateSize={92}
+      overscan={8}
+      ariaLabel={t("Available extensions")}
+      getKey={(entry) => entry.url}
+      renderItem={(entry) => <EntryRow entry={entry} tags={tags} access={access} installing={installing.has(entry.url)} onInstall={() => void install(entry)} />}
+    />
   )
 }
 
 export function AvailableView() {
   const { t } = useTranslation()
   const installed = useQuery(installedQuery)
-  const installedFailure = useLoadFailure(installed)
   const defaultUrl = installed.data?.index_url ?? ""
   const access = installed.data?.access ?? false
   const [urlDraft, setUrlDraft] = useState<string | null>(readRememberedUrl)
@@ -151,7 +137,6 @@ export function AvailableView() {
     staleTime: 10 * 60_000,
     placeholderData: keepPreviousData,
   })
-  const indexFailure = useLoadFailure(index)
   const reload = useActionMutation({
     mutationFn: () => api.extensions.index({ url: source, refresh: true }),
     onSuccess: (data) => queryClient.setQueryData(extensionKeys.index(source), data),
@@ -174,48 +159,50 @@ export function AvailableView() {
         <p className="basis-full text-xs text-muted-foreground">{t("This index is maintained by third parties. Please verify an extension before installing it.")}</p>
       </form>
 
-      {installedFailure ? (
-        <LoadFailed error={installedFailure.error} retrying={installedFailure.retrying} message={adminErrorMessage(installedFailure.error, t)} onRetry={() => void installed.refetch()} />
-      ) : installed.isPending ? (
-        <Skeleton className="h-40 w-full" aria-busy="true" />
-      ) : !access ? null : url === null ? (
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon"><Package aria-hidden /></EmptyMedia>
-            <EmptyTitle>{t("Browse the extension index")}</EmptyTitle>
-            <EmptyDescription>{t("Load the index to search extensions by name, description and tags.")}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : indexFailure ? (
-        <LoadFailed error={indexFailure.error} retrying={indexFailure.retrying} message={adminErrorMessage(indexFailure.error, t)} onRetry={() => void index.refetch()} />
-      ) : !index.data ? (
-        <SkeletonRows count={5} rowClassName="h-20 w-full" />
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <SearchInput value={query} onValueChange={setQuery} placeholder={t("Search extensions")} aria-label={t("Search extensions")} wrapperClassName="max-w-sm min-w-48 flex-1" className="text-base md:text-sm" />
-            <OptionSelect<IndexSort> size="sm" options={SORTS.map((v) => ({ value: v, label: t(SORT_LABELS[v]) }))} value={sort} onValueChange={(v) => setParams({ sort: v })} aria-label={t("Sort order")} className="min-w-40" />
-            <Toggle size="sm" pressed={recentOnly} onPressedChange={(p) => setParams({ recent: p ? "1" : "0" })} title={t("Only extensions updated after {{date}}", { date: RECENT_SINCE })} className={cn(FIELD_BUTTON_CLASS, "h-7 px-2 text-xs")}>{t("2025+")}</Toggle>
-            <span className="ml-auto text-xs text-muted-foreground tabular-nums" role="status" aria-live="polite">{t("{{shown}} of {{count}} extensions", { shown: items.length, count: index.data.items.length })}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented size="sm" aria-label={t("Tag filter")} options={[{ value: "hide", label: t("Hide tagged") }, { value: "show", label: t("Only tagged") }]} value={tagMode} onValueChange={(tagmode) => setParams({ tagmode })} />
-            <Segmented size="sm" aria-label={t("Tag matching")} options={[{ value: "any", label: t("Any tag") }, { value: "all", label: t("All tags") }]} value={match} onValueChange={(next) => setParams({ match: next })} />
-            <div role="group" aria-label={t("Tags")} className="flex flex-wrap gap-1">
-              {allTags.map((tag) => (
-                <Toggle
-                  key={tag} size="sm" variant="outline" pressed={tagSet.has(tag)} title={tagTitle(tag, index.data.tags, t)}
-                  className={cn("h-6 px-2 text-xs", tagSet.has(tag) && tagMode === "hide" && "line-through")}
-                  onPressedChange={(p) => { const next = new Set(tagSet); if (p) next.add(tag); else next.delete(tag); setParams({ tags: [...next].sort().join(",") }) }}
-                >
-                  {tag}
-                </Toggle>
-              ))}
-            </div>
-          </div>
-          <IndexList items={items} tags={index.data.tags} access={access} onClearFilters={filtered ? () => { setQuery(""); setParams(Object.fromEntries(["q", ...FILTER_KEYS].map((k) => [k, undefined]))) } : undefined} />
-        </>
-      )}
+      <QueryState query={installed} message={(err) => adminErrorMessage(err, t)} loading={<Skeleton className="h-40 w-full" aria-busy="true" />}>
+        {() =>
+          !access ? null : url === null ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon"><Package aria-hidden /></EmptyMedia>
+                <EmptyTitle>{t("Browse the extension index")}</EmptyTitle>
+                <EmptyDescription>{t("Load the index to search extensions by name, description and tags.")}</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <QueryState query={index} isLoading={!index.data} message={(err) => adminErrorMessage(err, t)} loading={<SkeletonRows count={5} rowClassName="h-20 w-full" />}>
+              {() =>
+                index.data ? (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <SearchInput value={query} onValueChange={setQuery} placeholder={t("Search extensions")} aria-label={t("Search extensions")} wrapperClassName="max-w-sm min-w-48 flex-1" className="text-base md:text-sm" />
+                      <OptionSelect<IndexSort> size="sm" options={SORTS.map((v) => ({ value: v, label: t(SORT_LABELS[v]) }))} value={sort} onValueChange={(v) => setParams({ sort: v })} aria-label={t("Sort order")} className="min-w-40" />
+                      <Toggle size="sm" pressed={recentOnly} onPressedChange={(p) => setParams({ recent: p ? "1" : "0" })} title={t("Only extensions updated after {{date}}", { date: RECENT_SINCE })} className={cn(FIELD_BUTTON_CLASS, "h-7 px-2 text-xs")}>{t("2025+")}</Toggle>
+                      <span className="ml-auto text-xs text-muted-foreground tabular-nums" role="status" aria-live="polite">{t("{{shown}} of {{count}} extensions", { shown: items.length, count: index.data.items.length })}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Segmented size="sm" aria-label={t("Tag filter")} options={[{ value: "hide", label: t("Hide tagged") }, { value: "show", label: t("Only tagged") }]} value={tagMode} onValueChange={(tagmode) => setParams({ tagmode })} />
+                      <Segmented size="sm" aria-label={t("Tag matching")} options={[{ value: "any", label: t("Any tag") }, { value: "all", label: t("All tags") }]} value={match} onValueChange={(next) => setParams({ match: next })} />
+                      <div role="group" aria-label={t("Tags")} className="flex flex-wrap gap-1">
+                        {allTags.map((tag) => (
+                          <Toggle
+                            key={tag} size="sm" variant="outline" pressed={tagSet.has(tag)} title={tagTitle(tag, index.data.tags, t)}
+                            className={cn("h-6 px-2 text-xs", tagSet.has(tag) && tagMode === "hide" && "line-through")}
+                            onPressedChange={(p) => { const next = new Set(tagSet); if (p) next.add(tag); else next.delete(tag); setParams({ tags: [...next].sort().join(",") }) }}
+                          >
+                            {tag}
+                          </Toggle>
+                        ))}
+                      </div>
+                    </div>
+                    <IndexList items={items} tags={index.data.tags} access={access} onClearFilters={filtered ? () => { setQuery(""); setParams(Object.fromEntries(["q", ...FILTER_KEYS].map((k) => [k, undefined]))) } : undefined} />
+                  </>
+                ) : null
+              }
+            </QueryState>
+          )
+        }
+      </QueryState>
     </div>
   )
 }

@@ -5,6 +5,7 @@ import { api } from "@/api/endpoints"
 import { Check, ChevronLeft, ChevronRight, Columns2, Eye, Trash2, X } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
+import { startPointerDrag } from "@/lib/pointer-drag"
 import { cn } from "@/lib/utils"
 import { type StagedCandidate, type StagingSession, takeStagingFocus, useCanvasStaging } from "../state/staging"
 import { Divider, IconButton, PANEL } from "./controls"
@@ -35,18 +36,9 @@ export function StagingOverlay({ stagingRef, docKey, staging, candidate }: { sta
             event.stopPropagation()
             const box = stagingRef.current?.getBoundingClientRect()
             if (!box || box.width === 0) return
-            event.currentTarget.setPointerCapture?.(event.pointerId)
             const update = (x: number) => useCanvasStaging.getState().setSplitPosition(docKey, (x - box.left) / box.width)
             update(event.clientX)
-            const onMove = (e: PointerEvent) => update(e.clientX)
-            const onUp = () => {
-              window.removeEventListener("pointermove", onMove)
-              window.removeEventListener("pointerup", onUp)
-              window.removeEventListener("pointercancel", onUp)
-            }
-            window.addEventListener("pointermove", onMove)
-            window.addEventListener("pointerup", onUp)
-            window.addEventListener("pointercancel", onUp)
+            startPointerDrag(event.currentTarget, event.pointerId, { onMove: (e) => update(e.clientX) })
           }}
           onKeyDown={(e) => {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return

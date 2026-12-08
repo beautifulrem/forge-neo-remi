@@ -10,6 +10,7 @@ import { usePasteTarget } from "../paste-targets"
 import { pendingWrite } from "../pending-writes"
 import { imageFiles, releaseUpload, useUploader, useUploadInfo } from "../uploads"
 import { DropZone } from "./DropZone"
+import { SingleUploadField, useSingleUpload } from "./SingleUploadField"
 import { useImageRole } from "@/canvas/form/image-role"
 import { SchemaImageEditor } from "@/canvas/form/SchemaImageEditor"
 
@@ -49,77 +50,44 @@ export function ImageInput({ node }: { node: ImageNode }) {
 
 /** An image upload field: the drop zone is named by the field label and described by its action. */
 function UploadImageInput({ node }: { node: ImageNode }) {
-  const field = useFieldParam<string | null>(node)
-  const { id, param, label, disabled, t } = field
-  const hintId = `${id}-hint`
-  const { upload, busy } = useUploader()
-  const { formId, store } = useForm()
-  const value = typeof param.value === "string" ? param.value : null
-
-  // a submit pressed while it uploads (Extras' Process) waits for the image
-  const onFiles = (files: File[]) =>
-    pendingWrite(formId, async () => {
-      const [first] = await upload(imageFiles(files))
-      if (!first) return
-      const prev = store.getState().values[param.owner]?.[node.name]
-      param.setValue(first.id)
-      if (typeof prev === "string" && prev !== first.id) releaseUpload(prev)
-    })
+  const upload = useSingleUpload(node, imageFiles)
+  const { field: { id, label, disabled, t }, value, busy, onFiles, hintId } = upload
   // A paste with no image field hovered or focused goes to the first empty one on screen.
   usePasteTarget(!disabled, { element: () => document.getElementById(id), empty: () => !value, deliver: (files) => void onFiles(files) })
 
   return (
-    <ParamField field={field} labelFor={false}>
-      <div className="group/image relative">
-        <DropZone
-          id={id}
-          onFiles={onFiles}
-          accept="image/*"
-          disabled={disabled}
-          aria-labelledby={label ? labelId(id) : undefined}
-          aria-label={label ? undefined : value ? t("Replace image") : t("Upload image")}
-          aria-describedby={field.describedBy}
-          aria-invalid={Boolean(param.error)}
-          className="overflow-hidden"
-        >
-          {value ? (
-            <div className="relative bg-checker">
-              <span id={hintId} className="sr-only">
-                {t("Replace image")}
-              </span>
-              <Thumb id={value} className="mx-auto max-h-80 min-h-24 w-full object-contain" />
-              {node.kind && node.kind !== "image" ? (
-                <Badge variant="secondary" className="absolute top-2 left-2">
-                  {node.kind === "mask" ? t("Mask") : t("Sketch")}
-                </Badge>
-              ) : null}
-              {busy ? (
-                <div className="absolute inset-0 grid place-items-center bg-background/60">
-                  <Loader2 className="size-5 animate-spin" aria-hidden />
-                </div>
-              ) : null}
+    <SingleUploadField
+      upload={upload}
+      accept="image/*"
+      ariaLabel={value ? t("Replace image") : t("Upload image")}
+      removeLabel={label ? t("Remove {{label}}", { label }) : t("Remove image")}
+      wrapperClassName="group/image relative"
+      dropZoneClassName="overflow-hidden"
+      removeVariant="secondary"
+      removeSize="icon-sm"
+      removeClassName="absolute top-2 right-2 opacity-0 transition-opacity group-focus-within/image:opacity-100 group-hover/image:opacity-100 [@media(hover:none)]:opacity-100"
+    >
+      {value ? (
+        <div className="relative bg-checker">
+          <span id={hintId} className="sr-only">
+            {t("Replace image")}
+          </span>
+          <Thumb id={value} className="mx-auto max-h-80 min-h-24 w-full object-contain" />
+          {node.kind && node.kind !== "image" ? (
+            <Badge variant="secondary" className="absolute top-2 left-2">
+              {node.kind === "mask" ? t("Mask") : t("Sketch")}
+            </Badge>
+          ) : null}
+          {busy ? (
+            <div className="absolute inset-0 grid place-items-center bg-background/60">
+              <Loader2 className="size-5 animate-spin" aria-hidden />
             </div>
-          ) : (
-            <UploadHint id={hintId} busy={busy} />
-          )}
-        </DropZone>
-        {value ? (
-          <Button
-            variant="secondary"
-            size="icon-sm"
-            aria-label={label ? t("Remove {{label}}", { label }) : t("Remove image")}
-            onClick={() => {
-              param.setValue(null)
-              releaseUpload(value)
-            }}
-            disabled={disabled}
-            className="absolute top-2 right-2 opacity-0 transition-opacity group-focus-within/image:opacity-100 group-hover/image:opacity-100 [@media(hover:none)]:opacity-100"
-          >
-            <X />
-          </Button>
-        ) : null}
-      </div>
-    </ParamField>
+          ) : null}
+        </div>
+      ) : (
+        <UploadHint id={hintId} busy={busy} />
+      )}
+    </SingleUploadField>
   )
 }
 

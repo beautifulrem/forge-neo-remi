@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from "react"
 import { useTranslation } from "react-i18next"
+import { ApiError } from "@/api/http"
 import { useLoadFailure } from "@/api/load-failure"
 import { Loader2 } from "@/components/icons"
 import { Button } from "@/components/ui/button"
@@ -57,22 +58,33 @@ type GuardedQuery = Parameters<typeof useLoadFailure>[0] & {
   refetch: () => unknown
 }
 
-/** Renders `<LoadFailed>` on initial failure, `loading` while pending, or `children()` once ready. */
+/** Renders `<LoadFailed>` on initial failure (or `notFoundFallback` on 404), `loading` while pending, `empty` when empty, or `children()` once ready. */
 export function QueryState({
   query,
   loading,
+  isLoading,
+  isEmpty,
+  empty,
   message,
+  errorExtra,
+  notFoundFallback,
   className,
   children,
 }: {
   query: GuardedQuery
   loading: ReactNode
+  isLoading?: boolean
+  isEmpty?: boolean
+  empty?: ReactNode
   message?: string | ((error: unknown) => string)
+  errorExtra?: ReactNode
+  notFoundFallback?: ReactNode
   className?: string
   children: () => ReactNode
 }) {
   const failure = useLoadFailure(query)
   if (failure) {
+    if (notFoundFallback !== undefined && failure.error instanceof ApiError && failure.error.status === 404) return notFoundFallback
     return (
       <LoadFailed
         error={failure.error}
@@ -80,10 +92,13 @@ export function QueryState({
         message={typeof message === "function" ? message(failure.error) : message}
         onRetry={() => void query.refetch()}
         className={className}
-      />
+      >
+        {errorExtra}
+      </LoadFailed>
     )
   }
-  if (query.isPending) return loading
+  if (isLoading ?? query.isPending) return loading
+  if (isEmpty && empty !== undefined) return empty
   return children()
 }
 

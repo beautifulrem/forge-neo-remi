@@ -1,9 +1,8 @@
 /** Checkable list of VAE / text-encoder modules backed by `modelsQuery`, preserving selected-but-missing entries. */
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
-import { useLoadFailure } from "@/api/load-failure"
 import { modelsQuery } from "@/api/queries"
-import { LoadFailed } from "@/components/LoadFailed"
+import { QueryState } from "@/components/LoadFailed"
 import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 import { formatBytes } from "./model-options"
@@ -31,7 +30,6 @@ export function ModulesChecklist({
 }) {
   const { t } = useTranslation()
   const models = useQuery(modelsQuery)
-  const failure = useLoadFailure(models)
   const loaded = models.data !== undefined
   const modules = (models.data?.modules ?? [...(models.data?.vae ?? []), ...(models.data?.text_encoders ?? [])]).map((m) => ({
     value: m.name,
@@ -68,14 +66,16 @@ export function ModulesChecklist({
           </div>
         )
       })}
-      {failure ? (
-        <LoadFailed error={failure.error} retrying={failure.retrying} message={t("Could not load the models")} onRetry={() => void models.refetch()} className={centerFailure ? "justify-center px-2" : "px-2"} />
-      ) : models.isPending ? (
-        // a first load: the list is not empty yet, it is on its way
-        <p role="status" className="px-2 py-3 text-center text-sm text-muted-foreground">{t("Loading…")}</p>
-      ) : rows.length === 0 ? (
-        <p className="px-2 py-3 text-center text-sm text-muted-foreground">{t("No modules found")}</p>
-      ) : null}
+      <QueryState
+        query={models}
+        message={t("Could not load the models")}
+        className={centerFailure ? "justify-center px-2" : "px-2"}
+        loading={<p role="status" className="px-2 py-3 text-center text-sm text-muted-foreground">{t("Loading…")}</p>}
+        isEmpty={rows.length === 0}
+        empty={<p className="px-2 py-3 text-center text-sm text-muted-foreground">{t("No modules found")}</p>}
+      >
+        {() => null}
+      </QueryState>
     </div>
   )
 }

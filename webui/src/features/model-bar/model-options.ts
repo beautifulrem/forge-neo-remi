@@ -51,13 +51,7 @@ export const checkpointLabel = (title: string) => title.replace(/\s*\[[0-9a-f]{6
 /** The file name of a path ("C:\\x\\vae.safetensors", "/m/vae.safetensors" → "vae.safetensors"). */
 export const fileName = (path: string) => path.replace(/\\/g, "/").split("/").pop() ?? path
 
-export function formatBytes(bytes: number | null | undefined): string | null {
-  if (!bytes || bytes <= 0) return null
-  const units = ["B", "KB", "MB", "GB", "TB"]
-  const exponent = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
-  const value = bytes / 1024 ** exponent
-  return `${value >= 100 || exponent === 0 ? Math.round(value) : value.toFixed(1)} ${units[exponent]}`
-}
+export { formatOptionalBytes as formatBytes } from "@/lib/format"
 
 /** Optimistically writes options into `keys.app`, rolling back patched keys on failure. */
 export function patchOptionsOptimistic(patch: Record<string, unknown>): Promise<unknown> {

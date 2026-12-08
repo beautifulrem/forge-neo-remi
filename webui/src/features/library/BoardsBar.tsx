@@ -8,7 +8,7 @@ import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import { FadeStrip } from "@/components/FadeStrip"
 import { useFocusAfterRetry } from "@/components/focus-after-retry"
 import { Check, Ellipsis, Folder, FolderPlus, Images, Pencil, Plus, Trash2, X } from "@/components/icons"
-import { LoadFailed } from "@/components/LoadFailed"
+import { QueryState } from "@/components/LoadFailed"
 import { NamePopover } from "@/components/NamePopover"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
@@ -257,7 +257,6 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
   const [open, setOpen] = useState(false)
   const [quickName, setQuickName] = useState("")
   const boardsList = useQuery(boardsQuery)
-  const boardsFailure = useLoadFailure(boardsList)
   const boards = boardsList.data ?? []
 
   const mutateItems = useActionMutation({
@@ -298,30 +297,32 @@ export function AssignBoardPopover({ fileIds, activeBoardId, trigger, tone = "de
       <PopoverContent aria-label={t("Add to board")} align="center" className="w-64 p-2.5">
         <div className="flex flex-col gap-2">
           <p className="px-1 text-xs font-semibold">{t("Add to board")}</p>
-          {boards.length > 0 ? (
-            <ul className="-m-1 flex max-h-50 flex-col gap-0.5 overflow-y-auto p-1">
-              {boards.map((board) => (
-                <li key={board.id}>
-                  <button
-                    type="button"
-                    disabled={mutateItems.isPending}
-                    onClick={() => mutateItems.mutate({ board, ids: [...fileIds] })}
-                    className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-focus-ring"
-                  >
-                    <Folder className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                    <span title={board.name} className="min-w-0 flex-1 truncate">{board.name}</span>
-                    <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">{board.item_count}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : boardsFailure ? (
-            <LoadFailed error={boardsFailure.error} retrying={boardsFailure.retrying} onRetry={() => void boardsList.refetch()} className="px-1 py-1 text-xs" />
-          ) : boardsList.isPending ? (
-            <p role="status" className="px-1 text-xs text-muted-foreground">{t("Loading…")}</p>
-          ) : (
-            <p className="px-1 text-xs text-muted-foreground">{t("No boards yet")}</p>
-          )}
+          <QueryState
+            query={boardsList}
+            className="px-1 py-1 text-xs"
+            loading={<p role="status" className="px-1 text-xs text-muted-foreground">{t("Loading…")}</p>}
+            isEmpty={boards.length === 0}
+            empty={<p className="px-1 text-xs text-muted-foreground">{t("No boards yet")}</p>}
+          >
+            {() => (
+              <ul className="-m-1 flex max-h-50 flex-col gap-0.5 overflow-y-auto p-1">
+                {boards.map((board) => (
+                  <li key={board.id}>
+                    <button
+                      type="button"
+                      disabled={mutateItems.isPending}
+                      onClick={() => mutateItems.mutate({ board, ids: [...fileIds] })}
+                      className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-focus-ring"
+                    >
+                      <Folder className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      <span title={board.name} className="min-w-0 flex-1 truncate">{board.name}</span>
+                      <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">{board.item_count}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </QueryState>
           {activeBoard ? (
             <Button
               variant="ghost"

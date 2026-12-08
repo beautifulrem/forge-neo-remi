@@ -5,7 +5,7 @@
  * inputs (`DropZone` with an image `accept`) and the image editor register
  * here while mounted.
  */
-import { useEffect, useRef } from "react"
+import { useEffect, useEffectEvent } from "react"
 
 export type PasteTarget = {
   element: () => HTMLElement | null
@@ -69,16 +69,11 @@ export function registerPasteTarget(target: PasteTarget): () => void {
 
 /** Registers the field while mounted and `enabled`; the callbacks may change between renders. */
 export function usePasteTarget(enabled: boolean, target: PasteTarget) {
-  const latest = useRef(target)
-  useEffect(() => {
-    latest.current = target
-  })
+  const element = useEffectEvent(() => target.element())
+  const empty = useEffectEvent(() => target.empty())
+  const deliver = useEffectEvent((files: File[]) => target.deliver(files))
   useEffect(() => {
     if (!enabled) return
-    return registerPasteTarget({
-      element: () => latest.current.element(),
-      empty: () => latest.current.empty(),
-      deliver: (files) => latest.current.deliver(files),
-    })
+    return registerPasteTarget({ element, empty, deliver })
   }, [enabled])
 }

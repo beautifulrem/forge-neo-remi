@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
+import { gridNavIndex } from "@/lib/keyboard"
 import { useElementWidth } from "@/lib/use-element-width"
 import { useRemeasure } from "@/lib/use-virtual"
 import { cn } from "@/lib/utils"
@@ -52,24 +53,17 @@ export function HistoryGrid({ onOpen, orientation = "grid", className }: { onOpe
   }
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    const at = currentIndex === -1 ? 0 : currentIndex
-    const step = strip ? 1 : columns
-    const keys: Record<string, () => void> = {
-      ArrowLeft: () => selectIndex(at - 1),
-      ArrowRight: () => selectIndex(at + 1),
-      ArrowUp: () => selectIndex(strip ? at - 1 : at - step),
-      ArrowDown: () => selectIndex(strip ? at + 1 : at + step),
-      Home: () => selectIndex(0),
-      End: () => selectIndex(items.length - 1),
-      Enter: () => current && onOpen(current),
-      " ": () => current && onOpen(current),
-      Delete: () => current && useSession.getState().remove(current),
-      Backspace: () => current && useSession.getState().remove(current),
-    }
-    const run = keys[event.key]
-    if (run && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    const next = gridNavIndex(event.key, currentIndex === -1 ? 0 : currentIndex, items.length, strip ? 1 : columns)
+    if (next !== null) {
       event.preventDefault()
-      run()
+      selectIndex(next)
+    } else if (current && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault()
+      onOpen(current)
+    } else if (current && (event.key === "Delete" || event.key === "Backspace")) {
+      event.preventDefault()
+      useSession.getState().remove(current)
     }
   }
 

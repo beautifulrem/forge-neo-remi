@@ -3,7 +3,6 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { Suspense, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
-import { useLoadFailure } from "@/api/load-failure"
 import { queueItemsQuery } from "@/api/queries"
 import type { FormTab, Job, QueueStatus } from "@/api/types"
 import { HeaderSlot, ICON_SQUARE_BELOW_SM } from "@/app/header-slot"
@@ -12,7 +11,7 @@ import { currentRoute, navigate, type Route } from "@/app/router"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { FitTabsList } from "@/components/FitTabsList"
 import { Ban, BookOpen, Ellipsis, Eraser, GitMerge, Import, Infinity as InfinityIcon, ListOrdered, Pause, Play, Star } from "@/components/icons"
-import { LoadFailed } from "@/components/LoadFailed"
+import { QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
 import { Segmented } from "@/components/Segmented"
 import { Button } from "@/components/ui/button"
@@ -46,7 +45,6 @@ const SECTION_PARAMS = { section: "queue" }
 function Pending({ status }: { status: QueueStatus | undefined }) {
   const { t } = useTranslation()
   const items = useQuery(queueItemsQuery)
-  const itemsFailure = useLoadFailure(items)
   const jobs = items.data ?? []
   return (
     <div className="flex flex-col gap-3">
@@ -54,19 +52,20 @@ function Pending({ status }: { status: QueueStatus | undefined }) {
       <section aria-labelledby="queue-pending-title" className="flex flex-col gap-2">
         <h2 id="queue-pending-title" className="flex items-center gap-2 text-[0.9375rem] font-semibold">
           {t("Up next")}
-          {items.isPending || itemsFailure ? null : <span className="text-sm text-muted-foreground tabular-nums">{jobs.length}</span>}
+          {items.data ? <span className="text-sm text-muted-foreground tabular-nums">{jobs.length}</span> : null}
         </h2>
-        {itemsFailure ? (
-          <LoadFailed error={itemsFailure.error} retrying={itemsFailure.retrying} onRetry={() => void items.refetch()} />
-        ) : items.isPending ? (
-          <Skeleton className="h-24 w-full" />
-        ) : jobs.length === 0 ? (
-          <p className="py-6 text-center text-sm text-balance text-muted-foreground">
-            {t("No jobs are waiting. Use “Add to queue” next to Generate to line jobs up.")}
-          </p>
-        ) : (
-          <PendingList jobs={jobs} />
-        )}
+        <QueryState
+          query={items}
+          loading={<Skeleton className="h-24 w-full" />}
+          isEmpty={jobs.length === 0}
+          empty={
+            <p className="py-6 text-center text-sm text-balance text-muted-foreground">
+              {t("No jobs are waiting. Use “Add to queue” next to Generate to line jobs up.")}
+            </p>
+          }
+        >
+          {() => <PendingList jobs={jobs} />}
+        </QueryState>
       </section>
     </div>
   )
@@ -82,9 +81,8 @@ function History({ onView }: { onView: (job: Job, index: number) => void }) {
   const tab = FORMS.includes(params.form) ? (params.form as FormTab) : ALL_TABS
   const query = { status: HISTORY_STATUSES[filter], ...(q ? { q } : {}), ...(starred ? { starred: true } : {}), ...(tab !== ALL_TABS ? { tab } : {}) }
   const history = useInfiniteQuery({ ...historyQuery(query), placeholderData: keepPreviousData })
-  const failure = useLoadFailure(history)
   const jobs = history.data?.pages.flatMap((p) => p.items) ?? []
-  const total = failure ? null : (history.data?.pages[0]?.total ?? null)
+  const total = history.isError && !history.data ? null : (history.data?.pages[0]?.total ?? null)
   const tabs = [
     { value: ALL_TABS, label: t("All forms") },
     { value: "txt2img", label: t("txt2img") },
@@ -118,17 +116,21 @@ function History({ onView }: { onView: (job: Job, index: number) => void }) {
         />
         <OptionSelect size="sm" options={tabs} value={tab} onValueChange={(form) => setParams({ form })} aria-label={t("Form")} />
       </div>
-      {failure ? (
-        <LoadFailed error={failure.error} retrying={failure.retrying} onRetry={() => void history.refetch()} />
-      ) : history.isPending || (history.isPlaceholderData && jobs.length === 0) ? (
-        <div className="flex flex-col gap-1.5">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-20 w-full" />)}</div>
-      ) : jobs.length === 0 ? (
-        <p className="py-6 text-center text-sm text-balance text-muted-foreground">
-          {q || starred || filter !== "all" || tab !== ALL_TABS ? t("No jobs match.") : t("Finished jobs appear here.")}
-        </p>
-      ) : (
-        <HistoryList jobs={jobs} total={total} hasMore={history.hasNextPage && !history.isPlaceholderData} loadingMore={history.isFetchingNextPage} loadFailed={history.isFetchNextPageError} onLoadMore={() => void history.fetchNextPage()} onView={onView} />
-      )}
+      <QueryState
+        query={history}
+        isLoading={history.isPending || (history.isPlaceholderData && jobs.length === 0)}
+        loading={<SkeletonRows count={4} rowClassName="h-20 w-full" className="gap-1.5" />}
+        isEmpty={jobs.length === 0}
+        empty={
+          <p className="py-6 text-center text-sm text-balance text-muted-foreground">
+            {q || starred || filter !== "all" || tab !== ALL_TABS ? t("No jobs match.") : t("Finished jobs appear here.")}
+          </p>
+        }
+      >
+        {() => (
+          <HistoryList jobs={jobs} total={total} hasMore={history.hasNextPage && !history.isPlaceholderData} loadingMore={history.isFetchingNextPage} loadFailed={history.isFetchNextPageError} onLoadMore={() => void history.fetchNextPage()} onView={onView} />
+        )}
+      </QueryState>
     </section>
   )
 }

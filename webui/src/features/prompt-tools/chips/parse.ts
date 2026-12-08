@@ -1,4 +1,5 @@
 /** Lossless prompt chip parser and editor: `serializePrompt(parsePrompt(text)) === text`. */
+import { moveItem, round4 } from "@/lib/format"
 
 export type ChipKind = "tag" | "network" | "keyword" | "wildcard" | "comment"
 export type Chip = { raw: string; kind: ChipKind; text: string; weight: number; disabled: boolean; network?: string }
@@ -95,7 +96,6 @@ function scanBrackets(text: string, from: number, chars?: string): number {
   return -1
 }
 
-const round4 = (v: number) => Math.round(v * 10_000) / 10_000
 const fmt2 = (v: number) => String(Math.round(v * 100) / 100)
 
 function weighted(raw: string): Pick<Chip, "kind" | "text" | "weight" | "network"> {
@@ -269,10 +269,7 @@ export function removeChip(doc: PromptDoc, index: number): string {
 
 export function moveChip(doc: PromptDoc, from: number, to: number): string {
   if (!doc.chips[from] || from === to) return serializePrompt(doc)
-  const chips = doc.chips.slice()
-  const [chip] = chips.splice(from, 1)
-  chips.splice(Math.max(0, Math.min(to, chips.length)), 0, chip!)
-  return serializePrompt({ ...doc, chips })
+  return serializePrompt({ ...doc, chips: moveItem(doc.chips, from, to) })
 }
 
 export function appendChips(doc: PromptDoc, text: string, separator = DEFAULT_SEPARATOR): string {

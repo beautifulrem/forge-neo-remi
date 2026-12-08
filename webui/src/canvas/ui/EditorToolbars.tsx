@@ -1,6 +1,7 @@
 /** Floating tool rail, tool options, status badges, zoom/history bar, image bar, and shortcuts popover. */
-import { useRef } from "react"
 import { useTranslation } from "react-i18next"
+import { FadeStrip } from "@/components/FadeStrip"
+import { useFilePicker } from "@/components/use-file-picker"
 import {
   Brush,
   Eraser,
@@ -27,7 +28,6 @@ import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { isMac } from "@/lib/platform"
 import { useKeyboardHints } from "@/lib/use-media-query"
-import { useScrollFade } from "@/lib/use-scroll-fade"
 import { cn } from "@/lib/utils"
 import { type Command, shortcutList } from "../core/shortcuts"
 import type { Tool } from "../state/tools"
@@ -116,9 +116,7 @@ type EditorToolbarsProps = {
 export function EditorToolbars(p: EditorToolbarsProps) {
   const { t } = useTranslation()
   const keyboardHints = useKeyboardHints()
-  const imageBarRef = useRef<HTMLDivElement>(null)
-  const imageBarFade = useScrollFade(imageBarRef, true)
-  const replaceInput = useRef<HTMLInputElement>(null)
+  const replacePicker = useFilePicker((file) => p.onFiles([file]), { accept: "image/*", onPickMany: p.onFiles })
   const inpaint = p.editor.inpaint ?? null
 
   return (
@@ -198,7 +196,7 @@ export function EditorToolbars(p: EditorToolbarsProps) {
         </div>
 
         <div data-toast-obstacle className={cn(PANEL, "flex h-10 min-w-0")}>
-          <div ref={imageBarRef} style={imageBarFade} role="toolbar" aria-label={t("Image")} onKeyDown={toolbarKeys("horizontal")} className="flex min-w-0 flex-1 scroll-px-1 items-center gap-0.5 overflow-x-auto rounded-[inherit] px-1 [scrollbar-width:none]">
+          <FadeStrip active role="toolbar" aria-label={t("Image")} onKeyDown={toolbarKeys("horizontal")} className="my-0 flex min-w-0 flex-1 scroll-px-1 items-center gap-0.5 rounded-[inherit] px-1 py-0">
             {p.pending ? (
               <span role="status" className="flex items-center gap-1.5 px-1.5 text-xs text-muted-foreground">
                 <Loader2 className="size-3 animate-spin" aria-hidden />
@@ -216,18 +214,8 @@ export function EditorToolbars(p: EditorToolbarsProps) {
             {p.editor.noUpload ? null : (
               <>
                 <Divider />
-                <IconButton label={t("Replace image")} onClick={() => replaceInput.current?.click()}><ImageUp /></IconButton>
-                <input
-                  ref={replaceInput}
-                  type="file"
-                  accept="image/*"
-                  hidden
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? [])
-                    e.target.value = ""
-                    if (files.length > 0) p.onFiles(files)
-                  }}
-                />
+                <IconButton label={t("Replace image")} onClick={replacePicker.open}><ImageUp /></IconButton>
+                {replacePicker.input}
                 <IconButton label={t("Remove image")} onClick={p.onRemove}><X /></IconButton>
               </>
             )}
@@ -235,7 +223,7 @@ export function EditorToolbars(p: EditorToolbarsProps) {
             <IconButton label={p.maximized ? t("Exit full screen") : t("Edit in full screen")} keys={["F"]} onClick={() => p.onMaximize(!p.maximized)}>
               {p.maximized ? <Minimize2 /> : <Maximize2 />}
             </IconButton>
-          </div>
+          </FadeStrip>
         </div>
       </div>
     </div>

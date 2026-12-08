@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { Box, Contrast, type IconComponent, Layers, Type } from "@/components/icons"
 import { useTranslation } from "react-i18next"
+import { clamp } from "@/lib/view-zoom"
 import { toast } from "sonner"
 import { clientOption, useClientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
@@ -32,7 +33,6 @@ export const LIST_ROW = 56
 export const MAX_MOUNTED = 60
 export const CARD_RATIO = 4 / 3
 export type GridLayout = { columns: number; cellWidth: number; cellHeight: number; rowHeight: number; overscan: number }
-const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 
 export function gridLayout(width: number, height: number, view: ViewMode, size: CardSize): GridLayout {
   const usable = Math.max(0, width)

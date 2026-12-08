@@ -1,5 +1,5 @@
 /** Inspector sections (resolution, save/load, VGL studio controls, items list) for JSON Builder. */
-import { Braces, Expand, FileDown, FileInput, FileUp, Pencil, Plus, Ratio, Trash2, X } from "@/components/icons"
+import { Braces, FileDown, FileUp, Maximize, Pencil, Plus, Ratio, Trash2, X } from "@/components/icons"
 import { type ReactNode, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils"
 import { errorTextId } from "@/ui/a11y"
 import { FieldError } from "@/ui/Field"
 import { getFormStore } from "@/ui/form-store"
-import { panelClass, panelTitleClass } from "@/ui/layout/panel"
+import { InspectorPanel } from "@/ui/layout/panel"
 import {
   ASPECT_RATIOS,
   type AspectRatio,
@@ -75,15 +75,7 @@ function loadCompiledPrompt(text: string, width: number, height: number) {
 }
 
 export function Section({ title, children, className, actions }: { title: string; children: ReactNode; className?: string; actions?: ReactNode }) {
-  return (
-    <section className={cn("flex flex-col gap-2.5", panelClass(0), className)}>
-      <div className="flex min-h-7 items-center justify-between gap-2">
-        <h2 className={panelTitleClass(0)}>{title}</h2>
-        {actions}
-      </div>
-      {children}
-    </section>
-  )
+  return <InspectorPanel depth={0} title={title} actions={actions} className={cn("gap-2.5", className)}>{children}</InspectorPanel>
 }
 
 export function FieldLabel({ htmlFor, children }: { htmlFor: string; children: ReactNode }) {
@@ -272,11 +264,11 @@ export function FileSection() {
       <div className="@container/files flex flex-col gap-2.5">
         <div className="grid gap-2 @[22rem]/files:grid-cols-2">
           <Button variant="outline" className="min-w-0" onClick={() => loadFrom("txt2img")}>
-            <FileInput aria-hidden />
+            <FileUp aria-hidden />
             {t("Load from txt2img")}
           </Button>
           <Button variant="outline" className="min-w-0" onClick={() => loadFrom("img2img")}>
-            <FileInput aria-hidden />
+            <FileUp aria-hidden />
             {t("Load from img2img")}
           </Button>
         </div>
@@ -474,7 +466,7 @@ export function ItemsSection({
             {t("Clear all")}
           </Button>
           <Button size="icon-sm" variant="ghost" aria-expanded={expanded} aria-label={expandLabel} title={expandLabel} onClick={onToggleExpand}>
-            <Expand aria-hidden />
+            <Maximize aria-hidden />
           </Button>
         </div>
       }

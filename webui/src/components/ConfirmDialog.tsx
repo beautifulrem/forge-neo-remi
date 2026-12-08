@@ -7,13 +7,11 @@
  * fetches it ahead, e.g. when the pointer enters the button that opens it.
  */
 // oxlint-disable react/only-export-components -- the component and its preload
-import { Suspense, useState } from "react"
-import { toast } from "sonner"
+import { useState } from "react"
 import type { ConfirmDialogProps } from "./ConfirmDialogView"
-import { ErrorBoundary } from "@/components/ErrorBoundary"
-import { renderFailureText } from "@/features/errors/error-text"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { t } from "@/i18n"
-import { retryableLazy, retryFailedLoads } from "@/lib/retryable-lazy"
+import { retryableLazy } from "@/lib/retryable-lazy"
 
 const load = () => import("./ConfirmDialogView")
 const View = retryableLazy(() => load().then((module) => ({ default: module.ConfirmDialogView })))
@@ -30,19 +28,16 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   // A dialog that cannot be shown (its chunk not fetched, a render bug) closes and says so rather
   // than taking the page that offered it down; the next open starts afresh and loads it again.
   return (
-    <ErrorBoundary
-      fallback={null}
-      onError={(error) => {
+    <LazyBoundary
+      errorMessage={t("The dialog could not be shown")}
+      includeErrorDescription
+      onError={() => {
         setUsed(false)
         props.onOpenChange(false)
-        toast.error(t("The dialog could not be shown"), { description: renderFailureText(error) })
-        retryFailedLoads()
       }}
     >
-      <Suspense fallback={null}>
-        <View {...props} />
-      </Suspense>
-    </ErrorBoundary>
+      <View {...props} />
+    </LazyBoundary>
   )
 }
 

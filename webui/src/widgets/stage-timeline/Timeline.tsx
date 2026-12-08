@@ -4,8 +4,9 @@
  * blocked windows hatched, and draggable start / peak / end handles
  * (←/→ move by 0.01, Shift+←/→ by 0.05, Home/End to the bounds).
  */
-import { type KeyboardEvent, type PointerEvent, useId, useRef } from "react"
+import { type KeyboardEvent, useId, useRef } from "react"
 import { useTranslation } from "react-i18next"
+import { startPointerDrag } from "@/lib/pointer-drag"
 import { cn } from "@/lib/utils"
 import { clamp, curvePath, fmt, type StageKind, stageWindow, type Window } from "../_anima/schedule"
 
@@ -49,29 +50,31 @@ const H = 100
 const TICKS = [0, 0.25, 0.5, 0.75, 1]
 const KINDS: StageKind[] = ["composition", "character", "style"]
 
+function applyHandleMove(win: Window, handle: Handle, to: number): Window {
+  const p = Number(clamp(to, 0, 1).toFixed(4))
+  if (handle === "start") {
+    const start = Math.min(p, win.end)
+    return { start, end: win.end, peak: clamp(win.peak, start, win.end) }
+  }
+  if (handle === "end") {
+    const end = Math.max(p, win.start)
+    return { start: win.start, end, peak: clamp(win.peak, win.start, end) }
+  }
+  return { ...win, peak: clamp(p, win.start, win.end) }
+}
+
 export function Timeline(props: Props) {
   // the app's "{{label}}: " (Chinese "{{label}}："): a label and its value are not joined in the source
   const { t } = useTranslation()
   const area = useRef<HTMLDivElement>(null)
   const hatch = `${useId()}-hatch`
-  const dragging = useRef<Handle | null>(null)
   const { window: win } = props
   const top = Math.max(2, ...Array.from({ length: 41 }, (_, i) => props.factor(i / 40)))
   const area01 = (x: number) => clamp(props.factor(x) / top, 0, 1)
   const path = curvePath(area01, W, H)
   const one = H - (1 / top) * H
 
-  const move = (handle: Handle, to: number) => {
-    const p = Number(clamp(to, 0, 1).toFixed(4))
-    if (handle === "start") props.onWindow?.({ start: Math.min(p, win.end), end: win.end, peak: clamp(win.peak, Math.min(p, win.end), win.end) })
-    else if (handle === "end") props.onWindow?.({ start: win.start, end: Math.max(p, win.start), peak: clamp(win.peak, win.start, Math.max(p, win.start)) })
-    else props.onWindow?.({ ...win, peak: clamp(p, win.start, win.end) })
-  }
-
-  const progressAt = (event: PointerEvent) => {
-    const box = area.current?.getBoundingClientRect()
-    return box && box.width > 0 ? (event.clientX - box.left) / box.width : null
-  }
+  const move = (handle: Handle, to: number) => props.onWindow?.(applyHandleMove(win, handle, to))
 
   const onKeyDown = (event: KeyboardEvent, handle: Handle) => {
     const by = event.shiftKey ? 0.05 : 0.01
@@ -106,17 +109,16 @@ export function Timeline(props: Props) {
           if (props.disabled || event.button !== 0) return
           event.preventDefault()
           event.stopPropagation()
-          event.currentTarget.setPointerCapture?.(event.pointerId)
-          dragging.current = name
+          let current = win
+          startPointerDrag(event.currentTarget, event.pointerId, {
+            onMove: (e) => {
+              const box = area.current?.getBoundingClientRect()
+              if (!box || box.width <= 0) return
+              current = applyHandleMove(current, name, (e.clientX - box.left) / box.width)
+              props.onWindow?.(current)
+            },
+          })
         }}
-        onPointerMove={(event) => {
-          if (dragging.current !== name) return
-          const p = progressAt(event)
-          if (p !== null) move(name, p)
-        }}
-        onPointerUp={() => (dragging.current = null)}
-        onPointerCancel={() => (dragging.current = null)}
-        onLostPointerCapture={() => (dragging.current = null)}
         onKeyDown={(event) => onKeyDown(event, name)}
       >
         {name === "peak" ? (

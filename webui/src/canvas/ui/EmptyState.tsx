@@ -1,9 +1,10 @@
 /** No image yet: one big drop target (click, drop, paste) and an optional blank canvas. */
 import { ImageOff, ImagePlus, Loader2, RotateCw, Square } from "@/components/icons"
-import { useId, useRef } from "react"
+import { useId } from "react"
 import { useTranslation } from "react-i18next"
 import { useFocusAfterRetry } from "@/components/focus-after-retry"
 import { Button } from "@/components/ui/button"
+import { useFilePicker } from "@/components/use-file-picker"
 import { cn } from "@/lib/utils"
 import type { Size } from "../core/geometry"
 
@@ -48,7 +49,7 @@ function LoadFailed({ retrying = false, onRetry }: { retrying?: boolean; onRetry
 
 export function EmptyState({ busy, noUpload, blankSize, hint, error, loadFailed, retrying, onRetry, onFiles, onBlank }: EmptyStateProps) {
   const { t } = useTranslation()
-  const input = useRef<HTMLInputElement>(null)
+  const picker = useFilePicker((file) => onFiles([file]), { accept: "image/*", onPickMany: onFiles })
   const hintId = useId()
   if (loadFailed && noUpload) {
     return (
@@ -70,7 +71,7 @@ export function EmptyState({ busy, noUpload, blankSize, hint, error, loadFailed,
       {loadFailed ? <LoadFailed retrying={retrying} onRetry={onRetry} /> : null}
       <button
         type="button"
-        onClick={() => input.current?.click()}
+        onClick={picker.open}
         aria-describedby={error ? `${hintId} ${hintId}-error` : hintId}
         aria-invalid={error ? true : undefined}
         disabled={busy}
@@ -99,17 +100,7 @@ export function EmptyState({ busy, noUpload, blankSize, hint, error, loadFailed,
           {t(error)}
         </p>
       ) : null}
-      <input
-        ref={input}
-        type="file"
-        accept="image/*"
-        hidden
-        onChange={(event) => {
-          const files = Array.from(event.target.files ?? [])
-          event.target.value = ""
-          if (files.length > 0) onFiles(files)
-        }}
-      />
+      {picker.input}
     </div>
   )
 }

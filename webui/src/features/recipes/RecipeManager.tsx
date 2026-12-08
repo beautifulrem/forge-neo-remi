@@ -4,7 +4,6 @@ import { useDeferredValue, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
-import { useLoadFailure } from "@/api/load-failure"
 import type { FormTab, Recipe } from "@/api/types"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
@@ -63,7 +62,6 @@ export function RecipeManager() {
   const q = useDeferredValue(search.trim())
   const filtered = q !== "" || family !== ""
   const list = useQuery({ ...recipesQuery({ ...(q ? { q } : {}), ...(family ? { model_family: family } : {}) }), placeholderData: keepPreviousData })
-  const listFailure = useLoadFailure(list)
   const recipes = list.data?.items ?? []
 
   const [capture, setCapture] = useState<{ tab: FormTab; overrides?: CapturedOverrides; error?: unknown; retrying?: boolean } | null>(null)
@@ -198,7 +196,7 @@ export function RecipeManager() {
         <div className="flex min-h-8 items-center justify-between">
           <h2 className={panelTitleClass(0)}>
             {t("Cross-model parameter recipes")}
-            {list.data && !listFailure ? <span className="ml-2 font-mono text-xs font-normal text-muted-foreground tabular-nums">{recipes.length}</span> : null}
+            {list.data ? <span className="ml-2 font-mono text-xs font-normal text-muted-foreground tabular-nums">{recipes.length}</span> : null}
           </h2>
         </div>
 

@@ -4,10 +4,9 @@ import { useEffect, useRef } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
-import { useLoadFailure } from "@/api/load-failure"
 import type { ImportItem, ImportReport, ImportSource } from "@/api/types"
 import { CircleAlert, CircleCheck, Database, Loader2, Play } from "@/components/icons"
-import { LoadFailed } from "@/components/LoadFailed"
+import { QueryState } from "@/components/LoadFailed"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -74,7 +73,6 @@ function Report({ report }: { report: ImportReport }) {
 export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation()
   const sources = useQuery({ ...importSourcesQuery(), enabled: open })
-  const failure = useLoadFailure(sources)
   const openRef = useRef(open)
   useEffect(() => {
     openRef.current = open
@@ -124,32 +122,32 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         </DialogHeader>
         {report ? (
           <Report report={report} />
-        ) : failure ? (
-          <LoadFailed error={failure.error} retrying={failure.retrying} onRetry={() => void sources.refetch()} />
-        ) : sources.isPending ? (
-          <Skeleton className="h-28 w-full" />
         ) : (
-          <ul className="flex flex-col gap-2">
-            {(sources.data ?? []).map((source) => (
-              <li key={source.id} className="flex items-center gap-3 rounded-lg bg-background p-3">
-                <Database className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">{t(source.label)}</p>
-                  <p className="truncate text-xs text-muted-foreground" title={source.path ?? undefined}>
-                    {!source.available
-                      ? t("Nothing found on this machine")
-                      : source.path
-                        ? t("{{count}} records · {{path}}", { count: source.count, path: source.path })
-                        : t("Records: {{count}}", { count: source.count })}
-                  </p>
-                </div>
-                <Button size="sm" variant="secondary" disabled={!source.available || run.isPending} onClick={() => run.mutate(source.id)}>
-                  {run.isPending && run.variables === source.id ? <Loader2 className="animate-spin" aria-hidden /> : null}
-                  {t("Import")}
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <QueryState query={sources} loading={<Skeleton className="h-28 w-full" />}>
+            {() => (
+              <ul className="flex flex-col gap-2">
+                {(sources.data ?? []).map((source) => (
+                  <li key={source.id} className="flex items-center gap-3 rounded-lg bg-background p-3">
+                    <Database className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium">{t(source.label)}</p>
+                      <p className="truncate text-xs text-muted-foreground" title={source.path ?? undefined}>
+                        {!source.available
+                          ? t("Nothing found on this machine")
+                          : source.path
+                            ? t("{{count}} records · {{path}}", { count: source.count, path: source.path })
+                            : t("Records: {{count}}", { count: source.count })}
+                      </p>
+                    </div>
+                    <Button size="sm" variant="secondary" disabled={!source.available || run.isPending} onClick={() => run.mutate(source.id)}>
+                      {run.isPending && run.variables === source.id ? <Loader2 className="animate-spin" aria-hidden /> : null}
+                      {t("Import")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </QueryState>
         )}
         {run.isPending ? <p role="status" className="text-xs text-muted-foreground">{t("Importing… You can close this dialog: the report is offered when the import is done.")}</p> : null}
         {run.isError ? <p role="alert" className="text-sm text-destructive">{importError(run.error)}</p> : null}

@@ -1,71 +1,28 @@
-import { FileUp, Loader2, X } from "@/components/icons"
-import { Button } from "@/components/ui/button"
-import { useForm, useFieldParam } from "../hooks"
-import { labelId } from "../a11y"
-import { ParamField } from "../Field"
-import { pendingWrite } from "../pending-writes"
+import { FileUp, Loader2 } from "@/components/icons"
 import type { FileNode } from "../schema"
-import { releaseUpload, useUploader, useUploadInfo } from "../uploads"
-import { DropZone } from "./DropZone"
+import { useUploadInfo } from "../uploads"
+import { SingleUploadField, useSingleUpload } from "./SingleUploadField"
+
+const firstFile = (files: File[]) => files.slice(0, 1)
 
 /** One uploaded file (`accept` filters the browser's picker); the drop zone is named by the field label. */
 export function FileInput({ node }: { node: FileNode }) {
-  const field = useFieldParam<string | null>(node)
-  const { id, param, label, disabled, t } = field
-  const hintId = `${id}-hint`
-  const { upload, busy } = useUploader()
-  const { formId, store } = useForm()
-  const value = typeof param.value === "string" ? param.value : null
+  const upload = useSingleUpload(node, firstFile)
+  const { field: { label, t }, value, busy, hintId } = upload
   const uploaded = useUploadInfo(value)
-
-  // a submit pressed while it uploads waits for the file
-  const onFiles = (files: File[]) =>
-    pendingWrite(formId, async () => {
-      const [first] = await upload(files.slice(0, 1))
-      if (!first) return
-      const prev = store.getState().values[param.owner]?.[node.name]
-      param.setValue(first.id)
-      if (typeof prev === "string" && prev !== first.id) releaseUpload(prev)
-    })
-
   return (
-    <ParamField field={field} labelFor={false}>
-      <div className="flex items-center gap-1.5">
-        <DropZone
-          id={id}
-          onFiles={onFiles}
-          accept={node.accept ?? undefined}
-          disabled={disabled}
-          aria-labelledby={label ? labelId(id) : undefined}
-          aria-label={label ? undefined : value ? t("Replace file") : t("Choose a file")}
-          aria-describedby={field.describedBy}
-          aria-invalid={Boolean(param.error)}
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2.5 text-sm"
-        >
-          {busy ? (
-            <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
-          ) : (
-            <FileUp className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          )}
-          <span id={hintId} className={value ? "truncate" : "truncate text-muted-foreground"} title={value ? (uploaded?.name ?? value) : undefined}>
-            {value ? (uploaded?.name ?? value) : node.accept ? t("Choose a file ({{types}})", { types: node.accept }) : t("Choose a file")}
-          </span>
-        </DropZone>
-        {value ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={label ? t("Remove {{label}}", { label }) : t("Remove file")}
-            onClick={() => {
-              param.setValue(null)
-              releaseUpload(value)
-            }}
-            disabled={disabled}
-          >
-            <X />
-          </Button>
-        ) : null}
-      </div>
-    </ParamField>
+    <SingleUploadField
+      upload={upload}
+      accept={node.accept ?? undefined}
+      ariaLabel={value ? t("Replace file") : t("Choose a file")}
+      removeLabel={label ? t("Remove {{label}}", { label }) : t("Remove file")}
+      wrapperClassName="flex items-center gap-1.5"
+      dropZoneClassName="flex h-8 min-w-0 flex-1 items-center gap-2 px-2.5 text-sm"
+    >
+      {busy ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden /> : <FileUp className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+      <span id={hintId} className={value ? "truncate" : "truncate text-muted-foreground"} title={value ? (uploaded?.name ?? value) : undefined}>
+        {value ? (uploaded?.name ?? value) : node.accept ? t("Choose a file ({{types}})", { types: node.accept }) : t("Choose a file")}
+      </span>
+    </SingleUploadField>
   )
 }

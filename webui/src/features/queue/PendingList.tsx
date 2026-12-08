@@ -1,6 +1,6 @@
 /** Virtualized queued jobs list with pointer/keyboard drag reorder, priority menus, and actions. */
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import { keys, queryClient } from "@/api/queries"
@@ -20,6 +20,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { useScrollMargin } from "@/lib/use-virtual"
 import { cn } from "@/lib/utils"
 import { openJob } from "./edit-session"
 import { act, dropTarget, duplicate, formLabel, jobTitle, moveIndex, planMove, PRIORITIES, priorityLabel, removeJob, setPriority } from "./queries"
@@ -40,14 +41,6 @@ async function commitMove(latest: readonly Job[], from: number, to: number, text
     plan.order.map((id) => (id === plan.id && plan.priority !== null ? { ...byId.get(id)!, priority: plan.priority } : byId.get(id)!)),
   )
   await act(() => api.queue.move({ id: plan.id, after: plan.after, before: plan.before, priority: plan.priority }), texts.failure, undefined, { 409: texts.started })
-}
-
-function scrollParent(el: HTMLElement | null): HTMLElement | null {
-  for (let node = el?.parentElement; node; node = node.parentElement) {
-    const { overflowY } = getComputedStyle(node)
-    if (overflowY === "auto" || overflowY === "scroll") return node
-  }
-  return el ? ((document.scrollingElement as HTMLElement | null) ?? document.documentElement) : null
 }
 
 function JobMenu({ job, jobs }: { job: Job; jobs: readonly Job[] }) {
@@ -92,18 +85,8 @@ export function PendingList({ jobs }: { jobs: readonly Job[] }) {
   const list = grab ? grab.order.filter((j) => j.id === grab.id || latestIds.has(j.id)) : jobs
   const grabbedIndex = grab ? list.findIndex((j) => j.id === grab.id) : -1
 
-  const [listElement, setListElement] = useState<HTMLOListElement | null>(null)
-  const [scroller, setScroller] = useState<HTMLElement | null>(null)
-  const [margin, setMargin] = useState(0)
-  useLayoutEffect(() => setScroller(scrollParent(listElement)), [listElement])
-  useLayoutEffect(() => {
-    if (!listElement || !scroller) return
-    const update = () => setMargin(Math.round(listElement.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop))
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(scroller.firstElementChild ?? scroller)
-    return () => observer.disconnect()
-  }, [listElement, scroller])
+  const listRef = useRef<HTMLOListElement>(null)
+  const { scrollRoot: scroller, margin } = useScrollMargin(listRef)
 
   // oxlint-disable-next-line react/incompatible-library -- opted out of memoisation above
   const virtualizer = useVirtualizer({
@@ -161,7 +144,7 @@ export function PendingList({ jobs }: { jobs: readonly Job[] }) {
   }
 
   const indexAt = (clientY: number) => {
-    const y = clientY - (listElement?.getBoundingClientRect().top ?? 0)
+    const y = clientY - (listRef.current?.getBoundingClientRect().top ?? 0)
     let count = 0
     for (const m of virtualizer.measurementsCache) {
       if (m.index === grabbedIndex) continue
@@ -180,7 +163,7 @@ export function PendingList({ jobs }: { jobs: readonly Job[] }) {
 
   return (
     <>
-      <ol ref={setListElement} aria-label={t("Queued jobs")} className="relative" style={{ height: virtualizer.getTotalSize() }}>
+      <ol ref={listRef} aria-label={t("Queued jobs")} className="relative" style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((virtual) => {
           const job = list[virtual.index]
           if (!job) return null

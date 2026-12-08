@@ -17,6 +17,7 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { useFilePicker } from "@/components/use-file-picker"
 import { failureText } from "@/features/errors/error-text"
 import { useSession } from "@/features/gallery/session-store"
+import { rovingIndex } from "@/lib/keyboard"
 import { useActionMutation } from "@/lib/use-action-mutation"
 import { cn } from "@/lib/utils"
 
@@ -27,10 +28,9 @@ function Thumbs({ ids, selected, onSelect, label }: { ids: readonly string[]; se
       value={selected}
       onValueChange={(next) => typeof next === "string" && onSelect(next)}
       onKeyDown={(e) => {
-        const delta: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
         const cur = selected ? ids.indexOf(selected) : -1
-        const next = e.key in delta ? (cur < 0 ? 0 : (cur + delta[e.key]! + ids.length) % ids.length) : e.key === "Home" ? 0 : e.key === "End" ? ids.length - 1 : -1
-        if (next < 0 || !ids.length) return
+        const next = rovingIndex(e.key, cur < 0 ? (e.key === "ArrowRight" || e.key === "ArrowDown" ? -1 : 0) : cur, ids.length, "both", true)
+        if (next === null) return
         e.preventDefault()
         onSelect(ids[next]!)
         e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")[next]?.focus()

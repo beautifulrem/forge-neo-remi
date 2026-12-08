@@ -1,22 +1,20 @@
 /** Installed extensions tab: stage enable/update switches, check updates, uninstall, apply & reload. */
 import { useQuery } from "@tanstack/react-query"
-import { ArrowUpCircle, Check, ChevronDown, CircleAlert, Ellipsis, ExternalLink, GitBranch, Loader2, RefreshCw, Trash2, X } from "@/components/icons"
+import { ArrowUpCircle, Check, CircleAlert, Ellipsis, ExternalLink, GitBranch, Loader2, RefreshCw, Trash2, X } from "@/components/icons"
 import { type ReactNode, useEffect, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { create } from "zustand"
 import { api } from "@/api/endpoints"
-import { useLoadFailure } from "@/api/load-failure"
 import { queryClient } from "@/api/queries"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
 import { ConfirmDialogView } from "@/components/ConfirmDialogView"
-import { LoadFailed, SkeletonRows } from "@/components/LoadFailed"
+import { QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
 import { Segmented } from "@/components/Segmented"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Progress } from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
@@ -25,7 +23,7 @@ import { useUnsaved } from "@/features/server-control/unsaved"
 import { useActionMutation } from "@/lib/use-action-mutation"
 import { usePinnedBar } from "@/lib/use-pinned-bar"
 import { cn } from "@/lib/utils"
-import { panelClass, panelTitleClass } from "@/ui/layout/panel"
+import { CollapsiblePanel } from "@/ui/layout/panel"
 import { webUrl } from "@/ui/rich-text"
 import {
   adminErrorMessage, checkForUpdates, disabledList, extensionKeys, type ExtensionInfo, formatDate, installedQuery, isEnabled, NO_CHANGES,
@@ -116,21 +114,15 @@ function Group({ title, count, defaultOpen, filtering, children }: { title: stri
     if (filtering && count > 0) setOpen(true)
   }
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className={panelClass(0)}>
-      <CollapsibleTrigger className={cn("flex min-h-8 w-full items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-focus-ring", panelTitleClass(0))}>
-        {t(title)}
-        <span className="text-xs font-normal text-muted-foreground tabular-nums">{count}</span>
-        <ChevronDown className={cn("ml-auto size-4 text-muted-foreground transition-transform duration-150", !open && "-rotate-90")} aria-hidden />
-      </CollapsibleTrigger>
-      <CollapsibleContent><ul className="-mx-3 flex flex-col pt-1">{children}</ul></CollapsibleContent>
-    </Collapsible>
+    <CollapsiblePanel title={t(title)} meta={count} open={open} onOpenChange={setOpen}>
+      <ul className="-mx-3 flex flex-col pt-1">{children}</ul>
+    </CollapsiblePanel>
   )
 }
 
 export function InstalledView() {
   const { t } = useTranslation()
   const list = useQuery(installedQuery)
-  const failure = useLoadFailure(list)
   const staged = useStaged((s) => s.staged)
   const setStaged = useStaged((s) => s.set)
   const progress = useUpdateCheck((s) => s.progress)
@@ -202,9 +194,6 @@ export function InstalledView() {
     else if (!res.cancelled && res.checked > 0) toast.success(res.available > 0 ? t("{{count}} updates available", { count: res.available }) : t("Everything is up to date"))
   }
 
-  if (failure) return <LoadFailed error={failure.error} retrying={failure.retrying} message={adminErrorMessage(failure.error, t)} onRetry={() => void list.refetch()} />
-  if (list.isPending) return <SkeletonRows count={6} />
-
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   const visible = terms.length ? items.filter((e) => terms.every((term) => `${e.name} ${e.remote ?? ""}`.toLowerCase().includes(term))) : items
   const user = visible.filter((e) => !e.builtin)
@@ -214,7 +203,9 @@ export function InstalledView() {
   const row = (ext: ExtensionInfo) => <ExtensionRow key={ext.name} ext={ext} staged={staged} access={access} checking={checking.has(ext.name)} onUninstall={setUninstalling} />
 
   return (
-    <div className="flex flex-col gap-4 pb-20">
+    <QueryState query={list} message={formatErr} loading={<SkeletonRows count={6} />}>
+      {() => (
+        <div className="flex flex-col gap-4 pb-20">
       {list.data?.disabled_by ? (
         <p role="status" className="flex items-start gap-2 rounded-lg bg-warning/10 px-3 py-2 text-sm">
           <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
@@ -292,6 +283,8 @@ export function InstalledView() {
         confirmLabel={t("Uninstall")} destructive pending={uninstall.isPending}
         onConfirm={() => uninstalling && uninstall.mutate(uninstalling.name)}
       />
-    </div>
+        </div>
+      )}
+    </QueryState>
   )
 }

@@ -4,6 +4,7 @@
  * Yes/No and label values are accepted, numbers clamped, and a row on a
  * stage with Auto Shift takes that stage's window at the current Shift.
  */
+import { round4 } from "@/lib/format"
 import { clamp, stageWindow, type StageKind, type Window } from "../_anima/schedule"
 
 export type Row = {
@@ -75,7 +76,6 @@ export function isAuto(row: Row, choices: Choices): boolean {
   return row.auto_shift && row.stage !== CUSTOM && stageKind(row.stage, choices) !== undefined
 }
 
-const round4 = (value: number) => Number(value.toFixed(4))
 
 /** The window a row samples in at `shift` (its stage's with Auto Shift). */
 export function windowOf(row: Row, shift: number, choices: Choices): Window {

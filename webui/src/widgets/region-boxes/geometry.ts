@@ -5,6 +5,9 @@
  * stored values and is drawn clipped.
  */
 
+import { clamp } from "@/lib/view-zoom"
+
+export { clamp }
 export type Box = { x: number; y: number; width: number; height: number }
 
 /** What a drag holds: the whole box, or one edge / corner. */
@@ -15,10 +18,6 @@ export type Snaps = { x: readonly number[]; y: readonly number[] }
 
 /** Smallest box side a resize leaves. */
 export const MIN_SIZE = 0.05
-
-export function clamp(value: number, low: number, high: number): number {
-  return Math.min(Math.max(value, low), high)
-}
 
 /** `value` on the slider grid `step` (no float noise: 0.1 + 0.2 → 0.3). */
 export function quantize(value: number, step: number): number {

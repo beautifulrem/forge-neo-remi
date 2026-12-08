@@ -1,6 +1,6 @@
 /** Virtualized settings list with category/section headings and CSS search highlighting. */
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { SearchX } from "@/components/icons"
+import { ZoomOut } from "@/components/icons"
 import { type Ref, useEffect, useImperativeHandle, useRef } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -53,7 +53,7 @@ export function SettingsList({ rows, terms, onSectionInView, onClearFilters, fil
       <div className="grid h-full place-items-center p-6">
         <Empty className="max-w-sm">
           <EmptyHeader>
-            <EmptyMedia variant="icon"><SearchX aria-hidden /></EmptyMedia>
+            <EmptyMedia variant="icon"><ZoomOut aria-hidden /></EmptyMedia>
             <EmptyTitle>{t("No settings found")}</EmptyTitle>
             <EmptyDescription>{t("Try other words, or search for a setting's key.")}</EmptyDescription>
           </EmptyHeader>

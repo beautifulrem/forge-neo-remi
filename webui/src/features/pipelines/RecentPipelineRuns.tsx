@@ -1,8 +1,8 @@
 /** Recent pipeline runs list and stage-aware failure reason line. */
+import type { UseQueryResult } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
-import type { LoadFailure } from "@/api/load-failure"
-import { LoadFailed } from "@/components/LoadFailed"
+import { QueryState } from "@/components/LoadFailed"
 import { Button } from "@/components/ui/button"
 import { serverText } from "@/features/errors/error-text"
 import { cn } from "@/lib/utils"
@@ -11,10 +11,11 @@ import { type ChainStatus, type JobChain, STAGE_META } from "./cache-hash"
 
 const CHAIN_STATUS_LABEL: Record<ChainStatus, string> = { queued: "Queued", running: "Running", paused: "Paused", completed: "Completed", failed: "Failed", cancelled: "Cancelled" }
 
-export function RecentPipelineRuns({ items, isPending, failure, onRetry, onLoadRun }: {
-  items: JobChain[] | undefined; isPending: boolean; failure: LoadFailure | null; onRetry: () => void; onLoadRun: (chain: JobChain) => void
+export function RecentPipelineRuns({ query, onLoadRun }: {
+  query: UseQueryResult<{ items: JobChain[] }>; onLoadRun: (chain: JobChain) => void
 }) {
   const { t, i18n } = useTranslation()
+  const items = query.data?.items
   return (
     <section className={cn("flex flex-col gap-1", panelClass(0))} aria-label={t("Recent pipeline runs")}>
       <div className="flex min-h-8 items-center justify-between">
@@ -23,15 +24,16 @@ export function RecentPipelineRuns({ items, isPending, failure, onRetry, onLoadR
           {items ? <span className="ml-2 font-mono text-xs font-normal text-muted-foreground tabular-nums">{items.length}</span> : null}
         </h3>
       </div>
-      {failure ? (
-        <LoadFailed error={failure.error} retrying={failure.retrying} onRetry={onRetry} className="py-2" />
-      ) : isPending ? (
-        <p role="status" className="py-3 text-xs text-muted-foreground">{t("Loading…")}</p>
-      ) : !items?.length ? (
-        <p className="py-3 text-xs text-muted-foreground">{t("No pipeline runs yet")}</p>
-      ) : (
-        <ul className="divide-y divide-border/70">
-          {items.map((chain) => {
+      <QueryState
+        query={query}
+        className="py-2"
+        loading={<p role="status" className="py-3 text-xs text-muted-foreground">{t("Loading…")}</p>}
+        isEmpty={!items?.length}
+        empty={<p className="py-3 text-xs text-muted-foreground">{t("No pipeline runs yet")}</p>}
+      >
+        {() => (
+          <ul className="divide-y divide-border/70">
+            {(items ?? []).map((chain) => {
             const reused = chain.stages.filter((s) => s.cached).length
             const outputs = chain.stages.flatMap((s) => s.output_file_ids ?? []).slice(-4)
             const errStage = chain.error ? (chain.stages.find((s) => s.error === chain.error) ?? chain.stages[chain.current_stage]) : undefined
@@ -62,9 +64,10 @@ export function RecentPipelineRuns({ items, isPending, failure, onRetry, onLoadR
                 <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={() => onLoadRun(chain)}>{t("Load into builder")}</Button>
               </li>
             )
-          })}
-        </ul>
-      )}
+            })}
+          </ul>
+        )}
+      </QueryState>
     </section>
   )
 }

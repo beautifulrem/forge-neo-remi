@@ -8,6 +8,7 @@ import { keys, queryClient, queueStatusQuery } from "@/api/queries"
 import type { Job, JobNote, JobsQuery, QueueStatus } from "@/api/types"
 import { errorText, type StatusTexts } from "@/features/errors/error-text"
 import { i18n, t } from "@/i18n"
+import { moveItem } from "@/lib/format"
 import { messageText } from "@/ui/messages"
 
 export type HistoryFilter = "all" | "completed" | "failed" | "stopped"
@@ -118,13 +119,7 @@ export function noteText(note: JobNote | string, language = i18n.language): stri
   return t(note.message, { ...filled, lng: language })
 }
 
-export function moveIndex<T>(list: readonly T[], from: number, to: number): T[] {
-  const next = [...list]
-  if (from < 0 || from >= next.length) return next
-  const [item] = next.splice(from, 1)
-  next.splice(Math.max(0, Math.min(to, next.length)), 0, item as T)
-  return next
-}
+export const moveIndex = moveItem
 
 export function planMove(jobs: readonly QueuedRef[], from: number, to: number): MovePlan | null {
   if (from === to || from < 0 || from >= jobs.length) return null

@@ -115,11 +115,7 @@ export function filterIndex(items: readonly IndexEntry[], filter: IndexFilter): 
     .sort(compare(filter.sort))
 }
 
-export function formatDate(value: string | null | undefined, locale?: string): string {
-  if (!value) return ""
-  const d = new Date(value)
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" })
-}
+export { formatDate } from "@/lib/format"
 
 export type Staged = { enabled: Record<string, boolean>; update: string[] }
 export const NO_CHANGES: Staged = { enabled: {}, update: [] }

@@ -1,9 +1,8 @@
 /** Tool options bar (brush size, opacity, softness, fill settings) and layer clear/invert actions. */
-import { useRef } from "react"
 import { useTranslation } from "react-i18next"
+import { FadeStrip } from "@/components/FadeStrip"
 import { Blend, CircleDot, Contrast, Feather, SlidersHorizontal, Trash2 } from "@/components/icons"
 import { Segmented } from "@/components/Segmented"
-import { useScrollFade } from "@/lib/use-scroll-fade"
 import { cn } from "@/lib/utils"
 import type { LayerKind } from "../core/modes"
 import { sizeToSlider, sliderToSize, type Tool, useTools } from "../state/tools"
@@ -19,8 +18,6 @@ export function OptionsBar({
 }) {
   const { t } = useTranslation()
   const tools = useTools()
-  const barRef = useRef<HTMLDivElement>(null)
-  const fade = useScrollFade(barRef, tool)
   const brush = tool === "eraser" ? tools.eraser : tools.brush
   const setBrush = tool === "eraser" ? tools.setEraser : tools.setBrush
   const sketch = kind === "sketch"
@@ -34,7 +31,7 @@ export function OptionsBar({
 
   return (
     <div className={cn(PANEL, "flex h-10 max-w-full min-w-0", className)}>
-      <div ref={barRef} style={fade} role="toolbar" aria-label={t("Tool options")} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto rounded-[inherit] px-1.5 [scrollbar-width:none] @md:gap-2">
+      <FadeStrip active={tool} role="toolbar" aria-label={t("Tool options")} className="my-0 flex min-w-0 flex-1 items-center gap-1.5 rounded-[inherit] px-1.5 py-0 @md:gap-2">
         {showColor ? <ColorControl color={tools.color} recent={tools.recent} onChange={tools.setColor} onEyedropper={() => tools.setTool("eyedropper")} /> : null}
         {showSize ? (
           <ValueSlider label={t("Size")} icon={<CircleDot />} value={sizeToSlider(brush.size)} min={0} max={100} step={0.5} onChange={(v) => setBrush({ size: sliderToSize(v) })} format={() => `${brush.size}`} valueText={() => t("{{size}} px", { size: brush.size })} />
@@ -57,7 +54,7 @@ export function OptionsBar({
           {kind === "mask" ? <IconButton label={t("Invert mask")} keys={[mod, "I"]} onClick={onInvert} side="bottom"><Contrast /></IconButton> : null}
           <IconButton label={kind === "mask" ? t("Clear mask") : t("Clear sketch")} keys={[mod, "X"]} onClick={onClear} disabled={!canClear} side="bottom"><Trash2 /></IconButton>
         </div>
-      </div>
+      </FadeStrip>
     </div>
   )
 }

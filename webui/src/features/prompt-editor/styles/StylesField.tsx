@@ -5,10 +5,11 @@
  * and still apply when the job runs) and the style editor.
  */
 import { Pencil, Stamp } from "@/components/icons"
-import { Suspense, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { TooltipButton } from "@/components/TooltipButton"
 import { useForm, useFormState } from "@/ui/hooks"
 import { RenderNode } from "@/ui/Renderer"
@@ -74,14 +75,14 @@ export function StylesField({ node, prompt = "prompt", negative = "negative_prom
         <Pencil />
       </TooltipButton>
       {editorMounted ? (
-        <Suspense fallback={null}>
+        <LazyBoundary resetKey={editing} errorMessage={t("The dialog could not be shown")} onError={() => { setEditorMounted(false); setEditing(false) }}>
           <StyleEditorDialog
             open={editing}
             onOpenChange={setEditing}
             currentPrompts={currentPrompts}
             initial={Array.isArray(selected) && typeof selected[0] === "string" ? selected[0] : null}
           />
-        </Suspense>
+        </LazyBoundary>
       ) : null}
     </div>
   )

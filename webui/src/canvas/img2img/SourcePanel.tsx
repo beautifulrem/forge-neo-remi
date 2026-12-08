@@ -1,9 +1,10 @@
 /** img2img Source card: mode picker tiles, compact image/mask rows, and remaining mode options. */
-import { type ReactNode, useEffect, useId, useRef, useState } from "react"
+import { type ReactNode, useEffect, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Brush, type IconComponent, Image, Images, ImageUp, PaintbrushVertical, Palette, PencilRuler, Proportions, Upload, X } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioItemBase } from "@/components/ui/radio-group"
+import { useFilePicker } from "@/components/use-file-picker"
 import { fieldErrorText } from "@/features/errors/error-text"
 import { scrollBehavior } from "@/lib/motion"
 import { cn } from "@/lib/utils"
@@ -62,7 +63,10 @@ function ImageRow({ label, id, error, emptyText, mask, onFile, onRemove, busy, e
   label: string; id: string | null; error?: string; emptyText: string; mask?: boolean; onFile: (file: File) => Promise<void> | void; onRemove: () => void; busy: boolean; extra?: (size: { width: number; height: number } | null) => ReactNode
 }) {
   const { t } = useTranslation()
-  const input = useRef<HTMLInputElement>(null)
+  const picker = useFilePicker((file) => {
+    const [img] = imageFiles([file])
+    if (img) void onFile(img)
+  }, { accept: "image/*" })
   const [size, setSize] = useState<{ id: string; width: number; height: number } | null>(null)
   const [dragging, setDragging] = useState(false)
   const errorId = useId()
@@ -95,22 +99,12 @@ function ImageRow({ label, id, error, emptyText, mask, onFile, onRemove, busy, e
       </div>
       <div className="flex shrink-0 items-center">
         {extra?.(known)}
-        <Button variant="ghost" size="icon-sm" aria-label={uploadLabel} title={uploadLabel} aria-describedby={error ? errorId : undefined} onClick={() => input.current?.click()} disabled={busy}>
+        <Button variant="ghost" size="icon-sm" aria-label={uploadLabel} title={uploadLabel} aria-describedby={error ? errorId : undefined} onClick={picker.open} disabled={busy}>
           {id ? <ImageUp /> : <Upload />}
         </Button>
         {id ? <Button variant="ghost" size="icon-sm" aria-label={t("Remove {{label}}", { label })} title={t("Remove {{label}}", { label })} onClick={onRemove}><X /></Button> : null}
       </div>
-      <input
-        ref={input}
-        type="file"
-        accept="image/*"
-        hidden
-        onChange={(e) => {
-          const [file] = imageFiles(e.target.files)
-          e.target.value = ""
-          if (file) void onFile(file)
-        }}
-      />
+      {picker.input}
     </div>
   )
 }

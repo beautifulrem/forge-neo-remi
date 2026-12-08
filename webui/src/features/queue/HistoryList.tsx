@@ -1,14 +1,13 @@
 /** Virtualized paged history of finished jobs with thumbnails, status, warnings, and actions. */
 import { useQuery } from "@tanstack/react-query"
-import { useVirtualizer } from "@tanstack/react-virtual"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import { schemaQuery } from "@/api/queries"
 import type { Job, JobStatus } from "@/api/types"
-import { CircleCheck, CircleSlash, CircleX, FileInput, ImageOff, Loader2, RotateCw, Star, Trash2, TriangleAlert } from "@/components/icons"
-import { LoadMoreStatus } from "@/components/LoadMoreStatus"
+import { CircleCheck, CircleSlash, CircleX, FileUp, ImageOff, Loader2, RotateCw, Star, Trash2, TriangleAlert } from "@/components/icons"
 import { TooltipButton } from "@/components/TooltipButton"
+import { VirtualList } from "@/components/VirtualList"
 import { Badge } from "@/components/ui/badge"
 import { jobErrorText } from "@/features/errors/error-text"
 import { cn } from "@/lib/utils"
@@ -118,7 +117,7 @@ function HistoryRow({ job, onView }: { job: Job; onView: (job: Job, index: numbe
           <Star className={cn(job.starred && "fill-star text-star")} />
         </TooltipButton>
         <TooltipButton label={t("Queue again")} disabled={!job.replayable} onClick={() => void requeue(job)}><RotateCw /></TooltipButton>
-        <TooltipButton label={t("Open in its form")} onClick={() => void openJob(job.id)}><FileInput /></TooltipButton>
+        <TooltipButton label={t("Open in its form")} onClick={() => void openJob(job.id)}><FileUp /></TooltipButton>
         <TooltipButton label={t("Remove from history")} className="hover:text-destructive" onClick={() => void removeJob(job)}><Trash2 /></TooltipButton>
       </div>
     </div>
@@ -142,46 +141,20 @@ export function HistoryList({
   onLoadMore: () => void
   onView: (job: Job, index: number) => void
 }) {
-  "use no memo"
   const { t } = useTranslation()
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
-  // oxlint-disable-next-line react/incompatible-library -- opted out of memoisation above
-  const virtualizer = useVirtualizer({
-    count: jobs.length,
-    getScrollElement: () => scroller,
-    estimateSize: () => 84,
-    overscan: 6,
-    getItemKey: (i) => jobs[i]?.id ?? i,
-  })
-  const items = virtualizer.getVirtualItems()
-  const last = items.at(-1)?.index ?? -1
-  useEffect(() => {
-    if (last >= jobs.length - 3 && hasMore && !loadingMore && !loadFailed) onLoadMore()
-  }, [last, jobs.length, hasMore, loadingMore, loadFailed, onLoadMore])
-
   return (
-    <div ref={setScroller} className="min-h-0 flex-1 overflow-y-auto">
-      <div role="list" aria-label={t("Job history")} className="relative" style={{ height: virtualizer.getTotalSize() }}>
-        {items.map((row) => {
-          const job = jobs[row.index]
-          if (!job) return null
-          return (
-            <div
-              key={row.key}
-              ref={virtualizer.measureElement}
-              data-index={row.index}
-              role="listitem"
-              aria-posinset={row.index + 1}
-              aria-setsize={total ?? (hasMore ? -1 : jobs.length)}
-              className="absolute inset-x-0 top-0 border-b border-border/70"
-              style={{ transform: `translateY(${row.start}px)` }}
-            >
-              <HistoryRow job={job} onView={onView} />
-            </div>
-          )
-        })}
-      </div>
-      <LoadMoreStatus loading={loadingMore} failed={loadFailed} onRetry={onLoadMore} />
-    </div>
+    <VirtualList
+      items={jobs}
+      estimateSize={84}
+      ariaLabel={t("Job history")}
+      total={total}
+      hasMore={hasMore}
+      loadingMore={loadingMore}
+      loadFailed={loadFailed}
+      onLoadMore={onLoadMore}
+      rowClassName="border-b border-border/70"
+      getKey={(job) => job.id}
+      renderItem={(job) => <HistoryRow job={job} onView={onView} />}
+    />
   )
 }

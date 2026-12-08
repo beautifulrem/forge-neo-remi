@@ -5,12 +5,10 @@ import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
-import { ApiError } from "@/api/http"
-import { useLoadFailure } from "@/api/load-failure"
 import { keys, queryClient, workersQuery } from "@/api/queries"
 import type { ExtensionDiagnosticItem, WorkersResponse } from "@/api/types"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
-import { LoadFailed, SkeletonRows } from "@/components/LoadFailed"
+import { QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -76,7 +74,6 @@ export function DiagnosticsView() {
   const filter = (DIAG_FILTERS.some((f) => f.id === params.filter) ? params.filter : "all") as DiagFilter
 
   const diag = useQuery(extensionDiagnosticsQuery)
-  const failure = useLoadFailure(diag)
   const workers = useQuery(workersQuery)
   const restart = useActionMutation({
     mutationFn: (workerId: string) => api.workers.restart(workerId),
@@ -209,17 +206,17 @@ export function DiagnosticsView() {
           <SearchInput value={search} onValueChange={setSearch} placeholder={t("Filter diagnostics…")} aria-label={t("Filter diagnostics…")} wrapperClassName="ml-auto min-w-44 flex-1 sm:max-w-56 sm:flex-initial" />
         </div>
 
-        {failure && failure.error instanceof ApiError && failure.error.status === 404 ? (
-          <p className="py-2 text-sm text-muted-foreground">{t("Diagnostics unavailable on this server.")}</p>
-        ) : failure ? (
-          <LoadFailed error={failure.error} retrying={failure.retrying} onRetry={() => void diag.refetch()} className="py-2" />
-        ) : diag.isPending ? (
-          <SkeletonRows count={4} rowClassName="h-10 w-full" className="py-2" />
-        ) : !items.length ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">{t("No extension diagnostics match.")}</p>
-        ) : (
-          <ul className="divide-y divide-border/70">
-            {items.map((item) => {
+        <QueryState
+          query={diag}
+          className="py-2"
+          notFoundFallback={<p className="py-2 text-sm text-muted-foreground">{t("Diagnostics unavailable on this server.")}</p>}
+          loading={<SkeletonRows count={4} rowClassName="h-10 w-full" className="py-2" />}
+          isEmpty={!items.length}
+          empty={<p className="py-8 text-center text-sm text-muted-foreground">{t("No extension diagnostics match.")}</p>}
+        >
+          {() => (
+            <ul className="divide-y divide-border/70">
+              {items.map((item) => {
               const totalErrors = (item.hook_errors ?? 0) + (item.action_errors ?? 0) + (item.action_timeouts ?? 0)
               const disabledScripts = (item.disabled_scripts ?? [])
                 .map((s) => {
@@ -271,7 +268,8 @@ export function DiagnosticsView() {
               )
             })}
           </ul>
-        )}
+          )}
+        </QueryState>
       </section>
     </div>
   )

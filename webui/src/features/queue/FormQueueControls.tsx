@@ -9,9 +9,9 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { FormTab } from "@/api/types"
 import { formatShortcut } from "@/app/commands"
+import { TooltipButton } from "@/components/TooltipButton"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { cancelEdit, enqueueForm, saveEdit, useQueueEdit } from "./edit-session"
 
@@ -20,29 +20,25 @@ export function EnqueueButton({ tab, className, size = "icon-lg" }: { tab: FormT
   const [busy, setBusy] = useState(false)
   const label = t("Add to queue")
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="outline"
-            size={size}
-            className={cn(size === "icon-lg" && "size-11", className)}
-            aria-label={label}
-            disabled={busy}
-            onClick={() => {
-              setBusy(true)
-              void enqueueForm(tab).finally(() => setBusy(false))
-            }}
-          />
-        }
-      >
-        {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ListPlus />}
-      </TooltipTrigger>
-      <TooltipContent>
-        {t("Add to queue: runs after the queued jobs, results go to the gallery")}
-        <Kbd className="ml-1.5">{formatShortcut("Mod+Shift+Enter")}</Kbd>
-      </TooltipContent>
-    </Tooltip>
+    <TooltipButton
+      label={label}
+      tooltip={
+        <>
+          {t("Add to queue: runs after the queued jobs, results go to the gallery")}
+          <Kbd className="ml-1.5">{formatShortcut("Mod+Shift+Enter")}</Kbd>
+        </>
+      }
+      variant="outline"
+      size={size}
+      className={cn(size === "icon-lg" && "size-11", className)}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true)
+        void enqueueForm(tab).finally(() => setBusy(false))
+      }}
+    >
+      {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ListPlus />}
+    </TooltipButton>
   )
 }
 

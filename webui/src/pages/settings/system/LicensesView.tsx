@@ -6,9 +6,8 @@ import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import type { components } from "@/api/gen/schema"
 import { request, ROOT } from "@/api/http"
-import { useLoadFailure } from "@/api/load-failure"
 import { useSession } from "@/api/session"
-import { LoadFailed, QueryState, SkeletonRows } from "@/components/LoadFailed"
+import { QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
@@ -28,16 +27,18 @@ function LicenseText({ url }: { url: string }) {
     staleTime: Infinity,
     retry: 1,
   })
-  const failure = useLoadFailure(text)
-  if (failure) {
-    return (
-      <LoadFailed error={failure.error} retrying={failure.retrying} message={t("Could not load the license text.")} onRetry={() => void text.refetch()} className="pt-1 pb-0">
-        <a href={url} target="_blank" rel="noreferrer noopener" className="text-primary underline-offset-2 hover:underline">{t("Open it on the web")}</a>
-      </LoadFailed>
-    )
-  }
-  if (text.data === undefined) return <Skeleton className="mt-1 h-24" />
-  return <pre className="mt-1 max-h-96 overflow-auto rounded-md bg-muted/50 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap">{text.data}</pre>
+  return (
+    <QueryState
+      query={text}
+      isLoading={text.data === undefined}
+      loading={<Skeleton className="mt-1 h-24" />}
+      message={t("Could not load the license text.")}
+      className="pt-1 pb-0"
+      errorExtra={<a href={url} target="_blank" rel="noreferrer noopener" className="text-primary underline-offset-2 hover:underline">{t("Open it on the web")}</a>}
+    >
+      {() => <pre className="mt-1 max-h-96 overflow-auto rounded-md bg-muted/50 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap">{text.data}</pre>}
+    </QueryState>
+  )
 }
 
 function LicenseEntry({ entry, depth }: { entry: Entry; depth: number }) {
