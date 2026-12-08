@@ -23,8 +23,8 @@ import { useIsDesktop } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
 import { CompareSlider } from "@/features/compare/CompareSlider"
 import { jobErrorText } from "@/features/errors/error-text"
-import { type ExtrasResult, interruptExtras, runExtras, useExtrasRuns, wireExtrasRuns } from "@/features/extras/run"
-import type { ResultItem } from "@/features/gallery/session-store"
+import { interruptExtras, runExtras, useExtrasRuns, wireExtrasRuns } from "@/features/extras/run"
+import { jobOutputsAsItems } from "@/features/gallery/session-store"
 import { formatEta } from "@/features/progress/effects"
 import { enqueueForm } from "@/features/queue/edit-session"
 import { EnqueueButton, QueueEditBanner } from "@/features/queue/FormQueueControls"
@@ -136,28 +136,12 @@ function RunBar() {
   )
 }
 
-function asItems(result: ExtrasResult): ResultItem[] {
-  return result.outputs
-    .filter((output) => (output.kind ?? "image") === "image")
-    .map((output, index) => ({
-      key: `${result.jobId}:${index}`,
-      fileId: output.id,
-      jobId: result.jobId,
-      tab: "extras",
-      index,
-      infotext: output.infotext ?? result.info,
-      width: output.width ?? undefined,
-      height: output.height ?? undefined,
-      createdAt: result.at,
-    }))
-}
-
 function ResultStage() {
   const { t, i18n } = useTranslation()
   const results = useExtrasRuns((s) => s.results)
   const selected = useExtrasRuns((s) => s.selected)
   const result = (selected ? results.find((item) => item.jobId === selected) : undefined) ?? results[0] ?? null
-  const items = result ? asItems(result) : []
+  const items = result ? jobOutputsAsItems(result.jobId, "extras", result.outputs, result.info, result.at) : []
   const [current, setCurrent] = useState<string | null>(null)
   const item = items.find((entry) => entry.key === current) ?? items[0] ?? null
   const thumbRefs = useRef<(HTMLButtonElement | null)[]>([])

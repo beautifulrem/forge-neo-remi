@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import type { NetworkItem, NetworkKind } from "@/api/types"
 import { formatBytes } from "@/features/model-bar/model-options"
+import { formatDate } from "@/lib/format"
 import { useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
 import { isEditable, KIND_ICON, type MenuAnchor, thumbWidth, useArchLabel } from "./actions"
@@ -155,7 +156,7 @@ function CardView({ item, kind, id, index, active, cursor, mismatch, width, onAp
 function RowView({ item, kind, id, index, active, cursor, mismatch, onApply, onAction }: CardProps) {
   const { i18n } = useTranslation()
   const archLabel = useArchLabel()
-  const date = item.mtime ? new Date(item.mtime * 1000).toLocaleDateString(i18n.language, { year: "numeric", month: "short", day: "numeric" }) : ""
+  const date = item.mtime ? formatDate(new Date(item.mtime * 1000).toISOString(), i18n.language) : ""
   return (
     <div role="none" data-cursor={cursor || undefined} className="group/row relative size-full">
       <div

@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { serverText } from "@/features/errors/error-text"
 import { cn } from "@/lib/utils"
-import { formatMemMb, WORKER_STATE_LABELS, workersSummary } from "./model-badges"
+import { formatMemMb, vramUsage, WORKER_STATE_LABELS, workersSummary } from "./model-badges"
 
 const MODE_LABELS: Record<string, string> = {
   inprocess: "In-process",
@@ -77,10 +77,7 @@ export function WorkerHealthPill({ className }: { className?: string }) {
               {data!.workers.map((worker) => {
                 const totalGb = formatMemMb(worker.vram_total_mb, { alwaysGb: true })
                 const freeGb = formatMemMb(worker.vram_free_mb, { alwaysGb: true })
-                const usedRatio =
-                  worker.vram_total_mb && worker.vram_free_mb != null
-                    ? Math.min(1, Math.max(0, (worker.vram_total_mb - worker.vram_free_mb) / worker.vram_total_mb))
-                    : null
+                const usedRatio = vramUsage(worker)?.ratio ?? null
                 return (
                   <li key={worker.worker_id} className="flex flex-col gap-1 border-t border-border/60 pt-2 first:border-t-0 first:pt-0">
                     <div className="flex items-center gap-1.5 text-xs">

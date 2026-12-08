@@ -36,6 +36,29 @@ type SessionState = {
 
 export const resultKey = (jobId: string, index: number) => `${jobId}:${index}`
 
+/** Maps a job's image outputs into lightbox-ready `ResultItem` entries. */
+export function jobOutputsAsItems(
+  jobId: string,
+  tab: FormTab,
+  outputs: readonly JobOutput[],
+  fallbackInfotext: string | null | undefined,
+  createdAt: number,
+): ResultItem[] {
+  return outputs
+    .filter((o) => (o.kind ?? "image") === "image")
+    .map((o, index) => ({
+      key: resultKey(jobId, index),
+      fileId: o.id,
+      jobId,
+      tab,
+      index,
+      infotext: o.infotext ?? fallbackInfotext ?? null,
+      width: o.width ?? undefined,
+      height: o.height ?? undefined,
+      createdAt,
+    }))
+}
+
 export const useSession = create<SessionState>()(
   persist(
     (set) => ({

@@ -1,4 +1,4 @@
-/** Shared keyboard predicates and roving/grid/slider index navigation helpers. */
+/** Shared keyboard predicates and roving/grid index navigation helpers. */
 
 /** Whether a key event comes from an editable text control (global shortcuts stay out of typing). */
 export function isTyping(target: EventTarget | null): boolean {
@@ -35,19 +35,6 @@ export function gridNavIndex(key: string, index: number, count: number, columns:
     case "ArrowUp": return Math.max(0, index - cols)
     case Home: return 0
     case End: return count - 1
-    default: return null
-  }
-}
-
-/** Numeric delta for slider/range keyboard keys (`null` if unhandled). */
-export function sliderKeyDelta(key: string, step: number, pageStep = step * 10): number | null {
-  switch (key) {
-    case "ArrowRight":
-    case "ArrowUp": return step
-    case "ArrowLeft":
-    case "ArrowDown": return -step
-    case "PageUp": return pageStep
-    case "PageDown": return -pageStep
     default: return null
   }
 }

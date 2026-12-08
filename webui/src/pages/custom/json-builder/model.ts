@@ -171,11 +171,15 @@ const SUMMARY_FIELDS = new Set(["caption", "meta", "canvas", "palette"])
 const ITEM_FIELDS = new Set(["label", "caption", "bbox", "text", "tags", "palette"])
 const ITEM_REQUIRED = new Set(["label", "caption", "bbox"])
 
-function centeredBox(box: unknown, width: number, height: number, location: string): number[] {
+function validBox(box: unknown, location: string): Box {
   check(Array.isArray(box) && box.length === 4, "{{location}} must be [x1,y1,x2,y2]", { location })
   checkFiniteNumbers(box, location)
-  const [x1, y1, x2, y2] = box
-  check(x1 < x2 && y1 < y2, "{{location}} must have positive width and height", { location })
+  check(box[0] < box[2] && box[1] < box[3], "{{location}} must have positive width and height", { location })
+  return box as Box
+}
+
+function centeredBox(box: unknown, width: number, height: number, location: string): number[] {
+  const [x1, y1, x2, y2] = validBox(box, location)
   check(0 <= x1 && x2 <= width && 0 <= y1 && y2 <= height, "{{location}} exceeds the {{width}}x{{height}} canvas", { location, width, height })
   const hw = Math.floor(width / 2)
   const hh = Math.floor(height / 2)
@@ -263,10 +267,7 @@ function normalizeDraft(value: unknown): LayoutDraft {
     check(isObject(item), "{{location}} must be an object", { location: loc })
     check((LABELS as readonly unknown[]).includes(item.label), "{{location}} must be object, character or text", { location: `${loc}.label` })
     nonemptyText(item.caption, `${loc}.caption`)
-    const box = item.bbox
-    check(Array.isArray(box) && box.length === 4, "{{location}} must be [x1,y1,x2,y2]", { location: `${loc}.bbox` })
-    checkFiniteNumbers(box, `${loc}.bbox`)
-    check(box[0] < box[2] && box[1] < box[3], "{{location}} must have positive width and height", { location: `${loc}.bbox` })
+    const box = validBox(item.bbox, `${loc}.bbox`)
     const clean: LayoutDraft["items"][number] = { label: item.label as Label, caption: item.caption, bbox: [...box] as Box }
     if (item.label === "text") {
       nonemptyText(item.text, `${loc}.text`)

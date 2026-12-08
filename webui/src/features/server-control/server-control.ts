@@ -10,10 +10,12 @@
  * Pure state machine + an effect runner, so tests drive it with a fake clock
  * and ping.
  */
+import { toast } from "sonner"
 import { create } from "zustand"
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
 import { errorText } from "@/features/errors/error-text"
+import { t } from "@/i18n"
 import { askBeforeLeaving, leaveWithoutAsking, unsavedTotal } from "./unsaved"
 
 export type ServerCommand = "reload" | "restart"
@@ -190,4 +192,12 @@ export function cancelServerCommand() {
 export function runServerCommandAfterApply(command: ServerCommand) {
   if (unsavedTotal() > 0) requestServerCommand(command)
   else void runServerCommand(command)
+}
+
+/** Success toast with a one-click "Reload UI" action. */
+export function toastReload(message: string, description?: string) {
+  toast.success(message, {
+    ...(description ? { description } : {}),
+    action: { label: t("Reload UI"), onClick: () => requestServerCommand("reload") },
+  })
 }

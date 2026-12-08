@@ -1,10 +1,20 @@
 /** PNG Info tables: parsed parameters, every metadata entry by group, and the PNG chunk list. */
+// oxlint-disable react/only-export-components -- table components and their entry grouper
 import { useTranslation } from "react-i18next"
 import type { ImageMetadata, MetadataEntry } from "@/api/types"
 import { CopyButton } from "@/components/CopyButton"
 import { cn } from "@/lib/utils"
 import { infotextKeyLabel } from "@/features/infotext/display"
-import { groupEntries } from "./group"
+
+export function groupEntries(entries: readonly MetadataEntry[]): [string, MetadataEntry[]][] {
+  const groups = new Map<string, MetadataEntry[]>()
+  for (const entry of entries) {
+    const list = groups.get(entry.group) ?? []
+    list.push(entry)
+    groups.set(entry.group, list)
+  }
+  return [...groups]
+}
 
 /** `label`: what the key column shows (a translated infotext key); the raw key is its tooltip. */
 function Rows({ rows, caption, empty }: { rows: { key: string; label?: string; value: string; kind?: string }[]; caption: string; empty?: string }) {

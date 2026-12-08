@@ -21,7 +21,7 @@ import { FIELD_BUTTON_CLASS, OptionSelect } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Toggle } from "@/components/ui/toggle"
-import type { ResultItem } from "@/features/gallery/session-store"
+import { jobOutputsAsItems, type ResultItem } from "@/features/gallery/session-store"
 import { HistoryList } from "@/features/queue/HistoryList"
 import { ImportDialog } from "@/features/queue/ImportDialog"
 import { PendingList } from "@/features/queue/PendingList"
@@ -163,19 +163,7 @@ export default function QueuePage({ route }: { route?: Route } = {}) {
   const paused = status?.paused ?? false
 
   const view = (job: Job, index: number) => {
-    const items = job.outputs
-      .filter((o) => (o.kind ?? "image") === "image")
-      .map<ResultItem>((o, pos) => ({
-        key: `${job.id}:${pos}`,
-        fileId: o.id,
-        jobId: job.id,
-        tab: job.tab,
-        index: pos,
-        infotext: o.infotext ?? job.infotext ?? null,
-        width: o.width ?? undefined,
-        height: o.height ?? undefined,
-        createdAt: Date.parse(job.created_at) || 0,
-      }))
+    const items = jobOutputsAsItems(job.id, job.tab, job.outputs, job.infotext, Date.parse(job.created_at) || 0)
     if (items[index]) setViewing({ items, current: items[index].key, tab: job.tab })
   }
 

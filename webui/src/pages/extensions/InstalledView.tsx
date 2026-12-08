@@ -18,7 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Progress } from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
-import { requestServerCommand, runServerCommandAfterApply } from "@/features/server-control/server-control"
+import { runServerCommandAfterApply, toastReload } from "@/features/server-control/server-control"
 import { useUnsaved } from "@/features/server-control/unsaved"
 import { useActionMutation } from "@/lib/use-action-mutation"
 import { usePinnedBar } from "@/lib/use-pinned-bar"
@@ -148,7 +148,7 @@ export function InstalledView() {
     mutationFn: (value: "none" | "extra" | "all") => api.extensions.configure({ disable_all: value }),
     onSuccess: (data) => {
       queryClient.setQueryData(extensionKeys.installed, data)
-      toast.success(t("Saved. Reload the UI to apply it."), { action: { label: t("Reload UI"), onClick: () => requestServerCommand("reload") } })
+      toastReload(t("Saved. Reload the UI to apply it."))
     },
     error: t("Could not save"),
     formatError: formatErr,
@@ -175,10 +175,7 @@ export function InstalledView() {
   const uninstall = useActionMutation({
     mutationFn: (name: string) => api.extensions.uninstall(name),
     onSuccess: (_d, name) => {
-      toast.success(t("{{name}} was uninstalled", { name }), {
-        description: t("Reload the UI to unload its scripts."),
-        action: { label: t("Reload UI"), onClick: () => requestServerCommand("reload") },
-      })
+      toastReload(t("{{name}} was uninstalled", { name }), t("Reload the UI to unload its scripts."))
       setUninstalling(null)
     },
     error: t("Could not uninstall"),

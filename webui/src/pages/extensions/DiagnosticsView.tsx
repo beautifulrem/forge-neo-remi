@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
 import { serverText } from "@/features/errors/error-text"
-import { formatMemMb, WORKER_STATE_LABELS } from "@/features/model-bar/model-badges"
+import { formatMemMb, vramUsage, WORKER_STATE_LABELS } from "@/features/model-bar/model-badges"
 import { i18n } from "@/i18n"
 import { useActionMutation } from "@/lib/use-action-mutation"
 import { cn } from "@/lib/utils"
@@ -131,8 +131,8 @@ export function DiagnosticsView() {
               <p className="py-2 text-sm text-muted-foreground">{t("No workers reported")}</p>
             ) : (
               workers.data.workers.map((w) => {
-                const usedMb = w.vram_total_mb != null && w.vram_free_mb != null ? Math.max(0, w.vram_total_mb - w.vram_free_mb) : null
-                const usedPct = usedMb != null && w.vram_total_mb ? Math.min(100, (usedMb / w.vram_total_mb) * 100) : null
+                const vram = vramUsage(w)
+                const usedPct = vram ? vram.ratio * 100 : null
                 const isInProc = workers.data.mode === "inprocess" || w.backend === "inprocess"
                 const stateKey = WORKER_STATE_LABELS[w.state.toLowerCase()]
                 return (
@@ -159,7 +159,7 @@ export function DiagnosticsView() {
                         <Kv label={t("Jobs completed")}><span className="font-mono text-foreground">{w.jobs_completed}</span></Kv>
                         <Kv label={t("Failed")}><span className={cn("font-mono", w.jobs_failed > 0 ? "text-destructive" : "text-foreground")}>{w.jobs_failed}</span></Kv>
                         <Kv label={t("Restarts")}><span className="font-mono text-foreground">{w.restarts}</span></Kv>
-                        {usedMb != null && w.vram_total_mb != null ? <Kv label={t("VRAM")} className="font-mono text-foreground sm:ml-auto">{formatMb(usedMb)} / {formatMb(w.vram_total_mb)}</Kv> : null}
+                        {vram ? <Kv label={t("VRAM")} className="font-mono text-foreground sm:ml-auto">{formatMb(vram.usedMb)} / {formatMb(vram.totalMb)}</Kv> : null}
                       </div>
                       {usedPct != null ? (
                         <div role="progressbar" aria-label={t("VRAM")} aria-valuenow={Math.round(usedPct)} aria-valuemin={0} aria-valuemax={100} className="h-0.5 w-full overflow-hidden rounded-full bg-[var(--slider-groove)]">

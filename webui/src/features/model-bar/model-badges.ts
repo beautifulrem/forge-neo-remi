@@ -126,3 +126,9 @@ export function formatMemMb(mb: number | null | undefined, { alwaysGb = false }:
   if (typeof mb !== "number" || !Number.isFinite(mb) || (alwaysGb && mb <= 0)) return null
   return alwaysGb || mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`
 }
+
+export function vramUsage(w: Pick<WorkerInfo, "vram_total_mb" | "vram_free_mb">): { usedMb: number; totalMb: number; ratio: number } | null {
+  if (w.vram_total_mb == null || w.vram_free_mb == null || w.vram_total_mb <= 0) return null
+  const usedMb = Math.max(0, w.vram_total_mb - w.vram_free_mb)
+  return { usedMb, totalMb: w.vram_total_mb, ratio: Math.min(1, usedMb / w.vram_total_mb) }
+}

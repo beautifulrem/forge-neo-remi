@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input"
 import { FIELD_BUTTON_CLASS, OptionSelect } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
-import { requestServerCommand } from "@/features/server-control/server-control"
+import { toastReload } from "@/features/server-control/server-control"
 import { VirtualList } from "@/components/VirtualList"
 import { useActionMutation } from "@/lib/use-action-mutation"
 import { cn } from "@/lib/utils"
@@ -78,10 +78,7 @@ function IndexList({ items, tags, access, onClearFilters }: { items: IndexEntry[
         data ? { ...data, items: data.items.map((it) => (it.url === entry.url ? { ...it, installed: true } : it)) } : data,
       )
       void queryClient.invalidateQueries({ queryKey: extensionKeys.installed })
-      toast.success(t("{{name}} is installed", { name: info.name }), {
-        description: t("Reload the UI to load it."),
-        action: { label: t("Reload UI"), onClick: () => requestServerCommand("reload") },
-      })
+      toastReload(t("{{name}} is installed", { name: info.name }), t("Reload the UI to load it."))
     } catch (err) {
       toast.error(t("Could not install {{name}}", { name: entry.name }), { description: adminErrorMessage(err, t) })
     } finally {
