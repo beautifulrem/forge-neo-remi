@@ -16,7 +16,7 @@ Covers the full Z-Image family (6B Apache-2.0):
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import torch
 
@@ -67,12 +67,15 @@ def is_diffusers_zimage_transformer(state_dict: Mapping[str, torch.Tensor]) -> b
     return has_split_attn or has_diffusers_embed
 
 
-def convert_diffusers_zimage_transformer(state_dict: Mapping[str, torch.Tensor], output_prefix: str = "") -> dict[str, torch.Tensor]:
-    """Convert Diffusers / Unsloth ``ZImageTransformer2DModel`` keys (including
-    quantized sidecars such as ``.weight_scale`` and ``.comfy_quant``) into
-    Forge's native ``NextDiT`` state dict layout."""
+def normalize_zimage_attention_keys(
+    raw: Mapping[str, torch.Tensor],
+    *,
+    prefix_rewrites: Sequence[tuple[str, str]] = (),
+    output_prefix: str = "",
+) -> dict[str, torch.Tensor]:
+    """Normalize Diffusers/Fun Z-Image attention keys (fusing ``to_q/to_k/to_v`` -> ``qkv``,
+    preserving quantized sidecars, and renaming ``to_out.0`` / ``norm_q`` / ``norm_k``)."""
 
-    raw = {_strip_prefix(k): v for k, v in state_dict.items()}
     out: dict[str, torch.Tensor] = {}
     consumed: set[str] = set()
 
@@ -93,7 +96,6 @@ def convert_diffusers_zimage_transformer(state_dict: Mapping[str, torch.Tensor],
                 elif val.ndim >= 1 and val.shape[1:] == raw[k_key].shape[1:] == raw[v_key].shape[1:]:
                     out[f"{output_prefix}{dst}"] = torch.cat([val, raw[k_key], raw[v_key]], dim=0)
                 else:
-                    # Per-tensor scalar scales: keep max scale safely or preserve tensor
                     out[f"{output_prefix}{dst}"] = torch.maximum(torch.maximum(val, raw[k_key]), raw[v_key])
                 continue
         if ".attention.to_k." in key or ".attention.to_v." in key:
@@ -102,11 +104,11 @@ def convert_diffusers_zimage_transformer(state_dict: Mapping[str, torch.Tensor],
                 continue
 
         mapped = key
-        if mapped.startswith("all_x_embedder.2-1."):
-            mapped = "x_embedder." + mapped[len("all_x_embedder.2-1.") :]
-        elif mapped.startswith("all_final_layer.2-1."):
-            mapped = "final_layer." + mapped[len("all_final_layer.2-1.") :]
-        elif ".attention.to_out.0." in mapped:
+        for old_prefix, new_prefix in prefix_rewrites:
+            if mapped.startswith(old_prefix):
+                mapped = new_prefix + mapped[len(old_prefix) :]
+                break
+        if ".attention.to_out.0." in mapped:
             mapped = mapped.replace(".attention.to_out.0.", ".attention.out.")
         elif ".attention.norm_q." in mapped:
             mapped = mapped.replace(".attention.norm_q.", ".attention.q_norm.")
@@ -116,6 +118,19 @@ def convert_diffusers_zimage_transformer(state_dict: Mapping[str, torch.Tensor],
         out[f"{output_prefix}{mapped}"] = val
 
     return out
+
+
+def convert_diffusers_zimage_transformer(state_dict: Mapping[str, torch.Tensor], output_prefix: str = "") -> dict[str, torch.Tensor]:
+    """Convert Diffusers / Unsloth ``ZImageTransformer2DModel`` keys (including
+    quantized sidecars such as ``.weight_scale`` and ``.comfy_quant``) into
+    Forge's native ``NextDiT`` state dict layout."""
+
+    raw = {_strip_prefix(k): v for k, v in state_dict.items()}
+    return normalize_zimage_attention_keys(
+        raw,
+        prefix_rewrites=(("all_x_embedder.2-1.", "x_embedder."), ("all_final_layer.2-1.", "final_layer.")),
+        output_prefix=output_prefix,
+    )
 
 
 # region Diffusers & sharded directory loaders

@@ -22,6 +22,7 @@ from backend.nn.anima_diffusers import (
     diffusers_primary_file,
     normalize_qwen_vl_key,
     register_dit_lora_key,
+    register_fused_dit_lora_slices,
     register_split_dit_lora_key,
 )
 from backend.nn.dit_registry import (  # noqa: F401 -- backward-compat re-export
@@ -99,18 +100,14 @@ def moss_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
         register_dit_lora_key(key_map, bare, k)
 
         if bare.endswith(".proj.qkv"):
-            third = int(sd[k].shape[0]) // 3
             stem = bare[: -len(".qkv")]
-            for i, proj in enumerate(("q", "k", "v")):
-                register_dit_lora_key(key_map, f"{stem}.{proj}", (k, (0, i * third, third)))
+            register_fused_dit_lora_slices(key_map, k, int(sd[k].shape[0]), (f"{stem}.q", f"{stem}.k", f"{stem}.v"))
         elif bare.endswith(".proj.q"):
             prefix = k[: -len(".q.weight")]
             register_split_dit_lora_key(key_map, sd, f"{bare[: -len('.q')]}.qkv", (k, f"{prefix}.k.weight", f"{prefix}.v.weight"))
         elif bare.endswith(".proj.ffn_up_gate"):
-            half = int(sd[k].shape[0]) // 2
             stem = bare[: -len(".ffn_up_gate")]
-            register_dit_lora_key(key_map, f"{stem}.ffn_up", (k, (0, 0, half)))
-            register_dit_lora_key(key_map, f"{stem}.ffn_gate", (k, (0, half, half)))
+            register_fused_dit_lora_slices(key_map, k, int(sd[k].shape[0]), (f"{stem}.ffn_up", f"{stem}.ffn_gate"))
 
     return key_map
 

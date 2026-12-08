@@ -545,7 +545,10 @@ def test_the_upstream_hooks_are_in_place():
     for needle in ('"SD3Transformer2DModel"', 'model_type = "sd3"', "detect_sd3_variant", "optional_components", "dynamic_args.sd3 ="):
         assert needle in src, needle
     lora_src = (REPO / "modules_forge" / "packages" / "comfy" / "lora.py").read_text(encoding="utf-8")
-    assert "sd3_lora_key_map" in lora_src
+    assert "lora_key_map_for_model" in lora_src
+    from backend.nn.dit_registry import get_dit_capability
+
+    assert get_dit_capability("sd3").lora_key_map is not None
     slg_src = (REPO / "modules" / "processing_scripts" / "slg.py").read_text(encoding="utf-8")
     assert "apply_sd3" in slg_src
 

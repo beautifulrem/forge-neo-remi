@@ -575,40 +575,12 @@ def normalize_zimage_control_state_dict(state_dict: Mapping[str, torch.Tensor]) 
     """Normalize Diffusers/Fun ``Z-Image-Turbo-Fun-Controlnet-Union`` keys to
     :class:`ZImageFunControlNet` layout (including fusing ``to_q/to_k/to_v`` -> ``qkv``)."""
 
-    raw = strip_control_prefix(state_dict)
-    out: dict[str, torch.Tensor] = {}
-    skip: set[str] = set()
+    from backend.nn.zimage_diffusers import normalize_zimage_attention_keys
 
-    for k, v in raw.items():
-        if k in skip:
-            continue
-        nk = k
-        if nk.startswith("control_all_x_embedder.2-1."):
-            nk = "control_img_in." + nk[len("control_all_x_embedder.2-1.") :]
-        elif nk.startswith("control_x_embedder."):
-            nk = "control_img_in." + nk[len("control_x_embedder.") :]
-
-        if ".attention.to_q." in nk:
-            k_key = k.replace(".attention.to_q.", ".attention.to_k.")
-            v_key = k.replace(".attention.to_q.", ".attention.to_v.")
-            if k_key in raw and v_key in raw:
-                skip.add(k_key)
-                skip.add(v_key)
-                nk = nk.replace(".attention.to_q.", ".attention.qkv.")
-                v = torch.cat([v, raw[k_key], raw[v_key]], dim=0)
-        elif ".attention.to_k." in nk or ".attention.to_v." in nk:
-            q_key = k.replace(".attention.to_k.", ".attention.to_q.").replace(".attention.to_v.", ".attention.to_q.")
-            if q_key in raw:
-                continue
-        elif ".attention.to_out.0." in nk:
-            nk = nk.replace(".attention.to_out.0.", ".attention.out.")
-        elif ".attention.norm_q." in nk:
-            nk = nk.replace(".attention.norm_q.", ".attention.q_norm.")
-        elif ".attention.norm_k." in nk:
-            nk = nk.replace(".attention.norm_k.", ".attention.k_norm.")
-
-        out[nk] = v
-
+    out = normalize_zimage_attention_keys(
+        strip_control_prefix(state_dict),
+        prefix_rewrites=(("control_all_x_embedder.2-1.", "control_img_in."), ("control_x_embedder.", "control_img_in.")),
+    )
     return _normalize_control_block_sd(out)
 
 

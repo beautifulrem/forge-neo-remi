@@ -166,11 +166,10 @@ def _load_vae_component(cls_name: str, config_path: str, state_dict: dict) -> to
         config.update({"dim": int(state_dict["encoder.conv1.weight"].shape[0]), "dec_dim": int(state_dict["decoder.head.0.gamma"].shape[0]), "z_dim": 64, "dim_mult": [1, 2, 4, 8, 8], "num_res_blocks": 2, "attn_scales": [], "temporal_downsample": [False, True, True, True], "dropout": 0.0, "image_channels": int(state_dict["decoder.head.2.weight"].shape[0]), "patch_size": 1, "temporal_kernel": 1})
         dtype = memory_management.vae_dtype(allowed_dtypes=wan_dtypes)
     elif cls_name == "AutoencoderKLWan" and (raw_cfg := read_arbitrary_config(config_path)).get("z_dim") == 48:  # Remi: Bria FIBO, the Wan 2.2 VAE
-        from backend.nn.qwen21_diffusers import convert_diffusers_qwen21_vae, is_diffusers_qwen21_vae
+        from backend.nn.qwen21_diffusers import maybe_convert_qwen21_vae
         from backend.nn.qwen21_vae import Wan22VAE as vae_cls
 
-        if is_diffusers_qwen21_vae(state_dict):
-            state_dict = convert_diffusers_qwen21_vae(state_dict)
+        state_dict = maybe_convert_qwen21_vae(state_dict)
         patch = int(raw_cfg.get("patch_size", 2))
         config = {"dim": int(raw_cfg["base_dim"]), "dec_dim": int(raw_cfg["decoder_base_dim"]), "z_dim": 48, "dim_mult": list(raw_cfg["dim_mult"]), "num_res_blocks": int(raw_cfg["num_res_blocks"]), "attn_scales": list(raw_cfg["attn_scales"]), "temporal_downsample": list(raw_cfg["temperal_downsample"]), "dropout": 0.0, "image_channels": int(raw_cfg["in_channels"]) // (patch * patch), "patch_size": patch, "temporal_kernel": 3}
         dtype = memory_management.vae_dtype(allowed_dtypes=wan_dtypes)
@@ -267,21 +266,22 @@ def _load_anima_qwen35(state_dict: dict, cls_name: str) -> torch.nn.Module:
 def _load_dit_component(guess, cls_name: str, state_dict: dict, state_dict_dtype) -> torch.nn.Module:
     assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have model state dict!"
     pre_func: Callable[[torch.nn.Module], torch.nn.Module] = lambda mdl: mdl
+    unet_config = guess.unet_config.copy()
 
     if cls_name in ("FluxTransformer2DModel", "Flux2Transformer2DModel") and guess.nunchaku:
         from backend.nn.svdq import SVDQFluxTransformer2DModel
 
         model_loader = SVDQFluxTransformer2DModel
     elif cls_name == "QwenImageTransformer2DModel" and guess.nunchaku:
-        guess.unet_config.pop("filename")
+        unet_config.pop("filename", None)
         from backend.nn.svdq import NunchakuQwenImageTransformer2DModel
 
         model_loader = lambda c: NunchakuQwenImageTransformer2DModel(**c)
     else:
         if cls_name in ("Lumina2Transformer2DModel", "ZImageTransformer2DModel") and guess.nunchaku:
-            guess.unet_config.pop("filename")
-            precision = guess.unet_config.pop("precision")
-            rank = guess.unet_config.pop("rank")
+            unet_config.pop("filename", None)
+            precision = unet_config.pop("precision")
+            rank = unet_config.pop("rank")
             from backend.nn.svdq import patch_nunchaku_zimage
 
             pre_func = partial(patch_nunchaku_zimage, precision=precision, rank=rank)
@@ -290,7 +290,6 @@ def _load_dit_component(guess, cls_name: str, state_dict: dict, state_dict_dtype
 
     load_device = memory_management.get_torch_device()
     offload_device = memory_management.unet_offload_device()
-    unet_config = guess.unet_config.copy()
     state_dict_parameters = utils.calculate_parameters(state_dict)
     quant_config = "nunchaku" if guess.nunchaku else detect_quantization(state_dict, is_unet=True)
     override_dtype = backend.args.dynamic_args.forge_unet_storage_dtype
@@ -450,7 +449,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                 from backend.nn.svdq import SVDQ_AVAILABLE, SVDQT5
 
                 if not SVDQ_AVAILABLE:
-                    raise UnsupportedModelError(f"{os.path.basename(filename)}: the Nunchaku (AWQ INT4) T5 needs the nunchaku package; relaunch with --nunchaku")
+                    raise UnsupportedModelError(f"{os.path.basename(filename)}: the Nunchaku (AWQ INT4) T5 needs the nunchaku package; {nunchaku_install_hint()}")
                 logger.info("Using Nunchaku T5XXL")
                 return SVDQT5(filename)
             from backend.nn.t5 import IntegratedT5
@@ -522,29 +521,12 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
 
         asd = gguf_remapping(asd, metadata)
 
-    from backend.nn.anima_diffusers import convert_diffusers_wan_vae, is_diffusers_anima_text_conditioner, is_diffusers_wan_vae
+    from backend.nn.anima_diffusers import is_diffusers_anima_text_conditioner, normalize_diffusers_vae_sd, prefix_anima_adapter_key
     from backend.nn.anima_qwen35 import is_qwen35_4b_state_dict, qwen35_4b_needed_key
     from backend.nn.llm.mistral3_small import is_mistral3_small_state_dict, normalize_mistral3_small_key
-    from backend.nn.qwen21_diffusers import convert_diffusers_qwen21_vae, is_diffusers_qwen21_vae
+    from modules_forge.packages.huggingface_guess.detection import count_blocks
 
-    #   flux 2
-    if "decoder.post_quant_conv.weight" in asd:
-        asd = state_dict_prefix_replace(asd, {"decoder.post_quant_conv.": "post_quant_conv.", "encoder.quant_conv.": "quant_conv."})
-
-    #   diffusers Qwen-Image-2.1 4ch RGBA VAE (e.g. Qwen/Qwen-Image-2.1/vae)
-    if is_diffusers_qwen21_vae(asd):
-        asd = convert_diffusers_qwen21_vae(asd)
-    #   diffusers Wan / QwenImage 3D VAE (e.g. circlestone-labs/Anima-Base-v1.0-Diffusers/vae)
-    elif is_diffusers_wan_vae(asd):
-        asd = convert_diffusers_wan_vae(asd)
-
-    #   diffusers 2D VAE format
-    if "decoder.up_blocks.0.resnets.0.norm1.weight" in asd:
-        from modules_forge.packages.huggingface_guess.diffusers_convert import (
-            convert_vae_state_dict,
-        )
-
-        asd = convert_vae_state_dict(asd)
+    asd = normalize_diffusers_vae_sd(asd, convert_sd_vae=True, unwrap_quant_conv=True)
 
     #   Anima-3.8B's v1 progressive adapter (Remi): the quality anchor of the DiT's connector
     from backend.nn.anima_connector import progressive_adapter_keys
@@ -554,7 +536,7 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
         if any(k.startswith(f"{unet_prefix}anima_v2_connector.") for k in sd):
             logger.warning(f"{os.path.basename(os.fspath(path))} (the Anima-3.8B v1 adapter) is ignored: this checkpoint bundles its own Semantic Connector v2")
             return sd
-        depth = len({k[len(unet_prefix) :].split(".")[1] for k in sd if k.startswith(f"{unet_prefix}blocks.")})
+        depth = count_blocks(sd, f"{unet_prefix}blocks." + "{}.")
         if depth != 52:
             logger.warning(f"{os.path.basename(os.fspath(path))} was trained with the 52-block Anima-3.8B (v1), not this {depth}-block model")
         sd.update({f"{unet_prefix}{k}": v for k, v in adapter.items()})
@@ -564,8 +546,7 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
     if is_diffusers_anima_text_conditioner(asd):
         unet_prefix = guess.unet_key_prefix[0]
         for k, v in asd.items():
-            target = k if k.startswith("llm_adapter.") else f"llm_adapter.{k}"
-            sd[f"{unet_prefix}{target}"] = v
+            sd[f"{unet_prefix}{prefix_anima_adapter_key(k)}"] = v
         return sd
 
     #   sd / sdxl / wan                  # wan
@@ -909,15 +890,6 @@ def _parse_json_meta(metadata: dict | None, key: str) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def _read_json_dict(path: str) -> dict | None:
-    try:
-        with open(path, "r", encoding="utf-8") as stream:
-            parsed = json.load(stream)
-    except (OSError, ValueError):
-        return None
-    return parsed if isinstance(parsed, dict) else {}
-
-
 def _unsupported_marked_model(metadata) -> str | None:
     """Models whose weights match a family Remi runs key for key (Ming-Image: a Z-Image DiT in the Diffusers
     layout; Wan Animate 2: Wan 2.1 I2V 14B), told by what the file says it is: ComfyUI's ``config``
@@ -1029,12 +1001,14 @@ def refuse_unusable_svdq(path, metadata: dict | None, *, flux_engine: bool = Fal
 
 def refuse_unsupported_diffusers_dir(path) -> None:
     """A Diffusers folder no loader claimed: name its pipeline instead of failing to open a directory."""
+    from backend.nn.anima_diffusers import _read_json
+
     root = os.fspath(path)
     name = os.path.basename(os.path.normpath(root))
-    transformer = _read_json_dict(os.path.join(root, "transformer", "config.json")) or {}
+    transformer = _read_json(os.path.join(root, "transformer", "config.json")) or {}
     if "alignment_padding_mode" in transformer:
         raise UnsupportedModelError(f"{name}: Ming-Image checkpoints are not supported yet (see ROADMAP.md)")
-    index = _read_json_dict(os.path.join(root, "model_index.json"))
+    index = _read_json(os.path.join(root, "model_index.json"))
     if index is None:
         return
     pipeline = index.get("_class_name") or "unknown"
@@ -1060,11 +1034,11 @@ def _load_single_file(path: os.PathLike):
     if "blocks.0.mlp.layer1.weight" in sd and not any(k.startswith("llm_adapter.") for k in sd):
         sibling = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(os.fspath(path)))), "text_conditioner")
         if os.path.isdir(sibling):
-            from backend.nn.anima_diffusers import _load_component_sd
+            from backend.nn.anima_diffusers import _load_component_sd, prefix_anima_adapter_key
 
             cond_sd, _ = _load_component_sd(sibling)
             for k, v in cond_sd.items():
-                sd[k if k.startswith("llm_adapter.") else f"llm_adapter.{k}"] = v
+                sd[prefix_anima_adapter_key(k)] = v
     sd = preprocess_state_dict(sd)
     return sd, metadata, huggingface_guess.guess(sd)
 
@@ -1126,7 +1100,7 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
     if getattr(guess, "nunchaku", False) and ("Z-Image" in guess.huggingface_repo or "Qwen" in guess.huggingface_repo):
         from nunchaku.utils import get_precision_from_quantization_config
 
-        quantization_config = json.loads(metadata["quantization_config"])
+        quantization_config = _parse_json_meta(metadata, "quantization_config")
         guess.unet_config.update(
             {
                 "precision": get_precision_from_quantization_config(quantization_config),
@@ -1201,8 +1175,10 @@ _FIRST_QWEN_EDIT = re.compile(r"qwen ?image ?edit(?! ?(?:\d{4}|plus))")
 def is_first_qwen_image_edit(path: os.PathLike) -> bool:
     """The first Qwen-Image-Edit (``qwen_image_edit_bf16``, ``Qwen_Image_Edit-Q4_K_M.gguf``, a
     ``QwenImageEditPipeline`` folder) rather than Edit 2509 / 2511 / a merge of those (Remi)."""
+    from backend.nn.anima_diffusers import _read_json
+
     root = os.fspath(path)
-    if os.path.isdir(root) and (index := _read_json_dict(os.path.join(root, "model_index.json"))) is not None:
+    if os.path.isdir(root) and (index := _read_json(os.path.join(root, "model_index.json"))) is not None:
         return index.get("_class_name") == "QwenImageEditPipeline"
     return bool(_FIRST_QWEN_EDIT.search(re.sub(r"[-_. ]+", " ", os.path.basename(os.path.normpath(root)).lower())))
 
@@ -1227,12 +1203,12 @@ def _set_qwen_edit_ref_method(path: os.PathLike, guess) -> None:
     and Lightning merges), "2511" in an edit checkpoint's file name (Remi). The first
     Qwen-Image-Edit is prompted without "Picture N:" labels for one image (``dynamic_args.qwen_edit_single``)."""
     from backend.nn.qwen import TIMESTEP_ZERO
-    from backend.nn.qwen_image_diffusers import is_qwen_image_edit_dir, pipeline_class
+    from backend.nn.qwen_image_diffusers import EDIT_PIPELINE_CLASSES, pipeline_class
 
-    if os.path.isdir(path) and pipeline_class(path) is not None:  # a Diffusers folder: its pipeline says, not its name
-        backend.args.dynamic_args.edit = is_qwen_image_edit_dir(path)
+    if os.path.isdir(path) and (cls := pipeline_class(path)) is not None:  # a Diffusers folder: its pipeline says, not its name
+        backend.args.dynamic_args.edit = cls in EDIT_PIPELINE_CLASSES
         if guess.unet_config.get("default_ref_method") != TIMESTEP_ZERO:
-            backend.args.dynamic_args.qwen_edit_single = backend.args.dynamic_args.edit and is_first_qwen_image_edit(path)
+            backend.args.dynamic_args.qwen_edit_single = cls == "QwenImageEditPipeline"
             return
     backend.args.dynamic_args.qwen_edit_single = backend.args.dynamic_args.edit and guess.unet_config.get("default_ref_method") != TIMESTEP_ZERO and is_first_qwen_image_edit(path)
     if guess.unet_config.get("default_ref_method") == TIMESTEP_ZERO:
@@ -1315,7 +1291,8 @@ def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = No
 
     if os.path.isfile(config_filename):
         with open(config_filename, "r", encoding="utf-8") as stream:
-            yaml_config: dict[str, dict] = yaml.safe_load(stream)
+            parsed_yaml = yaml.safe_load(stream)
+        yaml_config: dict[str, dict] = parsed_yaml if isinstance(parsed_yaml, dict) else {}
 
         _params: dict[str, dict] = yaml_config.get("model", {}).get("params", {})
         _pred_type: str = _params.get("parameterization", "") or _params.get("denoiser_config", {}).get("params", {}).get("scaling_config", {}).get("target", "")

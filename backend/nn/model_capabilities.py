@@ -94,10 +94,7 @@ _PRESET_BASELINES: dict[str, _PresetBaseline] = {
 }
 
 _PRESET_ALIASES: dict[str, str] = {
-    "krea2": "krea",
-    "zimage": "zit",
     "z-image": "zit",
-    "flux2": "klein",
     "sd15": "sd",
     "sd1": "sd",
     "sdxl": "xl",
@@ -125,7 +122,10 @@ def normalize_preset_name(preset: str | None) -> str:
     """Normalize a preset or DiT family alias to a canonical preset key."""
 
     key = str(preset or "sd").strip().lower() or "sd"
-    return _PRESET_ALIASES.get(key, key)
+    if key in _PRESET_ALIASES:
+        return _PRESET_ALIASES[key]
+    cap = get_dit_capability(key)
+    return cap.preset_arch if cap is not None and cap.preset_arch else key
 
 
 def _slot_start_for_format(slot_format: str | None, fallback: int = 1) -> int:

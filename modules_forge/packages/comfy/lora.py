@@ -254,34 +254,4 @@ def model_lora_keys_unet(model, key_map=None):
     from backend.nn.dit_registry import lora_key_map_for_model
 
     key_map.update(lora_key_map_for_model(model, sd))
-
-    if "qwen" in _model_name and "qwen-image-2.1" not in _model_name:
-        for k in sdk:
-            if k.startswith("diffusion_model.") and k.endswith(".weight"):  # QwenImage lora format
-                key_lora = k[len("diffusion_model.") : -len(".weight")]
-                # Direct mapping for transformer_blocks format (QwenImage LoRA format)
-                key_map["{}".format(key_lora)] = k
-                # Support transformer prefix format
-                key_map["transformer.{}".format(key_lora)] = k
-                key_map["lycoris_{}".format(key_lora.replace(".", "_"))] = k  # SimpleTuner lycoris format
-
-    if "anima" in _model_name:
-        # Anima LoRAs come from several trainers: ComfyUI / diffusion-pipe
-        # ("diffusion_model."), kohya ("lora_unet_", above), PEFT / SimpleTuner
-        # ("transformer."), LyCORIS ("lycoris_"), OneTrainer
-        # ("lora_transformer_"), native Cosmos code ("net.") and bare keys.
-        for k in sdk:
-            if k.startswith("diffusion_model.") and k.endswith(".weight"):
-                key_lora = k[len("diffusion_model.") : -len(".weight")]
-                key_map["transformer.{}".format(key_lora)] = k
-                key_map["net.{}".format(key_lora)] = k
-                key_map["lycoris_{}".format(key_lora.replace(".", "_"))] = k
-                key_map["lora_transformer_{}".format(key_lora.replace(".", "_"))] = k
-                key_map[key_lora] = k
-
-    if "stable-diffusion-3" in _model_name:  # Remi: SD3 / 3.5 (Diffusers / PEFT, OneTrainer, LyCORIS; fused-qkv slices)
-        from backend.nn.sd3 import sd3_lora_key_map
-
-        key_map.update(sd3_lora_key_map(sd, int(model.diffusion_model.config.get("depth", 0))))
-
     return key_map

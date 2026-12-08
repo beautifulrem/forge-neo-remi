@@ -482,11 +482,7 @@ def _fibo1_post_transformer(root: str, _transformer_dir: str, is_pipeline: bool,
         metadata.setdefault("fibo1_name_or_path", str(index["_name_or_path"]))
 
 
-def _maybe_convert_qwen21_vae(v: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-    from backend.nn.qwen21_diffusers import convert_diffusers_qwen21_vae, is_diffusers_qwen21_vae
-
-    return convert_diffusers_qwen21_vae(v) if is_diffusers_qwen21_vae(v) else v
-
+from backend.nn.qwen21_diffusers import maybe_convert_qwen21_vae
 
 _DIR_SPEC = DiffusersDirSpec(
     label="Bria FIBO",
@@ -495,7 +491,7 @@ _DIR_SPEC = DiffusersDirSpec(
     weight_map_pred=lambda wm: "caption_projection.0.linear.weight" in wm,
     strip_prefix=True,
     components=(("text_encoder", "text_encoders.smollm3_3b.transformer.", None),),
-    vae_kwargs={"convert": _maybe_convert_qwen21_vae},
+    vae_kwargs={"convert": maybe_convert_qwen21_vae},
     post_transformer=_fibo1_post_transformer,
 )
 

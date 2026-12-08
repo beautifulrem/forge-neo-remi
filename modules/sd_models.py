@@ -180,6 +180,10 @@ def list_models():
                 continue
             seen_dirs.add(dir_id)
 
+            if not shared.opts.list_hidden_files and ("/." in current or "\\." in current):
+                dirs[:] = []
+                continue
+
             if current != _dir:
                 arch, primary = diffusers_checkpoint_info(current)
                 if arch is not None:
@@ -189,8 +193,6 @@ def list_models():
                     dirs[:] = []
                     continue
 
-            if not shared.opts.list_hidden_files and ("/." in current or "\\." in current):
-                continue
             for fname in files:
                 if os.path.splitext(fname)[1].lower() not in _MODEL_EXTS or fname.endswith(_MODEL_BLACKLIST):
                     continue

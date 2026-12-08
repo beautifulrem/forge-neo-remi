@@ -158,26 +158,16 @@ is_krea2_diffusers_dir = _DIR_SPEC.is_pipeline
 is_sharded_krea2_transformer_dir = _DIR_SPEC.is_sharded
 load_krea2_diffusers_dir = _DIR_SPEC.load
 
-_LORA_BLOCK_ALIASES: dict[str, tuple[str, ...]] = {
-    "attn.wq": ("attn.to_q",),
-    "attn.wk": ("attn.to_k",),
-    "attn.wv": ("attn.to_v",),
-    "attn.gate": ("attn.to_gate",),
-    "attn.wo": ("attn.to_out.0", "attn.to_out"),
-    "mlp.gate": ("ff.gate",),
-    "mlp.up": ("ff.up",),
-    "mlp.down": ("ff.down",),
-}
-_LORA_TOP_ALIASES: dict[str, str] = {
-    "first": "img_in",
-    "tmlp.0": "time_embed.linear_1",
-    "tmlp.2": "time_embed.linear_2",
-    "tproj.1": "time_mod_proj",
-    "txtmlp.1": "txt_in.linear_1",
-    "txtmlp.3": "txt_in.linear_2",
-    "txtfusion.projector": "text_fusion.projector",
-    "last.linear": "final_layer.linear",
-}
+def _derive_lora_block_aliases() -> dict[str, tuple[str, ...]]:
+    grouped: dict[str, list[str]] = {}
+    for src, dst in _BLOCK_KEY_MAP:
+        if src.endswith(".") and dst.endswith("."):
+            grouped.setdefault(dst[:-1], []).append(src[:-1])
+    return {k: tuple(v) for k, v in grouped.items()}
+
+
+_LORA_BLOCK_ALIASES: dict[str, tuple[str, ...]] = _derive_lora_block_aliases()
+_LORA_TOP_ALIASES: dict[str, str] = {dst[:-1]: src[:-1] for src, dst in _TOP_KEY_MAP if src.endswith(".") and dst.endswith(".")}
 
 
 def krea2_lora_key_map(sd: dict[str, torch.Tensor]) -> dict[str, object]:

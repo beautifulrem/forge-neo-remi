@@ -123,6 +123,12 @@ def convert_diffusers_qwen21_vae(state_dict: dict[str, torch.Tensor]) -> dict[st
     return out
 
 
+def maybe_convert_qwen21_vae(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Convert Diffusers Qwen-Image-2.1 / Wan 2.2 VAE keys when detected, else return as-is."""
+
+    return convert_diffusers_qwen21_vae(state_dict) if is_diffusers_qwen21_vae(state_dict) else state_dict
+
+
 # endregion
 
 
@@ -150,7 +156,7 @@ _DIR_SPEC = DiffusersDirSpec(
     and "modulation.1.weight" in wm
     and ("transformer_blocks.0.img_mlp.proj.weight" in wm or "transformer_blocks.0.img_mlp.gate_up.weight" in wm),
     components=(("text_encoder", "text_encoders.qwen3vl_8b.transformer.", normalize_qwen_vl_key),),
-    vae_kwargs={"convert": lambda v: convert_diffusers_qwen21_vae(v) if is_diffusers_qwen21_vae(v) else v},
+    vae_kwargs={"convert": maybe_convert_qwen21_vae},
     post_pipeline=_qwen21_post_pipeline,
 )
 

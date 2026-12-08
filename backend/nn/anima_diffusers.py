@@ -9,10 +9,12 @@ and as standalone Diffusers component files: ``transformer``, ``text_conditioner
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -187,15 +189,45 @@ def convert_diffusers_wan_vae(state_dict: dict[str, torch.Tensor]) -> dict[str, 
     return out
 
 
-def _read_json(path: str) -> dict | None:
-    if not os.path.isfile(path):
-        return None
+_PROBE_CACHE: contextvars.ContextVar[dict[tuple[str, str], Any] | None] = contextvars.ContextVar("_probe_cache", default=None)
+
+
+@contextlib.contextmanager
+def dir_probe_cache() -> Iterator[None]:
+    """Reuse JSON and primary-file lookups across Diffusers capability probes within one call."""
+
+    if _PROBE_CACHE.get() is not None:
+        yield
+        return
+    tok = _PROBE_CACHE.set({})
     try:
-        with open(path, encoding="utf-8") as file:
-            data = json.load(file)
-        return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
-        return None
+        yield
+    finally:
+        _PROBE_CACHE.reset(tok)
+
+
+def _cached_probe(kind: str, key: str, loader: Callable[[], Any]) -> Any:
+    cache = _PROBE_CACHE.get()
+    if cache is not None and (kind, key) in cache:
+        return cache[(kind, key)]
+    value = loader()
+    if cache is not None:
+        cache[(kind, key)] = value
+    return value
+
+
+def _read_json(path: str) -> dict | None:
+    def _load() -> dict | None:
+        if not os.path.isfile(path):
+            return None
+        try:
+            with open(path, encoding="utf-8") as file:
+                data = json.load(file)
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    return _cached_probe("json", path, _load)
 
 
 def is_anima_diffusers_dir(path: os.PathLike | str) -> bool:
@@ -236,21 +268,20 @@ def _component_weight_source(component_dir: str) -> str | None:
 
 
 def _dir_primary_safetensors(directory: str) -> str | None:
-    if not os.path.isdir(directory):
-        return None
-    for name in _SINGLE_WEIGHT_FILES:
-        candidate = os.path.join(directory, name)
-        if os.path.isfile(candidate):
-            return candidate
-    for name in _SHARD_INDEX_FILES:
-        index = _read_json(os.path.join(directory, name))
-        weight_map = index.get("weight_map") if index else None
-        if isinstance(weight_map, dict) and weight_map:
-            first_shard = min(weight_map.values())
-            candidate = os.path.join(directory, first_shard)
-            if os.path.isfile(candidate):
+    def _find() -> str | None:
+        if not os.path.isdir(directory):
+            return None
+        for name in _SINGLE_WEIGHT_FILES:
+            if os.path.isfile(candidate := os.path.join(directory, name)):
                 return candidate
-    return None
+        for name in _SHARD_INDEX_FILES:
+            index = _read_json(os.path.join(directory, name))
+            weight_map = index.get("weight_map") if index else None
+            if isinstance(weight_map, dict) and weight_map and os.path.isfile(candidate := os.path.join(directory, min(weight_map.values()))):
+                return candidate
+        return None
+
+    return _cached_probe("primary", directory, _find)
 
 
 def diffusers_primary_file(directory: os.PathLike | str, *, allow_root: bool = True) -> str | None:
@@ -466,6 +497,44 @@ def load_diffusers_component_dir(
         sd[f"{prefix}{normalize(key) if normalize is not None else key}"] = value
 
 
+def prefix_anima_adapter_key(key: str) -> str:
+    """Ensure an Anima text-conditioner (``LLMAdapter``) key starts with ``llm_adapter.``."""
+
+    return key if key.startswith("llm_adapter.") else f"llm_adapter.{key}"
+
+
+def normalize_diffusers_vae_sd(
+    state_dict: dict[str, torch.Tensor],
+    *,
+    convert_sd_vae: bool = False,
+    unwrap_quant_conv: bool = False,
+) -> dict[str, torch.Tensor]:
+    """Normalize Diffusers VAE state dicts (Flux2 quant_conv, Qwen-Image-2.1 4ch RGBA,
+    Wan/QwenImage 3D, or 2D SD/SDXL) into Forge's native key layout."""
+
+    from backend.nn.qwen21_diffusers import convert_diffusers_qwen21_vae, is_diffusers_qwen21_vae
+
+    out = state_dict
+    if unwrap_quant_conv and ("decoder.post_quant_conv.weight" in out or any(k.startswith(("decoder.post_quant_conv.", "encoder.quant_conv.")) for k in out)):
+        out = {
+            (
+                "post_quant_conv." + k.removeprefix("decoder.post_quant_conv.")
+                if k.startswith("decoder.post_quant_conv.")
+                else ("quant_conv." + k.removeprefix("encoder.quant_conv.") if k.startswith("encoder.quant_conv.") else k)
+            ): v
+            for k, v in out.items()
+        }
+    if is_diffusers_qwen21_vae(out):
+        out = convert_diffusers_qwen21_vae(out)
+    elif is_diffusers_wan_vae(out):
+        out = convert_diffusers_wan_vae(out)
+    if convert_sd_vae and "decoder.up_blocks.0.resnets.0.norm1.weight" in out:
+        from modules_forge.packages.huggingface_guess.diffusers_convert import convert_vae_state_dict
+
+        out = convert_vae_state_dict(out)
+    return out
+
+
 def load_diffusers_vae_dir(
     root: str,
     sd: dict[str, torch.Tensor],
@@ -485,18 +554,12 @@ def load_diffusers_vae_dir(
         return
     if convert is not None:
         vae_sd = convert(vae_sd)
-    elif convert_sd_vae and "decoder.up_blocks.0.resnets.0.norm1.weight" in vae_sd:
-        from modules_forge.packages.huggingface_guess.diffusers_convert import convert_vae_state_dict
-
-        vae_sd = convert_vae_state_dict(vae_sd)
-    for key, value in vae_sd.items():
-        target = key
         if unwrap_quant_conv:
-            if target.startswith("decoder.post_quant_conv."):
-                target = "post_quant_conv." + target.removeprefix("decoder.post_quant_conv.")
-            elif target.startswith("encoder.quant_conv."):
-                target = "quant_conv." + target.removeprefix("encoder.quant_conv.")
-        sd[f"{prefix}{target}"] = value
+            vae_sd = normalize_diffusers_vae_sd(vae_sd, unwrap_quant_conv=True)
+    else:
+        vae_sd = normalize_diffusers_vae_sd(vae_sd, convert_sd_vae=convert_sd_vae, unwrap_quant_conv=unwrap_quant_conv)
+    for key, value in vae_sd.items():
+        sd[f"{prefix}{key}"] = value
 
 
 def maybe_convert_wan_vae(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -585,7 +648,7 @@ _ANIMA_DIR_SPEC = DiffusersDirSpec(
     transformer_classes=("CosmosTransformer3DModel",),
     allow_standalone=False,
     convert_transformer=lambda raw: convert_diffusers_anima_transformer(raw) if is_diffusers_anima_transformer(raw) else raw,
-    components=(("text_conditioner", "model.diffusion_model.", lambda k: k if k.startswith("llm_adapter.") else f"llm_adapter.{k}"),),
+    components=(("text_conditioner", "model.diffusion_model.", prefix_anima_adapter_key),),
     vae_kwargs={"convert": maybe_convert_wan_vae},
     post_pipeline=_anima_post_pipeline,
 )
@@ -648,4 +711,15 @@ def dit_lora_key_map(sd: Mapping[str, Any]) -> dict[str, object]:
     for k in sd:
         if k.startswith("diffusion_model.") and k.endswith(".weight"):
             register_dit_lora_key(key_map, k[len("diffusion_model.") : -len(".weight")], k)
+    return key_map
+
+
+def anima_lora_key_map(sd: Mapping[str, Any]) -> dict[str, object]:
+    """Map Anima LoRA keys across ComfyUI, kohya, PEFT/SimpleTuner, LyCORIS, OneTrainer,
+    native Cosmos (``net.``), and bare keys."""
+
+    key_map = dit_lora_key_map(sd)
+    for k in sd:
+        if k.startswith("diffusion_model.") and k.endswith(".weight"):
+            key_map[f"net.{k[len('diffusion_model.') : -len('.weight')]}"] = k
     return key_map

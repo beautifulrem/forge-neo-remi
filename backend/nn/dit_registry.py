@@ -185,24 +185,33 @@ def _ensure_ext_capabilities() -> None:
 def is_diffusers_checkpoint_dir(path: os.PathLike | str) -> bool:
     """True for any registered Diffusers or standalone sharded transformer directory."""
 
+    from backend.nn.anima_diffusers import dir_probe_cache
+
     _ensure_ext_capabilities()
-    return _find(lambda c: c.is_diffusers_dir is not None and c.is_diffusers_dir(path)) is not None
+    with dir_probe_cache():
+        return _find(lambda c: c.is_diffusers_dir is not None and c.is_diffusers_dir(path)) is not None
 
 
 def diffusers_checkpoint_info(path: os.PathLike | str) -> tuple[str | None, str | None]:
     """Return ``(modelspec_architecture, primary_safetensors_file)`` for a checkpoint dir."""
 
+    from backend.nn.anima_diffusers import dir_probe_cache
+
     _ensure_ext_capabilities()
-    cap = _find(lambda c: c.is_diffusers_dir is not None and c.is_diffusers_dir(path))
-    if cap is None:
-        return None, None
-    return cap.diffusers_arch, cap.diffusers_primary_file(path) if cap.diffusers_primary_file is not None else None
+    with dir_probe_cache():
+        cap = _find(lambda c: c.is_diffusers_dir is not None and c.is_diffusers_dir(path))
+        if cap is None:
+            return None, None
+        return cap.diffusers_arch, cap.diffusers_primary_file(path) if cap.diffusers_primary_file is not None else None
 
 
 def load_diffusers_checkpoint_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
     """Load the first registered Diffusers/sharded checkpoint directory matching ``path``."""
 
-    cap = _find(lambda c: c.is_diffusers_dir is not None and c.load_diffusers_dir is not None and c.is_diffusers_dir(path))
+    from backend.nn.anima_diffusers import dir_probe_cache
+
+    with dir_probe_cache():
+        cap = _find(lambda c: c.is_diffusers_dir is not None and c.load_diffusers_dir is not None and c.is_diffusers_dir(path))
     if cap is not None and cap.load_diffusers_dir is not None:
         return cap.load_diffusers_dir(path)
     raise FileNotFoundError(f"Unrecognized Diffusers checkpoint directory: {os.fspath(path)}")
@@ -222,6 +231,8 @@ _LORA_NAME_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ernie", ("ernie",)),
     ("krea2", ("krea-2",)),
     ("flux3", ("flux.3",)),
+    ("anima", ("anima",)),
+    ("sd3", ("stable-diffusion-3",)),
 )
 
 
@@ -244,13 +255,18 @@ def lora_key_map_for_model(model: Any, sd: Mapping[str, torch.Tensor]) -> dict[s
     for cap_name, tokens in _LORA_NAME_RULES:
         if any(tok in model_name for tok in tokens):
             _add(_REGISTRY.get(cap_name))
+    if "qwen" in model_name and "qwen-image-2.1" not in model_name:
+        _add(_REGISTRY.get("qwen_image_diffusers"))
 
     out: dict[str, object] = {}
     for cap in matched:
         assert cap.lora_key_map is not None
         if cap.name == "sd3":
-            continue  # handled directly in comfy/lora.py (pinned upstream hook)
-        out.update(cap.lora_key_map(sd))
+            cfg = getattr(diffusion_model, "config", None)
+            depth = cfg.get("depth") if isinstance(cfg, Mapping) else None
+            out.update(cap.lora_key_map(sd, int(depth)) if depth is not None else cap.lora_key_map(sd))
+        else:
+            out.update(cap.lora_key_map(sd))
     return out
 
 
@@ -491,6 +507,7 @@ for _cap in (
         attention_backends=("sdpa", "flash", "sage", "masked_sdpa"),
         quant_formats=_DIT_QUANTS,
         structured_advice=anima_structured_advice,
+        lora_key_map=_lazy("backend.nn.anima_diffusers", "anima_lora_key_map"),
     ),
     DiTCapability(
         name="moss",
@@ -602,6 +619,7 @@ for _cap in (
         model_type_name="QwenImageTransformer2DModel (Diffusers layout)",
         engine_label="Qwen-Image",
         **_diffusers("backend.nn.qwen_image_diffusers", "qwen_image", "qwen-image/diffusers"),
+        lora_key_map=_lazy("backend.nn.anima_diffusers", "dit_lora_key_map"),
     ),
     DiTCapability(
         name="flux2",

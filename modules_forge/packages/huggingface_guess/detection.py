@@ -7,9 +7,24 @@ import torch
 from . import model_list
 
 
-def count_blocks(state_dict_keys: list[str], prefix_string: str) -> int:
+def count_blocks(state_dict_keys, prefix_string: str) -> int:
+    prefix, _, suffix = prefix_string.partition("{}")
+    prefix_len = len(prefix)
+    indices: set[int] = set()
+    for k in state_dict_keys:
+        if not k.startswith(prefix):
+            continue
+        rest = k[prefix_len:]
+        if suffix:
+            num, sep, _ = rest.partition(suffix)
+            if sep and num.isdigit():
+                indices.add(int(num))
+        else:
+            num = rest.split(".", 1)[0]
+            if num.isdigit():
+                indices.add(int(num))
     count = 0
-    while any(k.startswith(prefix_string.format(count)) for k in state_dict_keys):
+    while count in indices:
         count += 1
     return count
 
@@ -350,35 +365,6 @@ def unet_prefix_from_state_dict(state_dict: dict) -> str:
     return "model."  # etc.
 
 
-def convert_config(unet_config):
-    new_config = unet_config.copy()
-    num_res_blocks = new_config.get("num_res_blocks", None)
-    channel_mult = new_config.get("channel_mult", None)
-
-    if isinstance(num_res_blocks, int):
-        num_res_blocks = len(channel_mult) * [num_res_blocks]
-
-    if "attention_resolutions" in new_config:
-        attention_resolutions = new_config.pop("attention_resolutions")
-        transformer_depth = new_config.get("transformer_depth", None)
-        transformer_depth_middle = new_config.get("transformer_depth_middle", None)
-
-        if isinstance(transformer_depth, int):
-            transformer_depth = len(channel_mult) * [transformer_depth]
-        if transformer_depth_middle is None:
-            transformer_depth_middle = transformer_depth[-1]
-        t_in, t_out, s = [], [], 1
-        for i, res in enumerate(num_res_blocks):
-            d = transformer_depth[i] if s in attention_resolutions else 0
-            t_in += [d] * res
-            t_out += [d] * (res + 1)
-            s *= 2
-        new_config.update({"transformer_depth": t_in, "transformer_depth_output": t_out, "transformer_depth_middle": transformer_depth_middle})
-
-    new_config["num_res_blocks"] = num_res_blocks
-    return new_config
-
-
 def unet_config_from_diffusers_unet(state_dict, dtype=None):
     match = {}
     transformer_depth = []
@@ -428,5 +414,5 @@ def unet_config_from_diffusers_unet(state_dict, dtype=None):
 
     for unet_config in supported_models:
         if all(match[k] == unet_config[k] for k in match):
-            return convert_config(unet_config)
+            return unet_config.copy()
     return None

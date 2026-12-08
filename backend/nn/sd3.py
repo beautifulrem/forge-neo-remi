@@ -129,6 +129,7 @@ def detect_sd3_variant(unet_config: Mapping[str, object], path: os.PathLike | st
 
 
 from modules_forge.packages.comfy.utils import swap_scale_shift
+from modules_forge.packages.huggingface_guess.detection import count_blocks
 
 
 MMDIT_MAP_BASIC = {
@@ -219,17 +220,12 @@ def is_diffusers_sd3_transformer(state_dict: Mapping[str, object]) -> bool:
     return "pos_embed.proj.weight" in keys and "transformer_blocks.0.attn.add_q_proj.weight" in keys and "context_embedder.weight" in keys and "x_embedder.weight" not in keys and "single_transformer_blocks.0.proj_mlp.weight" not in keys
 
 
-def _count(keys, prefix: str) -> int:
-    indices = {int(k[len(prefix) :].split(".", 1)[0]) for k in keys if k.startswith(prefix) and k[len(prefix) :].split(".", 1)[0].isdigit()}
-    return max(indices) + 1 if indices else 0
-
-
 def convert_diffusers_sd3_transformer(state_dict: Mapping[str, torch.Tensor], output_prefix: str = "") -> dict[str, torch.Tensor]:
     """Diffusers SD3 transformer weights in the native layout (fused q/k/v, ComfyUI's scale/shift order)."""
 
     sd = {_strip_prefix(k): v for k, v in state_dict.items()}
     depth = int(sd["pos_embed.proj.weight"].shape[0]) // 64
-    key_map = mmdit_to_diffusers({"depth": depth, "num_blocks": _count(sd, "transformer_blocks.")}, output_prefix=output_prefix)
+    key_map = mmdit_to_diffusers({"depth": depth, "num_blocks": count_blocks(sd, "transformer_blocks.{}.")}, output_prefix=output_prefix)
     out: dict[str, torch.Tensor] = {}
     for key, target in key_map.items():
         weight = sd.get(key)
@@ -296,16 +292,30 @@ load_sd3_diffusers_dir = _DIR_SPEC.load
 # region LoRA
 
 
-def sd3_lora_key_map(model_state_dict: Mapping[str, object], depth: int) -> dict:
+def _infer_sd3_depth(model_state_dict: Mapping[str, object], num_blocks: int) -> int:
+    for key, divisor in (
+        ("diffusion_model.x_embedder.proj.weight", 64),
+        ("x_embedder.proj.weight", 64),
+        ("diffusion_model.joint_blocks.0.x_block.attn.qkv.weight", 192),
+        ("diffusion_model.joint_blocks.0.context_block.attn.qkv.weight", 192),
+    ):
+        tensor = model_state_dict.get(key)
+        if isinstance(tensor, torch.Tensor) and tensor.ndim >= 1:
+            return int(tensor.shape[0]) // divisor
+    return num_blocks
+
+
+def sd3_lora_key_map(model_state_dict: Mapping[str, object], depth: int | None = None) -> dict:
     """LoRA names for the SD3 DiT: Diffusers / PEFT (``transformer.``), ``base_model.model.``,
     OneTrainer (``lora_transformer_``) and SimpleTuner LyCORIS (``lycoris_``), q/k/v landing in
     their slice of the fused ``qkv`` (ComfyUI ``model_lora_keys_unet``'s SD3 branch)."""
 
     key_map: dict = {}
-    if depth <= 0:
+    num_blocks = count_blocks(model_state_dict, "diffusion_model.joint_blocks.{}.")
+    resolved_depth = _infer_sd3_depth(model_state_dict, num_blocks) if depth is None else depth
+    if resolved_depth <= 0:
         return key_map
-    num_blocks = _count([k[len("diffusion_model.") :] for k in model_state_dict if k.startswith("diffusion_model.")], "joint_blocks.")
-    diffusers = mmdit_to_diffusers({"depth": depth, "num_blocks": num_blocks}, output_prefix="diffusion_model.")
+    diffusers = mmdit_to_diffusers({"depth": resolved_depth, "num_blocks": num_blocks}, output_prefix="diffusion_model.")
     for key, target in diffusers.items():
         if not key.endswith(".weight"):
             continue

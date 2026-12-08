@@ -1566,3 +1566,123 @@ def test_model_patch_lifecycle_clone_swap_repatch_and_parent_gc(monkeypatch):
     assert unpinned_keys == ["unpinned"]
 
 
+def test_sd3_lora_key_map_infers_depth_and_dispatches_via_registry():
+    from types import SimpleNamespace
+
+    from backend.nn.dit_registry import get_dit_capability, lora_key_map_for_model
+    from backend.nn.sd3 import sd3_lora_key_map
+    from modules_forge.packages.comfy.lora import model_lora_keys_unet
+
+    sd = {
+        "diffusion_model.x_embedder.proj.weight": torch.zeros(128, 16, 2, 2),
+        "diffusion_model.joint_blocks.0.x_block.attn.qkv.weight": torch.zeros(384, 128),
+        "diffusion_model.joint_blocks.0.context_block.attn.qkv.weight": torch.zeros(384, 128),
+        "diffusion_model.joint_blocks.0.x_block.mlp.fc1.weight": torch.zeros(256, 128),
+    }
+    explicit = sd3_lora_key_map(sd, depth=2)
+    inferred = sd3_lora_key_map(sd)
+    assert inferred == explicit
+    cap = get_dit_capability("sd3")
+    assert cap is not None and cap.lora_key_map is not None
+    assert cap.lora_key_map(sd) == explicit
+
+    class _FakeSD3(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.diffusion_model = torch.nn.Module()
+            self.diffusion_model.config = {"depth": 2}
+            self.config = SimpleNamespace(huggingface_repo="stabilityai/stable-diffusion-3.5-large")
+
+        def state_dict(self, *args, **kwargs):
+            return sd
+
+    via_unet = model_lora_keys_unet(_FakeSD3())
+    assert via_unet["transformer.transformer_blocks.0.attn.to_k"] == ("diffusion_model.joint_blocks.0.x_block.attn.qkv.weight", (0, 128, 128))
+    assert lora_key_map_for_model(_FakeSD3(), sd) == explicit
+
+    class _FakeQwen(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.diffusion_model = torch.nn.Module()
+            self.diffusion_model.config = {}
+            self.config = SimpleNamespace(huggingface_repo="Qwen/Qwen-Image")
+
+        def state_dict(self, *args, **kwargs):
+            return {"diffusion_model.transformer_blocks.0.attn.to_q.weight": torch.zeros(4, 4)}
+
+    qwen_km = model_lora_keys_unet(_FakeQwen())
+    assert qwen_km["transformer.transformer_blocks.0.attn.to_q"] == "diffusion_model.transformer_blocks.0.attn.to_q.weight"
+    assert qwen_km["lycoris_transformer_blocks_0_attn_to_q"] == "diffusion_model.transformer_blocks.0.attn.to_q.weight"
+
+
+def test_list_models_respects_list_hidden_files_for_diffusers_dirs(tmp_path, monkeypatch):
+    import json
+
+    from remi.testing import webui_state
+
+    with webui_state():
+        from modules import sd_models, shared
+
+        hidden_diffusers = tmp_path / ".hidden" / "anima-diffusers"
+        (hidden_diffusers / "transformer").mkdir(parents=True)
+        (hidden_diffusers / "model_index.json").write_text(json.dumps({"_class_name": "AnimaPipeline"}), encoding="utf-8")
+        (hidden_diffusers / "transformer" / "diffusion_pytorch_model.safetensors").write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
+
+        monkeypatch.setattr(sd_models, "checkpoints_list", {})
+        monkeypatch.setattr(sd_models, "checkpoint_aliases", {})
+        monkeypatch.setattr(sd_models, "model_path", str(tmp_path))
+        monkeypatch.setattr(sd_models.cmd_opts, "ckpt_dirs", [], raising=False)
+        monkeypatch.setattr(sd_models.cache, "cached_data_for_file", lambda _s, _t, _f, fn: fn())
+        monkeypatch.setattr(sd_models.hashes, "sha256_from_cache", lambda *_a, **_k: None)
+
+        monkeypatch.setattr(shared.opts, "list_hidden_files", False, raising=False)
+        sd_models.list_models()
+        assert not sd_models.checkpoints_list
+
+        monkeypatch.setattr(shared.opts, "list_hidden_files", True, raising=False)
+        sd_models.list_models()
+        assert any(info.filename == str(hidden_diffusers.resolve()) for info in sd_models.checkpoints_list.values())
+
+
+def test_count_blocks_linear_and_dir_probe_cache_reads_once(tmp_path, monkeypatch):
+    import json
+
+    from backend.nn import anima_diffusers, dit_registry
+    from modules_forge.packages.huggingface_guess.detection import count_blocks
+
+    keys = [f"down_blocks.{i}.resnets.0.weight" for i in range(4)] + [f"model.diffusion_model.blocks.{i}.mlp.weight" for i in range(12)]
+    assert count_blocks(keys, "down_blocks.{}") == 4
+    assert count_blocks(keys, "model.diffusion_model.blocks.{}.") == 12
+    assert count_blocks(["down_blocks.0.weight", "down_blocks.2.weight"], "down_blocks.{}") == 1
+
+    model_dir = tmp_path / "anima-dir"
+    (model_dir / "transformer").mkdir(parents=True)
+    index_path = model_dir / "model_index.json"
+    index_path.write_text(json.dumps({"_class_name": "UnrecognizedPipeline"}), encoding="utf-8")
+    (model_dir / "transformer" / "diffusion_pytorch_model.safetensors").write_bytes(b"")
+
+    reads: list[str] = []
+    orig_open = open
+
+    def _counting_open(file, *args, **kwargs):
+        if str(file) == str(index_path):
+            reads.append(str(file))
+        return orig_open(file, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", _counting_open)
+    assert dit_registry.diffusers_checkpoint_info(model_dir) == (None, None)
+    assert len(reads) == 1
+    assert anima_diffusers._PROBE_CACHE.get() is None
+
+
+def test_krea2_derived_lora_aliases_match_conversion_maps():
+    from backend.nn import krea_diffusers as kd
+
+    assert kd._LORA_BLOCK_ALIASES["attn.wo"] == ("attn.to_out.0", "attn.to_out")
+    assert kd._LORA_BLOCK_ALIASES["attn.wq"] == ("attn.to_q",)
+    assert kd._LORA_TOP_ALIASES["first"] == "img_in"
+    assert kd._LORA_TOP_ALIASES["last.linear"] == "final_layer.linear"
+    assert kd._LORA_TOP_ALIASES["txtfusion.projector"] == "text_fusion.projector"
+
+
+
