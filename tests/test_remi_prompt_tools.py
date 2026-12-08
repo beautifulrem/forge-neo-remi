@@ -591,9 +591,10 @@ def test_a_tag_import_reads_its_times_as_utc(store, tmp_path, shanghai_time):
 def test_legacy_import_is_all_or_nothing(store, tmp_path, monkeypatch):
     storage = tmp_path / "storage"
     storage.mkdir()
-    (storage / "favorite.txt2img.json").write_text(json.dumps([{"prompt": "a"}, {"prompt": "b"}]), encoding="utf8")
+    (storage / "favorite.txt2img.json").write_text(json.dumps([{"prompt": "a"}]), encoding="utf8")
+    (storage / "favorite.img2img.json").write_text(json.dumps([{"prompt": "b"}]), encoding="utf8")
     calls = []
-    original = PromptToolsStore._insert_favorite
+    original = PromptToolsStore._bulk_insert_favorites
 
     def failing(self, *args, **kwargs):
         calls.append(args)
@@ -601,11 +602,11 @@ def test_legacy_import_is_all_or_nothing(store, tmp_path, monkeypatch):
             raise sqlite3.OperationalError("disk full")
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(PromptToolsStore, "_insert_favorite", failing)
+    monkeypatch.setattr(PromptToolsStore, "_bulk_insert_favorites", failing)
     with pytest.raises(sqlite3.OperationalError):
         store.import_prompt_all_in_one(storage)
     assert store.favorites(all_collections=True) == [] and store.meta("imported:prompt_all_in_one") is None
-    monkeypatch.setattr(PromptToolsStore, "_insert_favorite", original)
+    monkeypatch.setattr(PromptToolsStore, "_bulk_insert_favorites", original)
     assert store.import_prompt_all_in_one(storage) == 2  # the next start imports once, without duplicates
     assert [f["text"] for f in store.favorites(all_collections=True)] == ["a", "b"]
 

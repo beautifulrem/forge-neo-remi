@@ -202,10 +202,14 @@ def read_translation_file(path: str) -> dict[str, str]:
     return translations
 
 
+_SPACE_RE = re.compile(r"\s+")
+_WORD_SEP_RE = re.compile(r"[_\s(:/-]+")
+
+
 def tag_key(name: str) -> str:
     """The lookup key of a tag: lower case with underscores."""
 
-    return re.sub(r"\s+", "_", name.strip().lower())
+    return _SPACE_RE.sub("_", name.strip().lower())
 
 
 class _Blob:
@@ -269,14 +273,15 @@ class TagIndex:
         self.translations: dict[str, str] = dict(translations or {})
         lowered = [entry.name.lower() for entry in self.entries]
         self._names = lowered
+        keys = [tag_key(name) for name in lowered]
         self._by_name: dict[str, int] = {}
-        for rank, name in enumerate(lowered):
-            self._by_name.setdefault(tag_key(name), rank)
+        for rank, key in enumerate(keys):
+            self._by_name.setdefault(key, rank)
 
         self._prefix_keys, self._prefix_ranks = _sorted_keys((name, rank) for rank, name in enumerate(lowered))
         words: list[tuple[str, int]] = []
         for rank, name in enumerate(lowered):
-            for match in re.finditer(r"[_\s(:/-]+", name):
+            for match in _WORD_SEP_RE.finditer(name):
                 suffix = name[match.end() :]
                 if suffix:
                     words.append((suffix.lstrip("(_"), rank))
@@ -291,7 +296,7 @@ class TagIndex:
             if name:
                 by_first.setdefault(name[0], []).append(rank)
         self._fuzzy_blobs = {first: _Blob([lowered[rank] for rank in ranks], ranks) for first, ranks in by_first.items()}
-        translated = [(rank, self.translations[key].lower()) for rank, name in enumerate(lowered) if (key := tag_key(name)) in self.translations]
+        translated = [(rank, self.translations[key].lower()) for rank, key in enumerate(keys) if key in self.translations]
         self._translation_blob = _Blob([text for _, text in translated], [rank for rank, _ in translated])
 
     def __len__(self) -> int:

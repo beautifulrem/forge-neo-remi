@@ -397,21 +397,6 @@ class PromptToolsStore(SqliteStore):
         )
         return favorite_id
 
-    @staticmethod
-    def _has_favorite(db: sqlite3.Connection, collection_id: str | None, kind: str, text: str) -> bool:
-        return db.execute("SELECT 1 FROM favorites WHERE collection_id IS ? AND kind = ? AND text = ?", (collection_id, kind, text)).fetchone() is not None
-
-    @staticmethod
-    def _collection_id(db: sqlite3.Connection, name: str) -> str:
-        """The id of the collection called ``name`` (created when missing)."""
-
-        row = db.execute("SELECT id FROM collections WHERE name = ?", (name,)).fetchone()
-        if row:
-            return row["id"]
-        collection_id = _new_id()
-        db.execute("INSERT INTO collections (id, name, created) VALUES (?, ?, ?)", (collection_id, name, time.time()))
-        return collection_id
-
     def add_favorite(self, text: str, kind: str = "prompt", *, name: str | None = None, collection_id: str | None = None) -> dict[str, Any]:
         text = _clean_text(text, "text").strip()
         if not text:
@@ -499,6 +484,43 @@ class PromptToolsStore(SqliteStore):
             ],
         }
 
+    def _bulk_insert_favorites(self, db: sqlite3.Connection, entries: Iterable[tuple[str | None, str, str, str]]) -> int:
+        """Bulk-insert ``(collection_name, kind, text, name)`` skipping existing duplicates."""
+
+        col_by_name: dict[str, str] = {row["name"]: row["id"] for row in db.execute("SELECT id, name FROM collections")}
+        existing: set[tuple[str | None, str, str]] = {
+            (row["collection_id"], row["kind"], row["text"]) for row in db.execute("SELECT collection_id, kind, text FROM favorites")
+        }
+        max_pos: dict[str | None, float] = {
+            row["collection_id"]: float(row["p"]) for row in db.execute("SELECT collection_id, MAX(position) AS p FROM favorites GROUP BY collection_id") if row["p"] is not None
+        }
+        now = time.time()
+        new_cols: list[tuple[str, str, float]] = []
+        new_favs: list[tuple[str, str | None, str, str, str, float, float]] = []
+        for collection_name, kind, text, name in entries:
+            collection_id: str | None = None
+            if collection_name:
+                collection_id = col_by_name.get(collection_name)
+                if collection_id is None:
+                    collection_id = _new_id()
+                    col_by_name[collection_name] = collection_id
+                    new_cols.append((collection_id, collection_name, now))
+            key = (collection_id, kind, text)
+            if key in existing:
+                continue
+            existing.add(key)
+            position = max_pos.get(collection_id, 0.0) + 1.0
+            max_pos[collection_id] = position
+            new_favs.append((_new_id(), collection_id, kind, text, name, now, position))
+        if new_cols:
+            db.executemany("INSERT INTO collections (id, name, created) VALUES (?, ?, ?)", new_cols)
+        if new_favs:
+            db.executemany(
+                "INSERT INTO favorites (id, collection_id, kind, text, name, created, position) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                new_favs,
+            )
+        return len(new_favs)
+
     def import_favorites(self, data: Mapping[str, Any]) -> int:
         """Adds the favorites of an export, in its order (collections by
         name, duplicates in the same collection and malformed items skipped;
@@ -509,22 +531,18 @@ class PromptToolsStore(SqliteStore):
             raise ValidationError([ParamError("not a favorites export", param="favorites")])
         if len(items) > MAX_IMPORT:
             raise StoreError(Sentence("at most {{maximum}} favorites can be imported at once", maximum=MAX_IMPORT), 413)
-        added = 0
+        parsed: list[tuple[str | None, str, str, str]] = []
+        for item in items:
+            if not isinstance(item, Mapping) or not isinstance(item.get("text"), str):
+                continue
+            text = item["text"].strip()
+            if not text or len(text) > MAX_TEXT:
+                continue
+            kind = item.get("kind") if item.get("kind") in FAVORITE_KINDS else "prompt"
+            collection = str(item.get("collection") or "").strip()[:MAX_NAME] or None
+            parsed.append((collection, kind, text, str(item.get("name") or "").strip()[:MAX_NAME]))
         with self._tx() as db:
-            for item in items:
-                if not isinstance(item, Mapping) or not isinstance(item.get("text"), str):
-                    continue
-                text = item["text"].strip()
-                if not text or len(text) > MAX_TEXT:
-                    continue
-                kind = item.get("kind") if item.get("kind") in FAVORITE_KINDS else "prompt"
-                collection = str(item.get("collection") or "").strip()[:MAX_NAME]
-                collection_id = self._collection_id(db, collection) if collection else None
-                if self._has_favorite(db, collection_id, kind, text):
-                    continue
-                self._insert_favorite(db, text, kind, str(item.get("name") or "").strip()[:MAX_NAME], collection_id, at_end=True)
-                added += 1
-        return added
+            return self._bulk_insert_favorites(db, parsed)
 
     # endregion
 
@@ -599,18 +617,15 @@ class PromptToolsStore(SqliteStore):
                 continue
             self._upsert_history(db, "" if negative else text, text if negative else "", tab, _aio_timestamp(item), _aio_name(item))
             added += 1
-        collection_id: str | None = None
         kind = "negative" if negative else "prompt"
-        for item in _read_aio_json_list(directory / f"favorite.{tab}{suffix}.json"):
-            text = _aio_prompt_text(item)
-            if text is None:
-                continue
-            if collection_id is None:
-                collection_id = self._collection_id(db, f"Prompt All-in-One · {tab}{' negative' if negative else ''}")
-            if self._has_favorite(db, collection_id, kind, text):
-                continue
-            self._insert_favorite(db, text, kind, _aio_name(item), collection_id, at_end=True)
-            added += 1
+        collection_name = f"Prompt All-in-One · {tab}{' negative' if negative else ''}"
+        fav_entries = [
+            (collection_name, kind, text, _aio_name(item))
+            for item in _read_aio_json_list(directory / f"favorite.{tab}{suffix}.json")
+            if (text := _aio_prompt_text(item)) is not None
+        ]
+        if fav_entries:
+            added += self._bulk_insert_favorites(db, fav_entries)
         return added
 
     def import_prompt_all_in_one(self, storage_dir: str | Path) -> int:

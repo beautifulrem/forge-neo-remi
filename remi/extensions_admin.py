@@ -937,9 +937,20 @@ def save_config_state(name: str = "", *, max_states: int = MAX_CONFIG_STATES) ->
                     with contextlib.suppress(OSError):
                         os.remove(stale_path)
 
-        config_states.list_config_states()
         state["filepath"] = filename
         return state_summary(state)
+
+
+def _read_state_file(path: str) -> dict[str, Any] | None:
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as file:
+            state = json.load(file)
+    except (OSError, ValueError):
+        return None
+    created = state.get("created_at") if isinstance(state, dict) else None
+    return {**state, "filepath": path} if _valid_timestamp(created) else None
 
 
 def _read_states(folder: str) -> list[dict[str, Any]]:
@@ -949,20 +960,11 @@ def _read_states(folder: str) -> list[dict[str, Any]]:
         names = sorted(os.listdir(folder))
     except OSError:
         return []
-    states = []
-    for name in names:
-        path = os.path.join(folder, name)
-        if not name.endswith(".json") or not os.path.isfile(path):
-            continue
-        try:
-            with open(path, encoding="utf-8") as file:
-                state = json.load(file)
-        except (OSError, ValueError):
-            continue
-        created = state.get("created_at") if isinstance(state, dict) else None
-        if _valid_timestamp(created):
-            states.append({**state, "filepath": path})
-    return states
+    return [
+        state
+        for name in names
+        if name.endswith(".json") and (state := _read_state_file(os.path.join(folder, name))) is not None
+    ]
 
 
 def _load_states() -> dict[str, dict[str, Any]]:
@@ -970,9 +972,6 @@ def _load_states() -> dict[str, dict[str, Any]]:
     backups, and those an older version left in the installation folder (read only; the data
     folder's file wins a name both hold)."""
 
-    from modules import config_states
-
-    config_states.list_config_states()
     states = {os.path.basename(state["filepath"]): state for state in _read_states(_states_dir())}
     legacy = _legacy_states_dir()
     if legacy is not None:
@@ -1007,10 +1006,10 @@ def list_config_states() -> list[dict[str, Any]]:
 def _state(state_id: str) -> dict[str, Any]:
     if not STATE_ID_RE.match(state_id or ""):
         raise NotFound("no config state {{name}}", name=state_id)
-    state = _load_states().get(state_id)
-    if state is None:
-        raise NotFound("no config state {{name}}", name=state_id)
-    return state
+    for folder in (_states_dir(), _legacy_states_dir()):
+        if folder is not None and (state := _read_state_file(os.path.join(folder, state_id))) is not None:
+            return state
+    raise NotFound("no config state {{name}}", name=state_id)
 
 
 def _repo_entry(entry: dict[str, Any]) -> dict[str, Any]:

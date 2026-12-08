@@ -102,7 +102,37 @@ def _resolve_vae_identity(vae_name: str) -> str:
     return _file_identity(found) if found is not None else ""
 
 
-def _resolve_lora_identity(name: str) -> str:
+def _lora_search_dirs() -> list[str]:
+    try:
+        from modules import paths, shared
+
+        cmd_opts = getattr(shared, "cmd_opts", None)
+        extra = getattr(cmd_opts, "lora_dirs", None) or ()
+        raw = [
+            getattr(cmd_opts, "lora_dir", None),
+            *(extra if isinstance(extra, (list, tuple, set)) else (extra,)),
+            getattr(cmd_opts, "lyco_dir_backcompat", None),
+            os.path.join(paths.models_path, "Lora"),
+        ]
+        return [d for d in dict.fromkeys(raw) if isinstance(d, str) and d and os.path.isdir(d)]
+    except Exception:
+        return []
+
+
+def _scan_lora_dirs() -> dict[str, str]:
+    """Walk configured LoRA dirs once and map filename/stem -> first matching path."""
+
+    found: dict[str, str] = {}
+    for root_dir in _lora_search_dirs():
+        for cur, _dirs, files in os.walk(root_dir):
+            for fname in files:
+                full = os.path.join(cur, fname)
+                found.setdefault(fname, full)
+                found.setdefault(os.path.splitext(fname)[0], full)
+    return found
+
+
+def _resolve_lora_identity(name: str, *, _scanned: list[dict[str, str] | None] | None = None) -> str:
     clean = name.strip()
     if not clean or clean == "None":
         return ""
@@ -116,26 +146,15 @@ def _resolve_lora_identity(name: str) -> str:
             filename = getattr(entry, "filename", None) if entry is not None else None
             if filename and os.path.exists(filename):
                 return _file_identity(filename)
-    try:
-        from modules import paths, shared
-
-        cmd_opts = getattr(shared, "cmd_opts", None)
-        lora_dirs = [
-            getattr(cmd_opts, "lora_dir", None),
-            getattr(cmd_opts, "lyco_dir_backcompat", None),
-            os.path.join(paths.models_path, "Lora"),
-        ]
-        stem = os.path.splitext(os.path.basename(clean))[0]
-        for root_dir in lora_dirs:
-            if not root_dir or not os.path.isdir(root_dir):
-                continue
-            for cur, _dirs, files in os.walk(root_dir):
-                for fname in files:
-                    if fname == clean or os.path.splitext(fname)[0] == stem:
-                        return _file_identity(os.path.join(cur, fname))
-    except Exception:
-        pass
-    return ""
+    if _scanned is not None:
+        if _scanned[0] is None:
+            _scanned[0] = _scan_lora_dirs()
+        index = _scanned[0]
+    else:
+        index = _scan_lora_dirs()
+    stem = os.path.splitext(os.path.basename(clean))[0]
+    match = index.get(clean) or index.get(stem)
+    return _file_identity(match) if match else ""
 
 
 def _prompt_lora_identities(*texts: str | None) -> str:
@@ -148,7 +167,8 @@ def _prompt_lora_identities(*texts: str | None) -> str:
                     names.add(name)
     if not names:
         return ""
-    return ",".join(f"{name}@{_resolve_lora_identity(name)}" for name in sorted(names))
+    scanned: list[dict[str, str] | None] = [None]
+    return ",".join(f"{name}@{_resolve_lora_identity(name, _scanned=scanned)}" for name in sorted(names))
 
 
 def _default_model_fingerprint() -> str:

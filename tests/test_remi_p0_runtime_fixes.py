@@ -495,5 +495,67 @@ def test_remi_1a_workers_busy_and_mlx_safe_output_path(tmp_path: Path) -> None:
     assert ip_res[0].status == "completed"
 
 
+def test_remi_1b_batch_scan_outputs_bulk_favorites_and_lora_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from PIL import Image
+
+    from remi.files import FileStore
+    from remi.jobs import fingerprint
+    from remi.prompt_tools.store import PromptToolsStore
+
+    out_dir = tmp_path / "outputs"
+    out_dir.mkdir()
+    for i in range(15):
+        with Image.new("RGB", (8, 8)) as img:
+            img.save(out_dir / f"img_{i:02d}.png")
+
+    with FileStore(tmp_path / "files") as fstore:
+        commits = 0
+
+        def trace(sql: str) -> None:
+            nonlocal commits
+            if sql.strip().upper().startswith("COMMIT"):
+                commits += 1
+
+        fstore._db.set_trace_callback(trace)
+        try:
+            assert fstore.scan_outputs([out_dir]) == 15
+            assert commits <= 2
+            assert fstore.scan_outputs([out_dir]) == 0
+        finally:
+            fstore._db.set_trace_callback(None)
+
+    with PromptToolsStore(tmp_path / "pt.db") as pt_store:
+        stmts: list[str] = []
+        pt_store._db.set_trace_callback(stmts.append)
+        try:
+            added = pt_store.import_favorites({"favorites": [{"text": f"prompt {i}", "collection": f"c{i % 3}"} for i in range(30)]})
+            assert added == 30
+            assert len(stmts) <= 45  # preload + executemany (was ~150+ individual SELECT/INSERTs)
+        finally:
+            pt_store._db.set_trace_callback(None)
+
+    extra_lora_dir = tmp_path / "extra_loras"
+    extra_lora_dir.mkdir()
+    (extra_lora_dir / "my_style.safetensors").write_bytes(b"lora")
+    walks = 0
+    real_walk = os.walk
+
+    def counting_walk(*args, **kwargs):
+        nonlocal walks
+        walks += 1
+        return real_walk(*args, **kwargs)
+
+    from modules import shared
+
+    monkeypatch.setattr(shared.cmd_opts, "lora_dirs", [str(extra_lora_dir)], raising=False)
+    monkeypatch.setattr(os, "walk", counting_walk)
+    ident = fingerprint._prompt_lora_identities("<lora:my_style:1> <lora:missing_a:1> <lora:missing_b:1>")
+    assert "my_style@" in ident and not ident.startswith("my_style@,")
+    assert walks <= 2  # scanned once across all tags, not once per tag
+
+
+
 
 

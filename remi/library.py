@@ -259,8 +259,10 @@ class GalleryIndex(SqliteStore):
         self._missing: tuple[float, tuple[int, int], tuple[str, ...]] | None = None
         self._facets: tuple[tuple[Any, ...], dict[str, Any]] | None = None
         self._folder_names: tuple[tuple[Any, ...], dict[str, list[str]]] | None = None
+        self._output_dirs_cache: tuple[tuple[int, int], tuple[str, ...]] | None = None
         self._roots: tuple[float, FolderRoots] | None = None
         self._has_missing: bool = True
+        self._last_restore_check: float = 0.0
 
     @property
     def files(self) -> FileStore:
@@ -291,7 +293,7 @@ class GalleryIndex(SqliteStore):
             state = self._files_state()
             if not force and state == self._synced:
                 if self._has_missing:
-                    self._restore_returned()
+                    self._restore_returned(force=False)
                 return 0
         folders = self.folders()
         self._folder_roots(folders)
@@ -316,18 +318,22 @@ class GalleryIndex(SqliteStore):
                         [(file_id, model_of(infotext), category(path, tab)) for file_id, path, tab, infotext in rows],
                     )
                 if len(rows) < batch:
-                    self._restore_returned()
+                    self._restore_returned(force=force)
                     self._synced = self._files_state()
                     return added + len(rows)
             added += len(rows)
 
-    def _restore_returned(self) -> None:
+    def _restore_returned(self, *, force: bool = False) -> None:
         """Clear ``missing_since`` on files that reappeared on disk."""
 
+        now = time.monotonic()
+        if not force and self._last_restore_check and now - self._last_restore_check < MISSING_DIRS_TTL:
+            return
         with self._lock:
             rows = self._db.execute(
                 "SELECT g.file_id, f.path FROM gallery_meta g JOIN files f ON f.id = g.file_id WHERE g.missing_since IS NOT NULL"
             ).fetchall()
+            self._last_restore_check = now
             if not rows:
                 self._has_missing = False
                 return
@@ -337,6 +343,18 @@ class GalleryIndex(SqliteStore):
                 db.executemany("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ?", restored)
             if len(restored) == len(rows):
                 self._has_missing = False
+
+    def _output_directories(self) -> tuple[tuple[int, int], tuple[str, ...]]:
+        """Sorted distinct parent directories of indexed outputs, cached per ``_files_state``."""
+
+        with self._lock:
+            version = self._files_state()
+            cached = self._output_dirs_cache
+            if cached is not None and cached[0] == version:
+                return cached
+            dirs = tuple(sorted({os.path.dirname(path) for (path,) in self._db.execute("SELECT path FROM files WHERE kind = 'output'")}))
+            self._output_dirs_cache = (version, dirs)
+            return version, dirs
 
     def _missing_roots(self) -> tuple[str, ...]:
         """The topmost missing folders that hold indexed outputs (a drive that
@@ -350,7 +368,7 @@ class GalleryIndex(SqliteStore):
             cached = self._missing
             if cached is not None and cached[1] == version and now - cached[0] < MISSING_DIRS_TTL:
                 return cached[2]
-            folders = {os.path.dirname(path) for (path,) in self._db.execute("SELECT DISTINCT path FROM files WHERE kind = 'output'")}
+        version, folders = self._output_directories()
         roots: set[str] = set()
         known: dict[str, bool] = {}
 
@@ -459,9 +477,9 @@ class GalleryIndex(SqliteStore):
             key = (*self._db_version(), roots)
             if self._folder_names is not None and self._folder_names[0] == key:
                 return self._folder_names[1]
-            directories = {os.path.dirname(path) for (path,) in self._db.execute("SELECT path FROM files WHERE kind = 'output'")}
+        _, directories = self._output_directories()
         names: dict[str, list[str]] = {}
-        for directory in sorted(directories):
+        for directory in directories:
             names.setdefault(folder_name(directory, roots), []).append(directory)
         with self._lock:
             self._folder_names = (key, names)
@@ -800,7 +818,12 @@ class GalleryIndex(SqliteStore):
             existing: set[str] = set()
             for chunk in chunks(unique_ids):
                 existing.update(fid for (fid,) in db.execute(f"SELECT id FROM files WHERE kind = 'output' AND id IN ({placeholders(len(chunk))})", chunk).fetchall())
-            return sum(db.execute("INSERT OR IGNORE INTO board_items (board_id, file_id, added) VALUES (?, ?, ?)", (board_id, fid, now)).rowcount for fid in unique_ids if fid in existing)
+            rows = [(board_id, fid, now) for fid in unique_ids if fid in existing]
+            if not rows:
+                return 0
+            before = db.total_changes
+            db.executemany("INSERT OR IGNORE INTO board_items (board_id, file_id, added) VALUES (?, ?, ?)", rows)
+            return db.total_changes - before
 
         return self._board_membership(board_id, file_ids, apply)
 
@@ -814,6 +837,13 @@ class GalleryIndex(SqliteStore):
 
     # region Asset Lineage
 
+    _LINEAGE_UPSERT_SQL = (
+        # an edge indexed again keeps its first time (the lists sort by it); an unchanged one is not written
+        "INSERT INTO asset_lineage (child_id, parent_id, relation, job_id, chain_id, stage_index, created) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT (child_id, parent_id, relation) DO UPDATE SET job_id = excluded.job_id, chain_id = excluded.chain_id, stage_index = excluded.stage_index"
+        " WHERE job_id IS NOT excluded.job_id OR chain_id IS NOT excluded.chain_id OR stage_index IS NOT excluded.stage_index"
+    )
+
     def record_lineage(
         self,
         child_id: str,
@@ -826,13 +856,7 @@ class GalleryIndex(SqliteStore):
     ) -> None:
         if not child_id or not parent_id or child_id == parent_id:
             return
-        self._exec(
-            # an edge indexed again keeps its first time (the lists sort by it); an unchanged one is not written
-            "INSERT INTO asset_lineage (child_id, parent_id, relation, job_id, chain_id, stage_index, created) VALUES (?, ?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT (child_id, parent_id, relation) DO UPDATE SET job_id = excluded.job_id, chain_id = excluded.chain_id, stage_index = excluded.stage_index"
-            " WHERE job_id IS NOT excluded.job_id OR chain_id IS NOT excluded.chain_id OR stage_index IS NOT excluded.stage_index",
-            (child_id, parent_id, relation, job_id, chain_id, stage_index, time.time()),
-        )
+        self._exec(self._LINEAGE_UPSERT_SQL, (child_id, parent_id, relation, job_id, chain_id, stage_index, time.time()))
 
     def index_job_lineage(self, job: Any, output_file_ids: Iterable[str], *, job_store: Any = None) -> int:
         """Index lineage edges linking ``output_file_ids`` to all parent assets of ``job``."""
@@ -842,15 +866,18 @@ class GalleryIndex(SqliteStore):
         chain_id = meta.get("chain_id") if isinstance(meta.get("chain_id"), str) else None
         stage_index = meta.get("stage_index") if isinstance(meta.get("stage_index"), int) else None
         job_id = getattr(job, "id", None)
-        count = 0
-        for child_id in output_file_ids:
-            if not isinstance(child_id, str) or not child_id:
-                continue
-            for parent_id, relation in parents:
-                if parent_id != child_id:
-                    self.record_lineage(child_id, parent_id, relation, job_id=job_id, chain_id=chain_id, stage_index=stage_index)
-                    count += 1
-        return count
+        now = time.time()
+        rows = [
+            (child_id, parent_id, relation, job_id, chain_id, stage_index, now)
+            for child_id in output_file_ids
+            if isinstance(child_id, str) and child_id
+            for parent_id, relation in parents
+            if parent_id != child_id
+        ]
+        if rows:
+            with self._tx() as db:
+                db.executemany(self._LINEAGE_UPSERT_SQL, rows)
+        return len(rows)
 
     _NODE_COLUMNS = "f.id, f.path, f.name, f.width, f.height, f.created, f.job_id, f.tab, g.model"
     """a lineage node's file columns (``files f`` joined with ``gallery_meta g``)"""

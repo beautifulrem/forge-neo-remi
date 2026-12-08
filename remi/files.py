@@ -653,9 +653,72 @@ class FileStore(SqliteStore):
 
         from modules import images
 
+        with self._lock:
+            known_exact: dict[str, str] = {}
+            known_lower: dict[str, list[tuple[str, str]]] = {}
+            for path_val, file_id in self._db.execute("SELECT path, id FROM files WHERE kind = 'output'"):
+                known_exact[path_val] = file_id
+                known_lower.setdefault(path_val.lower(), []).append((path_val, file_id))
+            removed_exact: set[str] = set()
+            removed_lower: dict[str, list[str]] = {}
+            for (path_val,) in self._db.execute("SELECT path FROM removed"):
+                removed_exact.add(path_val)
+                removed_lower.setdefault(path_val.lower(), []).append(path_val)
+            missing_ids: set[str] = set()
+            with contextlib.suppress(sqlite3.OperationalError):
+                missing_ids = {file_id for (file_id,) in self._db.execute("SELECT file_id FROM gallery_meta WHERE missing_since IS NOT NULL")}
+
+        def find_known(real_path: str) -> str | None:
+            hit = known_exact.get(real_path)
+            if hit is not None:
+                return hit
+            for stored, file_id in known_lower.get(real_path.lower(), ()):
+                if _same_file(stored, real_path):
+                    return file_id
+            return None
+
+        def is_removed_path(real_path: str) -> bool:
+            if real_path in removed_exact:
+                return True
+            return any(_same_file(stored, real_path) for stored in removed_lower.get(real_path.lower(), ()))
+
         added = 0
+        pending_records: list[FileRecord] = []
+        pending_restore: list[tuple[str]] = []
+
+        def flush() -> int:
+            nonlocal pending_records, pending_restore
+            if not pending_records and not pending_restore:
+                return 0
+            batch_records, batch_restore = pending_records, pending_restore
+            pending_records, pending_restore = [], []
+            inserted = 0
+            with self._lock, transaction(self._db):
+                if batch_restore:
+                    with contextlib.suppress(sqlite3.OperationalError):
+                        before = self._db.total_changes
+                        self._db.executemany(
+                            "UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ? AND missing_since IS NOT NULL",
+                            batch_restore,
+                        )
+                        inserted += self._db.total_changes - before
+                if batch_records:
+                    before = self._db.total_changes
+                    self._db.executemany(
+                        f"INSERT OR IGNORE INTO files ({_COLUMNS}, sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        [
+                            (r.id, r.kind, r.path, r.name, r.mime, r.size, r.width, r.height, r.created, r.job_id, r.tab, r.infotext, None)
+                            for r in batch_records
+                        ],
+                    )
+                    new_rows = self._db.total_changes - before
+                    if new_rows:
+                        self._files_rev += 1
+                    inserted += new_rows
+            return inserted
+
         for path, dir_real in _walk_images_under(directories):
-            if added >= limit:
+            if added + len(pending_records) + len(pending_restore) >= limit:
                 break
             if os.path.islink(path):
                 log.debug("not indexing symlink %r", path)
@@ -668,27 +731,33 @@ class FileStore(SqliteStore):
                 # a file name that is not UTF-8 (Linux keeps its bytes as surrogates): no row can hold it
                 log.debug("not indexing %r: its name is not UTF-8", real)
                 continue
-            existing = self._output_at(real)
-            if existing is not None:
-                with self._lock:
-                    if self._exec_optional("UPDATE gallery_meta SET missing_since = NULL WHERE file_id = ? AND missing_since IS NOT NULL", (existing.id,)):
-                        added += 1
+            existing_id = find_known(real)
+            if existing_id is not None:
+                if existing_id in missing_ids:
+                    missing_ids.discard(existing_id)
+                    pending_restore.append((existing_id,))
+                    if len(pending_restore) >= 500:
+                        added += flush()
                 continue
-            if self._removed_as(real):
+            if is_removed_path(real):
                 continue
             infotext = width = height = None
             try:
                 with Image.open(real) as image:
                     width, height = image.size
                     infotext, _ = images.read_info_from_image(image)
+                if infotext is not None:
+                    infotext = utf8_text(clip_infotext(infotext))
+                record = self._new_output(real, None, None, infotext, width, height, None)
             except Exception:
-                continue
-            try:
-                self.register_output(real, infotext=infotext, width=width, height=height)
-            except (OSError, sqlite3.Error):  # gone or unreadable meanwhile: the images after it are still indexed
                 log.debug("not indexing %r", real, exc_info=True)
                 continue
-            added += 1
+            known_exact[real] = record.id
+            known_lower.setdefault(real.lower(), []).append((real, record.id))
+            pending_records.append(record)
+            if len(pending_records) >= 500:
+                added += flush()
+        added += flush()
         return added
 
     def is_removed(self, path: str | os.PathLike) -> bool:
