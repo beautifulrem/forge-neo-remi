@@ -28,10 +28,8 @@ class QwenImage21(ForgeDiffusionEngine):
         self._vision_cache: tuple[tuple, list[torch.Tensor], list[torch.Tensor]] | None = None
 
     def clear_references(self):
-        self._vision_cache = None
-        dynamic_args.ref_latents.clear()
+        self._reset_reference_state(cache_attr="_vision_cache", clear_dit_caches=True)
         dynamic_args.image_slots = None
-        self._clear_dit_caches()
         super().clear_references()
 
     def set_shift(self, shift: float, width: int, height: int):
@@ -47,22 +45,14 @@ class QwenImage21(ForgeDiffusionEngine):
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
-        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-
-        _references = self._get_references()
-
-        if shared.opts.qwen21_do_reference and bool(_references):
-            if not prompt.is_negative_prompt:
-                self.ini_latent = None
-
-            return self.get_learned_conditioning_with_image(prompt, _references)
-
-        if not prompt.is_negative_prompt:
-            self.ini_latent = None
-            self._vision_cache = None
-            dynamic_args.ref_latents.clear()
-            dynamic_args.image_slots = None
-
+        _, refs = self._prepare_conditioning_references(
+            prompt,
+            bool(shared.opts.qwen21_do_reference),
+            cache_attr="_vision_cache",
+            on_clear=lambda: setattr(dynamic_args, "image_slots", None),
+        )
+        if refs:
+            return self.get_learned_conditioning_with_image(prompt, refs)
         return self.text_processing_engine_qwen(prompt)
 
     @staticmethod
@@ -71,17 +61,11 @@ class QwenImage21(ForgeDiffusionEngine):
 
     @torch.inference_mode()
     def get_learned_conditioning_with_image(self, prompt: list[str], images: list[torch.Tensor]):
-        cache_key = self._vision_cache_key(images)
-        if self._vision_cache is not None and self._vision_cache[0] == cache_key:
-            images_vl, ref_latents = self._vision_cache[1], self._vision_cache[2]
-        else:
-            images_vl, ref_latents = [], []
-            for image in images:
-                v, r = self.encode_vision(image)
-                images_vl.append(v)
-                ref_latents.append(r)
-            self._vision_cache = (cache_key, images_vl, ref_latents)
+        def _encode():
+            pairs = [self.encode_vision(image) for image in images]
+            return [v for v, _ in pairs], [r for _, r in pairs]
 
+        images_vl, ref_latents = self._cached_reference_encode("_vision_cache", self._vision_cache_key(images), _encode)
         dynamic_args.ref_latents = ref_latents.copy()
         return self.text_processing_engine_qwen(prompt, images=images_vl)
 

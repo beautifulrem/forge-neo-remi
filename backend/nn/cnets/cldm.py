@@ -1,6 +1,7 @@
 # https://github.com/lllyasviel/ControlNet
 # https://github.com/Comfy-Org/ComfyUI/blob/v0.19.1/comfy/cldm/cldm.py
 
+import logging
 from collections import OrderedDict
 
 import torch
@@ -15,7 +16,8 @@ from backend.nn.unet import (
     exists,
     timestep_embedding,
 )
-from backend.patcher.controlnet import logger
+
+logger = logging.getLogger("ControlNet")
 
 
 class OptimizedAttention(nn.Module):

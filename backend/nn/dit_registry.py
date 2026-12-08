@@ -412,10 +412,23 @@ def _lazy(module: str, *attrs: str) -> Callable[..., Any]:
     return _call
 
 
+_SHARD_INDEX_NAMES = ("diffusion_pytorch_model.safetensors.index.json", "model.safetensors.index.json")
+
+
+def _might_be_diffusers_dir(path: os.PathLike | str) -> bool:
+    root = os.fspath(path)
+    return os.path.isdir(root) and (
+        os.path.isdir(os.path.join(root, "transformer"))
+        or os.path.isfile(os.path.join(root, "config.json"))
+        or any(os.path.isfile(os.path.join(root, name)) for name in _SHARD_INDEX_NAMES)
+    )
+
+
 def _diffusers(module: str, prefix: str, arch: str, *, dir_fns: tuple[str, ...] | None = None, single_mod: str | None = None, single_prefix: str | None = None) -> dict[str, Any]:
+    lazy_dir = _lazy(module, *(dir_fns or (f"is_{prefix}_checkpoint_dir",)))
     out: dict[str, Any] = {
         "diffusers_arch": arch,
-        "is_diffusers_dir": _lazy(module, *(dir_fns or (f"is_{prefix}_checkpoint_dir",))),
+        "is_diffusers_dir": lambda path, _fn=lazy_dir: _might_be_diffusers_dir(path) and _fn(path),
         "diffusers_primary_file": _lazy(module, f"{prefix}_diffusers_primary_file"),
         "load_diffusers_dir": _lazy(module, f"load_{prefix}_diffusers_dir"),
     }

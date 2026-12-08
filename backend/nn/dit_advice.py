@@ -324,7 +324,7 @@ def flux_tools_workflow_advice(p, *, opts=None) -> list:
         parts.extend(str(item) for item in getattr(params, "items", []) or [])
     try:
         kind = tool_kind(channels_fn(), " ".join(parts))
-    except Exception:  # noqa: BLE001 - advice never blocks a generation
+    except Exception:
         return []
     if kind is None:
         return []

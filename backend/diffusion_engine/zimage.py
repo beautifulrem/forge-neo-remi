@@ -52,36 +52,30 @@ class ZImage(ForgeDiffusionEngine):
 
         return self._get_references()[:ZIMAGE_MAX_REFERENCES]
 
-    def clear_references(self):
-        self._reference_cache = None
+    def _clear_zimage_args(self) -> None:
         dynamic_args.zimage = False
         dynamic_args.zimage_siglip = None
-        dynamic_args.ref_latents.clear()
-        self._clear_dit_caches()
+
+    def clear_references(self):
+        self._clear_zimage_args()
+        self._reset_reference_state(cache_attr="_reference_cache", clear_dit_caches=True)
         super().clear_references()
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: list[str]):
-        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-        is_neg = bool(getattr(prompt, "is_negative_prompt", False))
-        refs = self.references() if self.zimage_do_reference else []
-
+        _, refs = self._prepare_conditioning_references(
+            prompt,
+            self.zimage_do_reference,
+            refs_fn=self.references,
+            cache_attr="_reference_cache",
+            on_clear=self._clear_zimage_args,
+        )
         if refs:
-            if not is_neg:
-                self.ini_latent = None
             latents, siglip = self._encode_references(refs)
             dynamic_args.zimage = True
             dynamic_args.ref_latents = latents
             dynamic_args.zimage_siglip = siglip
             return self.text_processing_engine_qwen.encode_omni(prompt, len(latents))
-
-        # (the negative prompt is encoded first, while img2img's image is still attached: both get one layout)
-        if not is_neg:
-            self.ini_latent = None
-            self._reference_cache = None
-            dynamic_args.zimage = False
-            dynamic_args.zimage_siglip = None
-            dynamic_args.ref_latents.clear()
         return self.text_processing_engine_qwen(prompt)
 
     @classmethod
@@ -93,18 +87,16 @@ class ZImage(ForgeDiffusionEngine):
         """VAE latents (and SigLIP2 features, when the checkpoint ships the encoder) of the reference images,
         each resized to the "Maximum Side Length for Reference Images" area on a 16 px grid."""
 
-        key = self._reference_key(images)
-        if self._reference_cache is not None and self._reference_cache[0] == key:
-            return list(self._reference_cache[1]), self._reference_cache[2]
+        def _encode():
+            latents, features = [], []
+            for image in images:
+                pixels = resize_reference(image[:1, :, :, :3].movedim(-1, 1), 16).movedim(1, -1)
+                sample = self.forge_objects.vae.encode(pixels)
+                latents.append(self.forge_objects.vae.first_stage_model.process_in(sample).cpu())
+                features.append(self._siglip_features(pixels))
+            return latents, (features if any(f is not None for f in features) else None)
 
-        latents, features = [], []
-        for image in images:
-            pixels = resize_reference(image[:1, :, :, :3].movedim(-1, 1), 16).movedim(1, -1)
-            sample = self.forge_objects.vae.encode(pixels)
-            latents.append(self.forge_objects.vae.first_stage_model.process_in(sample).cpu())
-            features.append(self._siglip_features(pixels))
-        siglip = features if any(f is not None for f in features) else None
-        self._reference_cache = (key, latents, siglip)
+        latents, siglip = self._cached_reference_encode("_reference_cache", self._reference_key(images), _encode)
         return list(latents), siglip
 
     def _siglip_features(self, pixels: torch.Tensor) -> torch.Tensor | None:

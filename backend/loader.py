@@ -1034,33 +1034,27 @@ def refuse_unsupported_diffusers_dir(path) -> None:
     transformer = _read_json_dict(os.path.join(root, "transformer", "config.json")) or {}
     if "alignment_padding_mode" in transformer:
         raise UnsupportedModelError(f"{name}: Ming-Image checkpoints are not supported yet (see ROADMAP.md)")
-    index = os.path.join(root, "model_index.json")
-    if not os.path.isfile(index):
+    index = _read_json_dict(os.path.join(root, "model_index.json"))
+    if index is None:
         return
-    with open(index, "r", encoding="utf-8") as stream:
-        pipeline = (json.load(stream) or {}).get("_class_name") or "unknown"
+    pipeline = index.get("_class_name") or "unknown"
     raise UnsupportedModelError(f"{name}: Diffusers pipeline {pipeline} is not supported")
 
 
-def _load_unet(path: os.PathLike):
+def _load_single_file(path: os.PathLike):
+    """Load a single-file checkpoint once, falling back to Diffusers MMDiT conversion without re-reading disk."""
     import huggingface_guess
 
-    sd, metadata = load_torch_file(path, return_metadata=True)
-    refuse_unsupported_layouts(sd, path, metadata)
-    sd, metadata = convert_quantization(sd, metadata)
-    sd = preprocess_state_dict(sd)
-    guess = huggingface_guess.guess(sd)
+    raw_sd, metadata = load_torch_file(path, return_metadata=True)
+    refuse_unsupported_layouts(raw_sd, path, metadata)
+    raw_sd, metadata = convert_quantization(raw_sd, metadata)
+    try:
+        sd = preprocess_state_dict(raw_sd)
+        return sd, metadata, huggingface_guess.guess(sd)
+    except ModuleNotFoundError:
+        pass
 
-    return sd, metadata, guess
-
-
-def _load_diffuser(path: os.PathLike):
-    import huggingface_guess
-
-    sd, metadata = load_torch_file(path, return_metadata=True)
-    refuse_unsupported_layouts(sd, path, metadata)
-    sd, metadata = convert_quantization(sd, metadata)
-    if (sd := convert_diffusers_mmdit(sd, "")) is None:
+    if (sd := convert_diffusers_mmdit(raw_sd, "")) is None:
         raise ModuleNotFoundError("Failed to recognize model...")
     # Standalone Anima Diffusers transformer file inside a Diffusers repo: pick up sibling text_conditioner.
     if "blocks.0.mlp.layer1.weight" in sd and not any(k.startswith("llm_adapter.") for k in sd):
@@ -1072,9 +1066,7 @@ def _load_diffuser(path: os.PathLike):
             for k, v in cond_sd.items():
                 sd[k if k.startswith("llm_adapter.") else f"llm_adapter.{k}"] = v
     sd = preprocess_state_dict(sd)
-    guess = huggingface_guess.guess(sd)
-
-    return sd, metadata, guess
+    return sd, metadata, huggingface_guess.guess(sd)
 
 
 def _load_diffusers_dir(path: os.PathLike):
@@ -1124,10 +1116,7 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
             refuse_unsupported_diffusers_dir(path)
             raise UnsupportedModelError(f"{os.path.basename(os.path.normpath(os.fspath(path)))}: not a model folder this WebUI can load")
         else:
-            try:
-                sd, metadata, guess = _load_unet(path)
-            except ModuleNotFoundError:
-                sd, metadata, guess = _load_diffuser(path)
+            sd, metadata, guess = _load_single_file(path)
     finally:
         memory_management.soft_empty_cache()
 

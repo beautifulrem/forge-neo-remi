@@ -130,12 +130,13 @@ def _load_text_encoder(te_dir: str) -> dict[str, torch.Tensor]:
         return {}
     if source.lower().endswith(".safetensors.index.json"):
         from backend.nn.anima_diffusers import _read_json
+        from backend.utils import DISABLE_MMAP
 
         weight_map = (_read_json(source) or {}).get("weight_map") or {}
         if any("q_norm" in k for k in weight_map):
-            te_sd, _ = load_sharded_safetensors(source, key_filter=lambda k: not k.startswith("lm_head."))
+            te_sd, _ = load_sharded_safetensors(source, disable_mmap=DISABLE_MMAP, key_filter=lambda k: not k.startswith("lm_head."))
         else:
-            te_sd, _ = load_sharded_safetensors(source, key_filter=lambda k: normalize_mistral3_small_key(k) is not None)
+            te_sd, _ = load_sharded_safetensors(source, disable_mmap=DISABLE_MMAP, key_filter=lambda k: normalize_mistral3_small_key(k) is not None)
     else:
         te_sd, _ = _load_component_sd(te_dir)
 

@@ -78,20 +78,13 @@ class Fibo1(ForgeDiffusionEngine):
 
     def clear_references(self):
         self.edit_mask = None
-        dynamic_args.ref_latents.clear()
+        self._reset_reference_state()
         super().clear_references()
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-
-        if not getattr(prompt, "is_negative_prompt", False):
-            if self.fibo1_do_reference:
-                # the images to edit condition both passes, as the pipeline's
-                dynamic_args.ref_latents = self.references()
-                self.ini_latent = None
-            else:
-                dynamic_args.ref_latents.clear()
+        self._sync_latent_references(prompt, self.fibo1_do_reference, refs_fn=self.references)
         return self.text_processing_engine(prompt)
 
     @torch.inference_mode()

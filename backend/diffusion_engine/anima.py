@@ -1,4 +1,5 @@
 import logging
+import os
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -24,8 +25,9 @@ def qwen35_tokenizer():
 
     from tokenizers import Tokenizer
 
-    from backend.huggingface import Token
+    from backend.huggingface import Token, ensure_tokenizer
 
+    ensure_tokenizer(os.path.dirname(Token.qwen35))
     return Tokenizer.from_file(Token.qwen35)
 
 
@@ -76,12 +78,7 @@ class Anima(ForgeDiffusionEngine):
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-
-        if not prompt.is_negative_prompt:
-            if opts.anima_do_reference:
-                dynamic_args.ref_latents = self._consume_references()
-            else:
-                dynamic_args.ref_latents.clear()
+        self._sync_latent_references(prompt, bool(opts.anima_do_reference))
 
         engine = self.text_processing_engine_anima
         # modules.anima_support.native_text_encoding: extra prompts (Regional, Artist Mixer)

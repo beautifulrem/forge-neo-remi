@@ -278,13 +278,20 @@ def capability_summary_for_preset(
         supports_rgba, supports_control_blocks = base.supports_rgba, base.supports_control_blocks
         attention_backends, quant_formats = base.attention_backends, base.quant_formats
 
+    is_distilled = bool(
+        getattr(sd_model, "is_flux3_distilled", False)
+        or getattr(sd_model, "is_fibo_turbo", False)
+        or getattr(sd_model, "is_fibo_distilled", False)
+        or getattr(sd_model, "is_zimage_turbo", False)
+        or (getattr(sd_model, "is_qwen21_engine", False) and not getattr(sd_model, "use_dynamic_shifting", True))
+    )
     badges = detect_model_badges(
         norm,
         checkpoint=checkpoint,
         unet_dtype=unet_dtype,
         supports_rgba=supports_rgba,
         supports_control_blocks=supports_control_blocks,
-        is_distilled=bool(getattr(sd_model, "is_flux3_distilled", False)),
+        is_distilled=is_distilled,
     )
     return ModelCapabilitySummary(
         preset=norm,

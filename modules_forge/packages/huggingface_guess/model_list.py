@@ -95,10 +95,6 @@ class BASE:
     def process_clip_state_dict_for_saving(self, state_dict):
         return utils.state_dict_prefix_replace(state_dict, {"": self.text_encoder_key_prefix[0]})
 
-    def process_clip_vision_state_dict_for_saving(self, state_dict):
-        replace_prefix = {"": self.clip_vision_prefix} if self.clip_vision_prefix is not None else {}
-        return utils.state_dict_prefix_replace(state_dict, replace_prefix)
-
     def process_unet_state_dict_for_saving(self, state_dict):
         return utils.state_dict_prefix_replace(state_dict, {"": "model.diffusion_model."})
 
@@ -309,6 +305,7 @@ class Chroma(FluxSchnell):
         for pref in self.text_encoder_key_prefix:
             if _has_t5xxl(state_dict, pref):
                 return {"t5xxl": "text_encoder"}
+        return {}
 
     def process_vae_state_dict(self, state_dict):
         return utils.state_dict_prefix_replace(state_dict, {"first_stage_model.": "vae."})

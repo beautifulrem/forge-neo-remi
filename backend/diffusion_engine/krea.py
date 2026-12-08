@@ -6,7 +6,6 @@ if TYPE_CHECKING:
 import torch
 from huggingface_guess import model_list
 
-from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.image_resize import resize_reference
@@ -27,28 +26,15 @@ class Krea2(ForgeDiffusionEngine):
         self._vision_cache: tuple[tuple, list[torch.Tensor], list[torch.Tensor]] | None = None
 
     def clear_references(self):
-        self._vision_cache = None
         krea2_edit.clear_fitted()
-        dynamic_args.ref_latents.clear()
+        self._reset_reference_state(cache_attr="_vision_cache")
         super().clear_references()
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
-        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-
-        _references = self._get_references()
-        if opts.krea2_do_reference and bool(_references):
-            # Grounded conditioning for both positive and negative prompts (matches comfyui-krea2edit
-            # and QwenImage21); clear ini_latent only once the positive prompt consumes it.
-            if not prompt.is_negative_prompt:
-                self.ini_latent = None
-            return self.get_learned_conditioning_with_image(prompt, _references, target=self._target_px(prompt))
-
-        if not prompt.is_negative_prompt:
-            self.ini_latent = None
-            self._vision_cache = None
-            dynamic_args.ref_latents.clear()
-
+        _, refs = self._prepare_conditioning_references(prompt, bool(opts.krea2_do_reference), cache_attr="_vision_cache")
+        if refs:
+            return self.get_learned_conditioning_with_image(prompt, refs, target=self._target_px(prompt))
         return self.text_processing_engine_qwen(prompt)
 
     @staticmethod
@@ -64,16 +50,12 @@ class Krea2(ForgeDiffusionEngine):
         edit = krea2_edit.current()
         content_key = self._vision_cache_key(images)
         cache_key = (content_key, edit.fit, edit.grounding_px, target, getattr(opts, "reference_max_side", 0) if target is None else None)
-        if self._vision_cache is not None and self._vision_cache[0] == cache_key:
-            images_vl, ref_latents = self._vision_cache[1], self._vision_cache[2]
-        else:
-            images_vl, ref_latents = [], []
-            for image in images:
-                v, r = self.encode_vision(image, target=target, fit=edit.fit, grounding_px=edit.grounding_px)
-                images_vl.append(v)
-                ref_latents.append(r.squeeze(2))
-            self._vision_cache = (cache_key, images_vl, ref_latents)
 
+        def _encode():
+            pairs = [self.encode_vision(image, target=target, fit=edit.fit, grounding_px=edit.grounding_px) for image in images]
+            return [v for v, _ in pairs], [r.squeeze(2) for _, r in pairs]
+
+        images_vl, ref_latents = self._cached_reference_encode("_vision_cache", cache_key, _encode)
         dynamic_args.ref_latents = ref_latents.copy()
         if target is not None:
             # latent grid of the target: the VAE downscales 8x

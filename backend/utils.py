@@ -190,16 +190,6 @@ def get_attr(obj, attr):
     return obj
 
 
-def get_attr_with_parent(obj, attr):
-    attrs = attr.split(".")
-    parent = obj
-    name = None
-    for name in attrs:
-        parent = obj
-        obj = getattr(obj, name)
-    return parent, name, obj
-
-
 def calculate_parameters(sd: dict[str, torch.Tensor], prefix: str = "") -> int:
     params = 0
     for k in sd.keys():
@@ -261,20 +251,6 @@ def nested_compute_size(obj: dict, element_size: int) -> int:
         module_mem += nested_compute_size(obj.weights, element_size)
 
     return module_mem
-
-
-def nested_move_to_device(obj, **kwargs):
-    if isinstance(obj, dict):
-        for key in obj:
-            obj[key] = nested_move_to_device(obj[key], **kwargs)
-    elif isinstance(obj, list):
-        for i in range(len(obj)):
-            obj[i] = nested_move_to_device(obj[i], **kwargs)
-    elif isinstance(obj, tuple):
-        obj = tuple(nested_move_to_device(i, **kwargs) for i in obj)
-    elif isinstance(obj, torch.Tensor):
-        return obj.to(**kwargs)
-    return obj
 
 
 def get_state_dict_after_quant(model: torch.nn.Module, prefix: str = ""):

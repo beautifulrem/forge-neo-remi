@@ -282,7 +282,7 @@ class VAE:
 
     def encode_tiled(self, pixel_samples: torch.Tensor, tile_x: int = 512, tile_y: int = 512, overlap: int = 64):
         pixel_samples = pixel_samples.movedim(-1, 1)
-        if self.is_wan:
+        if self.is_wan and pixel_samples.ndim < 5:
             pixel_samples = pixel_samples.movedim(1, 0).unsqueeze(0)
 
         memory_used = self.memory_used_encode(pixel_samples.shape, self.vae_dtype)

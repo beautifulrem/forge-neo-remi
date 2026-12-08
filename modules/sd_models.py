@@ -41,7 +41,7 @@ def replace_key(d, key, new_key, value):
 
 
 class CheckpointInfo:
-    def __init__(self, filename):
+    def __init__(self, filename, *, _diffusers_info: tuple[str | None, str | None] | None = None):
         self.filename = filename
         abspath: str = os.path.abspath(filename)
         abs_ckpt_dirs: list[str] = [os.path.abspath(_dir) for _dir in (*cmd_opts.ckpt_dirs, model_path)]
@@ -50,9 +50,12 @@ class CheckpointInfo:
         primary_file = filename
         diffusers_arch = None
         if self.is_diffusers_dir:
-            from backend.nn.dit_registry import diffusers_checkpoint_info
+            if _diffusers_info is not None:
+                diffusers_arch, found_primary = _diffusers_info
+            else:
+                from backend.nn.dit_registry import diffusers_checkpoint_info
 
-            diffusers_arch, found_primary = diffusers_checkpoint_info(filename)
+                diffusers_arch, found_primary = diffusers_checkpoint_info(filename)
             primary_file = found_primary or filename
 
         self._hash_file = primary_file
@@ -61,9 +64,10 @@ class CheckpointInfo:
         # Initial fallback to prevent UnboundLocalError if no directory matches
         name: str = os.path.basename(filename)
         for _dir in abs_ckpt_dirs:
-            # Ensure both paths are absolute for consistent string comparison, fixing issues with relative paths like ../
-            if abspath.startswith(_dir):
-                name = abspath.replace(_dir, "")
+            # Ensure path-boundary match so `/models/SD-extra` does not match `/models/SD`
+            dir_prefix = _dir.rstrip(os.sep) + os.sep
+            if abspath == _dir or abspath.startswith(dir_prefix):
+                name = os.path.relpath(abspath, _dir)
                 break
 
         name = name.strip("/").strip("\\")
@@ -148,30 +152,60 @@ def checkpoint_tiles(use_short=False):
     return [x.short_title if use_short else x.name for x in checkpoints_list.values()]
 
 
+_MODEL_EXTS = frozenset((".ckpt", ".safetensors", ".gguf"))
+_MODEL_BLACKLIST = (".vae.ckpt", ".vae.safetensors")
+
+
 def list_models():
-    from backend.nn.dit_registry import is_diffusers_checkpoint_dir
+    from backend.nn.dit_registry import diffusers_checkpoint_info
 
     checkpoints_list.clear()
     checkpoint_aliases.clear()
     model_list: set[str] = set()
-    diffusers_dirs: list[str] = []
+    diffusers_info: dict[str, tuple[str | None, str | None]] = {}
 
     for _dir in (*cmd_opts.ckpt_dirs, model_path):
-        if os.path.isdir(_dir):
-            for current, dirs, _files in os.walk(_dir, followlinks=True):
-                if current != _dir and is_diffusers_checkpoint_dir(current):
-                    diffusers_dirs.append(os.path.abspath(current))
-                    dirs[:] = []
-        model_list.update(modelloader.load_models(model_path=_dir, ext_filter=[".ckpt", ".safetensors", ".gguf"], ext_blacklist=[".vae.ckpt", ".vae.safetensors"]))
+        if not os.path.isdir(_dir):
+            continue
+        seen_dirs: set[tuple[int, int]] = set()
+        for current, dirs, files in os.walk(_dir, followlinks=True):
+            try:
+                st = os.stat(current)
+            except OSError:
+                dirs[:] = []
+                continue
+            dir_id = (st.st_dev, st.st_ino)
+            if dir_id in seen_dirs:
+                dirs[:] = []
+                continue
+            seen_dirs.add(dir_id)
 
-    if diffusers_dirs:
-        prefixes = tuple(d + os.sep for d in diffusers_dirs)
+            if current != _dir:
+                arch, primary = diffusers_checkpoint_info(current)
+                if arch is not None:
+                    abs_current = os.path.abspath(current)
+                    diffusers_info[abs_current] = (arch, primary)
+                    model_list.add(abs_current)
+                    dirs[:] = []
+                    continue
+
+            if not shared.opts.list_hidden_files and ("/." in current or "\\." in current):
+                continue
+            for fname in files:
+                if os.path.splitext(fname)[1].lower() not in _MODEL_EXTS or fname.endswith(_MODEL_BLACKLIST):
+                    continue
+                full_path = os.path.join(current, fname)
+                if os.path.islink(full_path) and not os.path.exists(full_path):
+                    continue
+                model_list.add(full_path)
+
+    if diffusers_info:
+        prefixes = tuple(d + os.sep for d in diffusers_info)
         model_list = {p for p in model_list if not os.path.abspath(p).startswith(prefixes)}
-        model_list.update(diffusers_dirs)
 
     for filename in sorted(model_list, key=shared.natural_sort_key):
         try:
-            checkpoint_info = CheckpointInfo(filename)
+            checkpoint_info = CheckpointInfo(filename, _diffusers_info=diffusers_info.get(filename))
         except OSError as e:
             errors.display(e, f"reading checkpoint {filename}")
             continue
@@ -235,6 +269,9 @@ def select_checkpoint():
     return checkpoint_info
 
 
+_MAX_SAFETENSORS_HEADER = 64 * 1024 * 1024
+
+
 def read_metadata_from_safetensors(filename):
     import json
 
@@ -243,7 +280,7 @@ def read_metadata_from_safetensors(filename):
         metadata_len = int.from_bytes(metadata_len, "little")
         json_start = file.read(2)
 
-        assert metadata_len > 2 and json_start in (b'{"', b"{'"), f"{filename} is not a safetensors file"
+        assert 2 < metadata_len < _MAX_SAFETENSORS_HEADER and json_start in (b'{"', b"{'"), f"{filename} is not a safetensors file"
 
         res = {}
 

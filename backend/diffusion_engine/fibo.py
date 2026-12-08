@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 import torch
 from huggingface_guess import model_list
 
-from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.nn.fibo import FIBO_COMMERCIAL_USE, FIBO_LICENSE, FIBO_LICENSE_NOTICE
@@ -65,37 +64,26 @@ class Fibo2(ForgeDiffusionEngine):
         """Sets the reference latents; returns Qwen3-VL's copies of the images."""
         sizes = self.reference_sizes(images, width, height)
         key = (self._vision_cache_key(images), tuple(sizes))
-        if self._reference_cache is None or self._reference_cache[0] != key:
+
+        def _encode():
             crops = [crop_to(image[..., :3].float(), *size) for image, size in zip(images, sizes, strict=True)]
             latents = [self._encode_first_stage(crop.movedim(-1, 1).mul(2.0).sub(1.0)).cpu() for crop in crops]
-            self._reference_cache = (key, [thumbnail(crop) for crop in crops], latents)
-        dynamic_args.ref_latents = list(self._reference_cache[2])
-        return self._reference_cache[1]
+            return [thumbnail(crop) for crop in crops], latents
+
+        images_vl, latents = self._cached_reference_encode("_reference_cache", key, _encode)
+        dynamic_args.ref_latents = list(latents)
+        return images_vl
 
     def clear_references(self):
-        self._reference_cache = None
-        dynamic_args.ref_latents.clear()
-        self._clear_dit_caches()
+        self._reset_reference_state(cache_attr="_reference_cache", clear_dit_caches=True)
         super().clear_references()
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: SdConditioning):
-        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-
-        is_neg = bool(getattr(prompt, "is_negative_prompt", False))
-        images = self.references() if self.fibo_do_reference else []
+        is_neg, images = self._prepare_conditioning_references(prompt, self.fibo_do_reference, refs_fn=self.references, cache_attr="_reference_cache")
         if images:
-            # the images to edit condition both passes; the negative stays text only
             images_vl = self.prepare_references(images, getattr(prompt, "width", None), getattr(prompt, "height", None))
-            if is_neg:
-                return self.text_processing_engine_qwen(prompt, negative=True)
-            self.ini_latent = None
-            return self.text_processing_engine_qwen(prompt, images=images_vl)
-
-        if not is_neg:
-            self.ini_latent = None
-            self._reference_cache = None
-            dynamic_args.ref_latents.clear()
+            return self.text_processing_engine_qwen(prompt, negative=True) if is_neg else self.text_processing_engine_qwen(prompt, images=images_vl)
         return self.text_processing_engine_qwen(prompt, negative=is_neg)
 
     @torch.inference_mode()

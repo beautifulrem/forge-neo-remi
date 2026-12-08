@@ -418,6 +418,7 @@ class ControlLora(ControlNet):
         ControlBase.__init__(self, device)
         self.control_weights = control_weights
         self.global_average_pooling = global_average_pooling
+        self.control_model = None
 
     def pre_run(self, model, percent_to_timestep_function):
         super().pre_run(model, percent_to_timestep_function)
@@ -457,7 +458,8 @@ class ControlLora(ControlNet):
         return c
 
     def cleanup(self):
-        del self.control_model
+        if getattr(self, "control_model", None) is not None:
+            del self.control_model
         self.control_model = None
         super().cleanup()
 
@@ -501,19 +503,19 @@ class T2IAdapter(ControlBase):
         if self.control_input is None:
             self.t2i_model.to(x_noisy.dtype)
             self.t2i_model.to(self.device)
+            try:
+                controlnet_model_function_wrapper = to.get("controlnet_model_function_wrapper", None)
 
-            controlnet_model_function_wrapper = to.get("controlnet_model_function_wrapper", None)
-
-            if controlnet_model_function_wrapper is not None:
-                wrapper_args = dict(hint=self.cond_hint.to(x_noisy.dtype))
-                wrapper_args["model"] = self
-                wrapper_args["inner_model"] = self.t2i_model
-                wrapper_args["inner_t2i_model"] = self.t2i_model
-                self.control_input = controlnet_model_function_wrapper(**wrapper_args)
-            else:
-                self.control_input = self.t2i_model(self.cond_hint.to(x_noisy))
-
-            self.t2i_model.cpu()
+                if controlnet_model_function_wrapper is not None:
+                    wrapper_args = dict(hint=self.cond_hint.to(x_noisy.dtype))
+                    wrapper_args["model"] = self
+                    wrapper_args["inner_model"] = self.t2i_model
+                    wrapper_args["inner_t2i_model"] = self.t2i_model
+                    self.control_input = controlnet_model_function_wrapper(**wrapper_args)
+                else:
+                    self.control_input = self.t2i_model(self.cond_hint.to(x_noisy))
+            finally:
+                self.t2i_model.cpu()
 
         control_input = list(map(lambda a: None if a is None else a.clone(), self.control_input))
         mid = None
@@ -521,6 +523,10 @@ class T2IAdapter(ControlBase):
             mid = control_input[-1:]
             control_input = control_input[:-1]
         return self.control_merge(control_input, mid, control_prev, x_noisy.dtype)
+
+    def cleanup(self):
+        self.control_input = None
+        super().cleanup()
 
     def copy(self):
         c = T2IAdapter(self.t2i_model, self.channels_in)

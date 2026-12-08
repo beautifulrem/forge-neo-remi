@@ -151,6 +151,8 @@ class EmbeddingDatabase:
     def register_embedding_by_name(self, embedding, name):
         if self.tokenizer is not None:
             ids = self.tokenizer([name], truncation=False, add_special_tokens=False)["input_ids"][0]
+            if not ids:
+                return None
             first_id = ids[0]
             lookup = self.ids_lookup.get(first_id, [])
             if name in self.word_embeddings:

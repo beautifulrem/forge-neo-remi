@@ -192,6 +192,45 @@ class ForgeDiffusionEngine:
             key.append((tuple(img.shape), img.dtype, digest))
         return tuple(key)
 
+    def _cached_reference_encode(self, cache_attr: str, cache_key: tuple, compute):
+        cached = getattr(self, cache_attr, None)
+        if cached is not None and cached[0] == cache_key:
+            return cached[1:]
+        values = compute()
+        setattr(self, cache_attr, (cache_key, *values))
+        return values
+
+    def _reset_reference_state(self, *, cache_attr: str | None = None, clear_dit_caches: bool = False) -> None:
+        if cache_attr is not None:
+            setattr(self, cache_attr, None)
+        dynamic_args.ref_latents.clear()
+        if clear_dit_caches:
+            self._clear_dit_caches()
+
+    def _sync_latent_references(self, prompt, enabled: bool, *, refs_fn=None) -> None:
+        if getattr(prompt, "is_negative_prompt", False):
+            return
+        if enabled:
+            dynamic_args.ref_latents = refs_fn() if refs_fn is not None else self._get_references()
+            self.ini_latent = None
+        else:
+            dynamic_args.ref_latents.clear()
+
+    def _prepare_conditioning_references(self, prompt, enabled: bool, *, refs_fn=None, cache_attr: str | None = None, on_clear=None) -> tuple[bool, list[torch.Tensor]]:
+        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
+        is_neg = bool(getattr(prompt, "is_negative_prompt", False))
+        refs = (refs_fn() if refs_fn is not None else self._get_references()) if enabled else []
+        if refs:
+            if not is_neg:
+                self.ini_latent = None
+            return is_neg, refs
+        if not is_neg:
+            self.ini_latent = None
+            self._reset_reference_state(cache_attr=cache_attr)
+            if on_clear is not None:
+                on_clear()
+        return is_neg, []
+
     def _clear_dit_caches(self) -> None:
         dit = getattr(getattr(getattr(self, "forge_objects", None), "unet", None), "model", None)
         dit = getattr(dit, "diffusion_model", None)

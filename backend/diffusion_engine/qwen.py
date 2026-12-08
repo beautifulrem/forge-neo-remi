@@ -10,7 +10,6 @@ import torch
 from huggingface_guess import model_list
 from PIL import Image
 
-from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.text_processing.qwen_image_engine import Qwen25VL7BEngine
@@ -123,21 +122,9 @@ class QwenImage(ForgeDiffusionEngine):
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
-        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-
-        _references = self._get_references()
-
-        if prompt.is_negative_prompt:
-            # Remi: the negative prompt sees the same images in the same template, as QwenImageEditPlusPipeline's
-            # (it was the text-to-image template without them); it leaves the reference latents to the positive
-            if dynamic_args.edit and bool(_references):
-                return self.get_learned_conditioning_with_image(prompt, _references, negative=True)
-            return self.text_processing_engine_qwen(prompt)
-
-        self.ini_latent = None
-        if dynamic_args.edit and bool(_references):
-            return self.get_learned_conditioning_with_image(prompt, _references)
-        dynamic_args.ref_latents.clear()
+        is_neg, refs = self._prepare_conditioning_references(prompt, bool(dynamic_args.edit))
+        if refs:
+            return self.get_learned_conditioning_with_image(prompt, refs, negative=is_neg)
         return self.text_processing_engine_qwen(prompt)
 
     @torch.inference_mode()

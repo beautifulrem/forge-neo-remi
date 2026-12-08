@@ -171,25 +171,17 @@ def _file_sha256(path: str | os.PathLike[str]) -> str:
     return hasher.hexdigest()
 
 
-def decompress(source: str, target: str, expected_sha256: str | None = None):
+def _atomic_stage_replace(target: str | os.PathLike[str], writer, *, ok_on_permission_error) -> None:
     target_path = os.fspath(target)
     target_dir = os.path.dirname(os.path.abspath(target_path))
     os.makedirs(target_dir, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(prefix=f".{os.path.basename(target_path)}.", suffix=".tmp", dir=target_dir)
     try:
-        hasher = hashlib.sha256()
-        with os.fdopen(fd, "wb") as output_file, lzma.open(source, "rb") as input_file:
-            while chunk := input_file.read(_CHUNK_SIZE):
-                hasher.update(chunk)
-                output_file.write(chunk)
-        digest = hasher.hexdigest()
-        if expected_sha256 is not None and digest != expected_sha256:
-            raise ValueError(f"SHA-256 mismatch decompressing {source} -> {target_path}: expected {expected_sha256}, got {digest}")
-        os.chmod(tmp_path, 0o644)
+        writer(fd, tmp_path)
         try:
             os.replace(tmp_path, target_path)
         except PermissionError:
-            if expected_sha256 is not None and os.path.isfile(target_path) and _file_sha256(target_path) == expected_sha256:
+            if ok_on_permission_error(target_path):
                 return
             raise
     finally:
@@ -198,6 +190,25 @@ def decompress(source: str, target: str, expected_sha256: str | None = None):
                 os.unlink(tmp_path)
             except OSError:
                 pass
+
+
+def decompress(source: str, target: str, expected_sha256: str | None = None):
+    def _write(fd: int, tmp_path: str) -> None:
+        hasher = hashlib.sha256()
+        with os.fdopen(fd, "wb") as output_file, lzma.open(source, "rb") as input_file:
+            while chunk := input_file.read(_CHUNK_SIZE):
+                hasher.update(chunk)
+                output_file.write(chunk)
+        digest = hasher.hexdigest()
+        if expected_sha256 is not None and digest != expected_sha256:
+            raise ValueError(f"SHA-256 mismatch decompressing {source} -> {os.fspath(target)}: expected {expected_sha256}, got {digest}")
+        os.chmod(tmp_path, 0o644)
+
+    _atomic_stage_replace(
+        target,
+        _write,
+        ok_on_permission_error=lambda p: expected_sha256 is not None and os.path.isfile(p) and _file_sha256(p) == expected_sha256,
+    )
 
 
 def compress(source: str, target: str):
@@ -214,23 +225,11 @@ def _ensure_file(source: str, target: str, expected_sha256: str) -> None:
 
 
 def _atomic_copy_file(source: Path, target: Path) -> None:
-    os.makedirs(target.parent, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
-    os.close(fd)
-    try:
+    def _write(fd: int, tmp_path: str) -> None:
+        os.close(fd)
         shutil.copy2(source, tmp_path)
-        try:
-            os.replace(tmp_path, target)
-        except PermissionError:
-            if target.is_file():
-                return
-            raise
-    finally:
-        if os.path.exists(tmp_path):
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+
+    _atomic_stage_replace(target, _write, ok_on_permission_error=os.path.isfile)
 
 
 def process():

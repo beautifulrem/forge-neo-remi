@@ -7,7 +7,6 @@ import torch
 from huggingface_guess import model_list
 
 from backend import memory_management
-from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.text_processing.flux3_engine import Flux3TextEngine
 from modules.shared import opts
@@ -37,12 +36,7 @@ class Flux3(ForgeDiffusionEngine):
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-        if not prompt.is_negative_prompt:
-            if opts.flux3_do_reference:
-                dynamic_args.ref_latents = self.references()
-                self.ini_latent = None
-            else:
-                dynamic_args.ref_latents.clear()
+        self._sync_latent_references(prompt, bool(opts.flux3_do_reference), refs_fn=self.references)
         return self.text_processing_engine_qwen(prompt)
 
     @torch.inference_mode()

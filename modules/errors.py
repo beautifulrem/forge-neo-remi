@@ -71,27 +71,6 @@ def display(e: Exception, task, *, full_traceback=False):
     print(*te.format(), sep="", file=sys.stderr)
 
 
-already_displayed = {}
-
-
-def display_once(e: Exception, task):
-    record_exception()
-
-    if task in already_displayed:
-        return
-
-    display(e, task)
-
-    already_displayed[task] = 1
-
-
-def run(code, task):
-    try:
-        code()
-    except Exception as e:
-        display(task, e)
-
-
 def check_versions():
     import torch
     from packaging import version

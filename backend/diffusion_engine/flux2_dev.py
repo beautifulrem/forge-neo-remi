@@ -11,7 +11,6 @@ import torch
 from huggingface_guess import model_list
 
 from backend import memory_management
-from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.text_processing.flux2_dev_engine import Mistral3SmallEngine
 from modules.shared import opts
@@ -32,11 +31,7 @@ class Flux2Dev(ForgeDiffusionEngine):
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-        if not prompt.is_negative_prompt:
-            if opts.klein_do_reference:
-                dynamic_args.ref_latents = self._consume_references()
-            else:
-                dynamic_args.ref_latents.clear()
+        self._sync_latent_references(prompt, bool(opts.klein_do_reference))
         guidance = float(getattr(prompt, "distilled_cfg_scale", DEFAULT_GUIDANCE) or DEFAULT_GUIDANCE)
         memory_management.logger.debug(f"Distilled CFG Scale: {guidance}")
         return [{"crossattn": cond, "guidance": torch.tensor(guidance)} for cond in self.text_processing_engine_mistral(prompt)]

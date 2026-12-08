@@ -71,9 +71,9 @@ _INT8_CONVROT_GROUP = 256
 
 
 def _comfy_quant_conf(conf: dict) -> torch.Tensor:
-    import json
+    from backend.state_dict import encode_comfy_quant
 
-    return torch.tensor(list(json.dumps(conf).encode("utf-8")), dtype=torch.uint8)
+    return encode_comfy_quant(conf)
 
 
 def _block_linear_weights(state_dict: dict[str, torch.Tensor], cap):

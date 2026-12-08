@@ -1261,3 +1261,114 @@ def test_safe_torch_load_blocks_rce_and_preserves_global_safe_globals(tmp_path):
     with pytest.raises(pickle.UnpicklingError):
         util.safe_torch_load(str(evil))
     assert np.dtype in torch.serialization.get_safe_globals()
+
+
+def test_loader_single_file_diffusers_reads_disk_once(tmp_path, monkeypatch):
+    import huggingface_guess
+
+    from backend import loader
+
+    ckpt = tmp_path / "diffusers_single.safetensors"
+    ckpt.write_bytes(b"stub")
+    reads = 0
+
+    def fake_load(path, return_metadata=False):
+        nonlocal reads
+        reads += 1
+        return {"raw_diffusers_key": torch.zeros(1)}, {"src": "test"}
+
+    calls = 0
+
+    def fake_guess(sd):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ModuleNotFoundError("Failed to recognize model...")
+        assert "model.diffusion_model.converted_key" in sd
+        return SimpleNamespace(huggingface_repo="test/repo")
+
+    monkeypatch.setattr(loader, "load_torch_file", fake_load)
+    monkeypatch.setattr(loader, "refuse_unsupported_layouts", lambda *a, **k: None)
+    monkeypatch.setattr(loader, "convert_quantization", lambda sd, meta: (sd, meta))
+    monkeypatch.setattr(loader, "convert_diffusers_mmdit", lambda sd, prefix: {"converted_key": sd["raw_diffusers_key"]})
+    monkeypatch.setattr(huggingface_guess, "guess", fake_guess)
+
+    sd, meta, guess = loader._load_single_file(ckpt)
+    assert reads == 1
+    assert calls == 2
+    assert meta == {"src": "test"}
+    assert "model.diffusion_model.converted_key" in sd
+    assert guess.huggingface_repo == "test/repo"
+
+
+def test_sd_models_prefix_boundary_symlink_cycle_and_header_cap(tmp_path, monkeypatch):
+    from modules import shared
+
+    if getattr(shared, "opts", None) is None:
+        monkeypatch.setattr(shared, "opts", SimpleNamespace(hide_schedulers=[], list_hidden_files=True), raising=False)
+    else:
+        monkeypatch.setattr(shared.opts, "list_hidden_files", True, raising=False)
+
+    from modules import sd_models
+
+    base_dir = tmp_path / "Stable-diffusion"
+    sibling_dir = tmp_path / "Stable-diffusion-extra"
+    base_dir.mkdir()
+    sibling_dir.mkdir()
+    ckpt_a = base_dir / "a.safetensors"
+    ckpt_b = sibling_dir / "b.safetensors"
+    ckpt_a.write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
+    ckpt_b.write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
+    loop = base_dir / "loop"
+    loop.symlink_to(base_dir)
+
+    monkeypatch.setattr(sd_models, "model_path", str(base_dir))
+    monkeypatch.setattr(sd_models.cmd_opts, "ckpt_dirs", [str(sibling_dir)], raising=False)
+    monkeypatch.setattr(sd_models.cache, "cached_data_for_file", lambda _s, _t, _f, fn: fn())
+    monkeypatch.setattr(sd_models.hashes, "sha256_from_cache", lambda *_a, **_k: None)
+    monkeypatch.setattr("backend.nn.dit_registry.diffusers_checkpoint_info", lambda _p: (None, None))
+
+    sd_models.list_models()
+    names = {info.name for info in sd_models.checkpoints_list.values()}
+    assert "a.safetensors" in names
+    assert "b.safetensors" in names
+    assert not any(n.startswith("-extra") for n in names)
+
+    oversized = tmp_path / "huge.safetensors"
+    oversized.write_bytes((128 * 1024 * 1024).to_bytes(8, "little") + b'{"a":1}')
+    with pytest.raises(AssertionError, match="not a safetensors file"):
+        sd_models.read_metadata_from_safetensors(str(oversized))
+
+
+def test_controlnet_patcher_cleanup_and_chroma_empty_clip_target():
+    from huggingface_guess import model_list
+
+    from backend.patcher.controlnet import ControlLora, T2IAdapter
+    from backend.text_processing.textual_inversion import EmbeddingDatabase
+
+    lora = ControlLora({})
+    lora.cleanup()
+    assert lora.control_model is None
+
+    adapter = T2IAdapter(SimpleNamespace(unshuffle_amount=8, xl=False), channels_in=3)
+    adapter.control_input = [torch.zeros(1)]
+    adapter.cleanup()
+    assert adapter.control_input is None
+
+    assert model_list.Chroma({}).clip_target({}) == {}
+
+    db = EmbeddingDatabase()
+    db.tokenizer = lambda names, **kw: {"input_ids": [[]]}
+    assert db.register_embedding_by_name(SimpleNamespace(name="empty"), "empty") is None
+
+
+def test_model_capabilities_detects_turbo_and_distilled_engines():
+    from backend.nn.model_capabilities import capability_summary_for_preset
+
+    for preset, attrs in (
+        ("fibo", {"is_fibo_turbo": True}),
+        ("zit", {"is_zimage_turbo": True}),
+        ("qwen21", {"is_qwen21_engine": True, "use_dynamic_shifting": False}),
+    ):
+        summary = capability_summary_for_preset(preset, sd_model=SimpleNamespace(**attrs), checkpoint="custom_name.safetensors")
+        assert "Turbo" in summary["badges"], (preset, summary["badges"])
