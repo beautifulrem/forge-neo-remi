@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import shutil
+import tempfile  # noqa: F401 -- monkeypatched by descriptor-leak tests
 import threading
 from pathlib import Path
 

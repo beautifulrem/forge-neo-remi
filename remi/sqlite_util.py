@@ -11,6 +11,7 @@ import os
 import secrets
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import weakref
@@ -207,14 +208,17 @@ def replacing(
     """Yield a binary file handle that atomically replaces ``target`` on exit."""
 
     folder, name = os.path.split(os.fspath(target))
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    while True:
-        temp = os.path.join(folder, f".{name}.{secrets.token_hex(6)}.tmp")
-        try:
-            descriptor = os.open(temp, flags, mode)
-            break
-        except FileExistsError:
-            continue
+    if mode == 0o600:
+        descriptor, temp = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=folder or ".")
+    else:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        while True:
+            temp = os.path.join(folder, f".{name}.{secrets.token_hex(6)}.tmp")
+            try:
+                descriptor = os.open(temp, flags, mode)
+                break
+            except FileExistsError:
+                continue
     try:
         with os.fdopen(descriptor, "wb") as file:
             yield file
