@@ -12,10 +12,7 @@ import json
 import logging
 import os
 import shutil
-import sys
-import tempfile
 import threading
-import time
 from pathlib import Path
 
 from modules import paths_internal
@@ -93,40 +90,19 @@ def atomic_replace(path, write, *, mode: int | None = None) -> None:
     raises (Ctrl+C included).
 
     The new file gets ``mode`` if given, else the replaced file's permissions,
-    else those of a plain new file (:func:`new_file_mode`; mkstemp's owner-only
-    0600 would hide it from other users that a umask lets read it)."""
+    else those of a plain new file (:func:`new_file_mode`)."""
+
+    from remi.sqlite_util import replacing
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            descriptor = -1  # owned (and closed) by the handle
-            write(handle)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if mode is None:
-            try:
-                mode = os.stat(path).st_mode & 0o777
-            except OSError:
-                mode = new_file_mode()
-        os.chmod(temporary, mode)
-        for attempt in range(20):
-            try:
-                os.replace(temporary, path)
-                break
-            except PermissionError:
-                if sys.platform != "win32" or attempt == 19:
-                    raise
-                time.sleep(0.025 * (attempt + 1))
-    except BaseException:
-        if descriptor >= 0:
-            os.close(descriptor)
+    if mode is None:
         try:
-            os.unlink(temporary)
+            mode = os.stat(path).st_mode & 0o777
         except OSError:
-            pass
-        raise
+            mode = new_file_mode()
+    with replacing(path, fsync=True, mode=0o600, chmod_mode=mode) as handle:
+        write(handle)
 
 
 def _copy_atomic(source, path: Path, *, mode: int | None = None) -> None:

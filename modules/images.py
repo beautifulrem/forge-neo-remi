@@ -10,6 +10,7 @@ import re
 import string
 import subprocess
 import time
+import uuid
 from collections import namedtuple
 
 import numpy as np
@@ -755,9 +756,9 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
 
     def _atomically_save_image(image_to_save, filename_without_extension, extension):
         """
-        save image with .tmp extension to avoid race condition when another process detects new image in the directory
+        save image with a unique .tmp name to avoid race conditions across concurrent workers/requests
         """
-        temp_file_path = f"{filename_without_extension}.tmp"
+        temp_file_path = f"{filename_without_extension}.{uuid.uuid4().hex}.tmp"
         try:
             save_image_with_geninfo(image_to_save, info, temp_file_path, extension, existing_pnginfo=params.pnginfo, pnginfo_section_name=pnginfo_section_name)
 

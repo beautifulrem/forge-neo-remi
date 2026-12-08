@@ -159,8 +159,7 @@ def get_recipe(recipe_id: str, services: ServicesDep) -> dict[str, Any]:
 
 @router.patch("/{recipe_id}", response_model=RecipeItem, responses=ERRORS, summary="Update a recipe")
 def update_recipe(recipe_id: str, body: RecipeUpdate, services: ServicesDep) -> dict[str, Any]:
-    changes = {field: getattr(body, field) for field in body.model_fields_set}
-    return recipe_json(recipes_for(services.files).update(recipe_id, changes), iso)
+    return recipe_json(recipes_for(services.files).update(recipe_id, body.patch_dict()), iso)
 
 
 @router.delete("/{recipe_id}", status_code=204, responses=ERRORS, summary="Delete a recipe")

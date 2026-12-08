@@ -26,6 +26,20 @@ ChainStatus = Literal["queued", "running", "paused", "completed", "failed", "can
 StageStatus = Literal["pending", "running", "cached", "completed", "failed", "skipped", "cancelled"]
 
 
+class _StageBase(m.Model):
+    index: int
+    kind: StageKind
+    name: str
+    enabled: bool
+
+
+class _StageBody(_StageBase):
+    tab: str
+    core: dict[str, Any] = {}
+    scripts: dict[str, Any] = {}
+    config: dict[str, Any] = {}
+
+
 class StageSpecModel(m.Model):
     index: int | None = None
     kind: StageKind
@@ -37,15 +51,7 @@ class StageSpecModel(m.Model):
     config: dict[str, Any] = {}
 
 
-class StageRunModel(m.Model):
-    index: int
-    kind: StageKind
-    name: str
-    enabled: bool
-    tab: str
-    core: dict[str, Any] = {}
-    scripts: dict[str, Any] = {}
-    config: dict[str, Any] = {}
+class StageRunModel(_StageBody):
     status: StageStatus
     stage_hash: str | None = None
     cached: bool = False
@@ -86,11 +92,7 @@ class ChainPreviewRequest(m.Model):
     chain_id: str | None = Field(None, description="Plan a re-run of this chain: its random-seed stages can reuse their outputs")
 
 
-class StageCachePlan(m.Model):
-    index: int
-    kind: StageKind
-    name: str
-    enabled: bool
+class StageCachePlan(_StageBase):
     stage_hash: str
     cache_hit: bool
     cached_outputs: list[str] = []

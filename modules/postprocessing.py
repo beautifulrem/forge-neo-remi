@@ -1,3 +1,4 @@
+import contextlib
 import os
 
 import av
@@ -9,11 +10,21 @@ from modules import devices, images, infotext_utils, scripts, scripts_postproces
 from modules.shared import opts
 
 
-def run_postprocessing(extras_mode, image, image_folder, input_dir, output_dir, show_extras_results, _, *args, save_output: bool = True):
+@contextlib.contextmanager
+def _extras_session(manage_state: bool):
     devices.torch_gc()
-
-    shared.state.begin(job="extras")
+    if manage_state:
+        shared.state.begin(job="extras")
     try:
+        yield
+    finally:
+        devices.torch_gc()
+        if manage_state:
+            shared.state.end()
+
+
+def run_postprocessing(extras_mode, image, image_folder, input_dir, output_dir, show_extras_results, _, *args, save_output: bool = True, manage_state: bool = True):
+    with _extras_session(manage_state):
         outputs = []
 
         def get_images(extras_mode, image, image_folder, input_dir):
@@ -58,7 +69,8 @@ def run_postprocessing(extras_mode, image, image_folder, input_dir, output_dir, 
             if shared.state.interrupted or shared.state.stopping_generation:
                 break
 
-            if isinstance(image_placeholder, str):
+            opened_here = isinstance(image_placeholder, str)
+            if opened_here:
                 try:
                     image_data = images.read(image_placeholder)
                 except Exception:
@@ -66,7 +78,13 @@ def run_postprocessing(extras_mode, image, image_folder, input_dir, output_dir, 
             else:
                 image_data = image_placeholder
 
-            image_data = image_data if image_data.mode in ("RGBA", "RGB") else image_data.convert("RGB")
+            converted_from = None
+            if image_data.mode not in ("RGBA", "RGB"):
+                converted_from = image_data
+                image_data = image_data.convert("RGB")
+                if opened_here:
+                    converted_from.close()
+                    converted_from = None
 
             parameters, existing_pnginfo = images.read_info_from_image(image_data)
             if parameters:
@@ -77,6 +95,8 @@ def run_postprocessing(extras_mode, image, image_folder, input_dir, output_dir, 
             scripts.scripts_postproc.run(initial_pp, args)
 
             if shared.state.skipped:
+                if opened_here:
+                    image_data.close()
                 continue
 
             used_suffixes = {}
@@ -102,75 +122,73 @@ def run_postprocessing(extras_mode, image, image_folder, input_dir, output_dir, 
 
                 if extras_mode != 2 or show_extras_results:
                     outputs.append(pp.image)
+                elif opened_here and pp.image is not shared.state.current_image:
+                    pp.image.close()
+
+            if opened_here and extras_mode == 2 and not show_extras_results and image_data is not shared.state.current_image:
+                image_data.close()
 
         return outputs, infotext
-    finally:
-        devices.torch_gc()
-        shared.state.end()
 
 
-def run_postprocessing_video(_mode, _img, _folder, _in_dir, _out_dir, _show, video_input, *args, save_output: bool = True):
-    devices.torch_gc()
-
-    shared.state.begin(job="extras")
+def run_postprocessing_video(_mode, _img, _folder, _in_dir, _out_dir, _show, video_input, *args, save_output: bool = True, manage_state: bool = True):
     container = None
-    try:
-        outputs: list[np.ndarray] = []
+    with _extras_session(manage_state):
+        try:
+            outputs: list[np.ndarray] = []
 
-        container = av.open(video_input)
+            container = av.open(video_input)
 
-        video_stream = container.streams.best("video")
-        frames = video_stream.frames
+            video_stream = container.streams.best("video")
+            frames = video_stream.frames
 
-        def get_frames():
-            for frame in tqdm(container.decode(video=0), desc="Processing Video", total=frames, unit="frame"):
-                yield frame.to_image()
+            def get_frames():
+                for frame in tqdm(container.decode(video=0), desc="Processing Video", total=frames, unit="frame"):
+                    yield frame.to_image()
 
-        infotext = None
+            infotext = None
 
-        shared.state.job_count = frames
+            shared.state.job_count = frames
 
-        for i, image_data in enumerate(get_frames()):
+            for i, image_data in enumerate(get_frames()):
 
-            shared.state.nextjob()
-            shared.state.textinfo = str(i)
-            shared.state.skipped = False
+                shared.state.nextjob()
+                shared.state.textinfo = str(i)
+                shared.state.skipped = False
 
-            if shared.state.interrupted or shared.state.stopping_generation:
-                break
+                if shared.state.interrupted or shared.state.stopping_generation:
+                    break
 
-            initial_pp = scripts_postprocessing.PostprocessedImage(image_data)
+                initial_pp = scripts_postprocessing.PostprocessedImage(image_data)
 
-            scripts.scripts_postproc.run(initial_pp, args)
+                scripts.scripts_postproc.run(initial_pp, args)
 
-            if shared.state.skipped:
-                continue
+                if shared.state.skipped:
+                    continue
 
-            if infotext is None:
-                infotext = ", ".join([k if k == v else f"{k}: {infotext_utils.quote(v)}" for k, v in initial_pp.info.items() if v is not None])
+                if infotext is None:
+                    infotext = ", ".join([k if k == v else f"{k}: {infotext_utils.quote(v)}" for k, v in initial_pp.info.items() if v is not None])
 
-            shared.state.assign_current_image(initial_pp.image)
+                shared.state.assign_current_image(initial_pp.image)
 
-            outputs.append(np.array(initial_pp.image, dtype=np.uint8))
+                outputs.append(np.array(initial_pp.image, dtype=np.uint8))
 
-        if save_output and outputs and not (shared.state.interrupted or shared.state.stopping_generation):
-            rate = container.streams.video[0].average_rate or container.streams.video[0].guessed_rate
-            fps = max(1, round(float(rate))) if rate else 24
-            images.save_video(
-                os.path.splitext(os.path.basename(video_input))[0],
-                outputs,
-                fps=fps,
-                basename=None,
-                info=infotext,
-                audio_copy=video_input,
-            )
+            if save_output and outputs and not (shared.state.interrupted or shared.state.stopping_generation):
+                rate = container.streams.video[0].average_rate or container.streams.video[0].guessed_rate
+                fps = max(1, round(float(rate))) if rate else 24
+                images.save_video(
+                    os.path.splitext(os.path.basename(video_input))[0],
+                    outputs,
+                    fps=fps,
+                    basename=None,
+                    info=infotext,
+                    audio_copy=video_input,
+                )
 
-        return outputs[-1:], infotext or ""
-    finally:
-        if container is not None:
-            container.close()
-        devices.torch_gc()
-        shared.state.end()
+            return outputs[-1:], infotext or ""
+        finally:
+            if container is not None:
+                container.close()
 
 
 def run_extras(extras_mode, resize_mode, image, image_folder, input_dir, output_dir, show_extras_results, gfpgan_visibility, codeformer_visibility, codeformer_weight, upscaling_resize, upscaling_resize_w, upscaling_resize_h, upscaling_crop, extras_upscaler_1, extras_upscaler_2, extras_upscaler_2_visibility, upscale_first: bool, save_output: bool = True, max_side_length: int = 0):
@@ -220,5 +238,5 @@ def run_extras_named(core: dict | None, scripts_values: dict | None = None, job=
     run_args = (core_args["mode"], core_args["image"], core_args["image_batch"], core_args["input_dir"], core_args["output_dir"], core_args["show_extras_results"], core_args["video_input"], *script_args)
     run = run_postprocessing_video if core_args["mode"] == 3 else run_postprocessing
     with job_state(job):
-        images_out, infotext = run(*run_args, save_output=save_output)
+        images_out, infotext = run(*run_args, save_output=save_output, manage_state=False)
     return images_out, infotext

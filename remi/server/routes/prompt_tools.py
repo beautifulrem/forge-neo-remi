@@ -218,9 +218,7 @@ class PromptHistoryItem(m.Model):
     uses: int
 
 
-class PromptHistoryCreate(m.Model):
-    prompt: str = ""
-    negative_prompt: str = ""
+class PromptHistoryCreate(m.PromptPair):
     tab: str = Field("", max_length=32)
 
 
@@ -389,16 +387,28 @@ def upsample(body: PromptUpsampleRequest, tools: ToolsDep, services: ServicesDep
 @router.put("/translation-key", response_model=PromptTranslationKeyState, responses=ERRORS, summary="Store (or, empty, forget) the translation API key; it is never sent back")
 def set_translation_key(body: PromptTranslationKey, tools: ToolsDep) -> dict[str, Any]:
     from modules import shared
+    from remi.setting_values import frozen_reason
 
     # the key belongs to the provider settings: frozen with them (the secret store, not
     # config.json, keeps it, so PATCH /options does not see it)
     cmd_opts = shared.cmd_opts
-    sections = getattr(cmd_opts, "freeze_settings_in_sections", None) or ""
-    # the reasons frozen_reason gives for a frozen setting (remi.setting_values)
-    if getattr(cmd_opts, "freeze_settings", False):
+    provider_key = "prompt_tools_translation_provider"
+    reason = frozen_reason(shared.opts, provider_key, cmd_opts) if provider_key in getattr(shared.opts, "data_labels", {}) else None
+    if reason is None:
+        sections = getattr(cmd_opts, "freeze_settings_in_sections", None) or ""
+        keys = getattr(cmd_opts, "freeze_specific_settings", None) or ""
+        if getattr(cmd_opts, "freeze_settings", False):
+            reason = "changing settings is disabled (--freeze-settings)"
+        elif pt.opt.TOOLS_SECTION[0] in [item.strip() for item in sections.split(",")]:
+            reason = "the settings in this section are frozen"
+        elif provider_key in [item.strip() for item in keys.split(",")]:
+            reason = "this setting is frozen"
+    if reason == "changing settings is disabled (--freeze-settings)":
         raise Refused(Sentence("changing settings is disabled (--freeze-settings)"))
-    if pt.opt.TOOLS_SECTION[0] in [item.strip() for item in sections.split(",")]:
+    if reason == "the settings in this section are frozen":
         raise Refused(Sentence("the settings in this section are frozen"))
+    if reason is not None:
+        raise Refused(Sentence("this setting is frozen"))
     return {"configured": tools.set_translation_key(body.key)}
 
 
@@ -503,7 +513,7 @@ def add_favorite(body: PromptFavoriteCreate, tools: ToolsDep) -> dict[str, Any]:
 
 @router.patch("/favorites/{favorite_id}", response_model=PromptFavorite, responses=VALUE_ERRORS, summary="Rename, edit, move or reorder a favorite")
 def update_favorite(favorite_id: str, body: PromptFavoritePatch, tools: ToolsDep) -> dict[str, Any]:
-    changes = {name: getattr(body, name) for name in body.model_fields_set}
+    changes = body.patch_dict()
     if changes.get("name") is None:
         changes.pop("name", None)
     if changes.get("text") is None:

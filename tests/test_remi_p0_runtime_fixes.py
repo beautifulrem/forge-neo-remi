@@ -622,3 +622,87 @@ def test_legacy_runtime_4b1_api_progress_extensions_images_styles(tmp_path: Path
         found = main_entry.find_files_with_extensions(scan_dir, ["pt", "gguf"])
         assert "good.GGUF" in found and "bad_pt" not in found
 
+
+def test_batch_8b_hardening_postproc_encodable_nodes_prompt_tools_and_sysinfo(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from remi import prompt_tools as pt
+    from remi.setting_values import encodable
+    from remi.testing import webui_state
+    from remi.ui import Context
+    from remi.ui.nodes import Image as ImageNode
+
+    # 1. Iterative encodable() survives >1500 nesting levels without RecursionError.
+    nested: object = "ok"
+    for _ in range(1500):
+        nested = [nested]
+    assert encodable(nested) is True
+    bad_nested: object = "bad \ud800"
+    for _ in range(1500):
+        bad_nested = {"a": bad_nested}
+    assert encodable(bad_nested) is False
+
+    # 2. Image.to_arg preserves image.filename across mode conversion.
+    rgba = Image.new("RGBA", (4, 4), (1, 2, 3, 255))
+    rgba.filename = "uploaded_name.png"
+    node = ImageNode("init", mode="RGB")
+    ctx = Context(resolve_upload=lambda _node, _id: rgba)
+    converted = node.to_arg("up1", ctx)
+    assert converted.mode == "RGB" and getattr(converted, "filename", None) == "uploaded_name.png"
+    converted.close()
+
+    # 3. PromptTools.forget() detaches finalizer so subsequent GC does not close a live store at the same root.
+    class _Svc:
+        def __init__(self, root: Path):
+            self.root = root
+            self.networks = None
+
+    svc1 = _Svc(tmp_path / "pt-root")
+    t1 = pt.tools_for(svc1)
+    pt.forget(svc1)
+    svc2 = _Svc(tmp_path / "pt-root")
+    t2 = pt.tools_for(svc2)
+    assert t2 is not t1
+    del svc1
+    import gc
+
+    gc.collect()
+    assert str((tmp_path / "pt-root").resolve()) in pt._tools
+    pt.forget(svc2)
+
+    # 4. run_extras_named does not double-call shared.state.begin() (preserving early interrupts) & sysinfo.get() handles surrogates.
+    with webui_state():
+        from modules import postprocessing, shared, shared_state, sysinfo
+        from remi.core import JobContext
+        from remi.server.testing import server_app
+
+        monkeypatch.setattr(shared, "state", shared_state.State())
+        begins: list[str] = []
+        orig_begin = shared.state.begin
+        monkeypatch.setattr(shared.state, "begin", lambda job="", **kw: (begins.append(job), orig_begin(job=job, **kw))[1])
+        monkeypatch.setattr(postprocessing.scripts, "scripts_postproc", SimpleNamespace(run=lambda *a, **kw: None, scripts=[]))
+        monkeypatch.setattr(
+            "remi.core.tabs.processing_args",
+            lambda tab, core, scripts, ctx: (
+                {"mode": 0, "image": Image.new("RGB", (4, 4)), "image_batch": [], "input_dir": "", "output_dir": "", "show_extras_results": True, "video_input": None},
+                [],
+            ),
+        )
+        job = JobContext(on_begin=lambda: shared.state.interrupt())
+        outs, _info = postprocessing.run_extras_named({}, {}, job=job, save_output=False)
+        assert len(begins) == 1 and outs == [] and job.interrupted is True
+
+        # sysinfo.get() falls back cleanly to ensure_ascii=True when a setting contains a lone surrogate.
+        monkeypatch.setattr(sysinfo, "get_dict", lambda: {"Checksum": sysinfo.checksum_token, "bad": "hi \ud800"})
+        info_text = sysinfo.get()
+        assert sysinfo.check(info_text) is True
+
+        # PUT /api/v2/prompt-tools/translation-key respects --freeze-specific-settings.
+        with server_app(tmp_path / "srv") as server:
+            monkeypatch.setattr(shared.cmd_opts, "freeze_specific_settings", "prompt_tools_translation_provider", raising=False)
+            resp = server.client.put("/api/v2/prompt-tools/translation-key", json={"key": "secret"})
+            assert resp.status_code == 409 and resp.json()["template"] == "this setting is frozen"
+
+

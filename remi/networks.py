@@ -963,10 +963,12 @@ class NetworkIndex:
         key = (entry.kind, entry.name)
         with self._lock:
             files = self._items.get(key)
+            gen = self._generation.get(entry.kind, 0)
         if files is None:
             files = self._preview(record)
             with self._lock:
-                self._items[key] = files
+                if self._generation.get(entry.kind, 0) == gen:
+                    self._items[key] = files
         user = record.user
         preview_id = files.get("preview")
         placeholder = self.placeholders.get(preview_id, files["preview_path"]) if preview_id and files["preview_type"] == "image" else None
@@ -1024,13 +1026,18 @@ class NetworkIndex:
         if not data:
             return None
         try:
-            from PIL import Image
+            from remi.image_meta import open_checked_image
 
-            with Image.open(io.BytesIO(data)) as image:
+            with open_checked_image(io.BytesIO(data)) as image:
                 image.load()
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with replacing(target) as file:  # a listing at the same time never takes half a file for the cover
-                    preview_image(image).save(file, format="PNG", optimize=True)
+                rendered = preview_image(image)
+                try:
+                    with replacing(target) as file:  # a listing at the same time never takes half a file for the cover
+                        rendered.save(file, format="PNG", optimize=True)
+                finally:
+                    if rendered is not image:
+                        rendered.close()
         except Exception:
             log.warning("unreadable cover image in %s", entry.filename)
             return None

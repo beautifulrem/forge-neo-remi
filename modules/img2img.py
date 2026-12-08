@@ -363,7 +363,8 @@ def run_img2img_processing(p: StableDiffusionProcessingImg2Img, batch: dict[str,
             processed = process_batch(p, batch["batch_input_dir"], batch["batch_output_dir"], batch["batch_inpaint_mask_dir"], args, png_info_dir=batch["batch_png_info_dir"], **common)
         if processed is None:
             processed = Processed(p, [], p.seed, "")
-    shared.total_tqdm.clear()
+    if shared.total_tqdm is not None:
+        shared.total_tqdm.clear()
     return processed
 
 
@@ -389,12 +390,8 @@ def run_img2img(core: dict | None, scripts: dict | None = None, job: JobContext 
     the progress registry are set up for ``job`` here."""
 
     from remi.core import JobContext
-    from remi.core.job import job_state
+    from remi.core.job import run_with_job
 
     job = job or JobContext()
     p, batch = prepare_img2img(core, scripts, job)
-    with job_state(job):
-        processed = run_img2img_processing(p, batch)
-    if opts.samples_log_stdout:
-        print(processed.js())
-    return processed
+    return run_with_job(job, lambda: run_img2img_processing(p, batch), log_stdout=True)

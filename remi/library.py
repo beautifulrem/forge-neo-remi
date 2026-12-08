@@ -1097,16 +1097,10 @@ def item_json(item: GalleryItem, iso: Callable[[float | None], str | None]) -> d
 
 
 def board_json(board: dict[str, Any], iso: Callable[[float | None], str | None]) -> dict[str, Any]:
-    return {
-        "id": board["id"],
-        "name": board["name"],
-        "description": board["description"],
-        "color": board["color"],
-        "item_count": board["item_count"],
-        "cover_file_id": board["cover_file_id"],
-        "created_at": iso(board["created"]) or "",
-        "updated_at": iso(board["updated"]) or "",
-    }
+    out = {k: v for k, v in board.items() if k not in ("created", "updated")}
+    out["created_at"] = iso(board["created"]) or ""
+    out["updated_at"] = iso(board["updated"]) or ""
+    return out
 
 
 def _extract_file_ids_from_value(value: Any, *, files: FileStore | None = None) -> list[str]:

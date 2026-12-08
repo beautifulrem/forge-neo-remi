@@ -70,14 +70,29 @@ def apply_job_extra(p: Any, job: JobContext) -> Any:
     return p
 
 
+def run_with_job(job: JobContext | None, fn: Callable[[], Any], *, log_stdout: bool = False) -> Any:
+    """Run ``fn`` inside :func:`job_state` (when ``job`` is given) and optionally log ``processed.js()``."""
+
+    import sys
+
+    from remi.setting_values import setting
+
+    if job is not None:
+        with job_state(job):
+            processed = fn()
+    else:
+        processed = fn()
+    if log_stdout and setting("samples_log_stdout", False):
+        sys.stdout.write(f"{processed.js()}\n")
+    return processed
+
+
 def run_processing(p: Any, script_runner: Any, *, job: JobContext | None = None, log_stdout: bool = False) -> Any:
     """Execute ``p`` through ``script_runner`` (falling back to ``process_images``) inside ``closing(p)``."""
 
-    import sys
     from contextlib import closing
 
     from modules import processing, shared
-    from remi.setting_values import setting
 
     def _exec() -> Any:
         with closing(p):
@@ -88,11 +103,4 @@ def run_processing(p: Any, script_runner: Any, *, job: JobContext | None = None,
             shared.total_tqdm.clear()
         return processed
 
-    if job is not None:
-        with job_state(job):
-            processed = _exec()
-    else:
-        processed = _exec()
-    if log_stdout and setting("samples_log_stdout", False):
-        sys.stdout.write(f"{processed.js()}\n")
-    return processed
+    return run_with_job(job, _exec, log_stdout=log_stdout)

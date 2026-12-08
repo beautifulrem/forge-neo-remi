@@ -42,10 +42,9 @@ setup_logger(logger)
 def sRound(val: int | float) -> int:
     """The nearest multiple of the resolution step (``res_step``)."""
 
-    from remi.core.forms import resolution_step  # a step above zero whatever the setting holds
+    from remi.core.forms import snap_resolution
 
-    step = resolution_step()
-    return math.floor(val / step + 0.5) * step
+    return snap_resolution(val)
 
 opt_C = 4
 opt_f = 8

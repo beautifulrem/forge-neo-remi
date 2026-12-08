@@ -44,15 +44,22 @@ def conflict_params(tab: str, layouts: Mapping[str, ScriptLayout] | None = None)
     return sorted(set(refs))
 
 
+def tab_layouts(tab: str) -> dict[str, ScriptLayout]:
+    """Build ``{"core": ..., script_id: ...}`` layouts for ``tab``."""
+
+    runner = runner_for(tab)
+    layouts: dict[str, ScriptLayout] = {"core": forms.core_layout(tab, runner)}
+    if runner is not None:
+        layouts.update({script.script_id: script.layout for script in runner.scripts if script.layout is not None})
+    return layouts
+
+
 def advice_params(tab: str, layouts: Mapping[str, ScriptLayout] | None = None) -> list[str]:
     """``owner.param`` references whose edits affect pre-submit workflow
     advice (``core.__advice__``), in addition to :func:`conflict_params`."""
 
     if layouts is None:
-        runner = runner_for(tab)
-        layouts = {"core": forms.core_layout(tab, runner)}
-        if runner is not None:
-            layouts.update({script.script_id: script.layout for script in runner.scripts if script.layout is not None})
+        layouts = tab_layouts(tab)
 
     refs: list[str] = []
     core_layout_obj = layouts.get("core")

@@ -767,7 +767,11 @@ class Image(_UploadInput):
     def to_arg(self, value: Any, ctx: Context) -> Any:
         image = self._resolve(value, ctx)
         if self.mode and _is_image(image) and image.mode != self.mode:
-            image = image.convert(self.mode)
+            filename = getattr(image, "filename", None)
+            converted = image.convert(self.mode)
+            if filename is not None:
+                converted.filename = filename
+            return converted
         return image
 
     def from_arg(self, arg: Any, ctx: Context) -> str | None:
@@ -793,7 +797,9 @@ def mask_channel(mask: Any) -> Any:
         alpha = mask.getchannel("A")
         if alpha.getextrema() != (255, 255):
             return alpha
-        mask = mask.convert("RGB")
+        alpha.close()
+        with mask.convert("RGB") as rgb:
+            return rgb.convert("L")
     return mask.convert("L")
 
 

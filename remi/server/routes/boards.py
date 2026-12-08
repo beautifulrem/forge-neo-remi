@@ -169,8 +169,7 @@ def get_board(board_id: str, services: ServicesDep) -> dict[str, Any]:
 
 @router.patch("/boards/{board_id}", response_model=BoardItem, responses=NAME_ERRORS, summary="Rename or update a board")
 def update_board(board_id: str, body: BoardUpdate, services: ServicesDep) -> dict[str, Any]:
-    kwargs = {field: getattr(body, field) for field in body.model_fields_set}
-    return board_json(gallery_for(services.files).update_board(board_id, **kwargs), iso)
+    return board_json(gallery_for(services.files).update_board(board_id, **body.patch_dict()), iso)
 
 
 @router.delete("/boards/{board_id}", status_code=204, responses=ERRORS, summary="Delete a board (images stay in gallery)")

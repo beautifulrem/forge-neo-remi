@@ -27,7 +27,7 @@ from typing import Any
 
 from PIL import Image, PngImagePlugin
 
-from remi.image_meta import clip_infotext, utf8_text
+from remi.image_meta import clip_infotext, open_checked_image, utf8_text
 from remi.sqlite_util import (
     SqliteStore,
     atomic_replace,
@@ -786,14 +786,14 @@ class FileStore(SqliteStore):
             return target
         temp = target.with_suffix(f".{secrets.token_hex(4)}.tmp")
         try:
-            with Image.open(record.path) as image:
+            with open_checked_image(record.path, max_pixels=MAX_UPLOAD_PIXELS) as image:
                 if getattr(image, "is_animated", False):
                     image.seek(0)
                 image.draft("RGB", (width, width * 4))
-                image = image.convert("RGBA" if image.mode in ("RGBA", "LA", "P") else "RGB")
-                if image.width > width:
-                    image.thumbnail((width, max(1, round(image.height * width / image.width))), Image.Resampling.LANCZOS)
-                image.save(temp, format="WEBP", quality=82, method=4)
+                with image.convert("RGBA" if image.mode in ("RGBA", "LA", "P") else "RGB") as converted:
+                    if converted.width > width:
+                        converted.thumbnail((width, max(1, round(converted.height * width / converted.width))), Image.Resampling.LANCZOS)
+                    converted.save(temp, format="WEBP", quality=82, method=4)
             atomic_replace(temp, target)
         finally:
             temp.unlink(missing_ok=True)

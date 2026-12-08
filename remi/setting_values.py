@@ -48,16 +48,19 @@ def encodable(value: Any) -> bool:
     UTF-8, and one such character stopped the write half way, leaving a file
     the WebUI could not start from."""
 
-    if isinstance(value, str):
-        try:
-            value.encode("utf-8")
-        except UnicodeEncodeError:
-            return False
-        return True
-    if isinstance(value, (list, tuple)):
-        return all(encodable(item) for item in value)
-    if isinstance(value, dict):
-        return all(encodable(key) and encodable(item) for key, item in value.items())
+    stack: list[Any] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            try:
+                current.encode("utf-8")
+            except UnicodeEncodeError:
+                return False
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
+        elif isinstance(current, dict):
+            stack.extend(current.keys())
+            stack.extend(current.values())
     return True
 
 

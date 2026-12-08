@@ -20,14 +20,9 @@ EXTRA_ROLES: dict[str, tuple[str, str]] = {"native.refiner_checkpoint": ("refine
 
 
 def _layouts(tab: str) -> dict[str, Any]:
-    from remi.core.tabs import core_layout, runner_for
+    from remi.core.tabs import tab_layouts
 
-    layouts = {"core": core_layout(tab)}
-    runner = runner_for(tab)
-    for script in runner.scripts if runner is not None else ():
-        if script.layout is not None:
-            layouts[script.script_id] = script.layout
-    return layouts
+    return tab_layouts(tab)
 
 
 def bindings(tab: str, layouts: Mapping[str, Any] | None = None) -> tuple[dict[str, tuple[str, str]], dict[str, dict[str, tuple[str, str]]]]:

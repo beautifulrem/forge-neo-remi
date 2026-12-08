@@ -31,6 +31,11 @@ class Model(BaseModel):
     # No NaN / Infinity in or out (api.md): ``1e999`` in a body is a 422
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
+    def patch_dict(self) -> dict[str, Any]:
+        """Return only fields explicitly supplied by the caller (for PATCH handlers)."""
+
+        return {name: getattr(self, name) for name in self.model_fields_set}
+
 
 class FiniteModel(Model):
     """Base for models with untyped dict/list fields that must reject NaN/Infinity."""

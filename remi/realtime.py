@@ -294,19 +294,29 @@ def snapshot_preview(state: Any) -> tuple[int, Any, int]:
 def encode_preview(image: Any, fmt: int, quality: int = 80) -> bytes:
     """One preview frame's image bytes (an animated preview's first frame)."""
 
-    if getattr(image, "is_animated", False):
-        with _PREVIEW_IMAGE_LOCK:
-            image.seek(0)
-            if hasattr(image, "copy"):
-                image = image.copy()
-    buffer = io.BytesIO()
-    if fmt == FORMAT_JPEG:
-        image = image if image.mode == "RGB" else image.convert("RGB")
-        image.save(buffer, format="JPEG", quality=quality)
-    else:
-        image = image if image.mode in ("RGB", "RGBA") else image.convert("RGB")
-        image.save(buffer, format="WEBP", quality=quality, method=0)
-    return buffer.getvalue()
+    owned: list[Any] = []
+    try:
+        if getattr(image, "is_animated", False):
+            with _PREVIEW_IMAGE_LOCK:
+                image.seek(0)
+                if hasattr(image, "copy"):
+                    image = image.copy()
+                    owned.append(image)
+        buffer = io.BytesIO()
+        if fmt == FORMAT_JPEG:
+            if image.mode != "RGB":
+                image = image.convert("RGB")
+                owned.append(image)
+            image.save(buffer, format="JPEG", quality=quality)
+        else:
+            if image.mode not in ("RGB", "RGBA"):
+                image = image.convert("RGB")
+                owned.append(image)
+            image.save(buffer, format="WEBP", quality=quality, method=0)
+        return buffer.getvalue()
+    finally:
+        for temp in owned:
+            temp.close()
 
 
 def encode_preview_data_uri(image: Any, image_format: str) -> str:
@@ -317,20 +327,26 @@ def encode_preview_data_uri(image: Any, image_format: str) -> str:
     is_video = bool(getattr(image, "is_animated", False))
     fmt = "gif" if is_video else image_format
     buffered = io.BytesIO()
-    if fmt == "png":
-        save_kwargs: dict[str, Any] = {"optimize": True} if max(*image.size) <= 256 else {"optimize": False, "compress_level": 1}
-    elif fmt == "gif":
-        save_kwargs = {"save_all": True, "loop": 0}
-    else:
-        image = image.convert("RGB")
-        save_kwargs = {}
-    if is_video:
-        with _PREVIEW_IMAGE_LOCK:
-            image.seek(0)
+    converted = None
+    try:
+        if fmt == "png":
+            save_kwargs: dict[str, Any] = {"optimize": True} if max(*image.size) <= 256 else {"optimize": False, "compress_level": 1}
+        elif fmt == "gif":
+            save_kwargs = {"save_all": True, "loop": 0}
+        else:
+            converted = image.convert("RGB")
+            image = converted
+            save_kwargs = {}
+        if is_video:
+            with _PREVIEW_IMAGE_LOCK:
+                image.seek(0)
+                image.save(buffered, format=fmt, **save_kwargs)
+        else:
             image.save(buffered, format=fmt, **save_kwargs)
-    else:
-        image.save(buffered, format=fmt, **save_kwargs)
-    return f"data:image/{fmt};base64,{base64.b64encode(buffered.getvalue()).decode('ascii')}"
+        return f"data:image/{fmt};base64,{base64.b64encode(buffered.getvalue()).decode('ascii')}"
+    finally:
+        if converted is not None:
+            converted.close()
 
 
 class PreviewEncoder(_Loop):

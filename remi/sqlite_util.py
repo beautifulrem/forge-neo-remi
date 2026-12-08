@@ -197,7 +197,13 @@ def atomic_replace(temp: str | os.PathLike[str], target: str | os.PathLike[str],
 
 
 @contextlib.contextmanager
-def replacing(target: str | os.PathLike[str], *, fsync: bool = False, mode: int = 0o666) -> Generator[IO[bytes], None, None]:
+def replacing(
+    target: str | os.PathLike[str],
+    *,
+    fsync: bool = False,
+    mode: int = 0o666,
+    chmod_mode: int | None = None,
+) -> Generator[IO[bytes], None, None]:
     """Yield a binary file handle that atomically replaces ``target`` on exit."""
 
     folder, name = os.path.split(os.fspath(target))
@@ -215,6 +221,8 @@ def replacing(target: str | os.PathLike[str], *, fsync: bool = False, mode: int 
             if fsync:
                 file.flush()
                 os.fsync(file.fileno())
+        if chmod_mode is not None:
+            os.chmod(temp, chmod_mode)
         atomic_replace(temp, target)
     except BaseException:
         with contextlib.suppress(OSError):

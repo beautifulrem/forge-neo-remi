@@ -38,8 +38,13 @@ def get():
     res = get_dict()
 
     text = json.dumps(res, ensure_ascii=False, indent=4)
+    try:
+        encoded = text.encode("utf8")
+    except UnicodeEncodeError:
+        text = json.dumps(res, ensure_ascii=True, indent=4)
+        encoded = text.encode("utf8")
 
-    h = hashlib.sha256(text.encode("utf8"))
+    h = hashlib.sha256(encoded)
     text = text.replace(checksum_token, h.hexdigest())
 
     return text

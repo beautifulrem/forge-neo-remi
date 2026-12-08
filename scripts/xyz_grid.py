@@ -231,7 +231,7 @@ def format_value(p: StableDiffusionProcessing, opt: "AxisOption", x: T) -> T:
 
 
 def format_lora_label(p: StableDiffusionProcessing, opt: "AxisOption", x: str) -> str:
-    if not (found := re.findall(r"<lora:([^:>]+)(:[^:>]+)?(:[^:>]+)?>", x)):
+    if not (found := re.findall(r"<lora:([^:<>]+)(:[^:<>]+)?(:[^:<>]+)?>", x)):
         return x
 
     labels = []

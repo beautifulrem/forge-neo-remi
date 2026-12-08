@@ -172,15 +172,17 @@ def placeholder_data_uri(path: str) -> str | None:
 
     from PIL import Image
 
+    from remi.image_meta import open_checked_image
+
     try:
-        with Image.open(path) as image:
+        with open_checked_image(path) as image:
             if getattr(image, "is_animated", False):
                 image.seek(0)
             image.draft("RGB", (PLACEHOLDER_SIZE * 4, PLACEHOLDER_SIZE * 4))
-            image = image.convert("RGB")
-            image.thumbnail((PLACEHOLDER_SIZE, PLACEHOLDER_SIZE), Image.Resampling.BILINEAR)
-            buffer = io.BytesIO()
-            image.save(buffer, format="WEBP", quality=40, method=2)
+            with image.convert("RGB") as converted:
+                converted.thumbnail((PLACEHOLDER_SIZE, PLACEHOLDER_SIZE), Image.Resampling.BILINEAR)
+                buffer = io.BytesIO()
+                converted.save(buffer, format="WEBP", quality=40, method=2)
     except Exception:
         return None
     return "data:image/webp;base64," + base64.b64encode(buffer.getvalue()).decode()

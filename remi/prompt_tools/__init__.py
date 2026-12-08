@@ -684,7 +684,7 @@ class HistoryRecorder:
 
 
 _tools: dict[str, PromptTools] = {}
-_tools_owners: dict[str, set[int]] = {}
+_tools_owners: dict[str, dict[int, weakref.finalize]] = {}
 _tools_lock = threading.Lock()
 
 
@@ -692,7 +692,9 @@ def _on_services_gc(key: str, owner_id: int) -> None:
     with _tools_lock:
         owners = _tools_owners.get(key)
         if owners is not None:
-            owners.discard(owner_id)
+            finalizer = owners.pop(owner_id, None)
+            if finalizer is not None:
+                finalizer.detach()
             if owners:
                 return
             _tools_owners.pop(key, None)
@@ -710,14 +712,15 @@ def tools_for(services: Any) -> PromptTools:
         tools = _tools.get(key)
         if tools is None:
             tools = _tools[key] = PromptTools(services.root, getattr(services, "networks", None))
-        owners = _tools_owners.setdefault(key, set())
+        owners = _tools_owners.setdefault(key, {})
         if owner_id not in owners:
             try:
-                weakref.finalize(services, _on_services_gc, key, owner_id)
+                fin = weakref.finalize(services, _on_services_gc, key, owner_id)
+                fin.atexit = False
             except TypeError:
                 pass
             else:
-                owners.add(owner_id)
+                owners[owner_id] = fin
         return tools
 
 
