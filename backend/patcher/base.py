@@ -814,5 +814,6 @@ class ModelPatcher:
             self.model.current_patcher = None
 
     def __del__(self):
-        self.unpin_all_weights()
-        self.detach(unpatch_all=False)
+        if self.parent is None:
+            self.unpin_all_weights()
+            self.detach(unpatch_all=False)

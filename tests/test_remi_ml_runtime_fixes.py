@@ -1372,3 +1372,47 @@ def test_model_capabilities_detects_turbo_and_distilled_engines():
     ):
         summary = capability_summary_for_preset(preset, sd_model=SimpleNamespace(**attrs), checkpoint="custom_name.safetensors")
         assert "Turbo" in summary["badges"], (preset, summary["badges"])
+
+
+def test_model_patcher_clone_gc_preserves_parent_pins_and_loaded_model_is_dead(monkeypatch):
+    from backend.patcher.base import ModelPatcher
+
+    net = torch.nn.Linear(4, 4, bias=False)
+    unpinned: list[str] = []
+    detached: list[bool] = []
+    patcher = ModelPatcher(net, load_device=torch.device("cpu"), offload_device=torch.device("cpu"), size=64)
+    patcher.pinned.add("weight")
+    monkeypatch.setattr(ModelPatcher, "unpin_all_weights", lambda self: unpinned.append("unpin"))
+    monkeypatch.setattr(ModelPatcher, "detach", lambda self, unpatch_all=True: detached.append(unpatch_all))
+
+    clone = patcher.clone()
+    assert clone.parent is patcher
+    del clone
+    gc.collect()
+    assert unpinned == [] and detached == [] and "weight" in patcher.pinned
+
+    # LoadedModel.is_dead() does not crash after model_unload() sets real_model = None
+    lm = memory_management.LoadedModel(patcher)
+    lm.real_model = None
+    assert lm.is_dead() is False
+
+
+def test_load_models_gpu_skips_detach_bounce_for_already_loaded_patcher(monkeypatch):
+    from backend.patcher.base import ModelPatcher
+
+    net = torch.nn.Linear(4, 4, bias=False)
+    patcher = ModelPatcher(net, load_device=torch.device("cpu"), offload_device=torch.device("cpu"), size=64)
+    detach_calls: list[bool] = []
+    orig_detach = patcher.detach
+    monkeypatch.setattr(patcher, "detach", lambda unpatch_all=True: (detach_calls.append(unpatch_all), orig_detach(unpatch_all=unpatch_all))[1])
+
+    orig_loaded = list(memory_management.current_loaded_models)
+    try:
+        memory_management.current_loaded_models.clear()
+        memory_management.load_models_gpu([patcher])
+        detach_calls.clear()
+        memory_management.load_models_gpu([patcher])
+        assert detach_calls == []
+    finally:
+        memory_management.current_loaded_models[:] = orig_loaded
+

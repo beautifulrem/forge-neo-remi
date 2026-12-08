@@ -279,6 +279,8 @@ else:
         FLASH_IS_AVAILABLE = True
 
 
+_NVML_HANDLES: dict[int, object] = {}
+
 if not args.pynvml:
     PYNVML_IS_AVAILABLE = False
 else:
@@ -291,6 +293,21 @@ else:
         PYNVML_IS_AVAILABLE = False
     else:
         PYNVML_IS_AVAILABLE = True
+
+
+def _nvml_handle_for_device(dev: torch.device):
+    idx = dev.index if isinstance(dev, torch.device) and dev.index is not None else torch.cuda.current_device()
+    cached = _NVML_HANDLES.get(idx)
+    if cached is not None:
+        return cached
+    try:
+        props = torch.cuda.get_device_properties(idx)
+        pci = f"{props.pci_domain_id:04x}:{props.pci_bus_id:02x}:{props.pci_device_id:02x}.0"
+        h = pynvml.nvmlDeviceGetHandleByPciBusId(pci)
+    except Exception:
+        h = pynvml.nvmlDeviceGetHandleByIndex(idx)
+    _NVML_HANDLES[idx] = h
+    return h
 
 
 def amd_min_version(device: torch.device = None, min_rdna_version: int = 0) -> bool:
@@ -581,7 +598,7 @@ class LoadedModel:
             self._patcher_finalizer.detach()
 
     def is_dead(self):
-        return self.real_model() is not None and self.model is None
+        return self.real_model is not None and self.real_model() is not None and self.model is None
 
 
 def use_more_memory(extra_memory, loaded_models, device):
@@ -717,8 +734,10 @@ def load_models_gpu(models: list["ModelPatcher"], memory_required: float = 0, fo
                 to_unload = [i] + to_unload
         for i in to_unload:
             model_to_unload = current_loaded_models.pop(i)
-            model_to_unload.model.detach(unpatch_all=False)
-            model_to_unload.model_finalizer.detach()
+            if model_to_unload is not loaded_model:
+                model_to_unload.model.detach(unpatch_all=False)
+            if model_to_unload.model_finalizer is not None:
+                model_to_unload.model_finalizer.detach()
 
     total_memory_required = {}
     for loaded_model in models_to_load:
@@ -810,7 +829,7 @@ def cleanup_models_gc(*, target: list["ModelPatcher"] = []):
 def cleanup_models():
     to_delete = []
     for i in range(len(current_loaded_models)):
-        if current_loaded_models[i].real_model() is None:
+        if current_loaded_models[i].real_model is None or current_loaded_models[i].real_model() is None:
             to_delete = [i] + to_delete
 
     for i in to_delete:
@@ -1199,7 +1218,7 @@ def get_free_memory(dev: torch.device = None, torch_free_too: bool = False) -> i
             mem_free_total = mem_free_cuda + mem_free_torch
 
             if PYNVML_IS_AVAILABLE:
-                nvml_mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+                nvml_mem = pynvml.nvmlDeviceGetMemoryInfo(_nvml_handle_for_device(dev))
                 external = nvml_mem.used - mem_reserved
                 mem_free_total -= external
 

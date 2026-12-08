@@ -114,6 +114,7 @@ class ZImage(ForgeDiffusionEngine):
         image = Image.fromarray((pixels[0].clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy())
         inputs = processor(images=[image], return_tensors="pt").to(device)
         inputs["pixel_values"] = inputs["pixel_values"].to(model.dtype)
+        memory_management.free_memory(memory_management.module_size(model), device)
         model.to(device)
         try:
             h, w = (int(v) for v in inputs.spatial_shapes[0])
