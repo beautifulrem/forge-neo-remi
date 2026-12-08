@@ -23,16 +23,21 @@ export function useWakeLock(active: boolean) {
     const wakeLock = (navigator as Navigator & { wakeLock?: WakeLockLike }).wakeLock
     if (!active || !wakeLock) return
     let sentinel: WakeLockSentinelLike | null = null
+    let requesting = false
     let disposed = false
     const acquire = () => {
-      if (document.visibilityState !== "visible" || (sentinel && !sentinel.released)) return
+      if (requesting || document.visibilityState !== "visible" || (sentinel && !sentinel.released)) return
+      requesting = true
       wakeLock
         .request("screen")
         .then((lock) => {
-          if (disposed) void lock.release()
+          if (disposed) void lock.release().catch(() => {})
           else sentinel = lock
         })
         .catch(() => {})
+        .finally(() => {
+          requesting = false
+        })
     }
     acquire()
     document.addEventListener("visibilitychange", acquire)

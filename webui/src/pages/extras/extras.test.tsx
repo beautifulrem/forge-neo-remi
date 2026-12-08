@@ -1,10 +1,11 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { api } from "@/api/endpoints"
 import { extrasSchema } from "@/api/mock/fixtures"
 import { useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
-import { resetExtrasRuns, useExtrasRuns } from "@/features/extras/run"
+import { interruptExtras, resetExtrasRuns, resyncExtras, useExtrasRuns } from "@/features/extras/run"
 import { getFormStore } from "@/ui/form-store"
 import { recordApiFetch } from "@/test/fetch-recorder"
 import ExtrasPage from "./index"
@@ -138,5 +139,28 @@ describe("extras page", () => {
       expect(screen.getByRole("region", { name: "Result" })).toHaveTextContent("Results appear here, next to their source.")
       expect(document.querySelector("[data-slot=form-skeleton]")).toBeNull()
     })
+  })
+
+  it("hydrates running progress on resyncExtras so Interrupt calls interrupt instead of remove", async () => {
+    useExtrasRuns.setState({ jobs: ["e-run"] })
+    useProgress.getState().track("e-run", "extras")
+    vi.spyOn(api.jobs, "get").mockResolvedValue({
+      id: "e-run",
+      seq: 7,
+      tab: "extras",
+      status: "running",
+      created_at: "2026-12-08T00:00:00Z",
+      outputs: [],
+      progress: null,
+    } as never)
+    const interrupt = vi.spyOn(api.jobs, "interrupt").mockResolvedValue({} as never)
+    const remove = vi.spyOn(api.jobs, "remove").mockResolvedValue({} as never)
+
+    await resyncExtras()
+    expect(useProgress.getState().running?.jobId).toBe("e-run")
+
+    interruptExtras()
+    expect(interrupt).toHaveBeenCalledWith("e-run")
+    expect(remove).not.toHaveBeenCalled()
   })
 })

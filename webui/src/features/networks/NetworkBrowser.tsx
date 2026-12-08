@@ -4,7 +4,7 @@ import {
   ArrowDownAZ, ArrowUpAZ, Check, CircleAlert,
   Ellipsis, FolderTree as FolderTreeIcon, LayoutGrid, List, Loader2, RefreshCw, Search, ShieldCheck, X,
 } from "@/components/icons"
-import { type ReactNode, type Ref, Suspense, useEffect, useImperativeHandle, useRef, useState } from "react"
+import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
@@ -14,6 +14,7 @@ import type { NetworkItem, NetworkKind } from "@/api/types"
 import { FadeStrip } from "@/components/FadeStrip"
 import { FitTabsList } from "@/components/FitTabsList"
 import { useFocusAfterRetry } from "@/components/focus-after-retry"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { LoadFailed, QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
 import { Button } from "@/components/ui/button"
@@ -460,11 +461,11 @@ export function NetworkBrowser({ surface, form, toolbarEnd, tabsEnd, toastOnAppl
       <p className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</p>
 
       <ItemMenu item={menu?.item ?? null} kind={kind} anchor={menu?.anchor ?? null} active={menu ? isActive(menu.item) : false} canOpenFolder={settings.canOpenFolders} onClose={() => setMenu(null)} onCommand={onCommand} />
-      <Suspense fallback={null}>
+      <LazyBoundary resetKey={dialog?.type} errorMessage={t("The dialog could not be shown")} onError={() => setDialog(null)}>
         {mounted.has("metadata") ? <MetadataDialog item={dialog?.type === "metadata" ? dialog.item : null} open={dialog?.type === "metadata"} onOpenChange={(o) => !o && setDialog(null)} /> : null}
         {mounted.has("edit") ? <EditMetadataDialog item={dialog?.type === "edit" ? dialog.item : null} kind={kind} open={dialog?.type === "edit"} onOpenChange={(o) => !o && setDialog(null)} /> : null}
         {mounted.has("preview") ? <PreviewDialog item={dialog?.type === "preview" ? dialog.item : null} open={dialog?.type === "preview"} onOpenChange={(o) => !o && setDialog(null)} /> : null}
-      </Suspense>
+      </LazyBoundary>
     </div>
   )
 }

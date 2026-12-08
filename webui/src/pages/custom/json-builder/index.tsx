@@ -1,8 +1,9 @@
 /** JSON Builder visual prompt editor page (MOSS-Image, FLUX.3, Bria Fibo 2.0 VGL). */
 import { ClipboardCopy, Images, Pencil, Sparkles } from "@/components/icons"
-import { Suspense, useId, useState } from "react"
+import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { Segmented } from "@/components/Segmented"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -190,9 +191,9 @@ export default function JsonBuilderPage(_props: CustomPageProps) {
         </div>
       </div>
       {editField ? (
-        <Suspense fallback={null}>
+        <LazyBoundary resetKey={editField} errorMessage={t("The dialog could not be shown")} onError={() => setEditField(null)}>
           <FieldEditor key={editField.kind === "summary" ? "summary" : `${editField.id}:${editField.field}`} field={editField} onClose={() => setEditField(null)} />
-        </Suspense>
+        </LazyBoundary>
       ) : null}
     </div>
   )

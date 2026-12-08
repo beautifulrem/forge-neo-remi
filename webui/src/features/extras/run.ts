@@ -8,7 +8,7 @@ import { create } from "zustand"
 import { persist } from "zustand/middleware"
 import { api } from "@/api/endpoints"
 import { ApiError, fieldMessages } from "@/api/http"
-import { useProgress } from "@/api/progress"
+import { hydrateRunningJob, useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
 import type { Job, JobOutput, TabSchema } from "@/api/types"
 import { onWsEvent } from "@/api/ws"
@@ -200,10 +200,18 @@ export async function resyncExtras(): Promise<void> {
         job = await api.jobs.get(id)
       } catch (error) {
         // Raw catalog key: `jobErrorText` translates it in the current UI language at render time.
-        if (error instanceof ApiError && error.status === 404) finishExtras({ jobId: id, outputs: [], error: "The job is gone" })
+        if (error instanceof ApiError && error.status === 404) {
+          if (useProgress.getState().running?.jobId === id) useProgress.getState().syncRunning(null)
+          finishExtras({ jobId: id, outputs: [], error: "The job is gone" })
+        }
         return
       }
-      if (job.status === "queued" || job.status === "running") return
+      if (job.status === "queued") return
+      if (job.status === "running") {
+        hydrateRunningJob(job)
+        return
+      }
+      if (useProgress.getState().running?.jobId === id) useProgress.getState().syncRunning(null)
       const errors = job.status === "failed" ? fieldMessages(job.errors) : []
       finishExtras({
         jobId: id,

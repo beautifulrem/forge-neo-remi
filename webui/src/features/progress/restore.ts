@@ -13,7 +13,7 @@
  */
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
-import { useProgress } from "@/api/progress"
+import { hydrateRunningJob, useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
 import type { Job } from "@/api/types"
 import { onWsEvent, useWs, type WsStatus } from "@/api/ws"
@@ -83,22 +83,7 @@ function reconcile(tab: GenerateTab, jobId: string, job: Job | null) {
   if (!outcome) {
     if (job?.status === "running") {
       if (run.running !== jobId) dispatchRun(tab, { type: "started", jobId })
-      if (job.progress) {
-        const progress = useProgress.getState()
-        if (progress.running?.jobId !== jobId) {
-          progress.started({ job_id: jobId, seq: job.seq, steps: job.progress.steps, job_count: job.progress.job_count })
-        }
-        useProgress.getState().progress({
-          job_id: jobId,
-          seq: job.seq,
-          step: job.progress.step,
-          steps: job.progress.steps,
-          eta: job.progress.eta,
-          job_no: job.progress.job_no,
-          job_count: job.progress.job_count,
-          text: job.progress.text ?? undefined,
-        })
-      }
+      if (job.progress) hydrateRunningJob(job)
     }
     return
   }

@@ -295,11 +295,7 @@ function ResultStage() {
       ) : null}
       {result?.info ? <p title={result.info} className="line-clamp-3 text-xs break-words text-muted-foreground select-text">{result.info}</p> : null}
       <RecentRuns />
-      {viewer && item ? (
-        <Suspense fallback={null}>
-          <Lightbox open onOpenChange={setViewer} items={items} current={item.key} onNavigate={setCurrent} tab="extras" />
-        </Suspense>
-      ) : null}
+      {viewer && item ? <Lightbox open onOpenChange={setViewer} items={items} current={item.key} onNavigate={setCurrent} tab="extras" /> : null}
     </div>
   )
 }

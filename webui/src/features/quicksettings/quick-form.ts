@@ -45,27 +45,38 @@ export function createQuickForm(write: Writer = (values) => api.patchOptions(val
   let nodes: SettingNode[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
   let loading = false
+  let writeSeq = 0
+  const keySeq = new Map<string, number>()
+  const inFlight = new Map<string, number>()
 
   const flush = async () => {
     clearTimeout(timer)
     timer = undefined
     const values = store.getState().values[QUICK_OWNER] ?? {}
     const changes = Object.fromEntries(nodes.filter((node) => !jsonEqual(values[node.name], saved[node.name])).map((node) => [node.name, values[node.name]]))
-    if (Object.keys(changes).length === 0) return
-    const previous = Object.fromEntries(Object.keys(changes).map((key) => [key, saved[key]]))
+    const changedKeys = Object.keys(changes)
+    if (changedKeys.length === 0) return
+    const seq = ++writeSeq
+    const previous = Object.fromEntries(changedKeys.map((key) => [key, saved[key]]))
+    for (const key of changedKeys) {
+      keySeq.set(key, seq)
+      inFlight.set(key, (inFlight.get(key) ?? 0) + 1)
+    }
     saved = { ...saved, ...changes }
     try {
       await write(changes)
       void queryClient.invalidateQueries({ queryKey: keys.options })
       void queryClient.invalidateQueries({ queryKey: keys.app })
     } catch (error) {
-      saved = { ...saved, ...previous }
       const latest = store.getState().values[QUICK_OWNER] ?? {}
-      const reverted = Object.fromEntries(
-        Object.keys(changes)
-          .filter((key) => jsonEqual(latest[key], changes[key]))
-          .map((key) => [key, previous[key]]),
-      )
+      const reverted: Record<string, unknown> = {}
+      const rolledBackSaved: Record<string, unknown> = {}
+      for (const key of changedKeys) {
+        if (keySeq.get(key) !== seq) continue
+        rolledBackSaved[key] = previous[key]
+        if (jsonEqual(latest[key], changes[key])) reverted[key] = previous[key]
+      }
+      if (Object.keys(rolledBackSaved).length > 0) saved = { ...saved, ...rolledBackSaved }
       if (Object.keys(reverted).length > 0) {
         loading = true
         store.getState().setValues(QUICK_OWNER, reverted, { quiet: true })
@@ -74,6 +85,12 @@ export function createQuickForm(write: Writer = (values) => api.patchOptions(val
       const errors = validationErrors(error)
       if (errors) store.getState().setErrors(errors.map((e) => ({ ...e, owner: QUICK_OWNER })))
       toast.error(t("Could not change the setting"), { description: failureText(error) })
+    } finally {
+      for (const key of changedKeys) {
+        const left = (inFlight.get(key) ?? 1) - 1
+        if (left <= 0) inFlight.delete(key)
+        else inFlight.set(key, left)
+      }
     }
   }
 
@@ -98,14 +115,18 @@ export function createQuickForm(write: Writer = (values) => api.patchOptions(val
       const byKey = inputsByKey(schema)
       nodes = keyList.map((key) => byKey.get(key)).filter((node): node is SettingNode => node !== undefined && node.type !== "state")
       const layout: GroupNode = { type: "group", children: nodes }
-      const pending = timer !== undefined ? (store.getState().values[QUICK_OWNER] ?? {}) : {}
+      const currentValues = store.getState().values[QUICK_OWNER] ?? {}
+      const keepKey = (name: string) =>
+        Object.hasOwn(currentValues, name) &&
+        (inFlight.has(name) || (timer !== undefined && !jsonEqual(currentValues[name], saved[name])))
       loading = true
       const defaults = { ...schema.values, ...schema.defaults }
       store.getState().load([{ owner: QUICK_OWNER, layout, defaults: Object.fromEntries(nodes.map((node) => [node.name, defaults[node.name] ?? node.default ?? null])) }])
-      const values = Object.fromEntries(nodes.map((node) => [node.name, Object.hasOwn(pending, node.name) && !jsonEqual(pending[node.name], saved[node.name]) ? pending[node.name] : schema.values[node.name]]))
+      const values = Object.fromEntries(nodes.map((node) => [node.name, keepKey(node.name) ? currentValues[node.name] : schema.values[node.name]]))
       store.getState().setValues(QUICK_OWNER, values, { quiet: true })
       loading = false
-      saved = { ...saved, ...Object.fromEntries(nodes.map((node) => [node.name, schema.values[node.name]])) }
+      const nextSaved = Object.fromEntries(nodes.filter((node) => !inFlight.has(node.name)).map((node) => [node.name, schema.values[node.name]]))
+      saved = { ...saved, ...nextSaved }
     },
     start() {
       const unsubscribe = store.subscribe(listener)

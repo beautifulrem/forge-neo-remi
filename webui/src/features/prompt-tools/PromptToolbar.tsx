@@ -1,10 +1,11 @@
 /** Prompt tools bar under a prompt editor: tag view, tidy, quick tags, history, favorites, translate, AI write. */
 import { useQueryClient } from "@tanstack/react-query"
 import { BrushCleaning, History, KeyRound, Languages, LayoutGrid, Sparkles, Star, Tags } from "@/components/icons"
-import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react"
+import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { formatShortcut } from "@/app/commands"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { usePopupTooltip } from "@/components/popup-tooltip"
 import { TooltipButton } from "@/components/TooltipButton"
 import { Button } from "@/components/ui/button"
@@ -88,6 +89,7 @@ function TranslationKeyDialog({ open, onOpenChange, configured }: { open: boolea
 }
 
 function PanelTool({ label, icon, disabled, wide, children }: { label: string; icon: ReactNode; disabled?: boolean; wide?: boolean; children: (close: () => void) => ReactNode }) {
+  const { t } = useTranslation()
   const tip = usePopupTooltip()
   return (
     <Popover open={tip.popupOpen} onOpenChange={tip.onPopupOpenChange}>
@@ -99,9 +101,14 @@ function PanelTool({ label, icon, disabled, wide, children }: { label: string; i
       </Tooltip>
       <PopoverContent align="start" aria-label={label} className={cn("max-h-[min(36rem,70dvh,var(--available-height))] w-[min(28rem,calc(100vw-1rem))] gap-0 overflow-hidden p-0", wide && "w-[min(36rem,calc(100vw-1rem))]")}>
         {tip.popupOpen ? (
-          <Suspense fallback={<div className="flex h-40 items-center justify-center"><Spinner /></div>}>
+          <LazyBoundary
+            resetKey={tip.popupOpen}
+            fallback={<div className="flex h-40 items-center justify-center"><Spinner /></div>}
+            errorMessage={t("The dialog could not be shown")}
+            onError={() => tip.onPopupOpenChange(false)}
+          >
             {children(() => tip.onPopupOpenChange(false))}
-          </Suspense>
+          </LazyBoundary>
         ) : null}
       </PopoverContent>
     </Popover>

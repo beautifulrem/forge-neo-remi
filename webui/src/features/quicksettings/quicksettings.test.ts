@@ -111,4 +111,30 @@ describe("quick settings form", () => {
     stop()
     expect(write).toHaveBeenCalledWith({ jpeg_quality: 42 })
   })
+
+  it("keeps newer saved values on stale rollback and preserves in-flight writes across load()", async () => {
+    let rejectFirst!: (err: unknown) => void
+    let resolveSecond!: (val: unknown) => void
+    const write = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((_, rej) => (rejectFirst = rej)))
+      .mockReturnValueOnce(new Promise((res) => (resolveSecond = res)))
+    const form = createQuickForm(write as never)
+    const stop = form.start()
+    form.load(schema, ["samples_save"])
+
+    // Write 1 (true -> false) starts and stays in flight; a concurrent schema reload must not clobber it.
+    form.store.getState().setValue(QUICK_OWNER, "samples_save", false)
+    form.load(schema, ["samples_save"])
+    expect(form.store.getState().values[QUICK_OWNER]?.samples_save).toBe(false)
+
+    // Write 2 (false -> true) succeeds before Write 1 fails; Write 1's rollback must NOT clobber Write 2.
+    form.store.getState().setValue(QUICK_OWNER, "samples_save", true)
+    resolveSecond({})
+    await Promise.resolve()
+    rejectFirst(new Error("stale failure"))
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+    expect(form.store.getState().values[QUICK_OWNER]?.samples_save).toBe(true)
+    stop()
+  })
 })

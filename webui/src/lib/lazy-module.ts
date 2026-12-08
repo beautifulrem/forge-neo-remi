@@ -45,10 +45,11 @@ export function prefetch(module: LazyModule<unknown>): void {
   module.load().catch(() => {})
 }
 
-/** Fetches a module the user asked for; notifies chunk-reload on failure. */
-export function loadForUse(module: LazyModule<unknown>, onFailed?: () => void): void {
-  module.load().catch(() => {
+/** Fetches a module the user asked for; notifies chunk-reload and returns null on failure. */
+export function loadForUse<M>(module: LazyModule<M>, onFailed?: () => void): Promise<M | null> {
+  return module.load().catch(() => {
     notifyLoadFailed()
     onFailed?.()
+    return null
   })
 }

@@ -9,7 +9,7 @@ import { create } from "zustand"
 import type { RefusedValue } from "@/ui/schema"
 import type { WsEventMap } from "./events"
 import { fieldMessages } from "./http"
-import type { FormTab, JobOutput } from "./types"
+import type { FormTab, Job, JobOutput } from "./types"
 
 export type RunningJob = {
   jobId: string
@@ -117,6 +117,26 @@ export function lastResult(s: ProgressSnapshot, tab: string): FinishedJob | unde
 /** The running job when this client queued it from `tab`. */
 export function runningFor(s: ProgressSnapshot, tab: string): RunningJob | null {
   return s.running && s.owned[s.running.jobId] === tab ? s.running : null
+}
+
+/** Hydrates `useProgress.running` from a server `Job` snapshot (used after page reload / reconnect). */
+export function hydrateRunningJob(job: Pick<Job, "id" | "seq" | "progress">): void {
+  const state = useProgress.getState()
+  if (state.running?.jobId !== job.id) {
+    state.started({ job_id: job.id, seq: job.seq, steps: job.progress?.steps, job_count: job.progress?.job_count })
+  }
+  if (job.progress) {
+    useProgress.getState().progress({
+      job_id: job.id,
+      seq: job.seq,
+      step: job.progress.step,
+      steps: job.progress.steps,
+      eta: job.progress.eta,
+      job_no: job.progress.job_no,
+      job_count: job.progress.job_count,
+      text: job.progress.text ?? undefined,
+    })
+  }
 }
 
 /** 0..1 fraction of the running job, or null when idle. */

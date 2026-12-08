@@ -1,6 +1,6 @@
 /** Gallery page: indexed outputs grid, filters, boards, bulk actions, viewer, and compare dialog. */
 import { useInfiniteQuery } from "@tanstack/react-query"
-import { Suspense, useEffect, useEffectEvent, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
@@ -10,6 +10,7 @@ import type { GalleryItem } from "@/api/types"
 import { useRegisterCommands } from "@/app/commands"
 import { HeaderSlot, ICON_SQUARE_BELOW_SM } from "@/app/header-slot"
 import { Columns2, Download, GalleryVerticalEnd, Images, RefreshCw, Star, StarOff, Trash2, X } from "@/components/icons"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { RetryButton } from "@/components/LoadFailed"
 import { PagePlaceholder } from "@/components/PagePlaceholder"
 import { Button } from "@/components/ui/button"
@@ -246,45 +247,43 @@ export default function GalleryPage() {
       ) : null}
 
       {viewing !== null ? (
-        <Suspense fallback={null}>
-          <Lightbox
-            open
-            onOpenChange={(open) => !open && closeViewing()}
-            items={[...items, ...Object.values(extraViewed).filter((ex) => !byId.has(ex.id))].map(asResult)}
-            current={viewing}
-            onNavigate={(key) => {
-              setViewing(key)
-              if (order.indexOf(key) >= order.length - 5 && list.hasNextPage && !list.isFetchingNextPage) void list.fetchNextPage()
-            }}
-            tab={viewed?.tab === "img2img" ? "img2img" : "txt2img"}
-            aside={(result) => {
-              const item = viewedItem(result.fileId)
-              return item ? (
-                <GalleryDetails
-                  item={item}
-                  onDelete={(target) => setDeleting([target.id])}
-                  onClose={closeViewing}
-                  onSelectImage={(fileId) => {
-                    if (viewedItem(fileId)) return setViewing(fileId)
-                    const req = ++lineageRequest.current
-                    void api.gallery.get(fileId).then(
-                      (fetched) => {
-                        if (req !== lineageRequest.current) return
-                        setExtraViewed((prev) => ({ ...prev, [fetched.id]: fetched }))
-                        setViewing(fetched.id)
-                      },
-                      () => {
-                        if (req !== lineageRequest.current) return
-                        closeViewing()
-                        openInPngInfo(fileId)
-                      },
-                    )
-                  }}
-                />
-              ) : null
-            }}
-          />
-        </Suspense>
+        <Lightbox
+          open
+          onOpenChange={(open) => !open && closeViewing()}
+          items={[...items, ...Object.values(extraViewed).filter((ex) => !byId.has(ex.id))].map(asResult)}
+          current={viewing}
+          onNavigate={(key) => {
+            setViewing(key)
+            if (order.indexOf(key) >= order.length - 5 && list.hasNextPage && !list.isFetchingNextPage) void list.fetchNextPage()
+          }}
+          tab={viewed?.tab === "img2img" ? "img2img" : "txt2img"}
+          aside={(result) => {
+            const item = viewedItem(result.fileId)
+            return item ? (
+              <GalleryDetails
+                item={item}
+                onDelete={(target) => setDeleting([target.id])}
+                onClose={closeViewing}
+                onSelectImage={(fileId) => {
+                  if (viewedItem(fileId)) return setViewing(fileId)
+                  const req = ++lineageRequest.current
+                  void api.gallery.get(fileId).then(
+                    (fetched) => {
+                      if (req !== lineageRequest.current) return
+                      setExtraViewed((prev) => ({ ...prev, [fetched.id]: fetched }))
+                      setViewing(fetched.id)
+                    },
+                    () => {
+                      if (req !== lineageRequest.current) return
+                      closeViewing()
+                      openInPngInfo(fileId)
+                    },
+                  )
+                }}
+              />
+            ) : null
+          }}
+        />
       ) : null}
 
       <DeleteDialog
@@ -305,9 +304,9 @@ export default function GalleryPage() {
         }}
       />
       {comparing !== null ? (
-        <Suspense fallback={null}>
+        <LazyBoundary resetKey={Boolean(comparing)} errorMessage={t("The dialog could not be shown")} onError={() => setComparing(null)}>
           <CompareDialog images={comparing} onOpenChange={(open) => !open && setComparing(null)} />
-        </Suspense>
+        </LazyBoundary>
       ) : null}
     </div>
   )

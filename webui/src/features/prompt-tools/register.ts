@@ -2,8 +2,7 @@
 import { queryClient } from "@/api/queries"
 import { onWsEvent } from "@/api/ws"
 import { registerCompletionSource } from "@/features/prompt-editor/completion-registry"
-import { lazyModule } from "@/lib/lazy-module"
-import { notifyLoadFailed } from "@/lib/retryable-lazy"
+import { lazyModule, loadForUse } from "@/lib/lazy-module"
 
 const CONFIG_KEY = ["prompt-tools", "config"] as const
 const engine = lazyModule(() => import("./completion/source"))
@@ -13,10 +12,7 @@ const forgetCompletions = () => engine.get()?.clearCompletionCache()
 registerCompletionSource(
   "prompt-tools",
   async (context) => {
-    const mod = await engine.load().catch(() => {
-      notifyLoadFailed()
-      return null
-    })
+    const mod = await loadForUse(engine)
     return mod ? mod.promptToolsCompletions(context) : null
   },
   { priority: 10 },

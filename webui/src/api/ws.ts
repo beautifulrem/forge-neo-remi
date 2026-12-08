@@ -190,6 +190,7 @@ export const useWs = create<WsState>()((set, get) => {
       try {
         for (const listener of frameListeners) listener({ jobSeq: frame.jobSeq, step: frame.step })
       } catch (error) {
+        URL.revokeObjectURL(url)
         release()
         throw error
       }

@@ -14,6 +14,7 @@ import { useSchema } from "@/api/queries"
 import { useWs } from "@/api/ws"
 import { HeaderSlot } from "@/app/header-slot"
 import { type Route, routeHref } from "@/app/router"
+import { LazyBoundary } from "@/components/LazyBoundary"
 import { Button } from "@/components/ui/button"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, useDefaultLayout, usePanelRef } from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -81,21 +82,19 @@ function ViewerHost({ open, onOpenChange, tab }: { open: boolean; onOpenChange: 
   const job = useOwnRunningJob()
   const preview = useWs((s) => (job && s.preview && (job.seq === undefined || s.preview.jobSeq === job.seq) ? s.preview.url : null))
   return (
-    <Suspense fallback={null}>
-      <Lightbox
-        open={open}
-        onOpenChange={onOpenChange}
-        items={items}
-        current={current}
-        live={liveInViewer && follow ? preview : null}
-        tab={tab}
-        upscalable
-        onNavigate={(key) => {
-          useSession.getState().select(key)
-          useSession.getState().setFollow(false)
-        }}
-      />
-    </Suspense>
+    <Lightbox
+      open={open}
+      onOpenChange={onOpenChange}
+      items={items}
+      current={current}
+      live={liveInViewer && follow ? preview : null}
+      tab={tab}
+      upscalable
+      onNavigate={(key) => {
+        useSession.getState().select(key)
+        useSession.getState().setFollow(false)
+      }}
+    />
   )
 }
 
@@ -304,6 +303,7 @@ function RuntimeEffects({ tab }: { tab: GenerateTab }) {
 }
 
 export default function GeneratePage({ route }: { route: Extract<Route, { name: "generate" }> }) {
+  const { t } = useTranslation()
   const tab = route.tab
   const desktop = useIsDesktop()
   const wide = useMediaQuery("(min-width: 72rem)")
@@ -327,9 +327,9 @@ export default function GeneratePage({ route }: { route: Extract<Route, { name: 
       )}
       {viewer}
       {resetPending ? (
-        <Suspense fallback={null}>
+        <LazyBoundary resetKey={resetPending} errorMessage={t("The dialog could not be shown")} onError={() => useResetRequest.setState({ tab: null })}>
           <ResetFormDialog />
-        </Suspense>
+        </LazyBoundary>
       ) : null}
     </>
   )

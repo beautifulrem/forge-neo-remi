@@ -278,9 +278,7 @@ export default function QueuePage({ route }: { route?: Route } = {}) {
       </ConfirmDialog>
 
       {viewing ? (
-        <Suspense fallback={null}>
-          <Lightbox open onOpenChange={(open) => !open && setViewing(null)} items={viewing.items} current={viewing.current} onNavigate={(key) => setViewing((v) => (v ? { ...v, current: key } : v))} tab={viewing.tab} />
-        </Suspense>
+        <Lightbox open onOpenChange={(open) => !open && setViewing(null)} items={viewing.items} current={viewing.current} onNavigate={(key) => setViewing((v) => (v ? { ...v, current: key } : v))} tab={viewing.tab} />
       ) : null}
     </div>
   )
