@@ -197,8 +197,6 @@ SCRIPT_OWNER = "Anima LoRA stage scheduler"
 
 def _arguments(values) -> SimpleNamespace:
     values = tuple(values)
-    if len(values) == len(SCRIPT_ARG_NAMES):
-        return script_arguments(SCRIPT_OWNER, SCRIPT_ARG_NAMES, values)
     given = script_arguments(SCRIPT_OWNER, PARAM_NAMES, values)
     for prefix in ("base", "hr"):
         timing = getattr(given, f"{prefix}_timing")

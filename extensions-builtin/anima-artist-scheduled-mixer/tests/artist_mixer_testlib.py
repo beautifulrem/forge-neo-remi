@@ -81,15 +81,26 @@ class _Unet:
 
 
 def _run_args(enable_hires_rows=False, disable_hires_mixing=False):
-    width = len(mixer.TABLE_HEADERS)
-
     def row(artist):
         return [True, artist, 1.0, "0-51", 0.0, 1.0, 0.5, mixer.CURVE_HOLD, mixer.PRESET_CUSTOM, False]
 
-    base = row("(base artist:-1)") + [None] * (width * (mixer.MAX_ARTIST_ROWS - 1))
-    hires = row("hires artist") + [None] * (width * (mixer.MAX_ARTIST_ROWS - 1))
-    head = [True, 1, 1, enable_hires_rows, disable_hires_mixing, 3.0, 3.0, 0.7, mixer.OPT_BALANCE, runtime.COMBINE_OUTPUT_AVG, runtime.FUSION_INTERPOLATE, False, False]
-    return head + base + hires
+    return [
+        True,
+        enable_hires_rows,
+        disable_hires_mixing,
+        0.7,
+        mixer.OPT_BALANCE,
+        runtime.COMBINE_OUTPUT_AVG,
+        runtime.FUSION_INTERPOLATE,
+        False,
+        False,
+        [row("(base artist:-1)")],
+        [row("hires artist")],
+        None,
+        None,
+        "",
+        "",
+    ]
 
 
 def _run_p(**kwargs):

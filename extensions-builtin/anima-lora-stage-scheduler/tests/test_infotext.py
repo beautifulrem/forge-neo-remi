@@ -176,14 +176,12 @@ def test_params_and_process_name_the_script_args_in_table_order(module, monkeypa
         module.Script().process(SimpleNamespace(), *args, "not a script arg")
 
 
-def test_the_legacy_panels_26_positional_args_run_the_same_schedule(module):
-    """The Gradio panel passed each timing control on its own: the folded
-    timing value runs exactly the same schedule."""
+def test_the_legacy_panels_26_positional_args_are_refused(module):
+    """The removed 26-arg Gradio layout is unreachable in production and rejected."""
 
     values = _values()
-    params, state = _run(module, _layout(module).values_to_args(values))
-    legacy_params, legacy_state = _run(module, _legacy_args(values))
-    assert legacy_params == params and _schedule(legacy_state) == _schedule(state)
+    with pytest.raises(TypeError, match=f"takes {len(options.PARAM_NAMES)} script arguments, got {len(options.SCRIPT_ARG_NAMES)}"):
+        options._arguments(_legacy_args(values))
 
 
 def test_each_panel_starts_on_its_default_templates_window(module):

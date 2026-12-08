@@ -24,17 +24,15 @@ from lib_artist_mixer.options import (
     PRESET_CUSTOM as PRESET_CUSTOM,
     PRESET_STYLE,
     REFERENCE_URL as REFERENCE_URL,
-    ROW_ARGS,
     ROW_CHAINS,
     ROW_KEYS as ROW_KEYS,
-    ROW_WIDTH,
+    ROW_WIDTH as ROW_WIDTH,
     SCRIPT_ARGS_OWNER,
     SHIFT_HINT,
     TABLE_HEADERS as TABLE_HEADERS,
     TABLE_HEADER_LABELS as TABLE_HEADER_LABELS,
     TEXT as TEXT,
     _MAX_ARTISTS,
-    _active_rows_from_components,
     _auto_stage_values as _auto_stage_values,
     _bool_label as _bool_label,
     _coerce_table as _coerce_table,
@@ -49,7 +47,6 @@ from lib_artist_mixer.options import (
     _option_label as _option_label,
     _retimed_blocks_table,
     _row_count,
-    _rows_from_components as _rows_from_components,
     _rows_of_table,
     _runtime_shift_from_processing,
     _split_artist_chain,
@@ -120,13 +117,10 @@ _TEMPLATES = TemplateStore(_DATA_NAME, "artist_mixer_templates.json", seed=EXTEN
 
 @dataclass(frozen=True)
 class _MixerArgs:
-    """What a run reads from the script args: the HEADER_ARGS controls, then
-    the base and the hires row values (``component_values``, the layout of
-    the Gradio panel's ROW_ARGS: MAX_ARTIST_ROWS rows of ROW_WIDTH each)."""
+    """What a run reads from the script args: the header controls, runtime
+    Shifts, and each chain's artist table rows."""
 
     enable: object
-    base_row_count: object
-    hires_row_count: object
     hires_independent: object
     disable_hires_mixing: object
     runtime_base_shift: object
@@ -137,23 +131,18 @@ class _MixerArgs:
     fusion_mode: object
     apply_uncond: object
     enable_cache: object
-    component_values: tuple = ()
+    base_rows: tuple = ()
+    hires_rows: tuple = ()
 
     @classmethod
     def from_args(cls, args, p=None):
         """The script args, checked by ``script_arguments`` (a wrong count
         raises TypeError): the params() arguments (PARAM_NAMES; each chain's
-        rows one table value, the trailing template controls optional), or
-        the Gradio panel's whole SCRIPT_ARG_NAMES list (a caller handing
-        process() the 653 values itself). The API gives a script only its
-        params() slots, so an API request must use the params() layout: a
-        Gradio-layout list cut to those slots is refused (TypeError) by its
-        table slots. The params() layout has no Shift copies: they are
-        ``p``'s Shifts (3.0 without ``p``)."""
+        rows one table value, the trailing template controls optional). The
+        API gives a script only its params() slots, so a legacy Gradio-layout
+        list cut to those slots is refused (TypeError) by its table slots.
+        Shifts are read from ``p`` (3.0 without ``p``)."""
         args = tuple(args)
-        if len(args) == len(SCRIPT_ARG_NAMES):
-            named = script_arguments(SCRIPT_ARGS_OWNER, SCRIPT_ARG_NAMES, args)
-            return cls(**{name: getattr(named, name) for name in HEADER_ARGS}, component_values=tuple(getattr(named, name) for name in ROW_ARGS))
         # The template controls may be left out (API callers); nothing else
         defaults = dict.fromkeys(TEMPLATE_ARGS) if len(args) == len(PARAM_NAMES) - len(TEMPLATE_ARGS) else None
         named = script_arguments(SCRIPT_ARGS_OWNER, PARAM_NAMES, args, defaults=defaults)
@@ -162,33 +151,25 @@ class _MixerArgs:
             if value is not None and not isinstance(value, (list, tuple, dict)):  # dict: a {"data": rows} table
                 raise TypeError(
                     f"{SCRIPT_ARGS_OWNER}: argument {PARAM_NAMES.index(name)} ({name}) is a list of artist rows, got {type(value).__name__}; "
-                    f"send the {len(PARAM_NAMES)} params() arguments ({', '.join(PARAM_NAMES)}), not the Gradio panel's {len(SCRIPT_ARG_NAMES)}"
+                    f"send the {len(PARAM_NAMES)} params() arguments ({', '.join(PARAM_NAMES)}), not the legacy Gradio layout"
                 )
-        tables = {chain: _rows_of_table(getattr(named, f"{chain}_rows")) for chain in ROW_CHAINS}
-        values = []
-        for chain in ROW_CHAINS:
-            for index in range(MAX_ARTIST_ROWS):
-                values.extend(tables[chain][index] if index < len(tables[chain]) else [None] * ROW_WIDTH)
+        tables = {chain: tuple(tuple(row) for row in _rows_of_table(getattr(named, f"{chain}_rows"))) for chain in ROW_CHAINS}
         base_shift = _runtime_shift_from_processing(p, 3.0, False) if p is not None else 3.0
         hires_shift = _runtime_shift_from_processing(p, base_shift, True) if p is not None else base_shift
         return cls(
             **{name: getattr(named, name) for name in COMPACT_HEADER_ARGS},
-            base_row_count=len(tables["base"]) or 1,
-            hires_row_count=len(tables["hires"]) or 1,
             runtime_base_shift=base_shift,
             runtime_hires_shift=hires_shift,
-            component_values=tuple(values),
+            base_rows=tables["base"],
+            hires_rows=tables["hires"],
         )
 
-    def row_values(self, hires):
-        """Row values of the base or the ``hires`` rows."""
-        size = MAX_ARTIST_ROWS * ROW_WIDTH
-        return self.component_values[size : size * 2] if hires else self.component_values[:size]
+    def normalized_rows(self, hires, shift):
+        """Normalized internal rows of the base or ``hires`` chain."""
+        rows = [list(row) for row in (self.hires_rows if hires else self.base_rows)]
+        return _normalize_rows(rows, _row_count(len(rows) or 1), shift, self.optimization, display=False)
 
 
-HEADER_ARGS = tuple(name for name in _MixerArgs.__dataclass_fields__ if name != "component_values")
-# Every argument of the Gradio panel, in the order its ui() returned them
-SCRIPT_ARG_NAMES = (*HEADER_ARGS, *ROW_ARGS)
 # The params() arguments: the header controls that are not derived (no row
 # counts, no Shift copies), the two artist tables, then the template
 # controls (UI only: the run ignores them)
@@ -479,8 +460,7 @@ def _resolve_run_rows(p, args, hires, report=True):
         return None
     own_rows = hires and args.hires_independent
     shift = _runtime_shift_from_processing(p, args.runtime_hires_shift if own_rows else args.runtime_base_shift, hires)
-    row_count = args.hires_row_count if own_rows else args.base_row_count
-    rows = _active_rows_from_components(row_count, shift, args.optimization, *args.row_values(own_rows), display=False)
+    rows = args.normalized_rows(own_rows, shift)
     return dm, unet, shift, rows
 
 
@@ -521,8 +501,7 @@ def generation_params(p, args) -> dict:
 
     def chain(hires):
         shift = _runtime_shift_from_processing(p, args.runtime_hires_shift if hires else args.runtime_base_shift, hires)
-        row_count = args.hires_row_count if hires else args.base_row_count
-        return _to_json(_infotext_rows(_active_rows_from_components(row_count, shift, args.optimization, *args.row_values(hires), display=False)))
+        return _to_json(_infotext_rows(args.normalized_rows(hires, shift)))
 
     params = {INFOTEXT_OPTIONS: _to_json(options), INFOTEXT_BASE: chain(False)}
     if getattr(p, "enable_hr", False) and args.hires_independent and not args.disable_hires_mixing:

@@ -69,7 +69,7 @@ def test_pasting_the_infotext_restores_the_panel(record_language, start):
 
     # The pasted panel generates with the same rows and controls
     assert mixer.generation_params(_p(), args) == params
-    assert args.enable is True and args.base_row_count == 2 and args.hires_row_count == 2
+    assert args.enable is True and len(args.base_rows) == 2 and len(args.hires_rows) == 2
     # The options are pasted as their internal values
     assert (args.optimization, args.combine_mode, args.fusion_mode) == (mixer.OPT_QUALITY, mixer.COMBINE_CONCAT, mixer.FUSION_QUALITY_DELTA)
     values = dict(zip(mixer.PARAM_NAMES, pasted, strict=True))

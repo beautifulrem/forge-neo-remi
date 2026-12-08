@@ -12,9 +12,11 @@ from lib_prompt_workshop.booru import (
     _grab_error,
     _http_get,
     _hunt_validation_error,
+    _query_tags,
     _range_text,
     _tag_hunt_hit,
     _validated_post_id,
+    grab_session,
 )
 from lib_prompt_workshop.tags import (
     EXT_TAG,
@@ -432,7 +434,7 @@ def grab_gelbooru_family(
 
     cfg = _BOORU_SOURCES[source]
     url = cfg["api_base"]
-    query_tags = [*search_tags, *([rating_tag] if rating_tag else [])]
+    query_tags = _query_tags(search_tags, rating_tag)
     base_params = _dapi_base_params(source, api_key, user_id, tags=" ".join(query_tags))
 
     head, err_res = _dapi_try(url, {**base_params, "limit": "1"}, source, f"from {source} (count)")
@@ -678,60 +680,61 @@ def _hunt_gelbooru_family(source: str, rating_tag: str, search_tags: List[str], 
 
     cfg = _BOORU_SOURCES[source]
     url, inline = cfg["api_base"], bool(cfg.get("inline_tag_info"))
-    query_tags = [*search_tags, *([rating_tag] if rating_tag else [])]
+    query_tags = _query_tags(search_tags, rating_tag)
     base_params = _dapi_base_params(source, api_key, user_id, tags=" ".join(query_tags))
 
-    requests_used = 1
-    try:
-        total = _gelbooru_family_total(source, url, base_params)
-    except Exception as e:
-        return _grab_error(f"[hunt: {source} count query failed: {e}]")
-    if total == 0:
-        return _grab_error(f"[hunt: no {source} posts matched the rating/search filter]")
-
-    pages = _plan_gelbooru_hunt_pages(cfg, total, _random)
-    tag_info: Dict[str, Tuple[str, int]] = {}
-    counted, asked = set(), set()
-    missing: Dict[str, None] = {}
-    lookup_errors: List[Exception] = []
-    scanned = 0
-    pages_scanned: List[int] = []
-    stop_reason = ""
-
-    for page_no in pages:
-        if requests_used >= _HUNT_MAX_REQUESTS:
-            stop_reason = "request budget used up"
-            break
-        requests_used += 1
+    with grab_session():
+        requests_used = 1
         try:
-            data = _gelbooru_request(url, {**base_params, "limit": str(_HUNT_PAGE_SIZE), "pid": str(page_no)}, source=source)
+            total = _gelbooru_family_total(source, url, base_params)
         except Exception as e:
-            return _grab_error(f"[hunt: {source} batch fetch failed (pid={page_no}): {e}]")
-        posts = [p for p in _dapi_posts(data) if isinstance(p, dict)]
-        if not posts:
-            if page_no == 0:
+            return _grab_error(f"[hunt: {source} count query failed: {e}]")
+        if total == 0:
+            return _grab_error(f"[hunt: no {source} posts matched the rating/search filter]")
+
+        pages = _plan_gelbooru_hunt_pages(cfg, total, _random)
+        tag_info: Dict[str, Tuple[str, int]] = {}
+        counted, asked = set(), set()
+        missing: Dict[str, None] = {}
+        lookup_errors: List[Exception] = []
+        scanned = 0
+        pages_scanned: List[int] = []
+        stop_reason = ""
+
+        for page_no in pages:
+            if requests_used >= _HUNT_MAX_REQUESTS:
+                stop_reason = "request budget used up"
                 break
-            continue
-        pages_scanned.append(page_no)
-        _random.shuffle(posts)
+            requests_used += 1
+            try:
+                data = _gelbooru_request(url, {**base_params, "limit": str(_HUNT_PAGE_SIZE), "pid": str(page_no)}, source=source)
+            except Exception as e:
+                return _grab_error(f"[hunt: {source} batch fetch failed (pid={page_no}): {e}]")
+            posts = [p for p in _dapi_posts(data) if isinstance(p, dict)]
+            if not posts:
+                if page_no == 0:
+                    break
+                continue
+            pages_scanned.append(page_no)
+            _random.shuffle(posts)
 
-        idx, pending = 0, []
-        while (idx < len(posts) or pending) and not stop_reason:
-            ready, idx, pending, requests_used, stop_reason = _pull_ready_hunt_posts(
-                source, inline, posts, idx, pending, tag_info, counted, asked, missing, lookup_errors, requests_used,
-            )
-            for post in ready:
-                scanned += 1
-                hits = _find_gelbooru_post_hits(post, tag_info, counted, count_targets, filt.blacklist_cats, filt.blacklist_tags, op_fn, lo, hi)
-                if hits:
-                    result = _parse_gelbooru_family_post(
-                        source, post, filt, force_count=True, tag_info_override=tag_info, targets=sorted(count_targets),
-                    )
-                    return _tag_hunt_hit(result, _random.choice(hits))
-        if stop_reason:
-            break
+            idx, pending = 0, []
+            while (idx < len(posts) or pending) and not stop_reason:
+                ready, idx, pending, requests_used, stop_reason = _pull_ready_hunt_posts(
+                    source, inline, posts, idx, pending, tag_info, counted, asked, missing, lookup_errors, requests_used,
+                )
+                for post in ready:
+                    scanned += 1
+                    hits = _find_gelbooru_post_hits(post, tag_info, counted, count_targets, filt.blacklist_cats, filt.blacklist_tags, op_fn, lo, hi)
+                    if hits:
+                        result = _parse_gelbooru_family_post(
+                            source, post, filt, force_count=True, tag_info_override=tag_info, targets=sorted(count_targets),
+                        )
+                        return _tag_hunt_hit(result, _random.choice(hits))
+            if stop_reason:
+                break
 
-    return _format_gelbooru_hunt_miss(
-        source, inline, scanned, counted, tag_info, lookup_errors, pages_scanned, filt.count_target_labels, range_text, stop_reason,
-    )
+        return _format_gelbooru_hunt_miss(
+            source, inline, scanned, counted, tag_info, lookup_errors, pages_scanned, filt.count_target_labels, range_text, stop_reason,
+        )
 

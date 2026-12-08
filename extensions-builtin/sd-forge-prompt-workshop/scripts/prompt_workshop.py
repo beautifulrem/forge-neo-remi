@@ -32,17 +32,18 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 from modules import paths_internal
-from modules.anima_user_data import migrate_legacy_file, read_json_object, write_json_atomic
+from modules.anima_user_data import edit_json_object, migrate_legacy_file, read_json_object, write_json_atomic
 from remi import pages, ui
 
 
 from lib_prompt_workshop.booru import (
     _GrabCancelled,
     _grab_error,
-    _grab_thread,
+    _grab_thread as _grab_thread,
     _http_get as _http_get,
     grab_danbooru_family,
     grab_danbooru_family_by_id,
+    grab_session,
     set_credentials_provider,
 )
 from lib_prompt_workshop.gelbooru import (
@@ -135,20 +136,25 @@ def _split_pasted_credentials(api_key: str, user_id: str) -> Tuple[str, str]:
     return api_key, user_id
 
 
+_PRETTY = {cfg["creds_key"]: name for name, cfg in _BOORU_SOURCES.items() if cfg.get("creds_key")}
+
+
 def save_credentials(source_key: str, api_key: str, user_id: str) -> str:
     """Persist credentials for a single source. Returns a status string for
     the UI Markdown box."""
-    from modules.anima_user_data import _edit_lock
-
     api_key, user_id = _split_pasted_credentials(api_key, user_id)
-    with _edit_lock(_CONFIG_PATH):
-        cfg = _load_config()
+
+    def _update(cfg: Dict[str, str]) -> bool:
         cfg[f"{source_key}_api_key"] = api_key
         cfg[f"{source_key}_user_id"] = user_id
-        _save_config(cfg)
-    pretty = {"gelbooru": "Gelbooru", "rule34": "Rule34"}.get(
-        source_key, source_key.capitalize())
-    if cfg[f"{source_key}_api_key"] and cfg[f"{source_key}_user_id"]:
+        return True
+
+    try:
+        edit_json_object(_CONFIG_PATH, _update, default_on_unreadable=True, mode=0o600, fallback_path=_LEGACY_CONFIG_PATH)
+    except Exception as e:
+        print(f"{EXT_TAG} could not write config.json: {e}")
+    pretty = _PRETTY.get(source_key, source_key.capitalize())
+    if api_key and user_id:
         return f"✓ {pretty} credentials saved."
     return (f"{pretty} credentials cleared. {pretty} calls will now fail "
             "with 401.")
@@ -237,7 +243,6 @@ def _safe_image_filename(url: str, post_id_hint: str = "") -> str:
     """Picks a sensible local filename for a downloaded booru image.
     Uses the URL's basename when it looks like a real image filename,
     otherwise falls back to post-<id>.<ext>. Strips anything weird."""
-    from urllib.parse import urlparse
     try:
         base = os.path.basename(urlparse(url).path)
     except Exception:
@@ -406,9 +411,6 @@ _CLEARED = {
     **{name: "" for name in GRAB_STATES},
 }
 
-_PRETTY = {cfg["creds_key"]: name for name, cfg in _BOORU_SOURCES.items() if cfg.get("creds_key")}
-
-
 def _creds_status(source_key: str):
     api_key, user_id = _get_credentials(source_key)
     if api_key and user_id:
@@ -420,13 +422,8 @@ def _creds_set(source_key: str) -> bool:
     return all(_get_credentials(source_key))
 
 
-def _send(name: str, label: str, props: dict, **kwargs):
-    return ui.Custom(name, "send-button", None, props={"label": label, **props}, label="", persist=False, submit=False, **kwargs)
-
-
-def _task_button(action: str, label: str):
-    """A button running ``action`` as a page task (progress, Cancel)."""
-    return ui.Custom(action, "task-runner", None, props={"action": action, "label": label}, label="", persist=False, submit=False)
+_send = ui.send_button
+_task_button = ui.task_button
 
 
 def _credentials_section(source_key: str, title: str, help_text: str):
@@ -691,13 +688,11 @@ class PromptWorkshopPage(pages.Page):
 
         def work(task):
             progress(task)
-            _grab_thread.task = task
             try:
-                result = grab()
+                with grab_session(task):
+                    result = grab()
             except _GrabCancelled:
                 raise pages.TaskCancelled() from None
-            finally:
-                _grab_thread.task = None
             _remember_grab(user, source, result[-2])
             return self._grab_patch(result)
 

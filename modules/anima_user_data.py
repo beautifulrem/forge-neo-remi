@@ -140,6 +140,37 @@ def write_json_atomic(path, data, *, mode: int | None = None) -> None:
     atomic_replace(path, lambda handle: handle.write(payload), mode=mode)
 
 
+def edit_json_object(
+    path,
+    change,
+    *,
+    default_on_unreadable: bool = False,
+    mode: int | None = None,
+    fallback_path=None,
+):
+    """Apply ``change(data)`` under ``path``'s per-file lock and write back
+    atomically when mutated (unless ``change`` returns ``False``).
+
+    An unreadable file raises :class:`UnreadableDataFile` unless
+    ``default_on_unreadable`` is true. If ``path`` does not exist yet and
+    ``fallback_path`` does, ``fallback_path`` seeds the initial dict."""
+
+    target = Path(path)
+    with _edit_lock(target):
+        read_path = target if target.exists() or fallback_path is None else Path(fallback_path)
+        try:
+            data = read_json_object(read_path)
+        except UnreadableDataFile:
+            if not default_on_unreadable:
+                raise
+            data = {}
+        before = copy.deepcopy(data)
+        result = change(data)
+        if result is not False and (data != before or not target.exists()):
+            write_json_atomic(target, data, mode=mode)
+    return result
+
+
 class TemplateStore:
     """An extension's saved templates: one JSON object of ``name: template``
     in ``data_file(extension, filename, seed=seed)``."""
@@ -167,14 +198,7 @@ class TemplateStore:
         file are serialised. An unreadable file raises UnreadableDataFile and is
         never overwritten."""
 
-        path = self.path()
-        with _edit_lock(path):
-            data = read_json_object(path)
-            before = copy.deepcopy(data)
-            result = change(data)
-            if data != before:
-                write_json_atomic(path, data)
-        return result
+        return edit_json_object(self.path(), change)
 
     def apply(self, change, on_unreadable):
         """Run ``change(data)`` via :meth:`edit`, converting ``UnreadableDataFile``

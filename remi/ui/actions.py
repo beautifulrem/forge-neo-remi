@@ -77,6 +77,13 @@ class ActionContext:
     """The lock generation runs under (filled by the server; ``gpu=True``
     page tasks hold it). ``None``: the WebUI's ``call_queue.queue_lock``."""
 
+    def require_files(self) -> Any:
+        """Return ``self.files`` or raise ``ValidationError`` when unavailable."""
+
+        if self.files is None:
+            raise ValidationError([ParamError("this action needs the server's file store", owner=self.owner or None)])
+        return self.files
+
 
 def action(name: str | None = None, *, gpu: bool = False, timeout: float | None = None):
     """Register a method (or function) as an action named ``name``

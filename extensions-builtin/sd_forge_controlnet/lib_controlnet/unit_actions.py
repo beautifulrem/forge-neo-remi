@@ -26,9 +26,7 @@ MAX_POSE_BYTES = 4 * 1024 * 1024
 def file_store(ctx: ui.ActionContext) -> ui.ActionFiles:
     """The action's files (``ctx.files``, filled by the server)."""
 
-    if ctx.files is None:
-        raise bad_input(ctx.owner, "this action needs the server's file store")
-    return ctx.files
+    return ctx.require_files()
 
 
 def save_png(ctx: ui.ActionContext, image: np.ndarray, name: str) -> str:

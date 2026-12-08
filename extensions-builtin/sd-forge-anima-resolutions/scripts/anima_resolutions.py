@@ -190,29 +190,6 @@ def upscale_target(width, height):
     return tw, th
 
 
-def _source_record(ctx, upload_id):
-    """The file record of an upload/output id (``ctx.files``; None outside
-    the server, or for an unknown id)."""
-
-    files = getattr(ctx, "files", None)
-    return files.get(upload_id) if files is not None else None
-
-
-def _record_infotext(record):
-    if record.infotext:
-        return record.infotext
-    try:
-        from PIL import Image
-
-        from modules import images
-
-        with Image.open(record.path) as image:
-            infotext, _items = images.read_info_from_image(image)
-        return infotext
-    except Exception:  # unreadable metadata: fall back to the image size
-        return None
-
-
 def source_size(ctx):
     """``(width, height)`` of the img2img source: the size its infotext
     records (the size it was generated at, before Hires. fix), else the
@@ -223,10 +200,12 @@ def source_size(ctx):
     if isinstance(given, dict):
         size = parse_size_from_infotext(given.get("infotext"))
         return size or (given.get("width"), given.get("height"))
-    record = _source_record(ctx, (ctx.core or {}).get("init_img"))
+    files = getattr(ctx, "files", None)
+    upload_id = (ctx.core or {}).get("init_img")
+    record = files.get(upload_id) if files is not None else None
     if record is None or not record.is_image:
         return None
-    return parse_size_from_infotext(_record_infotext(record)) or (record.width, record.height)
+    return parse_size_from_infotext(files.infotext(upload_id)) or (record.width, record.height)
 
 
 # ---------------------------------------------------------------------------

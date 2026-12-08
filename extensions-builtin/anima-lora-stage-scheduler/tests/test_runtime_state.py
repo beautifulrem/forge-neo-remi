@@ -134,7 +134,7 @@ def test_cleanup_only_undoes_its_own_run(monkeypatch):
     nested, fresh = copy.copy(outer), SimpleNamespace(sd_model=sd_model)
     runtime._cleanup_runtime(nested)
     runtime._cleanup_runtime(fresh)
-    module.Script().process(fresh, False, *[None] * 25)  # disabled there
+    module.Script().process(fresh, False, *[None] * (len(options.PARAM_NAMES) - 1))  # disabled there
     assert runtime._ACTIVE_STATE is state and outer._anima_lora_stage_scheduler_state is state
     assert sd_model.current_lora_hash == "compiled"
 

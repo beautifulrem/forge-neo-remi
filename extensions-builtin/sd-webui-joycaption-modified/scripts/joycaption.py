@@ -227,30 +227,15 @@ def _extract_positive_prompt(raw: str) -> str:
     return "\n".join(lines).strip()
 
 
+_IMAGE_INFO_KEYS = ("parameters", "Description", "description", "comment", "Comment")
+
+
 def _image_prompt(ctx, file_id) -> str:
     """The positive prompt recorded in an uploaded / generated image (WebUI
     PNG info, EXIF or stealth info), or ""."""
-    record = ctx.files.get(file_id) if ctx.files is not None else None
-    if record is None or not record.is_image:
+    if ctx.files is None:
         return ""
-    try:
-        from PIL import Image
-
-        from modules import images
-
-        with Image.open(record.path) as image:
-            infotext, _ = images.read_info_from_image(image)
-            raw = infotext or ""
-            if not raw:
-                info = getattr(image, "info", None) or {}
-                for key in ("parameters", "Description", "description", "comment", "Comment"):
-                    if v := info.get(key):
-                        raw = v if isinstance(v, str) else v.decode("utf-8", errors="ignore")
-                        break
-            return _extract_positive_prompt(raw)
-    except Exception:
-        traceback.print_exc()
-        return ""
+    return _extract_positive_prompt(ctx.files.infotext(file_id, extra_keys=_IMAGE_INFO_KEYS) or "")
 
 
 def _folders_hidden() -> bool:
@@ -267,15 +252,14 @@ def _folders_hidden() -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _task_button(action: str, label: str):
-    return ui.Custom(action, "task-runner", None, props={"action": action, "label": label}, label="", persist=False, submit=False)
+_task_button = ui.task_button
 
 
 def _send_button(name: str, mode: str, label: str, *, variant: str | None = None):
-    props = {"to": "prompt", "source": "combined", "target": "txt2img", "mode": mode, "label": label}
+    props = {"to": "prompt", "source": "combined", "target": "txt2img", "mode": mode}
     if variant:
         props["variant"] = variant
-    return ui.Custom(name, "send-button", None, props=props, label="", persist=False, submit=False)
+    return ui.send_button(name, label, props)
 
 
 def _run_with_engine(resolved: dict, fn):

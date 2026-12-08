@@ -14,13 +14,14 @@ from lib_controllllite.lib_controllllite_anima import (
     map_blocks,
 )
 
-from safetensors import safe_open
-
 from backend import memory_management
 from backend.args import dynamic_args
 from backend.nn.anima_attention import ANIMA_ATTENTION_MODIFIERS
-from backend.utils import load_torch_file
-from modules import spectrum_force
+from backend.nn.dit_control_patch import (
+    read_safetensors_metadata,
+    request_spectrum_window as _request_spectrum_window,
+    resolve_control_mask as _resolve_mask,
+)
 from modules_forge.shared import add_supported_control_model
 from modules_forge.supported_controlnet import ControlModelPatcher
 
@@ -28,40 +29,7 @@ logger = logging.getLogger("ControlNet")
 
 
 def _read_safetensors_metadata(ckpt_path) -> dict:
-    """Read only the JSON header metadata of a safetensors file without loading tensors."""
-
-    if not ckpt_path or not os.path.isfile(ckpt_path):
-        return {}
-    if str(ckpt_path).lower().endswith((".safetensors", ".sft")):
-        with safe_open(ckpt_path, framework="pt") as sf:
-            return dict(sf.metadata() or {})
-    _, metadata = load_torch_file(ckpt_path, return_metadata=True)
-    return dict(metadata or {})
-
-
-def _request_spectrum_window(unet, start_percent: float, end_percent: float, label: str, *, clone: bool = False):
-    """Tell Spectrum to run actual forwards across a windowed control's active steps
-    so it does not extrapolate across the control's on/off switch boundaries."""
-
-    if start_percent <= 0.0 and end_percent >= 1.0:
-        return unet
-    if not hasattr(unet, "model_options"):
-        return unet
-    if clone and hasattr(unet, "clone"):
-        unet = unet.clone()
-    predictor = getattr(getattr(unet, "model", None), "predictor", None)
-    if predictor is not None and hasattr(predictor, "percent_to_sigma"):
-        reason = spectrum_force.sigma_window(predictor.percent_to_sigma(start_percent), predictor.percent_to_sigma(end_percent))
-    else:
-        reason = label
-    spectrum_force.request(unet, reason)
-    return unet
-
-
-def _resolve_mask(process, mask):
-    if mask is not None and getattr(process, "inpainting_mask_invert", False):
-        return 1.0 - mask
-    return mask
+    return read_safetensors_metadata(ckpt_path, fallback_torch=True)
 
 
 def _encode_wan_images(vae, cond: torch.Tensor, *, process_in: bool = False) -> torch.Tensor:

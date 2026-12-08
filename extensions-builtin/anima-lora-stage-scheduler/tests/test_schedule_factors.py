@@ -323,7 +323,8 @@ def test_prompt_conds_are_recomputed_when_the_panels_text_encoder_weights_change
     def run(panel, enabled=True):
         cache[0] = "cond key"
         p = SimpleNamespace(cached_c=cache, extra_generation_params={})
-        args = [options.MODE_PROMPT_ALL, "", panel, options.PRESET_CHARACTER_ALLOW, "", True, 0.2, 0.8, 0.5, 1.0, options.CURVE_SMOOTH]
+        timing = {"auto": True, "start": 0.2, "end": 0.8, "peak": 0.5, "strength": 1.0, "curve": options.CURVE_SMOOTH}
+        args = [options.MODE_PROMPT_ALL, "", panel, options.PRESET_CHARACTER_ALLOW, "", timing]
         module.Script().process(p, enabled, *args, False, *args, options.DISABLE_NONE, "")
         runtime._cleanup_runtime(p)
         return cache[0] is None
@@ -344,8 +345,9 @@ def test_process_resolves_each_panels_stage_in_finalize_timing_only(module, monk
     template_config = templates._template_config
     monkeypatch.setattr(runtime, "_template_config", lambda name: reads.append(name) or template_config(name))
     p = SimpleNamespace(extra_generation_params={})
-    base = [options.MODE_PROMPT_ALL, "", "", options.PRESET_STYLE_ALLOW, "", True, 0.2, 0.8, 0.5, 1.0, options.CURVE_SMOOTH]
-    hires = [options.MODE_PROMPT_ALL, "", "", options.PRESET_COMPOSITION_ALLOW, "", True, 0.2, 0.8, 0.5, 1.0, options.CURVE_SMOOTH]
+    timing = {"auto": True, "start": 0.2, "end": 0.8, "peak": 0.5, "strength": 1.0, "curve": options.CURVE_SMOOTH}
+    base = [options.MODE_PROMPT_ALL, "", "", options.PRESET_STYLE_ALLOW, "", timing]
+    hires = [options.MODE_PROMPT_ALL, "", "", options.PRESET_COMPOSITION_ALLOW, "", timing]
 
     module.Script().process(p, True, *base, True, *hires, options.DISABLE_NONE, "")
     state = p._anima_lora_stage_scheduler_state

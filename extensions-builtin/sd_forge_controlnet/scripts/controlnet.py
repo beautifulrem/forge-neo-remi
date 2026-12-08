@@ -707,7 +707,6 @@ class ControlNetForForgeOfficial(scripts.Script):
 
 
 def on_ui_settings():
-    opts = dict(section=("control_net", "ControlNet"), category_id="sd")
     specs = (
         ("control_net_models_path", "", "Extra Path to look for ControlNet Models", None, None, "e.g. training output directory", False, True),
         ("control_net_unit_count", 3, "Number of ControlNet Units", ui.Slider, {"minimum": 1, "maximum": 5, "step": 1}, None, True, False),
@@ -718,15 +717,11 @@ def on_ui_settings():
         ("control_net_detectedmap_dir", "detected_maps", "Directory to save DetectMap", None, None, None, False, True),
     )
     for key, default, label, comp, comp_args, info, reload_ui, restrict_dir in specs:
-        args = {**(comp_args or {}), **shared.hide_dirs} if restrict_dir else comp_args
-        entry = shared.OptionInfo(default, label, comp, args, **opts)
-        if info:
-            entry = entry.info(info)
-        if reload_ui:
-            entry = entry.needs_reload_ui()
-        shared.opts.add_option(key, entry)
-        if restrict_dir and isinstance(getattr(shared.opts, "restricted_opts", None), set):
-            shared.opts.restricted_opts.add(key)
+        shared.register_option(
+            key, default, label, comp, comp_args,
+            section=("control_net", "ControlNet"), category_id="sd",
+            info=info, reload_ui=reload_ui, restrict_dir=restrict_dir,
+        )
 
 
 script_callbacks.on_ui_settings(on_ui_settings)

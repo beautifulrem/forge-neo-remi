@@ -657,4 +657,26 @@ def test_hunt_preconditions_match_the_danbooru_path(pw, monkeypatch):
     assert _hunt(pw, "Gelbooru")[0].startswith("[Gelbooru API credentials not set")  # no request made (no_network)
 
 
+def test_grab_session_closes_pooled_session_and_clears_thread_local(pw, monkeypatch):
+    from lib_prompt_workshop import booru
+
+    closed = []
+
+    class _FakeSession:
+        def get(self, *args, **kwargs):
+            return _Resp('{"id": 1}', 200)
+
+        def close(self):
+            closed.append(self)
+
+    monkeypatch.setattr(booru.requests, "Session", _FakeSession)
+    with booru.grab_session() as sess:
+        assert getattr(booru._grab_thread, "session", None) is sess
+        with booru.grab_session() as nested:
+            assert nested is sess
+        assert closed == []
+    assert closed == [sess]
+    assert getattr(booru._grab_thread, "session", None) is None
+
+
 # endregion

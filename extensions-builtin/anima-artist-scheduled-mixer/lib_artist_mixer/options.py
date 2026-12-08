@@ -52,8 +52,6 @@ ROW_WIDTH = len(TABLE_HEADERS)
 ROW_KEYS = tuple(header.lower().replace(" ", "_") for header in TABLE_HEADERS)
 # The row chains, in argument order
 ROW_CHAINS = ("base", "hires")
-# The Gradio panel's argument per row value: "base_artist_0", ...
-ROW_ARGS = tuple(f"{chain}_{key}_{index}" for chain in ROW_CHAINS for index in range(MAX_ARTIST_ROWS) for key in ROW_KEYS)
 SCRIPT_ARGS_OWNER = "Anima Artist Scheduled Mixer"
 
 # Artists an optimization preset encodes and mixes at most
@@ -225,15 +223,6 @@ def _default_blocks_for_optimization(optimization):
 def _row_count(value, fallback=1):
     """A row count, clamped to 1..MAX_ARTIST_ROWS."""
     return max(1, min(MAX_ARTIST_ROWS, int(_to_float(value, fallback))))
-
-
-def _rows_from_components(*values):
-    return [list(values[i : i + ROW_WIDTH]) for i in range(0, len(values) - ROW_WIDTH + 1, ROW_WIDTH)]
-
-
-def _active_rows_from_components(count, shift, optimization, *values, display=False):
-    rows = _rows_from_components(*values)
-    return _normalize_rows(rows, _row_count(count, len(rows) or 1), shift, optimization, display=display)
 
 
 def _runtime_shift_from_processing(p, fallback=3.0, hires=None):

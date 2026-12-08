@@ -20,11 +20,30 @@ CHANGES = {
 }
 
 
+LEGACY_HEADER_ARGS = (
+    "enable",
+    "base_row_count",
+    "hires_row_count",
+    "hires_independent",
+    "disable_hires_mixing",
+    "runtime_base_shift",
+    "runtime_hires_shift",
+    "global_strength",
+    "optimization",
+    "combine_mode",
+    "fusion_mode",
+    "apply_uncond",
+    "enable_cache",
+)
+LEGACY_ROW_ARGS = tuple(f"{chain}_{key}_{index}" for chain in mixer.ROW_CHAINS for index in range(mixer.MAX_ARTIST_ROWS) for key in mixer.ROW_KEYS)
+LEGACY_SCRIPT_ARG_NAMES = (*LEGACY_HEADER_ARGS, *LEGACY_ROW_ARGS)
+
+
 @pytest.mark.parametrize("tab", harness.TABS)
 def test_params_match_the_legacy_ui(tab):
     layout = layout_of(tab)
     assert layout.names == list(mixer.PARAM_NAMES)
-    legacy = dict(zip(mixer.SCRIPT_ARG_NAMES, harness.legacy_snapshot(ROOT, tab)["inputs"], strict=True))
+    legacy = dict(zip(LEGACY_SCRIPT_ARG_NAMES, harness.legacy_snapshot(ROOT, tab)["inputs"], strict=True))
     ported = {entry["name"]: entry for entry in harness.describe(layout)}
     harness.assert_entries([ported[name] for name in mixer.COMPACT_HEADER_ARGS], [legacy[name] for name in mixer.COMPACT_HEADER_ARGS], CHANGES)
 
@@ -93,7 +112,7 @@ def test_a_table_value_is_validated():
 
 
 def _legacy_args(values):
-    """The Gradio panel's 653 arguments for the named ``values``."""
+    """The removed Gradio panel's 653 arguments for the named ``values``."""
     head = {
         **values,
         "base_row_count": len(values["base_rows"]),
@@ -105,31 +124,33 @@ def _legacy_args(values):
     for chain in mixer.ROW_CHAINS:
         table = mixer._rows_of_table(values[f"{chain}_rows"])
         rows += [value for index in range(mixer.MAX_ARTIST_ROWS) for value in (table[index] if index < len(table) else [None] * mixer.ROW_WIDTH)]
-    return [head[name] for name in mixer.HEADER_ARGS] + rows
+    return [head[name] for name in LEGACY_HEADER_ARGS] + rows
 
 
 @pytest.mark.parametrize("hires", [True, False])
-def test_the_tables_run_exactly_as_the_640_row_arguments(monkeypatch, hires):
-    """The same panel given as params() arguments and as the Gradio panel's
-    positional arguments: equal run arguments, rows, infotext and NegPiP
-    prompts: the port processes exactly what the Gradio panel did."""
+def test_the_tables_run_and_the_653_arg_legacy_layout_is_refused(hires):
+    """The canonical params() table layout resolves rows, infotext, and NegPiP
+    prompts directly; the unreachable 653-argument Gradio layout raises TypeError."""
+    from modules.anima_support import NEGPIP_EXTRA_PROMPTS
+
     values = _panel(hires_independent=hires)
     p = _run_p(enable_hr=True, distilled_cfg_scale=5.0, hr_distilled_cfg=3.0)
     compact = mixer._MixerArgs.from_args(_args(values), p)
-    legacy = mixer._MixerArgs.from_args(_legacy_args(values), p)
-    assert compact == legacy
-    for second_pass in (False, True):
-        assert mixer._resolve_run_rows(p, compact, second_pass, report=False)[2:] == mixer._resolve_run_rows(p, legacy, second_pass, report=False)[2:]
-    assert mixer.generation_params(p, compact) == mixer.generation_params(p, legacy)
+    with pytest.raises(TypeError, match=f"takes {len(mixer.PARAM_NAMES)} script arguments, got {len(LEGACY_SCRIPT_ARG_NAMES)}"):
+        mixer._MixerArgs.from_args(_legacy_args(values), p)
 
-    from modules.anima_support import NEGPIP_EXTRA_PROMPTS
+    base_run = mixer._resolve_run_rows(p, compact, False, report=False)
+    hires_run = mixer._resolve_run_rows(p, compact, True, report=False)
+    assert base_run is not None and base_run[2] == 5.0 and base_run[3][0][1] == 'artist "quoted", 米山舞'
+    assert hires_run is not None and hires_run[2] == 3.0
+    assert hires_run[3][0][1] == ("hires one" if hires else 'artist "quoted", 米山舞')
 
-    registered = []
-    for args in (_args(values), _legacy_args(values)):
-        run = _run_p(enable_hr=True, distilled_cfg_scale=5.0, hr_distilled_cfg=3.0)
-        mixer.Script().process(run, *args)
-        registered.append(getattr(run, NEGPIP_EXTRA_PROMPTS)[mixer.ARTIST_MIXER])
-    assert registered[0] == registered[1] and registered[0][:2] == ['artist "quoted"', "米山舞"]
+    params = mixer.generation_params(p, compact)
+    assert set(params) == ({mixer.INFOTEXT_OPTIONS, mixer.INFOTEXT_BASE, mixer.INFOTEXT_HIRES} if hires else {mixer.INFOTEXT_OPTIONS, mixer.INFOTEXT_BASE})
+
+    run = _run_p(enable_hr=True, distilled_cfg_scale=5.0, hr_distilled_cfg=3.0)
+    mixer.Script().process(run, *_args(values))
+    assert getattr(run, NEGPIP_EXTRA_PROMPTS)[mixer.ARTIST_MIXER][:2] == ['artist "quoted"', "米山舞"]
 
 
 def test_the_template_controls_are_optional_trailing_arguments():

@@ -68,3 +68,37 @@ list_samplers = shared_items.list_samplers
 
 hf_endpoint = os.getenv("HF_ENDPOINT", "https://huggingface.co")
 
+
+def register_option(
+    key: str,
+    default,
+    label: str,
+    component=None,
+    component_args=None,
+    *,
+    section,
+    category_id: str | None = None,
+    info=(),
+    choice_info=None,
+    reload_ui: bool = False,
+    restrict_dir: bool = False,
+):
+    """Register a setting on ``shared.opts`` with optional ``hide_dirs`` / ``restricted_opts`` handling."""
+
+    args = {**(component_args or {}), **hide_dirs} if restrict_dir else component_args
+    kw = {"section": section}
+    if category_id is not None:
+        kw["category_id"] = category_id
+    opt = OptionInfo(default, label, component, args, **kw)
+    for text in (info,) if isinstance(info, str) else (info or ()):
+        if text:
+            opt = opt.info(text)
+    if choice_info:
+        opt = opt.choice_info(choice_info)
+    if reload_ui:
+        opt = opt.needs_reload_ui()
+    opts.add_option(key, opt)
+    if restrict_dir and isinstance(getattr(opts, "restricted_opts", None), set):
+        opts.restricted_opts.add(key)
+    return opt
+

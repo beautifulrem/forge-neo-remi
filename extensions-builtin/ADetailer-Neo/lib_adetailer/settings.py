@@ -18,20 +18,8 @@ DEFAULT_MAX_MODELS = 4
 
 
 def on_ui_settings() -> None:
-    section = {"section": ("ADetailer", "ADetailer"), "category_id": "postprocessing"}
-
-    def add(key, default, label, component=None, component_args=None, *, info=(), choice_info=None, reload_ui=False, restrict_dir=False):
-        args = {**(component_args or {}), **shared.hide_dirs} if restrict_dir else component_args
-        opt = shared.OptionInfo(default, label, component, args, **section)
-        for text in info:
-            opt = opt.info(text)
-        if choice_info:
-            opt = opt.choice_info(choice_info)
-        if reload_ui:
-            opt = opt.needs_reload_ui()
-        shared.opts.add_option(key, opt)
-        if restrict_dir and isinstance(getattr(shared.opts, "restricted_opts", None), set):
-            shared.opts.restricted_opts.add(key)
+    def add(key, default, label, component=None, component_args=None, **kw):
+        shared.register_option(key, default, label, component, component_args, section=("ADetailer", "ADetailer"), category_id="postprocessing", **kw)
 
     add("ad_max_models", DEFAULT_MAX_MODELS, "Max Tabs", ui.Slider, {"minimum": 1, "maximum": MAX_MODELS, "step": 1}, reload_ui=True)
     add(

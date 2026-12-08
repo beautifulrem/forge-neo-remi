@@ -281,14 +281,17 @@ def save_user_caption_types(d: dict) -> None:
 
 
 def edit_user_caption_types(mutator):
-    from modules.anima_user_data import _edit_lock
+    from modules.anima_user_data import edit_json_object
 
-    with _edit_lock(_user_types_path()):
-        user = load_user_caption_types()
+    def _apply(raw: dict):
+        user = {k: list(v) for k, v in raw.items() if isinstance(v, list) and len(v) == 3 and all(isinstance(s, str) for s in v)}
         result = mutator(user)
         if result is not False:
-            save_user_caption_types(user)
+            raw.clear()
+            raw.update(user)
         return result
+
+    return edit_json_object(_user_types_path(), _apply, default_on_unreadable=True)
 
 
 def all_caption_types() -> dict:

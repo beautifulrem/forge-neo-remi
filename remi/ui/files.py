@@ -62,6 +62,32 @@ class ActionFiles:
             return None
         return record.width, record.height
 
+    def infotext(self, file_id: Any, *, extra_keys: tuple[str, ...] = ()) -> str | None:
+        """Read generation infotext (PNGInfo / EXIF / stealth) from an image file, or ``None``."""
+
+        record = self.get(file_id)
+        if record is None or not record.is_image:
+            return None
+        if getattr(record, "infotext", None):
+            return record.infotext
+        try:
+            from PIL import Image
+
+            from modules import images
+
+            with Image.open(record.path) as image:
+                infotext, _ = images.read_info_from_image(image)
+                if infotext:
+                    return infotext
+                if extra_keys:
+                    info = getattr(image, "info", None) or {}
+                    for key in extra_keys:
+                        if val := info.get(key):
+                            return val if isinstance(val, str) else val.decode("utf-8", errors="ignore")
+                return None
+        except Exception:
+            return None
+
     def image(self, file_id: Any) -> Any:
         """The image as a PIL image (``image.filename`` = the upload's name),
         or ``None`` when there is none, it is not an image or cannot be read."""

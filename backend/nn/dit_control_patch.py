@@ -615,6 +615,47 @@ def shared_model_key(ckpt_path: str | os.PathLike | None) -> tuple | None:
     return (os.path.realpath(ckpt_path), stat.st_mtime_ns, stat.st_size, str(_run_dtype()))
 
 
+def read_safetensors_metadata(ckpt_path: str | os.PathLike | None, *, fallback_torch: bool = False) -> dict[str, Any]:
+    """Read only the JSON header metadata of a safetensors file without loading tensors."""
+
+    if not ckpt_path or not os.path.isfile(ckpt_path):
+        return {}
+    if str(ckpt_path).lower().endswith((".safetensors", ".sft")):
+        with safe_open(ckpt_path, framework="pt") as sf:
+            return dict(sf.metadata() or {})
+    if fallback_torch:
+        from backend.utils import load_torch_file
+
+        _, metadata = load_torch_file(ckpt_path, return_metadata=True)
+        return dict(metadata or {})
+    return {}
+
+
+def request_spectrum_window(unet, start_percent: float, end_percent: float, label: str, *, clone: bool = False):
+    """Tell Spectrum to run actual forwards across a windowed control's active steps
+    so it does not extrapolate across the control's on/off switch boundaries."""
+
+    if (start_percent <= 0.0 and end_percent >= 1.0) or not hasattr(unet, "model_options"):
+        return unet
+    from modules import spectrum_force
+
+    if clone and hasattr(unet, "clone"):
+        unet = unet.clone()
+    predictor = getattr(getattr(unet, "model", None), "predictor", None)
+    if predictor is not None and hasattr(predictor, "percent_to_sigma"):
+        reason = spectrum_force.sigma_window(predictor.percent_to_sigma(start_percent), predictor.percent_to_sigma(end_percent))
+    else:
+        reason = label
+    spectrum_force.request(unet, reason)
+    return unet
+
+
+def resolve_control_mask(process, mask: torch.Tensor | None) -> torch.Tensor | None:
+    if mask is not None and getattr(process, "inpainting_mask_invert", False):
+        return 1.0 - mask
+    return mask
+
+
 class DiTControlNetUnionPatcher:
     """Forge ``ControlModelPatcher`` subclass for Qwen-Image-2.1 and Z-Image
     Fun ControlNet-Union models (registered via ``add_supported_control_model``)."""
@@ -655,12 +696,10 @@ class DiTControlNetUnionPatcher:
         if family not in ("qwen21", "zimage"):
             return None
         metadata: dict[str, Any] = {}
-        if ckpt_path and os.path.isfile(ckpt_path) and str(ckpt_path).lower().endswith((".safetensors", ".sft")):
-            try:
-                with safe_open(ckpt_path, framework="pt") as sf:
-                    metadata = dict(sf.metadata() or {})
-            except Exception:
-                metadata = {}
+        try:
+            metadata = read_safetensors_metadata(ckpt_path)
+        except Exception:
+            metadata = {}
         if family == "qwen21":
             model = Qwen21FunControlNet.from_state_dict(state_dict, metadata=metadata)
         elif any(_strip_key_prefix(k).startswith("control_layers.") for k in state_dict):
@@ -682,8 +721,6 @@ class DiTControlNetUnionPatcher:
         return False
 
     def process_before_every_sampling(self, process, cond: torch.Tensor, mask: torch.Tensor | None, *args, **kwargs):
-        from modules import spectrum_force
-
         objects = process.sd_model.forge_objects
         unet = objects.unet
         dit = unet.model.diffusion_model
@@ -704,18 +741,9 @@ class DiTControlNetUnionPatcher:
         blocks = dit.transformer_blocks if self.family == "qwen21" else dit.layers
         target_layers = self.control_model.target_layers_for_dit(len(blocks))
 
-        if (self.start_percent > 0.0 or self.end_percent < 1.0) and hasattr(unet, "model_options"):
-            unet = unet.clone() if hasattr(unet, "clone") else unet
-            predictor = getattr(getattr(unet, "model", None), "predictor", None)
-            if predictor is not None and hasattr(predictor, "percent_to_sigma"):
-                reason = spectrum_force.sigma_window(predictor.percent_to_sigma(self.start_percent), predictor.percent_to_sigma(self.end_percent))
-            else:
-                reason = f"dit_control_union_{self.family}"
-            spectrum_force.request(unet, reason)
-            objects.unet = unet
-
-        if mask is not None and getattr(process, "inpainting_mask_invert", False):
-            mask = 1.0 - mask
+        unet = request_spectrum_window(unet, self.start_percent, self.end_percent, f"dit_control_union_{self.family}", clone=True)
+        objects.unet = unet
+        mask = resolve_control_mask(process, mask)
 
         latent_format = getattr(getattr(process.sd_model, "model_config", None), "latent_format", None)
 

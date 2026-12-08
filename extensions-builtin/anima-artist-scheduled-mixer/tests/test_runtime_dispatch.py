@@ -112,8 +112,7 @@ def test_artist_mixer_yields_to_regional_in_headless_runs():
 
     p = SimpleNamespace(is_api=True, extra_generation_params={})
     set_feature_active(p, REGIONAL)
-    head = [True, 1, 1, False, False, 0, 0, 1.0, "balance", runtime.COMBINE_OUTPUT_AVG, runtime.FUSION_INTERPOLATE, False, False]
-    args = [*head, *[None] * len(mixer.ROW_ARGS)]
+    args = _run_args()
     mixer.Script().process_before_every_sampling(p, *args)
 
     message = "disabled: Anima Regional Conditioning has priority in headless processing"
@@ -308,25 +307,26 @@ def test_process_registers_the_artists_of_the_passes_that_run():
 
 
 def test_the_script_arg_names_follow_the_panel_layout():
-    assert len(mixer.SCRIPT_ARG_NAMES) == len(set(mixer.SCRIPT_ARG_NAMES)) == len(_run_args())
-    assert mixer.SCRIPT_ARG_NAMES[: len(mixer.HEADER_ARGS)] == mixer.HEADER_ARGS
-    assert mixer.ROW_ARGS[: mixer.ROW_WIDTH] == ("base_enabled_0", "base_artist_0", "base_weight_0", "base_blocks_0", "base_start_0", "base_end_0", "base_peak_0", "base_curve_0", "base_stage_0", "base_auto_shift_0")
-    assert mixer.ROW_ARGS[-1] == f"hires_auto_shift_{mixer.MAX_ARTIST_ROWS - 1}"
+    assert len(mixer.PARAM_NAMES) == len(set(mixer.PARAM_NAMES)) == len(_run_args())
+    assert (*mixer.COMPACT_HEADER_ARGS, *mixer.TABLE_ARGS, *mixer.TEMPLATE_ARGS) == mixer.PARAM_NAMES
     args = mixer._MixerArgs.from_args(_run_args(enable_hires_rows=True))
-    assert args.hires_independent is True and args.row_values(False)[1] == "(base artist:-1)" and args.row_values(True)[1] == "hires artist"
+    assert args.hires_independent is True and args.base_rows[0][1] == "(base artist:-1)" and args.hires_rows[0][1] == "hires artist"
 
 
 @pytest.mark.parametrize(
     "args",
     [
         # A short header used to return early: an enabled panel silently did nothing
-        _run_args()[: len(mixer.HEADER_ARGS) - 1],
+        _run_args()[: len(mixer.COMPACT_HEADER_ARGS) - 1],
         # Extra values used to be ignored
         [*_run_args(), None, None],
-        # A partial row used to be dropped
-        _run_args()[:-3],
+        # A partial trailing template block
+        _run_args()[:-2],
+        # The removed 653-argument legacy Gradio layout
+        [True, 1, 1, False, False, 3.0, 3.0, 0.7, mixer.OPT_BALANCE, runtime.COMBINE_OUTPUT_AVG, runtime.FUSION_INTERPOLATE, False, False]
+        + [None] * (2 * mixer.MAX_ARTIST_ROWS * mixer.ROW_WIDTH),
     ],
-    ids=["short-header", "extras", "partial-row"],
+    ids=["short-header", "extras", "partial-templates", "legacy-653"],
 )
 def test_a_wrong_argument_count_installs_nothing(monkeypatch, args):
     from modules.anima_support import NEGPIP_EXTRA_PROMPTS
@@ -509,16 +509,16 @@ def test_rows_mixing_into_no_block_take_no_slot_of_the_artist_cap(monkeypatch):
     from modules.anima_support import NEGPIP_EXTRA_PROMPTS
 
     cap = mixer._MAX_ARTISTS[mixer.OPT_PERFORMANCE]
-    width, rows = len(mixer.TABLE_HEADERS), cap + 2
+    rows = cap + 2
 
     def row(artist, blocks="0-51"):
         return [True, artist, 1.0, blocks, 0.0, 1.0, 0.5, mixer.CURVE_HOLD, mixer.PRESET_CUSTOM, False]
 
     # The test model has one block: "5" selects none of it, so that row is skipped
-    base = row("ghost", "5") + [value for index in range(rows - 1) for value in row(f"artist{index}")]
-    base += [None] * (width * (mixer.MAX_ARTIST_ROWS - rows))
-    head = [True, rows, 1, False, False, 3.0, 3.0, 0.7, mixer.OPT_PERFORMANCE, runtime.COMBINE_OUTPUT_AVG, runtime.FUSION_INTERPOLATE, False, False]
-    args = head + base + [None] * (width * mixer.MAX_ARTIST_ROWS)
+    args = _run_args()
+    args[mixer.PARAM_NAMES.index("optimization")] = mixer.OPT_PERFORMANCE
+    args[mixer.PARAM_NAMES.index("base_rows")] = [row("ghost", "5"), *(row(f"artist{index}") for index in range(rows - 1))]
+    args[mixer.PARAM_NAMES.index("hires_rows")] = []
     expected = [f"artist{index}" for index in range(cap)]
 
     p = _run_p()
@@ -539,12 +539,12 @@ def test_rows_mixing_into_no_block_take_no_slot_of_the_artist_cap(monkeypatch):
 
 def test_a_rows_strength_is_its_weight_times_the_inline_multiplier(monkeypatch):
     # The help text: "the final row strength is `Weight x inline multiplier`"
-    width = len(mixer.TABLE_HEADERS)
     def row(artist, weight):
         return [True, artist, weight, "0-51", 0.0, 1.0, 0.5, mixer.CURVE_HOLD, mixer.PRESET_CUSTOM, False]
-    base = row("(alpha:1.5)", 0.8) + row("beta", 0.5) + row("gamma:0.5", 1.0) + [None] * (width * (mixer.MAX_ARTIST_ROWS - 3))
-    head = [True, 3, 1, False, False, 3.0, 3.0, 0.7, mixer.OPT_BALANCE, runtime.COMBINE_OUTPUT_AVG, runtime.FUSION_INTERPOLATE, False, False]
-    args = head + base + [None] * (width * mixer.MAX_ARTIST_ROWS)
+
+    args = _run_args()
+    args[mixer.PARAM_NAMES.index("base_rows")] = [row("(alpha:1.5)", 0.8), row("beta", 0.5), row("gamma:0.5", 1.0)]
+    args[mixer.PARAM_NAMES.index("hires_rows")] = []
 
     monkeypatch.setattr(mixer, "effective_prompt_batch", lambda p: [[""]])
     monkeypatch.setattr(mixer, "_encode_text_batch", lambda p, texts, use_cache=True: (torch.zeros(1, 3, 4), None))

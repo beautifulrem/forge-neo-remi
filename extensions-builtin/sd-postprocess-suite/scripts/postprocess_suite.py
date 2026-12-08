@@ -22,7 +22,7 @@ import sys
 
 import modules.scripts as scripts
 from modules import paths_internal
-from modules.anima_user_data import write_json_atomic
+from modules.anima_user_data import read_json_object, write_json_atomic
 from remi import ui
 
 # make the sibling lib package importable
@@ -97,8 +97,9 @@ def load_preset_file(name: str):
         path = _preset_path(name)
         if not os.path.isfile(path):
             path = os.path.join(_LEGACY_PRESET_DIR, _sanitize(name) + ".json")
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        if not os.path.isfile(path):
+            return None
+        return read_json_object(path)
     except Exception as e:
         print(f"[PP Suite] load preset failed: {e}")
         return None
@@ -230,9 +231,7 @@ def stage_section(stage: dict):
 def _file_store(ctx) -> ui.ActionFiles:
     """The action's files (``ctx.files``, filled by the server)."""
 
-    if ctx.files is None:
-        raise ui.ValidationError([ui.ParamError("this action needs the server's file store", owner=ctx.owner or None)])
-    return ctx.files
+    return ctx.require_files()
 
 
 def _upload_path(ctx, file_id) -> str | None:
@@ -260,11 +259,8 @@ def _preset_lut(name: str) -> str | None:
     path = _preset_path(name)
     if not _sanitize(name) or not os.path.isfile(path):
         return None
-    import json
-
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            lut = P.deserialize_to_values(json.load(f))[pipeline_names().index("lut_lut_file")]
+        lut = P.deserialize_to_values(read_json_object(path))[pipeline_names().index("lut_lut_file")]
     except Exception:
         return None
     luts = os.path.realpath(os.path.join(_PRESET_DIR, "luts"))

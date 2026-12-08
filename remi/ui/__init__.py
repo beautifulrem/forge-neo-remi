@@ -59,6 +59,18 @@ from remi.ui.schema import SCHEMA_VERSION, jsonable, to_schema
 from remi.ui.sentence import Sentence
 from remi.ui.version import REMI_API_VERSION, REMI_MIN_SUPPORTED_API_VERSION, REMI_VERSION, CompatibilityResult, SemVer, check_api_compatibility, check_remi_version, compare_versions, parse_semver
 
+
+def task_button(action_name: str, label: str) -> Custom:
+    """A button running ``action_name`` as a cancellable page task."""
+
+    return Custom(action_name, "task-runner", None, props={"action": action_name, "label": label}, label="", persist=False, submit=False)
+
+
+def send_button(name: str, label: str, props: dict[str, object], **kwargs) -> Custom:
+    """A ``send-button`` custom widget forwarding a value/image to another tab or URL."""
+
+    return Custom(name, "send-button", None, props={"label": label, **props}, label="", persist=False, submit=False, **kwargs)
+
 __all__ = [
     "MANIFEST_FILENAME",
     "REMI_API_VERSION",
@@ -131,6 +143,8 @@ __all__ = [
     "not_",
     "param",
     "parse_semver",
+    "send_button",
+    "task_button",
     "to_schema",
     "toast",
     "update",

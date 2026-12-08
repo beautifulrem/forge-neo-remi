@@ -1,6 +1,7 @@
 """Shared booru HTTP helpers and Danbooru-family tag grabber/hunter."""
 
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Tuple
 
@@ -26,21 +27,41 @@ class _GrabCancelled(BaseException):
 # The grab task and HTTP session running on this thread
 _grab_thread = threading.local()
 _REAL_REQUESTS_GET = requests.get
+_UNSET = object()
+
+
+@contextmanager
+def grab_session(task=_UNSET):
+    """Bind a scoped ``requests.Session`` (and optional cancellable task) to the
+    current thread, closing the session when the grab finishes, fails, or cancels."""
+    has_task = task is not _UNSET
+    prev_task = getattr(_grab_thread, "task", None)
+    existing = getattr(_grab_thread, "session", None)
+    session = existing if existing is not None else requests.Session()
+    if has_task:
+        _grab_thread.task = task
+    _grab_thread.session = session
+    try:
+        yield session
+    finally:
+        if has_task:
+            _grab_thread.task = prev_task
+        if existing is None:
+            _grab_thread.session = None
+            session.close()
 
 
 def _http_get(*args, **kwargs):
     """``requests.get`` for the grabbers: stops before each request once the
-    user cancelled the grab (hunt mode makes many), pooling keep-alive TCP
-    connections per thread when unpatched."""
+    user cancelled the grab (hunt mode makes many), reusing the scoped
+    ``grab_session`` when unpatched."""
     task = getattr(_grab_thread, "task", None)
     if task is not None and task.cancelled:
         raise _GrabCancelled()
     if requests.get is not _REAL_REQUESTS_GET:
         return requests.get(*args, **kwargs)
     session = getattr(_grab_thread, "session", None)
-    if session is None:
-        session = _grab_thread.session = requests.Session()
-    return session.get(*args, **kwargs)
+    return session.get(*args, **kwargs) if session is not None else requests.get(*args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -167,6 +188,10 @@ def _range_text(count_op: str, lo: int, hi: int) -> str:
     return f"{count_op} {lo}{('..' + str(hi)) if count_op in ('between', 'not between') else ''}"
 
 
+def _query_tags(search_tags: List[str], rating_tag: str, *extra: str) -> List[str]:
+    return [*search_tags, *extra, *([rating_tag] if rating_tag else [])]
+
+
 def _danbooru_get_json(url: str, params: dict | None = None):
     r = _http_get(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=20)
     r.raise_for_status()
@@ -238,7 +263,7 @@ def grab_danbooru_family(
             )
 
     url = f"{api_base.rstrip('/')}/posts/random.json"
-    query_tags = [*search_tags, *([rating_tag] if rating_tag else [])]
+    query_tags = _query_tags(search_tags, rating_tag)
     params = {"tags": " ".join(query_tags)} if query_tags else {}
     try:
         post = _danbooru_get_json(url, params=params)
@@ -365,45 +390,46 @@ def _hunt_danbooru_family(source: str, rating_tag: str, search_tags: List[str], 
         return _grab_error(f"[invalid comparator for hunt: {filt.count_op!r}]")
 
     effective_targets = [c for c in filt.count_targets if c not in filt.blacklist_cats]
-    candidate_tag_names = [
-        name for name in _collect_danbooru_hunt_candidates(source, api_base, effective_targets, count_queries)
-        if _normalize_tag(name) not in filt.blacklist_tags
-    ]
-    if not candidate_tag_names:
+    with grab_session():
+        candidate_tag_names = [
+            name for name in _collect_danbooru_hunt_candidates(source, api_base, effective_targets, count_queries)
+            if _normalize_tag(name) not in filt.blacklist_tags
+        ]
+        if not candidate_tag_names:
+            return _grab_error(
+                f"[hunt: no {source} tags in {filt.count_target_labels} "
+                f"satisfy {_range_text(filt.count_op, lo, hi)} — "
+                "try a wider range or different category]"
+            )
+
+        _random.shuffle(candidate_tag_names)
+        url = f"{api_base.rstrip('/')}/posts/random.json"
+        for candidate in candidate_tag_names[:8]:
+            query_tags = _query_tags(search_tags, rating_tag, candidate)
+            if anon_limit is not None and len(query_tags) > anon_limit:
+                if rating_tag and len(query_tags) - 1 <= anon_limit:
+                    query_tags = [*search_tags, candidate]
+                else:
+                    return _grab_error(
+                        f"[hunt: too many tags for {source}'s anonymous "
+                        f"limit of {anon_limit}. Hunt needs one tag slot "
+                        "for the candidate; reduce search tags.]"
+                    )
+            try:
+                post = _danbooru_get_json(url, params={"tags": " ".join(query_tags)})
+            except Exception as e:
+                print(f"{EXT_TAG} hunt: {source} post fetch failed for {candidate}: {e}")
+                continue
+            if not post or not post.get("id"):
+                continue
+
+            return _tag_hunt_hit(_parse_danbooru_family_post(source, post, filt, force_count=True), candidate)
+
         return _grab_error(
-            f"[hunt: no {source} tags in {filt.count_target_labels} "
-            f"satisfy {_range_text(filt.count_op, lo, hi)} — "
-            "try a wider range or different category]"
+            f"[hunt: found {len(candidate_tag_names)} matching tag(s) on "
+            f"{source} but none had a post matching the other filters. "
+            "Try widening rating filter or removing search tag(s).]"
         )
-
-    _random.shuffle(candidate_tag_names)
-    url = f"{api_base.rstrip('/')}/posts/random.json"
-    for candidate in candidate_tag_names[:8]:
-        query_tags = [*search_tags, candidate, *([rating_tag] if rating_tag else [])]
-        if anon_limit is not None and len(query_tags) > anon_limit:
-            if rating_tag and len(query_tags) - 1 <= anon_limit:
-                query_tags = [*search_tags, candidate]
-            else:
-                return _grab_error(
-                    f"[hunt: too many tags for {source}'s anonymous "
-                    f"limit of {anon_limit}. Hunt needs one tag slot "
-                    "for the candidate; reduce search tags.]"
-                )
-        try:
-            post = _danbooru_get_json(url, params={"tags": " ".join(query_tags)})
-        except Exception as e:
-            print(f"{EXT_TAG} hunt: {source} post fetch failed for {candidate}: {e}")
-            continue
-        if not post or not post.get("id"):
-            continue
-
-        return _tag_hunt_hit(_parse_danbooru_family_post(source, post, filt, force_count=True), candidate)
-
-    return _grab_error(
-        f"[hunt: found {len(candidate_tag_names)} matching tag(s) on "
-        f"{source} but none had a post matching the other filters. "
-        "Try widening rating filter or removing search tag(s).]"
-    )
 
 
 def _danbooru_lookup_tag_counts(tag_names: List[str], api_base: str = "https://danbooru.donmai.us") -> Dict[str, int]:
