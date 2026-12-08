@@ -13,3 +13,12 @@ export function downloadText(content: string, filename: string, type = "applicat
 export function downloadJson(data: unknown, filename: string) {
   downloadText(`${JSON.stringify(data, null, 2)}\n`, filename, "application/json")
 }
+
+/** Reads and parses a JSON file; returns `null` when the file is unreadable or invalid JSON. */
+export async function readJsonFile<T = unknown>(file: File): Promise<T | null> {
+  try {
+    return JSON.parse(await file.text()) as T
+  } catch {
+    return null
+  }
+}

@@ -156,14 +156,7 @@ export class EditorDocument {
     if (this.sampleRaster) disposeRaster(this.sampleRaster)
     this.sampleRaster = null
     if (resized) {
-      for (const layer of this.layers.values()) {
-        layer.sync.adopt(null)
-        layer.sync.dispose()
-        disposeRaster(layer.raster)
-      }
-      this.layers.clear()
-      if (this.scratch) disposeRaster(this.scratch)
-      this.scratch = null
+      this.disposeLayers()
       this.size = { ...size }
     }
     if (resized || !keepLayers) {
@@ -615,8 +608,7 @@ export class EditorDocument {
     }
   }
 
-  dispose() {
-    this.cancelStroke()
+  private disposeLayers() {
     for (const layer of this.layers.values()) {
       layer.sync.adopt(null)
       layer.sync.dispose()
@@ -624,8 +616,14 @@ export class EditorDocument {
     }
     this.layers.clear()
     if (this.scratch) disposeRaster(this.scratch)
+    this.scratch = null
+  }
+
+  dispose() {
+    this.cancelStroke()
+    this.disposeLayers()
     if (this.sampleRaster) disposeRaster(this.sampleRaster)
-    this.scratch = this.sampleRaster = null
+    this.sampleRaster = null
     this.history.clear()
     this.listeners.clear()
   }

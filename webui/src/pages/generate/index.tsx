@@ -28,6 +28,7 @@ import { GENERATE_LAYOUTS, useLayoutEpoch, useOwnRunningJob, useResetRequest } f
 import { useGenerateCommands, useGenerateRuntime } from "./runtime"
 import { useGenerateShortcuts } from "./shortcuts"
 import { Stage } from "./Stage"
+import { LazyLightbox as Lightbox } from "@/features/lightbox/LazyLightbox"
 import { retryableLazy } from "@/lib/retryable-lazy"
 import { usePinnedBar } from "@/lib/use-pinned-bar"
 
@@ -40,7 +41,6 @@ void loadParamsPane().catch(() => {})
 const ParamsPane = retryableLazy(() => loadParamsPane().then((m) => ({ default: m.ParamsPane })))
 
 // The viewer's chunk loads on first open.
-const Lightbox = retryableLazy(() => import("@/features/lightbox/Lightbox").then((m) => ({ default: m.Lightbox })))
 const ResetFormDialog = retryableLazy(() => import("./ResetFormDialog").then((m) => ({ default: m.ResetFormDialog })))
 
 /** txt2img ↔ img2img: two links set as tabs on the header's bottom edge (they are navigation). */

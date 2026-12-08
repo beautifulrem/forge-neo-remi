@@ -25,7 +25,7 @@ import { useImg2imgStageView, useStageView } from "./stage-view"
 import { setSizeFromImage, setSourceImage } from "./use-img2img"
 import { editorBinding } from "../core/modes"
 import { setPainting } from "../state/activity"
-import { rememberImageSize } from "./image-size"
+import { rememberImageSize } from "@/ui/uploads"
 
 const toastSpy = vi.hoisted(() => vi.fn())
 vi.mock("sonner", async (importOriginal) => {

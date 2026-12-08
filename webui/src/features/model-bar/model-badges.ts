@@ -29,6 +29,18 @@ const KNOWN_BADGE_KIND: Record<string, ModelBadge["kind"]> = {
 
 const CANONICAL_ORDER = ["Diffusers", "GGUF", "INT8-ConvRot", "NVFP4", "SVDQuant", "FP8", "Turbo", "RGBA"] as const
 
+const QUANT_BADGES: readonly [RegExp, string][] = [
+  [/convrot|int8/, "INT8-ConvRot"],
+  [/nvfp4|fp4/, "NVFP4"],
+  [/svdq|nunchaku/, "SVDQuant"],
+  [/float8|fp8|e4m3|e5m2/, "FP8"],
+]
+
+/** Detects a quantization format badge from a lowercased checkpoint + dtype string. */
+export function detectQuantBadge(combined: string): string | null {
+  return QUANT_BADGES.find(([re]) => re.test(combined))?.[1] ?? null
+}
+
 export function deriveModelBadges(input: {
   checkpoint?: string | null
   dtype?: string | null
@@ -51,18 +63,10 @@ export function deriveModelBadges(input: {
   const preset = (input.preset ?? "").toLowerCase()
 
   // 2. Format & quantization heuristics from checkpoint name / storage dtype
-  if (ckpt.includes("diffusers") || ckpt.endsWith("/")) add("Diffusers", "format")
+  if (ckpt.includes("diffusers") || ckpt.endsWith("/") || ckpt.includes("model_index.json")) add("Diffusers", "format")
   if (ckpt.endsWith(".gguf") || ckpt.includes(".gguf ") || dtype.includes("gguf")) add("GGUF", "format")
-
-  if (dtype.includes("convrot") || dtype.includes("int8") || ckpt.includes("convrot") || ckpt.includes("int8")) {
-    add("INT8-ConvRot", "quant")
-  } else if (dtype.includes("nvfp4") || dtype.includes("fp4") || ckpt.includes("nvfp4") || ckpt.includes("fp4")) {
-    add("NVFP4", "quant")
-  } else if (dtype.includes("svdq") || ckpt.includes("svdq")) {
-    add("SVDQuant", "quant")
-  } else if (dtype.includes("float8") || dtype.includes("fp8") || ckpt.includes("fp8") || ckpt.includes("e4m3") || ckpt.includes("e5m2")) {
-    add("FP8", "quant")
-  }
+  const quant = detectQuantBadge(`${ckpt} ${dtype}`)
+  if (quant) add(quant, "quant")
 
   // 3. Variant & key capability badges
   if (

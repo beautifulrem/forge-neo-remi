@@ -7,7 +7,7 @@
  * form references the id any more (checked when an input drops an id and
  * before every new upload), and at most `MAX_PREVIEWS` are kept.
  */
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { create } from "zustand"
 import { api } from "@/api/endpoints"
 import type { Upload } from "@/api/types"
@@ -195,6 +195,47 @@ export function useUploader() {
     }
   }
   return { upload, busy: busy > 0 }
+}
+
+/** Ids whose image dimensions are currently being probed (one Image load per id). */
+const loadingSizes = new Set<string>()
+
+/** Records (or clears with `null`) the pixel dimensions of file `id` in the upload metadata cache. */
+export function rememberImageSize(id: string, size: { width: number; height: number } | null) {
+  if (size && !(size.width > 0 && size.height > 0)) return
+  const current = useUploads.getState().byId[id]
+  if (size && current?.width === size.width && current.height === size.height) return
+  if (!size && !current?.width && !current?.height) return
+  useUploads.setState((s) => {
+    const existing = s.byId[id]
+    const next = { ...s.byId }
+    if (size) next[id] = { ...existing, id, width: size.width, height: size.height }
+    else if (existing) next[id] = { ...existing, width: undefined, height: undefined }
+    return { byId: next }
+  })
+}
+
+/** The pixel size of file `id` (from upload/output metadata or probed once via `Image`, null until known). */
+export function useImageSize(id: string | null): { width: number; height: number } | null {
+  const info = useUploadInfo(id)
+  const url = info?.url ?? null
+  const width = info?.width ?? 0
+  const height = info?.height ?? 0
+  const known = width > 0 && height > 0
+
+  useEffect(() => {
+    if (!id || !url || known || loadingSizes.has(id)) return
+    loadingSizes.add(id)
+    const image = new Image()
+    image.onload = () => {
+      loadingSizes.delete(id)
+      rememberImageSize(id, { width: image.naturalWidth, height: image.naturalHeight })
+    }
+    image.onerror = () => loadingSizes.delete(id)
+    image.src = url
+  }, [id, url, known])
+
+  return id && known ? { width, height } : null
 }
 
 /** Test hook: the preview URL currently held for an id. */

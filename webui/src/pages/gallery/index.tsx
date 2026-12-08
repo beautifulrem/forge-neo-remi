@@ -40,10 +40,10 @@ import {
   starOutputs,
 } from "@/features/library/queries"
 import { sendToReferenceWithFeedback } from "@/features/send-to/result-actions"
+import { LazyLightbox as Lightbox } from "@/features/lightbox/LazyLightbox"
 import { retryableLazy } from "@/lib/retryable-lazy"
 import { usePinnedBar } from "@/lib/use-pinned-bar"
 
-const Lightbox = retryableLazy(() => import("@/features/lightbox/Lightbox").then((m) => ({ default: m.Lightbox })))
 const CompareDialog = retryableLazy(() => import("@/features/library/CompareDialog").then((m) => ({ default: m.CompareDialog })))
 const gridScroller = (bar: HTMLElement): HTMLElement | null => bar.parentElement?.querySelector<HTMLElement>("[data-gallery-scroller]") ?? null
 

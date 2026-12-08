@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { OptionSelect } from "@/components/ui/select"
+import { readJsonFile } from "@/lib/download"
 import { useFilePicker } from "@/components/use-file-picker"
 import { failureText } from "@/features/errors/error-text"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
@@ -69,8 +70,8 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
   }
 
   const importFile = async (file: File) => {
-    let data: FavoritesExport
-    try { data = JSON.parse(await file.text()) as FavoritesExport } catch {
+    const data = await readJsonFile<FavoritesExport>(file)
+    if (!data) {
       return void toast.error(t("Not a favorites file"), { description: t("This file is not a favorites export.") })
     }
     try {

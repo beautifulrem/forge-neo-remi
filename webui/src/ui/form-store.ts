@@ -19,24 +19,13 @@ import { isRecord, keepEntries } from "@/lib/persist"
 import { jsonEqual } from "./conditions"
 import { buildIndex, defaultOf, type FormIndex, type OwnerSpec } from "./form-index"
 import { collectLocks, lockedNames, type ParamLock, reportLocked } from "./locks"
-import type { AdviceItem, ChoiceOption, FieldMessage, ModelCapabilitySummary, ValidationError } from "./schema"
+import type { AdviceItem, FieldMessage, ModelCapabilitySummary, ValidationError } from "./schema"
 import { isPersisted, restoreValue } from "./values"
 
 export type OwnerValues = Record<string, unknown>
 
 /** Display-time overrides set by action patches; combined with the node's static keys. */
-export type Override = {
-  visible?: boolean
-  enabled?: boolean
-  /** `null` clears the static text. */
-  label?: string | null
-  info?: string | null
-  hint?: string | null
-  choices?: ChoiceOption[]
-  minimum?: number
-  maximum?: number
-  step?: number
-}
+export type Override = Omit<ParamPatch, "value">
 
 export type FormState = {
   values: Record<string, OwnerValues>

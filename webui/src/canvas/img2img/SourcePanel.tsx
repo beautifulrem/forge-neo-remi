@@ -11,10 +11,9 @@ import { cn } from "@/lib/utils"
 import { useForm, useFormState, useParam } from "@/ui/hooks"
 import { pendingWrite } from "@/ui/pending-writes"
 import type { InputNode, Node, SliderNode, TabsNode } from "@/ui/schema"
-import { imageFiles, releaseUpload, useUploader, useUploadInfo } from "@/ui/uploads"
+import { imageFiles, releaseUpload, useImageSize, useUploader, useUploadInfo } from "@/ui/uploads"
 import type { EditorBinding } from "../core/modes"
 import { scaledSize } from "../core/overlays"
-import { useImageSize } from "./image-size"
 import {
   IMAGE_LABEL, IMAGE_LINE, IMAGE_LINES, IMAGE_TEXT, IMAGE_THUMB, MODE_HINT, MODE_PICKER, MODE_TEXT,
   modeGrid, modeLabel, modeTile, PAINT_HINT, useModeOptions, useSourceParts,

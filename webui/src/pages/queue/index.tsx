@@ -27,11 +27,11 @@ import { ImportDialog } from "@/features/queue/ImportDialog"
 import { PendingList } from "@/features/queue/PendingList"
 import { act, HISTORY_STATUSES, type HistoryFilter, historyQuery, useQueueStatus } from "@/features/queue/queries"
 import { RunningCard } from "@/features/queue/RunningCard"
+import { LazyLightbox as Lightbox } from "@/features/lightbox/LazyLightbox"
 import { retryableLazy } from "@/lib/retryable-lazy"
 import { useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
 
-const Lightbox = retryableLazy(() => import("@/features/lightbox/Lightbox").then((m) => ({ default: m.Lightbox })))
 const PipelineBuilder = retryableLazy(() => import("@/features/pipelines/PipelineBuilder").then((m) => ({ default: m.PipelineBuilder })))
 const RecipeManager = retryableLazy(() => import("@/features/recipes/RecipeManager").then((m) => ({ default: m.RecipeManager })))
 

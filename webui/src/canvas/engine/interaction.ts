@@ -102,20 +102,32 @@ export class Interaction {
    * points it got so far (the editor can unmount mid-stroke, e.g. when the
    * stage switches view): the user's paint is never thrown away.
    */
-  destroy() {
-    this.abort.abort()
+  private finishStroke(erase: boolean, color: PaintColor) {
     cancelAnimationFrame(this.frame)
     this.frame = 0
+    const points = this.queue
+    this.queue = []
+    this.doc.extendStroke(points)
+    this.doc.endStroke()
+    if (!erase) this.cb.painted(color)
+  }
+
+  private sampleAt(imagePoint: Point, layer: InteractionContext["layer"], final: boolean) {
+    const color = this.doc.sample(imagePoint.x, imagePoint.y, layer?.kind === "sketch" ? layer.key : null)
+    if (color) this.cb.picked(color, final)
+  }
+
+  destroy() {
+    this.abort.abort()
     const gesture = this.gesture
     this.gesture = null
     if (gesture?.type === "stroke" && this.doc.stroking) {
-      const points = this.queue
+      this.finishStroke(gesture.erase, this.cb.context().color)
+    } else {
+      cancelAnimationFrame(this.frame)
+      this.frame = 0
       this.queue = []
-      this.doc.extendStroke(points)
-      this.doc.endStroke()
-      if (!gesture.erase) this.cb.painted(this.cb.context().color)
     }
-    this.queue = []
   }
 
   /** Space held: dragging pans. */
@@ -280,8 +292,7 @@ export class Interaction {
       }
       case "eyedropper": {
         this.gesture = { type: "pick", pointer: event.pointerId }
-        const color = this.doc.sample(image.x, image.y, layer.kind === "sketch" ? layer.key : null)
-        if (color) this.cb.picked(color, false)
+        this.sampleAt(image, layer, false)
         return
       }
     }
@@ -337,10 +348,7 @@ export class Interaction {
       }
       case "pick": {
         if (event.pointerId !== gesture.pointer) break
-        const p = this.toImage(point)
-        const ctx = this.cb.context()
-        const color = this.doc.sample(p.x, p.y, ctx.layer?.kind === "sketch" ? ctx.layer.key : null)
-        if (color) this.cb.picked(color, false)
+        this.sampleAt(this.toImage(point), this.cb.context().layer, false)
         break
       }
     }
@@ -367,13 +375,7 @@ export class Interaction {
     const ctx = this.cb.context()
     switch (gesture.type) {
       case "stroke": {
-        cancelAnimationFrame(this.frame)
-        this.frame = 0
-        const points = this.queue
-        this.queue = []
-        this.doc.extendStroke(points)
-        this.doc.endStroke()
-        if (!gesture.erase) this.cb.painted(ctx.color)
+        this.finishStroke(gesture.erase, ctx.color)
         break
       }
       case "rect":
@@ -387,9 +389,7 @@ export class Interaction {
         break
       }
       case "pick": {
-        const p = this.toImage(this.local(event))
-        const color = this.doc.sample(p.x, p.y, ctx.layer?.kind === "sketch" ? ctx.layer.key : null)
-        if (color) this.cb.picked(color, true)
+        this.sampleAt(this.toImage(this.local(event)), ctx.layer, true)
         break
       }
     }

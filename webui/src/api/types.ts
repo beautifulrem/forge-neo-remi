@@ -3,6 +3,7 @@
  * (`gen/schema.d.ts`, `pnpm gen:api`); only free-form JSON dicts (schemas, param
  * values, action patches) and client-defaulted request fields are refined here.
  */
+import type { Message } from "@/ui/messages"
 import type { AdviceItem, ChoiceOption, ModelCapabilitySummary, PageSchema, SettingsSchema, TabSchema } from "@/ui/schema"
 import type { components, paths } from "./gen/schema"
 
@@ -70,7 +71,7 @@ export type ParamPatch = {
 }
 
 export type ToastLevel = "info" | "success" | "warning" | "error"
-type ToastMessage = string | { text: string; params?: Record<string, unknown> }
+type ToastMessage = string | Message
 export type ActionToast = { level?: ToastLevel; message: ToastMessage; parts?: ToastMessage[] }
 
 /** Reserved keys of an action response (schema-format.md §5). */

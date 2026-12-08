@@ -161,17 +161,11 @@ function supportsAdvice(tab: string, state: FormState, store: FormStore): boolea
 /** Whether editing `owner.name` can affect pre-submit workflow advice (`core.__advice__`). */
 export function isAdviceParam(store: FormStore, state: FormState, owner: string, name: string): boolean {
   const declared = adviceParamsByStore.get(store)
-  if (declared) {
-    if (declared.has(`${owner}.${name}`)) return true
-    if (declared.size === 0) return false
-  }
-  if (owner === "core" && CORE_ADVICE_PARAMS.has(name)) return true
-  if (owner === "sampler" && name === "steps") return true
+  if (declared) return declared.has(`${owner}.${name}`)
+  if ((owner === "core" && CORE_ADVICE_PARAMS.has(name)) || (owner === "sampler" && name === "steps")) return true
   const nodes = state.index.inputs.get(owner)
   const node = nodes?.get(name)
-  if (node?.type === "image_list" || name === "references") return true
-  if (name === "enable" && nodes && ([...nodes.values()].some((n) => n.type === "image_list") || nodes.has("references"))) return true
-  return false
+  return node?.type === "image_list" || name === "references" || (name === "enable" && Boolean(nodes && ([...nodes.values()].some((n) => n.type === "image_list") || nodes.has("references"))))
 }
 
 /** True when any advice-relevant input in `store` currently differs from its schema default. */
@@ -179,11 +173,7 @@ export function hasModifiedAdviceParam(store: FormStore, schema: Pick<TabSchema,
   const state = store.getState()
   if (!supportsAdvice(schema.tab, state, store)) return false
   const declared = Array.isArray(schema.advice_params) ? schema.advice_params : adviceParamsByStore.get(store)
-  if (declared) {
-    const refs = [...declared]
-    if (refs.some((ref) => isModified(state, ...splitRef(ref, "core")))) return true
-    if (refs.length === 0) return false
-  }
+  if (declared) return [...declared].some((ref) => isModified(state, ...splitRef(ref, "core")))
   for (const [owner, nodes] of state.index.inputs) {
     for (const name of nodes.keys()) {
       if (isAdviceParam(store, state, owner, name) && isModified(state, owner, name)) return true

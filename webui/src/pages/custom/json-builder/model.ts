@@ -5,6 +5,7 @@
 import type { FormTab } from "@/api/types"
 import { failureText } from "@/features/errors/error-text"
 import { i18n } from "@/i18n"
+import { isRecord } from "@/lib/persist"
 import { clamp, zoomViewAt } from "@/lib/view-zoom"
 import { getFormStore } from "@/ui/form-store"
 
@@ -48,7 +49,7 @@ export function draftErrorText(error: unknown, language = i18n.language): string
 type Json = Record<string, unknown>
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
 
-export const isObject = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value)
+export const isObject = isRecord
 const has = (value: Json, key: string) => Object.prototype.hasOwnProperty.call(value, key)
 export const isFiniteBox = (box: unknown): box is Box => Array.isArray(box) && box.length === 4 && box.every((v) => typeof v === "number" && Number.isFinite(v))
 const flat = (s: string) => s.replace(/\s+/g, " ").trim()

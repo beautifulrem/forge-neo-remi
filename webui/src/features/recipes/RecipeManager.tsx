@@ -19,7 +19,7 @@ import { useFilePicker } from "@/components/use-file-picker"
 import { errorText } from "@/features/errors/error-text"
 import { CATEGORY_LABELS } from "@/features/library/labels"
 import { PRESET_LABELS, presetLabel } from "@/features/model-bar/model-options"
-import { downloadJson } from "@/lib/download"
+import { downloadJson, readJsonFile } from "@/lib/download"
 import { useActionMutation } from "@/lib/use-action-mutation"
 import { cn } from "@/lib/utils"
 import { panelClass, panelTitleClass } from "@/ui/layout/panel"
@@ -112,12 +112,7 @@ export function RecipeManager() {
   }
 
   const handleImportFile = async (file: File) => {
-    let parsed: unknown = null
-    try {
-      parsed = JSON.parse(await file.text())
-    } catch {
-      /* handled below */
-    }
+    const parsed = await readJsonFile(file)
     if (!parsed || typeof parsed !== "object") {
       toast.error(t("Could not import recipes"), { description: t("This file is not a recipes export.") })
       return
