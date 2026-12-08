@@ -1302,42 +1302,42 @@ def test_loader_single_file_diffusers_reads_disk_once(tmp_path, monkeypatch):
 
 
 def test_sd_models_prefix_boundary_symlink_cycle_and_header_cap(tmp_path, monkeypatch):
-    from modules import shared
+    from remi.testing import webui_state
 
-    if getattr(shared, "opts", None) is None:
-        monkeypatch.setattr(shared, "opts", SimpleNamespace(hide_schedulers=[], list_hidden_files=True), raising=False)
-    else:
+    with webui_state():
+        from modules import sd_models, shared
+
         monkeypatch.setattr(shared.opts, "list_hidden_files", True, raising=False)
+        monkeypatch.setattr(sd_models, "checkpoints_list", {})
+        monkeypatch.setattr(sd_models, "checkpoint_aliases", {})
 
-    from modules import sd_models
+        base_dir = tmp_path / "Stable-diffusion"
+        sibling_dir = tmp_path / "Stable-diffusion-extra"
+        base_dir.mkdir()
+        sibling_dir.mkdir()
+        ckpt_a = base_dir / "a.safetensors"
+        ckpt_b = sibling_dir / "b.safetensors"
+        ckpt_a.write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
+        ckpt_b.write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
+        loop = base_dir / "loop"
+        loop.symlink_to(base_dir, target_is_directory=True)
 
-    base_dir = tmp_path / "Stable-diffusion"
-    sibling_dir = tmp_path / "Stable-diffusion-extra"
-    base_dir.mkdir()
-    sibling_dir.mkdir()
-    ckpt_a = base_dir / "a.safetensors"
-    ckpt_b = sibling_dir / "b.safetensors"
-    ckpt_a.write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
-    ckpt_b.write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
-    loop = base_dir / "loop"
-    loop.symlink_to(base_dir)
+        monkeypatch.setattr(sd_models, "model_path", str(base_dir))
+        monkeypatch.setattr(sd_models.cmd_opts, "ckpt_dirs", [str(sibling_dir)], raising=False)
+        monkeypatch.setattr(sd_models.cache, "cached_data_for_file", lambda _s, _t, _f, fn: fn())
+        monkeypatch.setattr(sd_models.hashes, "sha256_from_cache", lambda *_a, **_k: None)
+        monkeypatch.setattr("backend.nn.dit_registry.diffusers_checkpoint_info", lambda _p: (None, None))
 
-    monkeypatch.setattr(sd_models, "model_path", str(base_dir))
-    monkeypatch.setattr(sd_models.cmd_opts, "ckpt_dirs", [str(sibling_dir)], raising=False)
-    monkeypatch.setattr(sd_models.cache, "cached_data_for_file", lambda _s, _t, _f, fn: fn())
-    monkeypatch.setattr(sd_models.hashes, "sha256_from_cache", lambda *_a, **_k: None)
-    monkeypatch.setattr("backend.nn.dit_registry.diffusers_checkpoint_info", lambda _p: (None, None))
+        sd_models.list_models()
+        names = {info.name for info in sd_models.checkpoints_list.values()}
+        assert "a.safetensors" in names
+        assert "b.safetensors" in names
+        assert not any(n.startswith("-extra") for n in names)
 
-    sd_models.list_models()
-    names = {info.name for info in sd_models.checkpoints_list.values()}
-    assert "a.safetensors" in names
-    assert "b.safetensors" in names
-    assert not any(n.startswith("-extra") for n in names)
-
-    oversized = tmp_path / "huge.safetensors"
-    oversized.write_bytes((128 * 1024 * 1024).to_bytes(8, "little") + b'{"a":1}')
-    with pytest.raises(AssertionError, match="not a safetensors file"):
-        sd_models.read_metadata_from_safetensors(str(oversized))
+        oversized = tmp_path / "huge.safetensors"
+        oversized.write_bytes((128 * 1024 * 1024).to_bytes(8, "little") + b'{"a":1}')
+        with pytest.raises(AssertionError, match="not a safetensors file"):
+            sd_models.read_metadata_from_safetensors(str(oversized))
 
 
 def test_controlnet_patcher_cleanup_and_chroma_empty_clip_target():
