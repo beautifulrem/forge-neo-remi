@@ -7,7 +7,7 @@ from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.context_windows import IndexListContextHandler
 from backend.nn.vae import AutoencoderKLFlux2, IntegratedAutoencoderKL
 from backend.nn.wan_vae import WanVAE
-from backend.text_processing.pid_engine import Gemma22BITEngine
+from backend.text_processing.engines import Gemma22BITEngine
 from modules.shared import opts
 
 

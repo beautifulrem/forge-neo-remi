@@ -139,16 +139,24 @@ def test_flux3_and_fibo_diffusion_engines_lifecycle(monkeypatch):
 
 def test_dit_capabilities_ext_structured_advice_and_dir_loaders(tmp_path, monkeypatch):
     from backend.nn import dit_capabilities_ext as ext
-    from backend.nn import ernie_diffusers, fibo, zimage_diffusers
 
     caps = {cap.name: cap for cap in ext.register_extended_dit_capabilities()}
-    monkeypatch.setattr(zimage_diffusers, "zimage_workflow_advice", lambda p, opts=None: ["Z-Image-Turbo detected mismatch", "Z-Image Base detected low", "Z-Image info"])
-    monkeypatch.setattr(ernie_diffusers, "ernie_workflow_advice", lambda p, opts=None: ["ERNIE-Image Turbo mismatch", "ERNIE-Image Base low"])
-    monkeypatch.setattr(fibo, "fibo_workflow_advice", lambda p, opts=None: ["Bria Fibo 2.0 Edit Turbo", "Bria Fibo 2.0 Dev detected", "Bria Fibo 2.0 VGL note"])
+    z_turbo = SimpleNamespace(sd_model=SimpleNamespace(is_zimage_engine=True, zimage_variant="turbo"), steps=30, cfg_scale=4.0, prompt="x")
+    z_base = SimpleNamespace(sd_model=SimpleNamespace(is_zimage_engine=True, zimage_variant="base"), steps=8, cfg_scale=1.0, prompt="x")
+    z_omni = SimpleNamespace(sd_model=SimpleNamespace(is_zimage_engine=True, zimage_variant="omni", zimage_siglip_available=False), steps=30, cfg_scale=4.0, prompt="x")
+    assert [i.code for i in ext._zimage_structured_advice(z_turbo)] == ["zimage.turbo_mismatch"]
+    assert [i.code for i in ext._zimage_structured_advice(z_base)] == ["zimage.base_low_steps"]
+    assert [i.code for i in ext._zimage_structured_advice(z_omni, opts=SimpleNamespace(zimage_do_reference=True))] == ["zimage.info"]
 
-    assert [i.code for i in ext._zimage_structured_advice(None)] == ["zimage.turbo_mismatch", "zimage.base_low_steps", "zimage.info"]
-    assert [i.code for i in ext._ernie_structured_advice(None)] == ["ernie.turbo_mismatch", "ernie.base_low_steps"]
-    assert [i.code for i in ext._fibo_structured_advice(None)] == ["fibo.turbo_mismatch", "fibo.dev_low_steps", "fibo.vgl_or_ref"]
+    e_turbo = SimpleNamespace(sd_model=SimpleNamespace(is_ernie_engine=True, sd_checkpoint_info=SimpleNamespace(name="ERNIE-Image-Turbo.safetensors")), steps=30, cfg_scale=4.0, prompt="x")
+    e_base = SimpleNamespace(sd_model=SimpleNamespace(is_ernie_engine=True, sd_checkpoint_info=SimpleNamespace(name="ERNIE-Image.safetensors")), steps=8, cfg_scale=1.0, prompt="x")
+    assert [i.code for i in ext._ernie_structured_advice(e_turbo)] == ["ernie.turbo_mismatch"]
+    assert [i.code for i in ext._ernie_structured_advice(e_base)] == ["ernie.base_low_steps"]
+
+    f_turbo = SimpleNamespace(sd_model=SimpleNamespace(is_fibo_engine=True, is_fibo_turbo=True), steps=20, cfg_scale=4.0, prompt="{bad")
+    f_dev = SimpleNamespace(sd_model=SimpleNamespace(is_fibo_engine=True, is_fibo_turbo=False), steps=4, cfg_scale=1.0, prompt="x")
+    assert [i.code for i in ext._fibo_structured_advice(f_turbo)] == ["fibo.turbo_mismatch", "fibo.vgl_or_ref"]
+    assert [i.code for i in ext._fibo_structured_advice(f_dev)] == ["fibo.dev_low_steps"]
 
     for key, cls_name in (
         ("zimage", "ZImageTransformer2DModel"),

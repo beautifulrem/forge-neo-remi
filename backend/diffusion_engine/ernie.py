@@ -5,7 +5,7 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.diffusion_engine.base import ForgeDiffusionEngine
-from backend.text_processing.ernie_engine import Ministral3Engine
+from backend.text_processing.engines import Ministral3Engine
 
 _COND_CACHE_MAX = 8
 

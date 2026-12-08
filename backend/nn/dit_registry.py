@@ -38,14 +38,20 @@ from backend.nn.dit_advice import (
     _sd3_structured_advice,
     _zimage_structured_advice,
     anima_structured_advice,
+    ernie_workflow_advice,
+    fibo1_workflow_advice,
+    fibo_workflow_advice,
     flux3_structured_advice,
     flux3_workflow_advice,
+    flux_tools_workflow_advice,
     krea2_structured_advice,
     krea2_workflow_advice,
     moss_structured_advice,
     moss_workflow_advice,
     qwen21_structured_advice,
     qwen21_workflow_advice,
+    sd3_workflow_advice,
+    zimage_workflow_advice,
 )
 from backend.nn.dit_advice import (
     _evaluate_krea2_advice as _evaluate_krea2_advice,
@@ -103,6 +109,7 @@ class DiTCapability:
     quant_formats: tuple[str, ...] = ()
     structured_advice: Callable[..., list[AdviceItem]] | None = None
     form_advice: Callable[..., list[AdviceItem]] | None = None
+    lora_key_map: Callable[..., dict[str, object]] | None = None
 
 
 _REGISTRY: dict[str, DiTCapability] = {}
@@ -218,6 +225,45 @@ def convert_registered_diffusers_mmdit(state_dict: dict[str, torch.Tensor], outp
 
     cap = _find(lambda c: c.is_diffusers_single_file is not None and c.convert_diffusers_single_file is not None and c.is_diffusers_single_file(state_dict))
     return cap.convert_diffusers_single_file(state_dict, output_prefix) if cap is not None and cap.convert_diffusers_single_file is not None else None
+
+
+_LORA_NAME_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("qwen21", ("qwen-image-2.1",)),
+    ("moss", ("moss",)),
+    ("zimage", ("lumina", "z-image")),
+    ("ernie", ("ernie",)),
+    ("krea2", ("krea-2",)),
+    ("flux3", ("flux.3",)),
+)
+
+
+def lora_key_map_for_model(model: Any, sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
+    """Build DiT-family LoRA key map for ``model`` from registered ``DiTCapability.lora_key_map`` hooks."""
+    model_name = str(getattr(getattr(model, "config", None), "huggingface_repo", "") or "").lower()
+    diffusion_model = getattr(model, "diffusion_model", None)
+    matched: list[DiTCapability] = []
+    seen: set[str] = set()
+
+    def _add(cap: DiTCapability | None) -> None:
+        if cap is not None and cap.lora_key_map is not None and cap.name not in seen:
+            seen.add(cap.name)
+            matched.append(cap)
+
+    if getattr(diffusion_model, "is_fibo1", False):
+        _add(_REGISTRY.get("fibo1"))
+    if diffusion_model is not None:
+        _add(capability_for_model(diffusion_model))
+    for cap_name, tokens in _LORA_NAME_RULES:
+        if any(tok in model_name for tok in tokens):
+            _add(_REGISTRY.get(cap_name))
+
+    out: dict[str, object] = {}
+    for cap in matched:
+        assert cap.lora_key_map is not None
+        if cap.name == "sd3":
+            continue  # handled directly in comfy/lora.py (pinned upstream hook)
+        out.update(cap.lora_key_map(sd))
+    return out
 
 
 # endregion
@@ -468,6 +514,7 @@ for _cap in (
         attention_backends=_STD_ATTN,
         quant_formats=_DIT_QUANTS,
         structured_advice=moss_structured_advice,
+        lora_key_map=_lazy("backend.nn.moss_diffusers", "moss_lora_key_map"),
     ),
     DiTCapability(
         name="krea2",
@@ -492,6 +539,7 @@ for _cap in (
         attention_backends=_STD_ATTN,
         quant_formats=_DIT_QUANTS,
         structured_advice=krea2_structured_advice,
+        lora_key_map=_lazy("backend.nn.krea_diffusers", "krea2_lora_key_map"),
     ),
     DiTCapability(
         name="flux3",
@@ -517,6 +565,7 @@ for _cap in (
         attention_backends=_STD_ATTN,
         quant_formats=_DIT_QUANTS,
         structured_advice=flux3_structured_advice,
+        lora_key_map=_lazy("backend.nn.flux3_diffusers", "flux3_lora_key_map"),
     ),
     DiTCapability(
         name="qwen21",
@@ -544,6 +593,7 @@ for _cap in (
         attention_backends=_STD_ATTN,
         quant_formats=_DIT_QUANTS,
         structured_advice=qwen21_structured_advice,
+        lora_key_map=_lazy("backend.nn.qwen21_diffusers", "qwen21_lora_key_map"),
     ),
     DiTCapability(
         name="qwen_image_diffusers",
@@ -587,7 +637,7 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             spectrum_required_attrs=("zimage_final_input", "final_layer", "t_embedder", "compute_zimage_final"),
             spectrum_capture_attr="zimage_final_input",
             spectrum_fast_forward=_lazy("backend.nn.zimage_diffusers", "fast_forward_zimage"),
-            workflow_advice=_lazy("backend.nn.zimage_diffusers", "zimage_workflow_advice"),
+            workflow_advice=zimage_workflow_advice,
             capabilities=frozenset({"multi_reference", "control_blocks", "distilled_cfg1", "per_block_compile", "spectrum"}),
             preset_arch="zit",
             max_references=4,
@@ -595,6 +645,7 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             attention_backends=_STD_ATTN,
             quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "svdq_w4a4", "gguf"),
             structured_advice=_zimage_structured_advice,
+            lora_key_map=_lazy("backend.nn.zimage_diffusers", "zimage_lora_key_map"),
         ),
         DiTCapability(
             name="ernie",
@@ -612,12 +663,13 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             spectrum_required_attrs=("final_norm", "final_linear", "time_proj", "time_embedding", "layers"),
             spectrum_capture_attr="final_norm",
             spectrum_fast_forward=_lazy("backend.nn.ernie_diffusers", "fast_forward_ernie"),
-            workflow_advice=_lazy("backend.nn.ernie_diffusers", "ernie_workflow_advice"),
+            workflow_advice=ernie_workflow_advice,
             capabilities=frozenset({"distilled_cfg1", "per_block_compile", "spectrum"}),
             preset_arch="ernie",
             attention_backends=_STD_ATTN,
             quant_formats=_DIT_QUANTS,
             structured_advice=_ernie_structured_advice,
+            lora_key_map=_lazy("backend.nn.ernie_diffusers", "ernie_lora_key_map"),
         ),
         DiTCapability(
             name="fibo",
@@ -635,7 +687,7 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             spectrum_required_attrs=("fibo_final_input", "final_layer", "t_embedder", "compute_fibo_final"),
             spectrum_capture_attr="fibo_final_input",
             spectrum_fast_forward=_lazy("backend.nn.fibo2", "fast_forward_fibo2"),
-            workflow_advice=_lazy("backend.nn.fibo", "fibo_workflow_advice"),
+            workflow_advice=fibo_workflow_advice,
             capabilities=frozenset({"multi_reference", "structured_layout", "distilled_cfg1", "per_block_compile", "spectrum"}),
             preset_arch="fibo",
             max_references=5,
@@ -643,6 +695,7 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             attention_backends=_STD_ATTN,
             quant_formats=_DIT_QUANTS,
             structured_advice=_fibo_structured_advice,
+            lora_key_map=_lazy("backend.nn.fibo", "fibo_lora_key_map"),
         ),
         DiTCapability(
             name="fibo1",
@@ -656,12 +709,13 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             fp8_rowwise=True,
             **_diffusers("backend.nn.fibo1", "fibo1", "fibo/diffusers"),
             matches_engine=lambda model: bool(getattr(model, "is_fibo1_engine", False)),
-            workflow_advice=_lazy("backend.nn.fibo1", "fibo1_workflow_advice"),
+            workflow_advice=fibo1_workflow_advice,
             capabilities=frozenset({"structured_layout", "multi_reference", "distilled_cfg1"}),
             max_references=4,
             attention_backends=_STD_ATTN,
             quant_formats=("bf16", "fp8", "scaled_fp8", "gguf"),
             structured_advice=_fibo1_structured_advice,
+            lora_key_map=_lazy("backend.nn.fibo", "fibo_lora_key_map"),
         ),
         DiTCapability(
             name="sd3",
@@ -675,16 +729,17 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             fp8_rowwise=True,
             **_diffusers("backend.nn.sd3", "sd3", "stable-diffusion-v3/diffusers", single_prefix="sd3"),
             matches_engine=lambda model: bool(getattr(model, "is_sd3_engine", False)),
-            workflow_advice=_lazy("backend.nn.sd3", "sd3_workflow_advice"),
+            workflow_advice=sd3_workflow_advice,
             capabilities=frozenset({"distilled_cfg1"}),
             preset_arch="sd3",
             attention_backends=_STD_ATTN,
             quant_formats=("bf16", "fp16", "fp8", "scaled_fp8", "gguf"),
             structured_advice=_sd3_structured_advice,
+            lora_key_map=_lazy("backend.nn.sd3", "sd3_lora_key_map"),
         ),
     )
     aux = (
-        DiTCapability(name="flux1_tools", dit_cls_name="Flux1ToolsAdvice", model_type_name="Flux1ToolsAdvice", engine_label="FLUX.1 Tools", workflow_advice=_lazy("backend.nn.flux_tools", "flux_tools_workflow_advice")),
+        DiTCapability(name="flux1_tools", dit_cls_name="Flux1ToolsAdvice", model_type_name="Flux1ToolsAdvice", engine_label="FLUX.1 Tools", workflow_advice=flux_tools_workflow_advice),
         DiTCapability(name="flux1_diffusers", dit_cls_name="FluxTransformer2DModel (Diffusers layout)", model_type_name="FluxTransformer2DModel (Diffusers layout)", engine_label="FLUX.1", **_diffusers("backend.nn.flux1_diffusers", "flux1", "flux-1/diffusers")),
     )
     for cap in (*primary, *aux):

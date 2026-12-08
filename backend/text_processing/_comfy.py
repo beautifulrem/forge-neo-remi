@@ -318,6 +318,12 @@ def unescape_important(text: str) -> str:
 
 
 class SDTokenizer:
+    @classmethod
+    def unpadded(cls, model, **kwargs):
+        defaults = dict(pad_with_end=False, has_start_token=False, has_end_token=False, pad_to_max_length=False, max_length=INF, min_length=1)
+        defaults.update(kwargs)
+        return cls(model, **defaults)
+
     def __init__(self, model: torch.nn.Module, max_length=77, pad_with_end=True, has_start_token=True, has_end_token=True, pad_to_max_length=True, min_length=None, pad_token=None, end_token=None, start_token=None, min_padding=None, pad_left=False, disable_weights=False):
 
         self.tokenizer = model
@@ -465,6 +471,20 @@ def find_qwen_template_end(tok_pairs, seq_len: int) -> int:
     if seq_len > (template_end + 3) and tok_pairs[template_end + 1][0] == 872 and tok_pairs[template_end + 2][0] == 198:
         template_end += 3
     return template_end
+
+
+class Wrap:
+    """Adapter around Mistral/Tekken tokenizers returning a plain ``input_ids`` list."""
+
+    def __init__(self, tokenizer):
+        self.model = tokenizer
+
+    def __call__(self, text: str, *args, **kwargs):
+        z: torch.Tensor = self.model(text=text)["input_ids"]
+        return {"input_ids": z.squeeze(0).tolist()}
+
+    def __getattr__(self, name):
+        return getattr(self.model, name)
 
 
 class ComfyTextEngine:

@@ -17,7 +17,7 @@ import torch
 
 from backend import memory_management
 
-from ._comfy import INF, ComfyTextEngine, SDClipModel, SDTokenizer
+from ._comfy import ComfyTextEngine, SDClipModel, SDTokenizer
 
 PAD_TOKEN = 151643  # <|endoftext|>
 PAD_MULTIPLE = 80
@@ -61,7 +61,7 @@ class Flux3TextEngine(ComfyTextEngine):
 
     def __init__(self, text_encoder, tokenizer, *, pad_multiple: int = PAD_MULTIPLE, max_length: int = MAX_LENGTH):
         self.text_encoder = Flux3ClipModel(text_encoder, layer=list(HIDDEN_LAYERS), layer_idx=None, special_tokens={"pad": PAD_TOKEN}, layer_norm_hidden_state=False, enable_attention_masks=True, return_attention_masks=True)
-        self.tokenizer = SDTokenizer(tokenizer, pad_with_end=False, has_start_token=False, has_end_token=False, pad_to_max_length=False, max_length=INF, min_length=1, pad_token=PAD_TOKEN)
+        self.tokenizer = SDTokenizer.unpadded(tokenizer, pad_token=PAD_TOKEN)
         self.pad_multiple = int(pad_multiple)
         self.max_length = int(max_length)
 

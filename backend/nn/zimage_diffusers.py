@@ -32,28 +32,6 @@ from backend.nn.anima_diffusers import strip_diffusers_prefix as _strip_prefix
 DIFFUSERS_CLASS = "ZImageTransformer2DModel"
 DIFFUSERS_PIPELINE_CLASSES = ("ZImagePipeline", "ZImageTurboPipeline", "ZImageOmniPipeline", "ZImageEditPipeline")
 
-ZIMAGE_SENSITIVE_PREFIXES: tuple[str, ...] = (
-    "x_embedder.",
-    "t_embedder.",
-    "cap_embedder.",
-    "final_layer.",
-    "clip_text_pooled_proj.",
-    "time_text_embed.",
-    "x_pad_token",
-    "cap_pad_token",
-    "siglip_embedder.",  # Z-Image-Omni
-    "siglip_pad_token",
-)
-
-ZIMAGE_INT8_LINEAR_SUFFIXES: tuple[str, ...] = (
-    ".attention.qkv.weight",
-    ".attention.out.weight",
-    ".feed_forward.w1.weight",
-    ".feed_forward.w2.weight",
-    ".feed_forward.w3.weight",
-)
-
-
 
 def is_zimage_state_dict(state_dict: Mapping[str, torch.Tensor]) -> bool:
     """True when ``state_dict`` matches a Z-Image ``NextDiT`` checkpoint (native
@@ -228,53 +206,7 @@ def fast_forward_zimage(dit, predictor, sigma, input_x, feature):
     return predictor.calculate_denoised(sigma, model_output.float(), input_x)
 
 
-def zimage_workflow_advice(p, *, opts=None) -> list[str]:
-    """Non-blocking workflow advice for the detected Z-Image variant (Turbo, Base, Omni / Edit)."""
-
-    sd_model = getattr(p, "sd_model", None)
-    if sd_model is None or not (getattr(sd_model, "is_zimage_engine", False) or type(sd_model).__name__ == "ZImage"):
-        return []
-
-    from backend.nn.dit_registry import _prompt_and_checkpoint_names
-    from backend.nn.zimage_variant import DEFAULT_VARIANT, LABELS, REFERENCE_VARIANTS, SAMPLING, TURBO, TURBO_NAME_RE, variant_from_name
-    from remi.ui.sentence import Sentence
-
-    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
-    variant = getattr(sd_model, "zimage_variant", None) or variant_from_name(ckpt_name) or DEFAULT_VARIANT
-    if variant not in REFERENCE_VARIANTS and any(TURBO_NAME_RE.search(name) for name in lora_names):
-        variant = TURBO  # a Turbo / distill LoRA (Comfy-Org's distill patch) on Base samples like Turbo
-    label, rec = LABELS[variant], SAMPLING[variant]
-
-    advice: list[str] = []
-    steps = getattr(p, "steps", None)
-    cfg = getattr(p, "cfg_scale", None)
-    if variant == TURBO:
-        if (isinstance(steps, (int, float)) and steps >= 16) or (isinstance(cfg, (int, float)) and cfg > 1.5):
-            advice.append(Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the 8-step distilled Turbo variant works best at ~8 steps with CFG 1.0.", label=label, steps=steps, cfg=cfg))
-    elif isinstance(steps, (int, float)) and steps <= 10 and isinstance(cfg, (int, float)) and cfg <= 1.2:
-        if variant in REFERENCE_VARIANTS:
-            advice.append(Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled Omni / Edit models run ~{{rec_steps}} steps with CFG.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]))
-        else:
-            advice.append(
-                Sentence(
-                    "{{label}} detected with steps={{steps}}, cfg={{cfg}}: undistilled Z-Image Base typically needs ~28-50 steps, CFG 3.0-5.0 and Shift {{shift}} (or use Z-Image-Turbo for 8-step CFG 1.0).",
-                    label=label,
-                    steps=steps,
-                    cfg=cfg,
-                    shift=rec["shift"],
-                )
-            )
-
-    refs = [*(getattr(sd_model, "ref_latents", None) or ())]
-    if getattr(sd_model, "ini_latent", None) is not None:
-        refs.append(sd_model.ini_latent)
-    if variant in REFERENCE_VARIANTS:
-        do_ref = bool(getattr(opts, "zimage_do_reference", True)) if opts is not None else True
-        if refs and not do_ref:
-            advice.append("Z-Image: reference images are attached while [Z-Image] Enable Reference is off.")
-        elif do_ref and getattr(sd_model, "zimage_siglip_available", None) is False:
-            advice.append("Z-Image: no SigLIP2 image encoder was found next to this Omni / Edit checkpoint; reference images condition through their VAE latents only.")
-    return advice
+from backend.nn.dit_advice import zimage_workflow_advice as zimage_workflow_advice  # noqa: E402
 
 
 # endregion

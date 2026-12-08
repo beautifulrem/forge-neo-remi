@@ -27,7 +27,7 @@ from backend.nn.sd3 import SD3_LABELS, SD3_SAMPLING, SD3_SHIFT
 from backend.patcher.clip import CLIP
 from backend.patcher.unet import UnetPatcher
 from backend.patcher.vae import VAE
-from backend.text_processing.flux_engine import T5XXLEngine
+from backend.text_processing.engines import T5XXLEngine
 from backend.text_processing.sd_engine import ClipEngine
 
 SD3_LICENSE = "Stability AI Community License"

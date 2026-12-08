@@ -18,9 +18,7 @@ from backend.nn.anima_diffusers import dit_lora_key_map
 from backend.nn.fibo2 import (
     DIFFUSERS_CLASS,  # noqa: F401  (re-exported)
     DIFFUSERS_PIPELINE_CLASSES,  # noqa: F401
-    FIBO2_INT8_LINEAR_SUFFIXES,
     FIBO2_MAX_REFERENCES,
-    FIBO2_SENSITIVE_PREFIXES,
     fast_forward_fibo2,
     fibo2_diffusers_primary_file,
     is_diffusers_fibo2_transformer,
@@ -38,9 +36,6 @@ FIBO_LICENSE_NOTICE = (
     "(non-commercial use only without a commercial license from Bria)."
 )
 FIBO_MAX_REFERENCES = FIBO2_MAX_REFERENCES
-
-FIBO_SENSITIVE_PREFIXES = FIBO2_SENSITIVE_PREFIXES
-FIBO_INT8_LINEAR_SUFFIXES = FIBO2_INT8_LINEAR_SUFFIXES
 
 # region VGL 2.0 JSON structured prompt protocol
 
@@ -146,53 +141,7 @@ def fibo_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
 
 fast_forward_fibo = fast_forward_fibo2
 
-
-_FIBO_TURBO_RE = re.compile(r"(?:^|[-_ /])(?:turbo|4[-_]?steps?|edit[-_ ]?turbo)(?:$|[-_ /.])", re.IGNORECASE)
-
-
-def fibo_workflow_advice(p, *, opts=None) -> list[str]:
-    """Non-blocking workflow advice for Bria Fibo 2.0 (4-step Edit Turbo vs Dev,
-    VGL JSON validation, reference limits, and CC BY-NC 4.0 license notice)."""
-
-    sd_model = getattr(p, "sd_model", None)
-    if sd_model is None or not (getattr(sd_model, "is_fibo_engine", False) or type(sd_model).__name__ == "Fibo2"):
-        return []
-
-    from backend.nn.dit_registry import _prompt_and_checkpoint_names
-    from remi.ui.sentence import Sentence
-
-    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
-    combined = " ".join([ckpt_name, *lora_names]).strip()
-    is_turbo = bool(getattr(sd_model, "is_fibo_turbo", False)) or bool(combined and _FIBO_TURBO_RE.search(combined))
-
-    advice: list[str] = []
-    steps = getattr(p, "steps", None)
-    cfg = getattr(p, "cfg_scale", None)
-    if is_turbo:
-        if (isinstance(steps, (int, float)) and steps > 8) or (isinstance(cfg, (int, float)) and cfg > 1.5):
-            advice.append(
-                Sentence("Bria Fibo 2.0 Edit Turbo detected with steps={{steps}}, cfg={{cfg}}: the 4-step Edit Turbo variant works best at 4 steps with CFG 1.0.", steps=steps, cfg=cfg)
-            )
-    elif isinstance(steps, (int, float)) and steps <= 8 and isinstance(cfg, (int, float)) and cfg <= 1.2:
-        advice.append(
-            Sentence("Bria Fibo 2.0 Dev detected with steps={{steps}}, cfg={{cfg}}: the undistilled 8.1B Dev checkpoint typically needs ~28-50 steps and CFG 3.5-5.0.", steps=steps, cfg=cfg)
-        )
-
-    prompt = getattr(p, "prompt", None)
-    if isinstance(prompt, str) and prompt.strip().startswith("{"):
-        parsed = parse_vgl_prompt(prompt)
-        if parsed is None:
-            advice.append("Bria Fibo 2.0: prompt begins with '{' but is not valid JSON; fix syntax or use the VGL JSON Builder.")
-        else:
-            advice.extend(validate_vgl_prompt(parsed))  # each a sentence of its own (the UI translates it)
-
-    refs = [*(getattr(sd_model, "ref_latents", None) or ())]
-    if getattr(sd_model, "ini_latent", None) is not None:
-        refs.append(sd_model.ini_latent)
-    if len(refs) > FIBO_MAX_REFERENCES:
-        advice.append(Sentence("Bria Fibo 2.0 supports at most {{max}} reference images; {{count}} are attached.", max=FIBO_MAX_REFERENCES, count=len(refs)))
-
-    return advice
+from backend.nn.dit_advice import fibo_workflow_advice as fibo_workflow_advice  # noqa: E402
 
 
 # endregion

@@ -8,8 +8,7 @@ import torch
 
 from backend.nn.llm.mistral3_small import HIDDEN_LAYERS
 
-from ._comfy import INF, ComfyTextEngine, SDClipModel, SDTokenizer
-from .ernie_engine import Wrap
+from ._comfy import ComfyTextEngine, SDClipModel, SDTokenizer, Wrap
 
 SYSTEM_MESSAGE = """You are an AI that reasons about image descriptions. You give structured responses focusing on object relationships, object
 attribution and actions without speculation."""
@@ -27,7 +26,7 @@ class Mistral3SmallEngine(ComfyTextEngine):
 
     def __init__(self, text_encoder, tokenizer):
         self.text_encoder = SDClipModel(text_encoder, layer=list(HIDDEN_LAYERS), layer_idx=None, special_tokens={"start": BOS_TOKEN, "pad": PAD_TOKEN}, layer_norm_hidden_state=False, enable_attention_masks=True, return_attention_masks=True)
-        self.tokenizer = SDTokenizer(Wrap(tokenizer), pad_with_end=False, has_end_token=False, pad_to_max_length=False, pad_token=PAD_TOKEN, start_token=BOS_TOKEN, max_length=INF, min_length=1, pad_left=True, disable_weights=True)
+        self.tokenizer = SDTokenizer.unpadded(Wrap(tokenizer), has_start_token=True, pad_token=PAD_TOKEN, start_token=BOS_TOKEN, pad_left=True, disable_weights=True)
 
     def _encode_one(self, line: str) -> torch.Tensor:
         chunk = self.tokenizer.tokenize_with_weights(line, disable_weights=True)

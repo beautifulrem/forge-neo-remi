@@ -12,7 +12,7 @@ from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.image_resize import resize_reference
-from backend.text_processing.qwen_image_21_engine import Qwen3VL8BEngine
+from backend.text_processing.engines import Qwen3VL8BEngine
 from modules import shared
 
 

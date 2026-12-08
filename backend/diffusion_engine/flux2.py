@@ -9,7 +9,7 @@ from huggingface_guess import model_list
 from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
-from backend.text_processing.klein_engine import Qwen3_4B_8B_Engine
+from backend.text_processing.engines import Qwen3_4B_8B_Engine
 from modules.shared import opts
 
 

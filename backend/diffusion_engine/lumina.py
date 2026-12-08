@@ -3,7 +3,7 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.diffusion_engine.base import ForgeDiffusionEngine
-from backend.text_processing.lumina2_engine import Gemma22BEngine
+from backend.text_processing.engines import Gemma22BEngine
 
 
 class Lumina2(ForgeDiffusionEngine):

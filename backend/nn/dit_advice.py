@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import inspect
 import re
 from collections.abc import Callable, Mapping
@@ -59,6 +58,8 @@ FLUX3_MAX_REFERENCES = 10
 QWEN21_MAX_REFERENCES = 10
 _QWEN21_TURBO_RE = re.compile(r"(?:^|[-_ /])(?:turbo\d*|distill(?:ed)?|8[-_]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
 _QWEN21_RGBA_PROMPT_RE = _RGBA_PROMPT_RE
+_ERNIE_TURBO_RE = re.compile(r"(?:^|[-_ /])(?:turbo|distill(?:ed)?|8[-_]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
+_FIBO_TURBO_RE = re.compile(r"(?:^|[-_ /])(?:turbo|4[-_]?steps?|edit[-_ ]?turbo)(?:$|[-_ /.])", re.IGNORECASE)
 
 
 def _is_num(value: Any) -> bool:
@@ -134,83 +135,218 @@ def _rgba_jpeg_item(code: str, message: Sentence) -> AdviceItem:
     return AdviceItem(code=code, severity="warning", message=message, patch=_opt_patch("samples_format", "png"), action_label="Switch Output to PNG")
 
 
-def _structured_advice_from_messages(
-    messages: list[Any],
-    rules: tuple[tuple[str, str, Severity, dict[str, Any] | None], ...],
-    default: tuple[str, Severity, dict[str, Any] | None],
-) -> list[AdviceItem]:
+def _zimage_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    """Structured workflow advice for Z-Image (Turbo, Base, Omni / Edit)."""
+
+    sd_model = getattr(p, "sd_model", None)
+    if sd_model is None or not (getattr(sd_model, "is_zimage_engine", False) or type(sd_model).__name__ == "ZImage"):
+        return []
+
+    from backend.nn.zimage_variant import DEFAULT_VARIANT, LABELS, REFERENCE_VARIANTS, SAMPLING, TURBO, TURBO_NAME_RE, variant_from_name
+
+    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
+    variant = getattr(sd_model, "zimage_variant", None) or variant_from_name(ckpt_name) or DEFAULT_VARIANT
+    if variant not in REFERENCE_VARIANTS and any(TURBO_NAME_RE.search(name) for name in lora_names):
+        variant = TURBO  # a Turbo / distill LoRA (Comfy-Org's distill patch) on Base samples like Turbo
+    label, rec = LABELS[variant], SAMPLING[variant]
+    steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
+
     items: list[AdviceItem] = []
-    for msg in messages:
-        for needle, code, severity, patch in rules:
-            if needle in msg:
-                items.append(AdviceItem(code=code, severity=severity, message=msg, patch=dict(patch) if patch else None))
-                break
+    if variant == TURBO:
+        if (_is_num(steps) and steps >= 16) or (_is_num(cfg) and cfg > 1.5):
+            items.append(
+                AdviceItem(
+                    "zimage.turbo_mismatch",
+                    "warning",
+                    Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the 8-step distilled Turbo variant works best at ~8 steps with CFG 1.0.", label=label, steps=steps, cfg=cfg),
+                    _step_cfg_patch(SAMPLING["turbo"]["steps"], SAMPLING["turbo"]["cfg"]),
+                )
+            )
+    elif _is_num(steps) and steps <= 10 and _is_num(cfg) and cfg <= 1.2:
+        if variant in REFERENCE_VARIANTS:
+            items.append(
+                AdviceItem(
+                    "zimage.omni_low_steps",
+                    "warning",
+                    Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled Omni / Edit models run ~{{rec_steps}} steps with CFG.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]),
+                    _step_cfg_patch(SAMPLING["omni"]["steps"], SAMPLING["omni"]["cfg"]),
+                )
+            )
         else:
-            code, severity, patch = default
-            items.append(AdviceItem(code=code, severity=severity, message=msg, patch=dict(patch) if patch else None))
+            items.append(
+                AdviceItem(
+                    "zimage.base_low_steps",
+                    "warning",
+                    Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: undistilled Z-Image Base typically needs ~28-50 steps, CFG 3.0-5.0 and Shift {{shift}} (or use Z-Image-Turbo for 8-step CFG 1.0).", label=label, steps=steps, cfg=cfg, shift=rec["shift"]),
+                    _step_cfg_patch(SAMPLING["base"]["steps"], SAMPLING["base"]["cfg"], distilled_cfg_scale=SAMPLING["base"]["shift"]),
+                )
+            )
+
+    if variant in REFERENCE_VARIANTS:
+        do_ref = bool(getattr(opts, "zimage_do_reference", True)) if opts is not None else True
+        if _count_sd_model_refs(sd_model) > 0 and not do_ref:
+            items.append(AdviceItem("zimage.ref_disabled", "warning", "Z-Image: reference images are attached while [Z-Image] Enable Reference is off.", _opt_patch("zimage_do_reference", True)))
+        elif do_ref and getattr(sd_model, "zimage_siglip_available", None) is False:
+            items.append(AdviceItem("zimage.info", "info", "Z-Image: no SigLIP2 image encoder was found next to this Omni / Edit checkpoint; reference images condition through their VAE latents only.", None))
     return items
 
 
-def _rule_adapter(module: str, fn_name: str, rules_fn: Callable[[], tuple[tuple[str, str, Severity, dict[str, Any] | None], ...]], default: tuple[str, Severity, dict[str, Any] | None]):
-    def _structured(p, *, opts=None) -> list[AdviceItem]:
-        fn = getattr(importlib.import_module(module), fn_name)
-        return _structured_advice_from_messages(fn(p, opts=opts), rules_fn(), default)
+def _ernie_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    """Structured workflow advice for ERNIE-Image (Base vs Turbo)."""
 
-    return _structured
+    sd_model = getattr(p, "sd_model", None)
+    if sd_model is None or not (getattr(sd_model, "is_ernie_engine", False) or type(sd_model).__name__ == "ErnieImage"):
+        return []
 
-
-def _zimage_rules():
-    from backend.nn.zimage_variant import SAMPLING as S
-
-    return (
-        ("Z-Image-Turbo detected", "zimage.turbo_mismatch", "warning", _step_cfg_patch(S["turbo"]["steps"], S["turbo"]["cfg"])),
-        ("Z-Image Base detected", "zimage.base_low_steps", "warning", _step_cfg_patch(S["base"]["steps"], S["base"]["cfg"], distilled_cfg_scale=S["base"]["shift"])),
-        ("Omni / Edit models run", "zimage.omni_low_steps", "warning", _step_cfg_patch(S["omni"]["steps"], S["omni"]["cfg"])),
-        ("[Z-Image] Enable Reference is off", "zimage.ref_disabled", "warning", {"__options__": {"zimage_do_reference": True}}),
-    )
-
-
-def _fibo1_rules():
-    from backend.nn.fibo1 import FIBO1_SAMPLING as S
-
-    return (
-        ("Fibo-Edit 1.5 Turbo detected", "fibo1.turbo_mismatch", "warning", _step_cfg_patch(S["edit-turbo"]["steps"], 1.0)),
-        ("FIBO 1.5 detected", "fibo1.v15_mismatch", "warning", _step_cfg_patch(S["1.5"]["steps"], 1.0)),
-        ("Fibo-lite detected", "fibo1.lite_mismatch", "warning", _step_cfg_patch(S["lite"]["steps"], 1.0)),
-        ("undistilled checkpoint", "fibo1.low_steps", "warning", _step_cfg_patch(S["base"]["steps"], S["base"]["cfg"])),
-        ("Enable Reference is off", "fibo1.ref_disabled", "warning", {"__options__": {"fibo1_do_reference": True}}),
-        ("edits from noise", "fibo1.denoise", "warning", {"denoising_strength": {"value": 1.0}}),
-        ("Fibo-Edit 1.0 edits one image", "fibo1.edit10_one_image", "warning", None),
-    )
+    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
+    combined = " ".join([ckpt_name, *lora_names]).strip()
+    steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
+    if combined and _ERNIE_TURBO_RE.search(combined):
+        if (_is_num(steps) and steps >= 16) or (_is_num(cfg) and cfg > 1.5):
+            return [AdviceItem("ernie.turbo_mismatch", "warning", Sentence("ERNIE-Image Turbo detected with steps={{steps}}, cfg={{cfg}}: the distilled Turbo variant works best at ~8 steps with CFG 1.0.", steps=steps, cfg=cfg), _step_cfg_patch(8, 1.0))]
+    elif _is_num(steps) and steps <= 12 and _is_num(cfg) and cfg <= 1.2:
+        return [AdviceItem("ernie.base_low_steps", "warning", Sentence("ERNIE-Image Base (8B Apache-2.0) detected with steps={{steps}}, cfg={{cfg}}: undistilled Base typically needs ~28-50 steps with CFG 3.5-4.5.", steps=steps, cfg=cfg), _step_cfg_patch(32, 4.0))]
+    return []
 
 
-_zimage_structured_advice = _rule_adapter("backend.nn.zimage_diffusers", "zimage_workflow_advice", _zimage_rules, ("zimage.info", "info", None))
-_ernie_structured_advice = _rule_adapter(
-    "backend.nn.ernie_diffusers",
-    "ernie_workflow_advice",
-    lambda: (("Turbo", "ernie.turbo_mismatch", "warning", _step_cfg_patch(8, 1.0)),),
-    ("ernie.base_low_steps", "warning", _step_cfg_patch(32, 4.0)),
-)
-_fibo_structured_advice = _rule_adapter(
-    "backend.nn.fibo",
-    "fibo_workflow_advice",
-    lambda: (
-        ("Edit Turbo", "fibo.turbo_mismatch", "warning", _step_cfg_patch(4, 1.0)),
-        ("Dev detected", "fibo.dev_low_steps", "warning", _step_cfg_patch(30, 5.0)),
-    ),
-    ("fibo.vgl_or_ref", "warning", None),
-)
-_fibo1_structured_advice = _rule_adapter("backend.nn.fibo1", "fibo1_workflow_advice", _fibo1_rules, ("fibo1.info", "info", None))
+def _fibo_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    """Structured workflow advice for Bria Fibo 2.0 (Edit Turbo vs Dev, VGL JSON, reference cap)."""
+
+    sd_model = getattr(p, "sd_model", None)
+    if sd_model is None or not (getattr(sd_model, "is_fibo_engine", False) or type(sd_model).__name__ == "Fibo2"):
+        return []
+
+    from backend.nn.fibo import FIBO_MAX_REFERENCES, parse_vgl_prompt, validate_vgl_prompt
+
+    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
+    combined = " ".join([ckpt_name, *lora_names]).strip()
+    is_turbo = bool(getattr(sd_model, "is_fibo_turbo", False)) or bool(combined and _FIBO_TURBO_RE.search(combined))
+    steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
+
+    items: list[AdviceItem] = []
+    if is_turbo:
+        if (_is_num(steps) and steps > 8) or (_is_num(cfg) and cfg > 1.5):
+            items.append(AdviceItem("fibo.turbo_mismatch", "warning", Sentence("Bria Fibo 2.0 Edit Turbo detected with steps={{steps}}, cfg={{cfg}}: the 4-step Edit Turbo variant works best at 4 steps with CFG 1.0.", steps=steps, cfg=cfg), _step_cfg_patch(4, 1.0)))
+    elif _is_num(steps) and steps <= 8 and _is_num(cfg) and cfg <= 1.2:
+        items.append(AdviceItem("fibo.dev_low_steps", "warning", Sentence("Bria Fibo 2.0 Dev detected with steps={{steps}}, cfg={{cfg}}: the undistilled 8.1B Dev checkpoint typically needs ~28-50 steps and CFG 3.5-5.0.", steps=steps, cfg=cfg), _step_cfg_patch(30, 5.0)))
+
+    prompt = getattr(p, "prompt", None)
+    if isinstance(prompt, str) and prompt.strip().startswith("{"):
+        parsed = parse_vgl_prompt(prompt)
+        if parsed is None:
+            items.append(AdviceItem("fibo.vgl_or_ref", "warning", "Bria Fibo 2.0: prompt begins with '{' but is not valid JSON; fix syntax or use the VGL JSON Builder.", None))
+        else:
+            items.extend(AdviceItem("fibo.vgl_or_ref", "warning", msg, None) for msg in validate_vgl_prompt(parsed))
+
+    ref_count = _count_sd_model_refs(sd_model)
+    if ref_count > FIBO_MAX_REFERENCES:
+        items.append(AdviceItem("fibo.vgl_or_ref", "warning", Sentence("Bria Fibo 2.0 supports at most {{max}} reference images; {{count}} are attached.", max=FIBO_MAX_REFERENCES, count=ref_count), None))
+    return items
+
+
+_FIBO1_DISTILLED_CODES = {"edit-turbo": "fibo1.turbo_mismatch", "1.5": "fibo1.v15_mismatch", "lite": "fibo1.lite_mismatch"}
+
+
+def _fibo1_structured_advice(p, *, opts=None) -> list[AdviceItem]:
+    """Structured workflow advice for Bria FIBO v1 (base, 1.5, lite, edit, edit-turbo)."""
+
+    sd_model = getattr(p, "sd_model", None)
+    if sd_model is None or not getattr(sd_model, "is_fibo1_engine", False):
+        return []
+
+    from backend.nn.fibo import parse_vgl_prompt
+    from backend.nn.fibo1 import FIBO1_DISTILLED, FIBO1_EDIT10_REFERENCES, FIBO1_LABELS, FIBO1_MAX_REFERENCES, FIBO1_SAMPLING
+
+    variant = getattr(sd_model, "fibo1_variant", None) or "base"
+    label, rec = FIBO1_LABELS.get(variant, FIBO1_LABELS["base"]), FIBO1_SAMPLING.get(variant, FIBO1_SAMPLING["base"])
+    steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
+    items: list[AdviceItem] = []
+
+    if variant in FIBO1_DISTILLED:
+        if (_is_num(steps) and steps > 2 * rec["steps"]) or (_is_num(cfg) and cfg > 1.5):
+            items.append(AdviceItem(_FIBO1_DISTILLED_CODES[variant], "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the distilled checkpoint works best at {{rec_steps}} steps with CFG 1.0.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]), _step_cfg_patch(rec["steps"], 1.0)))
+    elif _is_num(steps) and steps <= 12 and _is_num(cfg) and cfg <= 1.2:
+        items.append(AdviceItem("fibo1.low_steps", "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled checkpoint needs ~30-50 steps and CFG 5.0.", label=label, steps=steps, cfg=cfg), _step_cfg_patch(FIBO1_SAMPLING["base"]["steps"], FIBO1_SAMPLING["base"]["cfg"])))
+
+    refs = len(getattr(sd_model, "ref_latents", None) or ()) + (1 if getattr(sd_model, "ini_latent", None) is not None or getattr(p, "init_images", None) else 0)
+    if variant in ("edit", "edit-turbo"):
+        do_ref = bool(getattr(opts, "fibo1_do_reference", True)) if opts is not None else True
+        if refs and not do_ref:
+            items.append(AdviceItem("fibo1.ref_disabled", "warning", "Bria Fibo-Edit: an image to edit is attached while [FIBO Edit] Enable Reference is off: it runs plain img2img.", _opt_patch("fibo1_do_reference", True)))
+        elif do_ref and getattr(p, "init_images", None) and _is_num(strength := getattr(p, "denoising_strength", None)) and strength < 1.0:
+            items.append(AdviceItem("fibo1.denoise", "warning", Sentence("Bria Fibo-Edit edits from noise: Denoising strength {{strength}} keeps part of the input image's latent; set it to 1.0.", strength=strength), {"denoising_strength": {"value": 1.0}}))
+        limit = getattr(sd_model, "fibo1_max_references", FIBO1_MAX_REFERENCES)
+        if refs > limit == FIBO1_EDIT10_REFERENCES:
+            items.append(AdviceItem("fibo1.edit10_one_image", "warning", Sentence("Bria Fibo-Edit 1.0 edits one image: the other {{count}} attached are not used (Fibo-Edit 1.5 takes up to {{max}}).", count=refs - limit, max=FIBO1_MAX_REFERENCES), None))
+        elif refs > limit:
+            items.append(AdviceItem("fibo1.info", "info", Sentence("Bria Fibo-Edit supports at most {{max}} images to edit; {{count}} are attached.", max=limit, count=refs), None))
+        prompt = getattr(p, "prompt", None)
+        if isinstance(prompt, str) and prompt.strip():
+            parsed = parse_vgl_prompt(prompt)
+            if parsed is None or "edit_instruction" not in parsed:
+                items.append(AdviceItem("fibo1.info", "info", "Bria Fibo-Edit was trained on VGL JSON prompts with an \"edit_instruction\" field (the edited image's caption, then the instruction).", None))
+    return items
 
 
 def _sd3_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     """One-click patches to the detected release's model-card steps and CFG (backend.nn.sd3.SD3_SAMPLING)."""
 
-    from backend.nn.sd3 import SD3_SAMPLING, sd3_workflow_advice
+    sd_model = getattr(p, "sd_model", None)
+    if sd_model is None or not getattr(sd_model, "is_sd3_engine", False):
+        return []
 
-    rec = SD3_SAMPLING.get(getattr(getattr(p, "sd_model", None), "sd3_variant", None) or "sd3.5-large", SD3_SAMPLING["sd3.5-large"])
+    from backend.nn.sd3 import SD3_LABELS, SD3_SAMPLING
+
+    variant = getattr(sd_model, "sd3_variant", None) or "sd3.5-large"
+    label, rec = SD3_LABELS.get(variant, SD3_LABELS["sd3.5-large"]), SD3_SAMPLING.get(variant, SD3_SAMPLING["sd3.5-large"])
+    steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
     patch = _step_cfg_patch(rec["steps"], rec["cfg"])
-    return [AdviceItem(code="sd3.turbo_mismatch" if "distilled" in msg else "sd3.low_steps", severity="warning", message=msg, patch=dict(patch)) for msg in sd3_workflow_advice(p, opts=opts)]
+    if variant == "sd3.5-large-turbo":
+        if (_is_num(steps) and steps > 2 * rec["steps"]) or (_is_num(cfg) and cfg > 1.5):
+            return [AdviceItem("sd3.turbo_mismatch", "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the distilled checkpoint works best at {{rec_steps}} steps with CFG 1.0.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]), patch)]
+    elif _is_num(steps) and steps <= 12 and _is_num(cfg) and cfg <= 1.2:
+        return [AdviceItem("sd3.low_steps", "warning", Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled checkpoint needs ~{{rec_steps}} steps and CFG {{rec_cfg}}.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"], rec_cfg=rec["cfg"]), patch)]
+    return []
+
+
+def flux_tools_workflow_advice(p, *, opts=None) -> list:
+    """Non-blocking advice for FLUX.1 Fill / Depth / Canny: official Distilled CFG, steps, and Fill denoise."""
+
+    from backend.nn.flux_tools import RECIPES, tool_kind
+
+    sd_model = getattr(p, "sd_model", None)
+    channels_fn = getattr(sd_model, "flux_extra_channels", None)
+    if not callable(channels_fn):
+        return []
+    info = getattr(sd_model, "sd_checkpoint_info", None)
+    parts = [str(getattr(info, "filename", "") or getattr(info, "name", "") or "")]
+    for params in (getattr(p, "extra_network_data", None) or {}).get("lora", []) or []:
+        parts.extend(str(item) for item in getattr(params, "items", []) or [])
+    try:
+        kind = tool_kind(channels_fn(), " ".join(parts))
+    except Exception:  # noqa: BLE001 - advice never blocks a generation
+        return []
+    if kind is None:
+        return []
+
+    advice: list = []
+    cfg = getattr(p, "distilled_cfg_scale", None)
+    if kind in RECIPES and _is_num(cfg):
+        label, rec_cfg, rec_steps = RECIPES[kind]
+        if abs(float(cfg) - rec_cfg) > rec_cfg / 2:
+            advice.append(Sentence("{{label}} detected with Distilled CFG {{cfg}}: the official recipe is Distilled CFG {{rec_cfg}} with {{rec_steps}} steps.", label=label, cfg=cfg, rec_cfg=rec_cfg, rec_steps=rec_steps))
+    elif kind == "control" and _is_num(cfg) and cfg < 5:
+        advice.append(Sentence("FLUX.1 Depth / Canny detected with Distilled CFG {{cfg}}: the official recipe is 10 for Depth and 30 for Canny.", cfg=cfg))
+    if kind == "fill" and getattr(p, "init_images", None) and _is_num(strength := getattr(p, "denoising_strength", None)) and strength < 1.0:
+        advice.append(Sentence("FLUX.1 Fill inpaints from noise: Denoising strength {{strength}} keeps part of the masked area; the official setting is 1.0.", strength=strength))
+    return advice
+
+
+zimage_workflow_advice = _workflow_messages(_zimage_structured_advice)
+ernie_workflow_advice = _workflow_messages(_ernie_structured_advice)
+fibo_workflow_advice = _workflow_messages(_fibo_structured_advice)
+fibo1_workflow_advice = _workflow_messages(_fibo1_structured_advice)
+sd3_workflow_advice = _workflow_messages(_sd3_structured_advice)
 
 
 def _is_white_color(value: object) -> bool:

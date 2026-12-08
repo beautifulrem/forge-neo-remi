@@ -42,8 +42,6 @@ EDIT_PIPELINE_CLASS = "BriaFiboEditPipeline"
 
 FIBO1_TEXT_DIM = 2048  # SmolLM3-3B hidden size
 FIBO1_TEXT_STATES = 37  # SmolLM3's hidden states: the embeddings, 35 layer outputs, the normed last one
-FIBO1_SENSITIVE_PREFIXES: tuple[str, ...] = ("x_embedder.", "time_embed.", "norm_out.", "proj_out.", "context_embedder.")
-FIBO1_BLOCK_PREFIXES: tuple[str, ...] = ("transformer_blocks.", "single_transformer_blocks.")
 FIBO1_MAX_REFERENCES = 4  # Fibo-Edit 1.5 takes up to four images to edit
 FIBO1_EDIT10_REFERENCES = 1  # Fibo-Edit 1.0 reads only the first: on real weights a second one changes nothing
 FIBO1_REFERENCE_AREA = 1024  # a larger image to edit is scaled down to 1024 x 1024 pixels of area
@@ -516,46 +514,7 @@ FIBO1_LABELS = {"base": "Bria FIBO", "1.5": "Bria FIBO 1.5", "lite": "Bria Fibo-
 FIBO1_DISTILLED = ("1.5", "lite", "edit-turbo")  # CFG 1, few steps
 FIBO1_SAMPLING = {"base": {"steps": 30, "cfg": 5.0}, "1.5": {"steps": 6, "cfg": 1.0}, "lite": {"steps": 8, "cfg": 1.0}, "edit": {"steps": 30, "cfg": 5.0}, "edit-turbo": {"steps": 4, "cfg": 1.0}}
 
-
-def fibo1_workflow_advice(p, *, opts=None) -> list[str]:
-    """Non-blocking advice for the FIBO v1 family: the distilled (FIBO 1.5: 6 steps, Fibo-lite: 8,
-    Fibo-Edit 1.5 Turbo: 4, CFG 1) against the undistilled (30-50 steps, CFG 5), and the images to edit."""
-
-    sd_model = getattr(p, "sd_model", None)
-    if sd_model is None or not getattr(sd_model, "is_fibo1_engine", False):
-        return []
-
-    from backend.nn.fibo import parse_vgl_prompt
-    from remi.ui.sentence import Sentence
-
-    variant = getattr(sd_model, "fibo1_variant", None) or "base"
-    label, rec = FIBO1_LABELS.get(variant, FIBO1_LABELS["base"]), FIBO1_SAMPLING.get(variant, FIBO1_SAMPLING["base"])
-    steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
-    advice: list[str] = []
-    if variant in FIBO1_DISTILLED:
-        if (isinstance(steps, (int, float)) and steps > 2 * rec["steps"]) or (isinstance(cfg, (int, float)) and cfg > 1.5):
-            advice.append(Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the distilled checkpoint works best at {{rec_steps}} steps with CFG 1.0.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]))
-    elif isinstance(steps, (int, float)) and steps <= 12 and isinstance(cfg, (int, float)) and cfg <= 1.2:
-        advice.append(Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled checkpoint needs ~30-50 steps and CFG 5.0.", label=label, steps=steps, cfg=cfg))
-
-    refs = len(getattr(sd_model, "ref_latents", None) or ()) + (1 if getattr(sd_model, "ini_latent", None) is not None or getattr(p, "init_images", None) else 0)
-    if variant in ("edit", "edit-turbo"):
-        do_ref = bool(getattr(opts, "fibo1_do_reference", True)) if opts is not None else True
-        if refs and not do_ref:
-            advice.append("Bria Fibo-Edit: an image to edit is attached while [FIBO Edit] Enable Reference is off: it runs plain img2img.")
-        elif do_ref and getattr(p, "init_images", None) and isinstance(strength := getattr(p, "denoising_strength", None), (int, float)) and strength < 1.0:
-            advice.append(Sentence("Bria Fibo-Edit edits from noise: Denoising strength {{strength}} keeps part of the input image's latent; set it to 1.0.", strength=strength))
-        limit = getattr(sd_model, "fibo1_max_references", FIBO1_MAX_REFERENCES)
-        if refs > limit == FIBO1_EDIT10_REFERENCES:
-            advice.append(Sentence("Bria Fibo-Edit 1.0 edits one image: the other {{count}} attached are not used (Fibo-Edit 1.5 takes up to {{max}}).", count=refs - limit, max=FIBO1_MAX_REFERENCES))
-        elif refs > limit:
-            advice.append(Sentence("Bria Fibo-Edit supports at most {{max}} images to edit; {{count}} are attached.", max=limit, count=refs))
-        prompt = getattr(p, "prompt", None)
-        if isinstance(prompt, str) and prompt.strip():
-            parsed = parse_vgl_prompt(prompt)
-            if parsed is None or "edit_instruction" not in parsed:
-                advice.append("Bria Fibo-Edit was trained on VGL JSON prompts with an \"edit_instruction\" field (the edited image's caption, then the instruction).")
-    return advice
+from backend.nn.dit_advice import fibo1_workflow_advice as fibo1_workflow_advice  # noqa: E402
 
 
 # endregion

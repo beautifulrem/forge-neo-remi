@@ -3,7 +3,7 @@ from huggingface_guess import model_list
 
 from backend import memory_management
 from backend.diffusion_engine.base import ForgeDiffusionEngine
-from backend.text_processing.flux_engine import T5XXLEngine
+from backend.text_processing.engines import T5XXLEngine
 
 
 class Chroma(ForgeDiffusionEngine):

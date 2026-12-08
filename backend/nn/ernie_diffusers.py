@@ -14,7 +14,6 @@ Supports:
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 
 import torch
@@ -31,28 +30,6 @@ from backend.nn.anima_diffusers import (
 DIFFUSERS_CLASS = "ErnieImageTransformer2DModel"
 DIFFUSERS_PIPELINE_CLASS = "ErnieImagePipeline"
 ERNIE_LICENSE = "Apache-2.0"
-
-ERNIE_SENSITIVE_PREFIXES: tuple[str, ...] = (
-    "x_embedder.",
-    "text_proj.",
-    "time_proj.",
-    "time_embedding.",
-    "adaLN_modulation.",
-    "final_norm.",
-    "final_linear.",
-)
-
-ERNIE_INT8_LINEAR_SUFFIXES: tuple[str, ...] = (
-    ".self_attention.to_q.weight",
-    ".self_attention.to_k.weight",
-    ".self_attention.to_v.weight",
-    ".self_attention.to_out.0.weight",
-    ".mlp.gate_proj.weight",
-    ".mlp.up_proj.weight",
-    ".mlp.linear_fc2.weight",
-)
-
-_ERNIE_TURBO_RE = re.compile(r"(?:^|[-_ /])(?:turbo|distill(?:ed)?|8[-_]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
 
 
 def is_ernie_state_dict(state_dict: Mapping[str, torch.Tensor]) -> bool:
@@ -123,33 +100,7 @@ def fast_forward_ernie(dit, predictor, sigma, input_x, feature):
     return predictor.calculate_denoised(sigma, model_output.float(), input_x)
 
 
-def ernie_workflow_advice(p, *, opts=None) -> list[str]:
-    """Non-blocking workflow hints for ERNIE-Image (Base vs Turbo)."""
-
-    sd_model = getattr(p, "sd_model", None)
-    if sd_model is None or not (getattr(sd_model, "is_ernie_engine", False) or type(sd_model).__name__ == "ErnieImage"):
-        return []
-
-    from backend.nn.dit_registry import _prompt_and_checkpoint_names
-    from remi.ui.sentence import Sentence
-
-    ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
-    combined = " ".join([ckpt_name, *lora_names]).strip()
-    is_turbo = bool(combined and _ERNIE_TURBO_RE.search(combined))
-
-    advice: list[str] = []
-    steps = getattr(p, "steps", None)
-    cfg = getattr(p, "cfg_scale", None)
-    if is_turbo:
-        if (isinstance(steps, (int, float)) and steps >= 16) or (isinstance(cfg, (int, float)) and cfg > 1.5):
-            advice.append(
-                Sentence("ERNIE-Image Turbo detected with steps={{steps}}, cfg={{cfg}}: the distilled Turbo variant works best at ~8 steps with CFG 1.0.", steps=steps, cfg=cfg)
-            )
-    elif isinstance(steps, (int, float)) and steps <= 12 and isinstance(cfg, (int, float)) and cfg <= 1.2:
-        advice.append(
-            Sentence("ERNIE-Image Base (8B Apache-2.0) detected with steps={{steps}}, cfg={{cfg}}: undistilled Base typically needs ~28-50 steps with CFG 3.5-4.5.", steps=steps, cfg=cfg)
-        )
-    return advice
+from backend.nn.dit_advice import ernie_workflow_advice as ernie_workflow_advice  # noqa: E402
 
 
 # endregion

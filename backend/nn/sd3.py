@@ -45,9 +45,6 @@ SD3_SHIFT = 3.0  # every release's FlowMatchEulerDiscreteScheduler
 # Stability's sd3.5 reference (sd3_infer.py CONFIGS["sd3.5_medium"]["skip_layer_config"])
 SD3_SLG = {"layers": (7, 8, 9), "scale": 2.5, "start": 0.01, "end": 0.20}
 
-SD3_SENSITIVE_PREFIXES = ("x_embedder.", "t_embedder.", "y_embedder.", "context_embedder.", "final_layer.", "pos_embed")
-SD3_BLOCK_PREFIXES = ("joint_blocks.",)
-
 _NATIVE_MARKER = "joint_blocks.0.context_block.attn.qkv.weight"
 _DIFFUSERS_PIPELINE = "StableDiffusion3Pipeline"
 _DIFFUSERS_TRANSFORMER = "SD3Transformer2DModel"
@@ -131,9 +128,7 @@ def detect_sd3_variant(unet_config: Mapping[str, object], path: os.PathLike | st
 # region Diffusers conversion
 
 
-def swap_scale_shift(weight: torch.Tensor) -> torch.Tensor:
-    shift, scale = weight.chunk(2, dim=0)
-    return torch.cat([scale, shift], dim=0)
+from modules_forge.packages.comfy.utils import swap_scale_shift
 
 
 MMDIT_MAP_BASIC = {
@@ -364,27 +359,7 @@ def sd3_slg_post_cfg(layers, scale: float, sigma_start: float, sigma_end: float)
 
 # region Workflow advice
 
-
-def sd3_workflow_advice(p, *, opts=None) -> list[str]:
-    """Non-blocking advice: Large Turbo at 4 steps without CFG, the undistilled releases at their
-    model cards' step counts with CFG."""
-
-    sd_model = getattr(p, "sd_model", None)
-    if sd_model is None or not getattr(sd_model, "is_sd3_engine", False):
-        return []
-
-    from remi.ui.sentence import Sentence
-
-    variant = getattr(sd_model, "sd3_variant", None) or "sd3.5-large"
-    label, rec = SD3_LABELS.get(variant, SD3_LABELS["sd3.5-large"]), SD3_SAMPLING.get(variant, SD3_SAMPLING["sd3.5-large"])
-    steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
-    advice: list[str] = []
-    if variant == "sd3.5-large-turbo":
-        if (isinstance(steps, (int, float)) and steps > 2 * rec["steps"]) or (isinstance(cfg, (int, float)) and cfg > 1.5):
-            advice.append(Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the distilled checkpoint works best at {{rec_steps}} steps with CFG 1.0.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"]))
-    elif isinstance(steps, (int, float)) and steps <= 12 and isinstance(cfg, (int, float)) and cfg <= 1.2:
-        advice.append(Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: the undistilled checkpoint needs ~{{rec_steps}} steps and CFG {{rec_cfg}}.", label=label, steps=steps, cfg=cfg, rec_steps=rec["steps"], rec_cfg=rec["cfg"]))
-    return advice
+from backend.nn.dit_advice import sd3_workflow_advice as sd3_workflow_advice  # noqa: E402
 
 
 # endregion

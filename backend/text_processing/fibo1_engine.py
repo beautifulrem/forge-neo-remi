@@ -21,7 +21,7 @@ MAX_TOKENS = 3000  # the pipeline's max_sequence_length
 class Fibo1TextEngine(ComfyTextEngine):
     def __init__(self, text_encoder, tokenizer):
         self.text_encoder = SDClipModel(text_encoder, layer="all", layer_idx=None, special_tokens={"pad": PAD}, layer_norm_hidden_state=False)
-        self.tokenizer = SDTokenizer(tokenizer, pad_with_end=False, has_start_token=False, has_end_token=False, pad_to_max_length=False, max_length=MAX_TOKENS, min_length=1, pad_token=PAD)
+        self.tokenizer = SDTokenizer.unpadded(tokenizer, max_length=MAX_TOKENS, pad_token=PAD)
 
     def tokenize(self, texts: str | list[str]) -> list[int] | list[list[int]]:
         if isinstance(texts, str):

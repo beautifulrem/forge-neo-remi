@@ -11,7 +11,7 @@ from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.image_resize import resize_reference
 from backend.nn import krea2_edit
-from backend.text_processing.krea2_engine import Qwen3VL4BEngine
+from backend.text_processing.engines import Qwen3VL4BEngine
 from modules.shared import opts
 
 

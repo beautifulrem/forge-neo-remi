@@ -70,15 +70,11 @@ def is_diffusers_flux2_transformer(sd: Mapping[str, torch.Tensor]) -> bool:
     return "double_stream_modulation_img.linear.weight" in keys and "x_embedder.weight" in keys
 
 
-def _swap_scale_shift(weight: torch.Tensor) -> torch.Tensor:
-    scale, shift = weight.chunk(2, dim=0)
-    return torch.cat([shift, scale], dim=0)
-
-
 def convert_diffusers_flux2_transformer(sd: Mapping[str, torch.Tensor], output_prefix: str = "") -> dict[str, torch.Tensor]:
     """Diffusers ``Flux2Transformer2DModel`` -> BFL / Comfy FLUX.2 names. Q / K / V
     projections are fused back; quantization sidecars (``weight_scale``,
     ``input_scale``, ``comfy_quant``) follow their weight."""
+    from modules_forge.packages.comfy.utils import swap_scale_shift
 
     out: dict[str, torch.Tensor] = {}
     qkv_parts: dict[tuple[str, str], dict[int, torch.Tensor]] = {}
@@ -104,7 +100,7 @@ def convert_diffusers_flux2_transformer(sd: Mapping[str, torch.Tensor], output_p
             continue
         if key.startswith("norm_out.linear."):
             param = key[len("norm_out.linear.") :]
-            out[output_prefix + f"final_layer.adaLN_modulation.1.{param}"] = _swap_scale_shift(value) if param in ("weight", "bias") else value
+            out[output_prefix + f"final_layer.adaLN_modulation.1.{param}"] = swap_scale_shift(value) if param in ("weight", "bias") else value
             continue
         for old, new in _RENAMES:
             if key.startswith(old):

@@ -228,39 +228,4 @@ def tool_kind(channels: int, names: str = "") -> str | None:
     return None
 
 
-def _names(p) -> str:
-    parts = []
-    info = getattr(getattr(p, "sd_model", None), "sd_checkpoint_info", None)
-    parts.append(str(getattr(info, "filename", "") or getattr(info, "name", "") or ""))
-    for params in (getattr(p, "extra_network_data", None) or {}).get("lora", []) or []:
-        parts.extend(str(item) for item in getattr(params, "items", []) or [])
-    return " ".join(parts)
-
-
-def flux_tools_workflow_advice(p, *, opts=None) -> list:
-    """Non-blocking advice for FLUX.1 Fill / Depth / Canny: the official Distilled CFG and steps, and
-    Fill's denoising strength."""
-    sd_model = getattr(p, "sd_model", None)
-    channels_fn = getattr(sd_model, "flux_extra_channels", None)
-    if not callable(channels_fn):
-        return []
-    try:
-        kind = tool_kind(channels_fn(), _names(p))
-    except Exception:  # noqa: BLE001 - advice never blocks a generation
-        return []
-    if kind is None:
-        return []
-
-    from remi.ui.sentence import Sentence
-
-    advice: list = []
-    cfg = getattr(p, "distilled_cfg_scale", None)
-    if kind in RECIPES and isinstance(cfg, (int, float)):
-        label, rec_cfg, rec_steps = RECIPES[kind]
-        if abs(float(cfg) - rec_cfg) > rec_cfg / 2:
-            advice.append(Sentence("{{label}} detected with Distilled CFG {{cfg}}: the official recipe is Distilled CFG {{rec_cfg}} with {{rec_steps}} steps.", label=label, cfg=cfg, rec_cfg=rec_cfg, rec_steps=rec_steps))
-    elif kind == "control" and isinstance(cfg, (int, float)) and cfg < 5:
-        advice.append(Sentence("FLUX.1 Depth / Canny detected with Distilled CFG {{cfg}}: the official recipe is 10 for Depth and 30 for Canny.", cfg=cfg))
-    if kind == "fill" and getattr(p, "init_images", None) and isinstance(strength := getattr(p, "denoising_strength", None), (int, float)) and strength < 1.0:
-        advice.append(Sentence("FLUX.1 Fill inpaints from noise: Denoising strength {{strength}} keeps part of the masked area; the official setting is 1.0.", strength=strength))
-    return advice
+from backend.nn.dit_advice import flux_tools_workflow_advice as flux_tools_workflow_advice

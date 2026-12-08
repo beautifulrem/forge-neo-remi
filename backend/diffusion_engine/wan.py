@@ -5,7 +5,7 @@ from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.image_resize import adaptive_resize, resize_reference
-from backend.text_processing.wan_engine import UMT5XXLEngine
+from backend.text_processing.engines import UMT5XXLEngine
 from backend.utils import resize_to_batch_size
 
 # get_learned_conditioning is not called in the Refiner pass;

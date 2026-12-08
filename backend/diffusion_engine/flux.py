@@ -13,7 +13,7 @@ from backend.nn import flux_tools
 from backend.patcher.clip import CLIP
 from backend.patcher.unet import UnetPatcher
 from backend.patcher.vae import VAE
-from backend.text_processing.flux_engine import T5XXLEngine
+from backend.text_processing.engines import T5XXLEngine
 from backend.text_processing.sd_engine import ClipEngine
 
 

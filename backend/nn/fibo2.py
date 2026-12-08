@@ -44,31 +44,6 @@ FIBO2_TEXT_LAYERS: tuple[tuple[int, int, int], ...] = ((9, 20, 31), (5, 16, 27),
 DIFFUSERS_CLASS = "BriaFibo2Transformer2DModel"
 DIFFUSERS_PIPELINE_CLASSES = ("BriaFibo2Pipeline",)
 
-FIBO2_SENSITIVE_PREFIXES: tuple[str, ...] = (
-    "x_embedder.",
-    "t_embedder.",
-    "final_layer.",
-    "perceiver.latent_queries",
-    "perceiver.norm_out.",
-)
-
-# the linears ComfyUI's int8 ConvRot repack quantizes (adaLN modulation stays bf16)
-FIBO2_INT8_LINEAR_SUFFIXES: tuple[str, ...] = (
-    ".attention.qkv.weight",
-    ".attention.out.weight",
-    ".cross_attention.to_q.weight",
-    ".cross_attention.to_kv.weight",
-    ".cross_attention.to_out.weight",
-    ".self_attention.to_q.weight",
-    ".self_attention.to_kv.weight",
-    ".self_attention.to_out.weight",
-    ".feed_forward.w13.weight",
-    ".feed_forward.w2.weight",
-    ".ffn.w13.weight",
-    ".ffn.w2.weight",
-)
-FIBO2_BLOCK_PREFIXES: tuple[str, ...] = ("layers.", "noise_refiner.", "perceiver.layers.")
-
 from backend.nn._cache import ROPE_CACHE_MAX as _ROPE_CACHE_MAX
 from backend.nn._cache import has_online_hooks, lru_get, lru_put, tensor_token, weakref_lru_get, weakref_lru_put
 from backend.nn._cache import tensor_version as _tensor_version

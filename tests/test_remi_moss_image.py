@@ -128,7 +128,7 @@ def text_engine(tmp_path_factory):
     from transformers import Qwen2TokenizerFast
 
     from backend.huggingface import Token, compare_sha256, decompress, sha256
-    from backend.text_processing.moss_image_engine import Qwen359BEngine
+    from backend.text_processing.engines import Qwen359BEngine
 
     tokenizer_dir = REPO / "tokenizer"
     if not (tokenizer_dir / "tokenizer.json").is_file():

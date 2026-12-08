@@ -251,11 +251,11 @@ def model_lora_keys_unet(model, key_map=None):
             if k.endswith(".weight") and ".linear1." in k:
                 key_map["{}".format(k.replace(".linear1.weight", ".linear1_qkv"))] = (k, (0, 0, hidden_size * 3))
 
-    if "qwen-image-2.1" in _model_name:  # Remi: Qwen-Image-2.1 (bidirectional fused/unfused MLP + all trainer prefixes)
-        from backend.nn.qwen21_diffusers import qwen21_lora_key_map
+    from backend.nn.dit_registry import lora_key_map_for_model
 
-        key_map.update(qwen21_lora_key_map(sd))
-    elif "qwen" in _model_name:
+    key_map.update(lora_key_map_for_model(model, sd))
+
+    if "qwen" in _model_name and "qwen-image-2.1" not in _model_name:
         for k in sdk:
             if k.startswith("diffusion_model.") and k.endswith(".weight"):  # QwenImage lora format
                 key_lora = k[len("diffusion_model.") : -len(".weight")]
@@ -264,16 +264,6 @@ def model_lora_keys_unet(model, key_map=None):
                 # Support transformer prefix format
                 key_map["transformer.{}".format(key_lora)] = k
                 key_map["lycoris_{}".format(key_lora.replace(".", "_"))] = k  # SimpleTuner lycoris format
-
-    if "moss" in _model_name:
-        from backend.nn.moss_diffusers import moss_lora_key_map
-
-        key_map.update(moss_lora_key_map(sd))
-
-    if "lumina" in _model_name or "z-image" in _model_name:
-        from backend.nn.zimage_diffusers import zimage_lora_key_map
-
-        key_map.update(zimage_lora_key_map(sd))
 
     if "anima" in _model_name:
         # Anima LoRAs come from several trainers: ComfyUI / diffusion-pipe
@@ -288,27 +278,6 @@ def model_lora_keys_unet(model, key_map=None):
                 key_map["lycoris_{}".format(key_lora.replace(".", "_"))] = k
                 key_map["lora_transformer_{}".format(key_lora.replace(".", "_"))] = k
                 key_map[key_lora] = k
-
-    if "ernie" in _model_name:
-        for k in sdk:
-            if k.startswith("diffusion_model.") and k.endswith(".weight"):
-                key_lora = k[len("diffusion_model.") : -len(".weight")]
-                key_map["transformer.{}".format(key_lora)] = k
-
-    if "krea-2" in _model_name:
-        from backend.nn.krea_diffusers import krea2_lora_key_map
-
-        key_map.update(krea2_lora_key_map(sd))
-
-    if getattr(model.diffusion_model, "is_fibo1", False):  # Remi: Bria FIBO v1 family (diffusers names: PEFT / diffusers / kohya / OneTrainer prefixes)
-        from backend.nn.fibo import fibo_lora_key_map
-
-        key_map.update(fibo_lora_key_map(sd))
-
-    if "flux.3" in _model_name:  # Remi: FLUX.3 Image Klein (native, Diffusers / PEFT, fused-qkv slices)
-        from backend.nn.flux3_diffusers import flux3_lora_key_map
-
-        key_map.update(flux3_lora_key_map(sd))
 
     if "stable-diffusion-3" in _model_name:  # Remi: SD3 / 3.5 (Diffusers / PEFT, OneTrainer, LyCORIS; fused-qkv slices)
         from backend.nn.sd3 import sd3_lora_key_map

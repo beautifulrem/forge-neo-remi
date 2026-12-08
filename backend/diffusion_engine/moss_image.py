@@ -10,7 +10,7 @@ from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.image_resize import resize_reference
-from backend.text_processing.moss_image_engine import Qwen359BEngine
+from backend.text_processing.engines import Qwen359BEngine
 from modules.shared import opts
 
 REFERENCE_METHODS = {
