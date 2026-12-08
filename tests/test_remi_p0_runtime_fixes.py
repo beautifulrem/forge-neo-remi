@@ -800,7 +800,9 @@ def test_batch_11a_sysinfo_queue_fingerprint_net_and_reliability_fixes(tmp_path:
     monkeypatch.setattr(os, "walk", lambda p, *a, **kw: (walked.append(str(p)), orig_walk(p, *a, **kw))[1])
     secret = tmp_path / "secret.txt"
     secret.write_text("top-secret", encoding="utf-8")
-    assert fp._prompt_lora_identities(f"<lora:/:1> <lora:{secret}:1>") == f"/@,{secret}@"
+    assert fp._resolve_lora_identity(str(secret)) == ""
+    assert fp._resolve_lora_identity(str(tmp_path)) == ""
+    assert fp._prompt_lora_identities("<lora:/:1> <lora:../secret.txt:1>") == "../secret.txt@,/@"
     assert walked == []
     root = tmp_path / "root"
     root.mkdir()
