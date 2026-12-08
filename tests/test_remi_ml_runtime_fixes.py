@@ -1156,11 +1156,11 @@ def test_torch_chunk_gated_delta_rule_solve_triangular_matches_reference_loop():
         ref_state = ref_state * gf[:, :, i, -1, None, None].exp() + (ki * (gf[:, :, i, -1, None] - gf[:, :, i]).exp()[..., None]).transpose(-1, -2) @ vn
     ref_out = ref_out.reshape(1, 2, -1, 16)[:, :, :70].transpose(1, 2).contiguous()
 
-    torch.testing.assert_close(out, ref_out, atol=1e-5, rtol=1e-5)
-    torch.testing.assert_close(state, ref_state, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(out, ref_out, atol=0.0, rtol=0.0)
+    torch.testing.assert_close(state, ref_state, atol=0.0, rtol=0.0)
 
 
-def test_tiled_scale_multidim_vectorized_feather_matches_loop():
+def test_tiled_scale_multidim_feather_preserves_baseline_output():
     from backend.patcher.vae import tiled_scale_multidim
 
     gen = torch.Generator().manual_seed(9)
@@ -1415,4 +1415,154 @@ def test_load_models_gpu_skips_detach_bounce_for_already_loaded_patcher(monkeypa
         assert detach_calls == []
     finally:
         memory_management.current_loaded_models[:] = orig_loaded
+
+
+def test_wan_vae_encode_and_encode_tiled_handle_4d_and_5d_inputs(monkeypatch):
+    from backend.patcher.vae import VAE
+
+    seen_shapes: list[tuple[int, ...]] = []
+
+    class _FakeWanModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.config = SimpleNamespace(z_dim=16)
+            self.decoder = SimpleNamespace(head=[SimpleNamespace(out_channels=3)])
+            self.dummy = torch.nn.Parameter(torch.zeros(1))
+
+        def encode(self, x: torch.Tensor) -> torch.Tensor:
+            seen_shapes.append(tuple(x.shape))
+            b, _c, t, h, w = x.shape
+            t_out = max(1, (t + 3) // 4)
+            return torch.full((b, 16, t_out, h // 8, w // 8), float(t), dtype=torch.float32)
+
+    monkeypatch.setattr(memory_management, "load_models_gpu", lambda *a, **kw: None)
+    monkeypatch.setattr(memory_management, "get_free_memory", lambda *_a, **_kw: 8 * 1024**3)
+    monkeypatch.setattr(memory_management, "vae_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(memory_management, "vae_offload_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(memory_management, "intermediate_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(memory_management, "VAE_ALWAYS_TILED", False)
+
+    vae = VAE(model=_FakeWanModel(), device=torch.device("cpu"), dtype=torch.float32, is_wan=True)
+
+    # 4D single image [1, H, W, C] and 4D multi-frame video [T=5, H, W, C] -> [1, 3, T, H, W]
+    for frames in (1, 5):
+        seen_shapes.clear()
+        inp = torch.rand(frames, 16, 16, 3)
+        out_direct = vae.encode(inp)
+        out_tiled = vae.encode_tiled(inp, tile_x=16, tile_y=16, overlap=8)
+        assert seen_shapes == [(1, 3, frames, 16, 16), (1, 3, frames, 16, 16)]
+        assert out_direct.shape == out_tiled.shape == (1, 16, (frames + 3) // 4, 2, 2)
+        torch.testing.assert_close(out_direct, out_tiled, atol=0.0, rtol=0.0)
+
+    # 5D batched video [B=2, T=5, H, W, C] -> [2, 3, 5, H, W] (previously crashed with 6D in encode_tiled)
+    seen_shapes.clear()
+    inp_5d = torch.rand(2, 5, 16, 16, 3)
+    out_5d_direct = vae.encode(inp_5d)
+    out_5d_tiled = vae.encode_tiled(inp_5d, tile_x=16, tile_y=16, overlap=8)
+    assert out_5d_direct.shape == out_5d_tiled.shape == (2, 16, 2, 2, 2)
+    assert seen_shapes[0] == (2, 3, 5, 16, 16)
+    assert seen_shapes[1:] == [(1, 3, 5, 16, 16), (1, 3, 5, 16, 16)]
+    torch.testing.assert_close(out_5d_direct, out_5d_tiled, atol=0.0, rtol=0.0)
+
+
+def test_shared_quantization_serialization_and_mixed_precision_roundtrip(tmp_path):
+    import json
+
+    from safetensors.torch import load_file, save_file
+
+    from backend import operations_mixed_precision as omp
+    from backend.state_dict import encode_comfy_quant
+
+    conf = {"format": "float8_e4m3fn", "full_precision_matrix_mult": False}
+    encoded = encode_comfy_quant(conf)
+    expected = torch.tensor(list(json.dumps(conf).encode("utf-8")), dtype=torch.uint8)
+    assert encoded.dtype == torch.uint8 and encoded.is_contiguous()
+    assert torch.equal(encoded, expected)
+
+    sf_path = tmp_path / "quant.safetensors"
+    save_file({"layer.comfy_quant": encoded}, str(sf_path))
+    assert torch.equal(load_file(str(sf_path))["layer.comfy_quant"], expected)
+
+    ops = omp.mixed_precision_ops(compute_dtype=torch.bfloat16, full_precision_mm=True, disabled=[])
+    for fmt, qdata, scale, extra_conf in (
+        ("float8_e4m3fn", torch.randn(4, 8).to(torch.float8_e4m3fn), torch.tensor(0.25, dtype=torch.float32), {}),
+        ("float8_e4m3fn_rowwise", torch.randn(4, 8).to(torch.float8_e4m3fn), torch.full((4, 1), 0.5, dtype=torch.float32), {}),
+        ("int8_tensorwise", torch.randint(-100, 100, (4, 8), dtype=torch.int8), torch.tensor(0.125, dtype=torch.float32), {"convrot": True, "convrot_groupsize": 4}),
+    ):
+        src = ops.Linear(8, 4, bias=True, device="cpu", dtype=torch.bfloat16)
+        raw_sd = {
+            "weight": qdata.clone(),
+            "weight_scale": scale.clone(),
+            "bias": torch.zeros(4, dtype=torch.bfloat16),
+            "comfy_quant": encode_comfy_quant({"format": fmt, **extra_conf}),
+        }
+        src.load_state_dict(raw_sd, strict=True)
+        dumped = src.state_dict()
+        assert json.loads(dumped["comfy_quant"].numpy().tobytes())["format"] == fmt
+
+        dst = ops.Linear(8, 4, bias=True, device="cpu", dtype=torch.bfloat16)
+        dst.load_state_dict(dict(dumped), strict=True)
+        x = torch.randn(2, 8, dtype=torch.bfloat16)
+        with torch.inference_mode():
+            torch.testing.assert_close(src(x), dst(x), atol=0.0, rtol=0.0)
+
+    emb_src = ops.Embedding(6, 4)
+    emb_sd = {
+        "weight": torch.randint(-64, 64, (6, 4), dtype=torch.int8),
+        "weight_scale": torch.tensor(0.25, dtype=torch.float32),
+        "comfy_quant": encode_comfy_quant({"format": "int8_tensorwise"}),
+    }
+    emb_src.load_state_dict(emb_sd, strict=True)
+    emb_dumped = emb_src.state_dict()
+    emb_dst = ops.Embedding(6, 4)
+    emb_dst.load_state_dict(dict(emb_dumped), strict=True)
+    idx = torch.tensor([0, 3, 5], dtype=torch.long)
+    with torch.inference_mode():
+        torch.testing.assert_close(emb_src(idx), emb_dst(idx), atol=0.0, rtol=0.0)
+
+
+def test_model_patch_lifecycle_clone_swap_repatch_and_parent_gc(monkeypatch):
+    from backend.patcher.base import ModelPatcher
+
+    net = torch.nn.Linear(4, 4, bias=False)
+    torch.nn.init.ones_(net.weight)
+    parent = ModelPatcher(net, load_device=torch.device("cpu"), offload_device=torch.device("cpu"), size=64)
+
+    orig_loaded = list(memory_management.current_loaded_models)
+    try:
+        memory_management.current_loaded_models.clear()
+        # 1. Re-calling load_models_gpu on an already-loaded patcher after add_patches still applies the new patch.
+        memory_management.load_models_gpu([parent])
+        delta = torch.full((4, 4), 2.0)
+        parent.add_patches({"weight": ("diff", (delta,))}, strength_patch=1.0)
+        memory_management.load_models_gpu([parent])
+        torch.testing.assert_close(net.weight.detach(), torch.full((4, 4), 3.0))
+
+        # 2. Swapping from a loaded clone back to parent still detaches the superseded clone.
+        clone = parent.clone()
+        clone_detached: list[bool] = []
+        orig_clone_detach = clone.detach
+        monkeypatch.setattr(clone, "detach", lambda unpatch_all=True: (clone_detached.append(unpatch_all), orig_clone_detach(unpatch_all=unpatch_all))[1])
+        memory_management.load_models_gpu([clone])
+        memory_management.load_models_gpu([parent])
+        assert clone_detached == [False]
+        del clone
+    finally:
+        memory_management.unload_all_models()
+        memory_management.current_loaded_models[:] = orig_loaded
+
+    # 3. Weights pinned via a clone are unpinned once the root parent is garbage collected.
+    unpinned_keys: list[str] = []
+    monkeypatch.setattr(memory_management, "pin_memory", lambda _t: True)
+    monkeypatch.setattr(memory_management, "unpin_memory", lambda _t: unpinned_keys.append("unpinned"))
+    root = ModelPatcher(torch.nn.Linear(2, 2, bias=False), load_device=torch.device("cpu"), offload_device=torch.device("cpu"), size=16)
+    child = root.clone()
+    child.pin_weight_to_device("weight")
+    del child
+    gc.collect()
+    assert unpinned_keys == []
+    del root
+    gc.collect()
+    assert unpinned_keys == ["unpinned"]
+
 

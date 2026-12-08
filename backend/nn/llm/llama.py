@@ -745,13 +745,16 @@ def torch_chunk_gated_delta_rule(query, key, value, g, beta, chunk_size=64, init
 
     g = g.cumsum(dim=-1)
     decay_mask = ((g.unsqueeze(-1) - g.unsqueeze(-2)).tril().exp().float()).tril()
-    eye = torch.eye(chunk_size, dtype=query.dtype, device=query.device)
-    attn = ((k_beta @ key.transpose(-1, -2)) * decay_mask).masked_fill(mask, 0)
-    attn = torch.linalg.solve_triangular(eye + attn, eye.expand_as(attn), upper=False, unitriangular=True)
+    attn = -((k_beta @ key.transpose(-1, -2)) * decay_mask).masked_fill(mask, 0)
+    for i in range(1, chunk_size):
+        row = attn[..., i, :i].clone()
+        sub = attn[..., :i, :i].clone()
+        attn[..., i, :i] = row + (row.unsqueeze(-1) * sub).sum(-2)
+    attn = attn + torch.eye(chunk_size, dtype=attn.dtype, device=attn.device)
     value = attn @ v_beta
     k_cumdecay = attn @ (k_beta * g.exp().unsqueeze(-1))
-    last_recurrent_state = torch.zeros(batch_size, num_heads, k_head_dim, v_head_dim, dtype=value.dtype, device=value.device) if initial_state is None else initial_state.to(value)
-    core_attn_out = torch.empty_like(value)
+    last_recurrent_state = torch.zeros(batch_size, num_heads, k_head_dim, v_head_dim).to(value) if initial_state is None else initial_state.to(value)
+    core_attn_out = torch.zeros_like(value)
     mask = torch.triu(torch.ones(chunk_size, chunk_size, dtype=torch.bool, device=query.device), diagonal=1)
 
     for i in range(0, total_sequence_length // chunk_size):

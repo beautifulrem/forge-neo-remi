@@ -69,13 +69,12 @@ def tiled_scale_multidim(samples, function, tile=(64, 64), overlap=8, upscale_am
 
             for d in range(2, dims + 2):
                 feather = round(get_scale(d - 2, overlap[d - 2]))
-                if feather <= 0 or feather >= mask.shape[d]:
+                if feather >= mask.shape[d]:
                     continue
-                ramp = torch.arange(1, feather + 1, device=mask.device, dtype=mask.dtype) / feather
-                view_shape = [1] * mask.ndim
-                view_shape[d] = feather
-                mask.narrow(d, 0, feather).mul_(ramp.view(view_shape))
-                mask.narrow(d, mask.shape[d] - feather, feather).mul_(ramp.flip(0).view(view_shape))
+                for t in range(feather):
+                    a = (t + 1) / feather
+                    mask.narrow(d, t, 1).mul_(a)
+                    mask.narrow(d, mask.shape[d] - 1 - t, 1).mul_(a)
 
             o = out
             o_d = out_div
