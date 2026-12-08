@@ -10,9 +10,10 @@ from pathlib import Path
 import pytest
 from PIL import Image, PngImagePlugin
 
-from remi.files import FileError, FileStore, clean_name, connect, snap_width, sniff, transaction
+from remi.files import FileError, FileStore, clean_name, snap_width, sniff
 from remi.networks import NetworkEntry, NetworkIndex
 from remi.server.testing import server_app
+from remi.sqlite_util import connect, transaction
 
 
 def png(size=(64, 48), color=(10, 20, 30), text=None):
@@ -862,7 +863,7 @@ def test_network_previews_and_refresh(server, networks):
 
 
 def test_previews_are_converted_and_downscaled(tmp_path):
-    from remi.networks import PREVIEW_SIZE, preview_image
+    from remi.network_files import PREVIEW_SIZE, preview_image
 
     cmyk = preview_image(Image.new("CMYK", (3000, 1500)))
     assert cmyk.mode == "RGB" and cmyk.size == (PREVIEW_SIZE, PREVIEW_SIZE // 2)
@@ -974,7 +975,7 @@ def test_a_claimed_output_takes_its_files_time(tmp_path):
 
 
 def test_a_cursor_too_long_for_int_starts_at_the_first_page():
-    from remi.files import decode_offset, encode_cursor
+    from remi.sqlite_util import decode_offset, encode_cursor
 
     assert decode_offset(encode_cursor("1" * 5000)) == 0
 
@@ -1144,7 +1145,7 @@ def test_filestore_skips_redundant_ddl_and_cleans_thumbnail_tmp_and_upload_on_er
     import io
     import sqlite3
 
-    from remi.files import encode_cursor
+    from remi.sqlite_util import encode_cursor
 
     store = FileStore(tmp_path / "files")
     out = store.save_output_image(Image.new("RGB", (16, 16)), "hello")

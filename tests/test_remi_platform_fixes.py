@@ -185,20 +185,20 @@ class _FakePath:
     ],
 )
 def test_readonly_uri_has_an_empty_authority(monkeypatch, as_uri, expected):
-    from remi import files, sqlite_util
+    from remi import sqlite_util
 
     monkeypatch.setattr(sqlite_util, "Path", _FakePath(as_uri))
-    assert files.readonly_uri("x.db") == expected
+    assert sqlite_util.readonly_uri("x.db") == expected
 
 
 def test_readonly_uri_opens_a_real_database(tmp_path):
     import sqlite3
 
-    from remi import files
+    from remi import sqlite_util
 
     path = tmp_path / "a b#.db"
     sqlite3.connect(path).close()
-    sqlite3.connect(files.readonly_uri(path), uri=True).close()
+    sqlite3.connect(sqlite_util.readonly_uri(path), uri=True).close()
 
 
 def test_worker_child_runs_in_utf8_mode(monkeypatch):

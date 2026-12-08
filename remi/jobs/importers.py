@@ -238,7 +238,7 @@ def _array_class() -> type:
             dtype = _plain_dtype(dtype)
             if version != 1 or not isinstance(data, bytes) or any(size < 0 for size in shape) or math.prod(shape) * dtype.itemsize != len(data):
                 raise pickle.UnpicklingError(f"the numpy array data does not fit its shape {shape}"[:200])
-            np.ndarray.__setstate__(self, (version, shape, dtype, np.bool(fortran), data))
+            cast(Any, np.ndarray).__setstate__(self, (version, shape, dtype, bool(fortran), data))
 
     return ndarray
 

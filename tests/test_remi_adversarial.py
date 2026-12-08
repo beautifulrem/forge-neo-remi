@@ -612,7 +612,7 @@ def test_filestore_blocks_symlink_swap_across_all_consuming_routes(webui, tmp_pa
 
 
 def test_compare_preserves_non_finite_infotext_and_lora_weights_as_strings(webui, tmp_path):
-    from remi.library import diff_parameters
+    from remi.compare import diff_parameters
 
     infotext_a = "cat <lora:style:inf> <lora:x:nan> <lora:neg_inf:-inf>\nSteps: 20, CFG scale: inf, Model: Infinity, Seed: 1e999, CustomVal: nan"
     infotext_b = "cat\nSteps: 20"
