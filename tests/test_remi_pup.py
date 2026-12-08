@@ -1079,4 +1079,36 @@ def test_a_local_upsample_reads_the_interrupt_flag_of_the_webui_by_default(tmp_p
     assert result.prompt == "A detailed fox." and calls[-1]["should_stop"]() is False
 
 
+def test_prepare_reference_images_caps_data_uri_before_b64decode_and_closes_converted_pil(monkeypatch):
+    import base64
+
+    from remi import files as remi_files
+
+    monkeypatch.setattr(remi_files, "DEFAULT_MAX_UPLOAD", 16)
+    decoded = []
+    monkeypatch.setattr(base64, "b64decode", lambda *a, **k: decoded.append(1) or b"")
+    with pytest.raises(TranslationError) as err:
+        pup.prepare_reference_images(["data:image/png;base64," + ("A" * 64)])
+    assert err.value.status == 413
+    assert decoded == []
+
+    # Converting a grayscale/palette image closes the intermediate resized PIL image.
+    closed: list[str] = []
+    orig_close = Image.Image.close
+
+    def track_close(self):
+        closed.append(self.mode)
+        orig_close(self)
+
+    monkeypatch.setattr(Image.Image, "close", track_close)
+    with Image.new("L", (16, 16), 128) as gray:
+        uri, out_img = pup._encode_pil_to_data_uri(gray, 1)
+        try:
+            assert uri.startswith("data:image/jpeg;base64,")
+            assert out_img.mode == "RGB"
+            assert "L" in closed
+        finally:
+            out_img.close()
+
+
 # endregion

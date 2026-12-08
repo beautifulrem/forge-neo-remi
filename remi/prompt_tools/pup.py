@@ -329,17 +329,13 @@ def _encode_pil_to_data_uri(img: Image.Image, num_references: int) -> tuple[str,
     target_w, target_h = flux3_layout.reference_size(max(1, w), max(1, h), max(1, num_references))
     resized = img.resize((target_w, target_h), Image.Resampling.LANCZOS) if (w, h) != (target_w, target_h) else img.copy()
     has_alpha = resized.mode in ("RGBA", "LA") or (resized.mode == "P" and "transparency" in resized.info)
+    target_mode, fmt, mime, save_kw = ("RGBA", "PNG", "image/png", {"optimize": True}) if has_alpha else ("RGB", "JPEG", "image/jpeg", {"quality": 90})
+    if resized.mode != target_mode:
+        converted = resized.convert(target_mode)
+        resized.close()
+        resized = converted
     buf = io.BytesIO()
-    if has_alpha:
-        if resized.mode != "RGBA":
-            resized = resized.convert("RGBA")
-        resized.save(buf, format="PNG", optimize=True)
-        mime = "image/png"
-    else:
-        if resized.mode != "RGB":
-            resized = resized.convert("RGB")
-        resized.save(buf, format="JPEG", quality=90)
-        mime = "image/jpeg"
+    resized.save(buf, format=fmt, **save_kw)
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     return f"data:{mime};base64,{b64}", resized
 
@@ -408,8 +404,13 @@ def prepare_reference_images(
                     if ";base64," not in text:
                         data_uris.append(text)
                         continue
+                    b64_payload = text.split(";base64,", 1)[1]
+                    from remi.files import DEFAULT_MAX_UPLOAD
+
+                    if len(b64_payload) > (DEFAULT_MAX_UPLOAD * 4) // 3 + 8:
+                        raise TranslationError(Sentence("reference_images[{{index}}] exceeds the maximum size", index=idx), 413)
                     try:
-                        raw_bytes = base64.b64decode(text.split(";base64,", 1)[1])
+                        raw_bytes = base64.b64decode(b64_payload)
                         uri, resized = _open_and_encode_reference(io.BytesIO(raw_bytes), idx, num_refs, error_param="reference_images")
                     except TranslationError as err:
                         if err.status == 413:

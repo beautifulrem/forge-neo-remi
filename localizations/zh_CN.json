@@ -1198,6 +1198,7 @@
   "the prompt is too long for upsampling": "提示词过长，无法扩写",
   "prompt upsampling needs either an OpenAI-compatible VLM endpoint (llama.cpp / Ollama / MLX-LM / vLLM / cloud) or local_model_path": "提示词扩写需要 OpenAI 兼容的 VLM 接口（llama.cpp / Ollama / MLX-LM / vLLM / 云服务）或本地模型路径（local_model_path）",
   "reference_images[{{index}}] is too large ({{width}}×{{height}})": "reference_images[{{index}}] 的图像过大（{{width}}×{{height}}）",
+  "reference_images[{{index}}] exceeds the maximum size": "reference_images[{{index}}] 超出大小上限",
   "must be text": "必须是文本",
   "a favorite must be at most {{maximum}} characters": "收藏内容不能超过 {{maximum}} 个字符",
   "a prompt must be at most {{maximum}} characters": "提示词不能超过 {{maximum}} 个字符",

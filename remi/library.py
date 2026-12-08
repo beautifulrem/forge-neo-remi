@@ -43,11 +43,11 @@ CATEGORIES = ("txt2img", "img2img", "extras", "grids", "saved", "other")
 MAX_ZIP_FILES = 2000
 EXPORT_MAX_AGE = 3600.0
 MAX_SCAN_ROUNDS = 10
+"""pages of rows :meth:`GalleryIndex.list` reads past missing files before it
+returns a short page (with a cursor to go on)"""
 MISSING_DIRS_TTL = 10.0
 """seconds :meth:`GalleryIndex._missing_roots` trusts its last look at the
 output folders (a drive that comes back shows up within this time)"""
-"""pages of rows :meth:`GalleryIndex.list` reads past missing files before it
-returns a short page (with a cursor to go on)"""
 
 # Output folder options per category (``modules.shared_options``), most specific first
 CATEGORY_FOLDERS: tuple[tuple[str, tuple[str, ...]], ...] = (

@@ -117,7 +117,12 @@ class CheckpointHasher:
             if self._state["running"]:
                 raise Refused(Sentence("the checkpoints are being hashed already"))
             self._state = {"running": True, "done": 0, "total": len(checkpoints), "failed": [], "current": [], "finished_at": None}
-        threading.Thread(target=self._run, args=(checkpoints, threads), name="remi-checkpoint-hashes", daemon=True).start()
+        try:
+            threading.Thread(target=self._run, args=(checkpoints, threads), name="remi-checkpoint-hashes", daemon=True).start()
+        except BaseException:
+            with self._lock:
+                self._state["running"] = False
+            raise
         return self.status()
 
     def _hash(self, checkpoint: Any) -> None:

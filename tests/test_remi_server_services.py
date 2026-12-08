@@ -325,3 +325,18 @@ def test_a_pipelines_upsample_stage_keeps_local_model_paths_off_under_hide_ui_di
     with pytest.raises(TranslationError, match="hide-ui-dir-config") as refused:
         services.chains.upsampler(stage, None, [])
     assert refused.value.status == 403 and refused.value.message.template == "local_model_path is disabled under --hide-ui-dir-config"
+
+
+def test_checkpoint_hasher_resets_running_flag_when_thread_start_fails(monkeypatch):
+    import threading
+
+    from remi.server.routes.admin import CheckpointHasher
+
+    def boom(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", boom)
+    hasher = CheckpointHasher()
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        hasher.start(1, checkpoints=[])
+    assert hasher.status()["running"] is False
