@@ -1088,6 +1088,7 @@
   "tab is one of {{tabs}}": "tab 须为 {{tabs}} 之一",
   "task: expected a task name": "task：应为任务名称",
   "the action needs a {{name}} string": "此动作需要字符串 {{name}}",
+  "this action needs the server's file store": "此动作需要服务器的文件存储",
   "the text has a broken character (an unpaired surrogate)": "文本含有损坏的字符（未配对的代理项）",
   "the upload is not an image": "上传的文件不是图像",
   "unknown UI preset {{preset}} (one of {{choices}})": "未知的界面预设 {{preset}}（可选：{{choices}}）",
