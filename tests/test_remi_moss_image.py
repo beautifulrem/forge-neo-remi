@@ -1450,3 +1450,56 @@ def test_moss_edit_hq_v5_charref_vision_only_kv_cache_strength_and_negative_visi
     assert dynamic_args.moss_kv_cache is True and dynamic_args.moss_ref_strength == pytest.approx(1.0)
     assert engine._last_vision_images == []
 
+
+def test_moss_layout_json_comments_hex_palette_and_pup_layout_mode(monkeypatch):
+    """1. comments.strip_comments must preserve #HEX palette codes & URLs inside MOSS Layout JSON
+    prompts while still stripping # / // / /* */ comments on trailing extra lines & plain prompts.
+    2. Prompt Upsampler (PUP) supports official MOSS Layout JSON mode on family='moss', mode='t2i_bbox'."""
+    import json
+
+    from modules import shared as mod_shared
+    from modules.processing_scripts import comments
+    from remi.prompt_tools import pup
+
+    monkeypatch.setattr(mod_shared, "opts", SimpleNamespace(enable_prompt_comments=True))
+
+    layout_json = json.dumps(
+        {
+            "summary": {"caption": "Neon street poster", "palette": ["#1E293B", "#F59E0B"], "canvas": "single"},
+            "items": [{"label": "text", "caption": "url banner", "text": "https://moss.cn", "bbox": [-100, -200, 100, 200], "palette": ["#FF00AA"]}],
+            "bbox_coord_space": "abs_centralized",
+            "bbox_format": "yxyx",
+        }
+    )
+    # Leading JSON object preserves #HEX and https:// verbatim
+    assert comments.strip_comments(layout_json) == layout_json
+    # Trailing comment after closing brace is stripped cleanly while JSON + LoRA stay intact
+    with_lora_and_comment = f"{layout_json}\n<lora:moss_turbo:1> # fast 8-step\n/* block note */"
+    cleaned = comments.strip_comments(with_lora_and_comment)
+    assert cleaned.startswith(layout_json) and "<lora:moss_turbo:1>" in cleaned and "fast 8-step" not in cleaned and "block note" not in cleaned
+    # Plain prompts retain standard comment stripping
+    assert comments.strip_comments("a red fox # remove me\nnext // gone") == "a red fox\nnext"
+
+    # PUP MOSS Layout JSON system prompt + post-processing (paren escaping + layout_rows extraction)
+    sys_prompt = pup.get_pup_system_prompt("moss", "t2i_bbox")
+    assert "abs_centralized" in sys_prompt and "yxyx" in sys_prompt and "palette" in sys_prompt
+    assert pup.get_pup_system_prompt("moss", "t2i") == pup.MOSS_T2I_PROMPT
+    assert pup.get_pup_system_prompt("moss", "i2i") == pup.MOSS_I2I_PROMPT
+
+    raw_vlm_json = json.dumps(
+        {
+            "summary": {"caption": "Studio shot (warm)", "palette": ["#1E293B"]},
+            "items": [{"label": "object", "caption": "ceramic mug (matte)", "bbox": [-120, -120, 120, 120]}],
+            "bbox_coord_space": "abs_centralized",
+            "bbox_format": "yxyx",
+        }
+    )
+    warnings: list = []
+    out_prompt, rows, vgl = pup._postprocess_pup_output(raw_vlm_json, "t2i_bbox", "moss", None, warnings)
+    assert warnings == [] and vgl is None and rows is not None and len(rows) == 1
+    assert r"\(warm\)" in out_prompt and r"\(matte\)" in out_prompt and "#1E293B" in out_prompt
+
+    bad_warnings: list = []
+    bad_out, bad_rows, _ = pup._postprocess_pup_output("not json", "t2i_bbox", "moss", None, bad_warnings)
+    assert bad_out == "not json" and bad_rows is None and len(bad_warnings) == 1
+

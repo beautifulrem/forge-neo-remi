@@ -7,9 +7,49 @@ if TYPE_CHECKING:
     from modules.processing import StableDiffusionProcessing
 
 
+def _split_leading_json_object(text: str) -> tuple[str, str] | None:
+    """Split a leading JSON object prompt (e.g. MOSS Layout JSON / Fibo VGL) from
+    trailing extra text so `#HEX` palette colors and `https://` URLs inside JSON
+    strings are never stripped as comments."""
+    stripped = text.lstrip()
+    if not stripped.startswith("{"):
+        return None
+    lead = len(text) - len(stripped)
+    depth = 0
+    in_str = False
+    i = lead
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[: i + 1], text[i + 1 :]
+        i += 1
+    return text, ""
+
+
 def strip_comments(text: str) -> str:
     if not shared.opts.enable_prompt_comments:
         return text
+
+    if (json_parts := _split_leading_json_object(text)) is not None:
+        json_head, tail = json_parts
+        if not tail:
+            return json_head
+        tail = re.sub(r"\/\*.*?\*\/", "", tail, flags=re.DOTALL)
+        tail = re.sub(r"[^\S\n]*(\#|\/\/).*", "", tail)
+        return json_head + tail
 
     # multi line comment (/* */)
     text = re.sub(r"\/\*.*?\*\/", "", text, flags=re.DOTALL)

@@ -134,6 +134,21 @@ MOSS_T2I_PROMPT = (
     "Avoid filler adjectives or meta-phrases like 'this image shows'. Output only the final prompt."
 )
 
+MOSS_LAYOUT_JSON_PROMPT = (
+    "You are the structured Layout JSON prompt compiler for MOSS-Image. Output ONLY a single valid "
+    "JSON object (no Markdown fences, no prose outside the JSON) matching the official MOSS-Image "
+    "Layout JSON specification:\n"
+    '  "summary": {"caption": detailed scene overview, "meta": [style/medium tags], '
+    '"canvas": "single" | "multi_panel" | "collage", "palette": [optional "#RRGGBB" or color names]},\n'
+    '  "items": non-empty array of {"label": "object" | "character" | "text", "caption": concrete visual '
+    'description, "bbox": [y1, x1, y2, x2] in centered pixel coordinates (origin at canvas center, '
+    'y1 < y2, x1 < x2), "text": exact verbatim text (required when label is "text"), '
+    '"tags": [optional attribute tags], "palette": [optional colors]},\n'
+    '  "bbox_coord_space": "abs_centralized",\n'
+    '  "bbox_format": "yxyx".\n'
+    "Ensure strict JSON validity and keep every box inside the canvas."
+)
+
 MOSS_I2I_PROMPT = (
     "You are the multimodal prompt upsampler for MOSS-Image Edit. Reference images are attached in "
     "order. Describe the exact target image after applying the user's edit while preserving unchanged "
@@ -186,7 +201,11 @@ def get_pup_system_prompt(model_family: str, mode: str, *, negative: bool = Fals
     if family == "qwen21":
         return QWEN21_I2I_PROMPT if is_i2i else QWEN21_T2I_PROMPT
     if family == "moss":
-        return MOSS_I2I_PROMPT if is_i2i else MOSS_T2I_PROMPT
+        if is_i2i:
+            return MOSS_I2I_PROMPT
+        if mode == "t2i_bbox":
+            return MOSS_LAYOUT_JSON_PROMPT
+        return MOSS_T2I_PROMPT
     if mode == "vgl_json":
         return FIBO_VGL_PROMPT
     if family in _T2I_PROMPTS:
@@ -535,6 +554,10 @@ def _run_local_pup(
     return upsampled
 
 
+def _escape_moss_json_parens(text: str) -> str:
+    return re.sub(r"\\*\(", r"\\(", re.sub(r"\\*\)", r"\\)", text))
+
+
 def _postprocess_pup_output(
     upsampled: str,
     resolved_mode: str,
@@ -545,7 +568,22 @@ def _postprocess_pup_output(
     layout_rows: list[dict[str, Any]] | None = None
     vgl_json: dict[str, Any] | None = None
 
-    if resolved_mode in ("t2i_bbox", "i2i_bbox"):
+    if family == "moss" and resolved_mode == "t2i_bbox":
+        parsed_moss: dict[str, Any] | None = None
+        raw = upsampled.strip()
+        if raw.startswith("{") and raw.endswith("}"):
+            try:
+                candidate = json.loads(raw)
+                if isinstance(candidate, dict) and isinstance(candidate.get("summary"), dict) and isinstance(candidate.get("items"), list):
+                    parsed_moss = candidate
+            except ValueError:
+                parsed_moss = None
+        if parsed_moss is not None:
+            upsampled = _escape_moss_json_parens(json.dumps(parsed_moss, ensure_ascii=False))
+            layout_rows = [item for item in parsed_moss["items"] if isinstance(item, dict)]
+        else:
+            warnings.append(Sentence("MOSS Layout JSON mode expected a JSON object with summary and items; returning raw output."))
+    elif resolved_mode in ("t2i_bbox", "i2i_bbox"):
         if locked_rows:
             upsampled = flux3_layout.reconcile_boxes(upsampled, locked_rows)
         _, parsed_rows = flux3_layout.split_caption(upsampled)
