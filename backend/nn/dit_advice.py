@@ -36,12 +36,20 @@ class AdviceItem:
         return data
 
 
-_MOSS_FEW_STEP_RE = re.compile(r"(?:^|[-_ /])(?:turbo|dmd2?|4[-_]?steps?|8[-_]?steps?|16[-_]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
+_MOSS_FEW_STEP_RE = re.compile(r"(?:^|[-_ /])(?:turbo|dmd2?|idm|2[-_]?steps?|3[-_]?steps?|4[-_]?steps?|8[-_]?steps?|16[-_]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
+_MOSS_2STEP_RE = re.compile(r"(?:^|[-_ /])(?:2[-_]?steps?|idm[-_ ]?2[-_ ]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
+_MOSS_3STEP_RE = re.compile(r"(?:^|[-_ /])(?:3[-_]?steps?|mini[-_ ]?turbo)(?:$|[-_ /.])", re.IGNORECASE)
 _MOSS_DMD2_8STEP_RE = re.compile(r"(?:^|[-_ /])(?:dmd2|8[-_]?steps?)(?:$|[-_ /.])", re.IGNORECASE)
 _MOSS_4STEP_RE = re.compile(r"(?:^|[-_ /])4[-_]?steps?(?:$|[-_ /.])", re.IGNORECASE)
 _MOSS_16STEP_RE = re.compile(r"(?:^|[-_ /])16[-_]?steps?(?:$|[-_ /.])", re.IGNORECASE)
 _MOSS_KROMOSS_RE = re.compile(r"(?:^|[-_ /])kromoss(?:$|[-_ /.])", re.IGNORECASE)
+_MOSS_OPD_RE = re.compile(r"(?:^|[-_ /])opd(?:[-_ ]?prim(?:ed|ing))?(?:$|[-_ /.])", re.IGNORECASE)
 _MOSS_EDIT_RE = re.compile(r"(?:^|[-_ /])(?:moss[-_ ]?edit|moss[-_ ]?image[-_ ]?edit)(?:$|[-_ /.])", re.IGNORECASE)
+_MOSS_EDIT_HQ_RE = re.compile(r"(?:^|[-_ /])edit[-_ ]?hq(?:$|[-_ /.])", re.IGNORECASE)
+_MOSS_EDIT_HQ_V5_RE = re.compile(r"edit[-_ ]?hq[-_ ]?v5", re.IGNORECASE)
+_MOSS_CHARREF_RE = re.compile(r"(?:^|[-_ /])(?:char[-_ ]?ref|character[-_ ]?ref)(?:$|[-_ /.])", re.IGNORECASE)
+_MOSS_COLOR_DEPTH_RE = re.compile(r"color[-_ ]?depth[-_ ]?control", re.IGNORECASE)
+_MOSS_SMALL_ENCODER_RE = re.compile(r"(?:qwen[-_ .]?3[._]?5[-_ ]?(?:0[._]?8|2|4)b|smaller[-_ ]?encoder|mini[-_ ]?encoder|encoder[-_ ]?adapter)", re.IGNORECASE)
 _KREA2_TURBO_RE = re.compile(r"(?:^|[-_ /])turbo(?:$|[-_ /.])", re.IGNORECASE)
 _KREA2_RAW_RE = re.compile(r"(?:^|[-_ /])raw(?:$|[-_ /.])", re.IGNORECASE)
 _KREA2_EDIT_RE = re.compile(r"(?:^|[-_ /])(?:krea[-_ ]?2[-_ ]?(?:(?:identity|general)[-_ ]?)?edit|krea2edit)(?:$|[-_ /.])", re.IGNORECASE)
@@ -371,7 +379,7 @@ def _has_transparent_alpha_image(image: object) -> bool:
 
 
 def _moss_recommended_steps(combined: str) -> int:
-    for pattern, count in ((_MOSS_4STEP_RE, 4), (_MOSS_DMD2_8STEP_RE, 8), (_MOSS_16STEP_RE, 16)):
+    for pattern, count in ((_MOSS_2STEP_RE, 2), (_MOSS_3STEP_RE, 3), (_MOSS_4STEP_RE, 4), (_MOSS_DMD2_8STEP_RE, 8), (_MOSS_16STEP_RE, 16)):
         if pattern.search(combined):
             return count
     return 8
@@ -455,21 +463,89 @@ def anima_workflow_advice(p, *, opts=None) -> list[str]:
     return [item.message for item in _anima_runtime_advice_items(p, opts=opts) if item.code != "anima.rgba_jpeg_format"]
 
 
+def _moss_uses_smaller_encoder(opts: Any) -> bool:
+    if opts is None:
+        return False
+    modules = getattr(opts, "forge_additional_modules", None) or ()
+    if isinstance(modules, str):
+        modules = (modules,)
+    return any(_MOSS_SMALL_ENCODER_RE.search(str(m)) for m in modules)
+
+
 def _evaluate_moss_advice(*, ckpt_name: str, lora_names: list[str], steps: int | float | None, cfg: int | float | None, has_refs: bool, opts: Any) -> list[AdviceItem]:
     items: list[AdviceItem] = []
     ref_mode = getattr(opts, "moss_do_reference", "Disable") if opts is not None else "Disable"
-    if has_refs and ref_mode == "Disable":
-        items.append(AdviceItem("moss.ref_disabled", "warning", message="MOSS-Image: reference images are attached while [Moss-Image] Reference Method is 'Disable'; switch it to 'Moss-Image-Edit' (for chinoll/Edit-HQ LoRAs) or 'ai-toolkit' (for vision+latent Edit LoRAs).", patch=_opt_patch("moss_do_reference", "Moss-Image-Edit"), action_label="Enable Moss-Image-Edit"))
-
     combined = _combined(ckpt_name, lora_names)
+    is_charref = bool(combined and _MOSS_CHARREF_RE.search(combined))
+    is_edit_hq = bool(combined and _MOSS_EDIT_HQ_RE.search(combined))
+    is_edit_hq_v5 = bool(combined and _MOSS_EDIT_HQ_V5_RE.search(combined))
+
+    if has_refs and ref_mode == "Disable":
+        if is_charref:
+            items.append(AdviceItem("moss.ref_disabled", "warning", message="MOSS-Image CharRef: reference images are attached while [Moss-Image] Reference Method is 'Disable'; switch to 'Vision Only' (free pose/restaging) or 'ai-toolkit'.", patch=_opt_patch("moss_do_reference", "Vision Only"), action_label="Enable Vision Only"))
+        elif is_edit_hq:
+            items.append(AdviceItem("moss.ref_disabled", "warning", message="MOSS-Image Edit-HQ: reference images are attached while [Moss-Image] Reference Method is 'Disable'; switch to 'ai-toolkit' (vision+latent) or 'Moss-Image-Edit'.", patch=_opt_patch("moss_do_reference", "ai-toolkit"), action_label="Enable ai-toolkit"))
+        else:
+            items.append(AdviceItem("moss.ref_disabled", "warning", message="MOSS-Image: reference images are attached while [Moss-Image] Reference Method is 'Disable'; switch it to 'Moss-Image-Edit' (for chinoll/Edit-HQ LoRAs) or 'ai-toolkit' (for vision+latent Edit LoRAs).", patch=_opt_patch("moss_do_reference", "Moss-Image-Edit"), action_label="Enable Moss-Image-Edit"))
+
+    if ref_mode in ("ai-toolkit", "Vision Only") and _moss_uses_smaller_encoder(opts):
+        items.append(
+            AdviceItem(
+                "moss.small_encoder_vision_conflict",
+                "warning",
+                message="MOSS-Image: smaller Qwen3.5 (0.8B/2B/4B) encoder adapters are text-only and cannot run vision reference modes ('ai-toolkit' / 'Vision Only'); switch to 'Moss-Image-Edit' (latent-only) or load Qwen3.5-9B with vision weights.",
+                patch=_opt_patch("moss_do_reference", "Moss-Image-Edit"),
+                action_label="Switch to Moss-Image-Edit",
+            )
+        )
+
     if combined and _MOSS_FEW_STEP_RE.search(combined):
-        is_fast = bool(_MOSS_DMD2_8STEP_RE.search(combined) or _MOSS_4STEP_RE.search(combined))
+        is_fast = bool(_MOSS_2STEP_RE.search(combined) or _MOSS_3STEP_RE.search(combined) or _MOSS_DMD2_8STEP_RE.search(combined) or _MOSS_4STEP_RE.search(combined))
         if _high_steps_or_cfg(steps, cfg, 20 if is_fast else 30, 1.5 if is_fast else 2.0):
             target_steps = _moss_recommended_steps(combined)
             variant = "MOSS-Image / Kromoss Turbo/DMD2" if _MOSS_KROMOSS_RE.search(combined) or "dmd2" in combined.lower() else "MOSS-Image Turbo/DMD"
-            items.append(AdviceItem("moss.dmd_turbo_mismatch", "warning", Sentence("{{variant}} detected with steps={{steps}}, cfg={{cfg}}: distilled/Turbo variants typically work best at 4-16 steps and CFG 1.0 (with SLG automatically disabled at CFG 1).", variant=variant, steps=steps, cfg=cfg), _step_cfg_patch(target_steps, 1.0), action_label="Set 4 steps · CFG 1.0" if target_steps == 4 else "Set 16 steps · CFG 1.0" if target_steps == 16 else "Set 8 steps · CFG 1.0"))
-    if combined and _MOSS_EDIT_RE.search(combined) and ref_mode == "Disable" and not has_refs:
-        items.append(AdviceItem("moss.edit_lora_ref_disabled", "info", message="MOSS-Image Edit LoRA detected while [Moss-Image] Reference Method is 'Disable'; enable 'Moss-Image-Edit' or 'ai-toolkit' in Settings when supplying reference images.", patch=_opt_patch("moss_do_reference", "Moss-Image-Edit"), action_label="Enable Moss-Image-Edit"))
+            items.append(
+                AdviceItem(
+                    "moss.dmd_turbo_mismatch",
+                    "warning",
+                    Sentence("{{variant}} detected with steps={{steps}}, cfg={{cfg}}: distilled/Turbo variants typically work best at 2-16 steps and CFG 1.0 (with SLG automatically disabled at CFG 1).", variant=variant, steps=steps, cfg=cfg),
+                    _step_cfg_patch(target_steps, 1.0),
+                    action_label="Set 2 steps · CFG 1.0" if target_steps == 2 else "Set 3 steps · CFG 1.0" if target_steps == 3 else "Set 4 steps · CFG 1.0" if target_steps == 4 else "Set 16 steps · CFG 1.0" if target_steps == 16 else "Set 8 steps · CFG 1.0",
+                )
+            )
+    elif combined and _MOSS_OPD_RE.search(combined) and _is_num(steps) and _is_num(cfg) and (steps > 40 or cfg <= 1.2):
+        items.append(
+            AdviceItem(
+                "moss.opd_primed_recipe",
+                "info",
+                Sentence("MOSS-Image / Kromoss OPD-primed checkpoint detected with steps={{steps}}, cfg={{cfg}}: OPD-primed models typically work well around 24-32 steps and CFG 2.5-3.5.", steps=steps, cfg=cfg),
+                _step_cfg_patch(28, 3.0),
+                action_label="Set 28 steps · CFG 3.0",
+            )
+        )
+
+    if is_edit_hq_v5 and ref_mode in ("ai-toolkit", "Vision Only"):
+        vision_px = getattr(opts, "moss_vision_size", 384) if opts is not None else 384
+        if _is_num(vision_px) and vision_px < 512:
+            items.append(
+                AdviceItem(
+                    "moss.edit_hq_v5_vision_size",
+                    "info",
+                    message="MOSS-Image Edit-HQ v5 is trained at 512px Qwen3.5 vision resolution (currently < 512); raise [Moss-Image] Vision Size to 512 for sharper instruction following.",
+                    patch=_opt_patch("moss_vision_size", 512),
+                    action_label="Set Vision Size 512",
+                )
+            )
+
+    if combined and (_MOSS_EDIT_RE.search(combined) or is_edit_hq) and ref_mode == "Disable" and not has_refs:
+        target_mode = "ai-toolkit" if is_edit_hq else "Moss-Image-Edit"
+        items.append(AdviceItem("moss.edit_lora_ref_disabled", "info", message="MOSS-Image Edit LoRA detected while [Moss-Image] Reference Method is 'Disable'; enable 'Moss-Image-Edit' or 'ai-toolkit' in Settings when supplying reference images.", patch=_opt_patch("moss_do_reference", target_mode), action_label="Enable ai-toolkit" if is_edit_hq else "Enable Moss-Image-Edit"))
+    elif is_charref and ref_mode == "Disable" and not has_refs:
+        items.append(AdviceItem("moss.charref_ref_disabled", "info", message="MOSS-Image CharRef LoRA detected while [Moss-Image] Reference Method is 'Disable'; enable 'Vision Only' when supplying character reference images.", patch=_opt_patch("moss_do_reference", "Vision Only"), action_label="Enable Vision Only"))
+
+    if combined and _MOSS_COLOR_DEPTH_RE.search(combined):
+        items.append(AdviceItem("moss.color_depth_control_hint", "info", message="MOSS-Image Color/Depth control LoRA active: attach 1 or 2 ControlNet units with Model 'None' (Preprocessor 'None' feeds the Color slot; Depth preprocessors feed the Depth slot)."))
+
     return items
 
 

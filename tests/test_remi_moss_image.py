@@ -1503,3 +1503,74 @@ def test_moss_layout_json_comments_hex_palette_and_pup_layout_mode(monkeypatch):
     bad_out, bad_rows, _ = pup._postprocess_pup_output("not json", "t2i_bbox", "moss", None, bad_warnings)
     assert bad_out == "not json" and bad_rows is None and len(bad_warnings) == 1
 
+
+def test_moss_workflow_advice_covers_2_3_4_8_step_opd_edit_hq_v5_charref_small_encoder_and_control():
+    from backend.nn.dit_advice import _evaluate_moss_advice
+
+    # 2-step IDM & 3-step Mini-Turbo recommend exact step counts
+    idm = {a.code: a for a in _evaluate_moss_advice(ckpt_name="MOSS-Image-IDM-2-Steps.safetensors", lora_names=[], steps=50, cfg=3.0, has_refs=False, opts=SimpleNamespace())}
+    assert idm["moss.dmd_turbo_mismatch"].patch == {"sampler.steps": {"value": 2}, "cfg_scale": {"value": 1.0}}
+
+    mini = {a.code: a for a in _evaluate_moss_advice(ckpt_name="MOSS-Image-SFT.safetensors", lora_names=["moss-sft-mini-turbo"], steps=30, cfg=3.0, has_refs=False, opts=SimpleNamespace())}
+    assert mini["moss.dmd_turbo_mismatch"].patch == {"sampler.steps": {"value": 3}, "cfg_scale": {"value": 1.0}}
+
+    # OPD-primed checkpoint advice
+    opd = {a.code: a for a in _evaluate_moss_advice(ckpt_name="Kromoss-v3-OPD-primed.safetensors", lora_names=[], steps=50, cfg=3.0, has_refs=False, opts=SimpleNamespace())}
+    assert opd["moss.opd_primed_recipe"].patch == {"sampler.steps": {"value": 28}, "cfg_scale": {"value": 3.0}}
+
+    # Edit-HQ v5 recommends Vision Size 512 + ai-toolkit
+    v5 = {
+        a.code: a
+        for a in _evaluate_moss_advice(
+            ckpt_name="MOSS-Image-SFT.safetensors",
+            lora_names=["MOSS-Image-Edit-HQ-v5"],
+            steps=28,
+            cfg=3.0,
+            has_refs=True,
+            opts=SimpleNamespace(moss_do_reference="ai-toolkit", moss_vision_size=384),
+        )
+    }
+    assert v5["moss.edit_hq_v5_vision_size"].patch == {"__options__": {"moss_vision_size": 512}}
+
+    # CharRef recommends Vision Only
+    charref = {
+        a.code: a
+        for a in _evaluate_moss_advice(
+            ckpt_name="MOSS-Image-SFT.safetensors",
+            lora_names=["MOSS-Image-CharRef"],
+            steps=28,
+            cfg=3.0,
+            has_refs=True,
+            opts=SimpleNamespace(moss_do_reference="Disable"),
+        )
+    }
+    assert charref["moss.ref_disabled"].patch == {"__options__": {"moss_do_reference": "Vision Only"}}
+
+    # Smaller Qwen3.5 encoder + ai-toolkit / Vision Only triggers proactive conflict warning
+    small_enc = {
+        a.code: a
+        for a in _evaluate_moss_advice(
+            ckpt_name="MOSS-Image-SFT.safetensors",
+            lora_names=[],
+            steps=28,
+            cfg=3.0,
+            has_refs=True,
+            opts=SimpleNamespace(moss_do_reference="ai-toolkit", forge_additional_modules=["qwen3.5-4b-bf16.safetensors", "moss-4b-encoder-adapter.safetensors"]),
+        )
+    }
+    assert small_enc["moss.small_encoder_vision_conflict"].patch == {"__options__": {"moss_do_reference": "Moss-Image-Edit"}}
+
+    # Color/Depth concat control LoRA gives ControlNet slot guidance
+    cd = {
+        a.code: a
+        for a in _evaluate_moss_advice(
+            ckpt_name="MOSS-Image-SFT.safetensors",
+            lora_names=["moss_image_color_depth_control"],
+            steps=28,
+            cfg=3.0,
+            has_refs=False,
+            opts=SimpleNamespace(),
+        )
+    }
+    assert "moss.color_depth_control_hint" in cd
+
