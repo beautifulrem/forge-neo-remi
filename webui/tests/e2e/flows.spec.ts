@@ -263,7 +263,7 @@ test.describe("extension pages", () => {
     // send, come back, read the tab's prompt back in
     await main.getByRole("button", { name: "Send to txt2img" }).click()
     await expect(page).toHaveURL(/#\/txt2img$/)
-    await expect(page.getByRole("textbox", { name: "Prompt", exact: true })).toContainText('"caption":"a quiet room, watercolor \\\(medium\\\), soft colors"')
+    await expect(page.getByRole("textbox", { name: "Prompt", exact: true })).toContainText('"caption":"a quiet room, watercolor \\(medium\\), soft colors"')
     await go(page, "#/ext/json-builder")
     const builder = page.getByRole("main")
     await builder.getByRole("button", { name: "Expand the item list" }).click()
