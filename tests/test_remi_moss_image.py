@@ -1373,3 +1373,80 @@ def test_moss_control_patchers_reference_bias_peft_and_controlnet_family(engine,
     c_norm, def_norm = moss_control.assemble_concat_condition(pad_slot, torch.zeros(1, 128, 2, 2))
     assert not def_norm and c_norm.shape == (1, 256, 2, 2)
 
+
+def test_moss_edit_hq_v5_charref_vision_only_kv_cache_strength_and_negative_vision(engine, monkeypatch):
+    """Covers Edit-HQ v5 (512px vision), CharRef Vision Only (skips VAE latents),
+    moss_kv_cache toggle, moss_ref_strength propagation, and moss_negative_vision."""
+    from backend.args import dynamic_args
+    from backend.diffusion_engine import moss_image
+    from modules import shared as mod_shared
+
+    monkeypatch.setattr(mod_shared, "opts", SimpleNamespace(reference_max_side=1024))
+
+    # 1. Edit-HQ v5: 512px vision resize + kv_cache=False + ref_strength=1.5 + negative vision
+    monkeypatch.setattr(
+        moss_image,
+        "opts",
+        SimpleNamespace(
+            moss_do_reference="ai-toolkit",
+            moss_vision_size=512,
+            moss_kv_cache=False,
+            moss_ref_strength=1.5,
+            moss_negative_vision=True,
+        ),
+    )
+    engine.ref_latents = ["r1"]
+    engine.get_learned_conditioning(_prompt("turn the jacket emerald green"))
+    assert dynamic_args.moss_reference_method == "index_timestep_zero_isolated"
+    assert dynamic_args.moss_kv_cache is False
+    assert dynamic_args.moss_ref_strength == pytest.approx(1.5)
+    assert engine.text_processing_engine_qwen.calls[-1] == (["turn the jacket emerald green"], [("vision", "r1")])
+
+    # Negative prompt receives the same vision images when moss_negative_vision=True
+    engine.get_learned_conditioning(_prompt("blurry", negative=True))
+    assert engine.text_processing_engine_qwen.calls[-1] == (["blurry"], [("vision", "r1")])
+
+    # Real encode_vision respects moss_vision_size=512 vs 384
+    raw_img = torch.rand(1, 1024, 1024, 3)
+    real_encode = moss_image.MOSSImage.encode_vision.__get__(engine, moss_image.MOSSImage)
+    engine.forge_objects.vae = SimpleNamespace(
+        encode=lambda x: torch.zeros(1, 128, 4, 4),
+        first_stage_model=SimpleNamespace(process_in=lambda x: x),
+    )
+    engine.model_config = SimpleNamespace(latent_format=SimpleNamespace(latent_channels=128))
+    v512, _ = real_encode(raw_img)
+    assert max(v512.shape[1], v512.shape[2]) > 440  # ~512x512 vs 384x384
+
+    # 2. CharRef Vision Only: encodes vision WITHOUT touching VAE or injecting ref_latents
+    vae_called = []
+    engine.forge_objects.vae = SimpleNamespace(
+        encode=lambda x: (vae_called.append(True), torch.zeros(1, 128, 4, 4))[1],
+        first_stage_model=SimpleNamespace(process_in=lambda x: x),
+    )
+    monkeypatch.setattr(
+        moss_image,
+        "opts",
+        SimpleNamespace(
+            moss_do_reference="Vision Only",
+            moss_vision_size=512,
+            moss_kv_cache=True,
+            moss_ref_strength=1.0,
+            moss_negative_vision=False,
+        ),
+    )
+    engine.ref_latents = [raw_img]
+    engine.get_learned_conditioning(_prompt("same character riding a bicycle in Paris"))
+    assert vae_called == []
+    assert dynamic_args.ref_latents == []
+    assert dynamic_args.moss_reference_method is None
+    assert len(engine.text_processing_engine_qwen.calls[-1][1]) == 1
+
+    # Negative prompt does NOT receive vision when moss_negative_vision=False
+    engine.get_learned_conditioning(_prompt("bad anatomy", negative=True))
+    assert engine.text_processing_engine_qwen.calls[-1] == (["bad anatomy"], [])
+
+    # clear_references resets everything cleanly
+    engine.clear_references()
+    assert dynamic_args.moss_kv_cache is True and dynamic_args.moss_ref_strength == pytest.approx(1.0)
+    assert engine._last_vision_images == []
+

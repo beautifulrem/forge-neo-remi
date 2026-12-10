@@ -1798,6 +1798,10 @@
         {
          "value": "Moss-Image-Edit",
          "label": "Moss-Image-Edit"
+        },
+        {
+         "value": "Vision Only",
+         "label": "Vision Only"
         }
        ],
        "style": "dropdown",
@@ -1805,7 +1809,56 @@
        "notes": [
         "enable Edit ; disable img2img",
         "pin to Quicksettings is recommended if changed often",
-        "requires specfic Edit LoRA"
+        "requires specfic Edit LoRA",
+        "ai-toolkit: Qwen3.5 vision + VAE ref latents (Edit-HQ v3/v5) ; Moss-Image-Edit: VAE ref latents only (works with smaller encoders) ; Vision Only: Qwen3.5 vision without VAE latents (CharRef)"
+       ]
+      },
+      {
+       "type": "slider",
+       "name": "moss_vision_size",
+       "label": "[Moss-Image] Vision Size",
+       "default": 384,
+       "minimum": 256,
+       "maximum": 1024,
+       "step": 64,
+       "integer": true,
+       "infotext": "Moss vision size",
+       "notes": [
+        "longest side of reference images passed to Qwen3.5-9B vision (384 = Edit-HQ v3 / ai-toolkit default ; 512 = Edit-HQ v5 / CharRef)"
+       ]
+      },
+      {
+       "type": "slider",
+       "name": "moss_ref_strength",
+       "label": "[Moss-Image] Reference Strength",
+       "default": 1.0,
+       "minimum": 0.0,
+       "maximum": 4.0,
+       "step": 0.05,
+       "integer": false,
+       "infotext": "Moss ref strength",
+       "notes": [
+        "multiplies video->reference attention logits (1.0 = neutral fast path ; < 1 looser layout ; > 1 stronger identity/reference lock)"
+       ]
+      },
+      {
+       "type": "toggle",
+       "name": "moss_kv_cache",
+       "label": "[Moss-Image] Cache Reference KV",
+       "default": true,
+       "infotext": "Moss ref KV cache",
+       "notes": [
+        "precompute reference K/V once per generation (fast); turn off for full joint self-attention when an Edit/CharRef LoRA requires it"
+       ]
+      },
+      {
+       "type": "toggle",
+       "name": "moss_negative_vision",
+       "label": "[Moss-Image] Pass Vision to Negative Prompt",
+       "default": false,
+       "infotext": "Moss negative vision",
+       "notes": [
+        "at CFG > 1 with vision-enabled reference modes, also pass reference images to the negative prompt so CFG steers the edit delta rather than pushing away from the subject"
        ]
       },
       {
@@ -4203,6 +4256,18 @@
          "label": "moss_i2i_width"
         },
         {
+         "value": "moss_kv_cache",
+         "label": "moss_kv_cache"
+        },
+        {
+         "value": "moss_negative_vision",
+         "label": "moss_negative_vision"
+        },
+        {
+         "value": "moss_ref_strength",
+         "label": "moss_ref_strength"
+        },
+        {
          "value": "moss_show_shift",
          "label": "moss_show_shift"
         },
@@ -4249,6 +4314,10 @@
         {
          "value": "moss_t2i_width",
          "label": "moss_t2i_width"
+        },
+        {
+         "value": "moss_vision_size",
+         "label": "moss_vision_size"
         },
         {
          "value": "multiple_tqdm",
@@ -5774,6 +5843,22 @@
         {
          "value": "Krea2 grounding px",
          "label": "Krea2 grounding px"
+        },
+        {
+         "value": "Moss vision size",
+         "label": "Moss vision size"
+        },
+        {
+         "value": "Moss ref strength",
+         "label": "Moss ref strength"
+        },
+        {
+         "value": "Moss ref KV cache",
+         "label": "Moss ref KV cache"
+        },
+        {
+         "value": "Moss negative vision",
+         "label": "Moss negative vision"
         },
         {
          "value": "VAE Encoder",
@@ -16051,6 +16136,10 @@
   "krea2_ref_fit": "fit",
   "krea2_grounding_px": 768,
   "moss_do_reference": "Disable",
+  "moss_vision_size": 384,
+  "moss_ref_strength": 1.0,
+  "moss_kv_cache": true,
+  "moss_negative_vision": false,
   "flux3_do_reference": true,
   "fibo_do_reference": true,
   "fibo1_do_reference": true,
@@ -16696,6 +16785,10 @@
   "krea2_ref_fit": "fit",
   "krea2_grounding_px": 768,
   "moss_do_reference": "Disable",
+  "moss_vision_size": 384,
+  "moss_ref_strength": 1.0,
+  "moss_kv_cache": true,
+  "moss_negative_vision": false,
   "flux3_do_reference": true,
   "fibo_do_reference": true,
   "fibo1_do_reference": true,
