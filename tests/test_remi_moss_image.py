@@ -732,3 +732,346 @@ def test_moss_reference_memory_ordering_and_ref_kv_reservation(engine, monkeypat
     krea_unet = SimpleNamespace(model=SimpleNamespace(diffusion_model=SimpleNamespace(patch=2), computation_dtype=torch.bfloat16))
     monkeypatch.setattr(dynamic_args, "ref_latents", [torch.empty(1, 16, 64, 96)])
     assert _reference_inference_memory(krea_unet, [1, 16, 1, 64, 96]) > 50 * 1024 * 1024
+
+
+def _synthetic_adapter_sd(width: int, *, taps: tuple[int, ...] = (-1,), with_sink: bool = False, seed: int = 0) -> tuple[dict[str, torch.Tensor], dict[str, str]]:
+    gen = torch.Generator().manual_seed(seed)
+    d_in = width * len(taps)
+    sd: dict[str, torch.Tensor] = {
+        "weight": torch.randn(d_in, 4096, generator=gen, dtype=torch.float16) * 0.02,
+        "mean_in": torch.randn(d_in, generator=gen, dtype=torch.float32) * 0.1,
+        "std_in": torch.rand(d_in, generator=gen, dtype=torch.float32) + 0.5,
+        "mean_out": torch.randn(4096, generator=gen, dtype=torch.float32) * 0.1,
+        "std_out": torch.rand(4096, generator=gen, dtype=torch.float32) + 0.5,
+    }
+    meta = {"format": "potatoforge_moss_encoder_projection_v1"}
+    if taps == (-1,) and not with_sink:
+        meta["source_layer"] = "last_normalized"
+        meta["target_layer"] = "last_normalized"
+    else:
+        meta["taps"] = ",".join(str(t) for t in taps)
+    if with_sink:
+        sd["sink"] = torch.randn(4096, generator=gen, dtype=torch.float32)
+    return sd, meta
+
+
+def _synthetic_qwen35_sd(hidden_size: int, prefix: str = "model.language_model.") -> dict[str, torch.Tensor]:
+    num_v_heads = 32 if hidden_size >= 2560 else 16
+    sd = {
+        f"{prefix}embed_tokens.weight": torch.zeros(16, hidden_size),
+        f"{prefix}layers.0.linear_attn.A_log": torch.zeros(num_v_heads),
+        f"{prefix}layers.0.input_layernorm.weight": torch.ones(hidden_size),
+        f"{prefix}norm.weight": torch.ones(hidden_size),
+    }
+    for i in range(1, 20):
+        sd[f"{prefix}layers.{i}.input_layernorm.weight"] = torch.ones(hidden_size)
+    return sd
+
+
+def test_moss_smaller_encoder_adapter_detection_validation_and_projection():
+    from backend.nn.moss_encoder_adapter import (
+        MOSS_TEXT_DIM,
+        QWEN35_STUDENT_SPECS,
+        MossEncoderProjection,
+        Qwen35Student,
+        build_qwen35_student_config,
+        detect_qwen35_hidden_size,
+        extract_adapter_from_state_dict,
+        is_moss_encoder_adapter,
+        is_qwen35_student_state_dict,
+        normalize_qwen35_student_key,
+        pack_adapter_state_dict,
+        parse_taps,
+        qwen35_size_name,
+        validate_qwen35_adapter_pair,
+    )
+
+    assert qwen35_size_name(4096) == "9B"
+    assert qwen35_size_name(2560) == "4B"
+    assert qwen35_size_name(2048) == "2B"
+    assert qwen35_size_name(1024) == "0.8B"
+    assert qwen35_size_name(512) == "512d"
+
+    # 1. PotatoForge single-tap (0.8B / 2B / 4B) and cyberlangke 6-tap + sink
+    for hidden_size, spec in QWEN35_STUDENT_SPECS.items():
+        student_sd = _synthetic_qwen35_sd(hidden_size, prefix="language_model.")
+        assert detect_qwen35_hidden_size(student_sd) == hidden_size
+        assert is_qwen35_student_state_dict(student_sd)
+        cfg = build_qwen35_student_config(hidden_size)
+        assert cfg.hidden_size == hidden_size and cfg.num_hidden_layers == spec.num_hidden_layers
+
+        pf_sd, pf_meta = _synthetic_adapter_sd(hidden_size)
+        assert is_moss_encoder_adapter(pf_sd, pf_meta)
+        proj = MossEncoderProjection(pf_sd, pf_meta)
+        assert proj.student_hidden_size == hidden_size and not proj.has_sink and not proj.is_multi_tap
+        layer_arg, gather_order = proj.comfy_tap_plan(spec.num_hidden_layers)
+        assert layer_arg == "last" and gather_order is None
+
+        feats = torch.randn(2, 5, hidden_size)
+        got = proj.project(feats)
+        ref = (((feats.float() - pf_sd["mean_in"]) / pf_sd["std_in"]) @ pf_sd["weight"].float() * pf_sd["std_out"] + pf_sd["mean_out"]).half().float()
+        assert got.shape == (2, 5, MOSS_TEXT_DIM)
+        torch.testing.assert_close(got, ref)
+
+        # Cyberlangke 6-tap + sink
+        taps = (2, 4, 8, 12, 16, -1)
+        cy_sd, cy_meta = _synthetic_adapter_sd(hidden_size, taps=taps, with_sink=True, seed=7)
+        assert is_moss_encoder_adapter(cy_sd, cy_meta)
+        cy_proj = MossEncoderProjection(cy_sd, cy_meta)
+        assert cy_proj.has_sink and cy_proj.is_multi_tap and cy_proj.taps == taps
+        inner_layers, gather = cy_proj.comfy_tap_plan(spec.num_hidden_layers)
+        assert inner_layers == [2, 4, 8, 12, 16] and gather == (0, 1, 2, 3, 4, 5)
+
+        multi_feats = torch.randn(2, 6, 4, hidden_size)
+        got_multi = cy_proj.project(multi_feats, gather_order=gather)
+        assert got_multi.shape == (2, 4, MOSS_TEXT_DIM)
+        # Token 0 matches teacher sink vector exactly; remaining tokens match projected body
+        torch.testing.assert_close(got_multi[0, 0], cy_sd["sink"])
+        torch.testing.assert_close(got_multi[1, 0], cy_sd["sink"])
+        flat_body = multi_feats.permute(0, 2, 1, 3).reshape(2, 4, 6 * hidden_size)[:, 1:, :]
+        ref_body = (((flat_body.float() - cy_sd["mean_in"]) / cy_sd["std_in"]) @ cy_sd["weight"].float() * cy_sd["std_out"] + cy_sd["mean_out"]).half().float()
+        torch.testing.assert_close(got_multi[:, 1:, :], ref_body)
+        # Single-token edge case with sink
+        got_one = cy_proj.project(multi_feats[:, :, :1, :], gather_order=gather)
+        torch.testing.assert_close(got_one[:, 0, :], cy_sd["sink"].unsqueeze(0).expand(2, -1))
+
+    # 2. Unsorted taps and taps omitting -1 remap via gather_order
+    u_sd, u_meta = _synthetic_adapter_sd(1024, taps=(16, 4, 8), with_sink=False)
+    u_proj = MossEncoderProjection(u_sd, u_meta)
+    inner, gather = u_proj.comfy_tap_plan(24)
+    assert inner == [4, 8, 16] and gather == (2, 0, 1)  # captured=[4,8,16,24]
+    captured = torch.stack([torch.full((1, 2, 1024), float(v)) for v in (4, 8, 16, 24)], dim=1)
+    assert u_proj.project(captured, gather_order=gather).shape == (1, 2, MOSS_TEXT_DIM)
+
+    # 3. Normalization drops visual/mtp/lm_head and preserves backbone layers + norm
+    assert normalize_qwen35_student_key("visual.blocks.0.weight") is None
+    assert normalize_qwen35_student_key("model.visual.merger.weight") is None
+    assert normalize_qwen35_student_key("model.mtp.0.weight") is None
+    assert normalize_qwen35_student_key("lm_head.weight") is None
+    assert normalize_qwen35_student_key("layers.0.input_layernorm.weight") == "model.language_model.layers.0.input_layernorm.weight"
+    assert normalize_qwen35_student_key("model.norm.weight") == "model.language_model.norm.weight"
+    assert normalize_qwen35_student_key("language_model.norm.weight") == "model.language_model.norm.weight"
+
+    # 4. Pack/extract round-trip
+    pf_sd, pf_meta = _synthetic_adapter_sd(2560)
+    packed = pack_adapter_state_dict(pf_sd, pf_meta, source_path="/adapters/4b.safetensors")
+    extracted = extract_adapter_from_state_dict(packed)
+    assert extracted is not None and not packed
+    ext_tensors, ext_meta = extracted
+    assert set(ext_tensors) == set(pf_sd) and ext_meta["_source_path"] == "/adapters/4b.safetensors"
+
+    # 5. Pair validation & corrupt adapter rejection
+    assert validate_qwen35_adapter_pair(4096, None, num_layers=32) is None
+    with pytest.raises(ValueError, match="requires a matching projection adapter"):
+        validate_qwen35_adapter_pair(2560, None, num_layers=32)
+    with pytest.raises(ValueError, match=r"native Qwen3\.5-9B encoder needs no adapter"):
+        validate_qwen35_adapter_pair(4096, (pf_sd, pf_meta), num_layers=32)
+    with pytest.raises(ValueError, match="mismatch"):
+        validate_qwen35_adapter_pair(2048, (pf_sd, pf_meta), num_layers=24)
+
+    bad_std = {**pf_sd, "std_in": torch.zeros(2560)}
+    with pytest.raises(ValueError, match="strictly positive"):
+        MossEncoderProjection(bad_std, pf_meta)
+    bad_nan = {**pf_sd, "weight": torch.full((2560, 4096), float("nan"))}
+    with pytest.raises(ValueError, match="NaN or Inf"):
+        MossEncoderProjection(bad_nan, pf_meta)
+    with pytest.raises(ValueError, match="Unsupported MOSS encoder adapter format"):
+        MossEncoderProjection(pf_sd, {"format": "wrong_format"})
+    with pytest.raises(ValueError, match="last_normalized"):
+        MossEncoderProjection(pf_sd, {**pf_meta, "source_layer": "penultimate"})
+    with pytest.raises(ValueError, match="out of range"):
+        u_proj.comfy_tap_plan(10)
+    with pytest.raises(ValueError, match="invalid taps"):
+        parse_taps("2,abc")
+    assert not is_moss_encoder_adapter({"foo": torch.zeros(1)})
+    assert not is_moss_encoder_adapter({**pf_sd, "weight": torch.zeros(2560, 2048)}, pf_meta)
+    with pytest.raises(ValueError, match=r"Unsupported Qwen3\.5 student hidden size"):
+        build_qwen35_student_config(999)
+
+    # 6. Additional structural & validation edge cases for high coverage
+    assert detect_qwen35_hidden_size({"layers.0.linear_attn.A_log": torch.zeros(16), "embed_tokens.weight": torch.zeros(4, 1024)}) == 1024
+    assert detect_qwen35_hidden_size({"foo": torch.zeros(1)}) is None
+    assert normalize_qwen35_student_key("model.lm_head.weight") is None
+    assert normalize_qwen35_student_key("model.visual.x") is None
+    assert normalize_qwen35_student_key("model.language_model.visual.x") is None
+    assert parse_taps([2, 4, -1]) == (2, 4, -1)
+    with pytest.raises(ValueError, match="empty taps"):
+        parse_taps(" , ")
+    with pytest.raises(ValueError, match="cannot be empty"):
+        parse_taps([])
+    assert not is_moss_encoder_adapter("not_a_mapping")
+    assert not is_moss_encoder_adapter({**pf_sd, "weight": torch.zeros(2560)})
+    assert not is_moss_encoder_adapter({**pf_sd, "mean_in": torch.zeros(10)})
+    assert not is_moss_encoder_adapter({**pf_sd, "sink": torch.zeros(10)})
+    assert not is_moss_encoder_adapter(pf_sd, {"format": "other"})
+    assert not is_moss_encoder_adapter({**pf_sd, "weight": torch.zeros(3000, 4096), "mean_in": torch.zeros(3000), "std_in": torch.ones(3000)}, {"taps": "bad"})
+    assert not is_moss_encoder_adapter({**pf_sd, "weight": torch.zeros(3000, 4096), "mean_in": torch.zeros(3000), "std_in": torch.ones(3000)}, {})
+    assert extract_adapter_from_state_dict({"a": torch.zeros(1)}) is None
+
+    with pytest.raises(ValueError, match="missing required tensors"):
+        MossEncoderProjection({"weight": pf_sd["weight"]}, pf_meta)
+    with pytest.raises(ValueError, match="floating-point"):
+        MossEncoderProjection({**pf_sd, "weight": torch.zeros(2560, 4096, dtype=torch.int8)}, pf_meta)
+    with pytest.raises(ValueError, match="weight must have shape"):
+        MossEncoderProjection({**pf_sd, "weight": torch.zeros(2560, 2048)}, pf_meta)
+    with pytest.raises(ValueError, match="mean_in"):
+        MossEncoderProjection({**pf_sd, "mean_in": torch.zeros(10)}, pf_meta)
+    with pytest.raises(ValueError, match="mean_out"):
+        MossEncoderProjection({**pf_sd, "mean_out": torch.zeros(10)}, pf_meta)
+    with pytest.raises(ValueError, match="sink"):
+        MossEncoderProjection({**pf_sd, "sink": torch.zeros(10)}, pf_meta)
+    with pytest.raises(ValueError, match=r"does not match Qwen3\.5"):
+        MossEncoderProjection({**pf_sd, "weight": torch.zeros(3000, 4096), "mean_in": torch.zeros(3000), "std_in": torch.ones(3000)}, {"format": "potatoforge_moss_encoder_projection_v1"})
+
+    with pytest.raises(ValueError, match="Expected 3D or 4D"):
+        u_proj.project(torch.zeros(2, 1024))
+    with pytest.raises(ValueError, match="expects 3072 features"):
+        u_proj.project(torch.zeros(1, 2, 1024))
+    with pytest.raises(ValueError, match="non-finite features"):
+        u_proj.project(torch.full((1, 2, 3072), float("nan")))
+    overflow_proj = MossEncoderProjection({**pf_sd, "weight": torch.full((2560, 4096), 1e4)}, pf_meta)
+    with pytest.raises(ValueError, match="non-finite values"):
+        overflow_proj.project(torch.full((1, 2, 2560), 1e4))
+
+    # 7. Qwen35Student construction, forward delegation, and _apply device cache clearing
+    from backend.nn import moss_encoder_adapter as mea
+
+    orig_transformer = mea.Qwen35Transformer
+    seen_forward = []
+
+    class _TinyTransformer(torch.nn.Module):
+        def __init__(self, cfg):
+            super().__init__()
+            self.cfg = cfg
+
+        def forward(self, input_ids, **kwargs):
+            seen_forward.append((tuple(input_ids.shape), kwargs.get("intermediate_output")))
+            return torch.zeros(1, 2, self.cfg.hidden_size), None
+
+    mea.Qwen35Transformer = _TinyTransformer
+    try:
+        student = Qwen35Student(hidden_size=1024)
+        assert student.num_layers == 24 and student.student_hidden_size == 1024 and student.has_vision is False
+        student.moss_encoder_adapter = u_proj
+        u_proj._device_cache["fake"] = {"weight": torch.zeros(1)}
+        student.to("cpu")
+        assert u_proj._device_cache == {}
+        out_x, out_inter = student(torch.zeros(1, 2, dtype=torch.long), intermediate_output=[2, 4])
+        assert out_x.shape == (1, 2, 1024) and out_inter is None and seen_forward[-1] == ((1, 2), [2, 4])
+    finally:
+        mea.Qwen35Transformer = orig_transformer
+
+
+def test_moss_smaller_encoder_loader_order_independence_engine_and_vision_guard(engine, monkeypatch, tmp_path):
+    from backend import loader
+    from backend.diffusion_engine import moss_image
+    from backend.nn.moss_encoder_adapter import MossEncoderProjection, is_moss_encoder_adapter
+    from backend.text_processing.engines import Qwen359BEngine
+
+    moss_guess = SimpleNamespace(
+        huggingface_repo="OpenMOSS-Team/MOSS-Image-SFT",
+        text_encoder_key_prefix=["text_encoders."],
+        vae_key_prefix=["vae."],
+    )
+    anima_guess = SimpleNamespace(
+        huggingface_repo="circlestone-labs/Anima",
+        text_encoder_key_prefix=["text_encoders."],
+        vae_key_prefix=["vae."],
+    )
+
+    student_4b = _synthetic_qwen35_sd(2560, prefix="model.language_model.")
+    adapter_4b, meta_4b = _synthetic_adapter_sd(2560, taps=(2, 4, 8, 12, 16, -1), with_sink=True)
+    assert is_moss_encoder_adapter(adapter_4b, meta_4b)
+
+    # 1. Both module orders ([encoder, adapter] and [adapter, encoder]) produce identical packed state_dict
+    sd_order_a: dict[str, torch.Tensor] = {}
+    loader.replace_state_dict(sd_order_a, dict(student_4b), {}, moss_guess, "qwen35_4b.safetensors")
+    loader.replace_state_dict(sd_order_a, dict(adapter_4b), meta_4b, moss_guess, "qwen35_4b_linear.safetensors")
+
+    sd_order_b: dict[str, torch.Tensor] = {}
+    loader.replace_state_dict(sd_order_b, dict(adapter_4b), meta_4b, moss_guess, "qwen35_4b_linear.safetensors")
+    loader.replace_state_dict(sd_order_b, dict(student_4b), {}, moss_guess, "qwen35_4b.safetensors")
+
+    assert set(sd_order_a) == set(sd_order_b)
+    assert "text_encoders.qwen35_9b.transformer.model.language_model.layers.0.input_layernorm.weight" in sd_order_a
+    assert "text_encoders.qwen35_9b.transformer.moss_encoder_adapter.weight" in sd_order_a
+    assert "text_encoders.qwen35_9b.transformer.moss_encoder_adapter.__meta__" in sd_order_a
+
+    # 2. Adapter selected with 9B is preserved so load_huggingface_component rejects it clearly
+    sd_9b_bad: dict[str, torch.Tensor] = {}
+    loader.replace_state_dict(sd_9b_bad, dict(adapter_4b), meta_4b, moss_guess, "qwen35_4b_linear.safetensors")
+    loader.replace_state_dict(sd_9b_bad, _synthetic_qwen35_sd(4096), {}, moss_guess, "qwen35_9b.safetensors")
+    assert "text_encoders.qwen35_9b.transformer.moss_encoder_adapter.weight" in sd_9b_bad
+
+    # 3. Anima-3.8B routing of Qwen3.5-4B remains untouched
+    sd_anima: dict[str, torch.Tensor] = {}
+    loader.replace_state_dict(sd_anima, dict(student_4b), {}, anima_guess, "qwen35_4b.safetensors")
+    assert any(k.startswith("text_encoders.qwen35_4b.transformer.") for k in sd_anima)
+    assert not any(k.startswith("text_encoders.qwen35_9b.") for k in sd_anima)
+
+    # 4. Qwen359BEngine runs multi-tap projection automatically and tracks adapter swaps
+    class _FakeTokenizer:
+        def __call__(self, text, **kwargs):
+            return {"input_ids": [1, 2, 3]}
+
+        def get_vocab(self):
+            return {"a": 1, "b": 2, "c": 3}
+
+    class _FakeStudentTE(torch.nn.Module):
+        def __init__(self, adapter, num_layers=32, hidden=2560):
+            super().__init__()
+            self.num_layers = num_layers
+            self.has_vision = False
+            self.moss_encoder_adapter = adapter
+            self._hidden = hidden
+            self.seen_intermediate = None
+
+        def get_input_embeddings(self):
+            return torch.nn.Embedding(16, self._hidden)
+
+        def forward(self, input_ids, attention_mask=None, embeds=None, num_tokens=None, intermediate_output=None, **kwargs):
+            self.seen_intermediate = intermediate_output
+            seq_len = embeds.shape[1]
+            if isinstance(intermediate_output, list):
+                n_cap = len(intermediate_output) + 1
+                inter = torch.randn(embeds.shape[0], n_cap, seq_len, self._hidden, device=embeds.device)
+                return inter[:, -1], inter
+            out = torch.randn(embeds.shape[0], seq_len, self._hidden, device=embeds.device)
+            return out, None
+
+    monkeypatch.setattr("backend.memory_management.text_encoder_device", lambda: torch.device("cpu"))
+
+    proj_multi = MossEncoderProjection(adapter_4b, meta_4b)
+    fake_te = _FakeStudentTE(proj_multi)
+    q_engine = Qwen359BEngine(fake_te, _FakeTokenizer())
+    conds = q_engine(["hello world"])
+    assert fake_te.seen_intermediate == [2, 4, 8, 12, 16]
+    assert len(conds) == 1 and conds[0].shape[-1] == 4096
+    torch.testing.assert_close(conds[0][0], adapter_4b["sink"])
+
+    # Hot-swap to PotatoForge single-tap adapter updates SDClipModel layer cleanly
+    pf_sd, pf_meta = _synthetic_adapter_sd(2560)
+    fake_te.moss_encoder_adapter = MossEncoderProjection(pf_sd, pf_meta)
+    conds_pf = q_engine(["hello world"])
+    assert fake_te.seen_intermediate is None
+    assert len(conds_pf) == 1 and conds_pf[0].shape[-1] == 4096
+
+    # 5. Vision-mode guard reports text-only smaller encoder explicitly
+    monkeypatch.setattr(moss_image, "opts", SimpleNamespace(moss_do_reference="ai-toolkit"))
+    engine.forge_objects.clip.cond_stage_model = SimpleNamespace(
+        qwen35_9b=SimpleNamespace(has_vision=False, moss_encoder_adapter=proj_multi)
+    )
+    engine.ref_latents = ["r1"]
+    with pytest.raises(ValueError, match=r"Qwen3\.5-4B smaller-encoder adapter is text-only"):
+        engine.get_learned_conditioning(_prompt("edit the hat"))
+
+    # 6. models/moss_encoder_adapters discovery in remi.networks.module_roots
+    from modules import paths
+    from remi import networks
+
+    adapters_dir = tmp_path / "moss_encoder_adapters"
+    adapters_dir.mkdir()
+    monkeypatch.setattr(paths, "models_path", str(tmp_path))
+    roots = networks.module_roots()
+    assert str(adapters_dir.resolve()) in [str(Path(p).resolve()) for p in roots["text_encoders"]]
+

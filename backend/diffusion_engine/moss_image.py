@@ -47,6 +47,12 @@ class MOSSImage(ForgeDiffusionEngine):
         if vision:
             te = getattr(getattr(self.forge_objects.clip, "cond_stage_model", None), "qwen35_9b", None)
             if te is not None and not getattr(te, "has_vision", True):
+                if (adapter := getattr(te, "moss_encoder_adapter", None)) is not None:
+                    raise ValueError(
+                        f"MOSS-Image 'ai-toolkit' reference mode needs Qwen3.5-9B vision weights, but the active "
+                        f"Qwen3.5-{adapter.student_name} smaller-encoder adapter is text-only. Switch [Moss-Image] "
+                        f"Reference Method to 'Moss-Image-Edit' (latent-only) or load Qwen3.5-9B with vision weights."
+                    )
                 raise ValueError(
                     "MOSS-Image 'ai-toolkit' reference mode needs Qwen3.5-9B vision weights (e.g. OpenMOSS/Comfy-Org "
                     "Qwen3.5-9B or a matching mmproj GGUF). Load vision weights or switch [Moss-Image] Reference Method "

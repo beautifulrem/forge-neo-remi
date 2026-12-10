@@ -85,6 +85,9 @@ def refresh_models() -> tuple[list[os.PathLike], list[os.PathLike]]:
         *shared.cmd_opts.vae_dirs,
         *shared.cmd_opts.text_encoder_dirs,
     }
+    moss_adapters_dir = os.path.abspath(os.path.join(paths.models_path, "moss_encoder_adapters"))
+    if os.path.isdir(moss_adapters_dir):
+        module_paths.add(moss_adapters_dir)
 
     for vae_path in module_paths:
         vae_files = find_files_with_extensions(vae_path, file_extensions)

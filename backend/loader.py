@@ -430,8 +430,48 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             return model
 
         if cls_name == "Qwen3_5Model":
+            from backend.nn.moss_encoder_adapter import (
+                MOSS_TEXT_DIM,
+                QWEN35_STUDENT_SPECS,
+                Qwen35Student,
+                detect_qwen35_hidden_size,
+                extract_adapter_from_state_dict,
+                validate_qwen35_adapter_pair,
+            )
+
+            adapter_raw = extract_adapter_from_state_dict(state_dict) if isinstance(state_dict, dict) else None
+            if adapter_raw is not None:
+                state_dict_dtype = utils.weight_dtype(state_dict)
             assert isinstance(state_dict, dict) and len(state_dict) > 16, "You do not have Qwen3.5 state dict!"
             config = read_arbitrary_config(config_path)
+            hidden_size = detect_qwen35_hidden_size(state_dict) or MOSS_TEXT_DIM
+            if hidden_size in QWEN35_STUDENT_SPECS:
+                spec = QWEN35_STUDENT_SPECS[hidden_size]
+                projection = validate_qwen35_adapter_pair(hidden_size, adapter_raw, num_layers=spec.num_hidden_layers)
+                model, storage_dtype, _ = _instantiate_text_encoder(
+                    partial(Qwen35Student, hidden_size=hidden_size),
+                    config,
+                    state_dict,
+                    state_dict_dtype,
+                    f"Qwen3.5-{spec.name}",
+                    gguf_manual_cast=True,
+                )
+                state_dict = state_dict_prefix_replace(state_dict, _QWEN_VL_PREFIX_MAP)
+                load_state_dict(model, state_dict, log_name=cls_name, ignore_start=["mtp", "model.lm_head", "visual"])
+                if storage_dtype == "gguf":
+                    memory_management.bake_gguf_model(model)
+                model.has_vision = False
+                model.moss_encoder_adapter = projection
+                logger.info(
+                    "MOSS-Image smaller text encoder active: Qwen3.5-%s (%sd -> 4096d, taps=%s, sink=%s)",
+                    spec.name,
+                    hidden_size,
+                    list(projection.taps),
+                    projection.has_sink,
+                )
+                return model
+
+            validate_qwen35_adapter_pair(hidden_size, adapter_raw, num_layers=32)
             model, storage_dtype, _ = _instantiate_text_encoder(_import_attr("backend.nn.llm.llama", "Qwen35_9B"), config, state_dict, state_dict_dtype, "Qwen3.5", gguf_manual_cast=True)
             state_dict = state_dict_prefix_replace(state_dict, _QWEN_VL_PREFIX_MAP)
             has_vision = any(k.startswith("visual.") for k in state_dict)
@@ -644,18 +684,46 @@ def replace_state_dict(sd: dict[str, torch.Tensor], asd: dict[str, torch.Tensor]
 
     is_qwen35_9b = False
     is_qwen3vl = False
-    if is_qwen35_4b_state_dict(asd):
+    is_moss_model = "MOSS-Image" in getattr(guess, "huggingface_repo", "")
+    if is_moss_model:
+        from backend.nn.moss_encoder_adapter import (
+            is_moss_encoder_adapter,
+            is_qwen35_student_state_dict,
+            normalize_qwen35_student_key,
+            pack_adapter_state_dict,
+            preserve_adapter_entries,
+        )
+
+        te_target = f"{text_encoder_key_prefix}qwen35_9b.transformer."
+        if is_moss_encoder_adapter(asd, metadata):
+            for k in list(preserve_adapter_entries(sd, te_target)):
+                del sd[k]
+            packed = pack_adapter_state_dict(asd, metadata, source_path=os.fspath(path) if path is not None else None)
+            for k, v in packed.items():
+                sd[f"{te_target}{k}"] = v
+            return sd
+        if is_qwen35_student_state_dict(asd):
+            kept_adapter = preserve_adapter_entries(sd, te_target)
+            _replace_prefixed(sd, f"{text_encoder_key_prefix}qwen35_9b.", te_target, asd, key_fn=normalize_qwen35_student_key)
+            sd.update(kept_adapter)
+            is_qwen35_9b = True
+
+    if not is_qwen35_9b and is_qwen35_4b_state_dict(asd):
         # Remi: Anima-3.8B's Qwen3.5 4B (release safetensors, HF Qwen/Qwen3.5-4B, or GGUF)
         _replace_prefixed(sd, f"{text_encoder_key_prefix}qwen35_4b.", f"{text_encoder_key_prefix}qwen35_4b.transformer.", asd, key_fn=lambda k: k if qwen35_4b_needed_key(k) else None)
 
-    elif any(f"{prefix}layers.0.linear_attn.A_log" in asd and f"{prefix}layers.0.input_layernorm.weight" in asd for prefix in ("model.language_model.", "language_model.")):
+    elif not is_qwen35_9b and any(f"{prefix}layers.0.linear_attn.A_log" in asd and f"{prefix}layers.0.input_layernorm.weight" in asd for prefix in ("model.language_model.", "language_model.")):
         # Qwen3.5-9B (Comfy-Org/HF "model.language_model.*" or OpenMOSS/Unsloth "language_model.*")
         from backend.nn.moss_diffusers import normalize_qwen35_9b_key
+        from backend.nn.moss_encoder_adapter import preserve_adapter_entries
 
         prefix = "model.language_model." if "model.language_model.layers.0.input_layernorm.weight" in asd else "language_model."
         assert asd[f"{prefix}layers.0.input_layernorm.weight"].shape[0] == 4096
         is_qwen35_9b = True
-        _replace_prefixed(sd, f"{text_encoder_key_prefix}qwen35_9b.", f"{text_encoder_key_prefix}qwen35_9b.transformer.", asd, key_fn=normalize_qwen35_9b_key)
+        te_target = f"{text_encoder_key_prefix}qwen35_9b.transformer."
+        kept_adapter = preserve_adapter_entries(sd, te_target)
+        _replace_prefixed(sd, f"{text_encoder_key_prefix}qwen35_9b.", te_target, asd, key_fn=normalize_qwen35_9b_key)
+        sd.update(kept_adapter)
 
     elif "model.layers.0.post_feedforward_layernorm.weight" in asd:
         assert "model.layers.0.self_attn.q_norm.weight" not in asd

@@ -394,9 +394,13 @@ def module_roots() -> dict[str, list[str]]:
     from modules import paths
 
     cmd_opts = _cmd_opts()
+    te_roots = [os.path.abspath(os.path.join(paths.models_path, "text_encoder")), *(getattr(cmd_opts, "text_encoder_dirs", None) or [])]
+    moss_adapters = os.path.abspath(os.path.join(paths.models_path, "moss_encoder_adapters"))
+    if os.path.isdir(moss_adapters):
+        te_roots.append(moss_adapters)
     return {
         "vae": [os.path.abspath(os.path.join(paths.models_path, "VAE")), *(getattr(cmd_opts, "vae_dirs", None) or [])],
-        "text_encoders": [os.path.abspath(os.path.join(paths.models_path, "text_encoder")), *(getattr(cmd_opts, "text_encoder_dirs", None) or [])],
+        "text_encoders": te_roots,
     }
 
 

@@ -118,13 +118,39 @@ class Qwen359BEngine(QwenVLTextEngine):
     _pad_token = 248044
     _image_token_id = 248056
 
+    def __init__(self, text_encoder, tokenizer):
+        self._moss_adapter = getattr(text_encoder, "moss_encoder_adapter", None)
+        self._moss_gather_order: tuple[int, ...] | None = None
+        if self._moss_adapter is not None:
+            layer_arg, self._moss_gather_order = self._moss_adapter.comfy_tap_plan(getattr(text_encoder, "num_layers", 32))
+            self._layer = layer_arg
+        super().__init__(text_encoder, tokenizer)
+        self._moss_adapter_token = self._moss_adapter.cache_token if self._moss_adapter is not None else None
+
     def _image_prefix(self, count: int) -> str:
         return "".join(f"Picture {i + 1}: {self.vision_block}" for i in range(count))
 
+    def _encode_one(self, line: str, images: list[torch.Tensor]) -> torch.Tensor:
+        cond = self.text_encoder.encode_token_weights(self._tokenize_with_weights(line, images))[0]
+        if self._moss_adapter is not None:
+            cond = self._moss_adapter.project(cond, gather_order=self._moss_gather_order)
+        return cond
+
     def __call__(self, texts: list[str], images: list[torch.Tensor] = ()) -> list[torch.Tensor]:
+        current_adapter = getattr(getattr(self.text_encoder, "transformer", None), "moss_encoder_adapter", self._moss_adapter)
+        current_token = current_adapter.cache_token if current_adapter is not None else None
+        if current_token != self._moss_adapter_token:
+            self._moss_adapter = current_adapter
+            self._moss_adapter_token = current_token
+            if current_adapter is not None:
+                layer_arg, self._moss_gather_order = current_adapter.comfy_tap_plan(getattr(self.text_encoder.transformer, "num_layers", 32))
+                self.text_encoder.layer = layer_arg
+            else:
+                self._moss_gather_order = None
+                self.text_encoder.layer = "last"
         return self._encode_cached(
             texts,
-            lambda line: self.text_encoder.encode_token_weights(self._tokenize_with_weights(line, images))[0],
+            lambda line: self._encode_one(line, images),
             prep_line=lambda line: line.strip() or " ",
         )
 
