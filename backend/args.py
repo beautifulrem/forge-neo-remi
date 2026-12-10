@@ -180,6 +180,10 @@ class dynamic_args(metaclass=_DynamicArgsMeta):
     """reference_latents_method for Moss-Image"""
     moss_ref_kv: "torch.Tensor" = None
     """Cached per-block reference K/V for Moss-Image isolated reference methods"""
+    moss_kv_cache: bool = True
+    """Whether MOSS-Image caches reference K/V (False forces joint attention)"""
+    moss_ref_strength: float = 1.0
+    """Additive log-bias reference attention strength for MOSS-Image (1.0 = neutral)"""
     concat_latent: "torch.Tensor" = None
     """Input Latent for Wan 2.2 I2V"""
     lq_latent: list["torch.Tensor", "torch.Tensor"] = [None, None]
@@ -205,6 +209,8 @@ class dynamic_args(metaclass=_DynamicArgsMeta):
         cls.ref_latents.clear()
         cls.moss_reference_method = None
         cls.moss_ref_kv = None
+        cls.moss_kv_cache = True
+        cls.moss_ref_strength = 1.0
         cls.concat_latent = None
         cls.lq_latent = [None, None]
         cls.context_handler = None

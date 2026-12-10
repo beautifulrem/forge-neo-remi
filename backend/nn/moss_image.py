@@ -5,11 +5,18 @@ import weakref
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from backend import memory_management
 from backend.args import dynamic_args
 from backend.attention import attention_function
 from backend.nn.flux import EmbedND, timestep_embedding
+from backend.nn.moss_control import (
+    CONTROL_REFS_KEY,
+    active_control_refs,
+    build_ref_attention_bias,
+    current_step_percent,
+)
 from backend.operations import main_stream_worker, weights_manual_cast
 from backend.operations_mixed_precision import _fp16_linear_wanted, linear_input_act
 from backend.quant_ops import QuantizedTensor, ck
@@ -74,7 +81,7 @@ def residual(x, y, mod, i, ref):
     return x
 
 
-def attention(q, k, v, q_norm, k_norm, pe, heads, transformer_options={}, ref_kv=None, kv_out=None):
+def attention(q, k, v, q_norm, k_norm, pe, heads, transformer_options={}, ref_kv=None, kv_out=None, attn_mask=None):
     B, N, _ = q.shape
     q = q.view(B, N, heads, -1)
     k = k.view(B, N, heads, -1)
@@ -89,6 +96,8 @@ def attention(q, k, v, q_norm, k_norm, pe, heads, transformer_options={}, ref_kv
     if ref_kv is not None:
         k = torch.cat((k, ref_kv[:, 0]), dim=1)
         v = torch.cat((v, ref_kv[:, 1]), dim=1)
+    if attn_mask is not None:
+        return attention_function(q, k, v, heads, mask=attn_mask, transformer_options=transformer_options)
     return attention_function(q, k, v, heads, transformer_options=transformer_options)
 
 
@@ -141,14 +150,14 @@ class Block(nn.Module):
         self.proj["ffn_up_gate"] = nn.Linear(dim, 2 * ffn_dim, bias=False)
         self.proj["ffn_down"] = nn.Linear(ffn_dim, dim, bias=False)
 
-    def forward(self, x, mod, pe, transformer_options={}, ref=None, ref_kv=None, kv_out=None):
+    def forward(self, x, mod, pe, transformer_options={}, ref=None, ref_kv=None, kv_out=None, attn_mask=None):
         y = modulate(x, self.norm1, mod, 0, ref)
         if self.fused_qkv:
             q, k, v = self.proj["qkv"](y).chunk(3, dim=-1)
         else:
             q, k, v = self.proj["q"](y), self.proj["k"](y), self.proj["v"](y)
         del y
-        out = attention(q, k, v, self.q_norm, self.k_norm, pe, self.num_heads, transformer_options, ref_kv, kv_out)
+        out = attention(q, k, v, self.q_norm, self.k_norm, pe, self.num_heads, transformer_options, ref_kv, kv_out, attn_mask=attn_mask)
         del q, k, v
         x = residual(x, self.proj["o"](out), mod, 2, ref)
         del out
@@ -235,9 +244,16 @@ class MOSSImage(nn.Module):
             n += rh * rw
         return self.pe_embedder(ids.unsqueeze(0)).transpose(1, 2).contiguous()
 
-    def preprocess_refs(self, refs, transformer_options={}):
+    @staticmethod
+    def _pad_ref_channels(ref: torch.Tensor, target_channels: int) -> torch.Tensor:
+        if ref.shape[1] < target_channels:
+            return F.pad(ref, (0, 0, 0, 0, 0, target_channels - ref.shape[1]))
+        return ref
+
+    def preprocess_refs(self, refs, transformer_options={}, target_channels: int | None = None):
         batch = max(ref.shape[0] for ref in refs)
-        x = torch.cat([self.video_embedder(resize_to_batch_size(ref, batch).flatten(2).transpose(1, 2)) for ref in refs], dim=1)
+        in_ch = target_channels or int(self.video_embedder.weight.shape[1])
+        x = torch.cat([self.video_embedder(self._pad_ref_channels(resize_to_batch_size(ref, batch), in_ch).flatten(2).transpose(1, 2)) for ref in refs], dim=1)
         pe = self.rope(0, 0, 0, x.device, [ref.shape[-2:] for ref in refs])
         vec = self.time_embedding(timestep_embedding(torch.zeros(1, device=x.device), 256).to(x.dtype))
         mod = self.shared_block_modulation(vec).unflatten(-1, (6, -1)).unsqueeze(2).unbind(1)
@@ -256,23 +272,38 @@ class MOSSImage(nn.Module):
         return kv
 
     def forward(self, x, timestep, context, transformer_options={}, **kwargs):
-        B, _, H, W = x.shape
+        B, in_ch, H, W = x.shape
         dtype, device = x.dtype, x.device
         transformer_options = transformer_options.copy()
         text_len = context.shape[1]
 
-        method: str = dynamic_args.moss_reference_method
-        ref_latents: list[torch.Tensor] = dynamic_args.ref_latents
+        method: str | None = dynamic_args.moss_reference_method
+        base_refs: list[torch.Tensor] = list(dynamic_args.ref_latents)
+        base_strength = float(dynamic_args.get("moss_ref_strength", 1.0) or 1.0)
+        ctrl_refs = active_control_refs(transformer_options.get(CONTROL_REFS_KEY), step_percent=current_step_percent())
 
-        if ref_latents and method not in ("index", "index_timestep_zero", None):
+        combined_refs: list[torch.Tensor] = list(base_refs)
+        combined_strengths: list[float] = [base_strength] * len(base_refs)
+        for ctrl_lat, ctrl_strength in ctrl_refs:
+            combined_refs.append(ctrl_lat)
+            combined_strengths.append(ctrl_strength)
+
+        if ctrl_refs and method is None:
+            # Reference-conditioned Control LoRAs (e.g. thedeoxen 7 Control LoRAs)
+            # use timestep-0 reference tokens alongside the prompt.
+            method = "index_timestep_zero_text_start"
+
+        kv_cache_enabled = bool(dynamic_args.get("moss_kv_cache", True))
+        if combined_refs and kv_cache_enabled and method not in ("index", "index_timestep_zero", None):
             ref_meta = (
-                tuple((id(r), r.data_ptr(), _tensor_version(r), tuple(r.shape)) for r in ref_latents),
+                tuple((id(r), r.data_ptr(), _tensor_version(r), tuple(r.shape)) for r in combined_refs),
+                in_ch,
                 device,
                 dtype,
                 module_state_token(self.layers),
                 module_state_token(self.video_embedder),
             )
-            refs_alive = len(self._ref_kv_refs) == len(ref_latents) and all(w() is r for w, r in zip(self._ref_kv_refs, ref_latents))
+            refs_alive = len(self._ref_kv_refs) == len(combined_refs) and all(w() is r for w, r in zip(self._ref_kv_refs, combined_refs))
             ref_kv = dynamic_args.get("moss_ref_kv", None)
             if (
                 not isinstance(ref_kv, torch.Tensor)
@@ -281,19 +312,27 @@ class MOSSImage(nn.Module):
                 or ref_kv.device != device
                 or ref_kv.dtype != dtype
             ):
-                ref_kv = self.preprocess_refs([ref.to(device=device, dtype=dtype) for ref in ref_latents])
+                ref_kv = self.preprocess_refs([ref.to(device=device, dtype=dtype) for ref in combined_refs], target_channels=in_ch)
                 dynamic_args.moss_ref_kv = ref_kv
                 self._ref_kv_meta = ref_meta
                 try:
-                    self._ref_kv_refs = tuple(weakref.ref(r) for r in ref_latents)
+                    self._ref_kv_refs = tuple(weakref.ref(r) for r in combined_refs)
                 except TypeError:
                     self._ref_kv_refs = ()
             ref_kv = ref_kv.expand(B, -1, -1, -1, -1) if ref_kv.shape[0] == 1 and B > 1 else resize_to_batch_size(ref_kv, B)
             refs = []
         else:
             ref_kv = None
-            refs = [resize_to_batch_size(ref.to(device=device, dtype=dtype), B) for ref in ref_latents]
+            refs = [resize_to_batch_size(ref.to(device=device, dtype=dtype), B) for ref in combined_refs]
         use_refs = bool(refs)
+
+        ref_counts_and_strengths = [
+            (int(r.shape[-2]) * int(r.shape[-1]), strength)
+            for r, strength in zip(combined_refs, combined_strengths)
+        ]
+        base_seq_len = H * W + text_len
+        query_len = base_seq_len if ref_kv is not None else base_seq_len + sum(c for c, _ in ref_counts_and_strengths)
+        attn_mask = build_ref_attention_bias(H * W, query_len, base_seq_len, ref_counts_and_strengths, device=device, dtype=dtype)
 
         f_offset = -text_len if ((use_refs or ref_kv is not None) and method != "index_timestep_zero_text_start") else 0
         ref_shapes = tuple(tuple(ref.shape[-2:]) for ref in refs)
@@ -309,7 +348,11 @@ class MOSSImage(nn.Module):
             ref = (H * W + text_len, self.shared_block_modulation(ref_vec).unflatten(-1, (6, -1)).unsqueeze(2).unbind(1))
 
         txt = self._embed_text(context, pe[:, H * W : H * W + text_len], f_offset, transformer_options)
-        x = torch.cat([self.video_embedder(x.flatten(2).transpose(1, 2)), txt] + [self.video_embedder(r.flatten(2).transpose(1, 2)) for r in refs], dim=1)
+        x = torch.cat(
+            [self.video_embedder(x.flatten(2).transpose(1, 2)), txt]
+            + [self.video_embedder(self._pad_ref_channels(r, in_ch).flatten(2).transpose(1, 2)) for r in refs],
+            dim=1,
+        )
         del txt, refs
 
         blocks_replace = transformer_options.get("patches_replace", {}).get("dit", {})
@@ -321,11 +364,11 @@ class MOSSImage(nn.Module):
             if ("single_block", i) in blocks_replace:
 
                 def block_wrap(args):
-                    return {"img": block(args["img"], args["mod"], args["pe"], args["transformer_options"], args["ref"], args["ref_kv"])}
+                    return {"img": block(args["img"], args["mod"], args["pe"], args["transformer_options"], args["ref"], args["ref_kv"], attn_mask=attn_mask)}
 
                 x = blocks_replace[("single_block", i)]({"img": x, "vec": vec, "mod": mod, "pe": pe, "ref": ref, "ref_kv": ref_kv_i, "transformer_options": transformer_options}, {"original_block": block_wrap})["img"]
             else:
-                x = block(x, mod, pe, transformer_options, ref, ref_kv_i)
+                x = block(x, mod, pe, transformer_options, ref, ref_kv_i, attn_mask=attn_mask)
 
         video_tokens = self.video_head_input(x[:, : H * W])
         out = self.final_linear_video(modulated_rms_norm(video_tokens, self.final_norm_video, head_scale, head_shift))

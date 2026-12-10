@@ -1075,3 +1075,301 @@ def test_moss_smaller_encoder_loader_order_independence_engine_and_vision_guard(
     roots = networks.module_roots()
     assert str(adapters_dir.resolve()) in [str(Path(p).resolve()) for p in roots["text_encoders"]]
 
+
+def test_moss_color_depth_concat_control_widens_unpatches_and_runs_with_refs(monkeypatch):
+    """MOSS Color/Depth concat control LoRA (ComfyUI PR #17206): widens video_embedder
+    from 128 -> 384 (including inplace mode), unpatches back to 128 cleanly, assembles
+    independent Color + Depth slots with weights and step windows, and runs MOSSImage
+    forward both with and without reference latents."""
+    import importlib
+    import sys
+
+    from backend.args import dynamic_args
+    from backend.nn import moss_control
+    from backend.nn.moss_diffusers import moss_lora_key_map
+    from backend.nn.moss_image import MOSSImage as MOSSModel
+    from backend.operations import using_forge_operations
+    from backend.patcher.unet import UnetPatcher
+    from modules_forge.packages.comfy.lora import load_lora
+
+    lora_dir = str(Path(__file__).resolve().parents[1] / "extensions-builtin" / "sd_forge_lora")
+    if lora_dir not in sys.path:
+        sys.path.insert(0, lora_dir)
+    networks = importlib.import_module("networks")
+
+    torch.manual_seed(0)
+    with using_forge_operations(device=torch.device("cpu"), dtype=torch.float32):
+        dit = MOSSModel(dim=64, ffn_dim=128, num_heads=4, num_layers=2, text_dim=32, latent_channels=128, fused_qkv=False).eval()
+    for p in dit.parameters():
+        torch.nn.init.normal_(p, std=0.02)
+    wrapper = torch.nn.Module()
+    wrapper.diffusion_model = dit
+    wrapper.computation_dtype = torch.float32
+    unet = UnetPatcher(wrapper, load_device=torch.device("cpu"), offload_device=torch.device("cpu"), weight_inplace_update=True)
+
+    # Synthetic moss_image_color_depth_control.safetensors (hayate_lora_format + 384-ch video_embedder)
+    ve_w = torch.randn(64, 384) * 0.02
+    ve_b = torch.randn(64) * 0.02
+    ctrl_lora = {
+        "video_embedder.weight": ve_w.clone(),
+        "video_embedder.bias": ve_b.clone(),
+        "layers.0.proj.q.lora_A.weight": torch.randn(4, 64) * 0.01,
+        "layers.0.proj.q.lora_B.weight": torch.randn(64, 4) * 0.01,
+    }
+    meta = {"hayate_lora_format": "1", "alpha": "8"}
+    assert moss_control.is_moss_concat_control_lora(ctrl_lora, meta)
+    assert moss_control.is_moss_concat_control_lora(list(ctrl_lora.keys()), meta)
+    assert not moss_control.is_moss_concat_control_lora({**ctrl_lora, "shared_block_modulation.weight": torch.zeros(1)}, meta)
+
+    networks.process_moss(ctrl_lora, metadata=meta)
+    assert "diffusion_model.video_embedder.set_weight" in ctrl_lora
+    assert "diffusion_model.video_embedder.bias.set_weight" in ctrl_lora
+    assert ctrl_lora["layers.0.proj.q.alpha"].item() == pytest.approx(8.0)
+
+    key_map = moss_lora_key_map(wrapper.state_dict())
+    patches, unmatched = load_lora(ctrl_lora, key_map)
+    assert not unmatched
+    assert "diffusion_model.video_embedder.weight" in patches
+    assert "diffusion_model.video_embedder.bias" in patches
+
+    patched_unet = unet.clone()
+    patched_unet.add_patches(patches, strength_patch=1.0)
+    assert moss_control.extra_channels(unet) == 0
+    assert moss_control.extra_channels(patched_unet) == 256
+
+    # Patch in-place onto model, verify shape widened [64, 128] -> [64, 384]
+    patched_unet.patch_model(device_to=torch.device("cpu"))
+    assert tuple(dit.video_embedder.weight.shape) == (64, 384)
+    torch.testing.assert_close(dit.video_embedder.weight, ve_w)
+    torch.testing.assert_close(dit.video_embedder.bias, ve_b)
+
+    # Assemble dual Color + Depth concat slots with step window & strength
+    x_noisy = torch.randn(2, 128, 4, 4)
+    color_lat = torch.full((1, 128, 2, 2), 0.5)
+    depth_lat = torch.full((1, 128, 4, 4), -0.25)
+    slots = {
+        "color": moss_control.ConcatSlot(latent=color_lat, strength=0.8, start_percent=0.0, end_percent=0.5),
+        "depth": moss_control.ConcatSlot(latent=depth_lat, strength=1.0, start_percent=0.2, end_percent=1.0),
+    }
+    c_mid, def_mid = moss_control.assemble_concat_condition(slots, x_noisy, step_percent=0.3)
+    assert not def_mid and tuple(c_mid.shape) == (2, 256, 4, 4)
+    torch.testing.assert_close(c_mid[:, :128], torch.full((2, 128, 4, 4), 0.4))
+    torch.testing.assert_close(c_mid[:, 128:], torch.full((2, 128, 4, 4), -0.25))
+
+    # Past color end_percent: color slot drops cleanly to zeros while depth stays active
+    c_late, def_late = moss_control.assemble_concat_condition(slots, x_noisy, step_percent=0.8)
+    assert not def_late
+    torch.testing.assert_close(c_late[:, :128], torch.zeros(2, 128, 4, 4))
+    torch.testing.assert_close(c_late[:, 128:], torch.full((2, 128, 4, 4), -0.25))
+
+    # Fallback raw 256-ch tensor and empty zeros default
+    raw_fb = torch.ones(1, 256, 2, 2)
+    c_fb, def_fb = moss_control.assemble_concat_condition(None, x_noisy, fallback=raw_fb)
+    assert not def_fb and torch.equal(c_fb, torch.ones(2, 256, 4, 4))
+    c_zero, def_zero = moss_control.assemble_concat_condition(None, x_noisy)
+    assert def_zero and torch.equal(c_zero, torch.zeros(2, 256, 4, 4))
+
+    # Forward pass with 384-ch input AND 128-ch reference latents (padded automatically)
+    ctx = torch.randn(2, 5, 32)
+    t = torch.tensor([500.0, 500.0])
+    x_384 = torch.cat([x_noisy, c_mid], dim=1)
+    with torch.inference_mode():
+        out_plain = dit(x_384, t, ctx)
+        assert tuple(out_plain.shape) == (2, 128, 4, 4) and torch.isfinite(out_plain).all()
+
+        monkeypatch.setattr(dynamic_args, "ref_latents", [torch.randn(1, 128, 2, 2)])
+        monkeypatch.setattr(dynamic_args, "moss_reference_method", "index_timestep_zero_isolated")
+        monkeypatch.setattr(dynamic_args, "moss_ref_kv", None)
+        out_kv = dit(x_384, t, ctx)
+        assert tuple(out_kv.shape) == (2, 128, 4, 4) and torch.isfinite(out_kv).all()
+
+        monkeypatch.setattr(dynamic_args, "moss_kv_cache", False)
+        out_joint = dit(x_384, t, ctx)
+        assert tuple(out_joint.shape) == (2, 128, 4, 4) and torch.isfinite(out_joint).all()
+        monkeypatch.setattr(dynamic_args, "moss_kv_cache", True)
+        monkeypatch.setattr(dynamic_args, "ref_latents", [])
+        monkeypatch.setattr(dynamic_args, "moss_reference_method", None)
+        monkeypatch.setattr(dynamic_args, "moss_ref_kv", None)
+
+    # Unpatch restores original [64, 128] shape cleanly even after inplace_update=True
+    patched_unet.unpatch_model(device_to=torch.device("cpu"))
+    assert tuple(dit.video_embedder.weight.shape) == (64, 128)
+
+
+def test_moss_control_patchers_reference_bias_peft_and_controlnet_family(engine, monkeypatch, tmp_path):
+    """Covers MossControlLoraPatcher (concat + reference control LoRAs, try_reuse, dedup),
+    ControlNet family filtering, reference attention bias, and raw PEFT .default./adapter_config.json."""
+    import importlib
+    import json
+    import sys
+
+    from safetensors.torch import save_file
+
+    from backend.args import dynamic_args
+    from backend.nn import dit_control_models, moss_control
+    from backend.nn.moss_image import MOSSImage as MOSSModel
+    from backend.operations import using_forge_operations
+    from backend.patcher.unet import UnetPatcher
+
+    lora_dir = str(Path(__file__).resolve().parents[1] / "extensions-builtin" / "sd_forge_lora")
+    cn_dir = str(Path(__file__).resolve().parents[1] / "extensions-builtin" / "sd_forge_controlnet")
+    for d in (lora_dir, cn_dir):
+        if d not in sys.path:
+            sys.path.insert(0, d)
+    networks = importlib.import_module("networks")
+    from lib_controlnet import global_state
+    from lib_controlnet import moss_control as cn_moss_control
+
+    # 1. Raw PEFT `.default.` infix + `base_model.model.` + sibling `adapter_config.json`
+    peft_dir = tmp_path / "peft_lora"
+    peft_dir.mkdir()
+    (peft_dir / "adapter_config.json").write_text(json.dumps({"r": 8, "lora_alpha": 24}), encoding="utf-8")
+    peft_lora = {
+        "base_model.model.layers.0.proj.qkv.lora_A.default.weight": torch.randn(8, 64),
+        "base_model.model.layers.0.proj.qkv.lora_B.default.weight": torch.randn(192, 8),
+    }
+    networks.process_moss(peft_lora, metadata=None, filename=str(peft_dir / "adapter_model.safetensors"))
+    assert "layers.0.proj.qkv.lora_A.weight" in peft_lora
+    assert "layers.0.proj.qkv.lora_B.weight" in peft_lora
+    assert peft_lora["layers.0.proj.qkv.alpha"].item() == pytest.approx(24.0)
+
+    # 2. ControlNet family detection: MOSS active family + concat & reference control LoRAs
+    monkeypatch.setattr(dynamic_args, "moss", True)
+    monkeypatch.setattr(dynamic_args, "anima", False)
+    monkeypatch.setattr(dynamic_args, "qwen21", False)
+    monkeypatch.setattr(dynamic_args, "zimage", False)
+    assert dit_control_models.active_control_family() == "moss"
+
+    concat_path = tmp_path / "moss_image_color_depth_control.safetensors"
+    concat_sd = {
+        "video_embedder.weight": torch.randn(64, 384) * 0.01,
+        "layers.0.proj.q.lora_A.weight": torch.randn(4, 64) * 0.01,
+        "layers.0.proj.q.lora_B.weight": torch.randn(64, 4) * 0.01,
+    }
+    save_file(concat_sd, str(concat_path), metadata={"hayate_lora_format": "1", "alpha": "4"})
+
+    canny_path = tmp_path / "moss_canny_control_lora.safetensors"
+    canny_sd = {
+        "diffusion_model.layers.0.proj.q.lora_A.weight": torch.randn(4, 64) * 0.01,
+        "diffusion_model.layers.0.proj.q.lora_B.weight": torch.randn(64, 4) * 0.01,
+    }
+    save_file(canny_sd, str(canny_path), metadata={"modelspec.title": "MOSS Canny Control LoRA"})
+
+    plain_path = tmp_path / "moss_style_plain.safetensors"
+    save_file(canny_sd, str(plain_path), metadata={"modelspec.title": "Painterly Style"})
+
+    assert global_state.control_model_family(str(concat_path)) == "moss"
+    assert global_state.control_model_family(str(canny_path)) == "moss"
+    assert global_state.control_model_family(str(plain_path)) == "unet"
+    assert moss_control.slot_for_preprocessor("depth_anything_v2") == "depth"
+    assert moss_control.slot_for_preprocessor("None") == "color"
+
+    # 3. MossControlLoraPatcher try_build + try_reuse + LoRA deduplication across Color & Depth units
+    p_color = moss_control.MossControlLoraPatcher.try_build_from_state_dict(concat_sd, str(concat_path))
+    p_depth = moss_control.MossControlLoraPatcher.try_reuse(str(concat_path))
+    assert isinstance(p_color, moss_control.MossControlLoraPatcher) and p_color.is_concat
+    assert isinstance(p_depth, moss_control.MossControlLoraPatcher) and p_depth._shared is p_color._shared
+    assert moss_control.MossControlLoraPatcher.try_build_from_state_dict(canny_sd, str(plain_path)) is None
+    p_canny = moss_control.MossControlLoraPatcher.try_build_from_state_dict(canny_sd, str(canny_path))
+    assert isinstance(p_canny, moss_control.MossControlLoraPatcher) and not p_canny.is_concat
+
+    with using_forge_operations(device=torch.device("cpu"), dtype=torch.float32):
+        dit = MOSSModel(dim=64, ffn_dim=128, num_heads=4, num_layers=2, text_dim=32, latent_channels=128, fused_qkv=False).eval()
+    for p in dit.parameters():
+        torch.nn.init.normal_(p, std=0.1)
+    dit.config = {}
+    wrapper = torch.nn.Module()
+    wrapper.diffusion_model = dit
+    wrapper.computation_dtype = torch.float32
+    wrapper.config = SimpleNamespace(huggingface_repo="OpenMOSS-Team/MOSS-Image-SFT")
+    base_unet = UnetPatcher(wrapper, load_device=torch.device("cpu"), offload_device=torch.device("cpu"))
+    engine.forge_objects.unet = base_unet
+    engine.forge_objects.vae = SimpleNamespace(
+        encode=lambda img: torch.full((img.shape[0], 128, img.shape[1] // 16, img.shape[2] // 16), 0.25),
+        first_stage_model=SimpleNamespace(process_in=lambda x: x * 2.0),
+    )
+    engine.model_config = SimpleNamespace(latent_format=SimpleNamespace(latent_channels=128))
+    engine.is_inpaint = False
+
+    load_calls = []
+    orig_load = networks.load_lora_for_models
+
+    def _spy_load(unet, clip, lora, sm, sc, **kw):
+        load_calls.append(kw.get("filename"))
+        return orig_load(unet, clip, lora, sm, sc, **kw)
+
+    monkeypatch.setattr(networks, "load_lora_for_models", _spy_load)
+
+    proc = SimpleNamespace(sd_model=engine, is_hr_pass=False)
+    img = torch.rand(1, 3, 32, 32)
+    p_color.process_after_running_preprocessors(proc, SimpleNamespace(preprocessor=SimpleNamespace(name="None")))
+    p_color.process_before_every_sampling(proc, img, None, unit=SimpleNamespace(weight=0.9, guidance_start=0.0, guidance_end=1.0, module="None"))
+    p_depth.process_after_running_preprocessors(proc, SimpleNamespace(preprocessor=SimpleNamespace(name="depth_anything_v2")))
+    p_depth.process_before_every_sampling(proc, img, None, unit=SimpleNamespace(weight=0.7, guidance_start=0.1, guidance_end=0.8, module="depth_anything_v2"))
+
+    # LoRA applied only ONCE across both units; BOTH color & depth slots populated; base_unet untouched
+    assert len(load_calls) == 1
+    assert engine.moss_extra_channels() == 256
+    assert moss_control.CONCAT_SLOTS_KEY not in base_unet.model_options["transformer_options"]
+    slots = engine.forge_objects.unet.model_options["transformer_options"][moss_control.CONCAT_SLOTS_KEY]
+    assert set(slots) == {"color", "depth"} and slots["color"].strength == pytest.approx(0.9) and slots["depth"].strength == pytest.approx(0.7)
+
+    # fit_concat_condition produces 256-ch tensor cleanly
+    cond_256, takes_concat = engine.fit_concat_condition(torch.randn(1, 128, 2, 2), None)
+    assert takes_concat and tuple(cond_256.shape) == (1, 256, 2, 2)
+
+    # 4. Reference-conditioned ControlNet unit (Model: None on standard 128-ch MOSS) + attention bias
+    engine.forge_objects.unet = base_unet.clone()
+    assert cn_moss_control.takes_control_unit(engine)
+    assert not cn_moss_control.takes_control_unit(SimpleNamespace())
+    none_patcher = cn_moss_control.MossControlPatcher()
+    none_patcher.process_after_running_preprocessors(proc, SimpleNamespace(preprocessor=SimpleNamespace(name="canny")))
+    none_patcher.process_before_every_sampling(proc, img, None, unit=SimpleNamespace(weight=1.0, guidance_start=0.0, guidance_end=1.0, module="canny"))
+    topts_unit = engine.forge_objects.unet.model_options["transformer_options"]
+    assert len(topts_unit[moss_control.CONTROL_REFS_KEY]) == 1
+
+    # Forward with strength=1.0 vs strength=3.0 (additive attention bias changes output cleanly)
+    x_128 = torch.randn(1, 128, 2, 2)
+    ctx = torch.randn(1, 4, 32)
+    t = torch.tensor([500.0])
+    assert moss_control.build_ref_attention_bias(4, 8, 8, [(4, 1.0)], device=torch.device("cpu"), dtype=torch.float32) is None
+    with torch.inference_mode():
+        monkeypatch.setattr(dynamic_args, "ref_latents", [])
+        monkeypatch.setattr(dynamic_args, "moss_reference_method", None)
+        monkeypatch.setattr(dynamic_args, "moss_ref_kv", None)
+        out_s1 = dit(x_128, t, ctx, transformer_options=topts_unit)
+        topts_boost = {moss_control.CONTROL_REFS_KEY: [moss_control.ControlRefEntry(latent=topts_unit[moss_control.CONTROL_REFS_KEY][0].latent, strength=3.0)]}
+        out_s3 = dit(x_128, t, ctx, transformer_options=topts_boost)
+        assert torch.isfinite(out_s1).all() and torch.isfinite(out_s3).all()
+        assert not torch.allclose(out_s1, out_s3, atol=1e-6)
+
+    # Non-MOSS hires skip vs non-MOSS error + edge-case coverage on moss_control helpers
+    non_moss_hr = SimpleNamespace(sd_model=SimpleNamespace(is_moss_engine=False), is_hr_pass=True)
+    assert moss_control.attach_moss_control_unit(non_moss_hr, img, strength=1.0) == "disabled"
+    assert moss_control.attach_moss_control_unit(proc, img, strength=0.0) == "disabled"
+    with pytest.raises(ValueError, match="needs an image tensor"):
+        moss_control.attach_moss_control_unit(proc, None)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="requires an active MOSS-Image checkpoint"):
+        moss_control.attach_moss_control_unit(SimpleNamespace(sd_model=SimpleNamespace(is_moss_engine=False), is_hr_pass=False), img)
+
+    assert not moss_control.is_moss_reference_control_lora([])
+    assert not moss_control.is_moss_reference_control_lora(list(concat_sd.keys()), {"hayate_lora_format": "1"})
+    assert not moss_control.is_moss_reference_control_lora([*canny_sd.keys(), "shared_block_modulation.weight"], {}, "canny.safetensors")
+    assert not moss_control.is_moss_reference_control_lora([*canny_sd.keys(), "layers.0.proj.q.weird"], {}, "canny.safetensors")
+    assert moss_control._patch_input_width(("set", (torch.zeros(64, 384),))) == 384
+    assert moss_control._patch_input_width(("diff", (torch.zeros(64, 384), {"pad_weight": True}))) == 384
+    assert moss_control._patch_input_width("other") == 0
+    assert moss_control.active_control_refs(None) == []
+    assert moss_control.current_step_percent() >= 0.0
+    assert moss_control.MossControlLoraPatcher.try_reuse(None) is None
+    assert p_color.process_before_conditioning(proc) is False
+    assert p_color.process_after_every_sampling() is None
+    p_color.process_before_every_sampling(non_moss_hr, img, None, unit=SimpleNamespace(weight=1.0, guidance_start=0.0, guidance_end=1.0, module="None"))
+    p_color.process_before_every_sampling(proc, img, None, unit=SimpleNamespace(weight=0.0, guidance_start=0.0, guidance_end=1.0, module="None"))
+    with pytest.raises(ValueError, match="requires an active MOSS-Image checkpoint"):
+        p_color.process_before_every_sampling(SimpleNamespace(sd_model=SimpleNamespace(is_moss_engine=False), is_hr_pass=False), img, None, unit=SimpleNamespace(weight=1.0, guidance_start=0.0, guidance_end=1.0, module="None"))
+    # Padded/truncated latent channel normalization in assemble_concat_condition
+    pad_slot = {"color": moss_control.ConcatSlot(latent=torch.ones(1, 64, 2, 2)), "depth": moss_control.ConcatSlot(latent=torch.ones(1, 160, 2, 2))}
+    c_norm, def_norm = moss_control.assemble_concat_condition(pad_slot, torch.zeros(1, 128, 2, 2))
+    assert not def_norm and c_norm.shape == (1, 256, 2, 2)
+

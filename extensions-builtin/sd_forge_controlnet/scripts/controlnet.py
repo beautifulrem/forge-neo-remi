@@ -4,7 +4,7 @@ from typing import Optional
 import cv2
 import numpy as np
 import torch
-from lib_controlnet import external_code, flux_tools, global_state, unit_actions
+from lib_controlnet import external_code, flux_tools, global_state, moss_control, unit_actions
 from lib_controlnet.api import controlnet_api
 from lib_controlnet.enums import HiResFixOption
 from lib_controlnet.external_code import ControlNetUnit
@@ -454,6 +454,9 @@ class ControlNetForForgeOfficial(scripts.Script):
         elif unit.model == "None" and flux_tools.takes_control_unit(p.sd_model):  # Remi: FLUX.1 Depth / Canny take the image itself
             model_filename = flux_tools.MODEL_LABEL
             params.model = flux_tools.FluxConcatControlPatcher()
+        elif unit.model == "None" and moss_control.takes_control_unit(p.sd_model):  # Remi: MOSS Color/Depth concat or reference Control LoRAs
+            model_filename = moss_control.MODEL_LABEL
+            params.model = moss_control.MossControlPatcher()
         else:
             if unit.model == "None":
                 raise ValueError(ui.Sentence("select a ControlNet model"))

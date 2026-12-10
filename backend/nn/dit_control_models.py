@@ -95,6 +95,12 @@ def detect_dit_control_family(state_dict_or_keys: Mapping[str, Any] | Iterable[s
     if any(k.startswith("control_layers.") for k in keys) and any(k.startswith(("control_all_x_embedder.", "control_noise_refiner.")) for k in keys):
         return "zimage"
 
+    # MOSS-Image Color/Depth concat control LoRA (ComfyUI PR #17206)
+    from backend.nn.moss_control import is_moss_concat_control_lora
+
+    if is_moss_concat_control_lora(state_dict_or_keys):
+        return "moss"
+
     has_control_blocks = any(k.startswith("control_blocks.") for k in keys)
     if not has_control_blocks:
         return None
@@ -138,7 +144,7 @@ def detect_dit_control_family(state_dict_or_keys: Mapping[str, Any] | Iterable[s
 
 def active_control_family() -> str:
     """Return the active loaded model's control family (``"anima"``, ``"qwen21"``,
-    ``"zimage"``, or ``"unet"``)."""
+    ``"zimage"``, ``"moss"``, or ``"unet"``)."""
 
     if bool(getattr(dynamic_args, "anima", False)):
         return "anima"
@@ -146,6 +152,8 @@ def active_control_family() -> str:
         return "qwen21"
     if bool(getattr(dynamic_args, "zimage", False)):
         return "zimage"
+    if bool(getattr(dynamic_args, "moss", False)):
+        return "moss"
     try:
         sd_models = sys.modules.get("modules.sd_models")
         sd_model = getattr(getattr(sd_models, "model_data", None), "sd_model", None) if sd_models else None
@@ -156,6 +164,8 @@ def active_control_family() -> str:
                 return "qwen21"
             if getattr(sd_model, "is_zimage_engine", False) or type(sd_model).__name__ == "ZImage":
                 return "zimage"
+            if getattr(sd_model, "is_moss_engine", False):
+                return "moss"
     except Exception:
         pass
     return "unet"

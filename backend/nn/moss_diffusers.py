@@ -94,6 +94,9 @@ def moss_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
     key_map: dict[str, object] = {}
 
     for k in sd:
+        if k == "diffusion_model.video_embedder.bias":
+            register_dit_lora_key(key_map, "video_embedder.bias", k)
+            continue
         if not (k.startswith("diffusion_model.") and k.endswith(".weight")):
             continue
         bare = k[len("diffusion_model.") : -len(".weight")]

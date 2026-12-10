@@ -127,9 +127,14 @@ def control_model_family(filename: str | None) -> str:
         except Exception:
             keys, metadata = [], {}
         from backend.nn.dit_control_patch import detect_dit_control_family, is_anima_reference_control_lora
+        from backend.nn.moss_control import is_moss_reference_control_lora
 
-        # an Anima reference control-LoRA has an ordinary LoRA's tensor names: its metadata tells
-        family = detect_dit_control_family(keys) or ("anima" if is_anima_reference_control_lora(keys, metadata) else "unet")
+        # an Anima / MOSS reference control-LoRA has ordinary LoRA tensor names: metadata/filename tells it apart
+        family = (
+            detect_dit_control_family(keys)
+            or ("anima" if is_anima_reference_control_lora(keys, metadata) else None)
+            or ("moss" if is_moss_reference_control_lora(keys, metadata, filename) else "unet")
+        )
         _FAMILY_CACHE[key] = family
     return family
 

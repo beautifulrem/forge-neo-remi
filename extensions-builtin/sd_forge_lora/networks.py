@@ -121,21 +121,50 @@ def process_anima(lora: dict[str, torch.Tensor], blocks: int, *, declared: Optio
     return note
 
 
-def process_moss(lora: dict[str, torch.Tensor], metadata: Optional[dict] = None) -> None:
-    """Normalize MOSS-Image community LoRA/LoKr quirks in place:
+def process_moss(lora: dict[str, torch.Tensor], metadata: Optional[dict] = None, filename: Optional[str] = None) -> None:
+    """Normalize MOSS-Image community LoRA/LoKr/control-LoRA quirks in place:
 
-    1. ``ai-toolkit`` fused-QKV LoKrs (e.g. ``pmczip/MOSS_Image_LoRAs``) store
+    1. Raw HuggingFace PEFT adapters (``base_model.model.*`` and
+       ``*.lora_{A,B,up,down}.default.weight``): strip the ``.default.`` infix
+       and ``base_model.model.`` prefix so standard MOSS keys match.
+    2. Color/Depth concat control LoRAs (``moss_image_color_depth_control``,
+       ComfyUI PR #17206): convert full ``video_embedder.{weight,bias}``
+       replacement tensors into ``diffusion_model.video_embedder[.bias].set_weight``
+       so ``ModelPatcher`` safely widens ``[3072, 128] -> [3072, 384]`` and
+       restores the original tensor on unpatch.
+    3. ``ai-toolkit`` fused-QKV LoKrs (e.g. ``pmczip/MOSS_Image_LoRAs``) store
        ``*.proj.qkv.lokr_w1/w2`` alongside orphan ``*.proj.{q,k,v}.alpha`` keys:
        promote ``q.alpha`` to ``qkv.alpha`` and drop the duplicate split alphas
        so they do not trip the unmatched-key guard.
-    2. ``moss-edit-lora`` (``chinoll`` / ``akhaliq``) stores per-module ``alpha``
-       in ``metadata["adapter_config"]``, and ``hayate_lora_format`` (Comfy-Org
-       color/depth control) stores a top-level ``metadata["alpha"]`` without
-       embedding ``.alpha`` tensors: inject the scalar ``.alpha`` tensors when
-       absent so non-unit ``alpha / rank`` adapters scale faithfully.
+    4. Metadata / PEFT ``adapter_config.json`` alpha injection when explicit
+       ``.alpha`` tensors are absent (``moss-edit-lora`` ``modules``, standard
+       PEFT ``lora_alpha``, ``hayate_lora_format`` top-level ``alpha``, or a
+       sibling ``adapter_config.json`` beside ``adapter_model.safetensors``).
     """
 
-    # 1. Consolidate orphan split proj.{q,k,v}.alpha next to fused proj.qkv.*
+    # 1. Normalize PEFT `.default.` adapter infix & `base_model.model.` prefix
+    for key in list(lora.keys()):
+        new_key = key
+        for infix in (".lora_A.default.", ".lora_B.default.", ".lora_up.default.", ".lora_down.default."):
+            if infix in new_key:
+                new_key = new_key.replace(infix, infix.replace(".default.", "."))
+        if new_key.startswith("base_model.model."):
+            new_key = new_key[len("base_model.model.") :]
+        if new_key != key:
+            val = lora.pop(key)
+            if new_key not in lora:
+                lora[new_key] = val
+
+    # 2. Convert full video_embedder replacement weights (MOSS Color/Depth control LoRA)
+    for prefix in ("diffusion_model.", "transformer.", "model.", ""):
+        ve_w = f"{prefix}video_embedder.weight"
+        if ve_w in lora and "diffusion_model.video_embedder.set_weight" not in lora:
+            lora["diffusion_model.video_embedder.set_weight"] = lora.pop(ve_w)
+        ve_b = f"{prefix}video_embedder.bias"
+        if ve_b in lora and "diffusion_model.video_embedder.bias.set_weight" not in lora:
+            lora["diffusion_model.video_embedder.bias.set_weight"] = lora.pop(ve_b)
+
+    # 3. Consolidate orphan split proj.{q,k,v}.alpha next to fused proj.qkv.*
     qkv_stems: set[str] = set()
     for key in lora:
         if ".proj.qkv." in key:
@@ -156,28 +185,43 @@ def process_moss(lora: dict[str, torch.Tensor], metadata: Optional[dict] = None)
                 if qkv_alpha not in lora:
                     lora[qkv_alpha] = val
 
-    # 2. Metadata alpha injection when explicit .alpha tensors are absent
-    if not isinstance(metadata, dict):
-        return
+    # 4. Metadata & sibling PEFT adapter_config.json alpha injection when .alpha is absent
+    meta_dict = metadata if isinstance(metadata, dict) else {}
     module_alphas: dict[str, float] = {}
-    raw_cfg = metadata.get("adapter_config")
+    global_alpha: Optional[float] = None
+
+    raw_cfg = meta_dict.get("adapter_config")
     if isinstance(raw_cfg, str):
         try:
             raw_cfg = json.loads(raw_cfg)
         except ValueError:
             raw_cfg = None
-    if isinstance(raw_cfg, dict) and isinstance(raw_cfg.get("modules"), dict):
-        for mod_name, spec in raw_cfg["modules"].items():
-            if isinstance(spec, dict) and spec.get("alpha") is not None:
-                try:
-                    module_alphas[str(mod_name)] = float(spec["alpha"])
-                except (TypeError, ValueError):
-                    pass
+    if raw_cfg is None and filename and os.path.basename(filename) == "adapter_model.safetensors":
+        sibling_cfg = os.path.join(os.path.dirname(filename), "adapter_config.json")
+        if os.path.isfile(sibling_cfg):
+            try:
+                with open(sibling_cfg, encoding="utf-8") as fh:
+                    raw_cfg = json.load(fh)
+            except (OSError, ValueError):
+                raw_cfg = None
 
-    global_alpha: Optional[float] = None
-    if metadata.get("hayate_lora_format") and metadata.get("alpha") is not None:
+    if isinstance(raw_cfg, dict):
+        if isinstance(raw_cfg.get("modules"), dict):
+            for mod_name, spec in raw_cfg["modules"].items():
+                if isinstance(spec, dict) and spec.get("alpha") is not None:
+                    try:
+                        module_alphas[str(mod_name)] = float(spec["alpha"])
+                    except (TypeError, ValueError):
+                        pass
+        if raw_cfg.get("lora_alpha") is not None:
+            try:
+                global_alpha = float(raw_cfg["lora_alpha"])
+            except (TypeError, ValueError):
+                pass
+
+    if global_alpha is None and meta_dict.get("hayate_lora_format") and meta_dict.get("alpha") is not None:
         try:
-            global_alpha = float(metadata["alpha"])
+            global_alpha = float(meta_dict["alpha"])
         except (TypeError, ValueError):
             global_alpha = None
 
@@ -227,7 +271,7 @@ def load_lora_for_models(model: "UnetPatcher", clip: "CLIP", lora: dict[str, tor
         if note and notes is not None:
             notes["remap"] = note
     if dynamic_args.moss:
-        process_moss(lora, metadata=metadata)
+        process_moss(lora, metadata=metadata, filename=filename)
 
     model_flag: str = type(model.model).__name__ if model is not None else "default"
 

@@ -468,11 +468,17 @@ class ModelPatcher:
             temp_weight = convert_func(temp_weight, inplace=True)
 
         out_weight = merge_lora_to_weight(self.patches[key], temp_weight, key) if key in self.patches else temp_weight
-        if set_func is None:
+        shape_changed = out_weight.shape != weight.shape
+        if set_func is None or shape_changed:
             if key in self.patches:
-                out_weight = stochastic_rounding(out_weight, weight.dtype, seed=string_to_seed(key))
+                target_dtype = weight.dtype if getattr(weight, "is_floating_point", lambda: False)() else out_weight.dtype
+                out_weight = stochastic_rounding(out_weight, target_dtype, seed=string_to_seed(key))
             if return_weight:
                 return out_weight
+            elif shape_changed:
+                if key in self.backup:
+                    self.backup[key] = _BackupWeight(self.backup[key].weight, False)
+                utils.set_attr(self.model, key, out_weight)
             elif inplace_update:
                 utils.copy_to_param(self.model, key, out_weight)
             else:

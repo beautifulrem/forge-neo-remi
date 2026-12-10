@@ -10,6 +10,7 @@ from backend import memory_management
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
 from backend.misc.image_resize import resize_reference
+from backend.nn import moss_control
 from backend.text_processing.engines import Qwen359BEngine
 from modules.shared import opts
 
@@ -99,3 +100,39 @@ class MOSSImage(ForgeDiffusionEngine):
     @torch.inference_mode()
     def encode_first_stage(self, x: torch.Tensor):
         return self._encode_first_stage_pixel_ref(x, opts.moss_do_reference in REFERENCE_METHODS)
+
+    def moss_extra_channels(self) -> int:
+        """Extra latent input channels on MOSS ``video_embedder`` (``0`` or ``256`` for Color/Depth control)."""
+        return moss_control.extra_channels(self.forge_objects.unet)
+
+    @torch.inference_mode()
+    def control_latent(self, image: torch.Tensor) -> torch.Tensor:
+        """Encode a ControlNet image ``(B, 3, H, W)`` in ``[0, 1]`` into MOSS's 128-ch scaled latent space."""
+        samples = image.float()
+        if samples.shape[1] == 1:
+            samples = samples.expand(-1, 3, -1, -1)
+        sample = self.forge_objects.vae.encode(samples.movedim(1, -1)[:, :, :, :3])
+        latent = self.forge_objects.vae.first_stage_model.process_in(sample)
+        channels = self.model_config.latent_format.latent_channels
+        if latent.shape[1] < channels:
+            latent = torch.nn.functional.pad(latent, (0, 0, 0, 0, 0, channels - latent.shape[1]))
+        return latent.float()
+
+    def fit_concat_condition(self, x: torch.Tensor, image_cond):
+        """Assemble MOSS Color/Depth concat channels (ComfyUI PR #17206) when ``video_embedder`` is widened."""
+        channels = self.moss_extra_channels()
+        if channels == 0:
+            return image_cond, self.is_inpaint
+        unet = self.forge_objects.unet
+        slots = unet.model_options.get("transformer_options", {}).get(moss_control.CONCAT_SLOTS_KEY)
+        cond, defaulted = moss_control.assemble_concat_condition(
+            slots,
+            x,
+            channels=channels,
+            step_percent=moss_control.current_step_percent(),
+            fallback=image_cond if torch.is_tensor(image_cond) else None,
+        )
+        if getattr(self, "_moss_control_logged", None) != (channels, defaulted):
+            self._moss_control_logged = (channels, defaulted)
+            memory_management.logger.info(f"MOSS-Image control: {channels} extra input channels ({'zero/inactive' if defaulted else 'active color/depth'} concat)")
+        return cond, True

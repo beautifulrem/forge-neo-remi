@@ -100,14 +100,14 @@ def _loaded_model_takes_the_image() -> bool:
     picked): the engine in memory tells only when it is that checkpoint; until then the unit's run decides
     (a model that takes no image stops it there with "not selected any control model")."""
 
-    from lib_controlnet import flux_tools
+    from lib_controlnet import flux_tools, moss_control
 
     from modules import sd_models
 
     data = sd_models.model_data
     if not data.forge_loading_parameters or data.forge_hash != str(data.forge_loading_parameters):
         return True  # the selected checkpoint is not loaded yet
-    return flux_tools.takes_control_unit(data.sd_model)
+    return flux_tools.takes_control_unit(data.sd_model) or moss_control.takes_control_unit(data.sd_model)
 
 
 def _plain(value: Any) -> Any:

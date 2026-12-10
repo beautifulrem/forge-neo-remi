@@ -23,7 +23,23 @@ from collections import namedtuple
 import torch
 
 from modules_forge.packages.comfy import weight_adapter
-from modules_forge.packages.comfy.weight_adapter.base import SlicedWeightAdapter
+from modules_forge.packages.comfy.weight_adapter.base import SlicedWeightAdapter, WeightAdapterBase
+
+
+class SetWeightAdapter(WeightAdapterBase):
+    """Replaces a target weight tensor (including shape-widening input projections
+    such as MOSS Color/Depth ``video_embedder.weight`` ``[3072, 128] -> [3072, 384]``)."""
+
+    name = "set_weight"
+
+    def __init__(self, target_weight: torch.Tensor):
+        self.loaded_keys = set()
+        self.weights = (target_weight,)
+
+    def calculate_weight(self, weight, key, strength, strength_model, offset, function, intermediate_dtype=torch.float32, original_weight=None):
+        from backend import memory_management
+
+        return memory_management.cast_to_device(self.weights[0], weight.device, weight.dtype, copy=True)
 
 SplitTargets = namedtuple("SplitTargets", ["targets", "slice_dim", "full_dim"])
 
@@ -120,7 +136,7 @@ def load_lora(lora, to_load):
         set_weight_name = "{}.set_weight".format(x)
         set_weight = lora.get(set_weight_name, None)
         if set_weight is not None:
-            patch_dict[to_load[x]] = ("set", (set_weight,))
+            patch_dict[to_load[x]] = SetWeightAdapter(set_weight)
             loaded_keys.add(set_weight_name)
 
     remaining_dict = {x: y for x, y in lora.items() if x not in loaded_keys}
