@@ -1574,3 +1574,37 @@ def test_moss_workflow_advice_covers_2_3_4_8_step_opd_edit_hq_v5_charref_small_e
     }
     assert "moss.color_depth_control_hint" in cd
 
+
+def test_dit_cache_tensor_version_handles_quantized_inference_tensors():
+    """Regression from real L4 GPU run on moss_image_sft_int8_convrot.safetensors:
+    QuantizedTensor subclasses wrapping inference _qdata report is_inference() == False
+    on the outer wrapper yet raise RuntimeError on ._version access, and have data_ptr() == 0."""
+    from backend.nn._cache import _data_ptr, module_state_token, tensor_token, tensor_version
+    from backend.quant_ops import QuantizedTensor
+
+    with torch.inference_mode():
+        raw = torch.randn(32, 32, dtype=torch.bfloat16)
+        qt = QuantizedTensor.from_float(raw, "TensorWiseINT8Layout")
+        mod = torch.nn.Module()
+        mod.weight = torch.nn.Parameter(qt, requires_grad=False)
+
+    assert tensor_version(qt) == -1
+    assert _data_ptr(qt) == qt._qdata.data_ptr() and _data_ptr(qt) != 0
+    tok = tensor_token(qt)
+    assert tok[1] == qt._qdata.data_ptr() and tok[2] == -1
+
+    params_tok, hooks_tok = module_state_token(mod)
+    assert len(params_tok) == 1 and params_tok[0][1] == qt._qdata.data_ptr() and params_tok[0][2] == -1
+    assert hooks_tok == ()
+
+    # Explicitly exercise RuntimeError fallback on non-inference wrapper over inference storage
+    class _FakeInferenceProxy:
+        def is_inference(self):
+            return False
+
+        @property
+        def _version(self):
+            raise RuntimeError("Inference tensors do not track version counter.")
+
+    assert tensor_version(_FakeInferenceProxy()) == -1  # type: ignore[arg-type]
+

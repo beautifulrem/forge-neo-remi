@@ -11,16 +11,28 @@ import torch.nn as nn
 ROPE_CACHE_MAX = 4
 
 
+def _data_ptr(tensor: torch.Tensor) -> int:
+    qdata = getattr(tensor, "_qdata", None)
+    if isinstance(qdata, torch.Tensor):
+        return qdata.data_ptr()
+    return tensor.data_ptr()
+
+
 def tensor_version(tensor: torch.Tensor) -> int:
     """Safely read a tensor's mutation version counter (``-1`` for inference tensors)."""
 
-    return -1 if tensor.is_inference() else int(getattr(tensor, "_version", 0))
+    if tensor.is_inference():
+        return -1
+    try:
+        return int(getattr(tensor, "_version", 0))
+    except RuntimeError:
+        return -1
 
 
 def tensor_token(tensor: torch.Tensor) -> tuple:
     """Identity + content-version key for a tensor in an inference cache."""
 
-    return (id(tensor), tensor.data_ptr(), tensor_version(tensor), tuple(tensor.shape), tensor.dtype, tensor.device)
+    return (id(tensor), _data_ptr(tensor), tensor_version(tensor), tuple(tensor.shape), tensor.dtype, tensor.device)
 
 
 def has_online_hooks(module: nn.Module) -> bool:
@@ -35,7 +47,7 @@ def has_online_hooks(module: nn.Module) -> bool:
 def module_state_token(module: nn.Module) -> tuple:
     """Compact cache key tracking parameter identities/versions and runtime weight hooks."""
 
-    params = tuple((id(p), p.data_ptr(), tensor_version(p), p.device, p.dtype) for p in module.parameters())
+    params = tuple((id(p), _data_ptr(p), tensor_version(p), p.device, p.dtype) for p in module.parameters())
     hooks = tuple(id(f) for child in module.modules() for f in (*getattr(child, "weight_function", ()), *getattr(child, "bias_function", ())))
     return params, hooks
 
