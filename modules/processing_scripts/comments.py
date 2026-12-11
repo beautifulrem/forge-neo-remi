@@ -36,7 +36,7 @@ def _split_leading_json_object(text: str) -> tuple[str, str] | None:
             if depth == 0:
                 return text[: i + 1], text[i + 1 :]
         i += 1
-    return text, ""
+    return None
 
 
 def strip_comments(text: str) -> str:

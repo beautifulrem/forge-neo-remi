@@ -546,6 +546,7 @@ class _MixedPrecisionLinear(torch.nn.Module, ForgeWeights):
 
         _use_quantized = (
             getattr(self, "layout_type", None) is not None
+            and is_qweight
             and not is_qinput
             and not mps_unsupported
             and not self._full_precision_mm

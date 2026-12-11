@@ -479,6 +479,15 @@ class StableDiffusionProcessing:
             getattr(opts, "fibo_do_reference", None) if args.dynamic_args.fibo else None,  # Fibo 2.0 encodes the images to edit in the prompt
             getattr(opts, "zimage_do_reference", None) if getattr(args.dynamic_args, "zimage_omni", False) else None,  # Z-Image-Omni / Edit: the prompt layout around the references
             getattr(opts, "qwen_edit_prompt_format", None) if args.dynamic_args.edit else None,  # Qwen-Image-Edit: the prompt layout around the references
+            (
+                getattr(opts, "moss_do_reference", None),
+                getattr(opts, "moss_vision_size", None),
+                getattr(opts, "moss_ref_strength", None),
+                getattr(opts, "moss_kv_cache", None),
+                getattr(opts, "moss_negative_vision", None),
+            )
+            if args.dynamic_args.moss
+            else None,
             # Qwen-Image-2.1 img2img: the image is encoded into the prompt as an edit reference or not (the option,
             # or a Fun ControlNet-Union unit turning it off for its job); a hit across that change kept the other
             _qwen21_reference_state(getattr(self, "sd_model", None)),

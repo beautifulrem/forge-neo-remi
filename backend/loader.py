@@ -448,7 +448,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             if hidden_size in QWEN35_STUDENT_SPECS:
                 spec = QWEN35_STUDENT_SPECS[hidden_size]
                 projection = validate_qwen35_adapter_pair(hidden_size, adapter_raw, num_layers=spec.num_hidden_layers)
-                model, storage_dtype, _ = _instantiate_text_encoder(
+                model, storage_dtype, quant_config = _instantiate_text_encoder(
                     partial(Qwen35Student, hidden_size=hidden_size),
                     config,
                     state_dict,
@@ -456,6 +456,14 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                     f"Qwen3.5-{spec.name}",
                     gguf_manual_cast=True,
                 )
+                if quant_config is None and storage_dtype in (torch.float8_e4m3fn, torch.float8_e5m2):
+                    te_dtype = memory_management.text_encoder_dtype()
+                    for mod_name, mod in model.named_modules():
+                        if isinstance(mod, (torch.nn.Embedding, torch.nn.Conv1d)) or "norm" in mod_name.lower():
+                            mod.to(dtype=te_dtype)
+                    for param_name, param in model.named_parameters():
+                        if param_name.endswith(("A_log", "dt_bias")):
+                            param.data = param.data.to(dtype=te_dtype)
                 state_dict = state_dict_prefix_replace(state_dict, _QWEN_VL_PREFIX_MAP)
                 load_state_dict(model, state_dict, log_name=cls_name, ignore_start=["mtp", "model.lm_head", "visual"])
                 if storage_dtype == "gguf":

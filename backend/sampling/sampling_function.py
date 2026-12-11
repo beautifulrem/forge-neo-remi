@@ -514,19 +514,26 @@ def _reference_inference_memory(unet: "UnetPatcher", shape: list[int]) -> int:
     (e.g. MOSS-Image's per-layer cached ``ref_kv`` and Krea-2's reference tokens /
     additive attention bias), so idle text encoders are offloaded before sampling."""
 
-    ref_latents = dynamic_args.ref_latents
-    if not ref_latents:
+    ref_latents = list(dynamic_args.ref_latents)
+    ctrl_entries = (getattr(unet, "model_options", None) or {}).get("transformer_options", {}).get("moss_control_refs") or ()
+    moss_refs = ref_latents + [entry.latent for entry in ctrl_entries if getattr(entry, "strength", 0.0) != 0.0]
+    if not ref_latents and not moss_refs:
         return 0
     model = getattr(unet, "model", None)
     dit = getattr(model, "diffusion_model", None)
     if dit is None:
         return 0
     dtype_bytes = utils.dtype_to_element_size(getattr(model, "computation_dtype", torch.bfloat16))
-    if dynamic_args.moss and dynamic_args.moss_reference_method not in ("index", "index_timestep_zero", None):
+    if (
+        dynamic_args.moss
+        and moss_refs
+        and bool(dynamic_args.get("moss_kv_cache", True))
+        and (dynamic_args.moss_reference_method not in ("index", "index_timestep_zero", None) or bool(ctrl_entries))
+    ):
         num_layers = len(getattr(dit, "layers", ()))
         dim = int(getattr(getattr(dit, "video_embedder", None), "out_features", 0) or 0)
-        ref_tokens = sum(int(r.shape[-2]) * int(r.shape[-1]) for r in ref_latents if hasattr(r, "shape") and len(r.shape) >= 2)
-        ref_batch = max((int(r.shape[0]) for r in ref_latents if hasattr(r, "shape") and len(r.shape) >= 1), default=1)
+        ref_tokens = sum(int(r.shape[-2]) * int(r.shape[-1]) for r in moss_refs if hasattr(r, "shape") and len(r.shape) >= 2)
+        ref_batch = max((int(r.shape[0]) for r in moss_refs if hasattr(r, "shape") and len(r.shape) >= 1), default=1)
         if num_layers > 0 and dim > 0 and ref_tokens > 0:
             kv_bytes = ref_batch * num_layers * 2 * ref_tokens * dim * dtype_bytes
             return int(kv_bytes * 1.5) + 512 * 1024 * 1024

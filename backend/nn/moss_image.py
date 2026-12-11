@@ -9,7 +9,7 @@ import torch.nn.functional as F
 
 from backend import memory_management
 from backend.args import dynamic_args
-from backend.attention import attention_function
+from backend.attention import attention_function, attention_pytorch
 from backend.nn.flux import EmbedND, timestep_embedding
 from backend.nn.moss_control import (
     CONTROL_REFS_KEY,
@@ -97,7 +97,7 @@ def attention(q, k, v, q_norm, k_norm, pe, heads, transformer_options={}, ref_kv
         k = torch.cat((k, ref_kv[:, 0]), dim=1)
         v = torch.cat((v, ref_kv[:, 1]), dim=1)
     if attn_mask is not None:
-        return attention_function(q, k, v, heads, mask=attn_mask, transformer_options=transformer_options)
+        return attention_pytorch(q, k, v, heads, mask=attn_mask, transformer_options=transformer_options)
     return attention_function(q, k, v, heads, transformer_options=transformer_options)
 
 
@@ -279,7 +279,8 @@ class MOSSImage(nn.Module):
 
         method: str | None = dynamic_args.moss_reference_method
         base_refs: list[torch.Tensor] = list(dynamic_args.ref_latents)
-        base_strength = float(dynamic_args.get("moss_ref_strength", 1.0) or 1.0)
+        raw_strength = dynamic_args.get("moss_ref_strength", 1.0)
+        base_strength = 1.0 if raw_strength is None else float(raw_strength)
         ctrl_refs = active_control_refs(transformer_options.get(CONTROL_REFS_KEY), step_percent=current_step_percent())
 
         combined_refs: list[torch.Tensor] = list(base_refs)
@@ -295,6 +296,7 @@ class MOSSImage(nn.Module):
 
         kv_cache_enabled = bool(dynamic_args.get("moss_kv_cache", True))
         if combined_refs and kv_cache_enabled and method not in ("index", "index_timestep_zero", None):
+            kv_cacheable = options_cacheable(transformer_options, check_grad=False)
             ref_meta = (
                 tuple((id(r), r.data_ptr(), _tensor_version(r), tuple(r.shape)) for r in combined_refs),
                 in_ch,
@@ -302,23 +304,27 @@ class MOSSImage(nn.Module):
                 dtype,
                 module_state_token(self.layers),
                 module_state_token(self.video_embedder),
+                module_state_token(self.time_embedding),
+                module_state_token(self.shared_block_modulation),
             )
             refs_alive = len(self._ref_kv_refs) == len(combined_refs) and all(w() is r for w, r in zip(self._ref_kv_refs, combined_refs))
-            ref_kv = dynamic_args.get("moss_ref_kv", None)
+            ref_kv = dynamic_args.get("moss_ref_kv", None) if kv_cacheable else None
             if (
-                not isinstance(ref_kv, torch.Tensor)
+                not kv_cacheable
+                or not isinstance(ref_kv, torch.Tensor)
                 or not refs_alive
                 or self._ref_kv_meta != ref_meta
                 or ref_kv.device != device
                 or ref_kv.dtype != dtype
             ):
-                ref_kv = self.preprocess_refs([ref.to(device=device, dtype=dtype) for ref in combined_refs], target_channels=in_ch)
-                dynamic_args.moss_ref_kv = ref_kv
-                self._ref_kv_meta = ref_meta
-                try:
-                    self._ref_kv_refs = tuple(weakref.ref(r) for r in combined_refs)
-                except TypeError:
-                    self._ref_kv_refs = ()
+                ref_kv = self.preprocess_refs([ref.to(device=device, dtype=dtype) for ref in combined_refs], transformer_options=transformer_options, target_channels=in_ch)
+                if kv_cacheable:
+                    dynamic_args.moss_ref_kv = ref_kv
+                    self._ref_kv_meta = ref_meta
+                    try:
+                        self._ref_kv_refs = tuple(weakref.ref(r) for r in combined_refs)
+                    except TypeError:
+                        self._ref_kv_refs = ()
             ref_kv = ref_kv.expand(B, -1, -1, -1, -1) if ref_kv.shape[0] == 1 and B > 1 else resize_to_batch_size(ref_kv, B)
             refs = []
         else:

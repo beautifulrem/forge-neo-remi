@@ -1608,3 +1608,80 @@ def test_dit_cache_tensor_version_handles_quantized_inference_tensors():
 
     assert tensor_version(_FakeInferenceProxy()) == -1  # type: ignore[arg-type]
 
+
+def test_moss_audit_hardening_ref_strength_zero_masked_sdpa_gguf_set_weight_cache_and_comments(monkeypatch):
+    """Pins all independent audit hardening fixes:
+    1. moss_ref_strength=0.0 applies suppression bias (not silently coerced to 1.0) and routes
+       masked attention directly through attention_pytorch (avoiding Flash/Sage mask failures).
+    2. SetWeightAdapter preserves float dtype when patching non-float GGUF/uint8 weights.
+    3. _reference_inference_memory skips MOSS KV reserve when moss_kv_cache=False and counts moss_control_refs.
+    4. comments.strip_comments still strips comments on unclosed leading '{' wildcard prompts."""
+    from backend.args import dynamic_args
+    from backend.nn import moss_control
+    from backend.nn import moss_image as moss_nn
+    from backend.operations import using_forge_operations
+    from backend.sampling.sampling_function import _reference_inference_memory
+    from modules import shared as mod_shared
+    from modules.processing_scripts import comments
+    from modules_forge.packages.comfy.lora import SetWeightAdapter
+
+    # 1. moss_ref_strength=0.0 routes through attention_pytorch with non-None mask (not coerced to 1.0)
+    with using_forge_operations(device=torch.device("cpu"), dtype=torch.float32):
+        dit = moss_nn.MOSSImage(dim=64, ffn_dim=128, num_heads=4, num_layers=1, text_dim=32, latent_channels=128).eval()
+    for p in dit.parameters():
+        torch.nn.init.normal_(p, std=0.05)
+
+    attn_calls: list[tuple[str, bool]] = []
+    orig_pt = moss_nn.attention_pytorch
+    orig_fn = moss_nn.attention_function
+
+    def _spy_pt(q, k, v, heads, mask=None, **kw):
+        attn_calls.append(("pytorch", mask is not None))
+        return orig_pt(q, k, v, heads, mask=mask, **kw)
+
+    def _spy_fn(q, k, v, heads, **kw):
+        attn_calls.append(("function", kw.get("mask") is not None))
+        return orig_fn(q, k, v, heads, **kw)
+
+    monkeypatch.setattr(moss_nn, "attention_pytorch", _spy_pt)
+    monkeypatch.setattr(moss_nn, "attention_function", _spy_fn)
+    monkeypatch.setattr(dynamic_args, "ref_latents", [torch.randn(1, 128, 2, 2)])
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index_timestep_zero_isolated")
+    monkeypatch.setattr(dynamic_args, "moss_ref_kv", None)
+    monkeypatch.setattr(dynamic_args, "moss_kv_cache", True)
+    monkeypatch.setattr(dynamic_args, "moss_ref_strength", 0.0)
+
+    with torch.inference_mode():
+        out_zero = dit(torch.randn(1, 128, 2, 2), torch.tensor([500.0]), torch.randn(1, 3, 32))
+    assert torch.isfinite(out_zero).all()
+    assert ("pytorch", True) in attn_calls
+
+    attn_calls.clear()
+    monkeypatch.setattr(dynamic_args, "moss_ref_strength", 1.0)
+    with torch.inference_mode():
+        dit(torch.randn(1, 128, 2, 2), torch.tensor([500.0]), torch.randn(1, 3, 32))
+    assert all(kind == "function" for kind, _ in attn_calls)
+
+    # 2. SetWeightAdapter preserves float dtype over uint8 / GGUF-backed weights
+    target_bf16 = torch.randn(16, 384, dtype=torch.bfloat16)
+    adapter = SetWeightAdapter(target_bf16)
+    out_w = adapter.calculate_weight(torch.zeros(16, 128, dtype=torch.uint8), "k", 1.0, 1.0, None, lambda x: x)
+    assert out_w.dtype == torch.bfloat16 and tuple(out_w.shape) == (16, 384)
+
+    # 3. _reference_inference_memory respects moss_kv_cache=False and counts moss_control_refs
+    unet_stub = SimpleNamespace(
+        model=SimpleNamespace(computation_dtype=torch.bfloat16, diffusion_model=dit),
+        model_options={"transformer_options": {moss_control.CONTROL_REFS_KEY: [moss_control.ControlRefEntry(latent=torch.zeros(1, 128, 2, 2), strength=1.0)]}},
+    )
+    monkeypatch.setattr(dynamic_args, "moss", True)
+    monkeypatch.setattr(dynamic_args, "ref_latents", [])
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", None)
+    monkeypatch.setattr(dynamic_args, "moss_kv_cache", True)
+    assert _reference_inference_memory(unet_stub, [1, 128, 2, 2]) > 0
+    monkeypatch.setattr(dynamic_args, "moss_kv_cache", False)
+    assert _reference_inference_memory(unet_stub, [1, 128, 2, 2]) == 0
+
+    # 4. comments.strip_comments strips comments on unclosed leading '{' wildcard prompts
+    monkeypatch.setattr(mod_shared, "opts", SimpleNamespace(enable_prompt_comments=True))
+    assert comments.strip_comments("{red|blue # remove this") == "{red|blue"
+

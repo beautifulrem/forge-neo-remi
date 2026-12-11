@@ -471,7 +471,11 @@ class ModelPatcher:
         shape_changed = out_weight.shape != weight.shape
         if set_func is None or shape_changed:
             if key in self.patches:
-                target_dtype = weight.dtype if getattr(weight, "is_floating_point", lambda: False)() else out_weight.dtype
+                orig_dtype = getattr(getattr(weight, "_params", None), "orig_dtype", None)
+                if orig_dtype is not None:
+                    target_dtype = orig_dtype
+                else:
+                    target_dtype = weight.dtype if getattr(weight, "is_floating_point", lambda: False)() else out_weight.dtype
                 out_weight = stochastic_rounding(out_weight, target_dtype, seed=string_to_seed(key))
             if return_weight:
                 return out_weight

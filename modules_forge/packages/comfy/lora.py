@@ -39,7 +39,8 @@ class SetWeightAdapter(WeightAdapterBase):
     def calculate_weight(self, weight, key, strength, strength_model, offset, function, intermediate_dtype=torch.float32, original_weight=None):
         from backend import memory_management
 
-        return memory_management.cast_to_device(self.weights[0], weight.device, weight.dtype, copy=True)
+        target_dtype = weight.dtype if weight.is_floating_point() else self.weights[0].dtype
+        return memory_management.cast_to_device(self.weights[0], weight.device, target_dtype, copy=True)
 
 SplitTargets = namedtuple("SplitTargets", ["targets", "slice_dim", "full_dim"])
 
