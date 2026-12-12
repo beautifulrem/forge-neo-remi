@@ -55,14 +55,14 @@ Forge Neo Remi 是 [Forge Neo](https://github.com/Haoming02/sd-webui-forge-class
 **Linux 和 macOS**
 
 ```bash
-git clone --branch v0.0.1 https://github.com/beautifulrem/forge-neo-remi.git
+git clone --branch v0.1.0 https://github.com/beautifulrem/forge-neo-remi.git
 cd forge-neo-remi
 ./webui.sh
 ```
 
 **Windows**：同样克隆仓库，然后运行 `webui-user.bat`。
 
-请使用[最新正式版](https://github.com/beautifulrem/forge-neo-remi/releases/latest)的标签——上面的 `v0.0.1` 只是示例（0.0.x *alpha* 系列，变更见 [CHANGELOG](CHANGELOG.md)）；更新时运行 `git fetch origin --tags` 和 `git switch --detach <新标签>`。**Nightly** 预发布版同一时间只有一个，跟随检查通过的 `remi` 顶端提交，`remi` 分支本身是开发线。新版本第一次打开你的数据之前，Remi 会先保存 `remi-data/` 的快照，以便回滚。详见[更新与回滚](docs/remi-webui/usage.zh-CN.md#更新与回滚)。
+请使用[最新正式版](https://github.com/beautifulrem/forge-neo-remi/releases/latest)的标签。`v0.1.0` 仍处于 Alpha 阶段，主要变化见[更新日志](CHANGELOG.md)。从 `v0.0.1` 升级时，Remi 会先保存数据库和设置的快照。回滚前请先用新版恢复快照。详见[更新与回滚](docs/remi-webui/usage.zh-CN.md#更新与回滚)，其中也介绍了 Nightly 和 `remi` 开发分支。
 
 列出备份和轮换备份时会跳过无法读取或格式错误的快照清单，不会删除这些目录。
 
@@ -106,7 +106,7 @@ cd forge-neo-remi
 
 ## 参与贡献
 
-问题请提交到 [issue 区](https://github.com/beautifulrem/forge-neo-remi/issues)。请先在最新正式版或 `remi` 分支上、禁用第三方扩展后复现，并附上 Remi 启动时打印的版本行（也显示在**设置 → 服务器与模型**中，例如 `0.0.1 (alpha), stable 1a2b3c4d5`）、操作系统、GPU、Python 和 PyTorch 版本、模型及其格式、启动参数和控制台输出。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。请不要把 Remi 的问题或 PR 提交到上游项目。
+问题请提交到 [issue 区](https://github.com/beautifulrem/forge-neo-remi/issues)。请先在最新正式版或 `remi` 分支上、禁用第三方扩展后复现，并附上 Remi 启动时打印的版本行（也显示在**设置 → 服务器与模型**中，例如 `0.1.0 (alpha), stable 1a2b3c4d5`）、操作系统、GPU、Python 和 PyTorch 版本、模型及其格式、启动参数和控制台输出。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。请不要把 Remi 的问题或 PR 提交到上游项目。
 
 提交代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，并在发起 PR 前运行 `tools/check.sh`。
 

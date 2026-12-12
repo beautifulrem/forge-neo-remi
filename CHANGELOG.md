@@ -6,62 +6,60 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 
 ## Unreleased
 
-### Changed
+## 0.1.0 (alpha) - 2026-12-13
 
-- **Nightly**: each new prerelease replaces the previous Nightly after it is published. Formal releases are unchanged.
+### Highlights
 
-### Added
-
-- **Stable Diffusion 3.5 and SD3**: SD 3.5 Large, 4-step Large Turbo, 3.5 Medium (with its Skip Layer Guidance) and SD3 Medium, as single files with or without bundled text encoders, with separate `clip_l` / `clip_g` / `t5xxl` (T5 optional: without it its tokens are zeros, as in the reference pipeline), Diffusers folders, FP8 and GGUF. An API request without a Shift runs at the model cards' 3. The weights are under the Stability AI Community License.
-- **Qwen-Image-Edit 2509 and 2511**: up to three reference images, single files or Diffusers folders (Qwen-Image Diffusers folders load too), Lightning LoRAs and lightx2v scaled FP8 merges. The 2511 model embeds its references at timestep 0, found from the file's marker, its metadata or its name; **[Qwen-Image-Edit] Reference Timestep** overrides that. **[Qwen-Image] Shift** sets μ of the shifted sigmas.
-- **Repeatable results** for SVDQuant (Nunchaku): one seed gives the same Z-Image, Qwen-Image or FLUX.1 image on every run. **Auto** (default) runs it where it costs little: Qwen-Image and Z-Image, and FLUX.1 when CPU Offload and Use Pinned Memory are both on; **On** and **Off** force it. The infotext names the engine used.
-- **Radial Attention** on Wan: `--sparge` installs its SpargeAttn kernel (a source build takes about 20 minutes); a clip too short to speed up says so in the job and the infotext.
-- **Anima reference control-LoRA**: CabalResearch's Anima Scribble+Canny control-LoRA runs as a ControlNet unit (it was listed as nothing, or loaded as a plain LoRA that did nothing).
-- **FLUX.1 Fill, Depth and Canny [dev]**: Fill inpaints through img2img Inpaint and outpaints through Resize mode **Resize and Fill** (or the API with a padded image and mask); Depth and Canny take their control image from a ControlNet unit whose Model is **None**, as does FLUX.1 [dev] with the FLUX.1-Depth-dev-lora / FLUX.1-Canny-dev-lora LoRA (fp8, GGUF, low VRAM, on-the-fly LoRA and Nunchaku SVDQ). Single files, GGUF and Diffusers folders load. A unit the loaded model cannot take is skipped with a note in the generation info and in a `/api/v2/jobs` job's warnings ([usage guide](docs/remi-webui/usage.md#dit-families-controlnet-union--acceleration)). The weights are under the FLUX.1 [dev] Non-Commercial licence.
-- **Isolated worker processes**: `--worker-process` runs queued generations in a supervised Forge subprocess, `--worker-gpus 0,1` in one per listed GPU, and `--worker-mlx` adds an Apple Silicon MLX sidecar for FLUX.1 `schnell` / `dev` — a job opts in per request with `"mlx_model"` on `POST /api/v2/jobs` (basic txt2img fields only; never an automatic route; the sidecar needs the `mflux-generate` command). Workers boot lazily on the first job, report their own progress and previews, and register their outputs themselves, so a crash fails the job instead of the server. `--worker-gpus` with `--cpu` is refused at launch.
-- **MOSS-Image references and control**: **Settings → [Moss-Image] Reference Method** (`ai-toolkit` vision + ref latents, `Moss-Image-Edit` ref latents, `Vision Only`), plus **Vision Size**, **Reference Strength**, **Cache Reference KV** and **Pass Vision to Negative Prompt**; the official Color/Depth Control (`moss_image_color_depth_control.safetensors`) runs as a ControlNet unit.
-- **Partial output storage**: if every expected main output fails, the job fails; a partial save keeps the usable outputs with warnings and a forever job stops re-queueing instead of repeating the run. After an index failure, refreshing the outputs rediscovers files already written in the output folders. Separately, `GET /api/v2/queue/storage` and `queue.storage_pending` identify jobs retrying their terminal database write after a store failure — storage, not inference. `job.failed` events now carry the outputs that were still saved.
-- **Pipeline run controls**: **Run pipeline** reruns the open run, **New run** detaches the same stages into a fresh run, and **Run from stage N** forces the suffix past the stage cache (also `from_stage` on `POST /api/v2/chains/preview`); cache counts the server did not confirm show an **Estimate** prefix. Generation stages on a worker pool intentionally never consult the stage cache.
-
-### Fixed
-
-- **Queue API**: bulk reordering keeps each selected job in a slot from its own priority group, so unlisted jobs stay put.
-- **Files and gallery**: after a SQLite commit fails, these stores roll back the failed transaction so later writes can succeed without restarting Remi.
-- **Pipeline cache preview**: switching runs no longer shows the previous run's cache preview while the selected run's plan loads.
-- **Prompt Queue import**: a malformed items list no longer breaks the list of import sources, and importing that file reports an error instead of appearing to succeed.
-- **Gallery**: overlapping refreshes no longer let an older response replace newer results or counts.
-- **Data snapshots**: malformed backup manifests no longer block listing or upgrades, and their folders are left untouched.
-- **Networks**: copying a random prompt from model metadata now reports clipboard failures.
-- **Live progress**: a queue-status response from before a WebSocket reconnect no longer clears newer job progress.
-- **Networks**: oversized numbers in model metadata no longer break training summaries or preferred-weight validation.
-- **Models Remi does not run yet are refused by name**: LongCat-Image and Ovis-Image (read as FLUX.1 before), Chroma1-Radiance (read as Chroma), Qwen-Image-Layered and Mage-Flow (read as Qwen-Image), NewBie-Image (read as Neta Lumina), Ming-Image (read as Z-Image; the Design DiT is told by its missing pad tokens even without metadata, in a single file or inclusionAI's Diffusers folder), Wan 2.2 Animate, Wan Animate 2, S2V and Wan-Dancer (read as Wan 2.1 text- or image-to-video) and a Cosmos-Predict2 or other Anima DiT without its LLM adapter (which ran with an uninitialized adapter) now stop with an error naming them, like the Wan variants in the [roadmap](ROADMAP.md). Cosmos-Predict2 14B and Video2World, HiDream-I1 / E1, Ideogram 4, MiniMax-H3, OmniGen2, Boogu-Image, HunyuanImage 2.1, HunyuanVideo, Kandinsky 5, LTX-2, PixArt-Sigma, Sana, AuraFlow and FLUX.1 Redux are named too, instead of "Failed to recognize model" or a bare assertion.
-- **SVDQuant (Nunchaku)**: Qwen-Image applies its adaLN scale once (it was applied twice, three times as far from bf16); a Qwen-Image LoRA with separate q / k / v scales each by its own rank (attention got a third of the LoRA); changing LoRAs on a FLUX.1 file no longer keeps the previous LoRA (or a Depth / Canny LoRA) in later images; an INT4 FLUX.1 file on an RTX 50 is refused by name instead of an internal error; the launcher's install hint matches the NVIDIA driver.
-- **Refused models over `/sdapi`**: a model Remi cannot load answers 422 with its reason instead of a generic 500.
-- **Qwen-Image-Edit matches QwenImageEditPlusPipeline**: the prompt template, image labels, resizing and rope positions of the reference images; the negative prompt sees the reference images; true CFG is rescaled per token (Qwen-Image text-to-image too); Qwen2.5-VL's image tokens reach the language model in raster order (they were shuffled by attention window).
-- **Scaled FP8 checkpoints**: every `scaled_fp8` component is converted (the T5 bundled in `sd3.5_large_fp8_scaled` ran unscaled before).
-- **API setting overrides**: overriding a setting still at its default (e.g. the Qwen-Image Shift) no longer changes it for later requests.
-- **Wan frame counts**: a frame count past the UI preset's bound is refused with the preset named, instead of being cut silently; Wan says when it rounds to 4n + 1.
-- **NegPiP on Anima**: a negative weight acts by its size in both prompts (Anima normalizes keys, so a negative token's weight never reached attention). A negative weight in the negative prompt brings the colour or feature in at about SDXL's strength around -2 (weaker at -1.5, stronger at -2.5). The 4/3 key gain follows the LLM adapter in use (Anima-2.9B's adapter, also inside 3.8B or chosen as a separate file), not the block count.
-- **Detail Daemon on flow models**: whether the model's input is scaled to the told sigma follows its family. Anima and Qwen-Image are scaled in every pass, so on Anima + adds detail and - smooths in txt2img and Hires (where + used to wash the image out and - burn it in); Z-Image, FLUX.1 and Lumina 2 keep the told sigma alone, whatever the prompt. A flow model of another family measures it at the start of each pass (three extra model calls), a rough guide that can change with the prompt; FreeFuse ignores the measuring calls.
-- **Anima style and artist rows**: the style stage runs from 0.05 and holds (a style LoRA's look is set in the first tenth on Anima); a ban on it blocks 0-0.40; an Artist Mixer API row without a curve holds, as a new panel row does.
-- **Anima per-block compile, Sparse Attention and Spectrum**: compiled blocks keep the fused adaLN and run the same graph in any job order; Sparse Attention and Spectrum defaults keep the composition.
-- **Image Stitch**: a reference and its recoloured copy of the same brightness are no longer the same cache entry.
-- **Upscale jobs**: a job whose source image is gone fails cleanly instead of breaking later txt2img jobs in the same worker.
-- **ControlNet units that cannot run**: a unit whose model is missing, is no control model, is made for another family, names an unknown preprocessor, or fails while sampling is skipped; the other units still run and the job carries a warning naming the unit and the reason (also in `/sdapi/v1` `info.comments`). Before, the job finished without control and without a word.
-- **ControlNet model list**: a file added to `models/ControlNet` while the server runs is listed after any model refresh, and a unit naming a model the list lacks rescans the folder. A unit's infotext writes enum options as the UI shows them (`Both`, not `HiResFixOption.BOTH`).
-- **Fun ControlNet-Union (Qwen-Image 2.1, Z-Image)**: units on the same file share one copy of its weights (two Qwen-Image 2.1 units ran 8.4 s/it, now 5.9); the control model and its hints get VRAM before they run (24 GB cards ran out of memory); a unit turns Qwen-Image 2.1's Enable Reference off for its job, so the control map and the inpaint prompt steer the image; a unit with no image of its own in inpaint is VideoX-Fun's pure inpaint instead of redrawing the masked content; a Z-Image 2.x unit fills its inpaint channels with a mid-grey image, as the model was trained; the inpaint mask is cut at half and taken to the latent grid without blending, as in VideoX-Fun. Two or more Z-Image units act on the image tokens only, as in ComfyUI (they also pushed the caption tokens, which gave colour casts); one unit stays as in VideoX-Fun.
-- **inpaint_only on flow models**: the kept region is noised as a flow model samples (Z-Image 2.1 filled the mask with a flat grey box); on Qwen-Image 2.1 an RGB image is encoded with its RGBA VAE, so inpaint_only and tile_colorfix run.
-- **Low VRAM with a LoRA**: a LoRA on a layer streamed from system memory (`--lowvram`, or a model larger than the free VRAM) now merges exactly as on a layer kept in VRAM, so how much of the model fits no longer changes the image (before, the same LoRA gave a slightly different image at every split).
-- **img2img, inpaint and FLUX.1 Fill repeat**: the VAE encodes an image to the mean of its latent distribution (as ComfyUI does) instead of adding noise from an unseeded generator, so the same request with the same seed gives the same image whatever ran before it. Images from these modes differ very slightly from earlier versions.
-
-### Removed
-
-- **Install dependencies**: fresh installs no longer pull in the unused `audioop-lts` backport. The standalone legacy Gradio recorder keeps its own pin.
+- **Pick up a pipeline where you left off.** To redo the final upscale, choose **Re-run from stage** on that step and confirm the run. Remi reuses eligible earlier results. **New run** keeps the same stages and starts a separate history entry.
+- **Keep your place in the gallery.** New images appear at the top of the newest-first view while the image you are looking at stays in place. Reconnecting refreshes the first page without reloading every page you have browsed.
+- **Edit with more control.** Combine up to three references in Qwen-Image-Edit, extend an image with FLUX.1 Fill, or guide MOSS-Image with a reference, a color map or a depth map.
+- **Keep working after a failed job.** With `--worker-process`, a crash in the generation process leaves the server running. If only some outputs could be saved, the job keeps those files and shows a warning.
 
 ### Upgrade notes
 
-- **The `stable` branch is retired**: releases are published as `vX.Y.Z` tags on `remi` instead. An installation tracking `stable` no longer gets updates — run `git fetch origin --tags`, then `git switch --detach <tag>` with the tag of the [latest release](https://github.com/beautifulrem/forge-neo-remi/releases/latest). Later updates repeat the same two commands with the newer tag.
-- **Data generation 2**: this version writes `remi-data/` as data generation 2 — a queued job's `mlx_model` worker route is now honoured (generation 1 would have run such a job on Forge), and the pipeline stage cache gains the column that pins each cached stage to its output files. On first start the databases and `config.json` are snapshotted into `remi-data/backups/` automatically, before the migration runs — updating needs no action. The stage-hash format also moved to v4 and older cached stages carry no confirmed identities, so the first pipeline run after updating recomputes them once (a cold miss, not lost history). To roll back past this generation: stop the server, then list and restore a snapshot with the **newer** code — `python -m remi.data_version [--data-dir DIR] list` and `python -m remi.data_version restore NAME`. Restoring puts back the pre-upgrade databases (it does not restore media files), and a Remi older than generation 2 refuses the data rather than silently downgrading it.
+- **The first launch upgrades your databases to generation 2.** Remi saves the existing databases and `config.json` under `remi-data/backups/` first. It keeps the three newest snapshots. Images, videos, models and extensions are outside the snapshot. Back them up separately if needed.
+- **Expect a one-time cache miss.** Existing pipeline history stays available. The first rerun recomputes old stages because the new cache checks the model, settings, references and output files before reusing a result.
+- **Returning to v0.0.1 requires a restore.** Stop Remi and restore the pre-upgrade snapshot using v0.1.0 before switching back. This returns the queue, history and settings to their earlier state. Remi saves the state it replaces in a separate snapshot. [Rollback instructions](https://github.com/beautifulrem/forge-neo-remi/blob/v0.1.0/docs/remi-webui/usage.md#updating-and-rolling-back).
+- **The `stable` branch has retired.** Follow release tags such as `v0.1.0` for updates. Each new Nightly replaces the previous Nightly on GitHub.
+
+### Added
+
+#### Image generation and editing
+
+- **Stable Diffusion 3.5 and SD3** support includes Large, four-step Large Turbo, Medium with Skip Layer Guidance, and SD3 Medium. Load single files, Diffusers folders, FP8 or GGUF with bundled or separate text encoders. The weights use the Stability AI Community License.
+- **Qwen-Image-Edit 2509 and 2511** accept single files, Diffusers folders, Lightning LoRAs and lightx2v scaled FP8 merges. Remi detects the 2511 reference timestep automatically. You can override it in Settings.
+- **FLUX.1 Fill, Depth and Canny [dev]** support inpainting, outpainting and image guidance. Use **Resize and Fill** to extend the canvas. For Depth or Canny, supply a ControlNet image with **Model** set to **None**. Both standalone models and the corresponding LoRAs on FLUX.1 [dev] are supported. The weights use the FLUX.1 [dev] non-commercial license.
+- **MOSS-Image** lets you choose vision, reference latents or both. Adjust reference strength and vision size, pass vision to the negative prompt, or turn off reference KV caching to save memory. Color and Depth controls run as ControlNet units.
+- **Anima** supports the Scribble+Canny reference control-LoRA as a ControlNet unit.
+- **Wan** can use Radial Attention with `--sparge`. Installing the kernel requires a source build. The job tells you when a clip is too short to benefit.
+
+#### Queue and automation
+
+- **Apple Silicon** users can enable `--worker-mlx` and select FLUX.1 `schnell` or `dev` per job with `mlx_model` on `POST /api/v2/jobs`. This requires `mflux-generate` on PATH and supports basic text-to-image parameters.
+- **Experimental multi-GPU support** starts a separate worker per listed device with `--worker-gpus 0,1`. Concurrent generation on two physical NVIDIA GPUs in one machine still needs hardware verification. The option cannot be combined with `--cpu`.
+- **API clients** can preview a restart with `from_stage` on `POST /api/v2/chains/preview`. Use `GET /api/v2/queue/storage` or the `queue.storage_pending` event to see jobs waiting for a database write. A `job.failed` event can include successfully saved outputs.
+- **Extension authors** can use `remi.ui.task_button` and `remi.ui.send_button`. Extensions that depend on these helpers can set `min_remi_version` to `0.1.0`. The extension API stays at 1.0.
+
+### Changed
+
+- **Pipeline previews** show **Estimate** until the server confirms the plan. **Run pipeline** reruns the open run. Generation stages dispatched to a Forge worker pool bypass the stage cache.
+- **Repeatable results** for SVDQuant (Nunchaku) has **Auto**, **On** and **Off** modes. Auto enables repeatable generation for Qwen-Image and Z-Image, and for FLUX.1 with both CPU Offload and Use Pinned Memory. Generation info identifies the engine used.
+- **Image-to-image, inpainting and FLUX.1 Fill** now encode input images deterministically. Repeating a seed is more consistent, although results may differ slightly from v0.0.1.
+
+### Fixed
+
+- **Queue and storage.** Repeated submissions enter the queue together. A failed final database write retries without generating the image again. If no main output survives, the job fails. A partial save stops automatic repetition. Refreshing the gallery can recover files saved before an indexing failure.
+- **Live updates.** Reconnecting no longer overwrites newer progress or gallery counts with stale responses. The first progress update starts with the current job's step count. Reordering jobs respects priority groups.
+- **Pipeline and gallery.** Switching runs no longer shows another run's cache preview. Replacing a reference or cached output invalidates its stage. Newly added model files are detected even when successive Windows directory updates share a timestamp.
+- **ControlNet.** An unusable unit reports why it was skipped while other units continue. Refreshing models discovers newly added ControlNet files. Fun ControlNet-Union units share weights and handle masks and colors more accurately on Qwen-Image 2.1 and Z-Image.
+- **Qwen-Image and MOSS-Image.** Reference images reach the correct prompt branches. Qwen image tokens retain their intended order. MOSS releases unused reference caches and reduces attention memory for weighted references.
+- **Anima.** Negative prompt weights, style timing, artist mixing and Detail Daemon behave more consistently across sampling passes. Compiled blocks, Sparse Attention and Spectrum better preserve composition.
+- **Model loading.** Fixed scaled FP8 conversion, LoRA strength on low-memory systems and stale LoRAs when switching FLUX.1 configurations. Unsupported models report a reason, including through `/sdapi/v1` with HTTP 422.
+- **Other fixes.** Missing upscale sources, malformed queue imports, invalid snapshot manifests and oversized training metadata no longer block unrelated work. Wan reports frame rounding and rejects requests beyond the selected preset's limit. Per-request settings stay local to the request.
+
+### Removed
+
+- Fresh installs no longer require `audioop-lts`. The standalone legacy UI recorder keeps its own dependency.
 
 ## 0.0.1 (alpha) - 2026-12-01
 

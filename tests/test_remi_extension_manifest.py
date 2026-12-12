@@ -99,15 +99,15 @@ def test_an_extension_that_needs_a_newer_remi_is_incompatible(tmp_path):
 
     # the running Remi's own version, its release (a plain X.Y.Z: the alpha stage is a label,
     # not a SemVer prerelease) and older requirements stay valid
-    assert ui.REMI_VERSION == "0.0.1"
-    for minimum in ("0.0.1", "0.0", "0", "v0.0.1", "0.0.1-rc.1", "0.0.1-alpha"):
+    assert ui.REMI_VERSION == "0.1.0"
+    for minimum in (ui.REMI_VERSION, "0.1", "v0.1.0", "0.1.0-rc.1", "0.0.1", "0.0", "0", "v0.0.1", "0.0.1-rc.1", "0.0.1-alpha"):
         assert ui.validate_manifest_dict({"api_version": "^1.0", "min_remi_version": minimum}).status == "valid", minimum
     newer = ui.validate_manifest_dict({"api_version": "^1.0", "min_remi_version": "1.1"})
     assert newer.status == "incompatible" and newer.compatible is False
     assert newer.manifest is not None and newer.manifest.min_remi_version == "1.1"
     (error,) = newer.errors
-    assert error == "requires Remi 1.1 or newer; this is Remi 0.0.1"
-    assert error.template == REMI_TOO_OLD and error.params == {"required": "1.1", "running": "0.0.1"}
+    assert error == f"requires Remi 1.1 or newer; this is Remi {ui.REMI_VERSION}"
+    assert error.template == REMI_TOO_OLD and error.params == {"required": "1.1", "running": ui.REMI_VERSION}
     for minimum in ("1.0.0", "1.0", "1", "v1.0.0", "0.9.12", "1.0.0-rc.1"):
         assert ui.validate_manifest_dict({"api_version": "^1.0", "min_remi_version": minimum}, remi_version="1.0.0").status == "valid", minimum
 
@@ -155,8 +155,9 @@ def test_the_diagnostics_list_why_a_manifest_is_incompatible_with_its_template(t
         (row,) = server.client.get("/api/v2/extensions/diagnostics").json()["items"]
     assert row["manifest_status"] == "incompatible" and row["health"] == "error" and row["enabled"] is True
     assert row["manifest"]["min_remi_version"] == "9.0"
-    assert row["manifest_errors"] == ["requires Remi 9.0 or newer; this is Remi 0.0.1"]
-    assert row["manifest_error_details"] == [{"message": "requires Remi 9.0 or newer; this is Remi 0.0.1", "template": REMI_TOO_OLD, "params": {"required": "9.0", "running": "0.0.1"}}]
+    message = f"requires Remi 9.0 or newer; this is Remi {ui.REMI_VERSION}"
+    assert row["manifest_errors"] == [message]
+    assert row["manifest_error_details"] == [{"message": message, "template": REMI_TOO_OLD, "params": {"required": "9.0", "running": ui.REMI_VERSION}}]
 
 
 def test_action_timeout_and_error_isolation():
@@ -559,7 +560,6 @@ def test_semver_manifest_and_actions_edge_cases(tmp_path):
     assert merged["__toast__"] == {"level": "warning", "message": "one; two", "parts": ["one", "two"]}
     assert [a["code"] for a in merged["__advice__"]] == ["c1", "c2"]
     assert merged["x"] == {"value": 1, "enabled": False}
-
 
 
 def test_the_extension_an_owner_comes_from(tmp_path, monkeypatch):

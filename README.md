@@ -55,14 +55,14 @@ The [usage guide](docs/remi-webui/usage.md#the-remi-webui) describes every page.
 **Linux and macOS**
 
 ```bash
-git clone --branch v0.0.1 https://github.com/beautifulrem/forge-neo-remi.git
+git clone --branch v0.1.0 https://github.com/beautifulrem/forge-neo-remi.git
 cd forge-neo-remi
 ./webui.sh
 ```
 
 **Windows**: clone the repository the same way, then run `webui-user.bat`.
 
-Use the tag of the [latest release](https://github.com/beautifulrem/forge-neo-remi/releases/latest) — `v0.0.1` above is just an example (the 0.0.x *alpha* series; changes are listed in the [CHANGELOG](CHANGELOG.md)); update with `git fetch origin --tags` and `git switch --detach <new tag>`. A single **Nightly** prerelease follows the `remi` tip once its push checks pass, and the `remi` branch itself is the development line. Before a new version first opens your data, Remi saves a snapshot of `remi-data/`, so you can roll back. See [Updating and Rolling Back](docs/remi-webui/usage.md#updating-and-rolling-back).
+Use the tag of the [latest release](https://github.com/beautifulrem/forge-neo-remi/releases/latest). `v0.1.0` is still in alpha. See the [changelog](CHANGELOG.md) for highlights. When you upgrade from `v0.0.1`, Remi saves a snapshot of your databases and settings. Restore that snapshot with the newer version before rolling back. [Updating and Rolling Back](docs/remi-webui/usage.md#updating-and-rolling-back) also covers Nightly builds and the `remi` development branch.
 
 Backup listings and rotation skip unreadable or malformed snapshot manifests without deleting those folders.
 
@@ -106,7 +106,7 @@ Models that are not supported yet, image and video, are listed in the [roadmap](
 
 ## Contributing
 
-Bug reports go to the [issue tracker](https://github.com/beautifulrem/forge-neo-remi/issues). Reproduce the bug on the latest release or the `remi` branch with third-party extensions disabled, and include the version line Remi prints at startup (also on **Settings → Server and models**, e.g. `0.0.1 (alpha), stable 1a2b3c4d5`), OS, GPU, Python and PyTorch versions, the model and its format, your launch options, and the console output. Report security problems privately as described in [SECURITY.md](SECURITY.md). Please don't send Remi issues or pull requests to the upstream projects.
+Bug reports go to the [issue tracker](https://github.com/beautifulrem/forge-neo-remi/issues). Reproduce the bug on the latest release or the `remi` branch with third-party extensions disabled, and include the version line Remi prints at startup (also on **Settings → Server and models**, e.g. `0.1.0 (alpha), stable 1a2b3c4d5`), OS, GPU, Python and PyTorch versions, the model and its format, your launch options, and the console output. Report security problems privately as described in [SECURITY.md](SECURITY.md). Please don't send Remi issues or pull requests to the upstream projects.
 
 To contribute code, read [CONTRIBUTING.md](CONTRIBUTING.md) and run `tools/check.sh` before opening a pull request.
 

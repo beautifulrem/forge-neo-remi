@@ -80,11 +80,11 @@ Remi auto-detects 2B (28 blocks), 2.9B (40), and 3.8B (52) DiT depths. Layer Wei
 ### Install and run
 
 ```bash
-git clone --branch v0.0.1 https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
+git clone --branch v0.1.0 https://github.com/beautifulrem/forge-neo-remi.git forge-neo-remi
 cd forge-neo-remi
 ```
 
-Use the tag of the [latest release](https://github.com/beautifulrem/forge-neo-remi/releases/latest) (`v0.0.1` above is an example); for the Nightly prerelease or the development branch (`remi`), see [Updating and Rolling Back](#updating-and-rolling-back).
+Use the tag of the [latest release](https://github.com/beautifulrem/forge-neo-remi/releases/latest) (`v0.1.0` above is an example); for the Nightly prerelease or the development branch (`remi`), see [Updating and Rolling Back](#updating-and-rolling-back).
 
 - **Windows:** Run `webui-user.bat` (set `COMMANDLINE_ARGS` there, or in a git-ignored `webui.settings.bat`, which `webui.bat` loads after `webui-user.bat`, so a `COMMANDLINE_ARGS` set there replaces the one in `webui-user.bat`). For `uv`, run `uv venv venv --python 3.13 --seed` first and add `--uv` to `COMMANDLINE_ARGS`.
 - **Linux / macOS:** Run `./webui.sh` (prefers `python3.13` or uses `uv`; macOS installs native PyPI `torch`/`torchvision`). Customize via git-ignored `webui.settings.sh`:
@@ -191,7 +191,7 @@ Preserve `remi-data/` across migrations or Docker volumes; deleting it clears qu
 
 ## Updating and Rolling Back
 
-Remi is published on three channels. Pick one by the branch or tag you check out; the running version is printed at startup and shown on **Settings → Server and models** (for example `0.0.1 (alpha), stable 1a2b3c4d5`).
+Remi is published on three channels. Pick one by the branch or tag you check out; the running version is printed at startup and shown on **Settings → Server and models** (for example `0.1.0 (alpha), stable 1a2b3c4d5`).
 
 | Channel | Check out | What it is |
 | --- | --- | --- |
@@ -202,12 +202,12 @@ Remi is published on three channels. Pick one by the branch or tag you check out
 ```bash
 # follow releases (from a remi checkout too)
 git fetch origin --tags
-git switch --detach v0.0.1                   # the tag of the release you want — see Releases
+git switch --detach v0.1.0                   # the tag of the release you want — see Releases
 # later updates: fetch again and switch to the newer tag
 
 # To try a Nightly, replace NIGHTLY_TAG with the current tag from Releases:
 # git switch --detach NIGHTLY_TAG
-git switch --detach v0.0.1
+git switch --detach v0.1.0
 
 # follow development
 git switch remi && git pull
@@ -215,15 +215,16 @@ git switch remi && git pull
 
 **Data snapshots.** `remi-data/remi-version.json` records which Remi last opened the data. When another version starts on it (an update, a channel switch, a rollback), Remi first copies `jobs.db`, `files.db`, `recipes.db`, `prompt-tools.db` and `config.json` into `remi-data/backups/<time>-<from>-to-<to>/` (the newest three are kept), then migrates the data if the new version needs to. Outputs, models and extensions are not copied. A Remi older than the data's layout stops with a message instead of writing into it (`REMI_ALLOW_NEWER_DATA=1` starts it anyway). Backup listings and rotation skip unreadable or malformed manifests and leave those folders on disk.
 
-**Rolling back.** Stop Remi, check out the previous release, put back the snapshot taken when you updated, and start again:
+**Rolling back from v0.1.0 to v0.0.1.** Stop Remi. With v0.1.0 still checked out, list the snapshots and restore the one from before the upgrade. Replace `NAME` with the snapshot name for the `0.0.1` to `0.1.0` update. Switch to the old version only after the restore succeeds, then start Remi again.
 
 ```bash
+# On Windows, use venv\Scripts\python.exe in place of venv/bin/python.
+venv/bin/python -m remi.data_version list
+venv/bin/python -m remi.data_version restore NAME
 git switch --detach v0.0.1
-venv/bin/python -m remi.data_version list          # Windows: venv\Scripts\python -m remi.data_version list
-venv/bin/python -m remi.data_version restore 20261201-120000-0.0.1-to-0.0.2
 ```
 
-`restore` first saves the data it replaces as another snapshot. Pass `--data-dir` (and `--ui-settings-file`) when the WebUI uses them; `snapshot` takes one by hand. Rolling back without restoring also works while the data layout is unchanged (the release notes say when it changes). To return to releases later: `git fetch origin --tags` and `git switch --detach` the tag of the release you want.
+If you use `--data-dir` or `--ui-settings-file`, pass the same options before `list` and `restore`. The restore command first backs up your current data. It then returns jobs, the gallery index, recipes, prompts and settings to their pre-upgrade state. Output files stay on disk. To keep records created since upgrading, copy the safety snapshot elsewhere before it rotates out.
 
 **Docker**: the image is built from your checkout, so switch channel or version as above, then rebuild ([docker/README.md](../../docker/README.md)).
 

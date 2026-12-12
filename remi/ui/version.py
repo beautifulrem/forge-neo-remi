@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from remi.ui.sentence import Sentence
 
-REMI_VERSION = "0.0.1"
+REMI_VERSION = "0.1.0"
 """The running Remi WebUI's own version: the release it is or follows (tag
 ``v<REMI_VERSION>``, CHANGELOG.md, docs/remi-webui/releasing.md), which a
 manifest's ``min_remi_version`` is compared with (extension-guide.md). It is

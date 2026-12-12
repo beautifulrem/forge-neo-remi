@@ -186,7 +186,8 @@ def commits(since: str | None, ref: str = "HEAD", limit: int | None = None) -> l
         args.append(f"--max-count={limit}")
     args.append(f"{since}..{ref}" if since else ref)
     out = git(*args)
-    return [tuple(line.split("\t", 1)) for line in out.splitlines() if "\t" in line]  # type: ignore[misc]
+    entries = (line.partition("\t") for line in out.splitlines())
+    return [(sha, subject) for sha, separator, subject in entries if separator]
 
 
 def grouped(entries: list[tuple[str, str]]) -> str:
@@ -206,8 +207,23 @@ def grouped(entries: list[tuple[str, str]]) -> str:
 def release_notes(version: str, stage: str, body: str, previous: str | None) -> str:
     tag = f"v{version}"
     compare = f"{REPOSITORY}/compare/{previous}...{tag}" if previous else f"{REPOSITORY}/commits/{tag}"
-    stage_line = f"Remi's {stage} series: formal releases, still early; expect changes between versions.\n\n" if stage else ""
-    return f"{stage_line}{body}\n\n---\n\n**Install or update**: `git clone --branch {tag} {REPOSITORY}.git`, or in an existing checkout `git fetch origin --tags && git switch --detach {tag}`. Remi saves a snapshot of `remi-data/` before a new version first opens it.\n\n**Roll back**: `git switch --detach <previous tag>`, then `python -m remi.data_version list` and `restore NAME` with Remi stopped ([details]({REPOSITORY}/blob/remi/docs/remi-webui/usage.md#updating-and-rolling-back)).\n\n**Full changes**: {compare}\n"
+    stage_line = f"Remi's {stage} series is still in early development. Expect changes between releases.\n\n" if stage else ""
+    parts = [
+        f"{stage_line}{body}",
+        "---",
+        f"**Install** with `git clone --branch {tag} {REPOSITORY}.git`. In an existing checkout, stop Remi and run `git fetch origin --tags && git switch --detach {tag}`. Start Remi as usual.",
+    ]
+    if previous:
+        parts.append(f"**Roll back to {previous}**")
+        steps = [
+            "1. Stop Remi. Before switching versions, run `python -m remi.data_version list` in Remi's Python environment.",
+            "2. Find the pre-upgrade snapshot and run `python -m remi.data_version restore NAME` with its name.",
+            f"3. After the restore succeeds, run `git switch --detach {previous}` and restart Remi.",
+        ]
+        parts.append("\n".join(steps))
+        parts.append(f"[Custom data paths and snapshot details]({REPOSITORY}/blob/{tag}/docs/remi-webui/usage.md#updating-and-rolling-back)")
+    parts.append(f"[Full changes]({compare})")
+    return "\n\n".join(parts) + "\n"
 
 
 def nightly_notes(nightly: str, stage: str, ref: str, last_tag: str | None, unreleased: str) -> str:

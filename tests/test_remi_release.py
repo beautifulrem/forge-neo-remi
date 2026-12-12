@@ -99,8 +99,10 @@ def test_release_notes_carry_the_section_and_the_rollback_path():
     assert notes.startswith("Remi's alpha series")
     assert "- a fix" in notes and "python -m remi.data_version" in notes
     assert "git clone --branch v0.0.2" in notes and "git fetch origin --tags && git switch --detach v0.0.2" in notes
-    assert notes.rstrip().endswith("/compare/v0.0.1...v0.0.2")
-    assert tool.release_notes("0.0.1", "", "- x", None).rstrip().endswith("/commits/v0.0.1")
+    assert notes.index("python -m remi.data_version list") < notes.index("python -m remi.data_version restore NAME") < notes.index("git switch --detach v0.0.1")
+    assert notes.rstrip().endswith("/compare/v0.0.1...v0.0.2)")
+    first = tool.release_notes("0.0.1", "", "- x", None)
+    assert "Roll back" not in first and first.rstrip().endswith("/commits/v0.0.1)")
 
 
 def test_a_nightly_leads_to_the_next_release():
