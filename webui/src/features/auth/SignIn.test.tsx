@@ -10,6 +10,8 @@ import { useSession } from "@/api/session"
 import { IconDefaults } from "@/components/IconDefaults"
 import { recordFetch } from "@/test/fetch-recorder"
 import { AuthGate } from "./AuthGate"
+// Load the real form before the DOM assertions start their one-second wait.
+import "./SignIn"
 
 afterEach(() => {
   useSession.setState({ state: "signed-in", user: null, source: null })
