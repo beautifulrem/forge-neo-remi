@@ -1,12 +1,12 @@
 """Validated, bounded directory-membership indexes for model-file resolution.
 
 :func:`directory_index` snapshots a root's recursive file membership once and
-reuses it while every directory it lists still stats identically — a writer
-who adds, removes, or renames anything under a directory changes its
-mtime/ctime/inode, so a changed listing is rebuilt instead of trusted. Each
-directory is stamped before being scanned and re-stamped after: an unstable
-one raises ``OSError``, as does an unreadable one or a symlinked nested
-directory (not followed — a root escape would index files outside it).
+reuses it while every directory it lists still stats identically. Recently
+modified Windows directories also need a name check because consecutive
+writes can share a timestamp. The scan checks each directory's stamp before
+and after listing it. Unstable directories, unreadable directories and
+nested directory symlinks raise ``OSError`` to avoid indexing a partial
+tree or following a link outside the root.
 
 The cache only holds paths and directory stamps, never file identities:
 callers re-stat the files they select on every use. ``NetworkIndex.invalidate``
@@ -19,12 +19,16 @@ import errno
 import os
 import stat as statmod
 import threading
+import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 _INDEX_MAX = 8
 """Most-recently-used roots kept in memory (LoRA/VAE/module dirs are few)."""
+
+_STAMP_WINDOW_NS = 2_000_000_000 if os.name == "nt" else 0
+"""Allow for Windows volumes with a last-write resolution as coarse as two seconds."""
 
 LORA_EXTENSIONS = (".safetensors", ".pt", ".ckpt")
 """Filename endings the LoRA fallback map keeps."""
@@ -46,6 +50,7 @@ class DirectoryIndex:
     files: tuple[str, ...]
     names: dict[str, str | None]
     lora_names: dict[str, str | None]
+    recent_entries: dict[str, frozenset[str]] = field(default_factory=dict, compare=False, repr=False)
 
 
 def _dir_stamp(path: str) -> tuple[int, ...]:
@@ -56,6 +61,8 @@ def _dir_stamp(path: str) -> tuple[int, ...]:
 def _scan(root: str) -> DirectoryIndex:
     files: list[str] = []
     directories: dict[str, tuple[int, ...]] = {}
+    recent: dict[str, frozenset[str]] = {}
+    started = time.time_ns()
     stack = [root]
     while stack:
         directory = stack.pop()
@@ -73,6 +80,8 @@ def _scan(root: str) -> DirectoryIndex:
                 files.append(entry.path)
         if _dir_stamp(directory) != before:
             raise OSError(errno.EBUSY, "directory changed while scanning", directory)
+        if _STAMP_WINDOW_NS and started - before[2] <= _STAMP_WINDOW_NS:
+            recent[directory] = frozenset(entry.name for entry in entries)
         directories[directory] = before
         stack.extend(reversed(dirs))  # sorted visits, depth-first
     files.sort()
@@ -92,7 +101,23 @@ def _scan(root: str) -> DirectoryIndex:
                     lora_names[key] = None
                 else:
                     lora_names.setdefault(key, path)
-    return DirectoryIndex(directories, tuple(files), names, lora_names)
+    return DirectoryIndex(directories, tuple(files), names, lora_names, recent)
+
+
+def _unchanged(index: DirectoryIndex) -> bool:
+    for directory, stamp in index.directories.items():
+        if _dir_stamp(directory) != stamp:
+            return False
+        names = index.recent_entries.get(directory)
+        if names is not None:
+            # Even the first lookup after the tick must check for a write during it.
+            settled = time.time_ns() - stamp[2] > _STAMP_WINDOW_NS
+            if frozenset(os.listdir(directory)) != names:
+                return False
+            if settled:
+                with _lock:
+                    index.recent_entries.pop(directory, None)
+    return True
 
 
 def _publish(root: str, index: DirectoryIndex) -> None:
@@ -111,7 +136,7 @@ def directory_index(root: Any) -> DirectoryIndex:
     with _lock:
         cached = _indexes.get(root)
         generation = _generation
-    if cached is not None and all(_dir_stamp(directory) == stamp for directory, stamp in cached.directories.items()):
+    if cached is not None and _unchanged(cached):
         with _lock:
             if _generation == generation:  # a clear raced the check: do not repopulate it
                 _publish(root, cached)

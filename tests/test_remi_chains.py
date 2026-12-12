@@ -1035,6 +1035,46 @@ def test_directory_index_reuses_membership_while_dirs_stat_unchanged(tmp_path, m
     assert again.names["c.safetensors"] == str(root / "sub" / "c.safetensors")
 
 
+def test_directory_index_detects_a_change_within_one_timestamp_tick(tmp_path, monkeypatch):
+    """The next lookup can be long after two writes got the same directory mtime."""
+    import os
+    from types import SimpleNamespace
+
+    from remi import model_paths
+
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "a.safetensors").write_bytes(b"a")
+    stamps = {str(path): model_paths._dir_stamp(str(path)) for path in (tmp_path, sub)}
+    now = max(stamp[2] for stamp in stamps.values())
+    monkeypatch.setattr(model_paths, "_dir_stamp", stamps.__getitem__)
+    monkeypatch.setattr(model_paths, "_STAMP_WINDOW_NS", 2_000_000_000)
+    monkeypatch.setattr(model_paths, "time", SimpleNamespace(time_ns=lambda: now))
+    model_paths.clear_model_paths()
+    first = model_paths.directory_index(tmp_path)
+    assert model_paths.directory_index(tmp_path) is first
+
+    (sub / "b.safetensors").write_bytes(b"b")
+    now += 3_000_000_000
+    second = model_paths.directory_index(tmp_path)
+    assert second.names["b"] == str(sub / "b.safetensors")
+    assert second is not first
+
+    # A recent directory that stays unchanged only needs one final name check.
+    now -= 3_000_000_000
+    model_paths.clear_model_paths()
+    stable = model_paths.directory_index(tmp_path)
+    now += 3_000_000_000
+    assert model_paths.directory_index(tmp_path) is stable
+
+    def unexpected_scan(path):
+        raise AssertionError(f"settled directory was scanned again: {path}")
+
+    monkeypatch.setattr(os, "listdir", unexpected_scan)
+    monkeypatch.setattr(os, "scandir", unexpected_scan)
+    assert model_paths.directory_index(tmp_path) is stable
+
+
 def test_directory_index_rejects_symlinked_nested_directory(tmp_path, monkeypatch):
     """A symlinked nested directory is never followed — it would index files
     outside the root — and an unstable/unreadable root raises OSError."""
