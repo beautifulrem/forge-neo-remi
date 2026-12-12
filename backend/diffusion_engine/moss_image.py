@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -31,10 +32,62 @@ class MOSSImage(ForgeDiffusionEngine):
         self._init_single_encoder(estimated_config, huggingface_components, clip_key="qwen35_9b", text_engine_cls=Qwen359BEngine, vae_kwargs={"is_flux2": True})
         self.use_shift = True
         self._last_vision_images: list[torch.Tensor] = []
+        self._in_conditioning = False
+        self._prepared_key = None
+        self._prepared_latents: int | None = None  # id(dynamic_args.ref_latents), not a strong reference
+        self._prepared_count = 0
+
+    @contextmanager
+    def conditioning_scope(self):
+        """One conditioning setup (``setup_conds``/``calculate_hr_conds``): consume the pending
+        references once and VAE-prepare them before either the negative or the positive prompt
+        encodes — the negative runs first, and a one-sided prompt-cache hit must still name the
+        same reference latents. Yields the content+settings token for the processing cache key."""
+        self._in_conditioning = True
+        try:
+            refs = self._consume_references()
+            mode = opts.moss_do_reference
+            key = (
+                mode,
+                self._vision_size_px(),
+                getattr(opts, "moss_ref_strength", 1.0),
+                getattr(opts, "moss_kv_cache", True),
+                getattr(opts, "reference_max_side", None),
+                self._vision_cache_key(refs) if mode in REFERENCE_METHODS else (),
+            )
+            if getattr(self, "_prepared_key", None) != key or getattr(self, "_prepared_latents", None) != id(dynamic_args.ref_latents) or len(dynamic_args.ref_latents) != getattr(self, "_prepared_count", -1):
+                self._reset_moss()
+                if refs and mode in REFERENCE_METHODS:
+                    self._prepare_images(refs, *REFERENCE_METHODS[mode])
+                self._prepared_key, self._prepared_latents, self._prepared_count = key, id(dynamic_args.ref_latents), len(dynamic_args.ref_latents)
+            yield key
+        except BaseException:
+            self._reset_moss()
+            raise
+        finally:
+            self._in_conditioning = False
+
+    def _reset_moss(self) -> None:
+        """Drop the prepared MOSS dynamic state — not the source references (``ref_latents`` /
+        ``ini_latent``): on an exception ImageStitch's still-pending refs must not look consumed."""
+        dynamic_args.ref_latents.clear()
+        dynamic_args.moss_reference_method = None
+        dynamic_args.moss_ref_kv = None
+        dynamic_args.moss_kv_cache = True
+        dynamic_args.moss_ref_strength = 1.0
+        self._prepared_key = None
+        self._prepared_latents = None
+        self._prepared_count = 0
+        self._last_vision_images = []
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
+        if getattr(self, "_in_conditioning", False):
+            images = self._last_vision_images if not prompt.is_negative_prompt or getattr(opts, "moss_negative_vision", False) else []
+            memory_management.load_model_gpu(self.forge_objects.clip.patcher)
+            return self.text_processing_engine_qwen(prompt, images=images) if images else self.text_processing_engine_qwen(prompt)
         if not prompt.is_negative_prompt:
+            self._prepared_key = None  # prepared outside a scope: a later scope re-derives it
             self._last_vision_images = []
             _references = self._consume_references()
             if (mode := opts.moss_do_reference) in REFERENCE_METHODS and bool(_references):
@@ -52,14 +105,16 @@ class MOSSImage(ForgeDiffusionEngine):
         return self.text_processing_engine_qwen(prompt)
 
     @torch.inference_mode()
-    def get_learned_conditioning_with_image(
+    def _prepare_images(
         self,
-        prompt: list[str],
         images: list[torch.Tensor],
         method: str | None,
         vision: bool,
         use_latents: bool = True,
-    ):
+    ) -> list[torch.Tensor]:
+        """VAE-encode reference ``images`` into ``dynamic_args.ref_latents`` and stage the vision
+        tower inputs; the text encoder is not loaded here — ``conditioning_scope`` runs this
+        before either prompt's encode. Returns the vision inputs."""
         if vision:
             te = getattr(getattr(self.forge_objects.clip, "cond_stage_model", None), "qwen35_9b", None)
             if te is not None and not getattr(te, "has_vision", True):
@@ -96,15 +151,24 @@ class MOSSImage(ForgeDiffusionEngine):
             ref_strength = 1.0
         dynamic_args.moss_ref_strength = max(0.0, ref_strength)
         self._last_vision_images = list(images_vl)
+        return images_vl
+
+    @torch.inference_mode()
+    def get_learned_conditioning_with_image(
+        self,
+        prompt: list[str],
+        images: list[torch.Tensor],
+        method: str | None,
+        vision: bool,
+        use_latents: bool = True,
+    ):
+        images_vl = self._prepare_images(images, method, vision, use_latents)
         memory_management.load_model_gpu(self.forge_objects.clip.patcher)
         return self.text_processing_engine_qwen(prompt, images=images_vl)
 
     def clear_references(self):
-        dynamic_args.moss_ref_kv = None
-        dynamic_args.moss_reference_method = None
-        dynamic_args.moss_kv_cache = True
-        dynamic_args.moss_ref_strength = 1.0
-        self._last_vision_images = []
+        self.ini_latent = None
+        self._reset_moss()
         super().clear_references()
 
     @staticmethod

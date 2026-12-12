@@ -11,7 +11,7 @@ from __future__ import annotations
 import importlib
 import logging
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -126,6 +126,24 @@ def normalize_preset_name(preset: str | None) -> str:
         return _PRESET_ALIASES[key]
     cap = get_dit_capability(key)
     return cap.preset_arch if cap is not None and cap.preset_arch else key
+
+
+# The shared settings a reference/edit family's conditioning reads — one policy for the
+# prompt cache (``modules.processing.cached_params``) and the pipeline stage fingerprint
+# (``remi.jobs.fingerprint``).
+CONDITIONING_SETTINGS: dict[str, tuple[str, ...]] = {
+    "moss": ("moss_do_reference", "moss_vision_size", "moss_ref_strength", "moss_kv_cache", "moss_negative_vision"),
+    "anima": ("anima_semantic_negative", "anima_do_reference"),
+    "qwen": ("qwen_edit_prompt_format",),
+    "qwen21": ("qwen21_do_reference",),
+}
+
+
+def conditioning_settings(preset: str | None, read: Callable[[str], Any]) -> tuple[tuple[str, Any], ...]:
+    """``(setting, value)`` pairs the ``preset`` family's conditioning depends on,
+    read via ``read`` (``None`` family or one without reference settings: ``()``)."""
+
+    return tuple((key, read(key)) for key in CONDITIONING_SETTINGS.get(normalize_preset_name(preset), ()))
 
 
 def _slot_start_for_format(slot_format: str | None, fallback: int = 1) -> int:

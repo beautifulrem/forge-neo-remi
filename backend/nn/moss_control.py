@@ -355,6 +355,30 @@ def build_ref_attention_bias(
     return bias
 
 
+def reference_key_bias(
+    base_key_len: int,
+    ref_counts_and_strengths: Sequence[tuple[int, float]],
+    *,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> torch.Tensor | None:
+    """The compact ``(1, 1, 1, total_key_len)`` form of the ref bias: it only depends on
+    the key column, so a single query row broadcasts to every video query row. Used with
+    split-row attention (``reference_attention``) instead of the dense ``(Q, K)`` mask."""
+
+    return build_ref_attention_bias(1, 1, base_key_len, ref_counts_and_strengths, device=device, dtype=dtype)
+
+
+def uses_reference_kv(method: str | None, enabled: bool, has_control: bool) -> bool:
+    """Whether a forward pass keeps per-layer reference KV — mirroring ``MOSSImage.forward``:
+    control refs with no explicit method route to ``index_timestep_zero_text_start`` (cached),
+    while ``index``/``index_timestep_zero`` (and no method at all) run the joint pass."""
+
+    if method is None and has_control:
+        method = "index_timestep_zero_text_start"
+    return enabled and method not in ("index", "index_timestep_zero", None)
+
+
 def current_step_percent() -> float:
     """Current denoising progress in ``[0.0, 1.0]`` from ``modules.shared.state``."""
 

@@ -15,6 +15,7 @@ import torch
 
 from backend import memory_management, utils
 from backend.args import args, dynamic_args
+from backend.nn.moss_control import uses_reference_kv
 from backend.sampling.condition import (
     Condition,
     compile_conditions,
@@ -515,7 +516,8 @@ def _reference_inference_memory(unet: "UnetPatcher", shape: list[int]) -> int:
     additive attention bias), so idle text encoders are offloaded before sampling."""
 
     ref_latents = list(dynamic_args.ref_latents)
-    ctrl_entries = (getattr(unet, "model_options", None) or {}).get("transformer_options", {}).get("moss_control_refs") or ()
+    ctrl_options = (getattr(unet, "model_options", None) or {}).get("transformer_options", {})
+    ctrl_entries = ctrl_options.get("moss_control_refs") or ()
     moss_refs = ref_latents + [entry.latent for entry in ctrl_entries if getattr(entry, "strength", 0.0) != 0.0]
     if not ref_latents and not moss_refs:
         return 0
@@ -524,19 +526,31 @@ def _reference_inference_memory(unet: "UnetPatcher", shape: list[int]) -> int:
     if dit is None:
         return 0
     dtype_bytes = utils.dtype_to_element_size(getattr(model, "computation_dtype", torch.bfloat16))
-    if (
-        dynamic_args.moss
-        and moss_refs
-        and bool(dynamic_args.get("moss_kv_cache", True))
-        and (dynamic_args.moss_reference_method not in ("index", "index_timestep_zero", None) or bool(ctrl_entries))
-    ):
+    if dynamic_args.moss and moss_refs:
         num_layers = len(getattr(dit, "layers", ()))
         dim = int(getattr(getattr(dit, "video_embedder", None), "out_features", 0) or 0)
         ref_tokens = sum(int(r.shape[-2]) * int(r.shape[-1]) for r in moss_refs if hasattr(r, "shape") and len(r.shape) >= 2)
         ref_batch = max((int(r.shape[0]) for r in moss_refs if hasattr(r, "shape") and len(r.shape) >= 1), default=1)
-        if num_layers > 0 and dim > 0 and ref_tokens > 0:
-            kv_bytes = ref_batch * num_layers * 2 * ref_tokens * dim * dtype_bytes
-            return int(kv_bytes * 1.5) + 512 * 1024 * 1024
+        kv = uses_reference_kv(dynamic_args.moss_reference_method, bool(dynamic_args.get("moss_kv_cache", True)), bool(ctrl_entries))
+        memory = 0
+        if kv and num_layers > 0 and dim > 0 and ref_tokens > 0:
+            memory += int(ref_batch * num_layers * 2 * ref_tokens * dim * dtype_bytes * 1.5) + 512 * 1024 * 1024
+        raw_strength = dynamic_args.get("moss_ref_strength", 1.0)
+        base_strength = 1.0 if raw_strength is None else float(raw_strength)
+        strengths = [base_strength] * len(ref_latents) + [float(getattr(entry, "strength", 1.0)) for entry in ctrl_entries]
+        if dim > 0 and ref_tokens > 0 and any(abs(strength - 1.0) >= 1e-6 for strength in strengths):
+            # non-unit strength (incl. 0.0) or weighted control: compact (1,1,1,K)
+            # bias vector plus one concatenated split-attention output workspace,
+            # which also bounds the tiled mask — the dense (Q,K) mask when an
+            # attention override hooks the single call
+            video_tokens = int(shape[-2]) * int(shape[-1]) if len(shape) >= 2 else 0
+            keys = video_tokens + ref_tokens + 512
+            queries = video_tokens + 512 + (0 if kv else ref_tokens)
+            if "optimized_attention_override" in ctrl_options:
+                memory += int(keys * queries * dtype_bytes)
+            else:
+                memory += int((keys + int(shape[0]) * queries * dim) * dtype_bytes)
+        return memory
     if dynamic_args.krea2:
         patch = max(1, int(getattr(dit, "patch", 2) or 2))
         ref_tokens = sum(((int(r.shape[-2]) + patch - 1) // patch) * ((int(r.shape[-1]) + patch - 1) // patch) for r in ref_latents if hasattr(r, "shape") and len(r.shape) >= 2)

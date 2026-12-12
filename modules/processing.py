@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import random
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -26,6 +27,7 @@ from backend import args, memory_management
 from backend.logging import setup_logger
 from backend.modules.k_prediction import rescale_zero_terminal_snr_sigmas
 from backend.nn import krea2_edit
+from backend.nn.model_capabilities import conditioning_settings
 from backend.utils import hash_tensor
 from modules import devices, errors, extra_networks, images, infotext_utils, masking, profiling, prompt_parser, rng, scripts, sd_samplers, sd_samplers_common, sd_unet, sd_vae_approx
 from modules.sd_models import apply_token_merging, forge_model_reload
@@ -473,24 +475,20 @@ class StableDiffusionProcessing:
             opts.sdxl_crop_top,
             opts.emphasis,
             # Anima-3.8B: the negative prompt goes through the semantic connector or not
-            getattr(opts, "anima_semantic_negative", None),
+            # (the shared family policy, read unconditionally as before)
+            conditioning_settings("anima", lambda key: getattr(opts, key, None)),
             hash_tensor(self.init_latent) if isinstance(self, StableDiffusionProcessingImg2Img) else None,
             krea2_edit.cache_token(),  # the reference fit / grounding size it encodes, and its infotext
             getattr(opts, "fibo_do_reference", None) if args.dynamic_args.fibo else None,  # Fibo 2.0 encodes the images to edit in the prompt
             getattr(opts, "zimage_do_reference", None) if getattr(args.dynamic_args, "zimage_omni", False) else None,  # Z-Image-Omni / Edit: the prompt layout around the references
-            getattr(opts, "qwen_edit_prompt_format", None) if args.dynamic_args.edit else None,  # Qwen-Image-Edit: the prompt layout around the references
-            (
-                getattr(opts, "moss_do_reference", None),
-                getattr(opts, "moss_vision_size", None),
-                getattr(opts, "moss_ref_strength", None),
-                getattr(opts, "moss_kv_cache", None),
-                getattr(opts, "moss_negative_vision", None),
-            )
-            if args.dynamic_args.moss
-            else None,
+            conditioning_settings("qwen", lambda key: getattr(opts, key, None)) if args.dynamic_args.edit else None,  # Qwen-Image-Edit: the prompt layout around the references
+            conditioning_settings("moss", lambda key: getattr(opts, key, None)) if args.dynamic_args.moss else None,
             # Qwen-Image-2.1 img2img: the image is encoded into the prompt as an edit reference or not (the option,
             # or a Fun ControlNet-Union unit turning it off for its job); a hit across that change kept the other
             _qwen21_reference_state(getattr(self, "sd_model", None)),
+            # a conditioning scope's reference content+settings token (MOSS-Image): prepared once per setup, it
+            # makes a one-sided prompt-cache hit still name the reference latents those conds were built for
+            getattr(self, "_conditioning_reference_key", None),
         )
 
     def get_conds_with_caching(self, function: prompt_parser.get_learned_conditioning | prompt_parser.get_multicond_learned_conditioning, required_prompts, steps, caches, extra_network_data, hires_steps=None):
@@ -550,13 +548,15 @@ class StableDiffusionProcessing:
         self.step_multiplier = total_steps // self.steps
         self.firstpass_steps = total_steps
 
-        if self.skips_negative_conds(self.cfg_scale, sampler_config):
-            self.uc = None
-            logger.info("Negative Prompts are Ignored when CFG = 1.0")
-        else:
-            self.uc = self.get_conds_with_caching(prompt_parser.get_learned_conditioning, negative_prompts, total_steps, [self.cached_uc], self.extra_network_data)
+        with getattr(shared.sd_model, "conditioning_scope", nullcontext)() as reference_key:
+            self._conditioning_reference_key = reference_key
+            if self.skips_negative_conds(self.cfg_scale, sampler_config):
+                self.uc = None
+                logger.info("Negative Prompts are Ignored when CFG = 1.0")
+            else:
+                self.uc = self.get_conds_with_caching(prompt_parser.get_learned_conditioning, negative_prompts, total_steps, [self.cached_uc], self.extra_network_data)
 
-        self.c = self.get_conds_with_caching(prompt_parser.get_multicond_learned_conditioning, prompts, total_steps, [self.cached_c], self.extra_network_data)
+            self.c = self.get_conds_with_caching(prompt_parser.get_multicond_learned_conditioning, prompts, total_steps, [self.cached_c], self.extra_network_data)
 
     def get_conds(self):
         return self.c, self.uc
@@ -1716,13 +1716,15 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
         steps = self.hr_second_pass_steps or self.steps
         total_steps = sampler_config.total_steps(steps) if sampler_config else steps
 
-        if self.skips_negative_conds(self.hr_cfg, sampler_config):
-            self.hr_uc = None
-            logger.info("Negative Prompts are Ignored when CFG = 1.0")
-        else:
-            self.hr_uc = self.get_conds_with_caching(prompt_parser.get_learned_conditioning, hr_negative_prompts, self.firstpass_steps, [self.cached_hr_uc, self.cached_uc], self.hr_extra_network_data, total_steps)
+        with getattr(shared.sd_model, "conditioning_scope", nullcontext)() as reference_key:
+            self._conditioning_reference_key = reference_key
+            if self.skips_negative_conds(self.hr_cfg, sampler_config):
+                self.hr_uc = None
+                logger.info("Negative Prompts are Ignored when CFG = 1.0")
+            else:
+                self.hr_uc = self.get_conds_with_caching(prompt_parser.get_learned_conditioning, hr_negative_prompts, self.firstpass_steps, [self.cached_hr_uc, self.cached_uc], self.hr_extra_network_data, total_steps)
 
-        self.hr_c = self.get_conds_with_caching(prompt_parser.get_multicond_learned_conditioning, hr_prompts, self.firstpass_steps, [self.cached_hr_c, self.cached_c], self.hr_extra_network_data, total_steps)
+            self.hr_c = self.get_conds_with_caching(prompt_parser.get_multicond_learned_conditioning, hr_prompts, self.firstpass_steps, [self.cached_hr_c, self.cached_c], self.hr_extra_network_data, total_steps)
 
     def setup_conds(self):
         if self.is_hr_pass:

@@ -1685,3 +1685,667 @@ def test_moss_audit_hardening_ref_strength_zero_masked_sdpa_gguf_set_weight_cach
     monkeypatch.setattr(mod_shared, "opts", SimpleNamespace(enable_prompt_comments=True))
     assert comments.strip_comments("{red|blue # remove this") == "{red|blue"
 
+
+
+# region Conditioning scope — references are prepared once per setup_conds (the negative
+# encodes first, a one-sided prompt-cache hit still gets the same reference latents)
+
+
+@pytest.fixture
+def scoped_engine(engine, webui, monkeypatch):
+    """The ``engine`` installed as ``shared.sd_model`` so the real
+    ``StableDiffusionProcessing.setup_conds`` / ``Txt2Img.calculate_hr_conds`` and the real
+    prompt_parser drive it; only the text engine and the VAE encode are stubs."""
+    from backend.args import dynamic_args
+    from backend.diffusion_engine import moss_image
+    from modules import shared
+    from modules.processing import StableDiffusionProcessing, StableDiffusionProcessingTxt2Img
+
+    monkeypatch.setattr(moss_image, "opts", webui.opts)
+    monkeypatch.setattr(shared, "sd_model", engine)
+    monkeypatch.setattr(dynamic_args, "moss", True)
+    monkeypatch.setattr(dynamic_args, "last_extra_generation_params", {})
+    for owner, name in (
+        (StableDiffusionProcessing, "cached_c"),
+        (StableDiffusionProcessing, "cached_uc"),
+        (StableDiffusionProcessingTxt2Img, "cached_hr_c"),
+        (StableDiffusionProcessingTxt2Img, "cached_hr_uc"),
+    ):
+        monkeypatch.setattr(owner, name, [None, None, None])
+    engine.extra_generation_params = {}
+    engine.encoded = []
+    encode = engine.encode_vision
+
+    def tracking(image):
+        engine.encoded.append(image)
+        return encode(image)
+
+    engine.encode_vision = tracking
+    monkeypatch.setitem(webui.opts.data, "moss_do_reference", "ai-toolkit")
+    monkeypatch.setitem(webui.opts.data, "moss_negative_vision", False)
+    return engine
+
+
+def _p(prompt="a cat", negative="bad", cfg=7.0, sampler="Euler", keep_negative=False):
+    from modules.processing import StableDiffusionProcessing
+
+    p = StableDiffusionProcessing(prompt=prompt, negative_prompt=negative, sampler_name=sampler, steps=4, cfg_scale=cfg, width=64, height=64)
+    p.prompts = [prompt]
+    p.negative_prompts = [negative]
+    p.extra_network_data = {}
+    if keep_negative:
+        p.keep_negative_conds = True
+    return p
+
+
+def test_conditioning_scope_prepares_once_before_the_first_negative_encode(scoped_engine, webui, monkeypatch):
+    """``setup_conds`` encodes the negative before the positive: the scope consumes the
+    references once and VAE-prepares them first, so the negative (with the vision-to-negative
+    option) and the positive see them and the encode is not repeated per prompt."""
+
+    from backend.args import dynamic_args
+
+    monkeypatch.setitem(webui.opts.data, "moss_negative_vision", True)
+    a = torch.zeros(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+
+    _p().setup_conds()
+
+    assert scoped_engine.text_processing_engine_qwen.calls == [(["bad"], [("vision", a)]), (["a cat"], [("vision", a)])]
+    assert dynamic_args.ref_latents == [("latent", a)] and dynamic_args.moss_reference_method == "index_timestep_zero_isolated"
+    assert scoped_engine.encoded == [a]
+
+
+def test_conditioning_scope_changed_or_removed_references_reprepare(scoped_engine, webui, monkeypatch):
+    from backend.args import dynamic_args
+
+    monkeypatch.setitem(webui.opts.data, "moss_negative_vision", True)
+    a, b = torch.zeros(1, 3, 8, 8), torch.ones(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+    _p().setup_conds()
+    assert dynamic_args.ref_latents == [("latent", a)]
+    assert scoped_engine.text_processing_engine_qwen.calls[-2:] == [(["bad"], [("vision", a)]), (["a cat"], [("vision", a)])]
+
+    scoped_engine.ref_latents = [b]
+    _p().setup_conds()
+    assert dynamic_args.ref_latents == [("latent", b)]
+    assert scoped_engine.text_processing_engine_qwen.calls[-2:] == [(["bad"], [("vision", b)]), (["a cat"], [("vision", b)])]
+    assert scoped_engine.encoded == [a, b]
+
+    scoped_engine.ref_latents = []  # removed without clear_references: the next scope resets the prepared state
+    _p().setup_conds()
+    assert dynamic_args.ref_latents == [] and dynamic_args.moss_reference_method is None
+    assert scoped_engine.text_processing_engine_qwen.calls[-2:] == [(["bad"], []), (["a cat"], [])]
+
+    scoped_engine.ref_latents = [b]
+    _p().setup_conds()
+    assert dynamic_args.ref_latents == [("latent", b)]
+
+    scoped_engine.clear_references()
+    _p().setup_conds()
+    assert dynamic_args.ref_latents == [] and dynamic_args.moss_reference_method is None
+    assert scoped_engine.text_processing_engine_qwen.calls[-2:] == [(["bad"], []), (["a cat"], [])]
+    assert scoped_engine.encoded == [a, b, b]
+
+
+def test_conditioning_scope_disabling_and_reenabling_reprepares(scoped_engine, webui, monkeypatch):
+    from backend.args import dynamic_args
+
+    a = torch.zeros(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+    _p().setup_conds()
+
+    monkeypatch.setitem(webui.opts.data, "moss_do_reference", "Disable")
+    _p().setup_conds()
+    assert dynamic_args.ref_latents == [] and dynamic_args.moss_reference_method is None
+    assert scoped_engine.text_processing_engine_qwen.calls[-2:] == [(["bad"], []), (["a cat"], [])]
+
+    monkeypatch.setitem(webui.opts.data, "moss_do_reference", "ai-toolkit")
+    _p().setup_conds()
+    assert dynamic_args.ref_latents == [("latent", a)]
+    assert scoped_engine.encoded == [a, a]
+
+
+def test_conditioning_scope_toggling_negative_vision_reencodes_the_same_prompt(scoped_engine, webui, monkeypatch):
+    """``moss_negative_vision`` is part of the conditioning cache key: the same negative
+    re-encodes against (or without) the prepared references when the flag flips."""
+
+    a = torch.zeros(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+
+    monkeypatch.setitem(webui.opts.data, "moss_negative_vision", True)
+    _p().setup_conds()
+    assert scoped_engine.text_processing_engine_qwen.calls[-2:] == [(["bad"], [("vision", a)]), (["a cat"], [("vision", a)])]
+
+    monkeypatch.setitem(webui.opts.data, "moss_negative_vision", False)
+    _p().setup_conds()
+    assert scoped_engine.text_processing_engine_qwen.calls[-2:] == [(["bad"], []), (["a cat"], [("vision", a)])]
+
+    monkeypatch.setitem(webui.opts.data, "moss_negative_vision", True)
+    _p().setup_conds()
+    assert scoped_engine.text_processing_engine_qwen.calls[-2:] == [(["bad"], [("vision", a)]), (["a cat"], [("vision", a)])]
+    assert scoped_engine.encoded == [a]  # the references prepared once served every flip
+
+
+def test_conditioning_scope_ini_latent_restored_per_batch_reuses_the_preparation(scoped_engine):
+    """img2img/edit: ``process_images_inner`` restores ``ini_latent`` before each batch's
+    ``setup_conds`` — every scope consumes it, and the same content key reuses the prepared
+    ref latents without another VAE encode."""
+
+    from backend.args import dynamic_args
+
+    ini, stitched = torch.zeros(1, 3, 8, 8), torch.ones(1, 3, 8, 8)
+    scoped_engine.ini_latent = ini
+    scoped_engine.ref_latents = [stitched]
+    _p().setup_conds()
+    assert scoped_engine.ini_latent is None
+    assert dynamic_args.ref_latents == [("latent", ini), ("latent", stitched)]
+    assert scoped_engine.encoded == [ini, stitched]
+
+    scoped_engine.ini_latent = ini  # the per-batch restoration for the next iteration's prompts
+    _p(prompt="a dog").setup_conds()
+    assert scoped_engine.ini_latent is None
+    assert dynamic_args.ref_latents == [("latent", ini), ("latent", stitched)]
+    assert scoped_engine.encoded == [ini, stitched]
+    assert scoped_engine.text_processing_engine_qwen.calls[-1] == (["a dog"], [("vision", ini), ("vision", stitched)])
+
+
+def test_conditioning_scope_cfg1_skips_the_negative_but_keeps_the_references(scoped_engine):
+    from backend.args import dynamic_args
+
+    a = torch.zeros(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+    _p(cfg=1.0).setup_conds()
+    assert scoped_engine.text_processing_engine_qwen.calls == [(["a cat"], [("vision", a)])]
+    assert dynamic_args.ref_latents == [("latent", a)]
+
+
+@pytest.mark.parametrize("kw", [{"keep_negative": True}, {"sampler": "Euler CFG++"}], ids=["keep_negative_conds", "cfg_pp"])
+def test_conditioning_scope_cfg1_with_an_unconditional_pass_still_encodes_it(scoped_engine, webui, kw, monkeypatch):
+    """keep_negative_conds (a script reading uc) and CFG++ (its noise direction comes from the
+    unconditional pass) both encode the negative at CFG 1 — with the references."""
+
+    monkeypatch.setitem(webui.opts.data, "moss_negative_vision", True)
+    a = torch.zeros(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+    _p(cfg=1.0, **kw).setup_conds()
+    assert scoped_engine.text_processing_engine_qwen.calls == [(["bad"], [("vision", a)]), (["a cat"], [("vision", a)])]
+
+
+def test_conditioning_scope_distinct_prompts_encode_in_one_call(scoped_engine):
+    a = torch.zeros(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+    p = _p()
+    p.prompts = ["a cat", "a dog"]
+    p.setup_conds()
+    assert scoped_engine.text_processing_engine_qwen.calls == [(["bad"], []), (["a cat"], [("vision", a)]), (["a dog"], [("vision", a)])]
+    assert scoped_engine.encoded == [a]
+
+
+def test_conditioning_scope_prompt_cache_hits_keep_the_prepared_references(scoped_engine, webui, monkeypatch):
+    """A repeated generation with the same references hits the cond caches without re-encoding
+    anything; a one-sided hit still runs the other prompt against the same VAE refs."""
+
+    from backend.args import dynamic_args
+
+    monkeypatch.setitem(webui.opts.data, "moss_negative_vision", True)
+    a = torch.zeros(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+    _p().setup_conds()
+    assert len(scoped_engine.text_processing_engine_qwen.calls) == 2
+
+    _p().setup_conds()  # same refs and prompts: a full hit — nothing encodes again
+    assert len(scoped_engine.text_processing_engine_qwen.calls) == 2
+    assert scoped_engine.encoded == [a]
+    assert dynamic_args.ref_latents == [("latent", a)]
+
+    _p(prompt="a dog").setup_conds()  # the negative hits, the positive misses
+    assert scoped_engine.text_processing_engine_qwen.calls[-1] == (["a dog"], [("vision", a)])
+    assert len(scoped_engine.text_processing_engine_qwen.calls) == 3
+
+    _p(prompt="a dog", negative="ugly").setup_conds()  # the positive hits, the negative misses
+    assert scoped_engine.text_processing_engine_qwen.calls[-1] == (["ugly"], [("vision", a)])
+    assert len(scoped_engine.text_processing_engine_qwen.calls) == 4
+    assert scoped_engine.encoded == [a]
+
+
+def test_conditioning_scope_hires_reuses_the_prepared_references(scoped_engine, webui, monkeypatch):
+    """Hires txt2img: ``calculate_hr_conds`` is a second scope in the same run — the persistent
+    ImageStitch references give the same key, so the first preparation serves both passes."""
+
+    from modules.processing import StableDiffusionProcessingTxt2Img
+
+    monkeypatch.setitem(webui.opts.data, "moss_negative_vision", True)
+    a = torch.zeros(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+    p = StableDiffusionProcessingTxt2Img(prompt="a cat", negative_prompt="bad", sampler_name="Euler", steps=4, cfg_scale=7.0, width=64, height=64, enable_hr=True, hr_cfg=7.0, hr_scale=2.0)
+    p.prompts, p.negative_prompts, p.extra_network_data = ["a cat"], ["bad"], {}
+    p.hr_prompts, p.hr_negative_prompts, p.hr_extra_network_data = ["a cat HR"], ["bad HR"], {}
+    p.hr_upscale_to_x = p.hr_upscale_to_y = 128
+
+    p.setup_conds()
+
+    assert scoped_engine.text_processing_engine_qwen.calls == [
+        (["bad"], [("vision", a)]),
+        (["a cat"], [("vision", a)]),
+        (["bad HR"], [("vision", a)]),
+        (["a cat HR"], [("vision", a)]),
+    ]
+    assert scoped_engine.encoded == [a]
+
+
+def test_conditioning_scope_a_failed_prepare_keeps_the_sources_and_recovers(scoped_engine):
+    """A VAE failure inside the scope drops the prepared dynamic state but not the still-pending
+    source references (ImageStitch must not read them as consumed) — the next setup works."""
+
+    from backend.args import dynamic_args
+
+    a = torch.zeros(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+    encode = scoped_engine.encode_vision
+    scoped_engine.encode_vision = lambda image: (_ for _ in ()).throw(RuntimeError("VAE blew up"))
+
+    with pytest.raises(RuntimeError):
+        _p().setup_conds()
+
+    assert dynamic_args.ref_latents == [] and scoped_engine._prepared_key is None
+    assert scoped_engine.ref_latents == [a]
+    assert scoped_engine._in_conditioning is False
+
+    scoped_engine.encode_vision = encode
+    _p().setup_conds()
+    assert dynamic_args.ref_latents == [("latent", a)]
+    assert scoped_engine.encoded == [a]
+
+
+def test_conditioning_scope_an_encoder_error_resets_and_recovers(scoped_engine):
+    """An exception inside the text encoder (not the prepare) still drops the prepared dynamic
+    state while the source references stay pending, and the next setup re-prepares them."""
+
+    from backend.args import dynamic_args
+
+    a = torch.zeros(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+    encoder = scoped_engine.text_processing_engine_qwen
+    scoped_engine.text_processing_engine_qwen = lambda prompt, images=None: (_ for _ in ()).throw(RuntimeError("encoder blew up"))
+
+    with pytest.raises(RuntimeError):
+        _p().setup_conds()
+
+    assert dynamic_args.ref_latents == [] and dynamic_args.moss_reference_method is None
+    assert scoped_engine._prepared_key is None and scoped_engine._in_conditioning is False
+    assert scoped_engine.ref_latents == [a]
+
+    scoped_engine.text_processing_engine_qwen = encoder
+    _p().setup_conds()
+    assert dynamic_args.ref_latents == [("latent", a)]
+    assert scoped_engine.encoded == [a, a]  # VAE-prepared again after the reset
+
+
+def test_conditioning_scope_a_direct_positive_invalidates_the_prepared_key(scoped_engine):
+    """A conditioning call outside a scope (a caller not going through setup_conds) prepares as
+    before — the next scope does not mistake it for its own tracked preparation."""
+
+    from backend.args import dynamic_args
+
+    a, b = torch.zeros(1, 3, 8, 8), torch.ones(1, 3, 8, 8)
+    scoped_engine.ref_latents = [a]
+    scoped_engine.get_learned_conditioning(_prompt("a cat"))
+    assert dynamic_args.ref_latents == [("latent", a)]
+
+    scoped_engine.ref_latents = [b]
+    _p().setup_conds()
+    assert dynamic_args.ref_latents == [("latent", b)]
+    assert scoped_engine.encoded == [a, b]
+
+
+def test_conditioning_scope_is_absent_for_other_engines(webui, monkeypatch):
+    """An engine without ``conditioning_scope`` runs the old negative-then-positive order
+    unchanged, and the reference key stays None."""
+
+    from modules import shared
+
+    calls = []
+
+    class _PlainModel:
+        extra_generation_params: dict = {}
+
+        def set_clip_skip(self, clip_skip):
+            pass
+
+        def get_learned_conditioning(self, prompt):
+            calls.append((list(prompt), bool(prompt.is_negative_prompt)))
+            return ["cond" for _ in prompt]
+
+    monkeypatch.setattr(shared, "sd_model", _PlainModel())
+    p = _p()
+    p.setup_conds()
+    assert calls == [(["bad"], True), (["a cat"], False)]
+    assert p._conditioning_reference_key is None
+
+
+# endregion
+
+
+# region Compact reference attention — the (1,1,1,K) key bias + split rows replace
+# the dense (Q,K) mask; the dense builder stays as the override-hook fallback
+
+
+def _rand_qkv(batch, q_len, k_len, heads, head_dim, dtype):
+    gen = torch.Generator().manual_seed(11)
+    return (
+        torch.randn(batch, q_len, heads * head_dim, generator=gen, dtype=dtype),
+        torch.randn(batch, k_len, heads * head_dim, generator=gen, dtype=dtype),
+        torch.randn(batch, k_len, heads * head_dim, generator=gen, dtype=dtype),
+    )
+
+
+@pytest.mark.parametrize("kv", [True, False])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("strengths", [(0.0,), (0.25,), (1.5,), (1.0, 0.5), (1.0, 1.0)])
+@pytest.mark.parametrize("batch", [1, 2])
+def test_reference_attention_matches_the_dense_mask(batch, strengths, dtype, kv):
+    """Split-row attention with the compact ``(1,1,1,K)`` bias equals one SDPA call
+    with the dense ``(1,1,Q,K)`` mask, for KV-cached (no ref rows in q) and joint
+    (ref rows in q and k) layouts and every strength shape — and the text/ref rows
+    are identical to an unmasked call's."""
+
+    from backend.nn import moss_control
+    from backend.nn import moss_image as moss_nn
+
+    video_len, text_len = 9, 4
+    ref_lens = (3, 2)[: len(strengths)]
+    refs = list(zip(ref_lens, strengths, strict=True))
+    base = video_len + text_len
+    q_len = base + (0 if kv else sum(ref_lens))
+    k_len = base + sum(ref_lens)
+    q, k, v = _rand_qkv(batch, q_len, k_len, 2, 8, dtype)
+    compact = moss_control.reference_key_bias(base, refs, device=q.device, dtype=dtype)
+    dense = moss_control.build_ref_attention_bias(video_len, q_len, base, refs, device=q.device, dtype=dtype)
+    assert (compact is None) == (dense is None)
+    if compact is not None:
+        assert compact.shape == (1, 1, 1, k_len) and dense.shape == (1, 1, q_len, k_len)
+    actual = moss_nn.reference_attention(q, k, v, 2, video_len, compact, {})
+    expected = moss_nn.attention_pytorch(q, k, v, 2, mask=dense, transformer_options={})
+    torch.testing.assert_close(actual, expected)
+    unmasked = moss_nn.attention_pytorch(q, k, v, 2, mask=None, transformer_options={})
+    if video_len < q_len:
+        torch.testing.assert_close(actual[:, video_len:], unmasked[:, video_len:])
+
+
+@pytest.mark.parametrize("kv", [True, False])
+def test_tiled_reference_attention_is_one_call_over_views(monkeypatch, kv):
+    """``_tiled_reference_attention`` folds the aligned query rows into a fake
+    batch of 128-row tiles and makes ONE ``attention_pytorch`` call over views
+    (no copies): q is reshaped in place, K/V are expanded with stride(0)==0, and
+    the tile mask carries the compact bias on video tiles and zeros elsewhere —
+    numerically identical to one dense-mask SDPA call."""
+
+    from backend.nn import moss_control
+    from backend.nn import moss_image as moss_nn
+
+    video_len, text_len = 256, 128
+    refs = [(128, 0.25), (128, 0.0)]
+    base = video_len + text_len
+    ref_tokens = sum(n for n, _ in refs)
+    q_len = base + (0 if kv else ref_tokens)
+    k_len = base + ref_tokens
+    q, k, v = _rand_qkv(1, q_len, k_len, 2, 8, torch.float32)
+    compact = moss_control.reference_key_bias(base, refs, device=q.device, dtype=q.dtype)
+    dense = moss_control.build_ref_attention_bias(video_len, q_len, base, refs, device=q.device, dtype=q.dtype)
+    assert compact.shape == (1, 1, 1, k_len)
+
+    calls = []
+    real = moss_nn.attention_pytorch
+
+    def spy(q2, k2, v2, heads, mask=None, **kw):
+        calls.append((q2, k2, v2, mask))
+        return real(q2, k2, v2, heads, mask=mask, **kw)
+
+    monkeypatch.setattr(moss_nn, "attention_pytorch", spy)
+    actual = moss_nn._tiled_reference_attention(q, k, v, 2, video_len, compact, {})
+
+    assert len(calls) == 1
+    q2, k2, v2, mask = calls[0]
+    for source, view in ((q, q2), (k, k2), (v, v2)):
+        assert view.untyped_storage().data_ptr() == source.untyped_storage().data_ptr()
+    assert k2.stride(0) == 0 and v2.stride(0) == 0
+    assert mask.shape == (q_len // 128, 1, 1, k_len)
+    video_tiles = video_len // 128
+    torch.testing.assert_close(mask[:video_tiles], compact.expand(video_tiles, 1, 1, k_len))
+    assert (mask[video_tiles:] == 0).all()
+
+    expected = moss_nn.attention_pytorch(q, k, v, 2, mask=dense, transformer_options={})
+    torch.testing.assert_close(actual, expected)
+
+
+def test_reference_attention_edge_row_splits():
+    """``video_len`` covering every query row is one masked call; zero video rows
+    is one unmasked call — both equal their dense-mask counterparts."""
+
+    from backend.nn import moss_control
+    from backend.nn import moss_image as moss_nn
+
+    q, k, v = _rand_qkv(1, 6, 11, 2, 8, torch.float64)
+    bias = moss_control.reference_key_bias(6, [(5, 0.5)], device=q.device, dtype=q.dtype)
+    all_masked = moss_control.build_ref_attention_bias(6, 6, 6, [(5, 0.5)], device=q.device, dtype=q.dtype)
+    torch.testing.assert_close(
+        moss_nn.reference_attention(q, k, v, 2, 6, bias, {}),
+        moss_nn.attention_pytorch(q, k, v, 2, mask=all_masked, transformer_options={}),
+    )
+    none_masked = moss_control.build_ref_attention_bias(0, 6, 6, [(5, 0.5)], device=q.device, dtype=q.dtype)
+    torch.testing.assert_close(
+        moss_nn.reference_attention(q, k, v, 2, 0, bias, {}),
+        moss_nn.attention_pytorch(q, k, v, 2, mask=none_masked, transformer_options={}),
+    )
+
+
+def test_reference_attention_production_forward_uses_the_compact_bias(monkeypatch):
+    """The DiT forward hands attention the ``(video_len, (1,1,1,K))`` tuple: per
+    layer one masked call for the video rows plus one unmasked for the rest — and
+    ``optimized_attention_override`` keeps the dense ``(Q,K)`` mask contract."""
+
+    from backend.args import dynamic_args
+    from backend.nn import moss_image as moss_nn
+
+    dit = _tiny_moss_dit(num_layers=2, dim=32, ffn_dim=64, num_heads=2, text_dim=16, latent_channels=8)
+    seen: list[tuple[int, tuple | None]] = []
+    real = moss_nn.attention_pytorch
+
+    def spy(q, k, v, heads, mask=None, **kw):
+        seen.append((q.shape[1], None if mask is None else tuple(mask.shape)))
+        return real(q, k, v, heads, mask=mask, **kw)
+
+    monkeypatch.setattr(moss_nn, "attention_pytorch", spy)
+    monkeypatch.setattr(dynamic_args, "ref_latents", [torch.randn(1, 8, 2, 2)])
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index")
+    monkeypatch.setattr(dynamic_args, "moss_kv_cache", True)
+    monkeypatch.setattr(dynamic_args, "moss_ref_kv", None)
+    monkeypatch.setattr(dynamic_args, "moss_ref_strength", 0.5)
+    with torch.inference_mode():
+        dit(torch.randn(1, 8, 2, 2), torch.tensor([500.0]), torch.randn(1, 3, 16))
+    masked = [shape for _rows, shape in seen if shape is not None]
+    assert masked and all(shape[:3] == (1, 1, 1) and shape[3] == 11 for shape in masked)  # 4 video + 3 text + 4 ref keys
+    assert any(shape is None for _rows, shape in seen)  # text/reference rows run unmasked
+
+    seen.clear()
+    override_masks: list[torch.Tensor] = []
+
+    def override(func, q, k, v, heads, mask=None, **kw):
+        override_masks.append(mask)
+        return func(q, k, v, heads, mask=mask, **kw)
+
+    with torch.inference_mode():
+        dit(torch.randn(1, 8, 2, 2), torch.tensor([500.0]), torch.randn(1, 3, 16), transformer_options={"optimized_attention_override": override})
+    dense_masks = [mask for mask in override_masks if mask is not None]
+    assert len(dense_masks) == 2 and all(mask.shape == (1, 1, 11, 11) for mask in dense_masks)
+
+    seen.clear()
+    monkeypatch.setattr(dynamic_args, "moss_ref_strength", 1.0)
+    with torch.inference_mode():
+        dit(torch.randn(1, 8, 2, 2), torch.tensor([500.0]), torch.randn(1, 3, 16))
+    assert all(shape is None for _rows, shape in seen)
+
+
+def test_reference_attention_mode_changes_release_the_cached_ref_kv(monkeypatch):
+    """Leaving the KV route — joint method, cache off, or no references — drops
+    ``moss_ref_kv`` and the metadata pinning its sources; a miss frees the stale
+    buffer before the replacement is prepared."""
+
+    from backend.args import dynamic_args
+
+    dit = _tiny_moss_dit(num_layers=1, dim=32, ffn_dim=64, num_heads=2, text_dim=16, latent_channels=8)
+    x, t, ctx = torch.randn(1, 8, 2, 2), torch.tensor([500.0]), torch.randn(1, 3, 16)
+    monkeypatch.setattr(dynamic_args, "ref_latents", [torch.randn(1, 8, 2, 2)])
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index_timestep_zero_text_start")
+    monkeypatch.setattr(dynamic_args, "moss_kv_cache", True)
+    monkeypatch.setattr(dynamic_args, "moss_ref_kv", None)
+    monkeypatch.setattr(dynamic_args, "moss_ref_strength", 1.0)
+    with torch.inference_mode():
+        dit(x, t, ctx)
+    assert dynamic_args.moss_ref_kv is not None and dit._ref_kv_meta is not None
+
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index")  # joint path
+    with torch.inference_mode():
+        dit(x, t, ctx)
+    assert dynamic_args.moss_ref_kv is None and dit._ref_kv_meta is None and dit._ref_kv_refs == ()
+
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index_timestep_zero_text_start")
+    with torch.inference_mode():
+        dit(x, t, ctx)  # reprepares
+    assert dynamic_args.moss_ref_kv is not None
+
+    monkeypatch.setattr(dynamic_args, "ref_latents", [])
+    with torch.inference_mode():
+        dit(x, t, ctx)
+    assert dynamic_args.moss_ref_kv is None and dit._ref_kv_meta is None
+
+    monkeypatch.setattr(dynamic_args, "ref_latents", [torch.randn(1, 8, 2, 2)])
+    with torch.inference_mode():
+        dit(x, t, ctx)
+    assert dynamic_args.moss_ref_kv is not None
+    monkeypatch.setattr(dynamic_args, "moss_kv_cache", False)
+    with torch.inference_mode():
+        dit(x, t, ctx)
+    assert dynamic_args.moss_ref_kv is None and dit._ref_kv_meta is None
+
+
+def test_uses_reference_kv_mirrors_the_forward_routing():
+    """Control with no explicit method takes the cached timestep-0 route; explicit
+    'index'/'index_timestep_zero' (and no method without control) stay joint."""
+
+    from backend.nn.moss_control import uses_reference_kv
+
+    assert uses_reference_kv("index_timestep_zero_text_start", True, False)
+    assert uses_reference_kv(None, True, True)
+    assert not uses_reference_kv(None, True, False)
+    assert not uses_reference_kv("index", True, True)
+    assert not uses_reference_kv("index_timestep_zero", True, False)
+    assert not uses_reference_kv("index_timestep_zero_text_start", False, True)
+
+
+def test_reference_attention_control_window_and_memory_estimation(monkeypatch):
+    """`active_control_refs` honors start/end windows, and the memory estimate is
+    the KV reservation (KV routes only) plus the compact-bias vector and one
+    split-attention output workspace whenever any strength is non-unit."""
+
+    from backend.args import dynamic_args
+    from backend.nn import moss_control
+    from backend.sampling.sampling_function import _reference_inference_memory
+
+    ctrl = moss_control.ControlRefEntry(latent=torch.zeros(1, 8, 2, 2), strength=0.5, start_percent=0.4, end_percent=0.7)
+    assert moss_control.active_control_refs((ctrl,), step_percent=0.0) == []
+    assert moss_control.active_control_refs((ctrl,), step_percent=0.5) == [(ctrl.latent, 0.5)]
+    assert moss_control.active_control_refs((ctrl,), step_percent=0.8) == []
+
+    dit = _tiny_moss_dit(num_layers=2, dim=32, ffn_dim=64, num_heads=2, text_dim=16, latent_channels=8)
+    unet = SimpleNamespace(
+        model=SimpleNamespace(diffusion_model=dit, computation_dtype=torch.float32),
+        model_options={"transformer_options": {moss_control.CONTROL_REFS_KEY: [ctrl]}},
+    )
+    monkeypatch.setattr(dynamic_args, "moss", True)
+    monkeypatch.setattr(dynamic_args, "krea2", False)
+    monkeypatch.setattr(dynamic_args, "moss_kv_cache", True)
+    monkeypatch.setattr(dynamic_args, "moss_ref_strength", 1.0)
+    monkeypatch.setattr(dynamic_args, "ref_latents", [torch.empty(1, 8, 4, 4)])
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", None)
+
+    ref_tokens, dim, dtype_bytes = 4 * 4 + 2 * 2, 32, 4
+    video_tokens = 4 * 4
+    kv_bytes = 1 * 2 * 2 * ref_tokens * dim * dtype_bytes
+
+    # index+control (no explicit method): KV reservation + workspace for the 0.5 control
+    expected = int(kv_bytes * 1.5) + 512 * 1024 * 1024 + int((video_tokens + ref_tokens + 512 + 1 * (video_tokens + 512) * dim) * dtype_bytes)
+    assert _reference_inference_memory(unet, [1, 8, 4, 4]) == expected
+
+    # explicit 'index' stays joint: no KV reserve, workspace sized with ref rows in q
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index")
+    expected_joint = int((video_tokens + ref_tokens + 512 + 1 * (video_tokens + 512 + ref_tokens) * dim) * dtype_bytes)
+    assert _reference_inference_memory(unet, [1, 8, 4, 4]) == expected_joint
+
+    # all-unit strengths: nothing extra beyond the KV reservation
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index_timestep_zero_text_start")
+    unit = SimpleNamespace(
+        model=SimpleNamespace(diffusion_model=dit, computation_dtype=torch.float32),
+        model_options={"transformer_options": {moss_control.CONTROL_REFS_KEY: [moss_control.ControlRefEntry(latent=torch.zeros(1, 8, 2, 2), strength=1.0)]}},
+    )
+    assert _reference_inference_memory(unit, [1, 8, 4, 4]) == int(kv_bytes * 1.5) + 512 * 1024 * 1024
+
+    # moss off entirely: zero
+    monkeypatch.setattr(dynamic_args, "moss", False)
+    assert _reference_inference_memory(unet, [1, 8, 4, 4]) == 0
+
+
+# endregion
+
+
+def test_reference_attention_stale_kv_is_dropped_before_reprepare(monkeypatch):
+    """On a source change the old KV buffer has no live references by the time
+    ``preprocess_refs`` runs — the ~GBs are freed before the new one allocates."""
+
+    import weakref
+
+    from backend.args import dynamic_args
+
+    dit = _tiny_moss_dit(num_layers=1, dim=32, ffn_dim=64, num_heads=2, text_dim=16, latent_channels=8)
+    x, t, ctx = torch.randn(1, 8, 2, 2), torch.tensor([500.0]), torch.randn(1, 3, 16)
+    monkeypatch.setattr(dynamic_args, "ref_latents", [torch.randn(1, 8, 2, 2)])
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index_timestep_zero_text_start")
+    monkeypatch.setattr(dynamic_args, "moss_kv_cache", True)
+    monkeypatch.setattr(dynamic_args, "moss_ref_kv", None)
+    monkeypatch.setattr(dynamic_args, "moss_ref_strength", 1.0)
+    with torch.inference_mode():
+        dit(x, t, ctx)
+    alive = weakref.ref(dynamic_args.moss_ref_kv)
+    observed: list[bool] = []
+    real = dit.preprocess_refs
+
+    def spy(refs, **kw):
+        observed.append(alive() is None)
+        return real(refs, **kw)
+
+    monkeypatch.setattr(dit, "preprocess_refs", spy)
+    monkeypatch.setattr(dynamic_args, "ref_latents", [torch.randn(1, 8, 2, 2)])  # a different source
+    with torch.inference_mode():
+        dit(x, t, ctx)
+    assert observed == [True] and alive() is None and dynamic_args.moss_ref_kv is not None
+
+
+def test_reference_attention_override_reserves_the_dense_mask(monkeypatch):
+    """With an attention override hooked, the estimate covers the dense (Q,K)
+    mask it will actually get — not the split-attention workspace."""
+
+    from backend.args import dynamic_args
+    from backend.sampling.sampling_function import _reference_inference_memory
+
+    dit = _tiny_moss_dit(num_layers=2, dim=32, ffn_dim=64, num_heads=2, text_dim=16, latent_channels=8)
+    monkeypatch.setattr(dynamic_args, "moss", True)
+    monkeypatch.setattr(dynamic_args, "krea2", False)
+    monkeypatch.setattr(dynamic_args, "moss_kv_cache", True)
+    monkeypatch.setattr(dynamic_args, "moss_ref_strength", 0.5)
+    monkeypatch.setattr(dynamic_args, "ref_latents", [torch.empty(1, 8, 4, 4)])
+    monkeypatch.setattr(dynamic_args, "moss_reference_method", "index")
+    options = {"transformer_options": {"optimized_attention_override": lambda func, *a, **kw: func(*a, **kw)}}
+    unet = SimpleNamespace(model=SimpleNamespace(diffusion_model=dit, computation_dtype=torch.float32), model_options=options)
+    keys, queries = 4 * 4 + 16 + 512, 4 * 4 + 512 + 16
+    assert _reference_inference_memory(unet, [1, 8, 4, 4]) == keys * queries * 4

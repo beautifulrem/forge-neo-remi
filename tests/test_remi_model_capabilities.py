@@ -682,3 +682,37 @@ def test_spectrum_script_exposes_taylorseer_and_magcache_without_breaking_slots(
         assert "spec_forecast_mode" not in p_old.extra_generation_params
     finally:
         mod.set_active_forecast_mode("Chebyshev")
+
+
+def test_conditioning_settings_contract_with_registered_options_and_processing(webui, monkeypatch):
+    """The family → conditioning-setting map is one policy for the prompt cache
+    (``StableDiffusionProcessing.cached_params``) and the pipeline fingerprint: every
+    mapped key is a registered option, and flipping one changes the params while its
+    engine flag is on."""
+
+    from backend.nn.model_capabilities import CONDITIONING_SETTINGS, conditioning_settings
+    from modules import shared
+    from modules.processing import StableDiffusionProcessing
+
+    for key in {k for keys in CONDITIONING_SETTINGS.values() for k in keys}:
+        assert key in shared.opts.data_labels, key
+    assert conditioning_settings("not-a-family", lambda k: "x") == ()
+    assert conditioning_settings("MOSS-Image", lambda k: f"v:{k}") == tuple((k, f"v:{k}") for k in CONDITIONING_SETTINGS["moss"])
+
+    p = StableDiffusionProcessing(prompt="a cat", negative_prompt="bad", steps=4, cfg_scale=7.0, width=64, height=64)
+
+    base = p.cached_params(["a cat"], 4, {}, None)
+    monkeypatch.setitem(shared.opts.data, "anima_semantic_negative", not shared.opts.anima_semantic_negative)
+    assert p.cached_params(["a cat"], 4, {}, None) != base  # Anima's entry is read unconditionally
+    monkeypatch.setitem(shared.opts.data, "anima_semantic_negative", shared.opts.get_default("anima_semantic_negative"))
+
+    monkeypatch.setattr(dynamic_args, "moss", True)
+    moss_base = p.cached_params(["a cat"], 4, {}, None)  # the baseline with the flag on
+    monkeypatch.setitem(shared.opts.data, "moss_ref_strength", shared.opts.moss_ref_strength + 0.5)
+    assert p.cached_params(["a cat"], 4, {}, None) != moss_base  # MOSS keys participate while the engine is MOSS
+    monkeypatch.setattr(dynamic_args, "moss", False)
+
+    monkeypatch.setattr(dynamic_args, "edit", True)
+    edit_base = p.cached_params(["a cat"], 4, {}, None)
+    monkeypatch.setitem(shared.opts.data, "qwen_edit_prompt_format", f"{shared.opts.qwen_edit_prompt_format}-x")
+    assert p.cached_params(["a cat"], 4, {}, None) != edit_base  # and the edit family's format while it edits

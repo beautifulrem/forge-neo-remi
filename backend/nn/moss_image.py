@@ -16,6 +16,8 @@ from backend.nn.moss_control import (
     active_control_refs,
     build_ref_attention_bias,
     current_step_percent,
+    reference_key_bias,
+    uses_reference_kv,
 )
 from backend.operations import main_stream_worker, weights_manual_cast
 from backend.operations_mixed_precision import _fp16_linear_wanted, linear_input_act
@@ -81,6 +83,35 @@ def residual(x, y, mod, i, ref):
     return x
 
 
+def _tiled_reference_attention(q, k, v, heads, video_len, bias, transformer_options):
+    # One bias row per tile, broadcast over its queries and heads. K/V are views, not copies.
+    tiles = q.shape[1] // 128
+    mask = bias.new_zeros((tiles, 1, 1, k.shape[1]))
+    mask[: video_len // 128].copy_(bias)
+    out = attention_pytorch(q.reshape(tiles, 128, -1), k.expand(tiles, -1, -1), v.expand(tiles, -1, -1), heads, mask=mask, transformer_options=transformer_options)
+    return out.reshape_as(q)
+
+
+def reference_attention(q, k, v, heads, video_len, bias, transformer_options):
+    """Split-row SDPA for the compact ``(1, 1, 1, K)`` ref bias: only the video
+    query rows take the mask, text (and joint reference) rows run unmasked.
+    On CUDA with batch 1 and 128-aligned rows a single tiled SDPA call
+    (:func:`_tiled_reference_attention`) replaces the two split calls."""
+
+    def attend(rows, mask):
+        return attention_pytorch(rows, k, v, heads, mask=mask, transformer_options=transformer_options)
+
+    if video_len >= q.shape[1]:
+        return attend(q, bias)
+    if not video_len:
+        return attend(q, None)
+    # Avoid a second CUDA SDPA launch. Bound the tiled mask by the split
+    # output workspace already reserved by _reference_inference_memory.
+    if q.is_cuda and torch.version.hip is None and bias is not None and q.shape[0] == 1 and video_len % 128 == 0 and q.shape[1] % 128 == 0 and k.shape[1] <= 128 * q.shape[2] and "optimized_attention_override" not in transformer_options:
+        return _tiled_reference_attention(q, k, v, heads, video_len, bias, transformer_options)
+    return torch.cat((attend(q[:, :video_len], bias), attend(q[:, video_len:], None)), dim=1)
+
+
 def attention(q, k, v, q_norm, k_norm, pe, heads, transformer_options={}, ref_kv=None, kv_out=None, attn_mask=None):
     B, N, _ = q.shape
     q = q.view(B, N, heads, -1)
@@ -97,6 +128,9 @@ def attention(q, k, v, q_norm, k_norm, pe, heads, transformer_options={}, ref_kv
         k = torch.cat((k, ref_kv[:, 0]), dim=1)
         v = torch.cat((v, ref_kv[:, 1]), dim=1)
     if attn_mask is not None:
+        if isinstance(attn_mask, tuple):
+            video_len, bias = attn_mask
+            return reference_attention(q, k, v, heads, video_len, bias, transformer_options)
         return attention_pytorch(q, k, v, heads, mask=attn_mask, transformer_options=transformer_options)
     return attention_function(q, k, v, heads, transformer_options=transformer_options)
 
@@ -194,18 +228,23 @@ class MOSSImage(nn.Module):
         self._ref_kv_meta: tuple | None = None
         self._ref_kv_refs: tuple = ()
 
+    def _release_ref_kv(self) -> None:
+        """Drop the cached per-layer ref KV (~GBs) and the metadata pinning its sources."""
+
+        if dynamic_args.get("moss_ref_kv", None) is not None:
+            dynamic_args.moss_ref_kv = None
+        self._ref_kv_meta = None
+        self._ref_kv_refs = ()
+
     def clear_caches(self) -> None:
         """Free step-level TextEmbedder / RoPE caches and invalidate cached ref KV."""
 
         self._text_embed_cache.clear()
         self._rope_cache.clear()
-        self._ref_kv_meta = None
-        self._ref_kv_refs = ()
+        self._release_ref_kv()
 
     def _apply(self, fn):
         self.clear_caches()
-        if dynamic_args.get("moss_ref_kv", None) is not None:
-            dynamic_args.moss_ref_kv = None
         return super()._apply(fn)
 
     def _cached_rope(self, h: int, w: int, text_len: int, device, ref_shapes: tuple[tuple[int, int], ...], f_offset: int) -> torch.Tensor:
@@ -295,7 +334,7 @@ class MOSSImage(nn.Module):
             method = "index_timestep_zero_text_start"
 
         kv_cache_enabled = bool(dynamic_args.get("moss_kv_cache", True))
-        if combined_refs and kv_cache_enabled and method not in ("index", "index_timestep_zero", None):
+        if combined_refs and uses_reference_kv(method, kv_cache_enabled, bool(ctrl_refs)):
             kv_cacheable = options_cacheable(transformer_options, check_grad=False)
             ref_meta = (
                 tuple((id(r), r.data_ptr(), _tensor_version(r), tuple(r.shape)) for r in combined_refs),
@@ -317,6 +356,8 @@ class MOSSImage(nn.Module):
                 or ref_kv.device != device
                 or ref_kv.dtype != dtype
             ):
+                self._release_ref_kv()  # free the stale buffer before preparing the replacement
+                ref_kv = None  # the local still points at the old tensor — drop it before the alloc
                 ref_kv = self.preprocess_refs([ref.to(device=device, dtype=dtype) for ref in combined_refs], transformer_options=transformer_options, target_channels=in_ch)
                 if kv_cacheable:
                     dynamic_args.moss_ref_kv = ref_kv
@@ -329,6 +370,7 @@ class MOSSImage(nn.Module):
             refs = []
         else:
             ref_kv = None
+            self._release_ref_kv()  # joint/off paths must not keep a stale KV alive
             refs = [resize_to_batch_size(ref.to(device=device, dtype=dtype), B) for ref in combined_refs]
         use_refs = bool(refs)
 
@@ -338,7 +380,12 @@ class MOSSImage(nn.Module):
         ]
         base_seq_len = H * W + text_len
         query_len = base_seq_len if ref_kv is not None else base_seq_len + sum(c for c, _ in ref_counts_and_strengths)
-        attn_mask = build_ref_attention_bias(H * W, query_len, base_seq_len, ref_counts_and_strengths, device=device, dtype=dtype)
+        if "optimized_attention_override" in transformer_options:
+            # the override wraps a single attend call: keep the dense (Q, K) mask contract
+            attn_mask = build_ref_attention_bias(H * W, query_len, base_seq_len, ref_counts_and_strengths, device=device, dtype=dtype)
+        else:
+            bias = reference_key_bias(base_seq_len, ref_counts_and_strengths, device=device, dtype=dtype)
+            attn_mask = (H * W, bias) if bias is not None else None
 
         f_offset = -text_len if ((use_refs or ref_kv is not None) and method != "index_timestep_zero_text_start") else 0
         ref_shapes = tuple(tuple(ref.shape[-2:]) for ref in refs)
