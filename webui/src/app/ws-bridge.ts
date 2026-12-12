@@ -39,6 +39,9 @@ const TERMINAL_STAGES = new Set(["done", "loaded", "error", "failed"])
 /** Without any model event for this long, the quick-bar is released anyway. */
 export const MODEL_LOADING_TIMEOUT_MS = 180_000
 
+/** Blanket-refetch predicate that spares gallery lists (they get the bounded snapshot reset). */
+const notGalleryList = (q: { queryKey: readonly unknown[] }) => !(q.queryKey[0] === "gallery" && q.queryKey[1] === "list")
+
 export function useWsBridge() {
   useEffect(() => {
     const ws = useWs.getState()
@@ -82,8 +85,9 @@ export function useWsBridge() {
         progress.completed(e)
         useWs.getState().clearPreview()
         invalidate(keys.jobs, keys.workers, ["outputs"])
-        // The gallery merges the new outputs in (refetching every loaded page would be slow).
-        if (e.outputs?.length) void import("@/features/library/cache").then((m) => m.onNewOutputs())
+        // The gallery merges the new outputs in (refetching every loaded page would be slow);
+        // bursts coalesce into one refresh.
+        if (e.outputs?.length) void import("@/features/library/cache").then((m) => m.queueNewOutputs())
       }),
       onWsEvent("outputs.changed", (e) => void import("@/features/library/cache").then((m) => m.onOutputsChanged(e.ids))),
       onWsEvent("job.failed", (e) => {
@@ -94,6 +98,8 @@ export function useWsBridge() {
         invalidate(keys.jobs, keys.workers)
         // Cancelled / interrupted jobs (e.g. the queue was cleared) are not failures.
         const stopped = e.status === "cancelled" || e.status === "interrupted"
+        // a failed job can still leave finished outputs behind
+        if (e.outputs?.length) void import("@/features/library/cache").then((m) => m.queueNewOutputs())
         if (mine && !stopped) {
           // the form the job came from (loaded: this client queued it) names the refused values' fields
           const schema = e.tab ? queryClient.getQueryData<TabSchema>(keys.schema(e.tab)) : undefined
@@ -159,13 +165,20 @@ export function useWsBridge() {
         invalidate(runKey, [...keys.chains, "list"])
       }),
       onWsEvent("networks.changed", () => invalidate(["networks"], keys.models)),
-      // Events were lost: the server follows with a snapshot; refetch everything shown.
-      onWsEvent("resync", () => void queryClient.invalidateQueries()),
+      // Events were lost: the server follows with a snapshot; refetch everything
+      // shown — gallery lists get the bounded reset instead of a storm.
+      onWsEvent("resync", () => {
+        void import("@/features/library/cache").then((m) => m.resetGalleryForSnapshot())
+        void queryClient.invalidateQueries({ predicate: notGalleryList })
+      }),
       // A reconnect may follow a server restart: refresh everything the server owns.
       onWsEvent("hello", () => {
         if (greeted) {
           modelIdle()
-          void queryClient.invalidateQueries()
+          // gallery lists restart at their first page for the fresh snapshot —
+          // inactive ones are dropped rather than refetched in a storm
+          void import("@/features/library/cache").then((m) => m.resetGalleryForSnapshot())
+          void queryClient.invalidateQueries({ predicate: notGalleryList })
           void reloadServerCatalog()
         }
         greeted = true

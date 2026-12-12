@@ -10,7 +10,7 @@ import { materializeStyles } from "./apply-styles"
 import { authRoutes, mockRefusal } from "./auth"
 import { mockAdviceFor, mockCapabilitiesForPreset, normalizeMockPreset } from "./capabilities"
 import { bootstrap, extrasSchema, models, serverCatalogZh, styles, tabSchema, toolboxPage } from "./fixtures"
-import { findLibraryItem, libraryRoutes } from "./library"
+import { addLibraryOutputs, findLibraryItem, libraryRoutes } from "./library"
 import { loadPendingModel } from "./model"
 import { missingLoras, networkRoutes } from "./networks"
 import { delay, findOr404, idempotent, MockHttpError, type MockRoute, paginate, refused, route } from "./router"
@@ -310,6 +310,7 @@ async function runJob(job: Job, request: JobRequest) {
     }))
     const text = outputs[0]?.infotext ?? (request.tab === "extras" ? extrasInfotext(request) : infotext(request, s))
     for (const o of outputs) imageSizes.set(o.id, { width: o.width ?? 0, height: o.height ?? 0 })
+    addLibraryOutputs(outputs, job)
     if (request.tab !== "extras") lastInfotext = text
     job.status = "completed"
     job.outputs = outputs

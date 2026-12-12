@@ -1,6 +1,6 @@
 /** Mock routes for Gallery, PNG Info, and Queue tools. */
 import type { components } from "../gen/schema"
-import type { GalleryItem, GalleryQuery, ImageMetadata, ImportReport } from "../types"
+import type { GalleryItem, GalleryQuery, ImageMetadata, ImportReport, JobOutput } from "../types"
 type ImportSourceInfo = components["schemas"]["ImportSourceInfo"]
 type OutputItem = components["schemas"]["OutputItem"]
 import { countBy, findOr404, type MockRoute, paginate, route } from "./router"
@@ -38,6 +38,29 @@ const library: GalleryItem[] = Array.from({ length: Number(import.meta.env.VITE_
 })
 
 export const findLibraryItem = (id: string) => library.find((e) => e.id === id)
+
+/** A finished job's outputs join the library, newest first — like the real server persisting them. */
+export function addLibraryOutputs(outputs: readonly JobOutput[], job: { id: string; tab: string }) {
+  const created = new Date().toISOString()
+  const items: GalleryItem[] = outputs.map((o) => ({
+    id: o.id,
+    name: `${o.id}.png`,
+    width: o.width ?? 1024,
+    height: o.height ?? 1024,
+    size: 900_000,
+    mime: "image/png",
+    created_at: created,
+    job_id: job.id,
+    tab: job.tab as GalleryItem["tab"],
+    category: (job.tab === "extras" ? "extras" : job.tab) as GalleryItem["category"],
+    folder: `${FOLDERS[job.tab as keyof typeof FOLDERS] ?? "txt2img-images"}/${created.slice(0, 10)}`,
+    model: null,
+    starred: false,
+    infotext: o.infotext ?? null,
+  }))
+  library.unshift(...items)
+  libraryVersion++
+}
 
 let libraryVersion = 0
 let lastFiltered: { key: string; version: number; items: GalleryItem[] } | null = null

@@ -8,8 +8,8 @@
  * - JSON Builder Bria Fibo 2.0 VGL schema mode & CC BY-NC 4.0 license badge
  * Every flow asserts zero console/page errors and zero serious/critical axe-core violations.
  */
-import { expect, test } from "@playwright/test"
-import { expectNoA11yViolations, openGenerate, openRoute, presetStorage, watchConsole } from "./helpers"
+import { expect, type Page, test } from "@playwright/test"
+import { expectNoA11yViolations, mod, openGenerate, openRoute, presetStorage, watchConsole } from "./helpers"
 
 test.describe("studio workbench", () => {
   test("generate: worker health pill, workflow advice one-click fix, and model capability badges", async ({ page }) => {
@@ -126,6 +126,67 @@ test.describe("studio workbench", () => {
     await page.keyboard.press("Escape")
     await expect(viewer).toBeHidden()
     consoleWatch.assertClean()
+  })
+
+  // The same live-merge flow runs on the desktop project and, with the @phone tag, on Pixel 7.
+  const galleryLiveMerge = async (page: Page, { phone = false } = {}) => {
+    const consoleWatch = watchConsole(page)
+    // Submit a job first, then open the gallery while it still runs: its output
+    // must merge into the loaded pages over the socket without a reload.
+    await openGenerate(page, "txt2img")
+    await page.getByLabel("Sampling steps", { exact: true }).first().fill("20")
+    await page.getByLabel("Sampling steps", { exact: true }).first().blur()
+    if (phone) {
+      // Touch layouts have no keyboard shortcut: tap Generate (the one without an aria-label).
+      await page.getByRole("button", { name: /^Generate/ }).first().click()
+      await expect(page.getByRole("region", { name: "Result" })).toBeVisible({ timeout: 10_000 })
+    } else {
+      await page.keyboard.press(`${mod}+Enter`)
+    }
+
+    await page.evaluate(() => (location.hash = "#/gallery"))
+    const grid = page.getByRole("list", { name: "Images" })
+    await expect(grid.getByRole("listitem").first()).toBeVisible()
+    const scroller = page.getByTestId("gallery-scroller")
+
+    // Scroll down and remember which tile is at the top and where it sits.
+    await scroller.evaluate((el) => (el.scrollTop = 800))
+    const anchor = await scroller.evaluate((el) => {
+      const viewTop = el.getBoundingClientRect().top
+      const tile = [...el.querySelectorAll<HTMLElement>("[data-gallery-tile]")].find((node) => node.getBoundingClientRect().bottom > viewTop)
+      return { src: tile?.querySelector("img")?.getAttribute("src") ?? "", top: (tile?.getBoundingClientRect().top ?? 0) - viewTop, scrollTop: el.scrollTop, height: el.scrollHeight }
+    })
+    expect(anchor.src).not.toBe("")
+
+    // The grid is virtualized: after the merge the new head tile can sit above the
+    // rendered window, so the merge is detected by the list growing (and the
+    // scroll offset being re-anchored), not by the first rendered tile.
+    await expect(async () => {
+      const now = await scroller.evaluate((el) => ({ top: el.scrollTop, height: el.scrollHeight }))
+      expect(Math.abs(now.top - anchor.scrollTop) > 1 || now.height !== anchor.height).toBeTruthy()
+    }).toPass({ timeout: 15_000 })
+
+    // The anchored tile must not have moved.
+    const moved = await scroller.evaluate((el, src) => {
+      const viewTop = el.getBoundingClientRect().top
+      const tile = [...el.querySelectorAll<HTMLElement>("[data-gallery-tile]")].find((node) => node.querySelector("img")?.getAttribute("src") === src)
+      return tile ? tile.getBoundingClientRect().top - viewTop : null
+    }, anchor.src)
+    expect(moved).not.toBeNull()
+    expect(Math.abs((moved ?? 0) - anchor.top)).toBeLessThan(8)
+
+    // And the finished job's output heads the list.
+    await scroller.evaluate((el) => (el.scrollTop = 0))
+    await expect(grid.getByRole("listitem").first().locator("img")).toHaveAttribute("src", /mock-\d+-0-\d+/)
+    consoleWatch.assertClean()
+  }
+
+  test("gallery: a finished job merges its output into the open list at the same scroll position", async ({ page }) => {
+    await galleryLiveMerge(page)
+  })
+
+  test("gallery: a finished job merges its output into the open list at the same scroll position @phone", async ({ page }) => {
+    await galleryLiveMerge(page, { phone: true })
   })
 
   test("queue: linear multi-stage pipelines cache-hit reuse and cross-model recipes", async ({ page }) => {

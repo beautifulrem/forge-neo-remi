@@ -23,6 +23,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import threading
 import time
 import weakref
 import zipfile
@@ -222,6 +223,33 @@ def folder_name(directory: str, roots: FolderRoots) -> str:
 
 
 @dataclass(frozen=True)
+class _Mark:
+    """A files-table state under ``FileStore._lock``: ``data_version`` changes on
+    another connection's commits, ``files_rev``/``single`` on this store's writes
+    (``single`` only on single output inserts), ``total_changes`` on this
+    connection's writes; ``high`` is the maximum ``files.rowid`` — the append
+    high-water the mark covers."""
+
+    data_version: int
+    files_rev: int
+    single: int
+    total_changes: int
+    high: int
+
+    def appends_since(self, older: _Mark) -> int | None:
+        """How many single output inserts happened between ``older`` and this
+        mark; ``None`` when anything else did (an external commit, a scan, a
+        delete, a claim) or the high-water shrank (a rolled-back insert)."""
+
+        if self.data_version != older.data_version or self.high < older.high:
+            return None
+        delta = self.files_rev - older.files_rev
+        if delta <= 0 or delta != self.single - older.single:
+            return None
+        return delta
+
+
+@dataclass(frozen=True)
 class GalleryItem:
     record: FileRecord
     model: str | None
@@ -250,12 +278,15 @@ class GalleryIndex(SqliteStore):
         self._files_ref: weakref.ref[FileStore] = weakref.ref(files)
         self.folders = folders
         self._attach_db(files._db, files._lock)
+        self._sync_lock = threading.RLock()
+        """Serializes :meth:`sync` bodies; ``self._lock`` is held one batch at a time."""
         self._ensure_schema()
-        self._synced: tuple[int, int] | None = None
+        self._synced: _Mark | None = None
         self._missing: tuple[float, tuple[int, int], tuple[str, ...]] | None = None
         self._facets: tuple[tuple[Any, ...], dict[str, Any]] | None = None
+        self._facet_mark: _Mark | None = None
         self._folder_names: tuple[tuple[Any, ...], dict[str, list[str]]] | None = None
-        self._output_dirs_cache: tuple[tuple[int, int], tuple[str, ...]] | None = None
+        self._output_dirs_cache: tuple[_Mark, tuple[str, ...]] | None = None
         self._roots: tuple[float, FolderRoots] | None = None
         self._has_missing: bool = True
         self._last_restore_check: float = 0.0
@@ -275,55 +306,92 @@ class GalleryIndex(SqliteStore):
             ):
                 self._db.executescript(_SCHEMA)
             ensure_columns(self._db, "gallery_meta", {"missing_since": "REAL"})
+            self._db.execute("CREATE INDEX IF NOT EXISTS gallery_meta_missing ON gallery_meta(missing_since) WHERE missing_since IS NOT NULL")
 
     # region Index
 
-    def _files_state(self) -> tuple[int, int]:
-        return (int(self._db.execute("PRAGMA data_version").fetchone()[0]), self.files._files_rev)
+    def _files_head(self) -> tuple[int, int, int, int]:
+        """The four version counters under the lock — everything a ``_Mark``
+        has except the maximum rowid (its own cheap query)."""
+
+        with self._lock:
+            return (
+                int(self._db.execute("PRAGMA data_version").fetchone()[0]),
+                self.files._files_rev,
+                self.files._single_output_inserts,
+                self._db.total_changes,
+            )
+
+    def _files_mark(self, head: tuple[int, int, int, int], *, fresh_high: bool = False) -> _Mark:
+        """``head`` (read before the queries it bounds: unseen writes stay
+        unattributed to this version) plus the maximum ``files.rowid`` —
+        answered fresh when ``fresh_high`` (a force refresh must see rows an
+        external write added through this connection without the counters)."""
+
+        with self._lock:
+            synced = self._synced
+            if not fresh_high and synced is not None and head[:3] == (synced.data_version, synced.files_rev, synced.single):
+                return _Mark(*head, synced.high)  # same files table: same high-water
+            high = int(self._scalar("SELECT MAX(rowid) FROM files", (), 0) or 0)
+            return _Mark(*head, high)
 
     def sync(self, batch: int = 2000, *, force: bool = False) -> int:
         """Fill ``gallery_meta`` for outputs that have no row yet; a no-op
-        while the file index is unchanged since the last sync."""
+        while the file index is unchanged since the last sync. Rows are
+        fetched oldest-first bounded by the starting state — inserts landing
+        meanwhile are the next call's work (``_synced`` is the state the
+        sync started from, never a fresher one)."""
 
-        with self._lock:
-            state = self._files_state()
-            if not force and state == self._synced:
-                need_restore = self._has_missing
-            else:
-                need_restore = None
-        if need_restore is not None:
-            if need_restore:
-                self._restore_returned(force=False)
-            return 0
-        folders = self.folders()
-        self._folder_roots(folders)
-        categories: dict[tuple[str, str | None], str] = {}
+        if batch <= 0:
+            raise ValueError("batch must be a positive row count")
+        with self._sync_lock:
+            head = self._files_head()
+            synced = self._synced
+            if not force and synced is not None and head[:3] == (synced.data_version, synced.files_rev, synced.single):
+                if self._has_missing:
+                    self._restore_returned(force=False)
+                return 0
+            mark = self._files_mark(head, fresh_high=force)
+            cursor = 0
+            if synced is not None and not force:
+                appended = mark.appends_since(synced)
+                if appended is not None:
+                    # every row at most synced.high was synced then; the proof says
+                    # everything past it is single output inserts — confirmed below
+                    with self._lock:
+                        confirmed = int(self._scalar("SELECT COUNT(*) FROM files NOT INDEXED WHERE rowid > ? AND rowid <= ? AND kind = 'output'", (synced.high, mark.high), 0))
+                    if confirmed == appended:
+                        cursor = synced.high
+            folders = self.folders()
+            self._folder_roots(folders)
+            categories: dict[tuple[str, str | None], str] = {}
 
-        def category(path: str, tab: str | None) -> str:
-            key = (os.path.dirname(path), tab)
-            if key not in categories:
-                categories[key] = category_of(path, tab, folders)
-            return categories[key]
+            def category(path: str, tab: str | None) -> str:
+                key = (os.path.dirname(path), tab)
+                if key not in categories:
+                    categories[key] = category_of(path, tab, folders)
+                return categories[key]
 
-        added = 0
-        while True:
-            with self._lock:
-                rows = self._db.execute(
-                    "SELECT f.id, f.path, f.tab, f.infotext FROM files f LEFT JOIN gallery_meta g ON g.file_id = f.id WHERE f.kind = 'output' AND g.file_id IS NULL LIMIT ?",
-                    (batch,),
-                ).fetchall()
-                if rows:
-                    with self._tx() as db:
-                        db.executemany(
-                            "INSERT OR IGNORE INTO gallery_meta (file_id, model, category) VALUES (?, ?, ?)",
-                            [(file_id, model_of(infotext), category(path, tab)) for file_id, path, tab, infotext in rows],
-                        )
-            added += len(rows)
-            if len(rows) < batch:
-                self._restore_returned(force=force)
+            added = 0
+            while True:
                 with self._lock:
-                    self._synced = self._files_state()
-                return added
+                    rows = self._db.execute(
+                        "SELECT f.id, f.path, f.tab, f.infotext, f.rowid FROM files f NOT INDEXED LEFT JOIN gallery_meta g ON g.file_id = f.id WHERE f.kind = 'output' AND g.file_id IS NULL AND f.rowid > ? AND f.rowid <= ? ORDER BY f.rowid LIMIT ?",
+                        (cursor, mark.high, batch),
+                    ).fetchall()
+                    if rows:
+                        cursor = rows[-1][4]
+                        with self._tx() as db:
+                            db.executemany(
+                                "INSERT OR IGNORE INTO gallery_meta (file_id, model, category) VALUES (?, ?, ?)",
+                                [(file_id, model_of(infotext), category(path, tab)) for file_id, path, tab, infotext, _rowid in rows],
+                            )
+                added += len(rows)
+                if len(rows) < batch:
+                    self._restore_returned(force=force)
+                    with self._lock:
+                        self._synced = mark
+                    return added
 
     def _restore_returned(self, *, force: bool = False) -> None:
         """Clear ``missing_since`` on files that reappeared on disk."""
@@ -346,17 +414,29 @@ class GalleryIndex(SqliteStore):
             if len(restored) == len(rows):
                 self._has_missing = False
 
-    def _output_directories(self) -> tuple[tuple[int, int], tuple[str, ...]]:
-        """Sorted distinct parent directories of indexed outputs, cached per ``_files_state``."""
+    def _output_directories(self) -> tuple[_Mark, tuple[str, ...]]:
+        """The files mark and the sorted distinct parent directories of
+        indexed outputs; a provable append only adds the new rows'
+        directories to the previous set instead of rescanning all paths."""
 
+        head = self._files_head()
+        cached = self._output_dirs_cache
+        if cached is not None and head[:3] == (cached[0].data_version, cached[0].files_rev, cached[0].single):
+            return cached
+        mark = self._files_mark(head)
+        if cached is not None:
+            appended = mark.appends_since(cached[0])
+            if appended is not None:
+                with self._lock:
+                    rows = [row[0] for row in self._db.execute("SELECT path FROM files NOT INDEXED WHERE rowid > ? AND rowid <= ? AND kind = 'output'", (cached[0].high, mark.high))]
+                if len(rows) == appended:
+                    dirs = tuple(sorted(set(cached[1]) | {os.path.dirname(path) for path in rows}))
+                    self._output_dirs_cache = (mark, dirs)
+                    return mark, dirs
         with self._lock:
-            version = self._files_state()
-            cached = self._output_dirs_cache
-            if cached is not None and cached[0] == version:
-                return cached
             dirs = tuple(sorted({os.path.dirname(path) for (path,) in self._db.execute("SELECT path FROM files WHERE kind = 'output'")}))
-            self._output_dirs_cache = (version, dirs)
-            return version, dirs
+            self._output_dirs_cache = (mark, dirs)
+            return mark, dirs
 
     def _missing_roots(self) -> tuple[str, ...]:
         """The topmost missing folders that hold indexed outputs (a drive that
@@ -365,12 +445,12 @@ class GalleryIndex(SqliteStore):
         of every count and page, so the totals match what can be shown."""
 
         now = time.monotonic()
+        head = self._files_head()
         with self._lock:
-            version = self._files_state()
             cached = self._missing
-            if cached is not None and cached[1] == version and now - cached[0] < MISSING_DIRS_TTL:
+            if cached is not None and cached[1] == head[:2] and now - cached[0] < MISSING_DIRS_TTL:
                 return cached[2]
-        version, folders = self._output_directories()
+        _mark, folders = self._output_directories()
         roots: set[str] = set()
         known: dict[str, bool] = {}
 
@@ -391,7 +471,7 @@ class GalleryIndex(SqliteStore):
             roots.add(top)
         result = tuple(sorted(roots))
         with self._lock:
-            self._missing = (now, version, result)
+            self._missing = (now, head[:2], result)
         return result
 
     def _available(self) -> tuple[builtins.list[str], builtins.list[Any]]:
@@ -610,21 +690,74 @@ class GalleryIndex(SqliteStore):
             return None
         return GalleryItem(record, row[12], row[13], bool(row[14]), folder_name(os.path.dirname(record.path), self._folder_roots()))
 
+    def _extend_facets(self, base: dict[str, Any], rows: builtins.list[tuple], roots: FolderRoots) -> dict[str, Any]:
+        """``base`` plus appended rows ``(path, created, category, model, starred)`` —
+        the same shape the aggregate queries produce, rebuilt in O(rows)."""
+
+        models = {entry["name"]: entry["count"] for entry in base["models"]}
+        categories = {entry["name"]: entry["count"] for entry in base["categories"]}
+        folders = {entry["name"]: entry["count"] for entry in base["folders"]}
+        total = base["total"] or 0
+        starred = base["starred"] or 0
+        oldest, newest = base["oldest"], base["newest"]
+        for path, created, category, model, star in rows:
+            if model is not None:
+                models[model] = models.get(model, 0) + 1
+            categories[category] = categories.get(category, 0) + 1
+            name = folder_name(os.path.dirname(path), roots)
+            folders[name] = folders.get(name, 0) + 1
+            total += 1
+            starred += int(star or 0)
+            oldest = created if oldest is None else min(oldest, created)
+            newest = created if newest is None else max(newest, created)
+        return {
+            "models": [{"name": name, "count": count} for name, count in sorted(models.items(), key=lambda item: (-item[1], item[0]))[:500]],
+            "categories": [{"name": name, "count": categories.get(name, 0)} for name in CATEGORIES],
+            "folders": [{"name": name, "count": count} for name, count in sorted(folders.items())],
+            "oldest": oldest,
+            "newest": newest,
+            "total": total,
+            "starred": starred,
+        }
+
     def facets(self) -> dict[str, Any]:
-        """Filter values with counts: models, categories, folders, date bounds, stars. Four passes
-        over every output, so the answer is kept until the outputs change (another
-        connection's commit: ``data_version``; this one's writes: ``total_changes``) or
-        the missing folders do."""
+        """Filter values with counts: models, categories, folders, date bounds, stars. The
+        answer is kept until the outputs change (another connection's commit: ``data_version``;
+        this one's writes: ``total_changes``) or the missing folders do; a provable append
+        extends the previous answer by the new rows instead of rescanning every output."""
 
         self.sync()
         available, args = self._available()
         where = " AND ".join(["f.kind = 'output'", "g.missing_since IS NULL", *available])
         roots = self._folder_roots()
+        head = self._files_head()
         with self._lock:
-            # the folders' names follow the output folder settings too
-            key = (*self._db_version(), tuple(args), roots)
-            if self._facets is not None and self._facets[0] == key:
-                return copy.deepcopy(self._facets[1])
+            # the folders' names follow the output folder settings too; the key
+            # stamps exactly the version head saw (nothing newer can slip in)
+            key = (head[0], head[3], tuple(args), roots)
+            cached = self._facets
+            if cached is not None and cached[0] == key:
+                return copy.deepcopy(cached[1])
+            old = self._facet_mark
+            synced = self._synced
+        if cached is not None and old is not None and not available and synced is not None and (synced.data_version, synced.files_rev, synced.single) == head[:3] and len(cached[1]["models"]) < 500 and cached[0][2:] == (tuple(args), roots):
+            mark = self._files_mark(head)
+            appended = mark.appends_since(old)
+            # exactly the inserts and their meta rows changed this connection's
+            # total_changes: 2 writes per appended output — anything else forces a rebuild
+            if appended is not None and mark.total_changes - old.total_changes == 2 * appended:
+                with self._lock:
+                    rows = self._db.execute(
+                        "SELECT f.path, f.created, g.category, g.model, g.starred FROM files f NOT INDEXED CROSS JOIN gallery_meta g ON g.file_id = f.id WHERE f.rowid > ? AND f.rowid <= ? AND f.kind = 'output' AND g.missing_since IS NULL",
+                        (old.high, mark.high),
+                    ).fetchall()
+                if len(rows) == appended:  # every appended row is visible with meta
+                    result = self._extend_facets(cached[1], rows, roots)
+                    with self._lock:
+                        self._facets = (key, result)
+                        self._facet_mark = mark
+                    return copy.deepcopy(result)
+        with self._lock:
             models = self._db.execute(
                 f"SELECT g.model, COUNT(*) FROM files f JOIN gallery_meta g ON g.file_id = f.id WHERE {where} AND g.model IS NOT NULL GROUP BY g.model ORDER BY COUNT(*) DESC, g.model LIMIT 500",
                 args,
@@ -645,6 +778,13 @@ class GalleryIndex(SqliteStore):
                 "starred": starred,
             }
             self._facets = (key, result)
+            # append-ready only when the sync's bound covers everything the
+            # aggregate read (rows past synced.high may have no meta row) and
+            # the version is still the one stamped before the queries: a write
+            # landing meanwhile makes the snapshot ambiguous, so no baseline
+            mark = self._files_mark(head)
+            synced_now = self._synced
+            self._facet_mark = mark if self._files_head() == head and synced_now is not None and (synced_now.data_version, synced_now.files_rev, synced_now.single) == (mark.data_version, mark.files_rev, mark.single) else None
         return copy.deepcopy(result)
 
     # endregion

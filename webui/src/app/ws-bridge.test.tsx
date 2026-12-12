@@ -1,12 +1,39 @@
+import { InfiniteQueryObserver } from "@tanstack/react-query"
 import { renderHook } from "@testing-library/react"
 import { toast } from "sonner"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
+import type { GalleryItem, GalleryQuery } from "@/api/types"
 import { useWs } from "@/api/ws"
+import { galleryKeys } from "@/features/library/cache"
+import { galleryListQuery } from "@/features/library/queries"
 import { type JobChain, storeChainRun } from "@/features/pipelines/cache-hash"
 import { FakeSocket } from "@/test/fake-socket"
+import { recordApiFetch } from "@/test/fetch-recorder"
 import { MODEL_LOADING_TIMEOUT_MS, useWsBridge } from "./ws-bridge"
+
+const gitem = (id: string): GalleryItem => ({
+  id,
+  name: `${id}.png`,
+  width: 64,
+  height: 64,
+  size: 1,
+  mime: "image/png",
+  created_at: "2026-10-15T08:00:00Z",
+  category: "txt2img",
+  model: null,
+  starred: false,
+  infotext: null,
+})
+
+function watchGallery() {
+  const query: GalleryQuery = { sort: "newest" }
+  const observer = new InfiniteQueryObserver(queryClient, galleryListQuery(query))
+  const unsubscribe = observer.subscribe(() => {})
+  const data = () => queryClient.getQueryData<{ pages: { items: GalleryItem[] }[]; pageParams: unknown[] }>(galleryKeys.list(query))
+  return { query, unsubscribe, data }
+}
 
 async function connected() {
   const hook = renderHook(() => useWsBridge())
@@ -73,7 +100,11 @@ describe("ws-bridge", () => {
     send({ type: "pong" })
     expect(invalidate).not.toHaveBeenCalled()
     send({ type: "resync", dropped: 300 })
-    expect(invalidate).toHaveBeenCalledWith()
+    // everything but gallery lists: they get the bounded first-page reset instead
+    const resyncFilters = invalidate.mock.calls.at(-1)?.[0]
+    expect(resyncFilters?.predicate?.({ queryKey: ["jobs"] } as never)).toBe(true)
+    expect(resyncFilters?.predicate?.({ queryKey: ["gallery", "list", {}] } as never)).toBe(false)
+    expect(resyncFilters?.predicate?.({ queryKey: ["gallery", "facets"] } as never)).toBe(true)
     hook.unmount()
   })
 
@@ -388,5 +419,57 @@ describe("ws-bridge", () => {
 
     queryClient.removeQueries({ queryKey: ["chains"] })
     hook.unmount()
+  })
+
+  it("coalesces a burst of completed-job outputs into one gallery refresh", async () => {
+    const { hook, send } = await connected()
+    const gallery = watchGallery()
+    try {
+      queryClient.setQueryData(galleryKeys.list(gallery.query), { pages: [{ items: [gitem("old")], next_cursor: null, total: 1 }], pageParams: [null] })
+      const calls = recordApiFetch((call) => (call.path === "/gallery" ? { body: { items: [gitem("new"), gitem("old")], next_cursor: null, total: 2 } } : { body: {} }))
+      send({ type: "job.completed", job_id: "j1", seq: 1, outputs: [{ id: "new" }] })
+      send({ type: "job.completed", job_id: "j2", seq: 2, outputs: [{ id: "other" }] })
+      await vi.waitFor(() => expect(calls.filter((call) => call.path === "/gallery")).toHaveLength(1))
+      expect(gallery.data()?.pages[0]?.items.map((entry) => entry.id)).toEqual(["new", "old"])
+    } finally {
+      gallery.unsubscribe()
+      hook.unmount()
+    }
+  })
+
+  it("merges the surviving outputs of a failed job into the gallery", async () => {
+    const { hook, send } = await connected()
+    const gallery = watchGallery()
+    try {
+      queryClient.setQueryData(galleryKeys.list(gallery.query), { pages: [{ items: [gitem("old")], next_cursor: null, total: 1 }], pageParams: [null] })
+      const calls = recordApiFetch((call) => (call.path === "/gallery" ? { body: { items: [gitem("kept"), gitem("old")], next_cursor: null, total: 2 } } : { body: {} }))
+      send({ type: "job.failed", job_id: "jf", status: "failed", error: "boom", outputs: [{ id: "kept" }] })
+      await vi.waitFor(() => expect(calls.filter((call) => call.path === "/gallery")).toHaveLength(1))
+      expect(gallery.data()?.pages[0]?.items.map((entry) => entry.id)).toEqual(["kept", "old"])
+    } finally {
+      gallery.unsubscribe()
+      hook.unmount()
+    }
+  })
+
+  it("restarts the visible gallery at its first page on reconnect", async () => {
+    const { hook, send } = await connected()
+    const gallery = watchGallery()
+    try {
+      queryClient.setQueryData(galleryKeys.list(gallery.query), {
+        pages: [
+          { items: [gitem("a"), gitem("b")], next_cursor: "c0", total: 3 },
+          { items: [gitem("c")], next_cursor: null, total: null },
+        ],
+        pageParams: [null, "c0"],
+      })
+      recordApiFetch((call) => (call.path === "/gallery" ? { body: { items: [gitem("a"), gitem("b")], next_cursor: "c0", total: 3 } } : { body: {} }))
+      send({ type: "hello", features: [] }) // a second hello is a reconnect
+      await vi.waitFor(() => expect(gallery.data()?.pages).toHaveLength(1))
+      expect(gallery.data()?.pageParams).toEqual([null])
+    } finally {
+      gallery.unsubscribe()
+      hook.unmount()
+    }
   })
 })

@@ -1,7 +1,7 @@
 /** Virtualized justified-row / masonry-column gallery grid with roving focus and prefetching. */
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import type { TFunction } from "i18next"
-import { type MouseEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type MouseEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/api/endpoints"
 import type { GalleryItem } from "@/api/types"
@@ -213,6 +213,32 @@ export function GalleryGrid(props: GalleryGridProps) {
   }
   const scrollTop = virtualizer.scrollOffset ?? 0
   const inView = virtualItems.filter((v) => v.end > scrollTop)
+
+  // Scroll anchor: prepended items (new outputs) must not shift what is on
+  // screen. Each render records the topmost visible item; when `items` changes
+  // we restore it at the same viewport offset from its new measured position.
+  const anchorRef = useRef<{ id: string; start: number; scrollTop: number } | null>(null)
+  const prevItemsRef = useRef(items)
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current
+    if (prevItemsRef.current !== items) {
+      prevItemsRef.current = items
+      if (anchor && scroller && scroller.scrollTop > 1) {
+        const index = items.findIndex((item) => item.id === anchor.id)
+        if (index >= 0) {
+          const lane = layout === "justified" ? rowOf(rows, index) : index
+          const measured = virtualizer.measurementsCache.find((m) => m.index === lane)
+          if (measured) scroller.scrollTop = measured.start - (anchor.start - anchor.scrollTop)
+        }
+      }
+    }
+    anchorRef.current = null
+    const top = inView[0]
+    if (top) {
+      const first = items[tileIndexes(top)[0] ?? -1]
+      if (first) anchorRef.current = { id: first.id, start: top.start, scrollTop }
+    }
+  })
   const rendered = virtualItems.some((v) => tileIndexes(v).includes(current))
   const tabStop = rendered ? current : (tileIndexes(inView[0] ?? virtualItems[0] ?? { index: -1 })[0] ?? current)
   const buttons = useRef(new Map<string, HTMLButtonElement>())

@@ -507,8 +507,8 @@ def _plans(index, query):
     def explain(sql):
         return " | ".join(row[3] for row in index._db.execute("EXPLAIN QUERY PLAN " + sql))
 
-    page = next(sql for sql in statements if sql.startswith("SELECT") and " ORDER BY " in sql)
-    count = next(sql for sql in statements if sql.startswith("SELECT COUNT(*)"))
+    page = next(sql for sql in statements if sql.startswith("SELECT") and " ORDER BY " in sql and "LEFT JOIN" not in sql)
+    count = next(sql for sql in statements if sql.startswith("SELECT COUNT(*)") and "JOIN gallery_meta" in sql)
     return explain(page), explain(count)
 
 
@@ -588,6 +588,276 @@ def test_the_facets_are_kept_until_the_outputs_change(tmp_path):
         assert index.facets()["total"] == 2
         index.delete([first.id], delete_files=True)
         assert index.facets()["total"] == 1 and index.facets()["starred"] == 0
+    finally:
+        index.close()
+        files.close()
+
+
+# region Append-incremental index maintenance
+
+
+def _fresh_facets(files, folders) -> dict:
+    """The facets a brand-new index computes: the ground truth caches compare to."""
+
+    other = GalleryIndex(files, folders=folders)
+    try:
+        return other.facets()
+    finally:
+        other.close()
+
+
+def test_append_pure_writes_take_the_incremental_path(tmp_path):
+    """After a plain output insert the index follows it reading only the new
+    rows: no full path scan, no aggregate pass, and every rowid-ranged query
+    plans as an INTEGER PRIMARY KEY search rather than a files scan."""
+
+    from remi.files import FileStore
+
+    files = FileStore(tmp_path / "files")
+    index = GalleryIndex(files, folders=list)
+    try:
+        files.save_output_image(Image.new("RGB", (8, 8)), "a\nSteps: 20, Model: m1")
+        index.facets()  # cache the first state
+        files.save_output_image(Image.new("RGB", (8, 8)), "b\nSteps: 20, Model: m2")
+        statements: list[str] = []
+        index._db.set_trace_callback(statements.append)
+        try:
+            assert index.facets()["total"] == 2
+            _items, _cursor, total = index.list(limit=10)
+            assert total == 2
+        finally:
+            index._db.set_trace_callback(None)
+        assert not [sql for sql in statements if "GROUP BY" in sql]
+        assert not [sql for sql in statements if "LEFT JOIN" in sql and "f.rowid >" not in sql]
+        assert not [sql for sql in statements if "SELECT path FROM files WHERE kind = 'output'" in sql]
+        # all four append queries (confirm count, bounded scan, dirs, facet rows);
+        # the trace callback hands back the statements with bound values inlined
+        rowid_queries = [sql for sql in statements if sql.startswith("SELECT") and "rowid >" in sql]
+        assert len(rowid_queries) == 4
+        for sql in rowid_queries:
+            plan = " | ".join(row[3] for row in index._db.execute("EXPLAIN QUERY PLAN " + sql))
+            assert "USING INTEGER PRIMARY KEY" in plan and "SCAN" not in plan, plan
+    finally:
+        index.close()
+        files.close()
+
+
+def test_append_a_write_after_the_stamp_leaves_no_facet_baseline(tmp_path):
+    """A write landing after the version stamp but inside a facets() call makes
+    the computed snapshot ambiguous: no ``_facet_mark`` baseline is recorded and
+    the next call sees every row."""
+
+    from remi.files import FileStore
+
+    files = FileStore(tmp_path / "files")
+    index = GalleryIndex(files, folders=list)
+    try:
+        first = files.save_output_image(Image.new("RGB", (8, 8)), "a\nSteps: 20, Model: m")
+        index.facets()
+        index.set_starred([first.id], True)  # meta-only change: the next facets() rebuilds
+        injected: dict[str, bool] = {}
+        real_mark = index._files_mark
+
+        def mark_with_write(head):
+            if not injected:
+                injected["done"] = True
+                files.save_output_image(Image.new("RGB", (8, 8)), "b\nSteps: 20, Model: m2")
+            return real_mark(head)
+
+        index._files_mark = mark_with_write
+        try:
+            facets = index.facets()
+        finally:
+            index._files_mark = real_mark
+        assert facets["starred"] == 1 and index._facet_mark is None
+        # the newcomer gets its meta on the next sync and both rows count
+        assert index.facets() == _fresh_facets(files, list)
+        assert index.facets()["total"] == 2
+    finally:
+        index.close()
+        files.close()
+
+
+def test_append_then_any_change_matches_a_fresh_rebuild(tmp_path):
+    """Appends, stars, boards, deletions, missing/restore, force and rowid reuse
+    all leave the index identical to an independent rebuild on the same store."""
+
+    from remi.files import FileStore
+
+    files = FileStore(tmp_path / "files")
+    folders = list
+    index = GalleryIndex(files, folders=folders)
+    try:
+        base = time.time() - 1000
+
+        def check() -> int:
+            _items, _cursor, total = index.list(limit=500)
+            mine = index.facets()
+            assert mine == _fresh_facets(files, folders)
+            return total
+
+        def add(name, *, model="m1", created=None, tab="txt2img", directory=None):
+            path = write_png((directory or files.outputs_dir) / name)
+            return files.register_output(path, tab=tab, infotext=infotext(name, model), created=created)
+
+        first = add("one.png", created=base + 50)
+        assert check() == 1
+        second = add("two.png", model="m2", created=base + 10)  # created out of rowid order
+        assert check() == 2
+        third = add("three.png", directory=tmp_path / "other-dir")  # a new directory
+        assert check() == 3
+        index.set_starred([first.id], True)
+        assert check() == 3
+        board = index.create_board("b")
+        index.add_to_board(board["id"], [first.id])
+        assert check() == 3
+        # gone from disk: marked missing on the next visit, back on restore
+        os.unlink(second.path)
+        index.list(limit=50)
+        assert index.facets() == _fresh_facets(files, folders)
+        write_png(Path(second.path))
+        index._restore_returned(force=True)
+        assert check() == 3
+        index.delete([third.id], delete_files=True)
+        assert check() == 2
+        index.sync(force=True)
+        assert check() == 2
+        # a deleted newest rowid reused by the next insert: no longer provably append-only
+        last = add("four.png")
+        assert check() == 3
+        files.delete(last.id, delete_file=True)
+        assert check() == 2
+        add("five.png")
+        assert check() == 3
+    finally:
+        index.close()
+        files.close()
+
+
+def test_late_insert_after_the_sync_bound_is_picked_up_next_call(tmp_path):
+    """An output committed after the sync's rowid bound is not recorded as
+    synced: the next ordinary sync/list/facets sees it."""
+
+    from remi.files import FileStore
+
+    files = FileStore(tmp_path / "files")
+    index = GalleryIndex(files, folders=list)
+    try:
+        index.sync()
+        planted = {"done": False}
+        real = index._restore_returned
+
+        def plant(*, force: bool = False) -> None:  # runs after the last sync query
+            if not planted["done"]:
+                planted["done"] = True
+                files.save_output_image(Image.new("RGB", (8, 8)), "late\nSteps: 20, Model: m")
+            real(force=force)
+
+        index._restore_returned = plant
+        try:
+            files.save_output_image(Image.new("RGB", (8, 8)), "early\nSteps: 20, Model: m")
+            assert index.sync() == 1  # the planted insert landed after the bound
+        finally:
+            index._restore_returned = real
+        assert index.list()[2] == 2 and index.facets()["total"] == 2
+    finally:
+        index.close()
+        files.close()
+
+
+def test_late_insert_from_a_second_connection_is_picked_up(tmp_path):
+    """Writes through another FileStore connection move ``data_version``, not the
+    local counters: the full (still rowid-bounded) rescan picks them up."""
+
+    from remi.files import FileStore
+
+    files = FileStore(tmp_path / "files")
+    other = FileStore(tmp_path / "files")
+    index = GalleryIndex(files, folders=list)
+    try:
+        index.sync()
+        other.save_output_image(Image.new("RGB", (8, 8)), "other\nSteps: 20, Model: m")
+        assert index.list()[2] == 1
+        files.save_output_image(Image.new("RGB", (8, 8)), "own\nSteps: 20, Model: m")
+        assert index.facets()["total"] == 2
+    finally:
+        index.close()
+        other.close()
+        files.close()
+
+
+def test_bounded_batches_stop_at_the_starting_high_water(tmp_path):
+    """A sync drains to the state it started from: inserts landing meanwhile
+    finish it rather than extending it (they are the next sync's work)."""
+
+    from remi.files import FileStore
+
+    files = FileStore(tmp_path / "files")
+    index = GalleryIndex(files, folders=list)
+    try:
+        with pytest.raises(ValueError):
+            index.sync(batch=0)
+        for i in range(12):
+            files.save_output_image(Image.new("RGB", (8, 8)), f"p{i}\nSteps: 20, Model: m")
+        planted = {"done": False}
+        real = index._restore_returned
+
+        def plant(*, force: bool = False) -> None:
+            if not planted["done"]:
+                planted["done"] = True
+                files.save_output_image(Image.new("RGB", (8, 8)), "late\nSteps: 20, Model: m")
+            real(force=force)
+
+        index._restore_returned = plant
+        try:
+            assert index.sync(batch=5) == 12
+        finally:
+            index._restore_returned = real
+        assert index.sync() == 1  # the late row is next-round work, not this round's
+    finally:
+        index.close()
+        files.close()
+
+
+# endregion
+
+
+def test_force_sync_repicks_a_row_written_past_the_counters(tmp_path):
+    """A row inserted on the shared connection after a rolled-back transaction —
+    like an out-of-band repair — never moved the store's counters, stays
+    invisible to a normal sync, but a force refresh bounds at a fresh max rowid
+    and indexes it alongside the untouched first record."""
+
+    import pytest
+
+    from remi.files import FileStore
+
+    files = FileStore(tmp_path / "files")
+    index = GalleryIndex(files, folders=list)
+    try:
+        first = files.save_output_image(Image.new("RGB", (8, 8)), "a\nSteps: 20, Model: m")
+        index.sync()
+        row = files.get(first.id)
+        rolled_path = str(Path(files.outputs_dir) / "rolled-back.png")  # never committed — no file needed
+        with pytest.raises(RuntimeError, match="abort"), index._tx() as db:
+            db.execute(
+                "INSERT INTO files (id, kind, path, name, mime, size, width, height, created, job_id, tab, infotext, sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("rolled-back-1", row.kind, rolled_path, "rolled-back.png", row.mime, row.size, row.width, row.height, row.created, row.job_id, row.tab, row.infotext, None),
+            )
+            raise RuntimeError("abort")  # the transaction rolls back entirely
+        repaired_path = write_png(Path(files.outputs_dir) / "repaired-2.png")
+        with index._tx() as db:
+            db.execute(
+                "INSERT INTO files (id, kind, path, name, mime, size, width, height, created, job_id, tab, infotext, sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("repaired-2", row.kind, repaired_path, "repaired-2.png", row.mime, row.size, row.width, row.height, row.created, row.job_id, row.tab, row.infotext, None),
+            )
+            assert db.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 2  # first row was never deleted
+            max_rowid = db.execute("SELECT MAX(rowid) FROM files").fetchone()[0]
+            first_rowid = db.execute("SELECT rowid FROM files WHERE id = ?", (first.id,)).fetchone()[0]
+        assert max_rowid > first_rowid  # MAX advanced past the stale high-water
+        assert index.sync() == 0  # the counters never moved: nothing to notice
+        assert index.sync(force=True) == 1  # the new rowid is past the stale bound
+        assert index.facets()["total"] == 2 and index.list()[2] == 2  # both records indexed
     finally:
         index.close()
         files.close()
