@@ -12,6 +12,8 @@ __pycache__
 .DS_Store
 .vscode
 /.uv-cache
+# Dependencies are pinned in requirements*.txt. uv run can create an empty lockfile.
+/uv.lock
 /cache
 /config.json
 /config_states/
