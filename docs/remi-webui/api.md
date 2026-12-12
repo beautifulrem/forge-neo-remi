@@ -27,7 +27,7 @@ Contents: [Conventions](#conventions) · [Authentication](#authentication) · [G
   ```
 
   `owner` is `core`, a script ID, `settings`, `page:<id>`, `body`, or `null` (bad shape). Parameterized messages include `template` (`{{name}}`) and `params` for localization ([schema-format.md §3](schema-format.md#3-values-validation-and-errors)). Other errors return `{"detail": "..."}` (plus `template`/`params` on `Refused`, `JobError`, `RecipeError`, and extension-admin errors), or FastAPI's `{"detail": [...]}` on schema mismatch.
-- **Paging.** Long lists (`/jobs`, `/outputs`, `/gallery`, `/networks/{kind}`, `/chains`, `/prompt-tools/history`, `/prompt-tools/favorites`) return `{"items": [...], "next_cursor": "...", "total": n}`; pass opaque `cursor=<next_cursor>` for the next page. Small collections are unpaged objects (`/boards`, `/chains/templates`: `{"items"}`; `/recipes`: `{"items", "total"}`; `/extensions`: `{"items", …}` plus admin fields). Seven short lists return plain JSON arrays: `GET /api/v2/pages`, `/styles`, `/networks`, `/queue/items`, `/queue/import`, `/extensions/config-states`, and `/prompt-tools/collections`.
+- **Paging.** Long lists (`/jobs`, `/outputs`, `/gallery`, `/networks/{kind}`, `/chains`, `/prompt-tools/history`, `/prompt-tools/favorites`) return `{"items": [...], "next_cursor": "...", "total": n}`; pass opaque `cursor=<next_cursor>` for the next page. Small collections are unpaged objects (`/boards`, `/chains/templates`: `{"items"}`; `/recipes`: `{"items", "total"}`; `/extensions`: `{"items", …}` plus admin fields). Eight short lists return plain JSON arrays: `GET /api/v2/pages`, `/styles`, `/networks`, `/queue/items`, `/queue/import`, `/queue/storage`, `/extensions/config-states`, and `/prompt-tools/collections`.
 - **Ids.** Jobs, uploads, and outputs use opaque string IDs. Files are served exclusively by ID (`/api/v2/files/{id}`), never by path.
 - **Times.** Responses use UTC with offset (`2026-01-01T00:00:00+00:00`); naive query timestamps (`since`/`until`) are treated as UTC.
 
@@ -54,14 +54,15 @@ Without `--auth` / `--auth-file` the server is open. When logins are configured:
 A job targets a **tab** (`txt2img`, `img2img`, `extras`) with sparse named values for `core` and per-script IDs (`sampler`, `seed`, `refiner`, extension IDs from `GET /api/v2/schema/{tab}`). Omitted keys use schema defaults; invalid values return `422` before queueing. Unloaded/unported scripts appear in `GET /api/v2/app` (`not_ported`).
 
 ```
-POST /api/v2/jobs   {"tab", "core", "scripts", "priority"?, "repeat"?, "forever"?, "upscale_from"?}
+POST /api/v2/jobs   {"tab", "core", "scripts", "priority"?, "repeat"?, "forever"?, "upscale_from"?, "mlx_model"?}
   -> 201 {"job_id", "job_ids", "seq"}
 ```
 
 - `priority` (`-1000..1000`, default `0`; UI uses `10`/`0`/`-10`), `repeat` (`1..100`), `forever` (re-queues until `POST /queue/stop-forever` or `PATCH /jobs/{id}` `{"forever": false}`), `upscale_from` (txt2img Hires. fix of an existing image ID).
-- `Idempotency-Key` header (1–255 chars): deduplicates retries by the same user for 10 min (returns the original `201`; reusing the key with different parameters answers `409`; 422s are not cached).
+- `mlx_model` (`"schnell"` or `"dev"`, optional): route this one job to the MLX sidecar instead of Forge — never an automatic route. The sidecar accepts only `core` `prompt`/`width`/`height` and the `scripts` `sampler.steps`/`seed.seed` groups; `409` when no sidecar is available, `422` for a model or fields it does not support.
+- `Idempotency-Key` header (1–255 chars): deduplicates retries by the same user for 10 min, process-local (a restart forgets it) and capped at 1000 keys (returns the original `201`; reusing the key with different parameters answers `409`; 422s are not cached).
 - `POST /queue/reorder` reorders listed queued jobs within their existing priority groups. Positions occupied by unlisted jobs do not move.
-- Job statuses: `queued`, `running`, `completed`, `interrupted` (partials kept), `cancelled`, `failed`. `GET /api/v2/jobs/{id}` returns `outputs` (`[{id, kind, width, height, infotext, role?}]`), `warnings`, `error`/`errors`, and parameters. Download outputs via `GET /api/v2/files/{id}[?download=1]` or WebP thumbnails via `GET /api/v2/thumbs/{id}?w=256`.
+- Job statuses: `queued`, `running`, `completed`, `interrupted` (partials kept), `cancelled`, `failed`. A job running when the server stopped comes back `interrupted` on the next start (retry it); queued jobs stay queued. `GET /api/v2/jobs/{id}` returns `outputs` (`[{id, kind, width, height, infotext, role?}]`), `warnings`, `error`/`errors`, and parameters; a running job's `progress` is its own worker's tick (remote jobs included), not the queue's shared state. Download outputs via `GET /api/v2/files/{id}[?download=1]` or WebP thumbnails via `GET /api/v2/thumbs/{id}?w=256`.
 - **Uploads:** `POST /api/v2/uploads` (multipart `file`) -> `201 {"id", "width", "height", "name", "mime", "size"}` (content-sniffed, deduplicated, capped at `remi_upload_max_mb`). Pass IDs to `init_img`, `mask` (alpha 255 = masked, luminance fallback), `mask_upload`, or `sketch`.
 - **Infotext, presets & actions:** `POST /api/v2/infotext/parse` returns `{tab, core, scripts, params, problems}` ready for `POST /jobs`; `POST /api/v2/infotext/image` returns `{infotext, items, parsed}` with that object in `parsed`. `GET /api/v2/presets[/{name}]` returns preset patches. `POST /api/v2/actions/{owner}/{action}` runs form/page actions ([schema-format.md §5](schema-format.md#5-actions)).
 
@@ -72,7 +73,7 @@ Paths relative to `/api/v2` (details in [architecture.md](architecture.md#http-a
 | Area | Routes |
 |---|---|
 | Bootstrap & forms | `GET /app`, `GET /schema/{tab}`, `GET /pages[/{id}]`, `POST /actions/{owner}/{action}`, `POST /rules/derive`, `GET /presets[/{name}]`, `GET /i18n/{locale}` |
-| Jobs & queue | `POST/GET /jobs`, `GET/PATCH/DELETE /jobs/{id}`, `POST /jobs/{id}/{interrupt,skip,retry,duplicate}`, `PUT /jobs/{id}/params`, `POST /jobs/{star,clear-history}`, `GET /queue[/items]`, `POST /queue/{reorder,move,pause,resume,stop-forever}`, `POST /interrupt`, `GET /queue/import`, `POST /queue/import/{source}` (`agent-scheduler`, `prompt-queue`) |
+| Jobs & queue | `POST/GET /jobs`, `GET/PATCH/DELETE /jobs/{id}`, `POST /jobs/{id}/{interrupt,skip,retry,duplicate}`, `PUT /jobs/{id}/params`, `POST /jobs/{star,clear-history}`, `GET /queue[/items\|/storage]`, `POST /queue/{reorder,move,pause,resume,stop-forever}`, `POST /interrupt`, `GET /queue/import`, `POST /queue/import/{source}` (`agent-scheduler`, `prompt-queue`) |
 | Files, gallery & boards | `POST /uploads`, `GET /files/{id}`, `GET /thumbs/{id}`, `GET /outputs`, `DELETE /outputs/{id}`, `POST /outputs/{save,refresh,open-folder}`, `GET/POST/PATCH/DELETE /boards[/{id}[/items[/remove\|/{file_id}]]]`, `GET /gallery[/facets\|/{id}[/lineage]]`, `POST /gallery/{star,delete,zip,compare}` & `/{id}/reveal`, `POST /pnginfo`, `POST /infotext/{parse,image}` |
 | Models & networks | `GET /models[/loaded\|/hashes]`, `POST /models/{refresh,unload,reload,hashes}`, `GET /networks[/{kind}[/facets]]`, `GET/PATCH /networks/{kind}/{name}/meta`, `PUT /networks/{kind}/{name}/preview`, `POST /networks[/{kind}]/refresh` & `/{kind}/{name}/open-folder` |
 | Settings, styles & prompt tools | `GET/PATCH /options`, `POST /options/validate`, `GET /styles`, `PUT/DELETE /styles/{name}`, `POST /styles/apply`, `POST /prompt/tokens`, `/prompt-tools/{config,complete,usage,lookup,translate,generate,upsample,translation-key,groups,refresh,history,collections,favorites,favorites-export,favorites-import}` |
@@ -81,6 +82,9 @@ Paths relative to `/api/v2` (details in [architecture.md](architecture.md#http-a
 
 - `/prompt-tools/{translate,generate,upsample}` return localized `template`/`params` errors (`409` unconfigured, `413` input too long, `403` `local_model_path` under `--hide-ui-dir-config`, `404` missing `reference_file_ids`, `502` upstream provider failure).
 - Extension admin writes return `403` on exposed servers unless `--enable-insecure-extension-access` is set.
+- `GET /queue` answers exactly `{"size", "paused", "running"}` — `running` is a representative running job's id (a worker pool can run several at once). `storage_pending` is never part of this response: `GET /queue/storage` is the dedicated list of job ids retrying their terminal database write after a store failure, and the `queue.changed` WebSocket event carries `storage_pending` when non-empty.
+- `POST /chains/preview` accepts `from_stage` (0-based): each enabled stage at or after that index bypasses cache; disabled stages still pass through — the same suffix `POST /chains/{id}/rerun` `{"from_stage": n}` runs. Remote (worker) stages never consult the stage cache. A fresh preview with no `chain_id` reports random-seed stages as misses; pass the selected run's id to plan against its seeded cache.
+- `POST /jobs/{id}/skip` answers `409` for a job on a worker (there is no shared state to skip); interrupt/cancel reach it.
 - `/internal/ping` returns `{"instance"}` (changes on every reload/restart); `/internal/progress` reports Remi jobs as `task(remi-<job_id>)`.
 
 ## WebSocket `/api/v2/ws`
@@ -92,12 +96,13 @@ One socket carries all live events and previews. On connect (cookie/Basic auth; 
 | type | fields | when |
 |---|---|---|
 | `hello` | `features` (`events.v1`, `preview.binary`, `preview.jpeg`, `preview.webp`, `jobs.v1`), `version` | on connect |
-| `queue.changed` | `size`, `paused`, `running` (job id or null) | the queue changed |
+| `queue.changed` | `size`, `paused`, `running` (job id or null), `storage_pending` (job ids, only when non-empty) | the queue changed |
+| `queue.storage_pending` | `job_id` | the job's terminal database write is being retried after a store failure (`GET /queue/storage`) — storage, not inference; once it lands the committed status and `outputs` are final |
 | `job.queued` | `job_id`, `seq`, `tab`, `position` | a job was added |
-| `job.started` | `job_id`, `seq`, `tab` | the worker holds the generation lock and starts it |
+| `job.started` | `job_id`, `seq`, `tab` | the job began running — a local job holds the generation lock; a remote one reports its own start and holds no shared lock |
 | `job.progress` | `job_id`, `seq`, `tab`, `step`, `steps`, `eta` (s), `job_no` (0-based), `job_count`, `progress` (0–1), `text` | while running |
-| `job.completed` | `job_id`, `seq`, `tab`, `status` (`completed`, `interrupted`, `cancelled`), `outputs`, `infotext`, `warnings` (only when a script step raised and was skipped, or the processing left a note with `p.comment()`) | finished with results (possibly none) |
-| `job.failed` | `job_id`, `seq`, `tab`, `status` (`failed`, `cancelled`, `interrupted`), `error`, `errors`? | failed, or cancelled before it ran; `interrupted` when a running job is deleted after the store failed to save its end |
+| `job.completed` | `job_id`, `seq`, `tab`, `status` (`completed`, `interrupted`, `cancelled`), `outputs`, `infotext`, `warnings` (a script step raised and was skipped, the processing left a note with `p.comment()`, or an output was written but not indexed/written — partial storage) | finished with results (possibly none) |
+| `job.failed` | `job_id`, `seq`, `tab`, `status` (`failed`, `cancelled`, `interrupted`), `error`, `errors`?, `outputs` (only the outputs that were still saved) | failed, or cancelled before it ran; `interrupted` when a running job is deleted after the store failed to save its end |
 | `options.changed` | `keys` | settings changed (by anyone) |
 | `networks.changed` | `kind`? | a network list was rescanned |
 | `outputs.changed` | `ids` | gallery stars or removals |
@@ -123,7 +128,7 @@ Enabled with `--api` or `--nowebui`. Keeps A1111/Forge endpoints (`txt2img`, `im
 
 - **`alwayson_scripts` / `script_args`:** Positional in `params()` / `param_order` order (matching legacy `ui()`); omitted slots use layout defaults; `GET /sdapi/v1/script-info` exports metadata from layouts.
 - **`infotext` field:** Uses `remi.core.infotext.parse_infotext` (restores extension params; explicit request fields win).
-- **Locking & interrupt:** Shares the generation lock with the Remi queue; `/api/v2/interrupt` and `/sdapi/v1/interrupt` stop either.
+- **Locking & interrupt:** Shares the generation lock with the Remi queue; `/api/v2/interrupt` and `/sdapi/v1/interrupt` stop either. `/sdapi` requests always run in-process — they never go to a remote pool worker.
 - **A model the WebUI cannot run:** When `txt2img` / `img2img` load the selected checkpoint and the loader refuses it (an SVDQuant FP4 file before RTX 50, an INT4 Flux file on one, a layout no loader runs), the answer is `422` with `{"detail": "the model was not loaded: <file>: <reason>"}`, as `POST /api/v2/models/reload` answers; any other failure stays a generic `500` with a log id. A `/api/v2/jobs` job records the same reason as its `error` (`UnsupportedModelError: <file>: <reason>`).
 - **`POST /sdapi/v1/options`:** Refuses `restricted` settings, validates changed values like `PATCH /api/v2/options` (refuses nesting > 64 levels and invalid types with `422`), and broadcasts `options.changed`.
 - **Retired extension APIs:** `/agent-scheduler/v1/*`, `/prompt-queue/*`, `/tacapi/v1/*`, `/physton_prompt/*`, and the legacy `/file=` route return `410 Gone`, with or without `--nowebui`; use `/api/v2/jobs`, `/queue/*`, and `/prompt-tools/*` instead.

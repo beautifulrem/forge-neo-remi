@@ -23,7 +23,7 @@ Forge Neo Remi 是 [Forge Neo](https://github.com/Haoming02/sd-webui-forge-class
 ## 功能
 
 - **网页界面**：浅色和深色主题、手机布局、键盘快捷键和命令面板，English / 简体中文切换无需刷新。面板只在当前模型支持时出现，**工作流建议**会针对已加载的模型推荐设置。
-- **队列与管线**：任务可以重新排序、暂停、编辑和复制，历史记录可搜索。**Recipes（配方）**保存可复用的参数组合，**线性管线**把提示词扩写、生成、精修和后处理串成一个任务。打开某次运行即可查看该次运行的缓存预览。可从队列菜单导入旧队列。WebSocket 重连后，实时任务进度不会被旧的轮询结果清除。
+- **队列与管线**：任务可以重新排序、暂停、编辑和复制，历史记录可搜索。**Recipes（配方）**保存可复用的参数组合，**线性管线**把提示词扩写、生成、精修和后处理串成一个任务。打开某次运行即可查看该次运行的缓存预览。可从队列菜单导入旧队列。WebSocket 重连后，实时任务进度不会被旧的轮询结果清除。默认在服务器进程内生成；`--worker-process` / `--worker-gpus` 可选择受监督的 Forge 子进程 Worker，`--worker-mlx` 可启用 Apple Silicon MLX Sidecar（任务以 `mlx_model` 逐任务指定）。
 - **图库与编辑**：搜索和筛选输出，归入**看板（Boards）**，追溯一张图的生成来源（**血缘**），并排比较两张图及其参数差异。图生图编辑器支持图层、蒙版和选区，结果直接显示在画布上。按最新排序时，新输出会自动显示。
 - **提示词工具**：标签补全、历史和收藏、**提示词扩写（PUP）**，以及面向布局类模型（MOSS-Image、FLUX.3、Bria Fibo 2.0）的 **JSON Builder**。浏览器无法复制生成的提示词时，模型网络编辑器会提示。模型摘要会忽略超出范围的训练数值。
 - **Anima**：支持 2B、2.9B 和 3.8B checkpoint，LoRA 与 ControlNet-LLLite 可跨模型尺寸复用，提供专用采样器和引导方法；**Anima Remi 预设**会在采样前关闭互相冲突的选项（[详情](docs/remi-webui/usage.zh-CN.md#anima-集成)）。
@@ -81,7 +81,7 @@ cd forge-neo-remi
 | **FLUX.3、FLUX.2、FLUX.1 Kontext** | 多参考图编辑；JSON Builder 中的布局框 |
 | **FLUX.1 Fill、Depth、Canny** | Fill 对图生图的图片与蒙版做局部重绘，并通过“调整大小并填充”扩图；Depth 与 Canny（完整模型，或 FLUX.1 [dev] 加 Depth / Canny LoRA）使用 Model 为 "None" 的 ControlNet 单元的图片；可加载单文件、GGUF 或 Diffusers 目录（[详情](docs/remi-webui/usage.zh-CN.md#dit-模型家族controlnet-union-与推理加速)） *（FLUX.1 [dev] 非商业许可）* |
 | **Z-Image、ERNIE-Image** | Z-Image Base 和 Turbo；ERNIE-Image 8B；`Z-Image-Turbo-Fun-Controlnet-Union` |
-| **MOSS-Image、Kromoss** | JSON Builder 中的结构化布局；8 步 DMD2 LoRA 建议 |
+| **MOSS-Image、Kromoss** | JSON Builder 中的结构化布局；8 步 DMD2 LoRA 建议；官方 Color/Depth 控制与参考图编辑（**[Moss-Image] Reference Method**：默认 `Disable`——`ai-toolkit` 视觉+潜变量、`Moss-Image-Edit` 仅潜变量、`Vision Only` 仅视觉） |
 | **Krea 2、Identity Edit** | 配合 Edit LoRA 的参考图编辑（**[Krea2] Enable Reference**） |
 | **Bria Fibo 2.0** | 8.1B Dev 与 4 步 Edit Turbo；VGL 2.0 JSON 提示词 *（权重为 CC BY-NC 4.0，仅限非商业用途）* |
 | **Bria FIBO、Fibo-Edit** | FIBO 1.0、6 步 FIBO 1.5 与 8 步 Fibo-lite；Fibo-Edit 1.0 与 1.5（base、4 步 Turbo）编辑图生图的输入图，支持局部重绘蒙版（**[FIBO Edit] 启用参考图**）；1.5 还可通过 ImageStitch 添加参考图；支持 Diffusers 文件夹与单文件；VGL JSON 提示词 *（权重为 CC BY-NC 4.0，仅限非商业用途）* |

@@ -43,8 +43,9 @@ def test_the_route_table_names_the_default_extension_index():
 
 def _published_statuses(event: str) -> set[str]:
     """The job statuses ``remi/jobs/queue.py`` publishes ``event`` with: the
-    ``status=`` constant, or the constants of the ``status = ...`` assignment
-    in the same function."""
+    ``status=`` constant, the constants of the ``status = ...`` assignment in
+    the same function, or — for ``status=<job>.status`` publishes of the
+    persisted outcome — the statuses the ``if`` guarding that publish admits."""
 
     import ast
 
@@ -58,7 +59,12 @@ def _published_statuses(event: str) -> set[str]:
             if not (call.args and isinstance(call.args[0], ast.Constant) and call.args[0].value == event):
                 continue
             value = next(kw.value for kw in call.keywords if kw.arg == "status")
-            sources = assigned if isinstance(value, ast.Name) and value.id == "status" else [value]
+            if isinstance(value, ast.Name) and value.id == "status":
+                sources = assigned
+            elif isinstance(value, ast.Attribute):
+                sources = [node.test for node in ast.walk(function) if isinstance(node, ast.If) and any(call is child for child in ast.walk(node))]
+            else:
+                sources = [value]
             found |= {getattr(store, name.id) for source in sources for name in ast.walk(source) if isinstance(name, ast.Name) and name.id.isupper()}
     return found
 
@@ -80,5 +86,5 @@ def test_the_paging_rule_names_every_list_that_is_a_plain_array():
     text = (DOCS / "api.md").read_text(encoding="utf-8")
     paging = text[text.index("- **Paging.**") : text.index("- **Ids.**")]
     named = set(re.findall(r"`(?:GET /api/v2)?(/[\w/-]+)`", paging))
-    assert len(arrays) == 7
+    assert len(arrays) == 8
     assert sorted(arrays - named) == []

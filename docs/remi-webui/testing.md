@@ -58,7 +58,7 @@ $PYTHON tests/remi_extensions_e2e.py /tmp/remi-e2e /tmp/remi-e2e.json --only dav
 $PYTHON tools/tiny_anima.py serve --data-dir /tmp/remi-tiny --port 7899 --cpu --api
 ```
 
-- **Gradio-free generation proof:** `tests/test_remi_gradio_free_generation.py` runs `launch.py` via `tiny_anima.py serve` under `-X importtime` with an import hook blocking `gradio*`, generates via `POST /api/v2/jobs`, and asserts zero Gradio import attempts.
+- **Gradio-free generation proof:** `tests/test_remi_gradio_free_generation.py` runs `launch.py` via `tiny_anima.py serve` under `-X importtime` with an import hook blocking `gradio*`, generates via `POST /api/v2/jobs`, and asserts zero Gradio import attempts. The same suite is parametrized over the default in-process queue and a real `--worker-process` Forge child (`tiny_anima.py serve ... --cpu --api --worker-process`): in the child mode the jobs run in a different PID (`GET /api/v2/workers`), an options PATCH switching `sd_model_checkpoint` loads the requested checkpoint per job in the child, and no worker process outlives the server.
 
 ## Real-Server Smoke, Browser Audit & Benchmarks
 
