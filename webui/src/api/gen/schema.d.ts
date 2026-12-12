@@ -272,6 +272,13 @@ export interface paths {
       }
     }
   }
+  "/api/v2/queue/storage": {
+    get: {
+      responses: {
+        200: Json<string[]>
+      }
+    }
+  }
   "/api/v2/queue/items": {
     get: {
       responses: {
@@ -1635,6 +1642,7 @@ export interface components {
       stages: S["StageSpecModel"][]
       model_fingerprint?: string | null
       chain_id?: string | null
+      from_stage?: number | null
     }
     ChainPreviewResult: {
       stages: S["StageCachePlan"][]
@@ -2107,6 +2115,7 @@ export interface components {
       repeat: number
       forever: boolean
       upscale_from?: string | null
+      mlx_model?: "schnell" | "dev" | null
     }
     LicenseEntry: {
       id: string

@@ -20,11 +20,13 @@ new chain does not.
 
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from types import SimpleNamespace
 from typing import Any
 
 import remi.jobs.texts as texts
@@ -50,8 +52,9 @@ from remi.jobs.chain_store import (
     template_json,
     uses_random_seed,
 )
-from remi.jobs.fingerprint import _default_model_fingerprint, _prompt_lora_identities
+from remi.jobs.fingerprint import _default_model_fingerprint, _file_identity, _media_identity, _prompt_lora_identities
 from remi.jobs.queue import JobQueue, Submission
+from remi.jobs.runner import storage_partial
 from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, Job
 from remi.realtime import EventBus
 from remi.sqlite_util import iso_utc
@@ -99,13 +102,41 @@ def _stage_images(job: Job) -> list[str]:
     return [out["id"] for out in (job.outputs or []) if isinstance(out, Mapping) and out.get("kind", "image") == "image" and not out.get("role") and isinstance(out.get("id"), str)]
 
 
+def _storage_partial(job: Job) -> bool:
+    """The job recorded a storage problem while its outputs were registered,
+    so its result may be partial: usable downstream, but not a cache entry
+    a re-run should stand on."""
+
+    notes = job.meta.get("warnings") if isinstance(job.meta, Mapping) else None
+    return storage_partial(notes)
+
+
+def _has_named_model(value: Any) -> bool:
+    """Whether a script's nested parameters name an external model file
+    (a ControlNet unit's ``model``, not the "None" of a preprocessor-only
+    unit); iterables may hold several unit mappings."""
+
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Mapping):
+            model = item.get("model")
+            if isinstance(model, str) and model.strip() and model.strip() not in ("None", "Automatic"):
+                return True
+            pending.extend(v for k, v in item.items() if k != "model")
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return False
+
+
 class ChainRunner:
     """Orchestrates linear multi-stage pipelines over :class:`JobQueue` with stage caching.
 
     ``model_fingerprint`` describes the model loaded now; it is read when a
-    stage is looked up and again when its job finishes (a model picked while
-    it waited is the one it ran on). A chain's stored ``model_fingerprint`` is
-    the caller's extra salt, never a substitute for it."""
+    stage is looked up and again when its job starts (a model picked while
+    it waited is the one it ran on; what changed while it ran is not the run's
+    key). A chain's stored ``model_fingerprint`` is the caller's extra salt,
+    never a substitute for it."""
 
     def __init__(
         self,
@@ -129,12 +160,13 @@ class ChainRunner:
         a ``prompt_upsample`` stage's hash, as the model is of a generation's"""
         self._lock = threading.RLock()
         self._threads: set[threading.Thread] = set()
-        self._run_fingerprints: dict[str, str] = {}
+        self._run_hashes: dict[str, str] = {}
+        """job id → the stage hash captured when the stage job started (its
+        model and files as they were then, not as they are when it ends)"""
         self._local_upsample_guard = threading.Lock()
         self._local_upsample: str | None = None
         """the chain whose local model's upsample stage runs now, behind the generation lock (one at
         a time): set while the queue's state is that stage's to flip, so Cancel stops it as Interrupt does"""
-        """job id → the model fingerprint when the stage job started"""
         self._unhook = queue.add_completion_hook(self.on_job_finished)
         self._unhook_start: Callable[[], None] | None = queue.add_start_hook(self._on_job_started)
         self._unhook_busy: Callable[[], None] | None = queue.add_busy_check(self.busy)
@@ -173,17 +205,103 @@ class ChainRunner:
         with self._lock:
             return not any(thread.is_alive() for thread in self._threads)
 
-    def _fingerprint(self, salt: str = "", *, model: str | None = None) -> str:
-        fp = self.model_fingerprint() if model is None else model
+    def _fingerprint(self, salt: str = "") -> str:
+        workers = self.queue.workers
+        if workers is not None and getattr(workers, "pool", None) is not None and workers.pool.mode != "inprocess":
+            # the run happens in a child whose model and settings the parent
+            # cannot observe: a stage fingerprinted by the parent's model could
+            # reuse (or leave) an entry the child's real environment never
+            # confirmed — remote stages are never cache-keyed (conservative)
+            return ""
+        try:
+            fp = self.model_fingerprint()
+        except Exception:
+            log.exception("model fingerprint callback failed")
+            fp = ""
+        if not fp:
+            return ""
         return f"{fp}#{salt}" if salt else fp
+
+    @staticmethod
+    def _uncached() -> str:
+        """A hash that never matches a stored one — what an unkeyable run gets."""
+
+        return f"uncached:{secrets.token_hex(12)}"
 
     def _on_job_started(self, job: Job) -> None:
         # the model is in place now (a pick held while the job waited was applied just before);
-        # settings changed while it runs need not have reached it, so this is the fingerprint it ran with
-        if job.meta.get("chain_id"):
-            fp = self.model_fingerprint()
-            with self._lock:
-                self._run_fingerprints[job.id] = fp
+        # what changes while it runs need not have reached it, so the hash it
+        # caches under is captured here — the stage is linked already, under
+        # the same lock _start_stage held through submit
+        if not job.meta.get("chain_id"):
+            return
+        with self._lock:
+            found = self.store.find_stage_by_job(job.id)
+            if found is None:
+                return
+            chain_id, stage_index = found
+            chain = self.store.get_chain(chain_id)
+            if chain is None or stage_index >= len(chain.stages):
+                return
+            stage = chain.stages[stage_index]
+            if stage.status != "running":
+                return
+            self._run_hashes[job.id] = self._stage_hash(
+                stage.to_spec(),
+                self._upstream_state(chain, stage_index),
+                fingerprint=self._fingerprint(chain.model_fingerprint),
+                chain_id=chain.id,
+                client_salt=chain.model_fingerprint,
+            )
+
+    def _stage_file_identities(self, spec: StageSpec, upstream_outputs: Sequence[str]) -> dict[str, Any] | None:
+        """``file_id -> media identity`` for every indexed file the stage reads
+        (init/mask/reference images, ImageStitch references, upstream outputs)
+        — ``None`` when a referenced file is gone or unreadable."""
+
+        from remi.library import extract_job_parents
+
+        probe = SimpleNamespace(core=spec.core, scripts=spec.scripts, meta={"upstream_file_ids": list(upstream_outputs)}, retry_of=None)
+        try:
+            parents = extract_job_parents(probe, files=None)
+        except Exception:
+            return None
+        identities: dict[str, Any] = {}
+        for file_id, _relation in sorted(set(parents)):
+            record = self.files.get(file_id)
+            if record is None:
+                return None  # a referenced file vanished
+            try:
+                identities[file_id] = _media_identity(record.path)
+            except OSError:
+                return None
+        return identities
+
+    @staticmethod
+    def _stage_uses_external_weights(spec: StageSpec) -> bool:
+        """A stage that swaps weights mid-run — an active refiner or hires
+        checkpoint/VAE/modules override, a ControlNet unit with a named model
+        — produces outputs the model fingerprint cannot name: never reuse."""
+
+        hr_checkpoint = str(spec.core.get("hr_checkpoint_name") or "")
+        if hr_checkpoint and hr_checkpoint not in ("None", "Use same checkpoint"):
+            return True
+        if any(str(module or "") not in ("", "None", "Use same choices") for module in spec.core.get("hr_additional_modules") or ()):
+            return True
+        overrides = spec.core.get("override_settings")
+        if isinstance(overrides, list) and any(isinstance(text, str) and any(key in text for key in ("sd_model_checkpoint", "sd_vae", "forge_additional_modules", "Model:", "VAE:")) for text in overrides):
+            return True
+        for script_id, values in spec.scripts.items():
+            if not isinstance(values, Mapping):
+                continue
+            lowered = str(script_id).lower()
+            if "refiner" in lowered and (values.get("enable_refiner") or values.get("enabled")) and str(values.get("refiner_checkpoint") or "") not in ("", "None"):
+                return True
+            if "adetailer" in lowered and str(values.get("ad_model") or "") not in ("", "None") and values.get("ad_tab_enable", True) is not False:
+                return True
+            if "control" in lowered and _has_named_model(values):
+                return True
+        return False
 
     def _stage_hash(
         self,
@@ -192,23 +310,52 @@ class ChainRunner:
         *,
         fingerprint: str,
         chain_id: str | None,
+        client_salt: str = "",
+        scanned: list[dict[str, str | None] | None] | None = None,
     ) -> str:
         upstream_hash, upstream_outputs, upstream_prompt = upstream
         salt = ""
         if uses_random_seed(spec):
             # a new chain draws a new seed; without a chain (a preview) nothing can match
             salt = f"chain:{chain_id}" if chain_id else f"once:{secrets.token_hex(8)}"
+        inputs: dict[str, Any] | None = {}
         if spec.kind == "prompt_upsample":
+            # the provider and the caller's salt, not the loaded DiT's fingerprint:
             # another endpoint or model writes another prompt (a local model is in the config)
-            provider = "local" if spec.config.get("local_model_path") else self.upsample_identity()
-            fingerprint = f"{fingerprint}|upsample:{provider}"
-        elif spec.tab in SEEDED_TABS:
-            lora_ids = _prompt_lora_identities(
-                spec.core.get("prompt") or upstream_prompt,
-                spec.core.get("negative_prompt"),
-            )
-            if lora_ids:
-                fingerprint = f"{fingerprint}|loras:{lora_ids}"
+            local_path = spec.config.get("local_model_path")
+            if local_path:
+                try:
+                    provider = f"local:{json.dumps(_file_identity(local_path), sort_keys=True, separators=(',', ':'), default=str)}"
+                except (OSError, TypeError, ValueError):
+                    return self._uncached()
+            else:
+                provider = self.upsample_identity()
+            fingerprint = f"upsample:{provider}|salt:{client_salt}"
+        else:
+            if not fingerprint:
+                return self._uncached()  # before any suffix could make an empty fingerprint truthy
+            inputs = self._stage_file_identities(spec, upstream_outputs)
+            if inputs is None or self._stage_uses_external_weights(spec):
+                return self._uncached()
+            if spec.tab in SEEDED_TABS:
+                try:
+                    lora_ids = _prompt_lora_identities(
+                        spec.core.get("prompt") or upstream_prompt,
+                        spec.core.get("negative_prompt"),
+                        spec.core.get("hr_prompt"),
+                        spec.core.get("hr_negative_prompt"),
+                        _scanned=scanned,
+                    )
+                except Exception:
+                    return self._uncached()  # a tag resolved, but its file could not be stat'd
+                if lora_ids is None:
+                    return self._uncached()  # a prompt LoRA tag resolved to no file
+                if lora_ids:
+                    fingerprint = f"{fingerprint}|loras:{lora_ids}"
+            if inputs:
+                fingerprint = f"{fingerprint}|inputs:{json.dumps(inputs, sort_keys=True, separators=(',', ':'), default=str)}"
+        if not fingerprint:
+            return self._uncached()
         return compute_stage_hash(
             spec,
             upstream_hash=upstream_hash,
@@ -223,9 +370,35 @@ class ChainRunner:
             return False
         if entry.kind == "prompt_upsample":
             return entry.output_prompt is not None
-        if not entry.output_file_ids:
+        if not entry.output_file_ids or entry.output_identities is None:
+            return False  # a legacy row named its outputs but not what they were on disk
+        if set(entry.output_identities) != set(entry.output_file_ids):
             return False
-        return all(self.files.get(fid) is not None for fid in entry.output_file_ids)
+        for file_id in entry.output_file_ids:
+            record = self.files.get(file_id)
+            if record is None:
+                return False
+            try:
+                if entry.output_identities.get(file_id) != _media_identity(record.path):
+                    return False  # same id, another file on disk
+            except OSError:
+                return False
+        return True
+
+    def _output_identities(self, file_ids: Sequence[str]) -> dict[str, Any] | None:
+        """The stat identities of stored outputs — ``None`` when one is gone
+        or unreadable, in which case the cache write is skipped."""
+
+        identities: dict[str, Any] = {}
+        for file_id in file_ids:
+            record = self.files.get(file_id)
+            if record is None:
+                return None
+            try:
+                identities[file_id] = _media_identity(record.path)
+            except OSError:
+                return None
+        return identities
 
     def plan_chain(
         self,
@@ -233,12 +406,15 @@ class ChainRunner:
         *,
         model_fingerprint: str | None = None,
         chain_id: str | None = None,
+        from_stage: int | None = None,
     ) -> list[dict[str, Any]]:
         """Dry-run cache evaluation: reports per-stage ``stage_hash`` and ``cache_hit``.
 
         ``chain_id``: plan a re-run of that chain (its random-seed stages can
         hit); without it a random-seed stage always runs. Disabled stages pass
-        their upstream on untouched, as :meth:`_advance` does."""
+        their upstream on untouched, as :meth:`_advance` does. ``from_stage``
+        plans a forced restart at that index: it and everything downstream are
+        reported as re-executing without consulting the cache."""
 
         check_stages_finite(stages)
         salt = model_fingerprint
@@ -252,13 +428,14 @@ class ChainRunner:
         upstream_prompt: str | None = None
         chain_cache_intact = True
 
+        scanned: list[dict[str, str | None] | None] = [None]  # one LoRA dir scan for the whole plan
         for idx, spec in enumerate(stages):
-            stage_hash = self._stage_hash(spec, (upstream_hash, upstream_outputs, upstream_prompt), fingerprint=fp, chain_id=chain_id)
+            stage_hash = self._stage_hash(spec, (upstream_hash, upstream_outputs, upstream_prompt), fingerprint=fp, chain_id=chain_id, client_salt=salt or "", scanned=scanned)
             entry = {"index": idx, "kind": spec.kind, "name": spec.name, "enabled": bool(spec.enabled), "stage_hash": stage_hash, "cache_hit": False, "cached_outputs": [], "cached_prompt": None}
             if not spec.enabled:
                 plan.append(entry)
                 continue
-            cached = self.store.get_cached(stage_hash) if chain_cache_intact else None
+            cached = self.store.get_cached(stage_hash) if chain_cache_intact and (from_stage is None or idx < from_stage) else None
             upstream_hash = stage_hash
             if self._cache_valid(cached) and cached is not None:
                 if cached.output_file_ids:
@@ -549,7 +726,7 @@ class ChainRunner:
         chain_id = chain.id
         upstream = self._upstream_state(chain, next_stage.index)
         _upstream_hash, upstream_outputs, upstream_prompt = upstream
-        stage_hash = self._stage_hash(next_stage.to_spec(), upstream, fingerprint=self._fingerprint(chain.model_fingerprint), chain_id=chain.id)
+        stage_hash = self._stage_hash(next_stage.to_spec(), upstream, fingerprint=self._fingerprint(chain.model_fingerprint), chain_id=chain.id, client_salt=chain.model_fingerprint)
 
         forced = self.store.get_forced(chain_id)
         cached_entry = None if next_stage.index in forced else self.store.get_cached(stage_hash)
@@ -660,7 +837,8 @@ class ChainRunner:
                     should_recheck = True  # the pipeline ended here, where no job's end looks at the queue
                 else:
                     self.store.update_stage(chain_id, stage.index, status="completed", output_prompt=result, finished=time.time())
-                    self.store.put_cached(stage_hash, stage.kind, output_prompt=result)
+                    if not stage_hash.startswith("uncached:"):
+                        self.store.put_cached(stage_hash, stage.kind, output_prompt=result)
                     should_advance = self._publish_updated(chain_id, stage.index).status in ("running", "queued")
             if should_recheck:
                 self.queue.recheck_done()
@@ -690,7 +868,7 @@ class ChainRunner:
 
         should_advance = False
         with self._lock:
-            run_fingerprint = self._run_fingerprints.pop(job.id, None)
+            run_hash = self._run_hashes.pop(job.id, None)
             found = self.store.find_stage_by_job(job.id)
             if found is None:
                 return
@@ -706,18 +884,16 @@ class ChainRunner:
                 self._fail_chain(chain_id, stage_index, texts.STAGE_NO_IMAGE)
                 return
             if job.status == COMPLETED:
-                # keyed by the model it ran on, not the one loaded when it was queued; when that is
-                # unknown (it ended before a restart), by what was expected at submission
-                stage_hash = stage.stage_hash
-                if run_fingerprint is not None or not stage_hash:
-                    stage_hash = self._stage_hash(
-                        stage.to_spec(),
-                        self._upstream_state(chain, stage_index),
-                        fingerprint=self._fingerprint(chain.model_fingerprint, model=run_fingerprint),
-                        chain_id=chain.id,
-                    )
+                # the hash captured when the job started — the model and files
+                # as they were then; a job with no start snapshot (it began
+                # before a restart) keeps the one recorded at submission and
+                # writes nothing to the cache
+                stage_hash = run_hash if run_hash is not None else (stage.stage_hash or "")
                 self.store.update_stage(chain_id, stage_index, status="completed", stage_hash=stage_hash, output_file_ids=output_ids, infotext=job.infotext, finished=time.time())
-                self.store.put_cached(stage_hash, stage.kind, output_file_ids=output_ids, infotext=job.infotext, job_id=job.id)
+                if run_hash is not None and not run_hash.startswith("uncached:") and not _storage_partial(job):
+                    identities = self._output_identities(output_ids)
+                    if identities is not None:
+                        self.store.put_cached(stage_hash, stage.kind, output_file_ids=output_ids, infotext=job.infotext, job_id=job.id, output_identities=identities)
                 should_advance = self._publish_updated(chain_id, stage_index).status in ("running", "queued")
             elif job.status in (CANCELLED, INTERRUPTED):
                 self._fail_chain(chain_id, stage_index, job.error or texts.STAGE_JOB_STOPPED, status="cancelled")

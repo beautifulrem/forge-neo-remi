@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any
 
 from remi.files import FileStore
-from remi.jobs.store import CHAIN_SCHEMA, JobError, JobStore
+from remi.jobs.store import CACHE_ADDED_COLUMNS, CHAIN_SCHEMA, JobError, JobStore
 from remi.setting_values import first_non_finite
-from remi.sqlite_util import SqliteStore, build_updates, parse_json_ids, placeholders
+from remi.sqlite_util import SqliteStore, build_updates, ensure_columns, parse_json_ids, placeholders
 from remi.ui.sentence import Sentence
 
 STAGE_KINDS = ("prompt_upsample", "generate", "refine", "finish")
@@ -29,7 +29,7 @@ STAGE_STATUSES = ("pending", "running", "cached", "completed", "failed", "skippe
 TERMINAL_CHAIN_STATUSES = ("completed", "failed", "cancelled")
 MAX_STAGES = 8
 MAX_STAGE_CACHE_ENTRIES = 2000
-STAGE_HASH_VERSION = 3
+STAGE_HASH_VERSION = 4
 """Bumped when the hash inputs change, so entries keyed the old way never hit."""
 SEEDED_TABS = ("txt2img", "img2img")
 """Tabs whose output depends on the seed (``extras`` and prompt upsampling do not)."""
@@ -159,6 +159,9 @@ class CachedStageOutput:
     infotext: str | None
     job_id: str | None
     created: float  # stored, or last reused by a pipeline
+    output_identities: dict[str, Any] | None = None
+    """``file_id -> media identity`` the outputs had when cached — ``None`` on
+    a row written before the column existed, which fails closed on reuse."""
 
 
 def check_stages_finite(stages: Sequence[StageSpec]) -> None:
@@ -289,6 +292,7 @@ class ChainStore(SqliteStore):
             self._open_db(Path(target))
         with self._lock:
             self._db.executescript(CHAIN_SCHEMA)
+            ensure_columns(self._db, "stage_cache", CACHE_ADDED_COLUMNS)
 
     def _insert_stages(self, chain_id: str, stages: Sequence[StageSpec]) -> None:
         for idx, spec in enumerate(stages):
@@ -478,8 +482,14 @@ class ChainStore(SqliteStore):
     # region Stage cache
 
     def get_cached(self, stage_hash: str) -> CachedStageOutput | None:
-        row = self._one("SELECT stage_hash, kind, output_file_ids, output_prompt, infotext, job_id, created FROM stage_cache WHERE stage_hash = ?", (stage_hash,))
-        return CachedStageOutput(row[0], row[1], tuple(json.loads(row[2])), row[3], row[4], row[5], float(row[6])) if row is not None else None
+        row = self._one("SELECT stage_hash, kind, output_file_ids, output_prompt, infotext, job_id, created, output_identities FROM stage_cache WHERE stage_hash = ?", (stage_hash,))
+        if row is None:
+            return None
+        try:
+            identities = json.loads(row[7]) if row[7] else None
+        except ValueError:
+            identities = None
+        return CachedStageOutput(row[0], row[1], tuple(json.loads(row[2])), row[3], row[4], row[5], float(row[6]), identities if isinstance(identities, dict) else None)
 
     def cached_file_ids(self) -> set[str]:
         """Output file ids currently referenced by ``stage_cache`` entries."""
@@ -495,12 +505,13 @@ class ChainStore(SqliteStore):
         output_prompt: str | None = None,
         infotext: str | None = None,
         job_id: str | None = None,
+        output_identities: Mapping[str, Any] | None = None,
         max_entries: int = MAX_STAGE_CACHE_ENTRIES,
     ) -> None:
         with self._tx() as db:
             db.execute(
-                "INSERT OR REPLACE INTO stage_cache (stage_hash, kind, output_file_ids, output_prompt, infotext, job_id, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (stage_hash, kind, json.dumps(list(output_file_ids), ensure_ascii=False), output_prompt, infotext, job_id, time.time()),
+                "INSERT OR REPLACE INTO stage_cache (stage_hash, kind, output_file_ids, output_prompt, infotext, job_id, created, output_identities) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (stage_hash, kind, json.dumps(list(output_file_ids), ensure_ascii=False), output_prompt, infotext, job_id, time.time(), json.dumps(dict(output_identities), sort_keys=True, default=str) if output_identities is not None else None),
             )
             if max_entries > 0:
                 db.execute("DELETE FROM stage_cache WHERE stage_hash NOT IN (SELECT stage_hash FROM stage_cache ORDER BY created DESC LIMIT ?)", (int(max_entries),))

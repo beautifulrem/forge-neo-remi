@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { api } from "@/api/endpoints"
 import { useLoadFailure } from "@/api/load-failure"
+import { onWsEvent } from "@/api/ws"
 import { LoadFailed } from "@/components/LoadFailed"
 import { NamePopover } from "@/components/NamePopover"
 import { Button } from "@/components/ui/button"
@@ -18,7 +19,7 @@ import { captureTabOverrides } from "@/features/recipes/capture"
 import { useActionMutation } from "@/lib/use-action-mutation"
 import {
   type ChainPreviewStage, chainRunQuery, chainsQuery, type ChainStatus, type ChainTemplate, chainTemplatesQuery, defaultStage,
-  firstExecuteStage, type JobChain, keepStageKey, planPipelineCache, refreshChains, STAGE_KINDS, STAGE_META, stageKey,
+  type JobChain, keepStageKey, planPipelineCache, refreshChains, serverPlanMatches, STAGE_KINDS, STAGE_META, stageKey,
   STARTER_PIPELINES, storeChainRun, usePipelineDraft,
 } from "./cache-hash"
 import { PipelineStageCard } from "./PipelineStageCard"
@@ -41,16 +42,31 @@ export function PipelineBuilder() {
 
   const [preview, setPreview] = useState<{ key: string; stages: ChainPreviewStage[] } | { key: string; error: unknown } | null>(null)
   const [previewNonce, setPreviewNonce] = useState(0)
+  const [forceIndex, setForceIndex] = useState<number | null>(null)
   const [saveOpen, setSaveOpen] = useState(false)
   const [templateName, setTemplateName] = useState("")
   const chains = useQuery(chainsQuery)
   const templates = useQuery(chainTemplatesQuery)
 
-  const previewKey = useMemo(() => JSON.stringify([stages, activeRunId, activeRun?.updated_at, previewNonce]), [stages, activeRunId, activeRun?.updated_at, previewNonce])
+  // A chosen "run from stage N" survives only while the draft it was picked on does.
+  const [forceKey, setForceKey] = useState({ stages, activeRunId })
+  if (forceKey.stages !== stages || forceKey.activeRunId !== activeRunId) {
+    setForceKey({ stages, activeRunId })
+    if (forceIndex !== null) setForceIndex(null)
+  }
+
+  // What the stages hash against changed under us: the plan must be re-asked.
+  useEffect(() => {
+    const bump = () => setPreviewNonce((n) => n + 1)
+    const offs = [onWsEvent("options.changed", bump), onWsEvent("model.loaded", bump), onWsEvent("hello", bump)]
+    return () => offs.forEach((off) => off())
+  }, [])
+
+  const previewKey = useMemo(() => JSON.stringify([stages, activeRunId, activeRun?.updated_at, previewNonce, forceIndex]), [stages, activeRunId, activeRun?.updated_at, previewNonce, forceIndex])
   useEffect(() => {
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      void api.chains.preview({ stages, ...(activeRunId ? { chain_id: activeRunId } : {}) }, controller.signal).then(
+      void api.chains.preview({ stages, ...(activeRunId ? { chain_id: activeRunId } : {}), ...(forceIndex !== null ? { from_stage: forceIndex } : {}) }, controller.signal).then(
         (res) => { if (!controller.signal.aborted) setPreview(res?.stages ? { key: previewKey, stages: res.stages } : null) },
         (error: unknown) => { if (!controller.signal.aborted) setPreview({ key: previewKey, error }) },
       )
@@ -62,20 +78,21 @@ export function PipelineBuilder() {
   const currentPreview = preview?.key === previewKey ? preview : null
   const activeServerPreview = currentPreview && "stages" in currentPreview ? currentPreview.stages : null
   const previewError = currentPreview && "error" in currentPreview ? currentPreview.error : null
-  const plan = useMemo(() => planPipelineCache(stages, { previousRun: activeRun, serverPreview: activeServerPreview }), [stages, activeRun, activeServerPreview])
+  const planConfirmed = activeServerPreview !== null && serverPlanMatches(stages, activeServerPreview)
+  const plan = useMemo(() => planPipelineCache(stages, { previousRun: activeRun, serverPreview: planConfirmed ? activeServerPreview : null, forceFromStage: forceIndex }), [stages, activeRun, activeServerPreview, planConfirmed, forceIndex])
   const cachedCount = plan.filter((s) => s.decision === "cached").length
   const executeCount = plan.filter((s) => s.decision === "execute").length
-  const firstMod = firstExecuteStage(plan)
+  const estimated = !planConfirmed
 
   const missingPipeline = { 404: t("The pipeline was deleted meanwhile.") }
   const onChainSuccess = (chain: JobChain, kind: "success" | "info", msg: string) => { followRun(chain); refreshChains(); toast[kind](msg) }
 
   const run = useActionMutation({
     mutationFn: (fromStage?: number) =>
-      activeRun && fromStage !== undefined
-        ? api.chains.rerun(activeRun.id, { stages, from_stage: fromStage })
+      activeRunId
+        ? api.chains.rerun(activeRunId, { stages, ...(fromStage === undefined ? {} : { from_stage: fromStage }) })
         : api.chains.create({ name: name.trim() || t("Linear stage pipeline"), stages, run_now: true }),
-    onSuccess: (chain) => onChainSuccess(chain, "success", t("Pipeline started")),
+    onSuccess: (chain) => { setForceIndex(null); onChainSuccess(chain, "success", t("Pipeline started")) },
     error: t("Could not start pipeline"),
     errorMap: missingPipeline,
   })
@@ -185,7 +202,10 @@ export function PipelineBuilder() {
         ) : null}
 
         <div className="ml-auto flex items-center gap-2.5">
-          <span className="hidden font-mono text-xs text-muted-foreground tabular-nums sm:inline">{t("{{cached}} cached · {{execute}} to run", { cached: cachedCount, execute: executeCount })}</span>
+          <span className="hidden font-mono text-xs text-muted-foreground tabular-nums sm:inline">
+            {estimated ? <span>{t("Estimate")} </span> : null}
+            <span>{t("{{cached}} cached · {{execute}} to run", { cached: cachedCount, execute: executeCount })}</span>
+          </span>
           {activeRun && ACTIVE_STATUSES.has(activeRun.status) ? (
             <>
               <Button variant="outline" size="sm" className="h-7 gap-1.5 px-3 text-xs" disabled={control.isPending} onClick={() => control.mutate({ action: activeRun.status === "paused" ? "resume" : "pause", id: activeRun.id })}>
@@ -197,10 +217,22 @@ export function PipelineBuilder() {
               </Button>
             </>
           ) : (
-            <Button size="sm" variant="glow" className="h-7 gap-1.5 px-3.5 text-xs font-medium" disabled={run.isPending || stages.every((s) => s.enabled === false)} onClick={() => run.mutate(activeRun && firstMod !== null ? firstMod : undefined)}>
-              <Play className="size-3.5" aria-hidden />
-              {activeRun && cachedCount > 0 && executeCount > 0 ? t("Re-run modified") : t("Run pipeline")}
-            </Button>
+            <>
+              {activeRun ? (
+                <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => setActiveRunId(null)}>
+                  {t("New run")}
+                </Button>
+              ) : null}
+              {forceIndex !== null ? (
+                <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" disabled={run.isPending} onClick={() => setForceIndex(null)}>
+                  {t("Cancel")}
+                </Button>
+              ) : null}
+              <Button size="sm" variant="glow" className="h-7 gap-1.5 px-3.5 text-xs font-medium" disabled={run.isPending || stages.every((s) => s.enabled === false)} onClick={() => run.mutate(forceIndex ?? undefined)}>
+                <Play className="size-3.5" aria-hidden />
+                {forceIndex !== null ? t("Run from stage {{n}}", { n: forceIndex + 1 }) : activeRun && cachedCount > 0 && executeCount > 0 ? t("Re-run modified") : t("Run pipeline")}
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -219,10 +251,10 @@ export function PipelineBuilder() {
             <Fragment key={stageKey(stage)}>
               <PipelineStageCard
                 stage={stage} index={index} stageCount={stages.length} minStages={MIN_STAGES} planned={planned} runStage={runStage}
-                hasActiveRun={activeRun !== null} runPending={run.isPending} pupModeItems={pupModeItems}
+                hasActiveRun={activeRun !== null} runActive={activeRun !== null && ACTIVE_STATUSES.has(activeRun.status)} runPending={run.isPending} estimated={estimated} pupModeItems={pupModeItems}
                 onUpdate={(updater) => setStages((prev) => prev.map((s, i) => (i === index ? keepStageKey(s, updater(s)) : s)))}
                 onPullFromForm={() => pullFromForm(index)}
-                onRerunFromStage={() => run.mutate(index)}
+                onRerunFromStage={() => setForceIndex(index)}
                 onMoveEarlier={() => moveStage(index, index - 1)}
                 onMoveLater={() => moveStage(index, index + 1)}
                 onRemove={() => setStages((prev) => (prev.length > MIN_STAGES ? prev.filter((_, i) => i !== index) : prev))}

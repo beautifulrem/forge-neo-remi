@@ -90,6 +90,7 @@ class ChainPreviewRequest(m.Model):
     stages: list[StageSpecModel] = Field(min_length=1, max_length=8)
     model_fingerprint: str | None = Field(None, description="Extra salt for the stage hashes, added to the loaded model's fingerprint")
     chain_id: str | None = Field(None, description="Plan a re-run of this chain: its random-seed stages can reuse their outputs")
+    from_stage: int | None = Field(None, ge=0, le=8, description="Forced restart: this stage and everything downstream are planned as executing")
 
 
 class StageCachePlan(_StageBase):
@@ -186,7 +187,7 @@ def create_chain(
 
 @router.post("/preview", response_model=ChainPreviewResult, responses=ERRORS, summary="Dry-run cache plan showing which stages will reuse cached outputs")
 def preview_chain(body: ChainPreviewRequest, services: ServicesDep) -> dict[str, Any]:
-    plan = services.chains.plan_chain(_to_specs(body.stages), model_fingerprint=body.model_fingerprint, chain_id=body.chain_id)
+    plan = services.chains.plan_chain(_to_specs(body.stages), model_fingerprint=body.model_fingerprint, chain_id=body.chain_id, from_stage=body.from_stage)
     return {"stages": plan}
 
 

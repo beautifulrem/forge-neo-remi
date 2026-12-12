@@ -62,26 +62,40 @@ let templates: ChainTemplate[] = []
 const stageCache = new Map<string, { outputs: string[]; prompt: string | null; infotext: string | null }>()
 const keyedChains = new Map<string, JobChain>()
 
-function planStages(specs: readonly StageSpec[], opts: { modelFingerprint?: string; fromStage?: number | null; forceStages?: readonly number[] } = {}) {
+// A random-seed stage can only be reused by the run that drew it (the server's
+// salt+chain_id semantics); a fixed-seed or non-seeded stage hashes globally.
+const SEEDED_TABS = new Set(["txt2img", "img2img"])
+const isRandom = (v: unknown) => v === undefined || v === null || Number(v) === -1
+function usesRandomSeed(spec: StageSpec): boolean {
+  if (!SEEDED_TABS.has(String(spec.tab ?? ""))) return false
+  const seed = (spec.scripts?.seed ?? {}) as { seed?: unknown; subseed?: unknown; subseed_strength?: unknown }
+  if (isRandom(seed.seed ?? spec.core?.seed)) return true
+  return Number(seed.subseed_strength ?? 0) > 0 && isRandom(seed.subseed)
+}
+const cacheScope = (spec: StageSpec, chainId: string | null) => (usesRandomSeed(spec) ? `chain:${chainId ?? "?"}` : "shared")
+
+function planStages(specs: readonly StageSpec[], opts: { modelFingerprint?: string; chainId?: string | null; fromStage?: number | null; forceStages?: readonly number[] } = {}) {
   const fp = opts.modelFingerprint ?? String(bootstrap.options.sd_model_checkpoint ?? "")
   const hashes = computeStageHashes(specs, fp)
   const forced = new Set(opts.forceStages ?? [])
   const fromStage = opts.fromStage ?? null
+  const chainId = opts.chainId ?? null
   let invalidated = false
   return specs.map((spec, index) => {
     const enabled = spec.enabled !== false
     const hash = hashes[index]!
     const name = spec.name?.trim() || STAGE_META[spec.kind].label
     const mustRun = invalidated || forced.has(index) || (fromStage !== null && index >= fromStage)
-    const hit = enabled && !mustRun ? stageCache.get(hash) : undefined
+    const scope = cacheScope(spec, chainId)
+    const hit = enabled && !mustRun ? stageCache.get(`${scope}:${hash}`) : undefined
     if (enabled && !hit) invalidated = true
-    return { spec, index, enabled, hash, name, hit }
+    return { spec, index, enabled, hash, name, hit, scope }
   })
 }
 
-function executeMockStages(specs: readonly StageSpec[], opts: { modelFingerprint?: string; fromStage?: number | null; forceStages?: readonly number[] } = {}): StageRun[] {
+function executeMockStages(specs: readonly StageSpec[], opts: { modelFingerprint?: string; chainId?: string | null; fromStage?: number | null; forceStages?: readonly number[] } = {}): StageRun[] {
   const now = new Date().toISOString()
-  return planStages(specs, opts).map(({ spec, index, enabled, hash, name, hit }) => {
+  return planStages(specs, opts).map(({ spec, index, enabled, hash, name, hit, scope }) => {
     const base = {
       ...spec, index, name, enabled, tab: spec.tab || STAGE_META[spec.kind].defaultTab || "txt2img",
       core: spec.core ?? {}, scripts: spec.scripts ?? {}, config: spec.config ?? {}, stage_hash: hash, error: null, started_at: now, finished_at: now,
@@ -93,7 +107,7 @@ function executeMockStages(specs: readonly StageSpec[], opts: { modelFingerprint
     const outputs = isPup ? [] : [`mock-chain-${chainSeq}-${index}-${hue}`]
     const outputPrompt = isPup ? `Expanded detailed composition: ${String(spec.core?.prompt ?? "luminous editorial scene")}` : null
     const infotext = isPup ? null : `${String(spec.core?.prompt ?? "pipeline stage")}\nSteps: ${String(spec.scripts?.sampler?.steps ?? 20)}, Sampler: Euler a, CFG scale: ${String(spec.core?.cfg_scale ?? 5)}, Seed: ${1000 + index}`
-    stageCache.set(hash, { outputs, prompt: outputPrompt, infotext })
+    stageCache.set(`${scope}:${hash}`, { outputs, prompt: outputPrompt, infotext })
     return { ...base, status: "completed", cached: false, job_id: `job-chain-${chainSeq}-${index}`, output_file_ids: outputs, output_prompt: outputPrompt, infotext }
   })
 }
@@ -147,7 +161,7 @@ const seedWorkers = (): MockWorker[] => [{
   current_job_id: null, jobs_completed: 14, jobs_failed: 0, restarts: 0, uptime_s: 1940.5, last_heartbeat: new Date().toISOString(),
 }]
 
-const MOCK_MLX = { available: false, platform_supported: true, mlx_version: null, mflux_version: null, unified_memory_mb: 32768, supported_families: ["flux3", "qwen21", "zimage"], reason: "Optional mflux sidecar not installed" }
+const MOCK_MLX = { available: false, platform_supported: true, mlx_version: null, mflux_version: null, unified_memory_mb: 32768, supported_families: ["flux"], reason: "Optional mflux sidecar not installed" }
 
 const PRERELEASE = "1.1.0-rc.20261126+build.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 const SPECTRUM_WARN = "Spectrum cache bypassed: incompatible with active CFG-distilled 1-step schedule"
@@ -326,11 +340,11 @@ export const workbenchRoutes: MockRoute[] = [
     return paginate(status ? chains.filter((c) => c.status === status) : chains, url, 50, 200)
   }),
   route("POST", "/chains/preview", ({ body }) => {
-    const b = (body ?? {}) as { stages?: StageSpec[]; model_fingerprint?: string }
+    const b = (body ?? {}) as { stages?: StageSpec[]; model_fingerprint?: string; chain_id?: string; from_stage?: number | null }
     const specs = Array.isArray(b.stages) ? b.stages : []
     if (!specs.length) throw new MockHttpError(422, { detail: "stages must not be empty" })
     return {
-      stages: planStages(specs, { modelFingerprint: b.model_fingerprint }).map(({ spec, index, enabled, hash, name, hit }) => ({
+      stages: planStages(specs, { modelFingerprint: b.model_fingerprint, chainId: b.chain_id ?? null, fromStage: b.from_stage ?? null }).map(({ spec, index, enabled, hash, name, hit }) => ({
         index, kind: spec.kind, name, enabled, stage_hash: hash, cache_hit: Boolean(hit), cached_outputs: hit ? [...hit.outputs] : [], cached_prompt: hit?.prompt ?? null,
       })),
     }
@@ -354,7 +368,7 @@ export const workbenchRoutes: MockRoute[] = [
       if (!specs.length) throw new MockHttpError(422, { detail: "stages must not be empty" })
       ++chainSeq
       const now = new Date().toISOString()
-      const stages = executeMockStages(specs, { modelFingerprint: b.model_fingerprint })
+      const stages = executeMockStages(specs, { modelFingerprint: b.model_fingerprint, chainId: `chain-mock-${chainSeq}` })
       const chain: JobChain = { id: `chain-mock-${chainSeq}`, name: b.name?.trim() || `Pipeline #${chainSeq}`, status: b.run_now === false ? "paused" : "completed", current_stage: stages.length - 1, total_stages: stages.length, stages, created_at: now, updated_at: now, started_at: now, finished_at: b.run_now === false ? null : now, error: null }
       chains.unshift(chain)
       for (const s of stages) if (s.status === "completed" || s.status === "cached") broadcast({ type: "chain.stage_completed", chain_id: chain.id, stage_index: s.index, kind: s.kind, status: s.status, cached: s.cached, output_file_ids: s.output_file_ids })
@@ -367,7 +381,7 @@ export const workbenchRoutes: MockRoute[] = [
     const found = findOr404(chains, (c) => c.id === id, `no chain ${id}`)
     const b = (body ?? {}) as { stages?: StageSpec[]; from_stage?: number | null; force_stages?: number[]; model_fingerprint?: string }
     const now = new Date().toISOString()
-    found.stages = executeMockStages(b.stages ?? found.stages, { modelFingerprint: b.model_fingerprint, fromStage: b.from_stage ?? null, forceStages: b.force_stages ?? [] })
+    found.stages = executeMockStages(b.stages ?? found.stages, { modelFingerprint: b.model_fingerprint, chainId: found.id, fromStage: b.from_stage ?? null, forceStages: b.force_stages ?? [] })
     Object.assign(found, { total_stages: found.stages.length, current_stage: found.stages.length - 1, status: "completed", updated_at: now, finished_at: now, error: null })
     broadcast({ type: "chain.updated", chain_id: found.id, ...structuredClone(found) })
     return found

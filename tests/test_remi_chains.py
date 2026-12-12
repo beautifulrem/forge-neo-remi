@@ -967,3 +967,386 @@ def test_create_chain_idempotency_key_deep_nesting(tmp_path):
             conflict = client.post("/api/v2/chains", content=changed_body, headers=headers)
             assert conflict.status_code == 409, (depth, conflict.status_code, conflict.text)
             assert conflict.json()["detail"] == "Idempotency-Key was already used with different parameters"
+
+
+# region Directory index — bounded, stat-validated model-path membership
+
+
+def _lora_env(tmp_path, monkeypatch):
+    """Confine every model search dir to ``tmp_path / 'models'`` and return the
+    LoRA root (created)."""
+
+    import sys
+    import types
+
+    fake_paths = types.SimpleNamespace(models_path=str(tmp_path / "models"))
+    fake_shared = types.SimpleNamespace(cmd_opts=types.SimpleNamespace(vae_dirs=[], text_encoder_dirs=[], lora_dir=None, lyco_dir_backcompat=None))
+    monkeypatch.setitem(sys.modules, "modules.paths", fake_paths)
+    monkeypatch.setitem(sys.modules, "modules.shared", fake_shared)
+    monkeypatch.setattr("modules.paths", fake_paths, raising=False)
+    monkeypatch.setattr("modules.shared", fake_shared, raising=False)
+    lora_dir = tmp_path / "models" / "Lora"
+    lora_dir.mkdir(parents=True, exist_ok=True)
+    return lora_dir
+
+
+def _counting_scandir(monkeypatch):
+    """Patch ``os.scandir`` to count; returns the counter dict."""
+
+    import os
+
+    scans = {"n": 0}
+    real = os.scandir
+
+    def counting(path):
+        scans["n"] += 1
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", counting)
+    return scans
+
+
+def test_directory_index_reuses_membership_while_dirs_stat_unchanged(tmp_path, monkeypatch):
+    """A warm lookup re-validates membership by re-statting every covered
+    directory — ``os.scandir`` is not called again — and a content change under
+    a covered directory rebuilds the index."""
+
+    from remi.model_paths import clear_model_paths, directory_index
+
+    root = tmp_path / "Lora"
+    (root / "sub").mkdir(parents=True)
+    (root / "a.safetensors").write_bytes(b"a")
+    (root / "sub" / "b.safetensors").write_bytes(b"b")
+
+    scans = _counting_scandir(monkeypatch)
+    clear_model_paths()
+    first = directory_index(str(root))
+    assert scans["n"] == 2
+    assert first.names["a.safetensors"] == str(root / "a.safetensors")
+    assert first.names["b"] == str(root / "sub" / "b.safetensors")
+
+    scans["n"] = 0
+    assert directory_index(str(root)) is first
+    assert scans["n"] == 0  # stat stamps only, no rescan
+
+    (root / "sub" / "c.safetensors").write_bytes(b"c")
+    again = directory_index(str(root))
+    assert again is not first and scans["n"] > 0
+    assert again.names["c.safetensors"] == str(root / "sub" / "c.safetensors")
+
+
+def test_directory_index_rejects_symlinked_nested_directory(tmp_path, monkeypatch):
+    """A symlinked nested directory is never followed — it would index files
+    outside the root — and an unstable/unreadable root raises OSError."""
+
+    import pytest
+
+    from remi.model_paths import clear_model_paths, directory_index
+
+    root = tmp_path / "Lora"
+    root.mkdir()
+    (root / "a.safetensors").write_bytes(b"a")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.safetensors").write_bytes(b"x")
+    (root / "link").symlink_to(outside, target_is_directory=True)
+
+    clear_model_paths()
+    with pytest.raises(OSError):
+        directory_index(str(root))
+    (root / "link").unlink()
+    index = directory_index(str(root))
+    assert index.names["a.safetensors"] == str(root / "a.safetensors")
+
+
+def test_directory_index_same_named_subfolders_resolve_conservatively(tmp_path, monkeypatch):
+    """The same filename/stem in two subfolders is ambiguous — the LoRA resolver
+    goes uncached rather than presume a first — and resolves after a delete."""
+
+    import os
+    import sys
+
+    from remi.jobs import fingerprint as fp_mod
+    from remi.model_paths import clear_model_paths, directory_index
+
+    lora_dir = _lora_env(tmp_path, monkeypatch)
+    monkeypatch.delitem(sys.modules, "networks", raising=False)
+    (lora_dir / "a").mkdir()
+    (lora_dir / "b").mkdir()
+    (lora_dir / "a" / "style.safetensors").write_bytes(b"one")
+    (lora_dir / "b" / "style.safetensors").write_bytes(b"two")
+
+    clear_model_paths()
+    index = directory_index(str(lora_dir))
+    assert index.names["style.safetensors"] is None and index.names["style"] is None
+    scanned = [None]
+    assert fp_mod._resolve_lora_identity("style", _scanned=scanned) is None
+    assert fp_mod._resolve_lora_identity("style.safetensors", _scanned=scanned) is None
+
+    (lora_dir / "b" / "style.safetensors").unlink()
+    scanned[0] = None
+    identity = fp_mod._resolve_lora_identity("style", _scanned=scanned)
+    assert identity is not None and identity["path"] == os.path.realpath(lora_dir / "a" / "style.safetensors")
+
+
+def test_directory_index_runtime_registry_routing(tmp_path, monkeypatch):
+    """The loaded networks registry wins, routed exactly like the extension:
+    forbidden aliases resolve from ``available_networks``, everything else from
+    ``available_network_aliases`` — and an indexed name whose file is gone
+    raises into the uncached path instead of falling back to a guess."""
+
+    import os
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    import pytest
+
+    from remi.jobs import fingerprint as fp_mod
+    from remi.model_paths import clear_model_paths
+
+    lora_dir = _lora_env(tmp_path, monkeypatch)
+    file_a = lora_dir / "real.safetensors"
+    file_b = lora_dir / "alias.safetensors"
+    file_a.write_bytes(b"a")
+    file_b.write_bytes(b"b")
+    gone = lora_dir / "gone.safetensors"
+    gone.write_bytes(b"g")
+
+    module = types.SimpleNamespace(
+        available_networks={"dup": SimpleNamespace(filename=str(file_a))},
+        available_network_aliases={"dup": SimpleNamespace(filename=str(file_b)), "gone": SimpleNamespace(filename=str(gone))},
+        forbidden_network_aliases={"dup"},
+    )
+    monkeypatch.setitem(sys.modules, "networks", module)
+    clear_model_paths()
+
+    assert fp_mod._resolve_lora_identity("dup")["path"] == os.path.realpath(file_a)
+    module.forbidden_network_aliases.clear()
+    assert fp_mod._resolve_lora_identity("dup")["path"] == os.path.realpath(file_b)
+
+    gone.unlink()
+    with pytest.raises(OSError):
+        fp_mod._resolve_lora_identity("gone")
+
+
+def test_directory_index_invalidate_clears_membership(tmp_path, monkeypatch):
+    """NetworkIndex.invalidate drops the path cache — a refresh that moved
+    files cannot leave stale name→path answers behind."""
+
+    from remi.model_paths import clear_model_paths, directory_index
+    from remi.networks import NetworkIndex
+
+    lora_dir = _lora_env(tmp_path, monkeypatch)
+    (lora_dir / "a.safetensors").write_bytes(b"a")
+    files = FileStore(tmp_path / "files")
+    index = NetworkIndex(files, provider_map=dict)
+    try:
+        clear_model_paths()
+        first = directory_index(str(lora_dir))
+        assert directory_index(str(lora_dir)) is first
+        index.invalidate("lora")
+        assert directory_index(str(lora_dir)) is not first
+    finally:
+        files.close()
+
+
+def test_directory_index_fingerprint_restats_files_and_shards(tmp_path, monkeypatch):
+    """The cache holds paths, not identities: a same-size rewrite, a shard
+    rewrite/rename inside a sharded HF directory, and a checkpoint switch each
+    move the fingerprint — while a warm fingerprint never re-scans a dir."""
+
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    from remi.jobs import fingerprint as fp_mod
+    from remi.model_paths import clear_model_paths
+
+    lora_dir = _lora_env(tmp_path, monkeypatch)
+    lora_file = lora_dir / "style_lora.safetensors"
+    lora_file.write_bytes(b"lora-weights")
+    ckpt_dir = tmp_path / "models" / "Stable-diffusion"
+    ckpt_dir.mkdir(parents=True)
+    ckpt_a = ckpt_dir / "a.safetensors"
+    ckpt_b = ckpt_dir / "b.safetensors"
+    ckpt_a.write_bytes(b"checkpoint-a")
+    ckpt_b.write_bytes(b"checkpoint-b")
+    shard_dir = tmp_path / "models" / "text_encoder" / "qwen_sharded"
+    shard_dir.mkdir(parents=True)
+    shard = shard_dir / "model-00001-of-00002.safetensors"
+    shard.write_bytes(b"shard-v1")
+    (shard_dir / "model-00002-of-00002.safetensors").write_bytes(b"shard-v2")
+
+    current = {"ckpt": str(ckpt_a)}
+    fake_sd = types.SimpleNamespace(get_closet_checkpoint_match=lambda name: SimpleNamespace(filename=current["ckpt"]))
+    monkeypatch.setitem(sys.modules, "modules.sd_models", fake_sd)
+    monkeypatch.setattr("modules.sd_models", fake_sd, raising=False)
+    monkeypatch.delitem(sys.modules, "networks", raising=False)
+
+    opts_values = {
+        "sd_model_checkpoint": "current",
+        "forge_additional_modules": ["qwen_sharded"],
+        "forge_preset": "sd",
+        "forge_unet_storage_dtype": "Automatic",
+        "sd_vae": "None",
+        "sd_lora": "style_lora",
+        "CLIP_stop_at_last_layers": 1,
+        "emphasis": "Original",
+        "eta_noise_seed_delta": 0,
+        "randn_source": "GPU",
+        "s_min_uncond": 0.0,
+        "upcast_sampling": False,
+        "extra_networks_default_multiplier": 1.0,
+    }
+    monkeypatch.setattr("remi.setting_values.setting", lambda name, default=None, **kw: opts_values.get(name, default))
+
+    scans = _counting_scandir(monkeypatch)
+    clear_model_paths()
+    fp1 = fp_mod._default_model_fingerprint()
+    assert fp1  # an empty fingerprint is a failed resolution, not a baseline
+
+    scans["n"] = 0
+    assert fp_mod._default_model_fingerprint() == fp1
+    assert scans["n"] == 0  # warm: every dir re-stat'd, nothing re-scanned
+
+    lora_file.write_bytes(b"lora-WEIGHTS")  # same size — stat must still see it
+    assert lora_file.stat().st_size == len(b"lora-weights")
+    fp2 = fp_mod._default_model_fingerprint()
+    assert fp2 != fp1 and scans["n"] == 0
+
+    shard.write_bytes(b"shard-V1")  # same size — stat must still see it
+    assert shard.stat().st_size == len(b"shard-v1")
+    fp3 = fp_mod._default_model_fingerprint()
+    assert fp3 != fp2 and scans["n"] == 0
+
+    shard.rename(shard_dir / "model-00001-of-00003.safetensors")  # membership changed
+    fp4 = fp_mod._default_model_fingerprint()
+    assert fp4 != fp3 and scans["n"] > 0  # the sharded dir re-scanned for new membership
+
+    scans["n"] = 0
+    current["ckpt"] = str(ckpt_b)
+    fp5 = fp_mod._default_model_fingerprint()
+    assert fp5 != fp4 and scans["n"] == 0  # model switch needs no rescan either
+
+
+def test_directory_index_plan_scans_lora_dirs_once(tmp_path, monkeypatch):
+    """One plan with several LoRA-tagged stages builds the fallback name map
+    once — the shared ``scanned`` snapshot — not once per stage or tag."""
+
+    import sys
+
+    from remi.jobs import fingerprint as fp_mod
+    from remi.model_paths import clear_model_paths
+
+    lora_dir = _lora_env(tmp_path, monkeypatch)
+    monkeypatch.delitem(sys.modules, "networks", raising=False)
+    (lora_dir / "style_a.safetensors").write_bytes(b"a")
+    (lora_dir / "style_b.safetensors").write_bytes(b"b")
+
+    files = FileStore(tmp_path / "files")
+    jobs = JobStore(tmp_path / "jobs.db")
+    bus = EventBus()
+    queue = JobQueue(jobs, files, bus, executor=lambda j, c: None, dispatch=run_inline, lock=threading.Lock(), validate=lambda *a: None, state=FakeState, hash_layout=lambda t: "h")
+    runner = ChainRunner(ChainStore(jobs), queue, files, bus, model_fingerprint=lambda: "fp")
+    try:
+        calls = {"n": 0}
+        real_scan = fp_mod._scan_lora_dirs
+
+        def counting():
+            calls["n"] += 1
+            return real_scan()
+
+        monkeypatch.setattr(fp_mod, "_scan_lora_dirs", counting)
+        clear_model_paths()
+        plan = runner.plan_chain(
+            [
+                StageSpec(kind="generate", tab="txt2img", core={"prompt": "fox <lora:style_a:0.8>"}, scripts={"seed": {"seed": 1}}),
+                StageSpec(kind="generate", tab="img2img", core={"prompt": "bear <lora:style_b:0.7>", "denoising_strength": 0.4}, scripts={"seed": {"seed": 2}}),
+            ],
+        )
+        assert all(not entry["stage_hash"].startswith("uncached:") for entry in plan)
+        assert calls["n"] == 1
+    finally:
+        runner.close()
+        jobs.close()
+        files.close()
+
+
+# endregion
+
+
+def test_preview_from_stage_forces_the_suffix(tmp_path):
+    """``from_stage`` plans a forced restart: the prefix keeps its cache hits,
+    the suffix reports execute — a random-seed stage only hits on its own
+    chain, and the dry run leaves every cache entry untouched."""
+
+    state = FakeState()
+    executor = StubExecutor(state, count=1, steps=0)
+    with webui_state(), server_app(tmp_path, executor=executor, state=state, validate=lambda tab, core, scripts: None) as server:
+        stages = [
+            {"kind": "generate", "tab": "txt2img", "core": {"prompt": "forest"}},
+            {"kind": "refine", "tab": "img2img", "core": {"denoising_strength": 0.35}},
+        ]
+        created = server.client.post("/api/v2/chains", json={"name": "Forest Run", "run_now": True, "stages": stages, "model_fingerprint": "test-model"})
+        assert created.status_code == 201
+        cid = created.json()["id"]
+        assert server.services.queue.wait_idle(timeout=5)
+        done = _wait_chain_done(server.services.chains.store, cid)
+        assert done is not None and done.status == "completed"
+
+        def preview(**extra):
+            res = server.client.post("/api/v2/chains/preview", json={"stages": stages, "model_fingerprint": "test-model", **extra})
+            assert res.status_code == 200
+            return res.json()["stages"]
+
+        # the finished run previews all-cache; a new run cannot reuse the random-seed stage
+        assert [st["cache_hit"] for st in preview(chain_id=cid)] == [True, True]
+        assert [st["cache_hit"] for st in preview()] == [False, False]
+
+        # a forced suffix executes without consulting the cache; the prefix keeps its hits
+        forced = preview(chain_id=cid, from_stage=1)
+        assert [st["cache_hit"] for st in forced] == [True, False]
+        assert [st["cache_hit"] for st in preview(chain_id=cid, from_stage=0)] == [False, False]
+
+        # the plan was a dry run: every cache entry still stands
+        assert [st["cache_hit"] for st in preview(chain_id=cid)] == [True, True]
+
+        def run_and_check(body: dict | None, plan: list[dict], *, url: str | None = None) -> list[dict]:
+            res = server.client.post(url or f"/api/v2/chains/{cid}/rerun", json=body if body is not None else {})
+            assert res.status_code in (200, 201)
+            rid = res.json()["id"]
+            assert server.services.queue.wait_idle(timeout=5)
+            done = _wait_chain_done(server.services.chains.store, rid)
+            assert done is not None and done.status == "completed"
+            run = server.client.get(f"/api/v2/chains/{rid}").json()
+            # the run landed exactly what the preview promised
+            assert [st["status"] for st in run["stages"]] == ["cached" if st["cache_hit"] else "completed" for st in plan]
+            for stage, planned in zip(run["stages"], plan, strict=True):
+                if planned["cache_hit"]:
+                    assert stage["output_file_ids"] == planned["cached_outputs"]
+            return run["stages"]
+
+        # all-hit rerun: both stages replay their cached outputs, ids unchanged
+        all_hit = preview(chain_id=cid)
+        run_and_check(None, all_hit)
+
+        # forced suffix: stage 1 reuses, stage 2 executes and lands NEW output ids
+        stages = run_and_check({"from_stage": 1}, preview(chain_id=cid, from_stage=1))
+        assert stages[1]["output_file_ids"] != all_hit[1]["cached_outputs"]
+
+        # a brand-new run executes everything, and its ids are its own
+        fresh = run_and_check(
+            {
+                "name": "New Run",
+                "run_now": True,
+                "stages": [
+                    {"kind": "generate", "tab": "txt2img", "core": {"prompt": "forest"}},
+                    {"kind": "refine", "tab": "img2img", "core": {"denoising_strength": 0.35}},
+                ],
+                "model_fingerprint": "test-model",
+            },
+            preview(),
+            url="/api/v2/chains",
+        )
+        assert fresh[0]["output_file_ids"] != stages[0]["output_file_ids"]

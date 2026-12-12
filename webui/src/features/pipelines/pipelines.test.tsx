@@ -191,7 +191,7 @@ describe("PipelineBuilder UI", () => {
       if (request.url.endsWith("/chains/preview")) {
         const body = (await request.json()) as { chain_id: string }
         if (body.chain_id === second.id) return pendingSecond
-        return Response.json({ stages: stages.map(({ kind }) => ({ kind, cache_hit: true, cached_outputs: [] })) })
+        return Response.json({ stages: stages.map(({ kind }, index) => ({ index, kind, name: "", enabled: true, stage_hash: `h${index}`, cache_hit: true, cached_outputs: [], cached_prompt: null })) })
       }
       if (request.url.endsWith(`/chains/${first.id}`)) return Response.json(first)
       if (request.url.endsWith(`/chains/${second.id}`)) return Response.json(second)
@@ -210,7 +210,7 @@ describe("PipelineBuilder UI", () => {
       expect(screen.queryByText("Reused from cached output")).toBeNull()
       expect(screen.getAllByText("Will execute")).toHaveLength(stages.length)
     } finally {
-      finishSecond(Response.json({ stages: stages.map(({ kind }) => ({ kind, cache_hit: false, cached_outputs: [] })) }))
+      finishSecond(Response.json({ stages: stages.map(({ kind }, index) => ({ index, kind, name: "", enabled: true, stage_hash: `h${index}`, cache_hit: false, cached_outputs: [], cached_prompt: null })) }))
     }
   })
 
@@ -591,5 +591,178 @@ describe("starter pipelines", () => {
     expect(within(menu).getByRole("menuitem", { name: "Delete template" })).toBeInTheDocument()
     // (a submenu's own chevron aside)
     expect(menu.querySelectorAll("[role=menuitem] svg:not(.cn-rtl-flip)")).toHaveLength(0)
+  })
+
+  const attachRun = (run: JobChain) => {
+    usePipelineDraft.setState({ activeRunId: run.id })
+    return run
+  }
+
+  const fullPreview = (stages: readonly StageSpec[], hits: boolean[]) =>
+    stages.map((st, index) => ({ index, kind: st.kind, name: st.name ?? "", enabled: st.enabled !== false, stage_hash: `h${index}`, cache_hit: hits[index] ?? false, cached_outputs: hits[index] ? [`f${index}`] : [], cached_prompt: null }))
+
+  it("re-runs the attached run — POST rerun without from_stage, never create", async () => {
+    const stages = initialDraft.stages
+    const run = attachRun(completedRun(stages))
+    const calls: { url: string; method: string; body: unknown }[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input as Request
+      const body = request.method !== "GET" ? JSON.parse(await request.clone().text() || "{}") : undefined
+      calls.push({ url: request.url, method: request.method, body })
+      if (request.url.includes("/chains/templates")) return Response.json([])
+      if (request.url.endsWith("/chains/preview")) return Response.json({ stages: fullPreview(body.stages, [true, true, true]) })
+      if (request.url.endsWith(`/chains/${run.id}/rerun`)) return Response.json(completedRun(stages))
+      if (request.url.endsWith(`/chains/${run.id}`)) return Response.json(run)
+      if (request.url.endsWith("/chains") && request.method === "GET") return Response.json({ items: [], total: 0 })
+      return Response.json({})
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PipelineBuilder />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(screen.getAllByText("Reused from cached output")).toHaveLength(3))
+    fireEvent.click(screen.getByRole("button", { name: "Run pipeline" }))
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith(`/chains/${run.id}/rerun`) && c.method === "POST")).toBe(true))
+    const rerun = calls.find((c) => c.url.endsWith(`/chains/${run.id}/rerun`))!
+    expect((rerun.body as Record<string, unknown>).from_stage).toBeUndefined()
+    expect(calls.some((c) => c.url.endsWith("/chains") && c.method === "POST")).toBe(false)
+  })
+
+  it("detaches into a chain-less preview for a new run and creates on Run", async () => {
+    const stages = initialDraft.stages
+    const run = attachRun(completedRun(stages))
+    const previews: Record<string, unknown>[] = []
+    let created = false
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input as Request
+      if (request.url.includes("/chains/templates")) return Response.json([])
+      if (request.url.endsWith("/chains/preview")) {
+        const body = (await request.json()) as Record<string, unknown>
+        previews.push(body)
+        return Response.json({ stages: fullPreview(body.stages as StageSpec[], [true, true, true]) })
+      }
+      if (request.url.endsWith("/chains") && request.method === "POST") {
+        created = true
+        return Response.json({ ...completedRun(stages), id: "chain-new" }, { status: 201 })
+      }
+      if (request.url.endsWith(`/chains/${run.id}`)) return Response.json(run)
+      if (request.url.endsWith("/chains") && request.method === "GET") return Response.json({ items: [], total: 0 })
+      return Response.json({})
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PipelineBuilder />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(previews.some((p) => p.chain_id === run.id)).toBe(true))
+    fireEvent.click(screen.getByRole("button", { name: "New run" }))
+    await waitFor(() => expect(previews.at(-1)!.chain_id).toBeUndefined())
+    fireEvent.click(screen.getByRole("button", { name: "Run pipeline" }))
+    await waitFor(() => expect(created).toBe(true))
+  })
+
+  it("asks the forced suffix preview and sends the exact rerun body", async () => {
+    const stages = initialDraft.stages
+    const run = attachRun(completedRun(stages))
+    const previews: Record<string, unknown>[] = []
+    const reruns: Record<string, unknown>[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input as Request
+      if (request.url.includes("/chains/templates")) return Response.json([])
+      if (request.url.endsWith("/chains/preview")) {
+        const body = (await request.json()) as Record<string, unknown>
+        previews.push(body)
+        const from = (body.from_stage as number | undefined) ?? Number.MAX_SAFE_INTEGER
+        return Response.json({ stages: fullPreview(body.stages as StageSpec[], [true, true, true].map((h, i) => h && i < from)) })
+      }
+      if (request.url.endsWith(`/chains/${run.id}/rerun`)) {
+        reruns.push((await request.json()) as Record<string, unknown>)
+        return Response.json(completedRun(stages))
+      }
+      if (request.url.endsWith(`/chains/${run.id}`)) return Response.json(run)
+      if (request.url.endsWith("/chains") && request.method === "GET") return Response.json({ items: [], total: 0 })
+      return Response.json({})
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PipelineBuilder />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(previews.length).toBeGreaterThan(0))
+    fireEvent.click(screen.getByRole("button", { name: "Re-run from stage 2" }))
+    await waitFor(() => expect(previews.at(-1)!.from_stage).toBe(1))
+    // the suffix dropped out of the cache plan while the prefix stayed
+    await waitFor(() => expect(screen.getAllByText("Will execute")).toHaveLength(2))
+    fireEvent.click(screen.getByRole("button", { name: "Run from stage 2" }))
+    await waitFor(() => expect(reruns.length).toBe(1))
+    expect(reruns[0]!.from_stage).toBe(1)
+    expect(reruns[0]!.stages).toHaveLength(3)
+    // after the run the forced choice is gone
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run pipeline" })).toBeInTheDocument())
+  })
+
+  it("cancels a forced choice back to the plain rerun button", async () => {
+    const stages = initialDraft.stages
+    const run = attachRun(completedRun(stages))
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input as Request
+      if (request.url.includes("/chains/templates")) return Response.json([])
+      if (request.url.endsWith("/chains/preview")) return Response.json({ stages: fullPreview(stages, [true, true, true]) })
+      if (request.url.endsWith(`/chains/${run.id}`)) return Response.json(run)
+      if (request.url.endsWith("/chains") && request.method === "GET") return Response.json({ items: [], total: 0 })
+      return Response.json({})
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PipelineBuilder />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "Re-run from stage 3" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run from stage 3" })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run pipeline" })).toBeInTheDocument())
+    expect(screen.queryByRole("button", { name: "Run from stage 3" })).not.toBeInTheDocument()
+  })
+
+  it("re-asks the plan on option/model/hello events and falls back to the estimate on error", async () => {
+    const stages = initialDraft.stages
+    const run = attachRun(completedRun(stages))
+    const previews: number[] = []
+    let fail = false
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input as Request
+      if (request.url.includes("/chains/templates")) return Response.json([])
+      if (request.url.endsWith("/chains/preview")) {
+        previews.push(previews.length)
+        if (fail) return new Response(JSON.stringify({ detail: "boom" }), { status: 500 })
+        return Response.json({ stages: fullPreview(stages, [true, true, true]) })
+      }
+      if (request.url.endsWith(`/chains/${run.id}`)) return Response.json(run)
+      if (request.url.endsWith("/chains") && request.method === "GET") return Response.json({ items: [], total: 0 })
+      return Response.json({})
+    })
+    FakeSocket.instances = []
+    vi.stubGlobal("WebSocket", FakeSocket)
+    renderHook(() => useWsBridge())
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBe(1))
+    const socket = FakeSocket.instances[0]!
+    socket.open()
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <PipelineBuilder />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(previews.length).toBeGreaterThan(0))
+    const before = previews.length
+
+    act(() => socket.receive(JSON.stringify({ type: "options.changed", keys: ["sd_model_checkpoint"] })))
+    await waitFor(() => expect(previews.length).toBeGreaterThan(before))
+
+    // the plan cannot be confirmed: everything degrades to an estimate, and the error is shown
+    fail = true
+    act(() => socket.receive(JSON.stringify({ type: "options.changed", keys: ["sd_vae"] })))
+    await waitFor(() => expect(screen.getAllByText("Estimate").length).toBeGreaterThan(0))
   })
 })

@@ -960,6 +960,27 @@
         }
       }
     },
+    "/api/v2/queue/storage": {
+      "get": {
+        "summary": "Job ids whose outcome is still being persisted after a store failure",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "title": "Response Queue Storage Api V2 Queue Storage Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v2/queue/items": {
       "get": {
         "summary": "Queued jobs in run order",
@@ -6140,6 +6161,15 @@
               "string",
               "null"
             ]
+          },
+          "from_stage": {
+            "description": "Forced restart: this stage and everything downstream are planned as executing",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 8.0,
+            "minimum": 0.0
           }
         },
         "type": "object",
@@ -8596,6 +8626,21 @@
               "string",
               "null"
             ]
+          },
+          "mlx_model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "schnell",
+                  "dev"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "explicit opt-in to the Apple Silicon MLX sidecar worker (--worker-mlx): the mflux model to run. Only basic txt2img fields (prompt/width/height/steps/seed) are accepted; 409 when the sidecar is not enabled or unavailable"
           }
         },
         "type": "object",

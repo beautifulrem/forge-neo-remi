@@ -63,7 +63,19 @@ export function computeStageHashes(stages: readonly StageSpec[], modelFingerprin
   })
 }
 
-export function planPipelineCache(stages: readonly StageSpec[], options: { previousRun?: JobChain | null; serverPreview?: readonly ChainPreviewStage[] | null } = {}): PlannedStageCache[] {
+/** The server plan counts only when it describes exactly these stages — a stale
+ * or partial preview (wrong length, reordered, a toggle it missed) is an estimate. */
+export function serverPlanMatches(stages: readonly StageSpec[], preview: readonly ChainPreviewStage[]): boolean {
+  return preview.length === stages.length && stages.every((stage, i) => {
+    const srv = preview[i]!
+    return srv.index === i && srv.kind === stage.kind && srv.enabled === (stage.enabled !== false)
+  })
+}
+
+export function planPipelineCache(
+  stages: readonly StageSpec[],
+  options: { previousRun?: JobChain | null; serverPreview?: readonly ChainPreviewStage[] | null; forceFromStage?: number | null } = {},
+): PlannedStageCache[] {
   const hashes = computeStageHashes(stages)
   const prevByHash = new Map<string, string[]>()
   if (options.previousRun) {
@@ -75,6 +87,11 @@ export function planPipelineCache(stages: readonly StageSpec[], options: { previ
   let invalidated = false
   return stages.map((stage, i) => {
     if (stage.enabled === false) return { decision: "skipped", cached_outputs: [] }
+    // a rerun-from-stage choice forces this stage (and anything downstream of it)
+    if (options.forceFromStage != null && i >= options.forceFromStage) {
+      invalidated = true
+      return { decision: "execute", cached_outputs: [] }
+    }
     const srv = options.serverPreview?.[i]
     const outputs = srv ? (srv.kind === stage.kind && srv.cache_hit ? srv.cached_outputs : undefined) : prevByHash.get(hashes[i]!)
     const cached = !invalidated && outputs !== undefined

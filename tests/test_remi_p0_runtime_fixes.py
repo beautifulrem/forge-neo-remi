@@ -552,7 +552,11 @@ def test_remi_1b_batch_scan_outputs_bulk_favorites_and_lora_dirs(tmp_path: Path,
     monkeypatch.setattr(shared.cmd_opts, "lora_dirs", [str(extra_lora_dir)], raising=False)
     monkeypatch.setattr(os, "walk", counting_walk)
     ident = fingerprint._prompt_lora_identities("<lora:my_style:1> <lora:missing_a:1> <lora:missing_b:1>")
-    assert "my_style@" in ident and not ident.startswith("my_style@,")
+    # a tag that resolves to no file poisons the fingerprint: the stage goes uncached
+    # instead of keying an output on a network it could not name
+    assert ident is None
+    ident = fingerprint._prompt_lora_identities("<lora:my_style:1>")
+    assert ident is not None and "my_style@" in ident and not ident.startswith("my_style@,")
     assert walks <= 2  # scanned once across all tags, not once per tag
 
 
@@ -800,9 +804,9 @@ def test_batch_11a_sysinfo_queue_fingerprint_net_and_reliability_fixes(tmp_path:
     monkeypatch.setattr(os, "walk", lambda p, *a, **kw: (walked.append(str(p)), orig_walk(p, *a, **kw))[1])
     secret = tmp_path / "secret.txt"
     secret.write_text("top-secret", encoding="utf-8")
-    assert fp._resolve_lora_identity(str(secret)) == ""
-    assert fp._resolve_lora_identity(str(tmp_path)) == ""
-    assert fp._prompt_lora_identities("<lora:/:1> <lora:../secret.txt:1>") == "../secret.txt@,/@"
+    assert fp._resolve_lora_identity(str(secret)) is None
+    assert fp._resolve_lora_identity(str(tmp_path)) is None
+    assert fp._prompt_lora_identities("<lora:/:1> <lora:../secret.txt:1>") is None
     assert walked == []
     root = tmp_path / "root"
     root.mkdir()

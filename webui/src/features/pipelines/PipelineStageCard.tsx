@@ -55,13 +55,13 @@ function NumField({ label, value, disabled, onCommit, min, max, step }: {
 
 export type PipelineStageCardProps = {
   stage: StageSpec; index: number; stageCount: number; minStages: number; planned: PlannedStageCache; runStage: StageRun | undefined
-  hasActiveRun: boolean; runPending: boolean; pupModeItems: { value: string; label: string }[]
+  hasActiveRun: boolean; runActive: boolean; runPending: boolean; estimated: boolean; pupModeItems: { value: string; label: string }[]
   onUpdate: (updater: (prev: StageSpec) => StageSpec) => void; onPullFromForm: () => void; onRerunFromStage: () => void
   onMoveEarlier: () => void; onMoveLater: () => void; onRemove: () => void
 }
 
 export function PipelineStageCard({
-  stage, index, stageCount, minStages, planned, runStage, hasActiveRun, runPending, pupModeItems,
+  stage, index, stageCount, minStages, planned, runStage, hasActiveRun, runActive, runPending, estimated, pupModeItems,
   onUpdate, onPullFromForm, onRerunFromStage, onMoveEarlier, onMoveLater, onRemove,
 }: PipelineStageCardProps) {
   const { t, i18n } = useTranslation()
@@ -86,7 +86,8 @@ export function PipelineStageCard({
       <div className="flex items-center justify-between gap-2">
         <span className={cn("inline-flex items-center gap-1.5 text-xs", badge.cls)}>
           <span className={cn("size-1.5 shrink-0 rounded-full", badge.dot)} aria-hidden />
-          {t(badge.label)}
+          {estimated ? <span>{t("Estimate")}</span> : null}
+          <span>{t(badge.label)}</span>
         </span>
         {runStage?.status === "completed" || runStage?.status === "cached" ? (
           <CircleCheck className="size-3.5 shrink-0 text-success" aria-label={t("Stage completed")} />
@@ -145,7 +146,7 @@ export function PipelineStageCard({
           </Button>
         ) : null}
         {hasActiveRun ? (
-          <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground" disabled={!enabled || runPending} onClick={onRerunFromStage}>
+          <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground" disabled={!enabled || runPending || runActive} onClick={onRerunFromStage}>
             <RotateCw className="size-3" aria-hidden />{t("Re-run from stage {{n}}", { n: index + 1 })}
           </Button>
         ) : null}

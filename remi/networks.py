@@ -40,6 +40,7 @@ from typing import Any, Protocol
 from remi import network_metadata as nm
 from remi.files import FileStore
 from remi.image_meta import utf8_text
+from remi.model_paths import clear_model_paths
 from remi.network_files import (
     NetworkError,
     PlaceholderCache,
@@ -844,6 +845,7 @@ class NetworkIndex:
     def invalidate(self, *kinds: str) -> None:
         """Forget the cached lists of ``kinds`` (their registries changed)."""
 
+        clear_model_paths()  # a registry refresh may have moved the files on disk
         with self._lock:
             for kind in kinds:
                 self._records.pop(kind, None)

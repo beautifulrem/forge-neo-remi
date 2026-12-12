@@ -186,9 +186,15 @@ describe("mock workbench routes", () => {
     expect(replayed.data.id).toBe(chainId)
 
     // Preview after tweaking ONLY stage 2 (Refine) -> stages 0 & 1 hit cache, stage 2 misses!
+    // The seeded generate stage only reuses this run's cache: the preview must name the
+    // run (chain_id), like the SPA does for the selected run — without it the server's
+    // once-nonce salt makes every seeded stage a miss.
     const tweaked = structuredClone(stages)
     tweaked[2]!.core = { denoising_strength: 0.5 }
-    const preview2 = await call("POST", "/chains/preview", { stages: tweaked })
+    const noChain = await call("POST", "/chains/preview", { stages: tweaked })
+    expect(noChain.data.stages[0].cache_hit).toBe(true) // prompt_upsample is unseeded: shared scope
+    expect(noChain.data.stages[1].cache_hit).toBe(false)
+    const preview2 = await call("POST", "/chains/preview", { stages: tweaked, chain_id: chainId })
     expect(preview2.data.stages[0].cache_hit).toBe(true)
     expect(preview2.data.stages[1].cache_hit).toBe(true)
     expect(preview2.data.stages[2].cache_hit).toBe(false)
