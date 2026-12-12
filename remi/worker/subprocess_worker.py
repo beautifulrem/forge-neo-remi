@@ -14,6 +14,7 @@ import argparse
 import contextlib
 import importlib
 import importlib.util
+import json
 import logging
 import math
 import os
@@ -48,7 +49,14 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MAX_RESTARTS = 5
 DEFAULT_STARTUP_TIMEOUT = 15.0
+FORGE_STARTUP_TIMEOUT = 180.0
+"""the real Forge child imports the backend and builds the runtime first (slow)"""
 DEFAULT_JOB_TIMEOUT = 3600.0
+DEFAULT_FORGE_HANDLER = "remi.worker.subprocess_worker:default_forge_handler"
+WORKER_ARGS_ENV = "REMI_FORGE_WORKER_ARGS"
+"""the child's launch args (JSON list); marks the Forge bootstrap in ``main``"""
+TINY_APP_ENV = "REMI_TINY_ANIMA_APP"
+"""``tools/tiny_anima.py serve`` sets this so its worker children patch the loader too"""
 STDERR_TAIL_BYTES = 64 * 1024
 """how much of a worker's stderr is kept for the crash message"""
 STDOUT_QUEUE_MAX = 4096
@@ -155,11 +163,13 @@ class SubprocessWorker(_BaseWorker):
         restart_backoff_s: float = 0.25,
         startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
         job_timeout: float = DEFAULT_JOB_TIMEOUT,
+        forge_args: Sequence[str] | None = None,
     ) -> None:
         self._init_worker_state(worker_id, state="stopped")
         self.gpu_id = gpu_id
         self.handler_import = handler_import
         self._custom_command = list(command) if command is not None else None
+        self._forge_args = list(forge_args) if forge_args is not None else None
         self._extra_env = dict(env or {})
         self.auto_restart = auto_restart
         self.max_restarts = max(0, int(max_restarts))
@@ -181,11 +191,12 @@ class SubprocessWorker(_BaseWorker):
     def _build_command(self) -> list[str]:
         if self._custom_command is not None:
             return list(self._custom_command)
+        module = "remi.server.worker_boot" if self._forge_args is not None else "remi.worker.subprocess_worker"
         cmd = [
             sys.executable,
             "-u",
             "-m",
-            "remi.worker.subprocess_worker",
+            module,
             "--worker-id",
             self.worker_id,
             "--handler",
@@ -202,6 +213,11 @@ class SubprocessWorker(_BaseWorker):
         env.setdefault("PYTHONUTF8", "1")
         if self.gpu_id is not None:
             env["CUDA_VISIBLE_DEVICES"] = str(self.gpu_id)
+        if self._custom_command is None and self._forge_args is not None:
+            # the Forge bootstrap: the child reads this and boots webui before the stdio loop
+            env[WORKER_ARGS_ENV] = json.dumps(self._forge_args)
+        else:
+            env.pop(WORKER_ARGS_ENV, None)  # a plain handler child must not boot Forge
         env.update(self._extra_env)
         return env
 
@@ -446,7 +462,6 @@ class SubprocessWorker(_BaseWorker):
                 if proc is None or proc.stdin is None:  # stopped meanwhile (a restart, stop())
                     return self._handle_crash(envelope.job_id, None, proc, detail="the worker process was stopped")
                 self._state = "busy"
-                self._current_job_id = envelope.job_id
             lines = _pipes(proc).lines
             deadline = (time.monotonic() + max(0.0, effective_timeout)) if math.isfinite(effective_timeout) else None
             try:
@@ -460,6 +475,9 @@ class SubprocessWorker(_BaseWorker):
                 except ValueError as error:
                     rc = proc.poll() if proc is not None else -1
                     return self._handle_crash(envelope.job_id, rc, proc, detail=str(error))
+                with self._lock:
+                    if self._proc is proc:  # run_job is in the pipe: cancels can follow it now
+                        self._current_job_id = envelope.job_id
                 while True:
                     try:
                         line = self._read_line(lines, deadline)
@@ -541,6 +559,84 @@ def _interrupt_shared_state() -> None:
             state.interrupt()
 
 
+def _apply_job_settings(envelope: JobEnvelope) -> dict[str, Any] | None:
+    """Set the child's ``shared.opts.data`` to clean defaults + the job's
+    snapshot, and prepend the job id to the samples filename pattern so two
+    workers writing to one output folder cannot pick the same name. Answers
+    the previous ``opts.data`` for the handler's ``finally``, or ``None``
+    when there is nothing to apply (no Forge runtime, or an empty snapshot:
+    plain-handler tests)."""
+
+    settings = envelope.settings
+    if not isinstance(settings, dict) or not settings:
+        return None
+    shared = sys.modules.get("modules.shared")
+    opts = getattr(shared, "opts", None) if shared is not None else None
+    if opts is None or not isinstance(getattr(opts, "data", None), dict):
+        return None
+    labels = getattr(opts, "data_labels", None)
+    if isinstance(labels, dict) and labels:
+        clean = {key: getattr(info, "default", None) for key, info in labels.items()}
+        for key, value in settings.items():
+            if key in labels:  # registered inference options only
+                clean[key] = value
+    else:
+        clean = dict(settings)
+    if "samples_filename_pattern" in clean:
+        base = str(clean.get("samples_filename_pattern") or "")
+        clean["samples_filename_pattern"] = f"{envelope.job_id}-{base}" if base else f"{envelope.job_id}-[seed]"
+    previous = dict(opts.data)
+    opts.data = clean
+    return previous
+
+
+def _restore_opts(previous: dict[str, Any]) -> None:
+    shared = sys.modules.get("modules.shared")
+    opts = getattr(shared, "opts", None) if shared is not None else None
+    if opts is not None and isinstance(getattr(opts, "data", None), dict):
+        opts.data = dict(previous)
+
+
+def _resolve_worker_model() -> str | None:
+    """Point the child's loading parameters at the checkpoint the job's
+    snapshot asked for: resolve the name through ``sd_models`` exactly (a
+    refresh on a miss, a failure on an unreadable list — never the silent
+    fallback to the first checkpoint ``select_checkpoint`` would make), then
+    refresh so the next ``forge_model_reload`` loads it. A failure message
+    when the model cannot be resolved."""
+
+    shared = sys.modules.get("modules.shared")
+    opts = getattr(shared, "opts", None) if shared is not None else None
+    if opts is None or not isinstance(getattr(opts, "data", None), dict):
+        return None  # no Forge runtime in this process (tests, custom handlers)
+    selected = opts.data.get("sd_model_checkpoint")
+    if selected in (None, "", "None", "none"):
+        return "the worker has no model checkpoint selected"
+    try:
+        from modules import sd_models
+        from modules_forge import main_entry
+    except ImportError:
+        return None  # a Forge-less child (custom handlers) resolves nothing
+    try:
+        info = sd_models.checkpoint_aliases.get(str(selected))
+        if info is None:
+            sd_models.list_models()  # the option may name a file added after boot
+            info = sd_models.checkpoint_aliases.get(str(selected))
+    except Exception as error:
+        return f"the worker could not list model checkpoints: {error}"
+    if info is None:
+        return f"the model checkpoint {selected!r} is not available to this worker"
+    try:
+        main_entry.refresh_models()
+        main_entry.refresh_model_loading_parameters(disable_log=True)
+    except Exception as error:
+        return f"the worker could not resolve model {selected!r}: {error}"
+    resolved = getattr(sd_models.model_data, "forge_loading_parameters", {}).get("checkpoint_info")
+    if resolved is not info and getattr(resolved, "filename", None) != getattr(info, "filename", None):
+        return f"the worker resolved {selected!r} to {getattr(resolved, 'title', resolved)!r} instead"
+    return None
+
+
 def default_forge_handler(
     envelope: JobEnvelope,
     emit_progress: Callable[[WorkerProgress], None],
@@ -551,9 +647,11 @@ def default_forge_handler(
 
     from remi.core import JobContext
     from remi.files import FileStore
+    from remi.jobs.queue import MAX_WARNINGS, script_errors
     from remi.jobs.runner import register_result_outputs, run_job
     from remi.jobs.store import Job
     from remi.realtime import FORMAT_WEBP, EventBus, JobRef, PreviewEncoder, ProgressMonitor
+    from remi.ui import ValidationError
 
     files = FileStore(envelope.file_store_root)
     bus = EventBus()
@@ -620,14 +718,43 @@ def default_forge_handler(
 
     watcher = threading.Thread(target=_watch_cancel, name=f"worker-cancel-{envelope.job_id}", daemon=True)
     watcher.start()
+    previous_opts: dict[str, Any] | None = None
     try:
         job = Job(id=envelope.job_id, seq=envelope.seq, tab=envelope.tab, core=envelope.core, scripts=envelope.scripts, meta=envelope.meta)
-        ctx = JobContext(id_task=job.id_task, resolve_upload=files.resolve_upload, on_begin=_on_begin)
-        result = run_job(job, ctx)
-        outputs, file_ids = register_result_outputs(files, job.id, job.tab, result)
-        status = "cancelled" if (cancel_event.is_set() or ctx.interrupted) else "completed"
-        return WorkerResult(job_id=envelope.job_id, status=status, output_file_ids=file_ids, outputs=outputs, infotext=result.info, warnings=result.warnings)
+        previous_opts = _apply_job_settings(envelope)
+        if previous_opts is not None and envelope.tab != "extras":
+            # the job's own checkpoint: refresh the child's loading parameters
+            # so the next forge_model_reload loads what was asked, not the
+            # model the boot picked
+            model_error = _resolve_worker_model()
+            if model_error is not None:
+                return WorkerResult(job_id=envelope.job_id, status="failed", error=model_error)
+        ctx = JobContext(id_task=job.id_task, user=envelope.user, resolve_upload=files.resolve_upload, on_begin=_on_begin)
+        collected: list[dict[str, Any]] = []
+        try:
+            with script_errors(collected):  # a script hook that raised reports as a warning, like the queue's
+                result = run_job(job, ctx)
+        except ValidationError as error:
+            return WorkerResult(job_id=envelope.job_id, status="failed", error=str(error), errors=error.to_json()["errors"])
+        report = register_result_outputs(files, job.id, job.tab, result)
+        # the cancel signal wins over the storage report, as it does in the queue
+        status = "cancelled" if (cancel_event.is_set() or ctx.interrupted) else "failed" if report.error is not None else "completed"
+        warnings = report.notes()
+        for note in [*collected, *(result.warnings or [])]:
+            if note not in warnings and len(warnings) < MAX_WARNINGS:
+                warnings.append(note)
+        return WorkerResult(
+            job_id=envelope.job_id,
+            status=status,
+            output_file_ids=[output["id"] for output in report.outputs],
+            outputs=report.outputs,
+            infotext=result.info,
+            warnings=warnings,
+            error=report.error if status == "failed" else None,
+        )
     finally:
+        if previous_opts is not None:
+            _restore_opts(previous_opts)
         done_event.set()
         watcher.join(timeout=1.0)
         for thread in (encoder, monitor):
@@ -661,6 +788,7 @@ def run_worker_stdio_loop(
     *,
     worker_id: str = "worker-0",
     capabilities: WorkerCapabilities | None = None,
+    caps_update: Callable[[], WorkerCapabilities] | None = None,
     stdin: Any = None,
     stdout: Any = None,
 ) -> int:
@@ -687,6 +815,7 @@ def run_worker_stdio_loop(
         send(WorkerMessage("preview", chunk.to_dict()))
 
     def _job_worker() -> None:
+        nonlocal caps
         while True:
             item = job_queue.get()
             if item is None:
@@ -694,8 +823,14 @@ def run_worker_stdio_loop(
             envelope, cancel_ev = item
             try:
                 result = handler(envelope, _emit_progress, _emit_preview, cancel_ev)
+                if caps_update is not None:
+                    try:
+                        caps = caps_update()  # the job may have switched the loaded model
+                        send(WorkerMessage("capabilities", caps.to_dict()))
+                    except Exception:
+                        log.debug("worker caps update failed", exc_info=True)
                 send(WorkerMessage("result", result.to_dict()))
-            except Exception as error:
+            except BaseException as error:  # even a job's sys.exit(): the worker thread must not die
                 send(WorkerMessage("result", WorkerResult(job_id=envelope.job_id, status="failed", error=f"{type(error).__name__}: {error}").to_dict()))
             finally:
                 with cancel_lock:
@@ -718,6 +853,11 @@ def run_worker_stdio_loop(
             if msg.type == "shutdown":
                 return 0
             if msg.type in ("ping", "heartbeat"):
+                if caps_update is not None:
+                    try:
+                        caps = caps_update()  # live fields (the actually loaded model)
+                    except Exception:
+                        log.debug("worker caps update failed", exc_info=True)
                 reply_type = "pong" if msg.type == "ping" else "heartbeat"
                 send(WorkerMessage(reply_type, {"worker_id": worker_id, "pid": os.getpid(), "capabilities": caps.to_dict()}))
             elif msg.type == "cancel":
@@ -747,11 +887,140 @@ def run_worker_stdio_loop(
         worker_thread.join(timeout=2.0)
 
 
+# region Forge worker launch args
+
+# the trusted subset of the parent's launch flags a Forge child re-runs
+# (paths, device class, precision); never auth/secrets, server, device-id or
+# worker flags — the GPU pick is CUDA_VISIBLE_DEVICES, validated in the child.
+FORGE_BOOL_ARGS = {
+    "cpu": "--cpu",
+    "gpu_only": "--gpu-only",
+    "highvram": "--highvram",
+    "lowvram": "--lowvram",
+    "novram": "--novram",
+    "cpu_vae": "--cpu-vae",
+    "cpu_text_enc": "--cpu-text-enc",
+    "force_fp32": "--force-fp32",
+    "force_fp16": "--force-fp16",
+    "fp32_unet": "--fp32-unet",
+    "bf16_unet": "--bf16-unet",
+    "fp16_unet": "--fp16-unet",
+    "fp8_e4m3fn_unet": "--fp8_e4m3fn-unet",
+    "fp8_e5m2_unet": "--fp8_e5m2-unet",
+    "fp8_e8m0fnu_unet": "--fp8_e8m0fnu-unet",
+    "fp32_vae": "--fp32-vae",
+    "bf16_vae": "--bf16-vae",
+    "fp16_vae": "--fp16-vae",
+    "fp32_text_enc": "--fp32-text-enc",
+    "bf16_text_enc": "--bf16-text-enc",
+    "fp16_text_enc": "--fp16-text-enc",
+    "fp8_e4m3fn_text_enc": "--fp8_e4m3fn-text-enc",
+    "fp8_e5m2_text_enc": "--fp8_e5m2-text-enc",
+    "fp8_e8m0fnu_text_enc": "--fp8_e8m0fnu-text-enc",
+    "use_ck_attention": "--use-ck-attention",
+    "use_pytorch_cross_attention": "--use-pytorch-cross-attention",
+    "force_xformers_vae": "--force-xformers-vae",
+    "force_upcast_attention": "--force-upcast-attention",
+    "force_w4a8": "--force-w4a8",
+    "deterministic": "--deterministic",
+    "disable_smart_memory": "--disable-smart-memory",
+    "force_non_blocking": "--force-non-blocking",
+    "cuda_malloc": "--cuda-malloc",
+    "pin_shared_memory": "--pin-shared-memory",
+    "expandable_segments": "--expandable-segments",
+    "fast_fp8": "--fast-fp8",
+    "fast_fp16": "--fast-fp16",
+    "autotune": "--autotune",
+    "mmap_torch_files": "--mmap-torch-files",
+    "disable_mmap": "--disable-mmap",
+    "disable_sage": "--disable-sage",
+    "disable_flash": "--disable-flash",
+    "disable_xformers": "--disable-xformers",
+    "disable_gpu_warning": "--disable-gpu-warning",
+    "no_hashing": "--no-hashing",
+    "skip_torch_cuda_test": "--skip-torch-cuda-test",
+    "skip_version_check": "--skip-version-check",
+    "disable_all_extensions": "--disable-all-extensions",
+    "disable_extra_extensions": "--disable-extra-extensions",
+    "sort_preset": "--sort-preset",
+    "adv_samplers": "--adv-samplers",
+    "disable_console_progressbars": "--disable-console-progressbars",
+    "log_startup": "--log-startup",
+    "unix_filenames_sanitization": "--unix-filenames-sanitization",
+    "freeze_settings": "--freeze-settings",
+    "no_prompt_history": "--no-prompt-history",
+}
+FORGE_VALUE_ARGS = {
+    "data_dir": "--data-dir",
+    "model_ref": "--model-ref",
+    "embeddings_dir": "--embeddings-dir",
+    "localizations_dir": "--localizations-dir",
+    "controlnet_dir": "--controlnet-dir",
+    "controlnet_preprocessor_models_dir": "--controlnet-preprocessor-models-dir",
+    "codeformer_models_path": "--codeformer-models-path",
+    "gfpgan_models_path": "--gfpgan-models-path",
+    "esrgan_models_path": "--esrgan-models-path",
+    "forge_ref_a1111_home": "--forge-ref-a1111-home",
+    "forge_ref_comfy_home": "--forge-ref-comfy-home",
+    "forge_ref_comfy_yaml": "--forge-ref-comfy-yaml",
+    "text_enc_device": "--text-enc-device",
+    "vae_device": "--vae-device",
+    "reserve_vram": "--reserve-vram",
+    "loglevel": "--loglevel",
+    "filenames_max_length": "--filenames-max-length",
+    "freeze_settings_in_sections": "--freeze-settings-in-sections",
+    "freeze_specific_settings": "--freeze-specific-settings",
+}
+FORGE_LIST_ARGS = {
+    "ckpt_dirs": "--ckpt-dirs",
+    "lora_dirs": "--lora-dirs",
+    "vae_dirs": "--vae-dirs",
+    "text_encoder_dirs": "--text-encoder-dirs",
+    "controlnet_dirs": "--controlnet-dirs",
+    "styles_file": "--styles-file",
+}
+
+
+def forge_launch_args(cmd_opts: Any = None) -> list[str]:
+    """The whitelisted launch flags a Forge worker child re-runs (from the
+    parent's parsed ``cmd_opts``)."""
+
+    if cmd_opts is None:
+        try:
+            from modules.shared_cmd_options import cmd_opts as active_opts
+
+            cmd_opts = active_opts
+        except Exception:
+            cmd_opts = None
+    args: list[str] = []
+    if cmd_opts is not None:
+        for attr, flag in FORGE_BOOL_ARGS.items():
+            if bool(getattr(cmd_opts, attr, False)):
+                args.append(flag)
+        for attr, flag in FORGE_VALUE_ARGS.items():
+            value = getattr(cmd_opts, attr, None)
+            if value is not None and str(value) != "":
+                args.extend([flag, str(value)])
+        for attr, flag in FORGE_LIST_ARGS.items():
+            for value in getattr(cmd_opts, attr, None) or []:
+                args.extend([flag, str(value)])
+        disabled = getattr(cmd_opts, "disable_preset", None) or []
+        if disabled:
+            args.extend(["--disable-preset", *[str(value) for value in disabled]])
+        cuda_stream = getattr(cmd_opts, "cuda_stream", None)
+        if cuda_stream is not None:
+            args.extend(["--cuda-stream", str(cuda_stream)])
+    return args
+
+
+# endregion
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Remi out-of-process inference worker")
     parser.add_argument("--worker-id", default="worker-0")
     parser.add_argument("--gpu", default=None)
-    parser.add_argument("--handler", default="remi.worker.subprocess_worker:default_forge_handler")
+    parser.add_argument("--handler", default=DEFAULT_FORGE_HANDLER)
     args = parser.parse_args(list(argv) if argv is not None else None)
     handler = _resolve_handler(args.handler)
     device = f"cuda:{args.gpu}" if args.gpu is not None else "cpu"
@@ -764,9 +1033,14 @@ if __name__ == "__main__":
 
 
 __all__ = [
+    "DEFAULT_FORGE_HANDLER",
     "DEFAULT_MAX_RESTARTS",
+    "FORGE_STARTUP_TIMEOUT",
+    "TINY_APP_ENV",
+    "WORKER_ARGS_ENV",
     "JobHandler",
     "SubprocessWorker",
     "default_forge_handler",
+    "forge_launch_args",
     "run_worker_stdio_loop",
 ]

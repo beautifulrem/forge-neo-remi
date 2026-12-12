@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sqlite3
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -179,6 +180,11 @@ CREATE TABLE IF NOT EXISTS chain_force (
 :meth:`JobStore.referenced_strings` reads them, or in a database of their own."""
 _SCHEMA += CHAIN_SCHEMA
 
+CACHE_ADDED_COLUMNS = {"output_identities": "TEXT"}
+"""columns added to ``stage_cache`` after the first release: ``ensure_columns``
+on open for the current generation, :data:`remi.data_version.MIGRATIONS` for
+a database written by an older one."""
+
 _ADDED_COLUMNS = {
     "starred": "INTEGER NOT NULL DEFAULT 0",
     "replayable": "INTEGER NOT NULL DEFAULT 1",
@@ -220,30 +226,54 @@ class JobStore(SqliteStore):
         return [_job(row) for row in self._all(sql, args)]
 
     def _insert_job(self, job: Job, *, after: str | None = None, imported: tuple[str, str] | None = None) -> Job:
+        with self._tx() as db:
+            return self._insert_row(db, job, after=after, imported=imported)
+
+    def _insert_row(self, db: sqlite3.Connection, job: Job, *, after: str | None = None, imported: tuple[str, str] | None = None) -> Job:
+        """Insert ``job`` inside the caller's transaction and answer the stored record."""
+
         job_id = secrets.token_hex(8)
         if job.status in (QUEUED, RUNNING) and not job.replayable:
             job = replace(job, status=CANCELLED, finished=job.finished or time.time())
-        with self._tx() as db:
-            cols = _COLUMNS.replace("id, seq, ", "", 1)
-            cursor = db.execute(
-                f"INSERT INTO jobs ({cols}, id) VALUES ({placeholders(len(_COLUMNS.split(', ')) - 1)})",
-                (
-                    job.tab, json.dumps(job.core), json.dumps(job.scripts), job.layout_hash, job.schema_version, int(job.priority), 0.0, job.status,
-                    job.created or time.time(), job.started, job.finished, json.dumps(job.outputs or []), job.infotext, job.error,
-                    json.dumps(job.errors) if job.errors else None, job.summary, int(job.forever), job.user, job.retry_of,
-                    int(job.starred), int(job.replayable), json.dumps(job.meta) if job.meta else None, job_id,
-                ),
-            )
-            seq = cursor.lastrowid
-            assert seq is not None
-            db.execute("UPDATE jobs SET position = ? WHERE seq = ?", (self._tail_position(seq, int(job.priority)), seq))
-            if after:
-                anchor = db.execute("SELECT position, priority FROM jobs WHERE id = ? AND status = ?", (after, QUEUED)).fetchone()
-                if anchor is not None:
-                    db.execute("UPDATE jobs SET priority = ? WHERE seq = ?", (anchor[1], seq))
-                    self._place(job_id, anchor[1], after, None)
-            if imported is not None:
-                db.execute("INSERT OR REPLACE INTO imports (source, source_id, job_id) VALUES (?, ?, ?)", (*imported, job_id))
+        cols = _COLUMNS.replace("id, seq, ", "", 1)
+        cursor = db.execute(
+            f"INSERT INTO jobs ({cols}, id) VALUES ({placeholders(len(_COLUMNS.split(', ')) - 1)})",
+            (
+                job.tab,
+                json.dumps(job.core),
+                json.dumps(job.scripts),
+                job.layout_hash,
+                job.schema_version,
+                int(job.priority),
+                0.0,
+                job.status,
+                job.created or time.time(),
+                job.started,
+                job.finished,
+                json.dumps(job.outputs or []),
+                job.infotext,
+                job.error,
+                json.dumps(job.errors) if job.errors else None,
+                job.summary,
+                int(job.forever),
+                job.user,
+                job.retry_of,
+                int(job.starred),
+                int(job.replayable),
+                json.dumps(job.meta) if job.meta else None,
+                job_id,
+            ),
+        )
+        seq = cursor.lastrowid
+        assert seq is not None
+        db.execute("UPDATE jobs SET position = ? WHERE seq = ?", (self._tail_position(seq, int(job.priority)), seq))
+        if after:
+            anchor = db.execute("SELECT position, priority FROM jobs WHERE id = ? AND status = ?", (after, QUEUED)).fetchone()
+            if anchor is not None:
+                db.execute("UPDATE jobs SET priority = ? WHERE seq = ?", (anchor[1], seq))
+                self._place(job_id, anchor[1], after, None)
+        if imported is not None:
+            db.execute("INSERT OR REPLACE INTO imports (source, source_id, job_id) VALUES (?, ?, ?)", (*imported, job_id))
         created = self.get(job_id)
         assert created is not None
         return created
@@ -265,6 +295,13 @@ class JobStore(SqliteStore):
         the same transaction (a job stored without it would be imported again)."""
 
         return self._insert_job(job, imported=imported)
+
+    def add_many(self, job: Job, repeat: int) -> list[Job]:
+        """``repeat`` copies of ``job`` in one transaction: either all queue or
+        none does (a repeat submission is never committed halfway)."""
+
+        with self._tx() as db:
+            return [self._insert_row(db, job) for _ in range(repeat)]
 
     def _tail_position(self, seq: int, priority: int) -> float:
         """The position of a job added at the end of its priority group: its
@@ -350,7 +387,8 @@ class JobStore(SqliteStore):
             job = self.get(job_id)
             if job is None or not job.forever:
                 return None
-            return self._requeue(job, forever=True, meta={"upscale_from": job.meta["upscale_from"]} if job.meta.get("upscale_from") else None)
+            meta = {key: job.meta[key] for key in ("upscale_from", "mlx_model") if job.meta.get(key)}
+            return self._requeue(job, forever=True, meta=meta or None)
 
     def requeue_failed(self, job: Job, meta: dict) -> Job:
         """Queue a failed ``job`` again, marked generate-forever only if it

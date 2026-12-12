@@ -416,15 +416,14 @@ def test_cli_worker_flags_parsing_and_mode_selection(tmp_path, monkeypatch):
     for key in ("REMI_WORKER_PROCESS", "REMI_WORKER_GPUS", "REMI_WORKER_MLX"):
         monkeypatch.delenv(key, raising=False)
 
-    # 2. worker_options_from_cmd_opts + launch.worker_mode_summary; the line says the flags are a
-    # preview (it read as if jobs ran in the isolated workers, which the queue does not dispatch to)
+    # 2. worker_options_from_cmd_opts + launch.worker_mode_summary: the flags dispatch for real now
     assert services_mod.worker_options_from_cmd_opts(defaults) == (False, None, False)
     assert launch.worker_mode_summary(defaults) is None
     assert services_mod.worker_options_from_cmd_opts(parsed_sub) == (True, None, False)
-    assert launch.worker_mode_summary(parsed_sub) == "Worker mode: subprocess (isolated worker) (preview: queued jobs still run in this process)"
+    assert launch.worker_mode_summary(parsed_sub) == "Worker mode: subprocess (isolated worker)"
     assert services_mod.worker_options_from_cmd_opts(parsed_pool) == (False, "0,1", True)
-    assert launch.worker_mode_summary(parsed_pool) == "Worker mode: pool (GPUs: 0, 1), MLX sidecar enabled (preview: queued jobs still run in this process)"
-    assert launch.worker_mode_summary(SimpleNamespace(worker_process=False, worker_gpus=None, worker_mlx=True)) == "Worker mode: inprocess, MLX sidecar enabled (preview: queued jobs still run in this process)"
+    assert launch.worker_mode_summary(parsed_pool) == "Worker mode: pool (GPUs: 0, 1), MLX sidecar enabled"
+    assert launch.worker_mode_summary(SimpleNamespace(worker_process=False, worker_gpus=None, worker_mlx=True)) == "Worker mode: inprocess, MLX sidecar enabled"
 
     # 3. Services.create mode selection: default in-process, subprocess, multi-GPU pool, and MLX sidecar
     svc_default = services_mod.Services.create(tmp_path / "inproc", dispatch=run_inline, realtime=False, housekeeping=False)
@@ -703,7 +702,11 @@ def test_mlx_sidecar_pool_and_bridge_edge_cases(tmp_path, monkeypatch):
     env_no_mflux = mlx_mod.detect_mlx_environment()
     assert not env_no_mflux.available and "mflux" in (env_no_mflux.reason or "")
 
+    # the package alone is not a usable sidecar: the runner shells the CLI
     monkeypatch.setattr(mlx_mod, "_pkg_version", lambda name: "0.22" if name == "mlx" else "0.6")
+    env_pkg_only = mlx_mod.detect_mlx_environment()
+    assert not env_pkg_only.available and "mflux-generate" in (env_pkg_only.reason or "")
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/local/bin/mflux-generate" if name == "mflux-generate" else None)
     env_ok = mlx_mod.detect_mlx_environment()
     assert env_ok.available and env_ok.mlx_version == "0.22" and env_ok.mflux_version == "0.6"
 
@@ -1188,3 +1191,63 @@ def test_worker_protocol_hardening_null_fields_stale_result_bad_payload_and_mlx_
     finally:
         w_nan.stop()
 
+
+
+def test_default_forge_handler_output_failure(tmp_path, monkeypatch):
+    """When the child process cannot store the job's outputs, its result is a
+    failure (the queue must not record a silent success), except when the job
+    was cancelled — cancellation wins, as in the queue."""
+
+    import remi.jobs.runner as runner_mod
+    from remi.jobs import texts
+    from remi.jobs.runner import JobResult
+    from remi.worker import subprocess_worker as sw
+
+    files_root = tmp_path / "forge_files"
+    image = Image.new("RGB", (8, 8), (10, 20, 30))
+    monkeypatch.setattr(runner_mod, "run_job", lambda job, ctx: JobResult(images=[image], infotexts=["a"], info="a"))
+
+    envelope = JobEnvelope(job_id="j-forge", seq=1, tab="txt2img", core={"prompt": "hi"}, file_store_root=str(files_root))
+
+    def broken(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(FileStore, "save_output_image", broken)
+    res = sw.default_forge_handler(envelope, lambda _p: None, lambda _c: None, threading.Event())
+    assert res.status == "failed" and res.error == texts.OUTPUT_SAVE_FAILED
+    assert res.warnings == [{"message": texts.OUTPUT_WRITE_FAILED, "values": {}}]
+
+    cancel = threading.Event()
+    cancel.set()
+    res = sw.default_forge_handler(envelope, lambda _p: None, lambda _c: None, cancel)
+    assert res.status == "cancelled"
+
+
+def test_default_forge_handler_partial_output_failure(tmp_path, monkeypatch):
+    """A result whose first image cannot be written still reports the second."""
+
+    import remi.jobs.runner as runner_mod
+    from remi.jobs import texts
+    from remi.jobs.runner import JobResult
+    from remi.worker import subprocess_worker as sw
+
+    files_root = tmp_path / "forge_files"
+    first, second = Image.new("RGB", (8, 8), (1, 2, 3)), Image.new("RGB", (8, 8), (4, 5, 6))
+    monkeypatch.setattr(runner_mod, "run_job", lambda job, ctx: JobResult(images=[first, second], infotexts=["a", "b"], info="a"))
+
+    real = FileStore.save_output_image
+
+    def fail_first(self, image, *args, **kwargs):
+        if image is first:
+            raise OSError("No space left on device")
+        return real(self, image, *args, **kwargs)
+
+    monkeypatch.setattr(FileStore, "save_output_image", fail_first)
+    res = sw.default_forge_handler(
+        JobEnvelope(job_id="j-forge", seq=1, tab="txt2img", core={"prompt": "hi"}, file_store_root=str(files_root)),
+        lambda _p: None,
+        lambda _c: None,
+        threading.Event(),
+    )
+    assert res.status == "completed" and len(res.output_file_ids) == 1
+    assert res.warnings == [{"message": texts.OUTPUT_WRITE_FAILED, "values": {}}]

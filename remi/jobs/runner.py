@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+import remi.jobs.texts as texts
 from remi.core import JobContext
+from remi.files import OutputIndexError
 from remi.jobs.store import Job
 from remi.ui.sentence import Sentence
 
@@ -209,35 +211,117 @@ def run_inline(func: Callable[..., Any], *args: Any) -> Any:
     return func(*args)
 
 
-def register_result_outputs(files: Any, job_id: str, tab: str, result: JobResult, *, log_errors: bool = False) -> tuple[list[dict[str, Any]], list[str]]:
-    """Index a :class:`JobResult`'s images and extra files in ``files``; returns ``(outputs, file_ids)``."""
+@dataclass
+class RegisteredOutputs:
+    """What :func:`register_result_outputs` managed to store and index.
 
-    outputs: list[dict[str, Any]] = []
-    file_ids: list[str] = []
+    ``expected``: the outputs the job's result is about — its files and its
+    non-grid/non-extra images (when a result has only auxiliaries there is no
+    missing main to report; their failures warn but never fail the job)."""
+
+    outputs: list[dict[str, Any]] = field(default_factory=list)
+    expected: int = 0
+    write_failures: int = 0
+    index_failures: int = 0
+
+    @property
+    def incomplete(self) -> bool:
+        return bool(self.write_failures or self.index_failures)
+
+    @property
+    def error(self) -> str | None:
+        """The text a job with no surviving expected output ends with."""
+        if self.expected and not any(not output.get("role") for output in self.outputs):
+            return texts.OUTPUT_INDEX_FAILED if self.index_failures and not self.write_failures else texts.OUTPUT_SAVE_FAILED
+        return None
+
+    def notes(self) -> list[dict[str, Any]]:
+        """A job warning per failure category (fixed catalog keys, no paths)."""
+        notes = []
+        if self.write_failures:
+            notes.append({"message": texts.OUTPUT_WRITE_FAILED, "values": {}})
+        if self.index_failures:
+            notes.append({"message": texts.OUTPUT_INDEX_LOST, "values": {}})
+        return notes
+
+
+def storage_partial(notes: Any) -> bool:
+    """Whether a warnings sequence recorded a storage problem (an output not
+    written, or written but never indexed): the run completed, but what it
+    persisted is partial — such a result neither repeats a forever job nor
+    stands as a pipeline cache entry."""
+
+    if not isinstance(notes, (list, tuple)):
+        return False
+    return any(isinstance(note, Mapping) and note.get("message") in (texts.OUTPUT_WRITE_FAILED, texts.OUTPUT_INDEX_LOST) for note in notes)
+
+
+def _role_of(result: JobResult, index: int) -> str | None:
+    return result.roles[index] if index < len(result.roles) else None
+
+
+def _index_saved(files: Any, path: str, report: RegisteredOutputs, **fields: Any) -> Any:
+    """Index a file that is already on disk (one retry, ``register_output``
+    is idempotent per path); a file that is gone counts as a write failure."""
+
+    try:
+        try:
+            return files.register_output(path, **fields)
+        except Exception:
+            return files.register_output(path, **fields)
+    except Exception:
+        if os.path.isfile(path):
+            report.index_failures += 1
+        else:
+            report.write_failures += 1
+        log.exception("indexing a saved output of job %s", fields.get("job_id"))
+        return None
+
+
+def _store_image(files: Any, job_id: str, tab: str, image: Any, infotext: str | None, report: RegisteredOutputs) -> Any:
+    saved = getattr(image, "already_saved_as", None)
+    if saved and os.path.isfile(saved):
+        return _index_saved(files, saved, report, job_id=job_id, tab=tab, infotext=infotext, width=image.width, height=image.height)
+    if saved:
+        # the save path wrote it but the file is gone: warn, then keep the real
+        # in-memory image by writing it as an unsaved output (no re-run)
+        report.write_failures += 1
+        log.error("the file the save path wrote for job %s is gone: %s", job_id, saved)
+    try:
+        return files.save_output_image(image, infotext, job_id=job_id, tab=tab)
+    except OutputIndexError as error:
+        # the PNG is on disk: retry only the index on that path, once
+        try:
+            return files.register_output(error.path, job_id=job_id, tab=tab, infotext=infotext, width=image.width, height=image.height)
+        except Exception:
+            report.index_failures += 1
+            log.exception("indexing a saved output of job %s", job_id)
+            return None
+    except Exception:
+        report.write_failures += 1
+        log.exception("saving an output of job %s", job_id)
+        return None
+
+
+def register_result_outputs(files: Any, job_id: str, tab: str, result: JobResult) -> RegisteredOutputs:
+    """Save and index a :class:`JobResult`'s images and extra files in ``files``.
+
+    Storage problems do not raise: each output gets one save, ``register_output``
+    on its path retried once, and the report counts *write* failures (nothing on
+    disk) and *index* failures (written but not indexed — a folder scan can still
+    pick the file up)."""
+
+    report = RegisteredOutputs(expected=len(result.files) + sum(1 for index in range(len(result.images)) if not _role_of(result, index)))
     for index, image in enumerate(result.images):
         infotext = result.infotexts[index] if index < len(result.infotexts) else result.info
-        try:
-            saved = getattr(image, "already_saved_as", None)
-            if saved and os.path.isfile(saved):
-                record = files.register_output(saved, job_id=job_id, tab=tab, infotext=infotext, width=image.width, height=image.height)
-            else:
-                record = files.save_output_image(image, infotext, job_id=job_id, tab=tab)
-        except Exception:
-            if not log_errors:
-                raise
-            log.exception("registering an output of job %s", job_id)
+        record = _store_image(files, job_id, tab, image, infotext, report)
+        if record is None:
             continue
-        role = result.roles[index] if index < len(result.roles) else None
-        file_ids.append(record.id)
-        outputs.append({"id": record.id, "kind": "image", "width": record.width, "height": record.height, "infotext": infotext, **({"role": role} if role else {})})
+        role = _role_of(result, index)
+        report.outputs.append({"id": record.id, "kind": "image", "width": record.width, "height": record.height, "infotext": infotext, **({"role": role} if role else {})})
     for path in result.files:
-        try:
-            record = files.register_output(path, job_id=job_id, tab=tab, infotext=result.info)
-        except Exception:
-            if not log_errors:
-                raise
-            log.exception("registering a file output of job %s", job_id)
+        record = _index_saved(files, path, report, job_id=job_id, tab=tab, infotext=result.info)
+        if record is None:
             continue
-        file_ids.append(record.id)
-        outputs.append({"id": record.id, "kind": "video" if record.mime.startswith("video/") else "file", "infotext": result.info})
-    return outputs, file_ids
+        report.outputs.append({"id": record.id, "kind": "video" if record.mime.startswith("video/") else "file", "infotext": result.info})
+    return report

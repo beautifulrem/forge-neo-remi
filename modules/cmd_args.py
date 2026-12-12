@@ -111,9 +111,9 @@ pkm.add_argument("--uv-symlink", action="store_true", help="Use the uv package m
 pkm.add_argument("--uv-local-cache", action="store_true", help="Use the uv package manager with a local cache (.uv-cache) instead of the system-wide cache")
 
 parser = _parser.add_argument_group(description="Remi workers")
-parser.add_argument("--worker-process", action="store_true", help="start an isolated, supervised inference worker subprocess (preview: the queue still runs jobs in-process)", default=False)
-parser.add_argument("--worker-gpus", type=str, help='start one inference worker per listed GPU index, e.g. "0,1" (preview: the queue still runs jobs in-process)', default=None)
-parser.add_argument("--worker-mlx", action="store_true", help="start the optional Apple Silicon MLX/mflux sidecar worker when available (preview: the queue still runs jobs in-process)", default=False)
+parser.add_argument("--worker-process", action="store_true", help="run queued generations in an isolated, supervised Forge worker subprocess (started lazily on the first job)", default=False)
+parser.add_argument("--worker-gpus", type=str, help='run queued generations on one Forge worker subprocess per listed GPU index, e.g. "0,1"', default=None)
+parser.add_argument("--worker-mlx", action="store_true", help="enable the optional Apple Silicon MLX/mflux sidecar worker; jobs opt in with mlx_model on POST /api/v2/jobs", default=False)
 
 parser = _parser
 paths_internal.parser = parser

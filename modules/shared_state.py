@@ -122,6 +122,7 @@ class State:
 
     def begin(self, job: str = "(unknown)"):
         self.sampling_step = 0
+        self.sampling_steps = 0
         self.preview_step = 0
         self.time_start = time.time()
         self.job_count = -1

@@ -61,6 +61,11 @@ RAW = {
     ("remi/model_selection.py", "_stored"): "a pick equal to the stored value (or the held one) is no change (Options.set and the model manager compare it as stored)",
     ("remi/prompt_tools/options.py", "register_tag_options"): "moves values stored under the tools' earlier names to the current ones",
     ("remi/prompt_tools/options.py", "take_legacy_translation_key"): "removes the API key an earlier version stored in the settings",
+    ("remi/worker/dispatch.py", "snapshot"): "locks opts._lock and hands the whole stored map to the deep-copy scrubber — reading it wholesale is the snapshot's job",
+    ("remi/worker/dispatch.py", "_settings_snapshot"): "reads opts._lock to take the snapshot under it",
+    ("remi/worker/subprocess_worker.py", "_apply_job_settings"): "replaces the child's whole opts.data with clean defaults + the job snapshot and keeps the previous map for restore",
+    ("remi/worker/subprocess_worker.py", "_restore_opts"): "puts the previous opts.data back after the job",
+    ("remi/worker/subprocess_worker.py", "_resolve_worker_model"): "compares the stored checkpoint name with the resolved forge_loading_parameters — a coerced read would hide a mismatch",
 }
 
 

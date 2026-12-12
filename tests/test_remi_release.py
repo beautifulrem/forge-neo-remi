@@ -370,10 +370,61 @@ def test_the_command_line_lists_and_restores(tmp_path: Path, capsys):
     assert data_version.main(["--data-dir", str(data_dir), "snapshot"]) == 0
     assert data_version.main(["--data-dir", str(data_dir), "list"]) == 0
     out = capsys.readouterr().out
-    assert "Remi 0.0.1 (data generation 1)" in out and "[manual] 0.0.1 -> 0.0.1" in out
+    assert f"Remi 0.0.1 (data generation {data_version.DATA_GENERATION})" in out and "[manual] 0.0.1 -> 0.0.1" in out
     name = data_version.snapshots(root)[-1][0].name
     assert data_version.main(["--data-dir", str(data_dir), "restore", name]) == 0
     assert data_version.main(["--data-dir", str(data_dir), "restore", "missing"]) == 1
+
+
+def test_generation_2_upgrades_a_generation_1_folder_in_place(tmp_path):
+    """Generation 1 ignored a queued job's ``mlx_model`` (it would run on
+    Forge); generation 2 adds the stage-cache identity column to the same
+    database — a snapshot first, the row history preserved."""
+
+    from remi.jobs.store import CHAIN_SCHEMA, JobStore
+
+    root = tmp_path / "remi-data"
+    root.mkdir()
+    store = JobStore(root / "jobs.db")
+    mlx_job = store.add("txt2img", {"prompt": "x"}, {}, meta={"mlx_model": "schnell"})
+    store.close()
+    with contextlib.closing(sqlite3.connect(root / "jobs.db")) as db:
+        db.executescript(CHAIN_SCHEMA)  # the generation-1 stage_cache: no output_identities
+        db.execute("INSERT INTO stage_cache (stage_hash, kind, output_file_ids, created) VALUES ('v3', 'generate', '[]', 1.0)")
+        db.commit()
+    data_version.write_stamp(root, data_version.Stamp(ui_version.REMI_VERSION, 1))
+
+    def columns(path: Path) -> list[str]:
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            return [row[1] for row in db.execute("PRAGMA table_info(stage_cache)")]
+
+    taken = data_version.prepare(root)
+    assert taken is not None
+    assert "output_identities" not in columns(taken / "jobs.db")  # the snapshot kept the old layout
+    assert "output_identities" in columns(root / "jobs.db")
+    with contextlib.closing(sqlite3.connect(root / "jobs.db")) as db:
+        assert db.execute("SELECT count(*) FROM stage_cache").fetchone()[0] == 1  # nothing duplicated
+        # a row written before the column existed has no identity: it fails closed on reuse
+        assert db.execute("SELECT output_identities FROM stage_cache WHERE stage_hash = 'v3'").fetchone()[0] is None
+    assert data_version.read_stamp(root).generation == 2
+    # the queued MLX job survived the migration
+    store = JobStore(root / "jobs.db")
+    try:
+        assert store.get(mlx_job.id).meta["mlx_model"] == "schnell"
+    finally:
+        store.close()
+    # the migration is safe to run again, and the stamped folder needs nothing more
+    data_version._to_2(root)
+    assert data_version.prepare(root) is None
+    with contextlib.closing(sqlite3.connect(root / "jobs.db")) as db:
+        assert db.execute("SELECT count(*) FROM stage_cache").fetchone()[0] == 1
+    # an older build refuses the upgraded folder
+    with pytest.raises(data_version.NewerDataError):
+        data_version.prepare(root, version="0.0.0", generation=1)
+    # and the snapshot restores data a generation-1 build reads (stamp and schema)
+    data_version.restore(root, taken.name)
+    assert data_version.read_stamp(root).generation == 1
+    assert "output_identities" not in columns(root / "jobs.db")
 
 
 # endregion

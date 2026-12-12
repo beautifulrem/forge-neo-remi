@@ -36,7 +36,8 @@ from remi.worker.protocol import (
     terminate_process,
 )
 
-MLX_SUPPORTED_FAMILIES = ("flux3", "flux", "qwen21", "zimage")
+MLX_SUPPORTED_FAMILIES = ("flux",)
+"""The sidecar only ever invokes ``mflux-generate --model schnell|dev`` (FLUX.1)."""
 MLX_QUANT_FORMATS = ("4bit", "6bit", "8bit", "bf16")
 DEFAULT_MLX_JOB_TIMEOUT = 3600.0
 
@@ -86,8 +87,9 @@ def detect_mlx_environment() -> MlxEnvironment:
     mlx_ver, mflux_ver = _pkg_version("mlx"), _pkg_version("mflux")
     if mlx_ver is None:
         return MlxEnvironment(False, True, None, mflux_ver, mem_mb, reason="Python package 'mlx' is not installed (optional: pip install mlx mflux)")
-    if mflux_ver is None and shutil.which("mflux-generate") is None:
-        return MlxEnvironment(False, True, mlx_ver, None, mem_mb, reason="Package 'mflux' / CLI 'mflux-generate' is not installed")
+    if shutil.which("mflux-generate") is None:
+        # the runner shells the CLI: the package alone is not a usable sidecar
+        return MlxEnvironment(False, True, mlx_ver, mflux_ver, mem_mb, reason="Command 'mflux-generate' is not on PATH (optional: pip install mflux)")
     return MlxEnvironment(True, True, mlx_ver, mflux_ver or "cli", mem_mb)
 
 
@@ -233,7 +235,7 @@ class MlxSidecarWorker(_BaseWorker):
                 device="mlx",
                 gpu_name="Apple Silicon MLX" if self._env.platform_supported else None,
                 vram_total_mb=self._env.unified_memory_mb,
-                vram_free_mb=self._env.unified_memory_mb,
+                vram_free_mb=None,  # unified system memory: the total is not a free reading
                 supported_families=self._env.supported_families,
                 loaded_model=self._loaded_model,
                 quant_formats=MLX_QUANT_FORMATS,
@@ -298,20 +300,31 @@ class MlxSidecarWorker(_BaseWorker):
                 infotext = info.get("infotext") if isinstance(info, dict) else None
                 outputs: list[dict[str, Any]] = []
                 file_ids: list[str] = []
+                warnings: list[dict[str, Any]] = []
                 if envelope.file_store_root:
                     from PIL import Image
+
+                    from remi.jobs.runner import JobResult, register_result_outputs
 
                     files = FileStore(envelope.file_store_root)
                     try:
                         with Image.open(out_path) as image:
                             image.load()
-                            rec = files.save_output_image(image, infotext, job_id=envelope.job_id, tab=envelope.tab)
-                        file_ids.append(rec.id)
-                        outputs.append({"id": rec.id, "kind": "image", "width": rec.width, "height": rec.height, "infotext": infotext})
+                            pixels = image.copy()
+                        # Use the same save, index retry and warnings as Forge jobs.
+                        report = register_result_outputs(files, envelope.job_id, envelope.tab, JobResult(images=[pixels], infotexts=[infotext or ""], info=infotext))
+                        outputs = list(report.outputs)
+                        file_ids = [output["id"] for output in outputs]
+                        warnings = report.notes()
+                        if report.error is not None:
+                            self._finish_job("failed", job_id=envelope.job_id)
+                            return WorkerResult(job_id=envelope.job_id, status="failed", error=report.error, warnings=warnings)
                     finally:
                         files.close()
                 with self._lock:
-                    self._loaded_model = envelope.model_checkpoint or info.get("model") or self._loaded_model
+                    if self._runner is not _default_mflux_runner:
+                        # the real mflux-generate exits with the job: nothing stays loaded
+                        self._loaded_model = envelope.model_checkpoint or info.get("model") or self._loaded_model
                     self._last_heartbeat = time.time()
                 self._finish_job("completed", job_id=envelope.job_id)
                 return WorkerResult(
@@ -320,6 +333,7 @@ class MlxSidecarWorker(_BaseWorker):
                     output_file_ids=file_ids,
                     outputs=outputs,
                     infotext=infotext,
+                    warnings=warnings,
                 )
         except InterruptedError:
             return WorkerResult(job_id=envelope.job_id, status="cancelled", error="Cancelled")

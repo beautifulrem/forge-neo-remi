@@ -341,6 +341,8 @@ def _serve(data_dir: Path, launch_args: list[str]) -> None:
     """``launch.py`` (without preparing the environment) with :func:`install` applied
     before the first model load, and the tiny models in ``data_dir/models``."""
 
+    # worker children of a tiny app patch the loader too (they re-run launch.py via remi's bootstrap)
+    os.environ["REMI_TINY_ANIMA_APP"] = "1"
     sys.argv = ["launch.py", "--skip-prepare-environment", "--data-dir", str(data_dir), *launch_args]
     sys.path[:0] = [str(ROOT), str(ROOT / "modules_forge" / "packages")]
     os.chdir(ROOT)

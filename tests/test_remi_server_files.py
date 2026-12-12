@@ -716,6 +716,22 @@ def test_output_folders_are_indexed(server, tmp_path, monkeypatch):
     assert item["name"] == "a.png" and (item["width"], item["height"]) == (64, 48)
 
 
+# A clip only exists as a file (there is no PIL validation for it): Refresh indexes a real video
+# and skips a non-video file renamed to a video extension — the file's own magic decides
+def test_output_scan_indexes_videos_by_their_magic(server, tmp_path, monkeypatch):
+    from remi.server import services
+
+    folder = tmp_path / "outputs"
+    folder.mkdir()
+    (folder / "clip.mp4").write_bytes(b"\x00\x00\x00\x18ftypisom\x00\x00\x00\x01isommp41mp42" + b"\x00" * 64)
+    (folder / "renamed.mp4").write_bytes(b"plain text, not a video")
+    monkeypatch.setattr(services, "output_dirs", lambda: [str(folder)])
+    assert server.client.post("/api/v2/outputs/refresh").json() == {"added": 1}
+    assert server.client.post("/api/v2/outputs/refresh").json() == {"added": 0}
+    [item] = server.client.get("/api/v2/outputs").json()["items"]
+    assert item["name"] == "clip.mp4" and item["kind"] == "video"
+
+
 # endregion
 
 # region Networks

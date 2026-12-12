@@ -131,6 +131,8 @@ class JobEnvelope:
     file_store_root: str = ""
     gpu_id: str | None = None
     model_checkpoint: str | None = None
+    settings: dict[str, Any] = field(default_factory=dict)
+    user: str | None = None
     cancel_token: str | None = None
 
     to_dict = _to_json_dict

@@ -270,7 +270,7 @@ def _short(value: Any) -> Any:
     return value if len(text) <= 80 else text[:77] + "..."
 
 
-OUTPUT_DIR_OPTIONS = ("outdir_samples", "outdir_txt2img_samples", "outdir_img2img_samples", "outdir_extras_samples", "outdir_hires_samples", "outdir_grids", "outdir_txt2img_grids", "outdir_img2img_grids", "outdir_save")
+OUTPUT_DIR_OPTIONS = ("outdir_samples", "outdir_txt2img_samples", "outdir_img2img_samples", "outdir_extras_samples", "outdir_hires_samples", "outdir_videos", "outdir_grids", "outdir_txt2img_grids", "outdir_img2img_grids", "outdir_save")
 """the settings that name an output folder (Settings → Paths for saving)"""
 
 

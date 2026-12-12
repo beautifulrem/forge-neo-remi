@@ -195,4 +195,6 @@ def open_output_folder(body: m.OpenFolderRequest, request: Request) -> dict[str,
 def refresh_outputs(services: ServicesDep) -> dict[str, Any]:
     from remi.server.services import output_dirs
 
-    return {"added": services.files.scan_outputs(output_dirs())}
+    # the FileStore's own outputs/ too: images written there are picked up again
+    # when the job's index insert failed (the file stays recoverable, no re-run)
+    return {"added": services.files.scan_outputs([services.files.outputs_dir, *output_dirs()])}

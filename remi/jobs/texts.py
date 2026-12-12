@@ -14,7 +14,15 @@ DELETED = "deleted from the queue"
 NOT_REPLAYABLE = "not replayable: its arguments do not map to the current parameters"
 MODEL_NOT_LOADED = "the model was not loaded"
 
-JOB_TEXTS = (SERVER_STOPPED, OUT_OF_MEMORY, END_NOT_SAVED, DELETED, NOT_REPLAYABLE, MODEL_NOT_LOADED)
+# What a job ends with when its expected outputs could not be stored, and the
+# warnings a partial failure leaves. The index texts say the file is on disk
+# and name the recovery (refresh) so the user does not re-run the job.
+OUTPUT_SAVE_FAILED = "the job's output could not be saved"
+OUTPUT_INDEX_FAILED = "the job's output was saved but could not be indexed; refresh the gallery to find it"
+OUTPUT_WRITE_FAILED = "an output could not be written"
+OUTPUT_INDEX_LOST = "an output was saved but could not be indexed; refresh the gallery to find it"
+
+JOB_TEXTS = (SERVER_STOPPED, OUT_OF_MEMORY, END_NOT_SAVED, DELETED, NOT_REPLAYABLE, MODEL_NOT_LOADED, OUTPUT_SAVE_FAILED, OUTPUT_INDEX_FAILED, OUTPUT_WRITE_FAILED, OUTPUT_INDEX_LOST)
 
 # The fixed sentences a pipeline (and the stage that ended it) can end with; a stage job's own
 # failure ends it with that job's text instead.

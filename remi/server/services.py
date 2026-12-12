@@ -23,7 +23,10 @@ from remi.networks import NetworkIndex
 from remi.realtime import EventBus, PreviewEncoder, ProgressMonitor
 from remi.setting_values import OUTPUT_DIR_OPTIONS as OUTPUT_DIR_OPTIONS
 from remi.setting_values import output_dirs as output_dirs
-from remi.worker import RuntimeBridge, WorkerPool, create_default_pool
+from remi.worker import RuntimeBridge, WorkerPool, create_default_pool, parse_worker_gpus
+from remi.worker.dispatch import QueueDispatch
+from remi.worker.mlx_sidecar import MlxSidecarWorker
+from remi.worker.subprocess_worker import SubprocessWorker
 
 log = logging.getLogger(__name__)
 
@@ -82,7 +85,7 @@ class Services:
         self.chains = ChainRunner(ChainStore(self.store), self.queue, self.files, self.bus, upsampler=self._upsample_stage, upsample_identity=self._upsample_identity)
         self.bridge = RuntimeBridge(state_getter=self.state)
         use_process = (os.environ.get("REMI_WORKER_PROCESS") == "1") if self.worker_process is None else bool(self.worker_process)
-        use_gpus = (os.environ.get("REMI_WORKER_GPUS") or None) if self.worker_gpus is None else (self.worker_gpus.strip() or None)
+        use_gpus = (os.environ.get("REMI_WORKER_GPUS") or None) if self.worker_gpus is None else self.worker_gpus
         use_mlx = (os.environ.get("REMI_WORKER_MLX") == "1") if self.worker_mlx is None else bool(self.worker_mlx)
         self.workers = create_default_pool(
             worker_process=use_process,
@@ -90,6 +93,28 @@ class Services:
             enable_mlx=use_mlx,
             bridge=self.bridge,
         )
+        # out-of-process dispatch: every job when the pool is subprocess/pool,
+        # only explicit ``mlx_model`` jobs when just the sidecar is enabled
+        if self.workers.mode != "inprocess" or any(isinstance(w, MlxSidecarWorker) for w in self.workers.workers()):
+            dispatch = QueueDispatch(self.workers, self.files, self.bus)
+            self.queue.workers = dispatch
+            # active only with a real worker: a registered-but-unusable sidecar is not dispatch
+            self.workers.dispatch_active = any(isinstance(w, SubprocessWorker) for w in self.workers.workers()) or dispatch.mlx_available()
+
+            def _remote_progress() -> Any:
+                # the current remote job's own tick — not the newest across the pool
+                job_id = next(iter(self.queue.external_ids()), None)
+                return dispatch.progress(job_id) if job_id is not None else None
+
+            self.bridge._remote_progress = _remote_progress
+
+            def _remote_capabilities() -> Any:
+                for worker in self.workers.workers():
+                    if isinstance(worker, SubprocessWorker) and worker.is_alive():
+                        return worker.capabilities()
+                return None
+
+            self.bridge._remote_capabilities = _remote_capabilities
         self.queue.add_completion_hook(self._record_job_lineage)
 
     def _record_job_lineage(self, job: Any) -> None:
@@ -123,6 +148,7 @@ class Services:
         ``worker_process``/``worker_gpus``/``worker_mlx``: worker isolation,
         multi-GPU pool, and optional Apple Silicon MLX sidecar selection."""
 
+        worker_gpus = _worker_gpu_spec(worker_gpus)  # fail closed before any store opens the root
         root = Path(root)
         bus = EventBus()
         files = FileStore(root, max_upload_bytes=max_upload_bytes)
@@ -152,6 +178,8 @@ class Services:
             return
         self._started = True
         self._stop.clear()
+        if self.queue.workers is not None:
+            self.queue.workers.start()  # a restart re-arms the dispatch's stopped flag
         self.queue.start()
         try:
             moved = self.chains.reconcile()  # after start(): jobs the last process left running are interrupted now
@@ -174,7 +202,25 @@ class Services:
         self._stop.set()
         for thread in self._threads:
             thread.stop()
-        self.queue.stop()
+        stopped = self.queue.stop()
+        if self.queue.workers is not None:
+            if not stopped:
+                # interrupt the remote jobs, then stop the children so even a
+                # hung worker cannot keep a queue thread (or the DB) waiting
+                for job_id in self.queue.external_ids():
+                    try:
+                        self.queue.interrupt(job_id)
+                    except Exception:
+                        log.debug("stopping remote job %s", job_id, exc_info=True)
+                stopped = self.queue.stop(timeout=3)
+            # the dispatch marks its jobs cancelled and stops the pool: remote
+            # job threads join before any store is closed, and a straggling
+            # _ensure_started cannot spawn a fresh child behind the shutdown
+            self.queue.workers.shutdown()
+            if not stopped:
+                stopped = self.queue.stop(timeout=3)
+            if not stopped:
+                log.warning("queue threads still running after worker shutdown; close() refuses to drop the stores under them")
         self._started = False
 
     def _housekeeping_loop(self) -> None:
@@ -197,6 +243,10 @@ class Services:
                 self._housekeeping_thread.join(timeout=5.0)
             self._housekeeping_thread = None
         self.workers.shutdown()
+        if not self.queue.stop(timeout=5):
+            # a live queue thread still touches the stores: closing them under it
+            # would corrupt the DBs; refuse rather than hang forever
+            raise RuntimeError("queue threads did not stop; refusing to close the stores under them")
         self.chains.close()
         close_recipes(self.files)
         close_gallery(self.files)
@@ -247,6 +297,15 @@ class Services:
             log.exception("indexing outputs")
 
 
+def _worker_gpu_spec(value: str | None) -> str | None:
+    """The CLI/env ``--worker-gpus`` spec, strictly parsed and canonicalized:
+    a configured-but-invalid list (empty entries, non-GPU tokens) raises
+    instead of shrinking or falling back; unconfigured stays ``None``."""
+
+    spec = (os.environ.get("REMI_WORKER_GPUS") or None) if value is None else value
+    return ",".join(parse_worker_gpus(spec, strict=True)) or None
+
+
 def worker_options_from_cmd_opts(cmd_opts: Any = None) -> tuple[bool, str | None, bool]:
     """Resolve ``(worker_process, worker_gpus, worker_mlx)`` from CLI flags
     (``--worker-process``, ``--worker-gpus``, ``--worker-mlx``) with
@@ -263,12 +322,13 @@ def worker_options_from_cmd_opts(cmd_opts: Any = None) -> tuple[bool, str | None
 
     cli_process = bool(getattr(flags, "worker_process", False)) if flags is not None else False
     raw_gpus = getattr(flags, "worker_gpus", None) if flags is not None else None
-    cli_gpus = str(raw_gpus).strip() or None if raw_gpus is not None else None
     cli_mlx = bool(getattr(flags, "worker_mlx", False)) if flags is not None else False
 
     use_process = cli_process or os.environ.get("REMI_WORKER_PROCESS") == "1"
-    use_gpus = cli_gpus if cli_gpus is not None else (os.environ.get("REMI_WORKER_GPUS") or None)
+    use_gpus = _worker_gpu_spec(raw_gpus)
     use_mlx = cli_mlx or os.environ.get("REMI_WORKER_MLX") == "1"
+    if use_gpus and flags is not None and getattr(flags, "cpu", False):
+        raise ValueError("--worker-gpus cannot be combined with --cpu: a GPU worker cannot run a CPU-only server")
     return use_process, use_gpus, use_mlx
 
 
@@ -326,8 +386,9 @@ def default_services(factory: Callable[[Path], Services] | None = None) -> Servi
             if factory:
                 _default = factory(root)
             else:
-                prepare_data(root)
+                # fail closed on a bad --worker-gpus before snapshotting or migrating data
                 use_process, use_gpus, use_mlx = worker_options_from_cmd_opts()
+                prepare_data(root)
                 _default = Services.create(
                     root,
                     max_upload_bytes=configured_upload_limit,

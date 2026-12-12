@@ -434,6 +434,13 @@ def snapshot_events(services: Services) -> list[dict[str, Any]]:
             events.append({"type": "job.progress", **ref.fields(), **services.bridge.progress_snapshot()})
         except Exception:
             pass
+    elif ref is not None:  # a remote job: its last worker progress tick
+        try:
+            progress = services.queue.remote_progress(ref.job_id)
+            if progress is not None:
+                events.append({"type": "job.progress", **ref.fields(), **progress})
+        except Exception:
+            pass
     return events
 
 

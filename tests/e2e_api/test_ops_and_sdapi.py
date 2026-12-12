@@ -243,19 +243,26 @@ def test_unknown_worker_returns_404(live_server: Any) -> None:
     assert "detail" in restart_resp.json()
 
 
-def test_subprocess_worker_restart_in_preview_mode_returns_409(make_live_server: Callable[..., Any]) -> None:
+def test_subprocess_worker_restart_dispatches_and_returns_200(make_live_server: Callable[..., Any], monkeypatch: pytest.MonkeyPatch) -> None:
     server = make_live_server(worker_process=True)
     workers_resp = server.http.get("/api/v2/workers")
     assert workers_resp.status_code == 200
     workers_data = workers_resp.json()
     assert workers_data["mode"] == "subprocess"
-    assert workers_data["dispatch_active"] is False
-    assert workers_data["preview"] is True
+    assert workers_data["dispatch_active"] is True
+    assert workers_data["preview"] is False
     assert any(w["worker_id"] == "worker-0" for w in workers_data["workers"])
 
+    # stub out the restart so the test does not boot a real Forge child; the
+    # route contract under active dispatch is what is pinned here
+    worker = server.services.workers.get_worker("worker-0")
+    monkeypatch.setattr(worker, "restart", worker.status)
     restart_resp = server.http.post("/api/v2/workers/worker-0/restart")
-    assert restart_resp.status_code == 409
-    assert "preview" in restart_resp.json()["detail"].lower()
+    assert restart_resp.status_code == 200
+    restart_data = restart_resp.json()
+    assert restart_data["ok"] is True
+    assert restart_data["dispatch_active"] is True
+    assert restart_data["worker"]["worker_id"] == "worker-0"
 
 
 def test_extension_writes_disabled_access_return_403_admin_error(make_live_server: Callable[..., Any]) -> None:

@@ -1294,3 +1294,315 @@ def test_sdapi_info_carries_the_job_notes(webui, monkeypatch):
     monkeypatch.setattr(processing, "state", SimpleNamespace(job_timestamp="0"))
     info = json.loads(processing.Processed(p, []).js())
     assert info["comments"] == "ControlNet unit 1 did not run: no model\n"
+
+
+# region Output storage failures
+
+
+def test_output_failure_fails_the_job_once(webui, tmp_path, monkeypatch):
+    """Every image write fails: the job must end failed (not completed with no
+    outputs, the old probe's result), and neither generate-forever nor the
+    automatic retry may burn runs on a failure that repeats identically."""
+
+    state = FakeState()
+    executor = StubExecutor(state, count=2)
+
+    def capped(job, ctx):
+        # a wrongly requeued storage failure would loop the model: cap the runs
+        if len(executor.calls) >= 3:
+            raise RuntimeError("the job ran too many times")
+        return executor(job, ctx)
+
+    with server_app(tmp_path, state=state, executor=capped) as server:
+        settings(server.services.queue, queue_automatic_requeue_failed_task=True)
+        monkeypatch.setattr(server.services.files, "save_output_image", lambda *a, **k: (_ for _ in ()).throw(OSError("No space left on device")))
+        events = events_of(server.services)
+        created = submit(server, forever=True)
+        assert server.services.queue.wait_idle()
+        job = server.client.get(f"/api/v2/jobs/{created['job_id']}").json()
+        from remi.jobs import texts
+
+        assert job["status"] == FAILED and job["error"] == texts.OUTPUT_SAVE_FAILED and job["outputs"] == []
+        assert job["warnings"] == [{"message": texts.OUTPUT_WRITE_FAILED, "values": {}}]
+        assert len(executor.calls) == 1 and server.services.store.count(QUEUED) == 0
+        types = [event["type"] for event in events if isinstance(event, dict)]
+        assert types.count("job.failed") == 1 and "job.completed" not in types
+
+
+def test_partial_output_failure_warns_and_stops_forever(webui, tmp_path, monkeypatch):
+    """One of two images fails to write: the survivor stays a valid output, the
+    job completes with a warning, and generate-forever stops instead of looping
+    on a storage problem."""
+
+    state = FakeState()
+    executor = StubExecutor(state, count=2)
+
+    def capped(job, ctx):
+        # a wrongly requeued storage failure would loop the model: cap the runs
+        if len(executor.calls) >= 3:
+            raise RuntimeError("the job ran too many times")
+        return executor(job, ctx)
+
+    with server_app(tmp_path, state=state, executor=capped) as server:
+        files = server.services.files
+        real = files.save_output_image
+        calls: list = []
+
+        def fail_first(image, *args, **kwargs):
+            calls.append(image)
+            if len(calls) == 1:
+                raise OSError("No space left on device")
+            return real(image, *args, **kwargs)
+
+        monkeypatch.setattr(files, "save_output_image", fail_first)
+        created = submit(server, forever=True)
+        assert server.services.queue.wait_idle()
+        job = server.client.get(f"/api/v2/jobs/{created['job_id']}").json()
+        from remi.jobs import texts
+
+        assert job["status"] == COMPLETED and len(job["outputs"]) == 1
+        assert job["warnings"] == [{"message": texts.OUTPUT_WRITE_FAILED, "values": {}}]
+        assert server.client.get(f"/api/v2/files/{job['outputs'][0]['id']}").status_code == 200
+        assert not wait_until(lambda: server.services.store.count(QUEUED) > 0 or len(executor.calls) > 1, timeout=1)
+
+
+def test_output_index_failure_fails_and_refresh_recovers(webui, tmp_path, monkeypatch):
+    """The PNG is written but indexing keeps failing: the job fails with the
+    index text (which tells to refresh), the file is not written again, and a
+    fixed store + POST /outputs/refresh indexes it — without re-running."""
+
+    state = FakeState()
+    executor = StubExecutor(state)
+    with server_app(tmp_path, state=state, executor=executor) as server:
+        files = server.services.files
+
+        def locked(*args, **kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+        with monkeypatch.context() as broken:
+            broken.setattr(files, "register_output", locked)
+            created = submit(server)
+            assert server.services.queue.wait_idle()
+            job = server.client.get(f"/api/v2/jobs/{created['job_id']}").json()
+            from remi.jobs import texts
+
+            assert job["status"] == FAILED and job["error"] == texts.OUTPUT_INDEX_FAILED and job["outputs"] == []
+            assert job["warnings"] == [{"message": texts.OUTPUT_INDEX_LOST, "values": {}}]
+            written = list(files.outputs_dir.glob("*.png"))
+            assert len(written) == 1 and len(executor.calls) == 1
+        assert server.client.post("/api/v2/outputs/refresh").json() == {"added": 1}
+        [item] = server.client.get("/api/v2/outputs").json()["items"]
+        assert server.client.get(f"/api/v2/files/{item['id']}").status_code == 200
+        assert len(executor.calls) == 1
+
+
+def test_output_index_error_retries_on_the_same_file(webui, tmp_path, monkeypatch):
+    """The second ``register_output`` attempt indexes the file the first wrote:
+    no second PNG, no warning."""
+
+    state = FakeState()
+    executor = StubExecutor(state)
+    with server_app(tmp_path, state=state, executor=executor) as server:
+        files = server.services.files
+        real = files.register_output
+        calls: list[str] = []
+
+        def flaky(path, **kwargs):
+            calls.append(str(path))
+            if len(calls) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return real(path, **kwargs)
+
+        monkeypatch.setattr(files, "register_output", flaky)
+        created = submit(server)
+        assert server.services.queue.wait_idle()
+        job = server.client.get(f"/api/v2/jobs/{created['job_id']}").json()
+        assert job["status"] == COMPLETED and len(job["outputs"]) == 1 and job["warnings"] == []
+        assert calls == [calls[0], calls[0]] and len(list(files.outputs_dir.glob("*.png"))) == 1
+        assert server.client.get(f"/api/v2/files/{job['outputs'][0]['id']}").status_code == 200
+
+
+def test_output_failure_keeps_surviving_outputs(webui, tmp_path, monkeypatch):
+    """The batch image cannot be written but its grid can: the job fails (its
+    expected output is missing) yet the grid it made stays an output."""
+
+    from PIL import Image
+
+    from remi.jobs import JobResult
+
+    state = FakeState()
+    executor = StubExecutor(state)
+    grid, main = Image.new("RGB", (16, 8), (1, 2, 3)), Image.new("RGB", (16, 8), (4, 5, 6))
+
+    def with_grid(job, ctx):
+        executor(job, ctx)  # records the call and the state fields
+        return JobResult(images=[grid, main], infotexts=["grid", "main"], info="main", roles=["grid", None])
+
+    with server_app(tmp_path, state=state, executor=with_grid) as server:
+        files = server.services.files
+        real = files.save_output_image
+
+        def fail_main(image, *args, **kwargs):
+            if image is main:
+                raise OSError("No space left on device")
+            return real(image, *args, **kwargs)
+
+        monkeypatch.setattr(files, "save_output_image", fail_main)
+        created = submit(server)
+        assert server.services.queue.wait_idle()
+        job = server.client.get(f"/api/v2/jobs/{created['job_id']}").json()
+        from remi.jobs import texts
+
+        assert job["status"] == FAILED and job["error"] == texts.OUTPUT_SAVE_FAILED
+        [output] = job["outputs"]
+        assert output["role"] == "grid"
+        assert server.client.get(f"/api/v2/files/{output['id']}").status_code == 200
+
+
+def test_output_failure_with_a_video_result(webui, tmp_path, monkeypatch):
+    """The clip registered fine although the extra image could not be written:
+    an expected output exists, so the job completes with a warning."""
+
+    from PIL import Image
+
+    from remi.jobs import JobResult
+
+    state = FakeState()
+    executor = StubExecutor(state)
+    frame = Image.new("RGB", (16, 8), (9, 9, 9))
+
+    def with_clip(job, ctx):
+        executor(job, ctx)
+        video = server.services.files.outputs_dir / "clip.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+        return JobResult(images=[frame], infotexts=["frame"], info="clip", roles=["extra"], files=[str(video)])
+
+    with server_app(tmp_path, state=state, executor=with_clip) as server:
+        monkeypatch.setattr(server.services.files, "save_output_image", lambda *a, **k: (_ for _ in ()).throw(OSError("No space left on device")))
+        created = submit(server)
+        assert server.services.queue.wait_idle()
+        job = server.client.get(f"/api/v2/jobs/{created['job_id']}").json()
+        from remi.jobs import texts
+
+        assert job["status"] == COMPLETED
+        [output] = job["outputs"]
+        assert output["kind"] == "video"
+        assert job["warnings"] == [{"message": texts.OUTPUT_WRITE_FAILED, "values": {}}]
+        assert server.client.get(f"/api/v2/files/{output['id']}").status_code == 200
+
+
+def test_output_failure_for_a_gone_saved_file(webui, tmp_path, monkeypatch):
+    """``already_saved_as`` names a file that is gone: the run warns, then keeps
+    the real in-memory image by writing it as an unsaved output (no re-run)."""
+
+    from PIL import Image
+
+    from remi.jobs import JobResult
+
+    state = FakeState()
+    executor = StubExecutor(state)
+    gone = Image.new("RGB", (16, 8), (7, 7, 7))
+    gone.already_saved_as = str(tmp_path / "never-written.png")
+
+    def with_gone(job, ctx):
+        executor(job, ctx)
+        return JobResult(images=[gone], infotexts=["x"], info="x")
+
+    with server_app(tmp_path, state=state, executor=with_gone) as server:
+        created = submit(server)
+        assert server.services.queue.wait_idle()
+        job = server.client.get(f"/api/v2/jobs/{created['job_id']}").json()
+        from remi.jobs import texts
+
+        assert job["status"] == COMPLETED and len(job["outputs"]) == 1
+        assert job["warnings"] == [{"message": texts.OUTPUT_WRITE_FAILED, "values": {}}]
+        image = server.client.get(f"/api/v2/files/{job['outputs'][0]['id']}")
+        assert image.status_code == 200 and image.headers["content-type"] == "image/png"
+        assert server.services.files.get(job["outputs"][0]["id"]).path != gone.already_saved_as
+        assert len(executor.calls) == 1
+
+
+def test_output_failure_for_a_missing_file_result(webui, tmp_path, monkeypatch):
+    """A ``result.files`` path that does not exist cannot fall back to an
+    in-memory image: the job fails."""
+
+    from remi.jobs import JobResult
+
+    state = FakeState()
+    executor = StubExecutor(state)
+
+    def with_missing(job, ctx):
+        executor(job, ctx)
+        return JobResult(info="clip", files=[str(tmp_path / "never-written.mp4")])
+
+    with server_app(tmp_path, state=state, executor=with_missing) as server:
+        created = submit(server)
+        assert server.services.queue.wait_idle()
+        job = server.client.get(f"/api/v2/jobs/{created['job_id']}").json()
+        from remi.jobs import texts
+
+        assert job["status"] == FAILED and job["error"] == texts.OUTPUT_SAVE_FAILED and job["outputs"] == []
+        assert job["warnings"] == [{"message": texts.OUTPUT_WRITE_FAILED, "values": {}}]
+
+
+def test_output_failure_leaves_a_cancelled_job_cancelled(webui, tmp_path, monkeypatch):
+    """Cancellation wins over the storage report: a job interrupted while its
+    outputs could not be written ends INTERRUPTED, not FAILED."""
+
+    state = FakeState()
+    executor = StubExecutor(state, gate=threading.Event())
+    with server_app(tmp_path, state=state, executor=executor) as server:
+        monkeypatch.setattr(server.services.files, "save_output_image", lambda *a, **k: (_ for _ in ()).throw(OSError("No space left on device")))
+        job_id = submit(server)["job_id"]
+        assert server.executor.started.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{job_id}/interrupt").status_code == 200
+        assert server.services.queue.wait_idle()
+        job = server.client.get(f"/api/v2/jobs/{job_id}").json()
+        assert job["status"] == INTERRUPTED and job["outputs"] == []
+
+
+def test_no_output_failure_on_a_legitimate_empty_result(webui, tmp_path, monkeypatch):
+    """A result with no images and no files is legitimate (an extras pass that
+    only updates the info): no expected output, no failure."""
+
+    state = FakeState()
+    executor = StubExecutor(state, count=0)
+    with server_app(tmp_path, state=state, executor=executor) as server:
+        monkeypatch.setattr(server.services.files, "save_output_image", lambda *a, **k: (_ for _ in ()).throw(OSError("must not be called")))
+        created = submit(server)
+        assert server.services.queue.wait_idle()
+        job = server.client.get(f"/api/v2/jobs/{created['job_id']}").json()
+        assert job["status"] == COMPLETED and job["outputs"] == [] and job["warnings"] == []
+
+
+def test_storage_pending_jobs_are_listed_until_the_terminal_write_lands(server, monkeypatch):
+    """A store outage during the terminal ``finish`` shows up on
+    ``GET /api/v2/queue/storage`` — and only there, since ``GET /queue`` keeps
+    its exact legacy ``{size, paused, running}`` shape — then recovers once the
+    store writes again."""
+
+    queue = server.services.queue
+    store = server.services.store
+    original = store.finish
+    recover = threading.Event()
+
+    def finish(*args, **kwargs):
+        if not recover.is_set():
+            raise sqlite3.OperationalError("test outage")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(store, "finish", finish)
+    monkeypatch.setattr(queue, "RETRY_DELAY", 0.03)
+    try:
+        job_id = submit(server)["job_id"]
+        assert wait_until(lambda: server.client.get("/api/v2/queue/storage").json() == [job_id])
+        assert set(server.client.get("/api/v2/queue").json()) == {"size", "paused", "running"}
+    finally:
+        recover.set()
+    assert queue.wait_idle()
+    assert server.client.get("/api/v2/queue/storage").json() == []
+    assert store.get(job_id).status == COMPLETED
+
+
+# endregion

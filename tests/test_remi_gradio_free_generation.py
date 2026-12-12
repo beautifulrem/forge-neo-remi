@@ -31,6 +31,7 @@ import time
 from pathlib import Path
 
 import httpx
+import psutil
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,8 +66,12 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
+@pytest.fixture(scope="module", params=[False, True])
+def server(tmp_path_factory, request):
+    """The tiny server, in-process and (``--worker-process``) with the real
+    Forge worker subprocess: the job must run in the other process either way."""
+
+    worker_process = bool(request.param)
     folder = tmp_path_factory.mktemp("gradio-free")
     data = folder / "data"
     data.mkdir()
@@ -78,10 +83,13 @@ def server(tmp_path_factory):
     port = _free_port()
     env = {**os.environ, "REMI_GRADIO_ATTEMPTS": str(attempts), "REMI_SKIP_WEBUI_BUILD": "1", "SD_WEBUI_RESTARTING": "1", "YOLO_OFFLINE": "1", "PYTHONUNBUFFERED": "1"}
     command = [sys.executable, "-X", "importtime", "-W", "ignore", "-c", BLOCKER, str(ROOT / "tools" / "tiny_anima.py"), "serve", "--data-dir", str(data), "--port", str(port), "--cpu", "--api", "--skip-torch-cuda-test"]
+    if worker_process:
+        command.append("--worker-process")
     with log.open("w", encoding="utf-8") as output:
         process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT)
     # trust_env=False: a proxy from the environment must not see a loopback request
     client = httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=60)
+    worker_pid: int | None = None
     try:
         deadline = time.monotonic() + 900
         while True:
@@ -95,8 +103,14 @@ def server(tmp_path_factory):
             if time.monotonic() > deadline:
                 pytest.fail("the server did not start:\n" + _tail(log))
             time.sleep(1)
-        yield {"client": client, "log": log, "attempts": attempts}
+        yield {"client": client, "log": log, "attempts": attempts, "process": process, "worker_process": worker_process}
     finally:
+        if worker_process:
+            try:
+                status = client.get("/api/v2/workers", timeout=10).json()
+                worker_pid = next((w["pid"] for w in status.get("workers", []) if w.get("pid")), None)
+            except Exception:
+                worker_pid = None
         client.close()
         process.terminate()
         try:
@@ -104,6 +118,15 @@ def server(tmp_path_factory):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+        if worker_pid is not None:
+            # the worker child must not outlive the server
+            gone = time.monotonic() + 30
+            while time.monotonic() < gone:
+                if not psutil.pid_exists(worker_pid):
+                    break
+                time.sleep(0.25)
+            else:
+                pytest.fail(f"worker child {worker_pid} survived the server")
 
 
 def _tail(log: Path) -> str:
@@ -148,6 +171,15 @@ def test_a_txt2img_job_generates_through_the_real_server(server):
     assert len(image.convert("RGB").getcolors(1 << 24)) > 16
     infotext = output.get("infotext") or job.get("infotext") or ""
     assert "Steps: 4" in infotext and "Seed: 1234" in infotext and "tiny-anima" in infotext, infotext
+    # "tiny-anima" is a prefix of "tiny-anima-refiner": the job must name the base model, not just a shared prefix
+    assert "tiny-anima-refiner" not in infotext, infotext
+    if server["worker_process"]:
+        # --worker-process: the job ran in a worker child, not this server
+        status = client.get("/api/v2/workers").json()
+        assert status["mode"] == "subprocess" and status["dispatch_active"] is True, status
+        worker = status["workers"][0]
+        assert worker["jobs_completed"] >= 1, worker
+        assert worker["pid"] not in (None, server["process"].pid, os.getpid()), worker
 
 
 def test_no_gradio_module_was_imported_or_tried(server):
@@ -156,4 +188,60 @@ def test_no_gradio_module_was_imported_or_tried(server):
     imported = [line.rsplit("|", 1)[-1].strip() for line in server["log"].read_text(encoding="utf-8", errors="replace").splitlines() if line.startswith("import time:")]
     assert len(imported) > 1000  # -X importtime recorded the whole start and the job
     assert [name for name in imported if name.partition(".")[0] in GRADIO] == []
-    assert {"fastapi", "uvicorn", "torch", "remi.server.app", "backend.diffusion_engine.anima"} <= set(imported)
+    # with --worker-process the model (and the Anima engine) load in the child
+    expected = {"fastapi", "uvicorn", "torch", "remi.server.app"}
+    if not server["worker_process"]:
+        expected.add("backend.diffusion_engine.anima")
+    assert expected <= set(imported)
+
+
+def test_the_worker_child_loads_the_model_each_job_asked_for(server):
+    """``--worker-process``: after ``PATCH /api/v2/options`` selects another
+    checkpoint, the next job's child loads *that* model — the same seed then
+    produces the other model's pixels, and switching the option back
+    reproduces the base model's exactly. Under ``--worker-process`` the child
+    does it without a restart (same PID); in-process applies the option too."""
+
+    from PIL import Image
+
+    client = server["client"]
+
+    def run() -> tuple[bytes, str]:
+        created = client.post("/api/v2/jobs", json={"tab": "txt2img", "core": CORE, "scripts": SCRIPTS})
+        assert created.status_code in (200, 201, 202), created.text
+        job_id = created.json()["job_id"]
+        deadline = time.monotonic() + 600
+        while True:
+            job = client.get(f"/api/v2/jobs/{job_id}").json()
+            if job["status"] not in ("queued", "running"):
+                break
+            assert time.monotonic() < deadline, job
+            time.sleep(0.5)
+        assert job["status"] == "completed", (job, _tail(server["log"]))
+        output = job["outputs"][0]
+        png = client.get(f"/api/v2/files/{output['id']}")
+        assert png.status_code == 200 and png.content[:8] == b"\x89PNG\r\n\x1a\n"
+        pixels = Image.open(io.BytesIO(png.content)).convert("RGB").tobytes()
+        return pixels, output.get("infotext") or job.get("infotext") or ""
+
+    base_pixels, base_info = run()
+    assert "tiny-anima-refiner" not in base_info, base_info
+    worker_pid = next((w["pid"] for w in client.get("/api/v2/workers").json().get("workers", []) if w.get("pid")), None)
+    if server["worker_process"]:
+        assert worker_pid is not None
+
+    patched = client.patch("/api/v2/options", json={"sd_model_checkpoint": "tiny-anima-refiner.safetensors"})
+    assert patched.status_code == 200, patched.text
+    refiner_pixels, refiner_info = run()
+    assert "tiny-anima-refiner" in refiner_info, refiner_info  # the job switched the child's model, not ran the boot one
+    assert refiner_pixels != base_pixels  # same seed, another model: other pixels
+
+    back = client.patch("/api/v2/options", json={"sd_model_checkpoint": "tiny-anima.safetensors"})
+    assert back.status_code == 200, back.text
+    base2_pixels, base2_info = run()
+    assert "tiny-anima-refiner" not in base2_info, base2_info
+    assert base2_pixels == base_pixels  # deterministic: same seed, same model, same pixels
+
+    same_pid = next((w["pid"] for w in client.get("/api/v2/workers").json().get("workers", []) if w.get("pid")), None)
+    if server["worker_process"]:
+        assert same_pid == worker_pid  # no restart: the child switched models in place

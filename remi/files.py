@@ -53,6 +53,7 @@ MAX_UPLOAD_PIXELS = 2 * 89_478_485
 else lifted ``Image.MAX_IMAGE_PIXELS`` for the process (X/Y/Z plot does)"""
 MAX_UPLOAD_FRAMES = 2_000
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif", ".jxl", ".tif", ".tiff")
+VIDEO_EXTENSIONS = (".mp4", ".webm", ".avi", ".mov", ".mkv")
 TEXT_EXTENSIONS = (".txt", ".csv", ".json", ".yaml", ".yml", ".cube")  # .cube: 3D LUTs (Post Processing Suite)
 
 
@@ -60,6 +61,16 @@ class FileError(DomainError, ValueError):
     """A rejected upload; ``status`` is the HTTP status to answer with."""
 
     status = 400
+
+
+class OutputIndexError(Exception):
+    """``save_output_image`` wrote the file but ``register_output`` failed;
+    ``path`` is the written file, so the caller can retry the index without
+    saving it again."""
+
+    def __init__(self, path: str | os.PathLike) -> None:
+        self.path = path
+        super().__init__("Output saved but not indexed")
 
 
 @dataclass(frozen=True)
@@ -189,6 +200,9 @@ class FileStore(SqliteStore):
         self.thumbs_dir = self.root / "thumbs"
         self._max_upload = max_upload_bytes
         self._files_rev = 0
+        self._single_output_inserts = 0
+        """``_files_rev`` bumps that were a single output insert (``_insert``) —
+        when a delta of both counters matches, only single output inserts happened."""
         self._open_db(self.root / "files.db")
         self._ensure_schema()
 
@@ -257,6 +271,8 @@ class FileStore(SqliteStore):
                 (record.id, record.kind, record.path, record.name, record.mime, record.size, record.width, record.height, record.created, record.job_id, record.tab, record.infotext, sha256),
             )
             self._files_rev += 1
+            if record.kind == "output":
+                self._single_output_inserts += 1
         return record
 
     def _by_path(self, kind: str, path: str) -> FileRecord | None:
@@ -612,7 +628,10 @@ class FileStore(SqliteStore):
         finally:
             if converted is not None:
                 converted.close()
-        return self.register_output(path, infotext=infotext, width=image.width, height=image.height, **fields)
+        try:
+            return self.register_output(path, infotext=infotext, width=image.width, height=image.height, **fields)
+        except Exception as error:
+            raise OutputIndexError(path) from error
 
     def list_outputs(self, *, cursor: str | None = None, limit: int = 50, query: str | None = None, tab: str | None = None) -> tuple[list[FileRecord], str | None, int]:
         """Newest first: ``(records, next_cursor, total)``; ``query`` terms
@@ -726,12 +745,19 @@ class FileStore(SqliteStore):
                 continue
             infotext = width = height = None
             try:
-                with Image.open(real) as image:
-                    width, height = image.size
-                    infotext, _ = images.read_info_from_image(image)
-                if infotext is not None:
-                    infotext = utf8_text(clip_infotext(infotext))
-                record = self._new_output(real, None, None, infotext, width, height, None)
+                if os.path.splitext(real)[1].lower() in VIDEO_EXTENSIONS:
+                    # no PIL validation: the file's own magic must say it is a video
+                    sniffed = sniff(_read_head(real), real)
+                    if sniffed is None or sniffed.kind != "video":
+                        continue
+                    record = self._new_output(real, None, None, None, None, None, None)
+                else:
+                    with Image.open(real) as image:
+                        width, height = image.size
+                        infotext, _ = images.read_info_from_image(image)
+                    if infotext is not None:
+                        infotext = utf8_text(clip_infotext(infotext))
+                    record = self._new_output(real, None, None, infotext, width, height, None)
             except Exception:
                 log.debug("not indexing %r", real, exc_info=True)
                 continue
@@ -857,8 +883,8 @@ def _overwritten(record: FileRecord, job_id: str | None) -> bool:
 
 
 def _walk_images_under(directories: Iterable[str | os.PathLike]) -> Iterator[tuple[str, str]]:
-    """The ``(image_path, real_directory)`` pairs below ``directories``, each
-    folder walked once and symlinks skipped."""
+    """The ``(image_or_video_path, real_directory)`` pairs below ``directories``,
+    each folder walked once and symlinks skipped."""
 
     seen: set[tuple[int, int]] = set()
 
@@ -882,7 +908,7 @@ def _walk_images_under(directories: Iterable[str | os.PathLike]) -> Iterator[tup
         for current, dirs, files in os.walk(real):
             dirs[:] = [name for name in dirs if first_visit(os.path.join(current, name))]
             for name in files:
-                if name.lower().endswith(IMAGE_EXTENSIONS):
+                if name.lower().endswith(IMAGE_EXTENSIONS + VIDEO_EXTENSIONS):
                     candidate = os.path.join(current, name)
                     if not os.path.islink(candidate):
                         yield candidate, real

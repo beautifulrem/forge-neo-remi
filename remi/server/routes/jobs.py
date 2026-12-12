@@ -19,7 +19,7 @@ router = APIRouter()
 ERRORS: Responses = error_responses(404, 409)
 
 
-def job_json(job: Job, *, detail: bool = False, running: JobRef | None = None, progress: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
+def job_json(job: Job, *, detail: bool = False, running: JobRef | None = None, progress: Callable[[], dict[str, Any]] | None = None, remote_progress: Callable[[str], dict[str, Any] | None] | None = None) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": job.id,
         "seq": job.seq,
@@ -45,8 +45,11 @@ def job_json(job: Job, *, detail: bool = False, running: JobRef | None = None, p
         "warnings": job.meta.get("warnings") or [],
     }
     # only the job the progress state belongs to: a claimed job waiting for the lock (or
-    # not begun yet) would show the previous task's numbers
-    if running is not None and running.begun and running.job_id == job.id and job.status == RUNNING:
+    # not begun yet) would show the previous task's numbers; a remote job's tick is
+    # keyed by its own id — never the pool's newest
+    if job.status == RUNNING and remote_progress is not None and (tick := remote_progress(job.id)) is not None:
+        data["progress"] = tick
+    elif running is not None and running.job_id == job.id and job.status == RUNNING and running.begun:
         if progress is not None:
             data["progress"] = progress()
         else:
@@ -91,7 +94,16 @@ def create_job(
         ),
     ] = None,
 ) -> dict[str, Any]:
-    submission = Submission(body.tab, body.core, body.scripts, priority=body.priority, repeat=body.repeat, forever=body.forever, upscale_from=body.upscale_from)
+    submission = Submission(
+        body.tab,
+        body.core,
+        body.scripts,
+        priority=body.priority,
+        repeat=body.repeat,
+        forever=body.forever,
+        upscale_from=body.upscale_from,
+        meta={"mlx_model": body.mlx_model} if body.mlx_model is not None else None,
+    )
     jobs = services.queue.submit(submission, user=user, key=idempotency_key)
     return {"job_id": jobs[0].id, "job_ids": [job.id for job in jobs], "seq": jobs[0].seq}
 
@@ -107,13 +119,13 @@ def list_jobs(
     tab: m.FormTab | None = None,
 ) -> dict[str, Any]:
     jobs, next_cursor, total = services.store.history(cursor=cursor, limit=limit, status=status, query=q, starred=starred, tab=tab)
-    items = with_missing_outputs([job_json(job, running=services.queue.current_ref(), progress=services.bridge.progress_snapshot) for job in jobs], services.files)
+    items = with_missing_outputs([job_json(job, running=services.queue.current_ref(), progress=services.bridge.progress_snapshot, remote_progress=services.queue.remote_progress) for job in jobs], services.files)
     return {"items": items, "next_cursor": next_cursor, "total": total}
 
 
 @router.get("/jobs/{job_id}", response_model=m.JobDetail, responses=ERRORS, summary="One job with its parameters")
 def get_job(job_id: str, services: ServicesDep) -> Any:
-    payload = with_missing_outputs([job_json(services.queue.get(job_id), detail=True, running=services.queue.current_ref(), progress=services.bridge.progress_snapshot)], services.files)[0]
+    payload = with_missing_outputs([job_json(services.queue.get(job_id), detail=True, running=services.queue.current_ref(), progress=services.bridge.progress_snapshot, remote_progress=services.queue.remote_progress)], services.files)[0]
     return deep_json_response(payload)
 
 
@@ -148,6 +160,11 @@ def retry_job(job_id: str, services: ServicesDep, user: UserDep) -> dict[str, An
 @router.get("/queue", response_model=m.QueueStatus, summary="Queue state")
 def queue_status(services: ServicesDep) -> dict[str, Any]:
     return services.queue.status()
+
+
+@router.get("/queue/storage", response_model=list[str], summary="Job ids whose outcome is still being persisted after a store failure")
+def queue_storage(services: ServicesDep) -> list[str]:
+    return services.queue.storage_pending()
 
 
 @router.get("/queue/items", response_model=list[m.Job], summary="Queued jobs in run order")

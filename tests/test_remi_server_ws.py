@@ -89,6 +89,26 @@ def test_progress_monitor_skips_the_finishing_state():
     assert len(seen) == 2 and (seen[-1]["job_id"], seen[-1]["step"]) == ("j2", 1)
 
 
+def test_progress_at_job_begin_does_not_inherit_the_previous_sampler(webui, monkeypatch):
+    """``State.begin`` must reset ``sampling_steps`` too: a job's first tick
+    used to publish the *previous* sampler's step total (observed live: a new
+    100-step job reported ``steps: 4`` until the sampler set its own)."""
+
+    from modules import shared, shared_state
+    from remi.core.job import JobContext, job_state
+
+    state = shared_state.State()
+    monkeypatch.setattr(shared, "state", state)
+    bus = EventBus()
+    seen = recorder(bus)
+    monitor = ProgressMonitor(bus, lambda: JobRef("next", 2, "txt2img"), state=lambda: state)
+    state.sampling_step = state.sampling_steps = 4
+    with job_state(JobContext(id_task="task(remi-next)", on_begin=lambda: monitor.tick(None))):
+        state.job_count, state.sampling_step, state.sampling_steps = 1, 1, 100
+        monitor.tick(None)
+    assert [(e["job_id"], e["step"], e["steps"]) for e in seen] == [("next", 0, 0), ("next", 1, 100)]
+
+
 def test_preview_encoder_sends_only_the_newest_frame_in_the_configured_format():
     bus, state = EventBus(), FakeState()
     seen = recorder(bus)

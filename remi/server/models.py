@@ -326,6 +326,7 @@ class JobRequest(FiniteModel):
     repeat: int = Field(1, ge=1, le=100)
     forever: bool = False
     upscale_from: str | None = Field(None, description="txt2img only: Hires. fix this image (an output or upload id) instead of generating the first pass (A1111's ✨ button). Hires. fix is turned on and the size is the image's; the settings txt2img_upscale_single_batch and txt2img_upscale_same_seed apply")
+    mlx_model: Literal["schnell", "dev"] | None = Field(None, description="explicit opt-in to the Apple Silicon MLX sidecar worker (--worker-mlx): the mflux model to run. Only basic txt2img fields (prompt/width/height/steps/seed) are accepted; 409 when the sidecar is not enabled or unavailable")
 
 
 class JobCreated(Model):

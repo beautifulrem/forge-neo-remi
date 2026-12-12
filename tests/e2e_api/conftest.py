@@ -289,7 +289,7 @@ def make_live_server(webui_env: Any, tmp_path: Path) -> Iterator[Callable[..., O
         realtime: bool = True,
         housekeeping: bool = False,
         worker_process: bool | None = False,
-        worker_gpus: str | None = "",
+        worker_gpus: str | None = None,
         worker_mlx: bool | None = False,
         auth: Auth | None = None,
         sdapi: bool = True,

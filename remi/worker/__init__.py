@@ -3,6 +3,7 @@ subprocess worker, local multi-GPU worker pool, and optional Apple Silicon
 MLX / ``mflux`` sidecar adapter."""
 
 from remi.worker.bridge import RuntimeBridge
+from remi.worker.dispatch import QueueDispatch
 from remi.worker.mlx_sidecar import MlxEnvironment, MlxSidecarWorker, detect_mlx_environment
 from remi.worker.pool import InProcessWorker, WorkerPool, create_default_pool, parse_worker_gpus
 from remi.worker.protocol import (
@@ -27,6 +28,7 @@ __all__ = [
     "MlxEnvironment",
     "MlxSidecarWorker",
     "PreviewChunk",
+    "QueueDispatch",
     "RuntimeBridge",
     "SubprocessWorker",
     "WorkerCapabilities",

@@ -30,32 +30,40 @@ from remi.worker.protocol import (
     WorkerState,
     _BaseWorker,
 )
-from remi.worker.subprocess_worker import SubprocessWorker
+from remi.worker.subprocess_worker import FORGE_STARTUP_TIMEOUT, SubprocessWorker, forge_launch_args
 
 log = logging.getLogger(__name__)
 
 
-GPU_ID_RE = re.compile(r"\d+|(?:GPU|MIG)-[0-9A-Fa-f-]+")
-"""what ``CUDA_VISIBLE_DEVICES`` takes: an index or a GPU / MIG UUID"""
+GPU_ID_RE = re.compile(r"[0-9]+|(?:GPU|MIG)-(?=[0-9A-Fa-f-]*[0-9A-Fa-f])[0-9A-Fa-f-]+")
+"""what ``CUDA_VISIBLE_DEVICES`` takes: an ASCII index or a GPU / MIG UUID
+(the UUID part needs at least one hex digit — ``GPU--`` is not a UUID)"""
 
 
-def parse_worker_gpus(spec: str | Sequence[str | int] | None) -> list[str]:
+def parse_worker_gpus(spec: str | Sequence[str | int] | None, *, strict: bool = False) -> list[str]:
     """Parse ``"0,1"`` or ``[0, 1]`` into deduplicated GPU id strings. A
     token that is no GPU id is left out with a warning (it would name a
-    worker and go into ``CUDA_VISIBLE_DEVICES`` and ``--gpu`` as it is)."""
+    worker and go into ``CUDA_VISIBLE_DEVICES`` and ``--gpu`` as it is) —
+    or, ``strict``, refuses the whole list: ``--worker-gpus`` must not
+    silently shrink or fall back in-process. Decimal indices normalize
+    leading zeros before dedupe (``"0,00"`` is one worker)."""
 
     if spec is None:
         return []
-    if isinstance(spec, str):
-        raw = [part.strip() for part in spec.split(",") if part.strip()]
-    else:
-        raw = [str(item).strip() for item in spec if str(item).strip()]
+    raw = [str(part).strip() for part in (spec.split(",") if isinstance(spec, str) else spec)]
+    if strict and (not raw or not all(raw)):
+        raise ValueError("invalid --worker-gpus: expected a non-empty list of GPU indices or UUIDs")
     ids = []
-    for token in dict.fromkeys(raw):
-        if GPU_ID_RE.fullmatch(token):
-            ids.append(token)
-        else:
+    for token in dict.fromkeys(filter(None, raw)):
+        if token.isascii() and token.isdigit():
+            token = str(int(token))
+        if not GPU_ID_RE.fullmatch(token):
+            if strict:
+                raise ValueError(f"invalid --worker-gpus token {token!r}: expected a GPU index or UUID")
             log.warning("ignoring worker GPU %r: not a GPU index or UUID", token)
+            continue
+        if token not in ids:
+            ids.append(token)
     return ids
 
 
@@ -354,17 +362,20 @@ def create_default_pool(
     enable_mlx: bool = False,
     bridge: RuntimeBridge | None = None,
 ) -> WorkerPool:
-    """Create the server's worker pool according to launch configuration."""
+    """Create the server's worker pool according to launch configuration.
+    Forge children get the whitelisted launch flags and the longer Forge
+    startup timeout; they boot lazily on the first dispatched job."""
 
-    gpus = parse_worker_gpus(worker_gpus)
+    gpus = parse_worker_gpus(worker_gpus, strict=True)
+    forge_args = forge_launch_args() if (gpus or worker_process) else None
     workers: list[WorkerProtocol] = []
     if gpus:
         mode = "pool"
         for gpu in gpus:
-            workers.append(SubprocessWorker(worker_id=f"worker-gpu-{gpu}", gpu_id=gpu))
+            workers.append(SubprocessWorker(worker_id=f"worker-gpu-{gpu}", gpu_id=gpu, startup_timeout=FORGE_STARTUP_TIMEOUT, forge_args=forge_args))
     elif worker_process:
         mode = "subprocess"
-        workers.append(SubprocessWorker(worker_id="worker-0"))
+        workers.append(SubprocessWorker(worker_id="worker-0", startup_timeout=FORGE_STARTUP_TIMEOUT, forge_args=forge_args))
     else:
         mode = "inprocess"
         workers.append(InProcessWorker(worker_id="worker-inprocess", bridge=bridge))

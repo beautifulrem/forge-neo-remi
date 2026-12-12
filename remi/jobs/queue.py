@@ -24,14 +24,17 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Generator
-from dataclasses import dataclass, replace
-from typing import Any, Generic, TypeVar
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
+
+if TYPE_CHECKING:
+    from remi.worker.dispatch import QueueDispatch
 
 import remi.jobs.completion as completion
 from remi.core import JobContext
 from remi.files import FileStore
-from remi.jobs.runner import Executor, JobResult, register_result_outputs, run_job, run_on_main_thread
-from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, QUEUED, RUNNING, Job, JobError, JobStore
+from remi.jobs.runner import Executor, JobResult, RegisteredOutputs, register_result_outputs, run_job, run_on_main_thread
+from remi.jobs.store import CANCELLED, COMPLETED, FAILED, FINISHED, INTERRUPTED, QUEUED, RUNNING, Job, JobError, JobStore
 from remi.jobs.texts import DELETED, END_NOT_SAVED, MODEL_NOT_LOADED, OUT_OF_MEMORY
 from remi.realtime import EventBus, JobRef
 from remi.ui.sentence import Sentence
@@ -288,6 +291,25 @@ def _summary(core: dict[str, Any], tab: str) -> str:
     return " ".join(text.split())[:200]
 
 
+@dataclass
+class _Terminal:
+    """The outcome :meth:`JobQueue._run` decided; :meth:`JobQueue._step`
+    persists it and publishes its events outside the generation lock."""
+
+    status: str
+    outputs: list[dict[str, Any]] = field(default_factory=list)
+    infotext: str | None = None
+    error: str | None = None
+    errors: list[dict[str, Any]] | None = None
+    warnings: list[dict[str, Any]] = field(default_factory=list)
+    failed: bool = False
+    """emit ``job.failed`` rather than ``job.completed`` (a failure cancelled while it settled still does)"""
+    retry: bool = False
+    """eligible for ``queue_automatic_requeue_failed_task``"""
+    repeat: bool = False
+    """generate-forever: queue the next copy when the status stays ``completed``"""
+
+
 class JobQueue:
     RETRY_DELAY = 2.0
     """Seconds the worker waits after its store failed before it asks again."""
@@ -322,6 +344,10 @@ class JobQueue:
         self._cv = threading.Condition()
         self._claimed: Job | None = None
         """taken from the queue (maybe still waiting for the lock)"""
+        self._external: dict[str, Job] = {}
+        """claimed jobs running on a pool worker (``workers``) rather than here"""
+        self.workers: QueueDispatch | None = None
+        """out-of-process dispatch (``--worker-*``); ``None`` runs everything in-process"""
         self._current: Job | None = None
         self._done_lock = threading.Lock()
         """holding the lock, generating"""
@@ -332,10 +358,14 @@ class JobQueue:
         """interrupts that stop after the current image (``interrupt_after_current``)"""
         self._cancelled: set[str] = set()
         self._skips: set[str] = set()
+        self._settling: set[str] = set()
+        """jobs whose outcome is still being persisted after a store failure"""
         self._holds = 0
         self._paused = store.get_meta("paused") == "1"
         self._stopping = False
         self._thread: threading.Thread | None = None
+        self._threads: list[threading.Thread] = []
+        """worker loops (``_thread`` plus one more per extra worker-pool slot)"""
         self._loading_model: str | None = None
         self._completion_hooks: list[Callable[[Job], None]] = []
         self._start_hooks: list[Callable[[Job], None]] = []
@@ -405,15 +435,20 @@ class JobQueue:
     def start(self) -> None:
         self.apply_retention(force=True)
         with self._cv:
-            if self._thread is not None and self._thread.is_alive():
+            if any(thread.is_alive() for thread in self._threads):
                 return
             recovered = self.store.recover()
             if recovered:
                 log.info("Marked %d job(s) interrupted by the last shutdown", recovered)
             self._stopping = False
             self._register_pending()
-            self._thread = threading.Thread(target=self._loop, name="remi-jobs", daemon=True)
-            self._thread.start()
+            width = self.workers.width if self.workers is not None else 1
+            self._threads = []
+            for index in range(max(1, width)):
+                thread = threading.Thread(target=self._loop, name="remi-jobs" if index == 0 else f"remi-jobs-{index}", daemon=True)
+                self._threads.append(thread)
+                thread.start()
+            self._thread = self._threads[0]
 
     def stop(self, timeout: float | None = 5, *, interrupt: bool = False) -> bool:
         """Stop the worker after the running job (``interrupt``: interrupt
@@ -424,12 +459,16 @@ class JobQueue:
             self._stopping = True
             self._cv.notify_all()
             job = self._claimed
-        if interrupt and job is not None:
-            self._signal(job.id, self._interrupted)
-        stopped = True
-        if self._thread is not None:
-            self._thread.join(timeout)
-            stopped = not self._thread.is_alive()
+            remote = list(self._external)
+        if interrupt:
+            if job is not None:
+                self._signal(job.id, self._interrupted)
+            for job_id in remote:
+                self._signal(job_id, self._interrupted)
+        deadline = None if timeout is None else time.monotonic() + timeout
+        for thread in self._threads:
+            thread.join(None if deadline is None else max(0.0, deadline - time.monotonic()))
+        stopped = not any(thread.is_alive() for thread in self._threads)
         # The process-wide progress registry mirrors a running queue: start() registers them again
         for queued in self.store.queued():
             self._pending_done(queued)
@@ -442,7 +481,7 @@ class JobQueue:
 
         with self._cv:
             self._holds += 1
-            while self._claimed is not None:
+            while self._claimed is not None or self._external:
                 self._cv.wait()
         try:
             yield
@@ -455,7 +494,7 @@ class JobQueue:
         """Until nothing runs and nothing runnable is queued (tests)."""
 
         with self._cv:
-            return bool(self._cv.wait_for(lambda: self._claimed is None and (self._paused or self._holds or self.store.count(QUEUED) == 0), timeout))
+            return bool(self._cv.wait_for(lambda: self._claimed is None and not self._external and not self._settling and (self._paused or self._holds or self.store.count(QUEUED) == 0), timeout))
 
     # endregion
 
@@ -467,21 +506,39 @@ class JobQueue:
 
     @property
     def current(self) -> Job | None:
-        return self._current
+        with self._cv:
+            return self._current or next(iter(self._external.values()), None)
 
     @property
     def busy(self) -> bool:
         """A job is running or waiting for the generation lock."""
 
-        return self._claimed is not None
+        return self._claimed is not None or bool(self._external)
 
     def current_ref(self) -> JobRef | None:
-        job = self._current
-        return JobRef(job.id, job.seq, job.tab, self._begun) if job is not None else None
+        """The job progress is about; a remote one reports ``begun=False`` so
+        callers take its per-job worker progress instead of the local state's."""
+
+        job = self.current
+        if job is None:
+            return None
+        with self._cv:
+            begun = self._begun and self._current is job
+        return JobRef(job.id, job.seq, job.tab, begun)
 
     def status(self) -> dict[str, Any]:
-        job = self._current
-        return {"size": self.store.count(QUEUED), "paused": self._paused, "running": job.id if job else None}
+        job = self.current
+        out: dict[str, Any] = {"size": self.store.count(QUEUED), "paused": self._paused, "running": job.id if job else None}
+        pending = self.storage_pending()
+        if pending:
+            out["storage_pending"] = pending
+        return out
+
+    def storage_pending(self) -> list[str]:
+        """Job ids whose outcome is still being persisted after a store failure."""
+
+        with self._cv:
+            return sorted(self._settling)
 
     # endregion
 
@@ -496,17 +553,32 @@ class JobQueue:
         parameters with the same key raise :class:`JobError` (409). A refused
         submission is not remembered."""
 
-        if key is None:
-            return self._submit(submission, user=user)
-        # its own lock (recent.lock), not ``_cv``: the worker claims jobs under ``_cv`` while this one validates
-        _, jobs = self.recent.run(
-            user,
-            key,
-            None,
-            lambda: self._submit(submission, user=user),
-            on_conflict=lambda: JobError(Sentence("Idempotency-Key was already used with different parameters"), status=409),
-            digest=submission_digest(submission),
-        )
+        # ``_cv`` spans the insert (``recent.run``'s create records its key before any
+        # notification can fail) and the announcements: the worker claims under it, so
+        # no job can start — and emit job.started — before its job.queued went out.
+        with self._cv:
+            if key is None:
+                jobs = self._submit(submission, user=user)
+            else:
+                replayed, jobs = self.recent.run(
+                    user,
+                    key,
+                    None,
+                    lambda: self._submit(submission, user=user),
+                    on_conflict=lambda: JobError(Sentence("Idempotency-Key was already used with different parameters"), status=409),
+                    digest=submission_digest(submission),
+                )
+                if replayed:  # announced and marked pending when first submitted
+                    return jobs
+            try:
+                for job in jobs:  # a lost announcement cannot reject the committed batch
+                    try:
+                        self._enqueued(job)
+                    except Exception:
+                        log.exception("announcing job %s", job.id)
+            finally:
+                self._cv.notify_all()
+        self._changed()
         return jobs
 
     def _submit(self, submission: Submission, *, user: str | None) -> list[Job]:
@@ -519,21 +591,74 @@ class JobQueue:
             raise ValidationError([ParamError(Sentence("repeat is between 1 and {{maximum}}", maximum=MAX_REPEAT))])
         core, scripts = self._checked(submission.tab, submission.core, submission.scripts)
         meta = dict(submission.meta) if submission.meta else None
+        self._check_mlx(submission, meta)
         if submission.upscale_from is not None:
             self._check_upscale_source(submission.tab, submission.upscale_from)
             meta = {**(meta or {}), "upscale_from": submission.upscale_from}
         layout = self.hash_layout(submission.tab)
-        jobs = [self.store.add(submission.tab, core, scripts, priority=submission.priority, layout_hash=layout, schema_version=SCHEMA_VERSION, summary=_summary(core, submission.tab), forever=submission.forever, user=user, meta=meta) for _ in range(submission.repeat)]
-        for job in jobs:
-            self._enqueued(job)
-        self._changed()
-        return jobs
+        template = Job(
+            id="",
+            seq=0,
+            tab=submission.tab,
+            core=core,
+            scripts=scripts,
+            layout_hash=layout,
+            schema_version=SCHEMA_VERSION,
+            priority=int(submission.priority),
+            status=QUEUED,
+            created=time.time(),
+            summary=_summary(core, submission.tab),
+            forever=submission.forever,
+            user=user,
+            meta=meta or {},
+        )
+        return self.store.add_many(template, submission.repeat)
 
     def _checked(self, tab: str, core: Any, scripts: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         """Validated values as the job keeps them (:data:`Validator`)."""
 
         kept = self.validate(tab, core, scripts)
         return kept if kept is not None else (core or {}, scripts or {})
+
+    def _check_mlx(self, submission: Submission, meta: dict[str, Any] | None) -> None:
+        """An ``mlx_model`` submission is an explicit opt-in to the MLX sidecar:
+        only the fields mflux maps honestly pass; anything unsupported is
+        refused rather than silently dropped, and a missing/unavailable
+        sidecar is a 409 — never a fallback to the in-process executor."""
+
+        from remi.ui import ParamError, ValidationError
+
+        model = (meta or {}).get("mlx_model")
+        if model is None:
+            return
+        if model not in ("schnell", "dev"):
+            raise ValidationError([ParamError(Sentence("mlx_model is one of {{models}}", models="'schnell', 'dev'"), param="mlx_model")])
+        if submission.tab != "txt2img":
+            raise ValidationError([ParamError("MLX jobs only run txt2img", param="mlx_model")])
+        if submission.upscale_from is not None:
+            raise ValidationError([ParamError("MLX jobs cannot upscale an existing image", param="mlx_model")])
+        allowed_core = {"prompt", "width", "height"}
+        rejected = [name for name in submission.core if name not in allowed_core]
+        if rejected:
+            raise ValidationError([ParamError(Sentence("MLX jobs do not support {{name}}", name=", ".join(sorted(rejected))), param="mlx_model")])
+        allowed_scripts = {"sampler": {"steps"}, "seed": {"seed"}}
+        for group, values in (submission.scripts or {}).items():
+            if group not in allowed_scripts:
+                raise ValidationError([ParamError(Sentence("MLX jobs do not support {{name}}", name=group), param="mlx_model")])
+            if not isinstance(values, dict):
+                raise ValidationError([ParamError(Sentence("MLX jobs need {{name}} parameters as a mapping", name=group), param="mlx_model")])
+            rejected = [name for name in values if name not in allowed_scripts[group]]
+            if rejected:
+                raise ValidationError([ParamError(Sentence("MLX jobs do not support {{name}}", name=", ".join(sorted(rejected))), param="mlx_model")])
+        self._require_mlx()
+
+    def _require_mlx(self) -> None:
+        """409 when no usable MLX sidecar exists — an ``mlx_model`` job may
+        not run, retry, or be edited onto anything else (never a fallback)."""
+
+        workers = self.workers
+        if workers is None or not workers.mlx_available():
+            raise JobError(Sentence("the MLX sidecar worker is not enabled or unavailable"), status=409)
 
     def _check_upscale_source(self, tab: str, file_id: str) -> None:
         from remi.ui import ParamError, ValidationError
@@ -560,7 +685,9 @@ class JobQueue:
         if not job.replayable:
             raise JobError(Sentence("this job has arguments that do not map to the current parameters; open it in its form to queue it again"))
         self.validate(job.tab, job.core, job.scripts)  # the layout or its uploads may have changed
-        meta = {key: job.meta[key] for key in ("name", "upscale_from") if job.meta.get(key)}
+        if job.meta.get("mlx_model"):
+            self._require_mlx()
+        meta = {key: job.meta[key] for key in ("name", "upscale_from", "mlx_model") if job.meta.get(key)}
         new = self.store.add(job.tab, job.core, job.scripts, priority=job.priority, layout_hash=self.hash_layout(job.tab), schema_version=job.schema_version, summary=job.summary, user=user, retry_of=job.id, after=after, meta=meta or None)
         self._enqueued(new)
         self._changed()
@@ -578,6 +705,8 @@ class JobQueue:
             # its result is cached under the stage's parameters: edit the pipeline instead
             raise JobError(Sentence("this job is a pipeline stage; edit the pipeline and re-run it"))
         core, scripts = self._checked(job.tab, core, scripts)
+        if job.meta.get("mlx_model"):
+            self._check_mlx(Submission(job.tab, core, scripts), job.meta)
         updated = self.store.update_params(job_id, core, scripts, layout_hash=self.hash_layout(job.tab), schema_version=SCHEMA_VERSION, summary=_summary(core, job.tab))
         if updated is None:
             raise JobError(Sentence("the job started meanwhile"))
@@ -639,7 +768,7 @@ class JobQueue:
                     ended = self.store.finish(job_id, INTERRUPTED, error=message)
                     self._pending_done(job)  # the worker never got as far as dropping it from /internal/pending-tasks
                     # whoever waits for it (a pipeline stage) learns that it ended, as from the worker
-                    self.bus.publish("job.failed", job_id=job.id, seq=job.seq, tab=job.tab, status=INTERRUPTED, error=message, errors=None)
+                    self.bus.publish("job.failed", job_id=job.id, seq=job.seq, tab=job.tab, status=INTERRUPTED, error=message, errors=None, **({"outputs": ended.outputs} if ended and ended.outputs else {}))
                     self._notify_finished(ended)
             if self.store.delete(job_id):
                 if job.status == QUEUED:
@@ -686,6 +815,10 @@ class JobQueue:
         job = self._claimed
         if job is not None:
             self._user_interrupt(job.id)
+        with self._cv:
+            remote = list(self._external)
+        for job_id in remote:
+            self._signal(job_id, self._interrupted)
         if job is None or self._current is None:
             self.state().interrupt()  # an /sdapi request or a GPU action
         self._changed()
@@ -737,16 +870,27 @@ class JobQueue:
     def _signal(self, job_id: str, bucket: set[str]) -> bool:
         """Record an interrupt/cancel (or skip, ``bucket`` ``_skips``) for
         the claimed job; flip ``shared.state`` now if the job has begun,
-        else :meth:`_on_begin` does. False when ``job_id`` is not claimed."""
+        else :meth:`_on_begin` does. False when ``job_id`` is not claimed.
+        A job on a pool worker shares the signal buckets — its outcome is
+        read back at :meth:`_finish` — but the signal goes to the worker
+        (``shared.state`` is the parent's own)."""
 
         with self._cv:
             job = self._claimed
-            if job is None or job.id != job_id:
+            if job is not None and job.id == job_id:
+                bucket.add(job_id)
+                if self._begun and self._current is job:
+                    self._apply_signals(job_id)
+                return True
+            if job_id not in self._external:
                 return False
+            if bucket is self._skips:
+                raise JobError(Sentence("a job on a worker cannot be skipped"), status=409)
             bucket.add(job_id)
-            if self._begun and self._current is job:
-                self._apply_signals(job_id)
-            return True
+            workers = self.workers
+        if workers is not None:
+            workers.cancel(job_id)
+        return True
 
     def _user_interrupt(self, job_id: str) -> None:
         """Interrupt from the user. With ``interrupt_after_current`` the first
@@ -798,7 +942,10 @@ class JobQueue:
         return True
 
     def _changed(self) -> None:
-        self.bus.publish("queue.changed", **self.status())
+        try:
+            self.bus.publish("queue.changed", **self.status())
+        except Exception:  # a down store (status() counts it) must not take the worker loop with it
+            log.exception("queue.changed")
 
     def _register_pending(self) -> None:
         for job in self.store.queued():
@@ -840,50 +987,138 @@ class JobQueue:
                 return False
             job = self.store.claim_next()
             if job is not None:
-                self._claimed = job
+                workers = self.workers
+                remote = bool((job.meta or {}).get("mlx_model")) or (workers is not None and workers.external(job))
+                if remote:
+                    self._external[job.id] = job
+                else:
+                    self._claimed = job
         if job is None:  # it cancelled queued jobs it cannot run: nothing is queued now
             self._changed()
             return True
+        terminal: _Terminal | None = None
+        finished: Job | None = None
         try:
-            with self.lock:  # behind /sdapi requests and GPU actions
-                self._run(job)
-        except BaseException:  # the worker outlives anything a job raises (SystemExit included)
-            log.exception("job %s", job.id)
+            if remote:
+                try:
+                    terminal = self._run_remote(job)
+                except BaseException as error:  # the worker outlives anything a job raises (SystemExit included)
+                    log.exception("job %s", job.id)
+                    terminal = self._failure_terminal(self._error_message(error))
+            else:
+                try:
+                    with self.lock:  # behind /sdapi requests and GPU actions
+                        try:
+                            terminal = self._run(job)
+                        finally:
+                            with self._cv:
+                                self._begun = False  # before the lock goes: a signal past it is the next generation's
+                except BaseException as error:  # the worker outlives anything a job raises (SystemExit included)
+                    log.exception("job %s", job.id)
+                    terminal = self._failure_terminal(self._error_message(error), retry=True)
+            self._pending_done(job)
+            # outside the lock: a recovering store may hold this for a while
+            try:
+                finished = self._finish(job, terminal.status, outputs=terminal.outputs, infotext=terminal.infotext, error=terminal.error, errors=terminal.errors, warnings=terminal.warnings)
+            except BaseException:
+                log.exception("settling job %s", job.id)
+            if finished is not None and terminal is not None:
+                # a lost finish answer is retried, and the read-back (finished) can disagree with
+                # the planned terminal: the committed outcome wins, a failure cancelled while it
+                # settled still publishes job.failed
+                if finished.status == FAILED or (terminal.failed and finished.status in (CANCELLED, INTERRUPTED)):
+                    self.bus.publish("job.failed", job_id=job.id, seq=job.seq, tab=job.tab, status=finished.status, error=finished.error, errors=finished.errors, **({"outputs": finished.outputs} if finished.outputs else {}))
+                else:
+                    warnings = finished.meta.get("warnings") or []
+                    self.bus.publish("job.completed", job_id=job.id, seq=job.seq, tab=job.tab, status=finished.status, outputs=finished.outputs, infotext=finished.infotext, **({"warnings": warnings} if warnings else {}))
+                self._notify_finished(finished)
+                if finished.status == COMPLETED and terminal.repeat:  # reads the flag again: it may have been switched off while the job ran
+                    again = self.store.requeue_forever(job.id)
+                    if again is not None:
+                        self._enqueued(again)
+                elif finished.status == FAILED and terminal.status == FAILED and terminal.retry and self.option("queue_automatic_requeue_failed_task", False):
+                    self._requeue_failed(job)
+            # ``finished`` None: the job is gone, or the queue stopped with its outcome unsaved
         finally:
             with self._cv:
-                self._claimed = self._current = None
+                if self._claimed is job:
+                    self._claimed = None
+                self._external.pop(job.id, None)
+                if self._current is job:
+                    self._current = None
                 self._begun = False
                 self._interrupted.discard(job.id)
                 self._after_current.discard(job.id)
                 self._cancelled.discard(job.id)
                 self._skips.discard(job.id)
+                self._settling.discard(job.id)
+                last = self._claimed is None and not self._external
                 self._cv.notify_all()
         self._changed()
-        self._after_job(job.id)
+        if finished is not None and last:
+            self._after_job(job.id)
         return True
 
-    def _run(self, job: Job) -> None:
-        """Run ``job``; the caller holds the generation lock."""
+    @staticmethod
+    def _failure_terminal(message: str, *, errors: list[dict] | None = None, retry: bool = False) -> _Terminal:
+        from remi.image_meta import utf8_text
+
+        return _Terminal(status=FAILED, error=utf8_text(message), errors=errors, failed=True, retry=retry)
+        # an exception naming a file that is not UTF-8 cannot be stored by SQLite
+
+    def _finish(self, job: Job, status: str, **fields: Any) -> Job | None:
+        """Persist the terminal outcome, retrying a store that fails. Answers the
+        persisted job; ``None`` when nothing was saved and the queue is stopping
+        (or the job is gone): the caller then emits no terminal notifications or
+        followups. An already-finished job — a commit whose answer was lost — is
+        returned as it is: the first successful commit wins, the planned status
+        is never trusted over the persisted one. Retries back off quickly at
+        first, then settle into one probe per :data:`RETRY_DELAY`, interruptible
+        by :meth:`stop`."""
+
+        delay, attempts = 0.03, 0
+        while True:
+            try:
+                persisted = self.store.get(job.id)
+                if persisted is None or persisted.status in FINISHED:
+                    return persisted
+                with self._cv:
+                    if job.id in self._cancelled:
+                        status = CANCELLED
+                    elif job.id in self._interrupted:
+                        status = INTERRUPTED
+                return self.store.finish(job.id, status, **fields)
+            except Exception:
+                attempts += 1
+                with self._cv:
+                    first = job.id not in self._settling
+                    self._settling.add(job.id)
+                if first:
+                    log.exception("saving the outcome of job %s", job.id)
+                    self.bus.publish("queue.storage_pending", job_id=job.id)
+                    self._changed()
+                with self._cv:
+                    if self._cv.wait_for(lambda: self._stopping, timeout=delay):
+                        return None
+                delay = self.RETRY_DELAY if attempts >= 3 else min(self.RETRY_DELAY, delay * 2)
+
+    def _run(self, job: Job) -> _Terminal:
+        """Run ``job``; the caller holds the generation lock. Answers the terminal
+        outcome to persist — :meth:`_step` settles it outside the lock."""
 
         from remi.ui import ValidationError
 
-        ref = JobRef(job.id, job.seq, job.tab)
         with self._cv:
             stopped = job.id in self._interrupted or job.id in self._cancelled
             if not stopped:
                 self._current = job
         if stopped:  # interrupted while waiting for the lock: nothing made
-            status = CANCELLED if job.id in self._cancelled else INTERRUPTED
-            finished = self.store.finish(job.id, status)
-            self._pending_done(job)
-            self.bus.publish("job.completed", **ref.fields(), status=status, outputs=[], infotext=None)
-            self._notify_finished(finished)
-            return
+            return _Terminal(status=CANCELLED if job.id in self._cancelled else INTERRUPTED)
         from remi import model_selection
 
         model_selection.apply_held()  # picked while the previous job ran: this job loads it
         self._notify_started(job)
-        self.bus.publish("job.started", **ref.fields())
+        self.bus.publish("job.started", job_id=job.id, seq=job.seq, tab=job.tab)
         self._changed()
         ctx = JobContext(id_task=job.id_task, user=job.user, resolve_upload=self.files.resolve_upload, on_begin=lambda: self._on_begin(job.id))
         self._note_model_loading()
@@ -896,42 +1131,99 @@ class JobQueue:
         try:
             result = self.dispatch(_execute, job, ctx)
         except ValidationError as error:
-            self._fail(job, str(error), errors=error.to_json()["errors"])
-            return
+            return self._failure_terminal(str(error), errors=error.to_json()["errors"])
         except BaseException as error:  # an extension's sys.exit() fails its job, not the queue
-            self._fail(job, self._error_message(error))
-            return
+            return self._failure_terminal(self._error_message(error), retry=True)
         finally:
-            # The executor starts the progress task; one that failed (or never got there) must not stay "pending".
-            self._pending_done(job)
             self.poll()
+        report = self._register(job, result or JobResult())
+        outputs = report.outputs
         # an interrupt past the queue (/sdapi/v1/interrupt, an extension) flips the state only: the
-        # job's context kept it (the state's flag is cleared when the job ends)
+        # job's context kept it (the state's flag is cleared when the job ends). Registration took a
+        # moment — read the cancel/interrupt signals after it so they win over the storage report.
         interrupted = job.id in self._interrupted or ctx.interrupted
         status = CANCELLED if job.id in self._cancelled else INTERRUPTED if interrupted else COMPLETED
-        outputs = self._register(job, result or JobResult())
+        notes = report.notes()
+        warnings = [*notes, *(note for note in warnings if note not in notes)]
         for note in getattr(result, "warnings", None) or []:
-            if note not in warnings and len(warnings) < MAX_WARNINGS:
+            if note not in warnings:
                 warnings.append(note)
+        del warnings[MAX_WARNINGS:]
         info = (result.info if result else None) or next((output.get("infotext") for output in outputs if output.get("infotext")), None)
-        finished = self.store.finish(job.id, status, outputs=outputs, infotext=info, warnings=warnings)
-        self.bus.publish("job.completed", **ref.fields(), status=status, outputs=outputs, infotext=info, **({"warnings": warnings} if warnings else {}))
-        self._notify_finished(finished)
-        if status == COMPLETED:  # reads the flag again: it may have been switched on while the job ran
-            again = self.store.requeue_forever(job.id)
-            if again is not None:
-                self._enqueued(again)
+        if status == COMPLETED and report.error is not None:
+            # every expected output failed to store: the run ends failed, keeping the outputs it did
+            # save and its warnings; never requeued — a broken store fails every run the same way
+            return _Terminal(status=FAILED, outputs=outputs, infotext=info, error=report.error, warnings=warnings, failed=True)
+        return _Terminal(status=status, outputs=outputs, infotext=info, warnings=warnings, repeat=status == COMPLETED and not report.incomplete)
 
-    def _fail(self, job: Job, message: str, *, errors: list[dict] | None = None) -> None:
-        from remi.image_meta import utf8_text
+    def _remote_stopped(self, job_id: str) -> bool:
+        """A signal the dispatch's own map may not know yet (it lands before
+        ``execute`` registers): this job interrupted/cancelled, or stop."""
 
-        message = utf8_text(message)  # an exception naming a file that is not UTF-8: SQLite cannot store it
-        status = CANCELLED if job.id in self._cancelled else FAILED
-        finished = self.store.finish(job.id, status, error=message, errors=errors)
-        self.bus.publish("job.failed", job_id=job.id, seq=job.seq, tab=job.tab, status=status, error=message, errors=errors)
-        self._notify_finished(finished)
-        if status == FAILED and not errors and self.option("queue_automatic_requeue_failed_task", False):
-            self._requeue_failed(job)
+        with self._cv:
+            return job_id in self._interrupted or job_id in self._cancelled or self._stopping
+
+    def _run_remote(self, job: Job) -> _Terminal:
+        """Run ``job`` on the worker pool: prepare the envelope under the
+        generation lock (the options snapshot is taken there), then the IPC
+        itself — a worker call that may run minutes — holds no lock."""
+
+        workers = self.workers
+        if workers is None:
+            return self._failure_terminal("no worker dispatch is configured")
+        from remi import model_selection
+
+        with self.lock:  # only prepare/select options and snapshot; never execute IPC under this lock
+            # a signal that landed while this job waited on the lock is honoured
+            # before anything reaches a worker
+            if self._remote_stopped(job.id):
+                return _Terminal(status=CANCELLED if job.id in self._cancelled else INTERRUPTED)
+            model_selection.apply_held()
+            env = workers.prepare(job)
+            self._notify_started(job)
+        self.bus.publish("job.started", job_id=job.id, seq=job.seq, tab=job.tab)
+        self._changed()
+        result = workers.execute(job, env, cancelled=lambda: self._remote_stopped(job.id))
+        warnings = list(result.warnings or [])[:MAX_WARNINGS]
+        from remi.jobs.runner import storage_partial
+
+        return _Terminal(
+            status=result.status,
+            outputs=list(result.outputs or []),
+            infotext=result.infotext,
+            error=result.error,
+            errors=result.errors,
+            warnings=warnings,
+            failed=result.status == FAILED,
+            # the child registered its outputs: a completed run repeats, unless
+            # its storage was partial — a gap must not requeue forever
+            repeat=result.status == COMPLETED and not storage_partial(warnings),
+        )
+
+    def remote_progress(self, job_id: str) -> dict[str, Any] | None:
+        """The last worker progress tick of a remote job (``GET /jobs``)."""
+
+        workers = self.workers
+        if workers is None:
+            return None
+        prog = workers.progress(job_id)
+        if prog is None:
+            return None
+        return {
+            "step": prog.step,
+            "steps": prog.steps,
+            "job_no": prog.job_no,
+            "job_count": prog.job_count,
+            "progress": round(prog.progress, 4),
+            "eta": round(prog.eta, 2) if prog.eta is not None else None,
+            "text": prog.text,
+        }
+
+    def external_ids(self) -> list[str]:
+        """Job ids running on pool workers (services shutdown drains them)."""
+
+        with self._cv:
+            return list(self._external)
 
     def _requeue_failed(self, job: Job) -> None:
         """Queue a failed job again at the end (``queue_automatic_requeue_failed_task``),
@@ -946,7 +1238,7 @@ class JobQueue:
             self.validate(job.tab, job.core, job.scripts)
         except Exception:
             return
-        meta = {key: job.meta[key] for key in ("name", "upscale_from") if job.meta.get(key)}
+        meta = {key: job.meta[key] for key in ("name", "upscale_from", "mlx_model") if job.meta.get(key)}
         # generate-forever as it is now: `job` is the run as it was claimed, before any stop
         again = self.store.requeue_failed(job, {**meta, "attempt": attempt + 1})
         log.info("Queued failed job #%d again as #%d (attempt %d of %d)", job.seq, again.seq, attempt + 1, MAX_ATTEMPTS)
@@ -973,7 +1265,7 @@ class JobQueue:
     def _after_job(self, job_id: str) -> None:
         self.apply_retention()
         with self._cv:
-            done = not self._stopping and self.store.count(QUEUED) == 0
+            done = not self._stopping and self._claimed is None and not self._external and self.store.count(QUEUED) == 0
         last = self.store.get(job_id)
         # someone stopping the run by hand is at the computer
         if done and (last is None or last.status not in (INTERRUPTED, CANCELLED)) and not self._busy_elsewhere():
@@ -1002,7 +1294,7 @@ class JobQueue:
 
     def _idle(self) -> bool:
         with self._cv:
-            idle = not self._stopping and self._claimed is None and self._current is None and self.store.count(QUEUED) == 0
+            idle = not self._stopping and self._claimed is None and not self._external and self._current is None and self.store.count(QUEUED) == 0
         return idle and not self._busy_elsewhere()
 
     def _perform_later(self, action: str) -> None:
@@ -1032,10 +1324,9 @@ class JobQueue:
 
     @staticmethod
     def _error_message(error: BaseException) -> str:
-        try:
-            from backend.memory_management import is_oom
-        except Exception:  # no backend (tests)
-            is_oom = None
+        # A failure before Forge starts must not initialize PyTorch and probe devices
+        # just to format the error. A live backend supplies the OOM classifier.
+        is_oom = getattr(sys.modules.get("backend.memory_management"), "is_oom", None)
         if is_oom is not None and isinstance(error, Exception) and is_oom(error):
             try:
                 from modules import sd_models
@@ -1047,9 +1338,8 @@ class JobQueue:
         log.error("job failed", exc_info=error)
         return f"{type(error).__name__}: {error}"
 
-    def _register(self, job: Job, result: JobResult) -> list[dict[str, Any]]:
-        outputs, _ = register_result_outputs(self.files, job.id, job.tab, result, log_errors=True)
-        return outputs
+    def _register(self, job: Job, result: JobResult) -> RegisteredOutputs:
+        return register_result_outputs(self.files, job.id, job.tab, result)
 
     # endregion
 

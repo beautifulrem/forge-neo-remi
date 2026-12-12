@@ -120,23 +120,19 @@ def worker_mode_summary(cmd_opts: Any) -> str | None:
     returns ``None`` in the default in-process mode."""
 
     from remi.server.services import worker_options_from_cmd_opts
-    from remi.worker.pool import parse_worker_gpus
 
     use_process, raw_gpus, use_mlx = worker_options_from_cmd_opts(cmd_opts)
-    gpus = parse_worker_gpus(raw_gpus)
-    if not gpus and not use_process and not use_mlx:
+    if not raw_gpus and not use_process and not use_mlx:
         return None
-    if gpus:
-        mode_desc = f"pool (GPUs: {', '.join(gpus)})"
+    if raw_gpus:
+        mode_desc = f"pool (GPUs: {', '.join(raw_gpus.split(','))})"
     elif use_process:
         mode_desc = "subprocess (isolated worker)"
     else:
         mode_desc = "inprocess"
-    # the flags are a preview: the queue does not dispatch to these workers (docs/remi-webui/usage.md)
-    preview = " (preview: queued jobs still run in this process)"
     if use_mlx:
-        return f"Worker mode: {mode_desc}, MLX sidecar enabled{preview}"
-    return f"Worker mode: {mode_desc}{preview}"
+        return f"Worker mode: {mode_desc}, MLX sidecar enabled"
+    return f"Worker mode: {mode_desc}"
 
 
 class RootPathFix:

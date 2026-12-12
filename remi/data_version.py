@@ -35,15 +35,30 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from remi.sqlite_util import replacing
+from remi.sqlite_util import ensure_columns, replacing
 from remi.ui.version import REMI_VERSION
 
 log = logging.getLogger(__name__)
 
-DATA_GENERATION = 1
+DATA_GENERATION = 2
 """The layout generation of ``remi-data/`` this Remi reads and writes."""
 
-MIGRATIONS: dict[int, Callable[[Path], None]] = {}
+
+def _to_2(root: Path) -> None:
+    # Generation 1 would ignore a queued job's ``mlx_model`` and run it on
+    # Forge; generation-1 jobs carry no route override. Upgrade the optional
+    # pipeline-cache table in place so generation 2's identity column exists.
+    from remi.jobs.store import CACHE_ADDED_COLUMNS
+
+    path = root / "jobs.db"
+    if not path.is_file():
+        return
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stage_cache'").fetchone():
+            ensure_columns(db, "stage_cache", CACHE_ADDED_COLUMNS)
+
+
+MIGRATIONS: dict[int, Callable[[Path], None]] = {2: _to_2}
 """``{generation: migrate}``: ``migrate(root)`` brings ``remi-data/`` from the generation before
 to this one. Each must be safe to run again (an interrupted start runs it again)."""
 

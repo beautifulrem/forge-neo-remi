@@ -180,6 +180,16 @@ def test_output_dirs_are_the_set_output_folder_options(monkeypatch):
     assert output_dirs() == ["/out", "/grids", "/saved"]
 
 
+def test_output_dirs_include_the_configured_video_folder(webui, tmp_path, monkeypatch):
+    """``save_video`` writes under ``opts.outdir_samples or opts.outdir_videos`` and
+    ``/outputs/refresh`` scans what ``output_dirs()`` reports — the configured
+    video folder must be one of them."""
+
+    videos = tmp_path / "videos"
+    monkeypatch.setitem(webui.opts.data, "outdir_videos", str(videos))
+    assert str(videos) in output_dirs()
+
+
 def test_default_services_are_created_once(monkeypatch, tmp_path):
     import modules.paths_internal
 
