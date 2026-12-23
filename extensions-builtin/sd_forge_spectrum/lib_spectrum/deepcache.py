@@ -130,17 +130,23 @@ class DeepCacheController:
             self.entries[key] = _TrunkEntry(trunk=stored, shape=tuple(chunk.shape), dtype=chunk.dtype)
 
 
+_BLOCKED_PATCHES = ("input_block_patch", "input_block_patch_after_skip", "output_block_patch", "attn1_patch", "attn2_patch", "attn1_output_patch", "attn2_output_patch")
+
+
+def _has_blocked_hooks(t_opts: dict) -> bool:
+    if t_opts.get("block_modifiers") or t_opts.get("block_inner_modifiers"):
+        return True
+    patches = t_opts.get("patches") or {}
+    patches_replace = t_opts.get("patches_replace") or {}
+    return any(k in patches for k in _BLOCKED_PATCHES) or bool(patches_replace.get("attn1") or patches_replace.get("attn2"))
+
+
 def _eligible_options(args: dict) -> tuple[dict, dict] | None:
     c_orig = args.get("c")
     if not isinstance(c_orig, dict) or c_orig.get("control") is not None:
         return None
     t_opts = dict(c_orig.get("transformer_options") or {})
-    if t_opts.get("block_modifiers"):
-        return None
-    patches = t_opts.get("patches") or {}
-    if any(k in patches for k in ("input_block_patch", "input_block_patch_after_skip", "output_block_patch")):
-        return None
-    return c_orig, t_opts
+    return None if _has_blocked_hooks(t_opts) else (c_orig, t_opts)
 
 
 def run_deepcache_step(
@@ -157,6 +163,7 @@ def run_deepcache_step(
 
     eligible = _eligible_options(args)
     if eligible is None:
+        controller.drop_branches(keys)
         return actual_forward(model_function, args), False
     c_orig, t_opts = eligible
 

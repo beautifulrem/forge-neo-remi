@@ -154,6 +154,7 @@ class _BranchCache:
     residual: torch.Tensor | None = None
     probe: torch.Tensor | None = None
     actual_probe: torch.Tensor | None = None
+    last_x_in: torch.Tensor | None = None
     last_feature: torch.Tensor | None = None
     feature_shape: tuple[int, ...] | None = None
     feature_dtype: torch.dtype | None = None
@@ -206,9 +207,7 @@ class BlockCacheController:
         return False
 
     @staticmethod
-    def _can_skip_step(state, args: dict, compatible: bool, is_branch_call: bool) -> bool:
-        if not (compatible and is_branch_call) or state.step < state.warmup_steps or state.forecasting_ended:
-            return False
+    def _is_clean_call(args: dict) -> bool:
         c_dict = args.get("c") or {}
         if c_dict.get("control") is not None:
             return False
@@ -229,9 +228,12 @@ class BlockCacheController:
         new_step: bool,
         branch_step: bool,
     ) -> torch.Tensor:
+        clean = self._is_clean_call(args)
+        if not clean:
+            self.drop_branches(keys)
         is_branch_call = new_step or branch_step
-        allow_skip = self._can_skip_step(state, args, compatible, is_branch_call)
-        feeds = is_branch_call and compatible and state.feeds_forecasts
+        allow_skip = clean and compatible and is_branch_call and state.step >= state.warmup_steps and not state.forecasting_ended
+        feeds = clean and is_branch_call and compatible and state.feeds_forecasts
         result, hit = run_block_cached_step(
             self,
             actual_forward=actual_forward,
@@ -248,16 +250,25 @@ class BlockCacheController:
             state.cached_completed(keys) if hit else state.actual_completed()
         return result
 
+    def _entry_reusable(self, entry: _BranchCache | None, x_chunk: torch.Tensor, p_chunk: torch.Tensor) -> bool:
+        return (
+            entry is not None
+            and entry.residual is not None
+            and entry.probe is not None
+            and entry.feature_shape is not None
+            and entry.consecutive_skips < self.max_skip
+            and entry.probe.shape == p_chunk.shape
+            and _slice_to_target(x_chunk, entry.feature_shape, self.probe.token_slice) is not None
+        )
+
     def _branch_drift(self, key: Hashable, x_chunk: torch.Tensor, p_chunk: torch.Tensor) -> float | None:
         entry = self.branches.get(key)
-        if entry is None or entry.residual is None or entry.probe is None or entry.feature_shape is None:
+        if not self._entry_reusable(entry, x_chunk, p_chunk):
             return None
-        if entry.consecutive_skips >= self.max_skip or entry.probe.shape != p_chunk.shape:
-            return None
-        if _slice_to_target(x_chunk, entry.feature_shape, self.probe.token_slice) is None:
-            return None
-        delta = _rel_l1(p_chunk, entry.probe)
-        scaled = delta * entry.gain
+        assert entry is not None and entry.probe is not None
+        scaled = _rel_l1(p_chunk, entry.probe) * entry.gain
+        if self.mode == "TeaCache" and entry.last_x_in is not None and entry.last_x_in.shape == x_chunk.shape:
+            scaled = max(scaled, _rel_l1(x_chunk, entry.last_x_in))
         return scaled if (entry.accumulated + scaled) < self.threshold else None
 
     def _can_reuse(self, keys: Sequence[Hashable], x_base: torch.Tensor, probe_tensor: torch.Tensor) -> tuple[bool, list[float]]:
@@ -284,6 +295,9 @@ class BlockCacheController:
             entry.accumulated += scaled
             entry.consecutive_skips += 1
             entry.probe = p_chunk.detach().clone()
+            if self.mode == "TeaCache":
+                offload = should_offload_history(x_chunk, slots=2)
+                entry.last_x_in = store_history_tensor(x_chunk, offload_cpu=offload)
         self.hits += 1
         return torch.cat(out_chunks, dim=0)
 
@@ -304,6 +318,7 @@ class BlockCacheController:
         residual = f_chunk.detach() - sliced.detach().to(f_chunk.dtype)
         entry.residual = store_history_tensor(residual, offload_cpu=offload)
         entry.last_feature = store_history_tensor(f_chunk, offload_cpu=offload)
+        entry.last_x_in = store_history_tensor(x_chunk, offload_cpu=offload) if self.mode == "TeaCache" else None
         probe_snap = p_chunk.detach().clone()
         entry.probe = probe_snap
         entry.actual_probe = probe_snap
@@ -367,14 +382,14 @@ def _block0_pre_hook(module: nn.Module, args: tuple, kwargs: dict) -> None:
 def _block0_post_hook(module: nn.Module, _args: tuple, output) -> None:
     local = getattr(module, "_remi_block_cache_local", None)
     call: _ActiveBlockCall | None = getattr(local, "call", None)
-    if call is None or call.x_out is not None:
+    if call is None or call.x_in is None or call.x_out is not None:
         return
     ctrl = call.controller
     if ctrl.mode != "FirstBlock":
         return
     x_out = _extract_block_output(ctrl.probe, output)
     call.x_out = x_out
-    if x_out is None or call.x_in is None or x_out.shape != call.x_in.shape:
+    if x_out is None or x_out.shape != call.x_in.shape:
         return
     res0 = x_out - call.x_in
     call.probe_out = res0

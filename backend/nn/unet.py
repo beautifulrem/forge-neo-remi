@@ -720,14 +720,19 @@ class IntegratedUNet2DConditionModel(nn.Module):
             self._evict_stale_kv_entries()
         return (self._ca_kv_store, ctx_id, self._ca_kv_budget, weakref.ref(context))
 
-    def _deepcache_eligible(self, dc, control, block_modifiers, transformer_patches) -> bool:
+    def _deepcache_eligible(self, dc, control, block_modifiers, transformer_patches, transformer_options) -> bool:
+        patches_replace = transformer_options.get("patches_replace") or {}
+        blocked_patches = ("input_block_patch", "input_block_patch_after_skip", "output_block_patch", "attn1_patch", "attn2_patch", "attn1_output_patch", "attn2_output_patch")
         return (
             isinstance(dc, dict)
             and control is None
             and not block_modifiers
+            and not transformer_options.get("block_inner_modifiers")
             and len(self.input_blocks) == len(self.output_blocks)
             and 1 <= int(dc.get("depth", 0)) < len(self.input_blocks)
-            and not any(k in transformer_patches for k in ("input_block_patch", "input_block_patch_after_skip", "output_block_patch"))
+            and not any(k in transformer_patches for k in blocked_patches)
+            and not patches_replace.get("attn1")
+            and not patches_replace.get("attn2")
         )
 
     def _run_out_head(self, h, transformer_options, block_modifiers):
@@ -776,7 +781,7 @@ class IntegratedUNet2DConditionModel(nn.Module):
             assert y.shape[0] == x.shape[0]
             emb = emb + self.label_emb(y)
         dc = transformer_options.get(_DEEPCACHE_KEY)
-        dc_ok = self._deepcache_eligible(dc, control, block_modifiers, transformer_patches)
+        dc_ok = self._deepcache_eligible(dc, control, block_modifiers, transformer_patches, transformer_options)
         if dc_ok and dc.get("mode") == "reuse" and isinstance(dc.get("trunk"), torch.Tensor):
             return self._forward_deepcache_reuse(x, emb, context, transformer_options, dc)
         h = x

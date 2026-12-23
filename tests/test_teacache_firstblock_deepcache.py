@@ -450,11 +450,44 @@ def test_deepcache_sdxl_unet_skips_middle_and_deep_blocks(tmp_path):
     assert out_head_calls == 8
     assert mid_calls < 8
 
-    # Verify ControlNet presence safely bypasses DeepCache reuse
+    # Verify ControlNet, attn patches, and block_inner_modifiers safely bypass DeepCache reuse
     dc = DeepCacheController(depth=default_branch_depth(unet))
     with torch.inference_mode():
-        out_ctrl = unet(x, torch.tensor([500.0, 500.0]), context=ctx, y=y, control={"input": [], "middle": [], "output": []}, transformer_options={"_remi_deepcache": {"mode": "reuse", "depth": dc.depth, "trunk": torch.zeros(1), "used": False}})
-        assert out_ctrl.shape == x.shape
+        for extra_call in (
+            {"control": {"input": [], "middle": [], "output": []}, "opts": {}},
+            {"control": None, "opts": {"patches": {"attn2_patch": [lambda q, k, v, _e: (q, k, v)]}}},
+            {"control": None, "opts": {"block_inner_modifiers": [lambda h, *_a: h]}},
+        ):
+            payload = {"mode": "reuse", "depth": dc.depth, "trunk": torch.zeros(1), "used": False}
+            out_bypass = unet(x, torch.tensor([500.0, 500.0]), context=ctx, y=y, control=extra_call["control"], transformer_options={**extra_call["opts"], "_remi_deepcache": payload})
+            assert out_bypass.shape == x.shape and payload["used"] is False
+
+
+def test_teacache_rejects_large_latent_jump_and_invalidates_on_control(monkeypatch, tmp_path):
+    monkeypatch.setattr(dynamic_args, "ref_latents", [])
+    dit = _make_flux()
+    patched = _patch_spectrum(dit, tmp_path / "tc_guard", mode="TeaCache", steps=6, warmup=1, tail=0, window=4)
+    wrapper = patched.model_options["model_function_wrapper"]
+    ctrl = wrapper.__closure__[next(i for i, c in enumerate(wrapper.__closure__) if hasattr(c.cell_contents, "specialized_cache"))].cell_contents.specialized_cache
+
+    def model_fn(inp, t, **c):
+        c_call = dict(c)
+        return dit(inp, t, c_call.pop("c_crossattn"), **c_call)
+
+    x = torch.randn(1, 4, 8, 8)
+    ctx = torch.randn(1, 5, 16)
+    y = torch.randn(1, 16)
+    g = torch.tensor([3.5])
+    with torch.inference_mode():
+        # Step 0 warmup
+        wrapper(model_fn, {"input": x, "timestep": torch.tensor([0.90]), "c": {"c_crossattn": ctx, "y": y, "guidance": g, "transformer_options": {}}, "cond_or_uncond": [0]})
+        assert 0 in ctrl.branches and ctrl.hits == 0
+        # Step 1 with huge latent jump at nearly identical sigma must NOT reuse cached residual
+        wrapper(model_fn, {"input": x + 10.0, "timestep": torch.tensor([0.899]), "c": {"c_crossattn": ctx, "y": y, "guidance": g, "transformer_options": {}}, "cond_or_uncond": [0]})
+        assert ctrl.hits == 0
+        # Step 2 with ControlNet active invalidates branch cache and skips recording
+        wrapper(model_fn, {"input": x + 10.0, "timestep": torch.tensor([0.898]), "c": {"c_crossattn": ctx, "y": y, "guidance": g, "control": {"input": [], "output": []}, "transformer_options": {}}, "cond_or_uncond": [0]})
+        assert 0 not in ctrl.branches
 
 
 def test_deepcache_falls_back_gracefully_on_non_unet_models(monkeypatch, tmp_path):
