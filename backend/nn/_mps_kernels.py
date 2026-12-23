@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 
@@ -383,3 +384,125 @@ def prepare_mps_colmajor_linears(root: torch.nn.Module, *, min_dim: int = 2048) 
     if pending_bytes > 0:
         torch.mps.synchronize()
     return converted
+
+
+_SCALE_SOFTMAX_METAL_SRC = (
+    _METAL_BF16_COMMON
+    + r"""
+inline float round_bf16_1(float v) {
+    return float(f32_to_bf16_rne(v));
+}
+
+inline float4 round_bf16_4(float4 v) {
+    return float4(f4_bf16(v));
+}
+
+inline void omerge(thread float& m, thread float& d, float m2, float d2) {
+    if (isnan(m) || isnan(m2)) {
+        m = NAN;
+        d = NAN;
+        return;
+    }
+    if (m2 == -INFINITY) return;
+    if (m == -INFINITY) {
+        m = m2;
+        d = d2;
+        return;
+    }
+    if (m2 > m) {
+        d = d * exp(m - m2) + d2;
+        m = m2;
+    } else {
+        d = d + d2 * exp(m2 - m);
+    }
+}
+
+kernel void scale_softmax_exact_bf16(
+    device bfloat4* buf [[buffer(0)]],
+    constant ulong& rows [[buffer(1)]],
+    constant ulong& N4 [[buffer(2)]],
+    constant float& scale [[buffer(3)]],
+    uint tg_id [[threadgroup_position_in_grid]],
+    uint sid [[simdgroup_index_in_threadgroup]],
+    uint simds_per_tg [[simdgroups_per_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    ulong row = ulong(tg_id) * ulong(simds_per_tg) + ulong(sid);
+    if (row >= rows) return;
+    device bfloat4* r4 = buf + row * N4;
+    ulong main4 = (N4 / 32) * 32;
+
+    float4 vm = float4(-INFINITY);
+    float4 vd = float4(0.0f);
+    for (ulong i = lane; i < main4; i += 32) {
+        float4 v = round_bf16_4(float4(r4[i]) * scale);
+        bool4 has_nan = isnan(vm) | isnan(v);
+        bool4 gt = v > vm;
+        float4 nm = select(select(vm, v, gt), float4(NAN), has_nan);
+        float4 vd_gt = select(vd * exp(vm - v), float4(0.0f), vm == -INFINITY) + 1.0f;
+        float4 vd_le = vd + select(exp(v - vm), float4(0.0f), v == -INFINITY);
+        vd = select(select(vd_le, vd_gt, gt), float4(NAN), has_nan);
+        vm = nm;
+    }
+    float m = vm.x, d = vd.x;
+    ulong cols = N4 * 4;
+    device bfloat* r = (device bfloat*)r4;
+    for (ulong i = main4 * 4 + lane; i < cols; i += 32) {
+        float v = round_bf16_1(float(r[i]) * scale);
+        omerge(m, d, v, 1.0f);
+    }
+    omerge(m, d, vm.y, vd.y);
+    omerge(m, d, vm.z, vd.z);
+    omerge(m, d, vm.w, vd.w);
+    for (uint off = 16; off > 0; off >>= 1) {
+        float om = simd_shuffle_down(m, off);
+        float od = simd_shuffle_down(d, off);
+        omerge(m, d, om, od);
+    }
+    m = simd_broadcast_first(m);
+    d = simd_broadcast_first(d);
+    float inv = precise::divide(1.0f, d);
+    for (ulong i = lane; i < N4; i += 32) {
+        float4 v = round_bf16_4(float4(r4[i]) * scale);
+        r4[i] = f4_bf16(exp(v - m) * inv);
+    }
+}
+"""
+)
+
+
+def _scale_softmax_eligible(sim: torch.Tensor, scale: float) -> tuple[int, int] | None:
+    if os.environ.get("REMI_MPS_SCALE_SOFTMAX", "1") == "0":
+        return None
+    if torch.is_grad_enabled() or torch.compiler.is_compiling():
+        return None
+    if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(scale):
+        return None
+    if sim.device.type != "mps" or sim.dtype != torch.bfloat16 or sim.ndim != 3 or not sim.is_contiguous():
+        return None
+    if (sim.storage_offset() & 3) != 0:
+        return None
+    rows = sim.shape[0] * sim.shape[1]
+    cols = sim.shape[2]
+    if rows < 256 or rows > (1 << 30) or cols < 128 or (cols & 3) != 0:
+        return None
+    return rows, cols >> 2
+
+
+def mps_scale_softmax_inplace_bf16(sim: torch.Tensor, scale: float) -> bool:
+    """Bitwise-exact in-place MPS Metal fused ``(sim * scale).softmax(dim=-1)`` for BF16.
+
+    Replicates MPSGraph's 32-lane vec4 online softmax reduction down to the last bit while
+    eliminating the intermediate ``sim * scale`` and output softmax allocations.
+    Set ``REMI_MPS_SCALE_SOFTMAX=0`` to force the reference path.
+    """
+    dims = _scale_softmax_eligible(sim, scale)
+    if dims is None:
+        return False
+    lib = _compile_lib("scale_softmax", _SCALE_SOFTMAX_METAL_SRC)
+    if lib is None:
+        return False
+    rows, n4 = dims
+    n_tg = (rows + 1) >> 1
+    lib.scale_softmax_exact_bf16(sim, rows, n4, float(scale), threads=(n_tg * 64,), group_size=(64,))
+    return True

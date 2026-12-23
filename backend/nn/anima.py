@@ -861,6 +861,7 @@ class Anima(nn.Module):
         # A per-call copy: block_index below must not leak into the caller's
         # (shared) options dict.
         transformer_options = dict(kwargs.get("transformer_options", {}))
+        transformer_options.setdefault("remi_mps_scale_softmax", True)
         block_kwargs = {
             "rope_emb_L_1_1_D": rope_emb_L_1_1_D.unsqueeze(1).unsqueeze(0),
             "adaln_lora_B_T_3D": adaln_lora_B_T_3D,
