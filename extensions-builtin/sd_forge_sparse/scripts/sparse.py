@@ -436,7 +436,9 @@ class SparseAttentionForForge(scripts.Script):
                 finally:
                     patch.end_call()
 
-            _sigma_scope_wrapper.__spectrum_cache_safe__ = True
+            from modules.anima_support import inherit_wrapper_flags
+
+            inherit_wrapper_flags(_sigma_scope_wrapper, prev_wrapper)
             m.set_model_unet_function_wrapper(_sigma_scope_wrapper)
 
         return m

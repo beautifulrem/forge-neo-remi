@@ -217,7 +217,9 @@ def _patch_image_radial_attn(model: "UnetPatcher", diffusion_model, dense_block:
         finally:
             state["active"] = False
 
-    image_wrapper.__spectrum_cache_safe__ = True
+    from modules.anima_support import inherit_wrapper_flags
+
+    inherit_wrapper_flags(image_wrapper, previous_wrapper)
     model.model_options["transformer_options"]["optimized_attention_override"] = override
     model.set_model_unet_function_wrapper(image_wrapper)
     return model
