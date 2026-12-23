@@ -298,6 +298,8 @@ class ForgeOperations:
             if autopad == "causal_zero":
                 weight = weight[:, :, -input.shape[2] :, :, :]
             if memory_management.NVIDIA_CONV3D_WORKAROUND and weight.dtype in (torch.float16, torch.bfloat16):
+                if input.ndim == 5 and input.is_contiguous(memory_format=torch.channels_last_3d) and not weight.is_contiguous(memory_format=torch.channels_last_3d):
+                    weight = weight.contiguous(memory_format=torch.channels_last_3d)
                 out = torch.cudnn_convolution(input, weight, self.padding, self.stride, self.dilation, self.groups, benchmark=False, deterministic=False, allow_tf32=True)
                 if bias is not None:
                     out += bias.reshape((1, -1) + (1,) * (out.ndim - 2))
