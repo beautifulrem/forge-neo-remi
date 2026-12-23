@@ -125,8 +125,13 @@ def samples_to_images_tensor(sample, approximation=None, model=None, *, target_d
     elif approximation == 3:
         if (mdl := sd_vae_taesd.decoder_model()) is None:
             approximation = 2
-        elif (x_sample := taesd_decode(mdl, sample.to(devices.device, devices.dtype))) is None:
-            approximation = 2
+        else:
+            latent = sample.to(devices.device, devices.dtype)
+            x_sample = taesd_decode(mdl, latent)
+            if x_sample is None and model is None:
+                approximation = 2
+            elif x_sample is None:  # the RGB approximation would shrink a final image to the latent's size
+                x_sample = mdl(latent).detach().mul_(2).sub_(1)
 
     if approximation == 2:
         x_sample = sd_vae_approx.cheap_approximation(sample).detach()

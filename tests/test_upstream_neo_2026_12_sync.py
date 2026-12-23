@@ -70,6 +70,12 @@ def test_taesd_previews_tile_when_the_full_decode_does_not_fit(monkeypatch):
 
     monkeypatch.setattr(sd_samplers_common.memory_management, "get_free_memory", lambda device: 0)
     assert sd_samplers_common.taesd_decode(decoder, sample) is None  # the caller falls back to the RGB preview
+    monkeypatch.setattr(sd_vae_taesd, "decoder_model", lambda: decoder)
+    monkeypatch.setattr(sd_samplers_common.devices, "device", torch.device("cpu"))
+    monkeypatch.setattr(sd_samplers_common.devices, "dtype", torch.float32)
+    monkeypatch.setattr(sd_samplers_common.shared, "state", SimpleNamespace(interrupted=False))
+    final = sd_samplers_common.samples_to_images_tensor(sample, approximation=3, model=object())
+    assert torch.equal(final, whole)  # a final image keeps its size
 
 
 @pytest.mark.parametrize(("percent", "previewed"), [(0.25, [5, 10, 15]), (1.0, [])])
@@ -121,16 +127,16 @@ def test_model_lists_sort_folders_before_names_naturally(tmp_path):
     assert [path.removeprefix(f"{tmp_path}").lstrip("/\\").replace("\\", "/") for path in ordered] == ["c.safetensors", "a/z.safetensors", "b/a2.safetensors", "b/a10.safetensors"]
 
 
-def test_comfy_yaml_reads_block_lists_and_skips_entries_without_a_base(tmp_path, monkeypatch):
+def test_comfy_yaml_reads_block_lists_and_entries_without_a_base(tmp_path, monkeypatch):
     from modules import launch_utils
 
-    for folder in ("models/checkpoints", "models/more"):
+    for folder in ("models/checkpoints", "models/more", "beside"):
         (tmp_path / folder).mkdir(parents=True)
     config = tmp_path / "extra.yaml"
-    config.write_text(f"comfy:\n  base_path: {tmp_path.as_posix()}\n  checkpoints: |\n    models/checkpoints\n    models/more\n\nother:\n  checkpoints: models/checkpoints\n")
+    config.write_text(f"comfy:\n  base_path: {tmp_path.as_posix()}\n  checkpoints: |\n    models/checkpoints\n    models/more\n\nother:\n  checkpoints: beside\nempty:\n")
     monkeypatch.setattr(sys, "argv", ["launch.py"])
     launch_utils.configure_comfy_yaml(config)
-    assert sys.argv == ["launch.py", "--ckpt-dirs", str(tmp_path / "models/checkpoints"), "--ckpt-dirs", str(tmp_path / "models/more")]
+    assert sys.argv == ["launch.py", "--ckpt-dirs", str(tmp_path / "models/checkpoints"), "--ckpt-dirs", str(tmp_path / "models/more"), "--ckpt-dirs", str(tmp_path / "beside")]
     config.write_text("")
     launch_utils.configure_comfy_yaml(config)  # an empty file is no error
 
@@ -146,3 +152,12 @@ def test_the_epoch_filename_format_works_on_every_platform(monkeypatch):
     monkeypatch.setattr(images.datetime, "datetime", Clock)
     generator = images.FilenameGenerator(SimpleNamespace(), 1, "", None)
     assert generator.datetime("%s-%%s") == "1700000000-%s"
+
+
+@pytest.mark.parametrize("preset", ["..", "../../escaped", "/escaped"])
+def test_the_architecture_filename_pattern_cannot_leave_the_output_folder(monkeypatch, tmp_path, preset):
+    from modules import images
+
+    monkeypatch.setattr(images, "opts", SimpleNamespace(forge_preset=preset))
+    folder = tmp_path / images.FilenameGenerator.replacements["model_architecture"](None)
+    assert folder.resolve().is_relative_to(tmp_path.resolve())

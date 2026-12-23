@@ -772,7 +772,7 @@ def configure_comfy_reference(comfy_home: Path):
     _configure_reference(comfy_home, _COMFY_REFS)
 
 
-def _configure_yaml(base: str, config: str | list[str], arg: str):
+def _configure_yaml(base: str | Path, config: str | list[str], arg: str):
     if config is None:
         return
     elif isinstance(config, str):
@@ -797,9 +797,10 @@ def configure_comfy_yaml(comfy_yaml: Path):
         configs: dict[str, dict[str, os.PathLike]] = yaml.safe_load(file)
 
     for config in (configs or {}).values():
-        if not (base := config.get("base_path", "")):
+        if config is None:
             continue
 
+        base = config.get("base_path") or comfy_yaml.parent  # as ComfyUI resolves it
         for ref in _COMFY_REFS:
             _configure_yaml(base, config.get(ref.relative_path, None), ref.arg_name)
 

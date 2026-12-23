@@ -421,7 +421,7 @@ class FilenameGenerator:
         "scheduler": lambda self: self.p and get_sampler_scheduler(self.p, False),
         "model_hash": lambda self: getattr(self.p, "sd_model_hash", shared.sd_model.sd_model_hash),
         "model_name": lambda self: sanitize_filename_part(shared.sd_model.sd_checkpoint_info.name_for_extra, replace_spaces=False),
-        "model_architecture": lambda self: opts.forge_preset.upper(),
+        "model_architecture": lambda self: sanitize_filename_part(opts.forge_preset.upper(), replace_spaces=False),
         "date": lambda self: datetime.datetime.now().strftime("%Y-%m-%d"),
         "datetime": lambda self, *args: self.datetime(*args),  # accepts formats: [datetime], [datetime<Format>], [datetime<Format><Time Zone>]
         "job_timestamp": lambda self: getattr(self.p, "job_timestamp", shared.state.job_timestamp),
