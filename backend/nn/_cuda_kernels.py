@@ -36,6 +36,9 @@ def is_wan_decoder_active() -> bool:
 
 def _get_wan_rms_kernels():
     global _WAN_RMS_KERNEL, _WAN_RMS_NHWC_KERNEL, _WAN_RMS_FAILED
+    # ROCm tensors also report device.type "cuda", but the kernels call NVIDIA's libdevice.
+    if torch.version.hip:
+        return None, None
     if _WAN_RMS_KERNEL is not None or _WAN_RMS_FAILED:
         return _WAN_RMS_KERNEL, _WAN_RMS_NHWC_KERNEL
     with _LOCK:
