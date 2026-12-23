@@ -3,6 +3,7 @@ import math
 import os.path
 import re
 import sys
+import threading
 from typing import OrderedDict
 
 import torch
@@ -14,12 +15,16 @@ from modules import cache, errors, extra_networks, hashes, modelloader, paths, p
 from modules.prompt_parser import DictWithShape, SdConditioning  # noqa
 from modules.shared import cmd_opts, opts
 from modules.timer import Timer
+from modules.util import model_path_sort_key
 
 model_dir = "Stable-diffusion"
 model_path = os.path.abspath(os.path.join(paths.models_path, model_dir))
 
 checkpoints_list: OrderedDict[str, "CheckpointInfo"] = OrderedDict()
 checkpoint_aliases: OrderedDict[str, "CheckpointInfo"] = OrderedDict()
+
+# Serialize refreshes and protect checkpoint registry updates and snapshots.
+checkpoints_lock = threading.Lock()
 
 
 def replace_key(d, key, new_key, value):
@@ -115,27 +120,29 @@ class CheckpointInfo:
         hash_target = getattr(self, "_hash_file", self.filename)
         if not os.path.isfile(hash_target):
             return None
-        self.sha256 = hashes.sha256(hash_target, f"checkpoint/{self.name}")
-        if self.sha256 is None:
-            return
+        sha256 = hashes.sha256(hash_target, f"checkpoint/{self.name}")
+        with checkpoints_lock:
+            self.sha256 = sha256
+            if sha256 is None:
+                return
 
-        shorthash = self.sha256[0:10]
-        if self.shorthash == self.sha256[0:10]:
-            return self.shorthash
+            shorthash = sha256[:10]
+            if self.shorthash == shorthash:
+                return shorthash
 
-        self.shorthash = shorthash
+            old_title = self.title
+            self.shorthash = shorthash
+            self.title = f"{self.name} [{shorthash}]"
+            self.short_title = f"{self.name_for_extra} [{shorthash}]"
+            if shorthash not in self.ids:
+                self.ids += [shorthash, sha256, self.title, self.short_title]
 
-        if self.shorthash not in self.ids:
-            self.ids += [self.shorthash, self.sha256, f"{self.name} [{self.shorthash}]", f"{self.name_for_extra} [{self.shorthash}]"]
+            # A refresh can replace or remove this entry while the file is being hashed.
+            if checkpoints_list.get(old_title) is self:
+                replace_key(checkpoints_list, old_title, self.title, self)
+                self.register()
 
-        old_title = self.title
-        self.title = f"{self.name} [{self.shorthash}]"
-        self.short_title = f"{self.name_for_extra} [{self.shorthash}]"
-
-        replace_key(checkpoints_list, old_title, self.title, self)
-        self.register()
-
-        return self.shorthash
+            return shorthash
 
     def __str__(self):
         return str(dict(filename=self.filename, hash=self.hash))
@@ -149,7 +156,8 @@ def setup_model():
 
 
 def checkpoint_tiles(use_short=False):
-    return [x.short_title if use_short else x.name for x in checkpoints_list.values()]
+    checkpoints = sorted(checkpoints_list.values(), key=lambda info: model_path_sort_key(info.filename))
+    return [info.short_title if use_short else info.name for info in checkpoints]
 
 
 _MODEL_EXTS = frozenset((".ckpt", ".safetensors", ".gguf"))
@@ -157,10 +165,13 @@ _MODEL_BLACKLIST = (".vae.ckpt", ".vae.safetensors")
 
 
 def list_models():
+    with checkpoints_lock:
+        _list_models()
+
+
+def _list_models():
     from backend.nn.dit_registry import diffusers_checkpoint_info
 
-    checkpoints_list.clear()
-    checkpoint_aliases.clear()
     model_list: set[str] = set()
     diffusers_info: dict[str, tuple[str | None, str | None]] = {}
 
@@ -204,6 +215,9 @@ def list_models():
     if diffusers_info:
         prefixes = tuple(d + os.sep for d in diffusers_info)
         model_list = {p for p in model_list if not os.path.abspath(p).startswith(prefixes)}
+
+    checkpoints_list.clear()
+    checkpoint_aliases.clear()
 
     for filename in sorted(model_list, key=shared.natural_sort_key):
         try:

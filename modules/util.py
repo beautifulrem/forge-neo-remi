@@ -1,6 +1,7 @@
 import html as html_lib
 import os
 import re
+from pathlib import Path
 
 from modules import shared
 from modules.paths_internal import cwd
@@ -8,6 +9,11 @@ from modules.paths_internal import cwd
 
 def natural_sort_key(s: str, regex=re.compile(r"([0-9]+)")):
     return [[int(text) if text.isdigit() else text.lower() for text in regex.split(part)] for part in os.path.splitext(s)]
+
+
+def model_path_sort_key(filename: str):
+    *folders, name = [(natural_sort_key(part), part) for part in Path(os.path.abspath(filename)).parts]
+    return folders, name
 
 
 def listfiles(dirname):
