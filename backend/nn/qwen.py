@@ -609,6 +609,7 @@ class QwenImageTransformer2DModel(nn.Module):
         patches_replace = opts.get("patches_replace", {})
         patches = opts.get("patches", {})
         blocks_replace = patches_replace.get("dit", {})
+        opts["img_token_start"] = encoder_hidden_states.shape[1]
         opts["total_blocks"] = len(self.transformer_blocks)
         opts["block_type"] = "double"
 

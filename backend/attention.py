@@ -2,6 +2,7 @@
 
 import logging
 import math
+import os
 from functools import wraps
 
 import torch
@@ -12,6 +13,8 @@ from backend import memory_management, operations
 from backend.args import args
 from backend.logging import setup_logger
 from backend.nn import _mps_kernels
+from backend.nn._triton_sparse_attn import is_sensitive_dense_block
+from backend.quant_ops import ck
 
 logger = logging.getLogger("attention")
 setup_logger(logger)
@@ -91,28 +94,50 @@ if memory_management.flash_enabled():
         return q.new_empty(q.shape)
 
 
-if memory_management.ck_enabled():
-    from backend.quant_ops import ck
+def _int8_dense_block(transformer_options: dict | None) -> bool:
+    return is_sensitive_dense_block(transformer_options, os.environ.get("REMI_INT8_ATTN_DENSE_BLOCKS", ""))
 
-    def _comfy_kitchen_int8_inputs(q, k, v, heads, mask, skip_reshape, enable_gqa):
-        dim_head = q.shape[-1] if skip_reshape else q.shape[-1] // heads
-        b = q.shape[0]
-        if not skip_reshape:
-            q, k, v = _reshape_qkv_to_heads(q, k, v, b, heads, dim_head, enable_gqa, expand_kv=False)
-            q, k, v = map(lambda t: t.transpose(1, 2), (q, k, v))
 
-        mask = _normalize_attn_mask(mask, b, q.shape[2], k.shape[2])
+def _comfy_kitchen_int8_inputs(q, k, v, heads, mask, skip_reshape, enable_gqa):
+    dim_head = q.shape[-1] if skip_reshape else q.shape[-1] // heads
+    b = q.shape[0]
+    if not skip_reshape:
+        q, k, v = _reshape_qkv_to_heads(q, k, v, b, heads, dim_head, enable_gqa, expand_kv=False)
+        q, k, v = map(lambda t: t.transpose(1, 2), (q, k, v))
 
-        return q, k, v, mask, b, dim_head
+    mask = _normalize_attn_mask(mask, b, q.shape[2], k.shape[2])
 
-    @wrap_attn
-    @torch.compiler.disable
-    def attention_comfy_kitchen_int8(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
-        q, k, v, mask, b, dim_head = _comfy_kitchen_int8_inputs(q, k, v, heads, mask, skip_reshape, kwargs.get("enable_gqa", False))
-        out = ck.int8_attention(q, k, v, scale=kwargs.get("scale", None), attn_mask=mask)
-        if not skip_output_reshape:
-            out = out.transpose(1, 2).reshape(b, -1, heads * dim_head)
-        return out
+    return q, k, v, mask, b, dim_head
+
+
+def _ck_int8_eligible(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, dim_head: int, transformer_options: dict | None) -> bool:
+    if _int8_dense_block(transformer_options):
+        return False
+    if q.device.type != "cuda" or dim_head > 256 or q.dtype != k.dtype or q.dtype != v.dtype:
+        return False
+    if q.dtype not in (torch.float16, torch.bfloat16):
+        return False
+    try:
+        return bool(ck.int8_attention_is_available(q.device))
+    except Exception:
+        return False
+
+
+@wrap_attn
+@torch.compiler.disable
+def attention_comfy_kitchen_int8(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
+    q_in, k_in, v_in, norm_mask, b, dim_head = _comfy_kitchen_int8_inputs(q, k, v, heads, mask, skip_reshape, kwargs.get("enable_gqa", False))
+    if not _ck_int8_eligible(q_in, k_in, v_in, dim_head, kwargs.get("transformer_options")):
+        return attention_pytorch(q_in, k_in, v_in, heads, mask=norm_mask, skip_reshape=True, skip_output_reshape=skip_output_reshape, **kwargs)
+    scale = kwargs.get("scale", None)
+    try:
+        out = ck.int8_attention(q_in, k_in, v_in, scale=scale, attn_mask=norm_mask)
+    except Exception as e:
+        logger.warning(f"Comfy-Kitchen INT8 attention fallback to PyTorch: {e}")
+        return attention_pytorch(q_in, k_in, v_in, heads, mask=norm_mask, skip_reshape=True, skip_output_reshape=skip_output_reshape, **kwargs)
+    if not skip_output_reshape:
+        out = out.transpose(1, 2).reshape(b, -1, heads * dim_head)
+    return out
 
 
 def get_attn_precision(attn_precision: torch.dtype, current_dtype: torch.dtype) -> torch.dtype:
@@ -325,37 +350,51 @@ def attention_pytorch(q, k, v, heads, mask=None, attn_precision=None, skip_resha
     return out
 
 
+def _sage_precheck_fallback(q: torch.Tensor, dim_head: int, mask: torch.Tensor | None, scale, transformer_options: dict | None) -> bool:
+    if _int8_dense_block(transformer_options) or q.device.type != "cuda":
+        return True
+    bad_dim = (dim_head not in (64, 96, 128)) if IS_SAGE_1 else (dim_head > 128)
+    bad_mask = mask is not None and (IS_SAGE_1 or IS_SAGE_3 or mask.dtype == torch.bool)
+    return bad_dim or bad_mask or (IS_SAGE_3 and scale is not None)
+
+
 @wrap_attn
 @torch.compiler.disable
 def attention_sage(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
     in_dtype = v.dtype
-    if torch.float32 in (q.dtype, k.dtype, v.dtype):
-        q, k, v = q.to(torch.float16), k.to(torch.float16), v.to(torch.float16)
-
+    enable_gqa = kwargs.get("enable_gqa", False)
     if skip_reshape:
         b, _, _, dim_head = q.shape
+        if enable_gqa and k.shape[1] != heads:
+            k, v = operations.repeat_kv_for_gqa(k, v, heads, -3)
         tensor_layout = "HND"
     else:
         b, _, dim_head = q.shape
         dim_head //= heads
-        q, k, v = map(
-            lambda t: t.view(b, -1, heads, dim_head),
-            (q, k, v),
-        )
+        q, k, v = _reshape_qkv_to_heads(q, k, v, b, heads, dim_head, enable_gqa, expand_kv=True)
         tensor_layout = "NHD"
 
     q_len = q.shape[2] if tensor_layout == "HND" else q.shape[1]
     k_len = k.shape[2] if tensor_layout == "HND" else k.shape[1]
     mask = _normalize_attn_mask(mask, b, q_len, k_len)
 
-    _fallback: bool = ((not IS_SAGE_1) and dim_head > 128) or (IS_SAGE_1 and (dim_head not in (64, 96, 128)))
+    scale = kwargs.get("scale")
+    _fallback = _sage_precheck_fallback(q, dim_head, mask, scale, kwargs.get("transformer_options"))
 
-    try:
-        if not _fallback:
-            out = sageattn(q, k, v, attn_mask=mask, is_causal=False, tensor_layout=tensor_layout).to(in_dtype)
-    except Exception as e:
-        logger.error(f"Error running sageattn: {e}")
-        _fallback = True
+    if not _fallback:
+        if torch.float32 in (q.dtype, k.dtype, v.dtype):
+            target_dtype = torch.bfloat16 if (q.is_cuda and torch.cuda.is_bf16_supported()) else torch.float16
+            q_s, k_s, v_s = q.to(target_dtype), k.to(target_dtype), v.to(target_dtype)
+        else:
+            q_s, k_s, v_s = q, k, v
+        try:
+            sage_kwargs = {"attn_mask": mask, "is_causal": False, "tensor_layout": tensor_layout}
+            if scale is not None:
+                sage_kwargs["sm_scale"] = scale
+            out = sageattn(q_s, k_s, v_s, **sage_kwargs).to(in_dtype)
+        except Exception as e:
+            logger.error(f"Error running sageattn: {e}")
+            _fallback = True
 
     if _fallback:
         if tensor_layout == "NHD":

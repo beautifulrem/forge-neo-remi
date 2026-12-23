@@ -10,6 +10,8 @@ if TYPE_CHECKING:
 import torch
 
 from backend.logging import setup_logger
+from backend.nn._cache import _data_ptr, tensor_version
+from backend.nn._triton_sparse_attn import cuda_sparse_available, triton_dynamic_sparse_attention
 from backend.quant_ops import ck
 from modules import scripts
 from remi import ui
@@ -33,6 +35,22 @@ class SparseAttnPatch:
         self.verbose = verbose
 
         self._logged: set[str] = set()
+        self._sigma_ref: torch.Tensor | None = None
+        self._sigma_key: tuple[int, int] | None = None
+        self._sigma_val: float | None = None
+
+    def _read_sigma(self, sigmas: torch.Tensor) -> float:
+        ver = tensor_version(sigmas)
+        if ver >= 0:
+            key = (_data_ptr(sigmas), ver)
+            if sigmas is self._sigma_ref and key == self._sigma_key and self._sigma_val is not None:
+                return self._sigma_val
+            val = float(sigmas[0])
+            self._sigma_ref = sigmas
+            self._sigma_key = key
+            self._sigma_val = val
+            return val
+        return float(sigmas[0])
 
     def log_once(self, key: str, message: str, *, always: bool = False):
         """Log ``message`` once per ``key``: with "Verbose", or ``always`` (a warning)."""
@@ -42,7 +60,7 @@ class SparseAttnPatch:
 
     def dense_reason(self, transformer_options: dict, tokens: int, block_index: int) -> str | None:
         if (sigmas := transformer_options.get("sigmas")) is not None:
-            sigma = float(sigmas[0])
+            sigma = self._read_sigma(sigmas)
             if sigma > self.sigma_start or sigma < self.sigma_end:
                 return 'sigma outside the "Timestep Range"'
         if tokens < self.min_tokens:
@@ -87,7 +105,7 @@ def unavailable_reason(device) -> str | None:
         available = ck.sol_attn_is_available(device)
     except Exception:
         available = False
-    if not available:
+    if not available and not cuda_sparse_available(device):
         return "sol_attn is not available for this GPU"
     return None
 
@@ -217,13 +235,44 @@ DEFAULTS_NOTE = (
 )
 
 
+def _can_use_triton_sparse(qs: torch.Tensor, ks: torch.Tensor, vs: torch.Tensor, dim_head: int) -> bool:
+    return (
+        dim_head in (64, 128)
+        and qs.device.type == "cuda"
+        and qs.shape == ks.shape == vs.shape
+        and qs.dtype == ks.dtype == vs.dtype
+        and qs.dtype in (torch.float16, torch.bfloat16, torch.float32)
+        and cuda_sparse_available(qs.device)
+    )
+
+
+def _run_sparse_backend(patch: "SparseAttnPatch", qs: torch.Tensor, ks: torch.Tensor, vs: torch.Tensor, dim_head: int, q_dtype: torch.dtype, scale) -> torch.Tensor | None:
+    reason = patch.ineligible(qs, ks, vs, dim_head, patch.fused)
+    if reason is not None:
+        if patch.fused and _can_use_triton_sparse(qs, ks, vs, dim_head):
+            out = triton_dynamic_sparse_attention(qs.transpose(1, 2), ks.transpose(1, 2), vs.transpose(1, 2), tau=patch.tau, scale=scale, extra_tokens=patch.extra_tokens).transpose(1, 2)
+            patch.log_once(("sparse", tuple(qs.shape)), "sparse (triton)")
+            return out
+        patch.log_once(("ineligible", tuple(qs.shape), reason), f"dense: {reason}")
+        return None
+    if patch.fused:
+        if q_dtype == torch.float32:
+            qs, ks, vs = (t.to(dtype=torch.bfloat16) for t in (qs, ks, vs))
+        out = ck.sol_attn(qs, ks, vs, tau=patch.tau, scale=scale, token_aug=patch.extra_tokens).to(q_dtype)
+        patch.log_once(("sparse", tuple(qs.shape)), "sparse")
+        return out
+    try:
+        out = reference_sol_attn(qs, ks, vs, tau=patch.tau, scale=scale)
+    except RuntimeError as error:
+        patch.log_once(("reference failed", tuple(qs.shape)), f"dense: the reference sparse attention failed for {tuple(qs.shape)}: {error}", always=True)
+        return None
+    patch.log_once(("sparse", tuple(qs.shape)), "sparse (reference)")
+    return out
+
+
 def make_attention_override(patch: "SparseAttnPatch", prev_attn: Callable) -> Callable:
 
     def override(func: Callable, q, k, v, heads, mask=None, *rest, **kwargs):
-        # backend.attention's functions take (q, k, v, heads, mask=None, ...) and
-        # some models pass the mask positionally (Lumina / Z-Image:
-        # attention(q, k, v, heads, x_mask, skip_reshape=True, ...)), even as None
-
         def dense():
             if rest:
                 args, extra = (q, k, v, heads, mask, *rest), kwargs
@@ -250,27 +299,10 @@ def make_attention_override(patch: "SparseAttnPatch", prev_attn: Callable) -> Ca
             dim_head //= heads
             qs, ks, vs = (t.view(b, -1, heads, dim_head) for t in (q, k, v))
 
-        reason = patch.ineligible(qs, ks, vs, dim_head, patch.fused)
-        if reason is not None:
-            patch.log_once(("ineligible", tuple(qs.shape), reason), f"dense: {reason}")
+        out = _run_sparse_backend(patch, qs, ks, vs, dim_head, q.dtype, kwargs.get("scale"))
+        if out is None:
             return dense()
-
-        if patch.fused:
-            if q.dtype == torch.float32:
-                qs, ks, vs = (t.to(dtype=torch.bfloat16) for t in (qs, ks, vs))
-            out = ck.sol_attn(qs, ks, vs, tau=patch.tau, scale=kwargs.get("scale"), token_aug=patch.extra_tokens).to(q.dtype)
-        else:
-            try:
-                out = reference_sol_attn(qs, ks, vs, tau=patch.tau, scale=kwargs.get("scale"))
-            except RuntimeError as error:  # out of memory, or too many tokens for the reference
-                patch.log_once(("reference failed", tuple(qs.shape)), f"dense: the reference sparse attention failed for {tuple(qs.shape)}: {error}", always=True)
-                return dense()
-        patch.log_once(("sparse", tuple(qs.shape)), "sparse" if patch.fused else "sparse (reference)")
-
-        if kwargs.get("skip_output_reshape", False):
-            return out.transpose(1, 2)
-        else:
-            return out.reshape(b, -1, heads * dim_head)
+        return out.transpose(1, 2) if kwargs.get("skip_output_reshape", False) else out.reshape(b, -1, heads * dim_head)
 
     return override
 
