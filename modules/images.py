@@ -8,9 +8,11 @@ import math
 import os
 import re
 import string
+import struct
 import subprocess
 import time
 import uuid
+import zlib
 from collections import namedtuple
 
 import numpy as np
@@ -631,6 +633,74 @@ def _write_txt_sidecar(base_without_ext, info):
     return txt_fullfn
 
 
+_PNG_SPECIAL_INFO_KEYS = ("icc_profile", "exif", "dpi", "gamma", "transparency", "chromaticity", "srgb", "aspect", "default_image")
+
+
+def _png_chunk(ctype: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(data, zlib.crc32(ctype)) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+
+def _can_fast_save_png(image) -> bool:
+    if os.environ.get("REMI_FAST_PNG", "1") == "0":
+        return False
+    if type(image) is not Image.Image or image.mode not in ("RGB", "RGBA") or image.width <= 0 or image.height <= 0:
+        return False
+    return not any(k in image.info for k in _PNG_SPECIAL_INFO_KEYS)
+
+
+def _try_fast_save_png(image, filename, pnginfo_data) -> bool:
+    if not _can_fast_save_png(image):
+        return False
+    bpp = 3 if image.mode == "RGB" else 4
+    arr = np.asarray(image)
+    if arr.dtype != np.uint8 or arr.shape != (image.height, image.width, bpp):
+        return False
+    flat = np.ascontiguousarray(arr).reshape(image.height, image.width * bpp)
+    raw = np.empty((image.height, image.width * bpp + 1), dtype=np.uint8)
+    raw[:, 0] = 1
+    raw[:, 1 : 1 + bpp] = flat[:, :bpp]
+    if image.width > 1:
+        np.subtract(flat[:, bpp:], flat[:, :-bpp], out=raw[:, 1 + bpp :])
+    co = zlib.compressobj(level=1, strategy=zlib.Z_HUFFMAN_ONLY)
+    idat = co.compress(memoryview(raw)) + co.flush()
+    if len(idat) > 0x7FFFFFFF:
+        return False
+    ihdr = struct.pack(">IIBBBBB", image.width, image.height, 8, 2 if bpp == 3 else 6, 0, 0, 0)
+    chunks = [b"\x89PNG\r\n\x1a\n", _png_chunk(b"IHDR", ihdr)]
+    after_chunks = []
+    if pnginfo_data is not None:
+        for ch in pnginfo_data.chunks:
+            ctype, cdata = ch[0], ch[1]
+            after_idat = ch[2] if len(ch) > 2 else False
+            (after_chunks if after_idat else chunks).append(_png_chunk(ctype, cdata))
+    chunks.append(_png_chunk(b"IDAT", idat))
+    chunks.extend(after_chunks)
+    chunks.append(_png_chunk(b"IEND", b""))
+    payload = b"".join(chunks)
+    if isinstance(filename, (str, os.PathLike)):
+        with open(filename, "wb") as fh:
+            fh.write(payload)
+    else:
+        filename.write(payload)
+    return True
+
+
+def _png_compress_level(image, pnginfo_bytes: int) -> int | None:
+    if not getattr(opts, "export_for_4chan", False):
+        return 2
+    target_side = getattr(opts, "target_side_length", 4096)
+    if isinstance(target_side, (int, float)) and (image.width > target_side or image.height > target_side):
+        return 2
+    threshold_mb = getattr(opts, "img_downscale_threshold", 4.0)
+    if not isinstance(threshold_mb, (int, float)) or threshold_mb <= 0:
+        return None
+    bpp = {"1": 1, "L": 1, "P": 1, "LA": 2, "I;16": 2, "I;16B": 2, "I;16L": 2, "RGB": 3, "RGBA": 4, "I": 4, "F": 4}.get(image.mode, 4)
+    raw_scanlines = image.width * image.height * bpp + image.height
+    worst_case_bytes = raw_scanlines + (raw_scanlines // 1000) + pnginfo_bytes + 65536
+    return 2 if worst_case_bytes <= threshold_mb * 1024 * 1024 else None
+
+
 def save_image_with_geninfo(image, geninfo, filename, extension=None, existing_pnginfo=None, pnginfo_section_name="parameters"):
     """
     Saves image to filename, including geninfo as text information for generation info.
@@ -647,14 +717,23 @@ def save_image_with_geninfo(image, geninfo, filename, extension=None, existing_p
 
     if ext == ".png":
         existing_pnginfo = dict(existing_pnginfo or {})
+        pnginfo_bytes = 0
         if opts.enable_pnginfo:
             existing_pnginfo[pnginfo_section_name] = geninfo
             pnginfo_data = PngImagePlugin.PngInfo()
-            for k, v in (existing_pnginfo or {}).items():
-                pnginfo_data.add_text(k, str(v))
+            for k, v in existing_pnginfo.items():
+                val_s = str(v)
+                pnginfo_data.add_text(k, val_s)
+                pnginfo_bytes += len(str(k).encode("utf-8")) + len(val_s.encode("utf-8")) + 32
         else:
             pnginfo_data = None
-        image.save(filename, format=image_format, quality=opts.jpeg_quality, pnginfo=pnginfo_data)
+        save_kwargs = {"format": image_format, "quality": opts.jpeg_quality, "pnginfo": pnginfo_data}
+        compress_level = _png_compress_level(image, pnginfo_bytes)
+        if compress_level is not None and _try_fast_save_png(image, filename, pnginfo_data):
+            return
+        if compress_level is not None:
+            save_kwargs["compress_level"] = compress_level
+        image.save(filename, **save_kwargs)
     elif ext in (".jpg", ".jpeg", ".webp"):
         if image.mode == "RGBA" and ext in (".jpg", ".jpeg"):
             image = image.convert("RGB")
