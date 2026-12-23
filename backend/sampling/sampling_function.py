@@ -16,6 +16,7 @@ import torch
 from backend import memory_management, utils
 from backend.args import args, dynamic_args
 from backend.nn.moss_control import uses_reference_kv
+from backend.sampling import adaptive_cfg
 from backend.sampling.condition import (
     Condition,
     compile_conditions,
@@ -375,10 +376,12 @@ def sampling_function_inner(model, x, timestep, uncond, cond, cond_scale, model_
     for fn in model_options.get("sampler_pre_cfg_function", []):
         model, cond, uncond_, x, timestep, model_options = fn(model, cond, uncond_, x, timestep, model_options)
 
-    if getattr(dynamic_args.context_handler, "should_use_context", lambda *args: False)(x):
-        cond_pred, uncond_pred = dynamic_args.context_handler.execute(calc_cond_uncond_batch, model, [cond, uncond_], x, timestep, model_options)
-    else:
-        cond_pred, uncond_pred = calc_cond_uncond_batch(model, cond, uncond_, x, timestep, model_options)
+    def _eval_batch(m, c, u, x_in, t, opts):
+        if getattr(dynamic_args.context_handler, "should_use_context", lambda *args: False)(x_in):
+            return dynamic_args.context_handler.execute(calc_cond_uncond_batch, m, [c, u], x_in, t, opts)
+        return calc_cond_uncond_batch(m, c, u, x_in, t, opts)
+
+    cond_pred, uncond_pred = adaptive_cfg.run_with_cfg_cache(_eval_batch, model, cond, uncond_, x, timestep, cond_scale, model_options)
 
     if denoised_callback is not None:  # Remi: on_cfg_denoised (see _cfg_denoised_hook)
         cond_pred, uncond_pred = denoised_callback(cond_pred, uncond_pred, uncond_ is not None)
