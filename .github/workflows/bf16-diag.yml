@@ -1,0 +1,18 @@
+name: bf16-diag
+on: { push: { branches: [ci/bf16-diag] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4, 5, 6, 7, 8] } }
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { python-version: "3.13", enable-cache: false }
+      - run: |
+          uv venv .venv
+          uv pip install --python .venv\Scripts\python.exe torch==2.14.0 numpy --index-url https://download.pytorch.org/whl/cpu
+      - run: .venv\Scripts\python.exe .github\bf16_diag.py
