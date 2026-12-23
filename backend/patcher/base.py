@@ -32,6 +32,7 @@ import torch
 from backend import memory_management, utils
 from backend.float import stochastic_rounding
 from backend.logging import setup_logger
+from backend.patcher import block_prefetch
 from backend.patcher.lora import merge_lora_to_weight, string_to_seed
 from backend.quant_ops import QuantizedTensor
 
@@ -551,7 +552,26 @@ class ModelPatcher:
                 count += 1
         return count
 
+    def _maybe_attach_block_prefetch(self, device_to, offload_buffer: int) -> tuple[int, set[int]]:
+        if not (memory_management.is_device_cuda(device_to) and block_prefetch.block_prefetch_enabled()):
+            return offload_buffer, set()
+        free_vram = memory_management.get_free_memory(device_to)
+        excluded = {id(p) for k, p in self.model.named_parameters() if k in self.patches or k in self.backup or k in self.pinned}
+        ctrl = block_prefetch.attach_block_prefetch(
+            self.model,
+            device_to,
+            num_resident_blocks=0,
+            only_cpu_params=True,
+            min_block_bytes=1024 * 1024,
+            max_slab_budget_bytes=max(offload_buffer, free_vram // 2),
+            excluded_param_ids=excluded,
+        )
+        if ctrl is None:
+            return offload_buffer, set()
+        return max(offload_buffer, ctrl.gpu_slab_bytes), ctrl.offloaded_param_ids
+
     def load(self, device_to=None, lowvram_model_memory=0, force_patch_weights=False, full_load=False):
+        block_prefetch.detach_block_prefetch(self.model)
         mem_counter = 0
         patch_counter = 0
         lowvram_counter = 0
@@ -645,10 +665,18 @@ class ModelPatcher:
         for x in load_completely:
             x[2].to(device_to)
 
+        prefetched_param_ids: set[int] = set()
+        if lowvram_counter > 0:
+            offload_buffer, prefetched_param_ids = self._maybe_attach_block_prefetch(device_to, offload_buffer)
+
         for x in offloaded:
             n = x[1]
+            m = x[2]
             params = x[3]
             for param in params:
+                p_obj = getattr(m, param, None)
+                if p_obj is not None and id(p_obj) in prefetched_param_ids:
+                    continue
                 self.pin_weight_to_device(key_param_name_to_key(n, param))
 
         usable_stat = "{:.2f} MB usable, ".format(lowvram_model_memory / (1024 * 1024)) if lowvram_model_memory < 1e32 else ""
@@ -685,6 +713,7 @@ class ModelPatcher:
 
     def unpatch_model(self, device_to=None, unpatch_weights=True):
         if unpatch_weights:
+            block_prefetch.detach_block_prefetch(self.model)
             self.unpin_all_weights()
             if self.model.model_lowvram:
                 self.model.model_lowvram = False
@@ -722,6 +751,7 @@ class ModelPatcher:
         self.object_patches_backup.clear()
 
     def partially_unload(self, device_to, memory_to_free=0, force_patch_weights=False):
+        block_prefetch.detach_block_prefetch(self.model)
         memory_freed = 0
         patch_counter = 0
         unload_list = self._load_list()
