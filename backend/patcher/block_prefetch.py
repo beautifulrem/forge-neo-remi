@@ -35,6 +35,13 @@ logger = logging.getLogger("BlockPrefetch")
 
 _ALIGN_BYTES = 256
 _ATTR_CONTROLLER = "_remi_block_prefetch_controller"
+_ORPHANED_UNPINS: list[torch.Tensor] = []
+
+
+def _drain_orphaned_unpins() -> None:
+    if not _ORPHANED_UNPINS:
+        return
+    _ORPHANED_UNPINS[:] = [slab for slab in _ORPHANED_UNPINS if not memory_management.unpin_memory(slab)]
 
 
 def block_prefetch_enabled() -> bool:
@@ -331,25 +338,32 @@ class BlockPrefetchController:
         self._init_slabs_and_hooks(raw_candidates, max_blk_bytes)
 
     def _init_slabs_and_hooks(self, raw_candidates: list[tuple[nn.Module, list[nn.Parameter], int]], max_blk_bytes: int) -> None:
-        self._gpu_slabs = [
-            torch.empty(max_blk_bytes, dtype=torch.uint8, device=self.device),
-            torch.empty(max_blk_bytes, dtype=torch.uint8, device=self.device),
-        ]
-        self.gpu_slab_bytes = 2 * max_blk_bytes
-        for blk, params, _est in raw_candidates:
-            packed = _pack_block_slab(blk, params)
-            packed.gpu_views = [
-                [slab[sl.offset : sl.offset + sl.nbytes].view(sl.dtype).view(sl.shape) for sl in packed.slices]
-                for slab in self._gpu_slabs
-            ]
-            _bind_cpu_views(packed.slices)
-            self._packed.append(packed)
-            self.total_offloaded_bytes += packed.nbytes
-            if packed.pinned:
-                self.total_pinned_bytes += packed.nbytes
-
-        self._register_hooks()
+        model = self._model_ref()
+        if model is not None:
+            _release_previous_controller(model)
+            setattr(model, _ATTR_CONTROLLER, self)
         try:
+            self._gpu_slabs = [
+                torch.empty(max_blk_bytes, dtype=torch.uint8, device=self.device),
+                torch.empty(max_blk_bytes, dtype=torch.uint8, device=self.device),
+            ]
+            # Wait on the allocating stream before the first copy_stream write into a reused allocator block.
+            self._ops.record_compute_done(0)
+            self._ops.record_compute_done(1)
+            self.gpu_slab_bytes = 2 * max_blk_bytes
+            for blk, params, _est in raw_candidates:
+                packed = _pack_block_slab(blk, params)
+                packed.gpu_views = [
+                    [slab[sl.offset : sl.offset + sl.nbytes].view(sl.dtype).view(sl.shape) for sl in packed.slices]
+                    for slab in self._gpu_slabs
+                ]
+                _bind_cpu_views(packed.slices)
+                self._packed.append(packed)
+                self.total_offloaded_bytes += packed.nbytes
+                if packed.pinned:
+                    self.total_pinned_bytes += packed.nbytes
+
+            self._register_hooks()
             self._prefetch(0)
         except BaseException:
             self.detach()
@@ -429,11 +443,18 @@ class BlockPrefetchController:
                 remaining.append(slab)
         self._unpin_retry = remaining
 
+    def _clear_model_attr(self) -> None:
+        model = self._model_ref()
+        if model is not None and getattr(model, _ATTR_CONTROLLER, None) is self and not self._unpin_retry:
+            delattr(model, _ATTR_CONTROLLER)
+
     def detach(self) -> None:
         """Synchronize streams, remove hooks, unpin CPU slabs in-place, and release GPU slabs."""
 
+        _drain_orphaned_unpins()
         self._retry_unpins()
         if self._detached:
+            self._clear_model_attr()
             return
         # Synchronize BEFORE marking detached so a sync failure leaves teardown retryable
         self._ops.synchronize()
@@ -454,9 +475,7 @@ class BlockPrefetchController:
                     self._unpin_retry.append(packed.slab_cpu)
             packed.slices.clear()
         self._detached = True
-        model = self._model_ref()
-        if model is not None and getattr(model, _ATTR_CONTROLLER, None) is self and not self._unpin_retry:
-            delattr(model, _ATTR_CONTROLLER)
+        self._clear_model_attr()
 
     def __del__(self) -> None:
         try:
@@ -474,6 +493,7 @@ class BlockPrefetchController:
 def detach_block_prefetch(model: nn.Module) -> bool:
     """Detach and clean up any active ``BlockPrefetchController`` attached to ``model``."""
 
+    _drain_orphaned_unpins()
     ctrl = getattr(model, _ATTR_CONTROLLER, None)
     if isinstance(ctrl, BlockPrefetchController):
         ctrl.detach()
@@ -481,14 +501,33 @@ def detach_block_prefetch(model: nn.Module) -> bool:
     return False
 
 
+def _release_previous_controller(model: nn.Module) -> None:
+    detach_block_prefetch(model)
+    prev = getattr(model, _ATTR_CONTROLLER, None)
+    if isinstance(prev, BlockPrefetchController) and prev._detached and prev._unpin_retry:
+        _ORPHANED_UNPINS.extend(prev._unpin_retry)
+        prev._unpin_retry.clear()
+        delattr(model, _ATTR_CONTROLLER)
+
+
 def _move_resident_to_device(model: nn.Module, ctrl: BlockPrefetchController, dev: torch.device) -> None:
-    offloaded_param_ids = {id(sl.param) for pb in ctrl._packed for sl in pb.slices}
-    for p in model.parameters():
-        if id(p) not in offloaded_param_ids and p.device != dev:
-            p.data = p.data.to(dev)
-    for buf in model.buffers():
-        if buf.device != dev:
-            buf.data = buf.data.to(dev)
+    offloaded_param_ids = ctrl.offloaded_param_ids
+    moved: list[tuple[torch.Tensor, torch.device]] = []
+    try:
+        for p in model.parameters():
+            if id(p) not in offloaded_param_ids and p.device != dev:
+                orig = p.device
+                p.data = p.data.to(dev)
+                moved.append((p, orig))
+        for buf in model.buffers():
+            if buf.device != dev:
+                orig = buf.device
+                buf.data = buf.data.to(dev)
+                moved.append((buf, orig))
+    except BaseException:
+        for tensor, orig in reversed(moved):
+            tensor.data = tensor.data.to(orig)
+        raise
 
 
 def attach_block_prefetch(
@@ -507,7 +546,7 @@ def attach_block_prefetch(
     :class:`BlockPrefetchController`.
     """
 
-    detach_block_prefetch(model)
+    _release_previous_controller(model)
     if not block_prefetch_enabled():
         return None
     dev = torch.device(device)
@@ -516,9 +555,12 @@ def attach_block_prefetch(
         ctrl.detach()
         return None
     if not only_cpu_params:
-        _move_resident_to_device(model, ctrl, dev)
+        try:
+            _move_resident_to_device(model, ctrl, dev)
+        except BaseException:
+            ctrl.detach()
+            raise
 
-    setattr(model, _ATTR_CONTROLLER, ctrl)
     logger.info(
         "BlockPrefetch attached (%s): %d offloaded blocks (%.1f MiB CPU, %.1f MiB pinned) -> %.1f MiB GPU double-buffer",
         unwrap_diffusion_model(model).__class__.__name__,

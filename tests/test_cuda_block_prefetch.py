@@ -110,8 +110,8 @@ def test_double_buffer_prefetch_bitwise_exact_overlap_and_detach(dtype):
     assert ctrl.gpu_slab_bytes == 2 * max(pb.nbytes for pb in ctrl._packed)
     assert ctrl.total_offloaded_bytes >= 4 * min(pb.nbytes for pb in ctrl._packed)
 
-    # Initial warm prefetch of offloaded block 0 into slot 0
-    assert ops.events == [("h2d", 0, ctrl._packed[0].nbytes)]
+    # Initial slab-allocation stream sync + warm prefetch of offloaded block 0 into slot 0
+    assert ops.events == [("compute_done", 0), ("compute_done", 1), ("h2d", 0, ctrl._packed[0].nbytes)]
     ops.events.clear()
 
     with torch.inference_mode():
@@ -222,6 +222,103 @@ def test_init_prefetch_failure_sync_failure_and_unpin_retry():
         assert getattr(model2, bp._ATTR_CONTROLLER, None) is ctrl
         ctrl.detach()
         assert len(ctrl._unpin_retry) == 0
+        # Attribute cleared once retry queue empties so subsequent detach returns False
+        assert getattr(model2, bp._ATTR_CONTROLLER, None) is None
+        assert bp.detach_block_prefetch(model2) is False
+
+
+def test_initial_slab_sync_and_rollback_ownership_on_failures():
+    # 1. Initial slab allocation records compute-done events for both slots before first prefetch
+    events: list[tuple[str, int]] = []
+
+    class _TrackingOps(bp._StreamOps):
+        def record_compute_done(self, slot: int) -> None:
+            events.append(("record_compute_done", slot))
+            super().record_compute_done(slot)
+
+        def enqueue_h2d(self, dst_slab, src_slab, nbytes, slot) -> None:
+            events.append(("enqueue_h2d", slot))
+            super().enqueue_h2d(dst_slab, src_slab, nbytes, slot)
+
+    model = _DummyDiT(n_blocks=3, dim=16).eval()
+    ctrl = bp.attach_block_prefetch(model, "cpu", num_resident_blocks=0, stream_ops=_TrackingOps(torch.device("cpu")))
+    assert ctrl is not None
+    assert events[:3] == [("record_compute_done", 0), ("record_compute_done", 1), ("enqueue_h2d", 0)]
+    ctrl.detach()
+
+    # 2. If initial prefetch raises AND rollback sync also raises, controller stays published for retry
+    class _FailPrefetchAndSyncOps(bp._StreamOps):
+        def __init__(self, device):
+            super().__init__(device)
+            self.fail_sync = True
+
+        def enqueue_h2d(self, dst_slab, src_slab, nbytes, slot) -> None:
+            raise RuntimeError("h2d boom")
+
+        def synchronize(self) -> None:
+            if self.fail_sync:
+                self.fail_sync = False
+                raise RuntimeError("sync boom during rollback")
+
+    model_err = _DummyDiT(n_blocks=3, dim=16).eval()
+    with pytest.raises(RuntimeError, match="sync boom during rollback"):
+        bp.attach_block_prefetch(model_err, "cpu", num_resident_blocks=0, stream_ops=_FailPrefetchAndSyncOps(torch.device("cpu")))
+    # Controller stayed discoverable on the model; retry detach removes hooks and clears attribute
+    assert getattr(model_err, bp._ATTR_CONTROLLER, None) is not None
+    assert bp.detach_block_prefetch(model_err) is True
+    assert getattr(model_err, bp._ATTR_CONTROLLER, None) is None
+
+    # 3. Resident migration failure detaches controller cleanly and rolls back moved tensors
+    model_mig = _DummyDiT(n_blocks=4, dim=16).eval()
+    with (
+        patch.object(bp, "_move_resident_to_device", side_effect=RuntimeError("resident OOM")),
+        pytest.raises(RuntimeError, match="resident OOM"),
+    ):
+        bp.attach_block_prefetch(model_mig, "cpu", num_resident_blocks=1)
+    assert getattr(model_mig, bp._ATTR_CONTROLLER, None) is None
+
+    # Direct rollback test for _move_resident_to_device when a later parameter .to() raises
+    model_rb = _DummyDiT(n_blocks=4, dim=16).eval()
+    model_rb.register_buffer("buf_extra", torch.zeros(4))
+    ctrl_rb = bp.BlockPrefetchController(model_rb, "cpu", num_resident_blocks=1)
+    assert ctrl_rb.active is True
+    target_dev = torch.device("cuda", 0)
+    to_calls: list[torch.device] = []
+
+    def flaky_to(self_t, dev, *_args, **_kwargs):
+        to_calls.append(dev)
+        if len(to_calls) == 2 and dev == target_dev:
+            raise RuntimeError("mid-migration OOM")
+        return self_t.clone()
+
+    with (
+        patch.object(torch.Tensor, "to", flaky_to),
+        pytest.raises(RuntimeError, match="mid-migration OOM"),
+    ):
+        bp._move_resident_to_device(model_rb, ctrl_rb, target_dev)
+    # First moved parameter was rolled back to CPU
+    assert to_calls == [target_dev, target_dev, torch.device("cpu")]
+    ctrl_rb.detach()
+
+    # 4. Pending unpins survive reattachment via _ORPHANED_UNPINS and drain once unpin succeeds
+    model_re = _DummyDiT(n_blocks=3, dim=16).eval()
+    bp._ORPHANED_UNPINS.clear()
+    with (
+        patch.object(torch.cuda, "is_available", return_value=True),
+        patch.object(bp.memory_management, "pin_memory", return_value=True),
+        patch.object(bp.memory_management, "unpin_memory", return_value=False),
+    ):
+        c1 = bp.attach_block_prefetch(model_re, "cpu", num_resident_blocks=0)
+        assert c1 is not None
+        c1.detach()
+        assert len(c1._unpin_retry) == 3
+        c2 = bp.attach_block_prefetch(model_re, "cpu", num_resident_blocks=0)
+        assert c2 is not None and c2 is not c1
+        assert len(bp._ORPHANED_UNPINS) == 3
+    with patch.object(bp.memory_management, "unpin_memory", return_value=True) as mock_unpin:
+        bp.detach_block_prefetch(model_re)
+        assert len(bp._ORPHANED_UNPINS) == 0
+        assert mock_unpin.call_count >= 6
 
 
 def test_exception_recovery_restores_bound_block():
@@ -296,3 +393,24 @@ def test_model_patcher_load_and_unpatch_detach_prefetch():
     assert len(attached_calls) == 1
     assert attached_calls[0]["only_cpu_params"] is True
     assert attached_calls[0]["num_resident_blocks"] == 0
+
+    # Clone handoff detach(unpatch_all=False) reclaims prefetch slabs immediately
+    ctrl3 = bp.attach_block_prefetch(model, "cpu", num_resident_blocks=0)
+    assert ctrl3 is not None and ctrl3.active is True
+    patcher.detach(unpatch_all=False)
+    assert ctrl3.active is False
+    assert getattr(model, bp._ATTR_CONTROLLER, None) is None
+
+    # Mixed layout reserve guard declines prefetch when slab + legacy reserve exceeds offload_buffer
+    big_legacy = nn.Linear(32, 32)
+    offloaded_entries = [(16 * 1024 * 1024, 16 * 1024 * 1024, "extra", big_legacy, {"weight": big_legacy.weight})]
+    with (
+        patch("backend.patcher.base.memory_management.is_device_cuda", return_value=True),
+        patch.object(bp, "attach_block_prefetch", return_value=bp.BlockPrefetchController(model, "cpu", num_resident_blocks=0)) as mock_att,
+    ):
+        ctrl_attached = mock_att.return_value
+        assert ctrl_attached.active is True
+        buf_out, ids_out = patcher._maybe_attach_block_prefetch(torch.device("cpu"), 16 * 1024 * 1024, offloaded_entries)
+        assert buf_out == 16 * 1024 * 1024
+        assert ids_out == set()
+        assert ctrl_attached.active is False

@@ -552,7 +552,19 @@ class ModelPatcher:
                 count += 1
         return count
 
-    def _maybe_attach_block_prefetch(self, device_to, offload_buffer: int) -> tuple[int, set[int]]:
+    @staticmethod
+    def _legacy_offload_reserve(offloaded, prefetched_ids: set[int]) -> int:
+        legacy = [
+            (mod_offload_mem, mod_mem)
+            for mod_offload_mem, mod_mem, _n, m, params in offloaded
+            if any((p := getattr(m, pname, None)) is not None and id(p) not in prefetched_ids for pname in params)
+        ]
+        reserve = 0
+        for i, (mod_offload_mem, _mod_mem) in enumerate(legacy):
+            reserve = max(reserve, mod_offload_mem + sum(x[1] for x in legacy[i + 1 : i + 1 + memory_management.NUM_STREAMS]))
+        return reserve
+
+    def _maybe_attach_block_prefetch(self, device_to, offload_buffer: int, offloaded) -> tuple[int, set[int]]:
         if not (memory_management.is_device_cuda(device_to) and block_prefetch.block_prefetch_enabled()):
             return offload_buffer, set()
         if offload_buffer <= 0:
@@ -568,6 +580,9 @@ class ModelPatcher:
             excluded_param_ids=excluded,
         )
         if ctrl is None:
+            return offload_buffer, set()
+        if ctrl.gpu_slab_bytes + self._legacy_offload_reserve(offloaded, ctrl.offloaded_param_ids) > offload_buffer:
+            ctrl.detach()
             return offload_buffer, set()
         return offload_buffer, ctrl.offloaded_param_ids
 
@@ -613,7 +628,7 @@ class ModelPatcher:
                 patch_counter += self._apply_lowvram_patches(m, weight_key, bias_key, force_patch_weights, replace=True)
 
                 cast_weight = True
-                offloaded.append((module_mem, n, m, params))
+                offloaded.append((module_offload_mem, module_mem, n, m, params))
             else:
                 if hasattr(m, "parameters_manual_cast"):
                     wipe_lowvram_weight(m)
@@ -668,12 +683,12 @@ class ModelPatcher:
 
         prefetched_param_ids: set[int] = set()
         if lowvram_counter > 0:
-            offload_buffer, prefetched_param_ids = self._maybe_attach_block_prefetch(device_to, offload_buffer)
+            offload_buffer, prefetched_param_ids = self._maybe_attach_block_prefetch(device_to, offload_buffer, offloaded)
 
         for x in offloaded:
-            n = x[1]
-            m = x[2]
-            params = x[3]
+            n = x[2]
+            m = x[3]
+            params = x[4]
             for param in params:
                 p_obj = getattr(m, param, None)
                 if p_obj is not None and id(p_obj) in prefetched_param_ids:
@@ -844,6 +859,7 @@ class ModelPatcher:
         return self.model.model_loaded_weight_memory - current_used
 
     def detach(self, unpatch_all=True):
+        block_prefetch.detach_block_prefetch(self.model)
         self.model_patches_to(self.offload_device)
         if unpatch_all:
             self.unpatch_model(self.offload_device, unpatch_weights=unpatch_all)
