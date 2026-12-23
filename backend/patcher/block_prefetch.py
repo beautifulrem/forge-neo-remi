@@ -156,9 +156,27 @@ def _is_packable_tensor(data: torch.Tensor) -> bool:
     return type(data) is torch.Tensor and data.is_floating_point() and not data.is_meta and not data.is_sparse
 
 
+def _find_aliased_ptrs(model: nn.Module) -> set[int]:
+    """Return data pointers referenced more than once across ``model`` (shared params or aliased storage)."""
+
+    seen: set[int] = set()
+    aliased: set[int] = set()
+    for _name, p in model.named_parameters(remove_duplicate=False):
+        data = p.data
+        if not _is_packable_tensor(data) or data.numel() == 0:
+            continue
+        ptr = int(data.data_ptr())
+        if ptr in seen:
+            aliased.add(ptr)
+        else:
+            seen.add(ptr)
+    return aliased
+
+
 def _collect_block_params(
     block: nn.Module,
     *,
+    aliased_ptrs: set[int],
     seen_storages: set[int],
     only_cpu: bool,
     excluded_param_ids: set[int],
@@ -179,7 +197,7 @@ def _collect_block_params(
         if data.numel() == 0 or (only_cpu and data.device.type != "cpu"):
             continue
         ptr = int(data.data_ptr())
-        if ptr in seen_storages or ptr in local_ptrs:
+        if ptr in aliased_ptrs or ptr in seen_storages or ptr in local_ptrs:
             return None
         local_ptrs.add(ptr)
         params.append(p)
@@ -223,7 +241,9 @@ def _pack_block_slab(
                 cpu_view=cpu_view,
             )
         )
-    pinned = bool(memory_management.pin_memory(slab)) if torch.cuda.is_available() else False
+    # memory_management.pin_memory requires type name "Parameter"; wrap slab zero-copy without copying storage.
+    pin_target = nn.Parameter(slab, requires_grad=False)
+    pinned = bool(memory_management.pin_memory(pin_target)) if torch.cuda.is_available() else False
     return _PackedBlock(module=block, slab_cpu=slab, nbytes=total, pinned=pinned, slices=slices, gpu_views=[])
 
 
@@ -240,6 +260,7 @@ def _bind_cpu_views(slices: list[_ParamSlice]) -> None:
 def _select_packable_blocks(
     candidates: list[nn.Module],
     *,
+    aliased_ptrs: set[int],
     only_cpu: bool,
     min_block_bytes: int,
     excluded_param_ids: set[int],
@@ -248,7 +269,9 @@ def _select_packable_blocks(
     selected: list[tuple[nn.Module, list[nn.Parameter], int]] = []
     max_blk_bytes = 0
     for blk in candidates:
-        params = _collect_block_params(blk, seen_storages=seen_storages, only_cpu=only_cpu, excluded_param_ids=excluded_param_ids)
+        params = _collect_block_params(
+            blk, aliased_ptrs=aliased_ptrs, seen_storages=seen_storages, only_cpu=only_cpu, excluded_param_ids=excluded_param_ids
+        )
         if not params:
             continue
         est = sum(_align_up(p.numel() * p.element_size()) for p in params)
@@ -284,6 +307,7 @@ class BlockPrefetchController:
         self._staged_block: list[int] = [-1, -1]
         self._bound_idx: int | None = None
         self._detached = False
+        self._unpin_retry: list[torch.Tensor] = []
         self.resident_blocks: list[nn.Module] = []
         self.total_offloaded_bytes = 0
         self.total_pinned_bytes = 0
@@ -293,8 +317,9 @@ class BlockPrefetchController:
         keep_resident = max(0, int(num_resident_blocks))
         self.resident_blocks = all_blocks[:keep_resident]
         candidates = all_blocks[keep_resident:]
+        aliased_ptrs = _find_aliased_ptrs(model)
         raw_candidates, max_blk_bytes = _select_packable_blocks(
-            candidates, only_cpu=only_cpu_params, min_block_bytes=min_block_bytes, excluded_param_ids=excluded_param_ids or set()
+            candidates, aliased_ptrs=aliased_ptrs, only_cpu=only_cpu_params, min_block_bytes=min_block_bytes, excluded_param_ids=excluded_param_ids or set()
         )
         total_est_bytes = sum(est for _, _, est in raw_candidates)
         # Double-buffering requires >= 2 offloaded blocks and must strictly save VRAM over keeping them resident
@@ -324,7 +349,11 @@ class BlockPrefetchController:
                 self.total_pinned_bytes += packed.nbytes
 
         self._register_hooks()
-        self._prefetch(0)
+        try:
+            self._prefetch(0)
+        except BaseException:
+            self.detach()
+            raise
 
     @property
     def offloaded_param_ids(self) -> set[int]:
@@ -391,12 +420,22 @@ class BlockPrefetchController:
             self._handles.append(packed.module.register_forward_pre_hook(self._make_pre_hook(idx)))
             self._handles.append(packed.module.register_forward_hook(self._make_post_hook(idx)))
 
+    def _retry_unpins(self) -> None:
+        if not self._unpin_retry:
+            return
+        remaining: list[torch.Tensor] = []
+        for slab in self._unpin_retry:
+            if not memory_management.unpin_memory(slab):
+                remaining.append(slab)
+        self._unpin_retry = remaining
+
     def detach(self) -> None:
         """Synchronize streams, remove hooks, unpin CPU slabs in-place, and release GPU slabs."""
 
+        self._retry_unpins()
         if self._detached:
             return
-        self._detached = True
+        # Synchronize BEFORE marking detached so a sync failure leaves teardown retryable
         self._ops.synchronize()
         for h in self._handles:
             h.remove()
@@ -409,11 +448,14 @@ class BlockPrefetchController:
             # Ensure every parameter points at its CPU view and unregister page-lock in place (0 bytes allocated)
             _bind_cpu_views(packed.slices)
             if packed.pinned:
-                memory_management.unpin_memory(packed.slab_cpu)
-                packed.pinned = False
+                if memory_management.unpin_memory(packed.slab_cpu):
+                    packed.pinned = False
+                else:
+                    self._unpin_retry.append(packed.slab_cpu)
             packed.slices.clear()
+        self._detached = True
         model = self._model_ref()
-        if model is not None and getattr(model, _ATTR_CONTROLLER, None) is self:
+        if model is not None and getattr(model, _ATTR_CONTROLLER, None) is self and not self._unpin_retry:
             delattr(model, _ATTR_CONTROLLER)
 
     def __del__(self) -> None:

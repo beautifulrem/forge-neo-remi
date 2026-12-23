@@ -555,7 +555,8 @@ class ModelPatcher:
     def _maybe_attach_block_prefetch(self, device_to, offload_buffer: int) -> tuple[int, set[int]]:
         if not (memory_management.is_device_cuda(device_to) and block_prefetch.block_prefetch_enabled()):
             return offload_buffer, set()
-        free_vram = memory_management.get_free_memory(device_to)
+        if offload_buffer <= 0:
+            return offload_buffer, set()
         excluded = {id(p) for k, p in self.model.named_parameters() if k in self.patches or k in self.backup or k in self.pinned}
         ctrl = block_prefetch.attach_block_prefetch(
             self.model,
@@ -563,12 +564,12 @@ class ModelPatcher:
             num_resident_blocks=0,
             only_cpu_params=True,
             min_block_bytes=1024 * 1024,
-            max_slab_budget_bytes=max(offload_buffer, free_vram // 2),
+            max_slab_budget_bytes=offload_buffer,
             excluded_param_ids=excluded,
         )
         if ctrl is None:
             return offload_buffer, set()
-        return max(offload_buffer, ctrl.gpu_slab_bytes), ctrl.offloaded_param_ids
+        return offload_buffer, ctrl.offloaded_param_ids
 
     def load(self, device_to=None, lowvram_model_memory=0, force_patch_weights=False, full_load=False):
         block_prefetch.detach_block_prefetch(self.model)

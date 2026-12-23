@@ -149,34 +149,79 @@ def test_skips_lora_patched_shared_storage_and_budget_exceeded(monkeypatch):
     assert bp.attach_block_prefetch(model, "cpu") is None
     monkeypatch.delenv("REMI_BLOCK_PREFETCH")
 
-    # Block 1 has an active LoRA weight_function -> skipped; block 4 shares weight storage with block 3 -> block 4 skipped
-    model = _DummyDiT(n_blocks=5, dim=16).eval()
-    model.blocks[1].fc1.weight_function = [lambda w: w]
-    model.blocks[4].fc1.weight = model.blocks[3].fc1.weight
-    # Block 0 resident, block 1 skipped (weight_function), blocks 2 & 3 packed, block 4 skipped (shared storage)
-    # Also ensure net VRAM saving check holds (2 slabs < 2 blocks would fail if equal -> add a 6th block!)
-    model6 = _DummyDiT(n_blocks=6, dim=16).eval()
-    model6.blocks[1].fc1.weight_function = [lambda w: w]
-    model6.blocks[5].fc1.weight = model6.blocks[4].fc1.weight
-    with bp.BlockPrefetchController(model6, "cpu", num_resident_blocks=1) as ctrl:
+    # Block 1 has an active LoRA weight_function -> skipped; block 5 shares weight storage with block 4 -> BOTH 4 and 5 skipped!
+    model7 = _DummyDiT(n_blocks=7, dim=16).eval()
+    model7.blocks[1].fc1.weight_function = [lambda w: w]
+    model7.blocks[5].fc1.weight = model7.blocks[4].fc1.weight
+    with bp.BlockPrefetchController(model7, "cpu", num_resident_blocks=1) as ctrl:
         assert ctrl.active is True
         assert ctrl.num_offloaded_blocks == 3
-        assert [pb.module for pb in ctrl._packed] == [model6.blocks[2], model6.blocks[3], model6.blocks[4]]
+        assert [pb.module for pb in ctrl._packed] == [model7.blocks[2], model7.blocks[3], model7.blocks[6]]
     assert ctrl.active is False
 
     # <= 2 equal-sized offloaded blocks cannot strictly save VRAM over 2 slabs -> cleanly declined
     assert bp.attach_block_prefetch(_DummyDiT(n_blocks=2, dim=16), "cpu", num_resident_blocks=0) is None
     # Budget smaller than 2 * max_block_bytes gracefully declines attach
-    assert bp.attach_block_prefetch(model6, "cpu", num_resident_blocks=0, max_slab_budget_bytes=16) is None
+    assert bp.attach_block_prefetch(model7, "cpu", num_resident_blocks=0, max_slab_budget_bytes=16) is None
     # min_block_bytes larger than any block declines attach
-    assert bp.attach_block_prefetch(model6, "cpu", num_resident_blocks=0, min_block_bytes=10**9) is None
+    assert bp.attach_block_prefetch(model7, "cpu", num_resident_blocks=0, min_block_bytes=10**9) is None
     # All blocks resident leaves 0 offloaded candidates
-    assert bp.attach_block_prefetch(model6, "cpu", num_resident_blocks=10) is None
+    assert bp.attach_block_prefetch(model7, "cpu", num_resident_blocks=10) is None
     # Excluded param ids skip affected blocks
-    excl = {id(next(model6.blocks[0].parameters()))}
-    ctrl2 = bp.attach_block_prefetch(model6, "cpu", num_resident_blocks=0, excluded_param_ids=excl)
-    assert ctrl2 is not None and all(pb.module is not model6.blocks[0] for pb in ctrl2._packed)
+    excl = {id(next(model7.blocks[0].parameters()))}
+    ctrl2 = bp.attach_block_prefetch(model7, "cpu", num_resident_blocks=0, excluded_param_ids=excl)
+    assert ctrl2 is not None and all(pb.module is not model7.blocks[0] for pb in ctrl2._packed)
     ctrl2.detach()
+
+
+def test_init_prefetch_failure_sync_failure_and_unpin_retry():
+    # 1. Error during initial _prefetch(0) cleans up hooks & slabs before re-raising
+    class _FailInitOps(bp._StreamOps):
+        def enqueue_h2d(self, dst_slab, src_slab, nbytes, slot):
+            raise RuntimeError("cuda h2d init fail")
+
+    model = _DummyDiT(n_blocks=4, dim=16).eval()
+    with pytest.raises(RuntimeError, match="cuda h2d init fail"):
+        bp.attach_block_prefetch(model, "cpu", num_resident_blocks=0, stream_ops=_FailInitOps(torch.device("cpu")))
+    assert getattr(model, bp._ATTR_CONTROLLER, None) is None
+    for blk in model.blocks:
+        assert len(blk._forward_pre_hooks) == 0 and len(blk._forward_hooks) == 0
+
+    # 2. Failed synchronize() during detach keeps teardown retryable; failed unpin retains slab for retry
+    class _FlakySyncOps(bp._StreamOps):
+        def __init__(self, device):
+            super().__init__(device)
+            self.fail_once = True
+
+        def synchronize(self):
+            if self.fail_once:
+                self.fail_once = False
+                raise RuntimeError("transient sync failure")
+
+    model2 = _DummyDiT(n_blocks=4, dim=16).eval()
+    ops2 = _FlakySyncOps(torch.device("cpu"))
+    with (
+        patch.object(torch.cuda, "is_available", return_value=True),
+        patch.object(bp.memory_management, "pin_memory", side_effect=lambda t: type(t).__name__ == "Parameter"),
+    ):
+        ctrl = bp.attach_block_prefetch(model2, "cpu", num_resident_blocks=0, stream_ops=ops2)
+    assert ctrl is not None and ctrl.total_pinned_bytes == ctrl.total_offloaded_bytes
+    with pytest.raises(RuntimeError, match="transient sync failure"):
+        ctrl.detach()
+    assert ctrl.active is True  # still retryable!
+    # Unpin fails first, succeeds on retry
+    unpin_calls = {"n": 0}
+
+    def flaky_unpin(_t):
+        unpin_calls["n"] += 1
+        return unpin_calls["n"] > 4
+
+    with patch.object(bp.memory_management, "unpin_memory", side_effect=flaky_unpin):
+        ctrl.detach()
+        assert len(ctrl._unpin_retry) == 4
+        assert getattr(model2, bp._ATTR_CONTROLLER, None) is ctrl
+        ctrl.detach()
+        assert len(ctrl._unpin_retry) == 0
 
 
 def test_exception_recovery_restores_bound_block():
