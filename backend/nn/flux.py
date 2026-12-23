@@ -469,8 +469,10 @@ class IntegratedFluxTransformer2DModel(nn.Module):
     def clear_caches(self) -> None:
         """Free cross-step RoPE and projected text caches."""
 
-        self._rope_cache.clear()
-        self._txt_cache.clear()
+        if (rope := getattr(self, "_rope_cache", None)) is not None:
+            rope.clear()
+        if (txt := getattr(self, "_txt_cache", None)) is not None:
+            txt.clear()
 
     def _apply(self, fn, recurse=True):
         self.clear_caches()
@@ -488,7 +490,7 @@ class IntegratedFluxTransformer2DModel(nn.Module):
     def _compute_extra_vec(self, bs: int, device: torch.device, dtype: torch.dtype, y: torch.Tensor | None, guidance: torch.Tensor | None) -> torch.Tensor | None:
         extra_vec = None
         if self.guidance_embed and guidance is not None:
-            g_in = guidance.to(device=device).reshape(-1)
+            g_in = guidance.to(device=device, dtype=dtype).reshape(-1)
             if g_in.shape[0] == 1 and bs > 1:
                 g_in = g_in.expand(bs)
             extra_vec = self.guidance_in(timestep_embedding(g_in, 256).to(dtype))

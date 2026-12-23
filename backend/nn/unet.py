@@ -6,10 +6,12 @@ import torch
 from einops import rearrange, repeat
 from torch import nn
 
+from backend import memory_management
 from backend.attention import attention_function
 from backend.nn._cache import ContextSnapshotCache, _data_ptr, tensor_version
 
 _SDXL_KV_CACHE_MAX_BYTES = 128 * 1024 * 1024
+_SDXL_KV_CACHE_MIN_FREE_BYTES = 2 * _SDXL_KV_CACHE_MAX_BYTES
 _SDXL_KV_CACHE_KEY = "_remi_sdxl_ca_kv_cache"
 
 
@@ -687,9 +689,12 @@ class IntegratedUNet2DConditionModel(nn.Module):
     def clear_caches(self) -> None:
         """Free cross-step SDXL cross-attention K/V cache."""
 
-        self._ca_ctx_cache.clear()
-        self._ca_kv_store.clear()
-        self._ca_kv_budget[0] = 0
+        if (ctx := getattr(self, "_ca_ctx_cache", None)) is not None:
+            ctx.clear()
+        if (store := getattr(self, "_ca_kv_store", None)) is not None:
+            store.clear()
+        if (budget := getattr(self, "_ca_kv_budget", None)) is not None:
+            budget[0] = 0
 
     def _apply(self, fn, recurse=True):
         self.clear_caches()
@@ -704,6 +709,10 @@ class IntegratedUNet2DConditionModel(nn.Module):
     def _prepare_ca_kv_cache(self, context: torch.Tensor | None, transformer_options: dict) -> tuple | None:
         disabled = not torch.is_tensor(context) or torch.is_grad_enabled() or torch.compiler.is_compiling() or os.environ.get("REMI_SDXL_CA_KV_CACHE", "1") == "0"
         if disabled or "attn2_patch" in transformer_options.get("patches", {}) or transformer_options.get("patches_replace", {}).get("attn2"):
+            return None
+        if context.device.type == "cuda" and memory_management.get_free_memory(context.device) < _SDXL_KV_CACHE_MIN_FREE_BYTES:
+            if self._ca_kv_store:
+                self.clear_caches()
             return None
         ctx_id, _ = self._ca_ctx_cache.lookup(context, ())
         if ctx_id is None:

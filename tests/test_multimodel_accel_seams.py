@@ -324,6 +324,17 @@ def test_qwen_override_propagation_caching_ref_methods_and_pre_head_seam(monkeyp
     dit.to_empty(device="cpu")  # _apply preserves recurse=True
     assert len(dit._rope_cache) == 0
 
+    # Subclasses bypassing QwenImageTransformer2DModel.__init__ (e.g. NunchakuQwenImageTransformer2DModel)
+    # must still support .to() / _apply() without AttributeError in clear_caches().
+    class _BareQwenSubclass(QwenImageTransformer2DModel):
+        def __init__(self):
+            nn.Module.__init__(self)
+            self.dummy = nn.Linear(4, 4)
+
+    bare = _BareQwenSubclass()
+    bare.to(torch.device("cpu"))
+    bare.to_empty(device="cpu")
+
 
 # endregion
 
@@ -373,9 +384,17 @@ def test_zimage_and_moss_forward_with_fused_helpers(monkeypatch):
         for model in (zdit, moss):
             for p in model.parameters():
                 p.normal_(0.0, 0.02)
-    with torch.inference_mode():
+    with (
+        torch.inference_mode(),
+        patch("backend.nn.lumina.fused_rms_adaln", wraps=_cuda_fusion.fused_rms_adaln) as rms_adaln_spy,
+        patch("backend.nn.lumina.fused_rms_gated_residual", wraps=_cuda_fusion.fused_rms_gated_residual) as rms_res_spy,
+        patch("backend.nn.moss_image.fused_situ", wraps=_cuda_fusion.fused_situ) as situ_spy,
+    ):
         z_out = zdit(torch.randn(1, 4, 8, 8), torch.tensor([0.5]), torch.randn(1, 5, 16))
         m_out = moss(torch.randn(1, 8, 4, 4), torch.tensor([0.5]), torch.randn(1, 4, 16))
+        assert rms_adaln_spy.call_count > 0
+        assert rms_res_spy.call_count > 0
+        assert situ_spy.call_count > 0
     assert z_out.shape == (1, 4, 8, 8) and torch.isfinite(z_out).all()
     assert m_out.shape == (1, 8, 4, 4) and torch.isfinite(m_out).all()
 
@@ -457,6 +476,15 @@ def test_sdxl_unet_override_routing_and_cross_attn_kv_cache(monkeypatch):
         unet(x, t, context=torch.randn(2, 5, 16), y=y)
         unet(x, t, context=torch.randn(2, 5, 16), y=y)
         unet(x, t, context=torch.randn(2, 5, 16), y=y)
+    # Low free CUDA VRAM proactively sheds the K/V cache and skips caching
+    fake_cuda_ctx = SimpleNamespace(device=torch.device("cuda", 0))
+    with torch.inference_mode(), patch("backend.nn.unet.torch.is_tensor", return_value=True), patch("backend.nn.unet.memory_management.get_free_memory", return_value=1024):
+        assert unet._prepare_ca_kv_cache(fake_cuda_ctx, {}) is None
+    assert len(unet._ca_kv_store) == 0 and unet._ca_kv_budget[0] == 0
+
+    # _apply(recurse=True) via to_empty clears caches cleanly
+    with torch.inference_mode():
+        unet(x, t, context=ctx, y=y)
     assert unet._ca_kv_budget[0] > 0
     unet.to_empty(device="cpu")
     assert len(unet._ca_kv_store) == 0 and unet._ca_kv_budget[0] == 0

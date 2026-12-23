@@ -444,8 +444,10 @@ class QwenImageTransformer2DModel(nn.Module):
     def clear_caches(self) -> None:
         """Free cross-step RoPE and projected text caches."""
 
-        self._rope_cache.clear()
-        self._txt_cache.clear()
+        if (rope := getattr(self, "_rope_cache", None)) is not None:
+            rope.clear()
+        if (txt := getattr(self, "_txt_cache", None)) is not None:
+            txt.clear()
 
     def _apply(self, fn, recurse=True):
         self.clear_caches()
