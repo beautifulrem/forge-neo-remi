@@ -6,6 +6,10 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 
 ## Unreleased
 
+### Changed
+
+- **Multi-model full-precision acceleration seams and lossless caching:** FLUX.1 / FLUX.2, Qwen-Image, FLUX.3, MOSS-Image, Z-Image, and SDXL gain lossless cross-step RoPE, text-projection, and SDXL cross-attention K/V caching, proper `transformer_options` / `block_index` propagation for Sparse and Radial Attention overrides, pre-head Spectrum/TeaCache forecasting seams on FLUX and Qwen-Image, and NVIDIA CUDA fused AdaLN / RMS-gated residual / Triton `situ` paths without weight quantization.
+
 ## 0.1.0 (alpha) - 2026-12-13
 
 ### Highlights

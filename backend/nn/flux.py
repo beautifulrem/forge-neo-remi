@@ -1,6 +1,7 @@
 # https://github.com/Comfy-Org/ComfyUI/tree/v0.9.0/comfy/ldm/flux
 # Reference: https://github.com/black-forest-labs/flux
 
+from collections import OrderedDict
 import math
 from dataclasses import dataclass
 
@@ -11,6 +12,14 @@ from torch import nn
 from backend import memory_management
 from backend.args import dynamic_args
 from backend.attention import attention_function
+from backend.nn._cache import (
+    ROPE_CACHE_MAX as _ROPE_CACHE_MAX,
+    ContextSnapshotCache,
+    cached_txt_embed,
+    lru_get,
+    lru_put,
+)
+from backend.nn._cuda_fusion import fused_adaln
 from backend.quant_ops import ck
 from backend.utils import fp16_fix, pad_to_patch_size
 
@@ -220,8 +229,10 @@ class DoubleStreamBlock(nn.Module):
             (img_mod1, img_mod2), (txt_mod1, txt_mod2) = vec
 
         # prepare image for attention
-        img_modulated = self.img_norm1(img)
-        img_modulated = apply_mod(img_modulated, (1 + img_mod1.scale), img_mod1.shift, modulation_dims_img)
+        if modulation_dims_img is None:
+            img_modulated = fused_adaln(img, self.img_norm1, img_mod1.scale, img_mod1.shift)
+        else:
+            img_modulated = apply_mod(self.img_norm1(img), (1 + img_mod1.scale), img_mod1.shift, modulation_dims_img)
         img_qkv = self.img_attn.qkv(img_modulated)
         del img_modulated
         img_q, img_k, img_v = img_qkv.view(img_qkv.shape[0], img_qkv.shape[1], 3, self.num_heads, -1).permute(2, 0, 3, 1, 4)
@@ -229,8 +240,10 @@ class DoubleStreamBlock(nn.Module):
         img_q, img_k = self.img_attn.norm(img_q, img_k, img_v)
 
         # prepare txt for attention
-        txt_modulated = self.txt_norm1(txt)
-        txt_modulated = apply_mod(txt_modulated, (1 + txt_mod1.scale), txt_mod1.shift, modulation_dims_txt)
+        if modulation_dims_txt is None:
+            txt_modulated = fused_adaln(txt, self.txt_norm1, txt_mod1.scale, txt_mod1.shift)
+        else:
+            txt_modulated = apply_mod(self.txt_norm1(txt), (1 + txt_mod1.scale), txt_mod1.shift, modulation_dims_txt)
         txt_qkv = self.txt_attn.qkv(txt_modulated)
         del txt_modulated
         txt_q, txt_k, txt_v = txt_qkv.view(txt_qkv.shape[0], txt_qkv.shape[1], 3, self.num_heads, -1).permute(2, 0, 3, 1, 4)
@@ -252,12 +265,16 @@ class DoubleStreamBlock(nn.Module):
         # calculate the img blocks
         img += apply_mod(self.img_attn.proj(img_attn), img_mod1.gate, None, modulation_dims_img)
         del img_attn
-        img += apply_mod(self.img_mlp(apply_mod(self.img_norm2(img), (1 + img_mod2.scale), img_mod2.shift, modulation_dims_img)), img_mod2.gate, None, modulation_dims_img)
+        img_mlp_in = fused_adaln(img, self.img_norm2, img_mod2.scale, img_mod2.shift) if modulation_dims_img is None else apply_mod(self.img_norm2(img), (1 + img_mod2.scale), img_mod2.shift, modulation_dims_img)
+        img += apply_mod(self.img_mlp(img_mlp_in), img_mod2.gate, None, modulation_dims_img)
+        del img_mlp_in
 
         # calculate the txt blocks
         txt += apply_mod(self.txt_attn.proj(txt_attn), txt_mod1.gate, None, modulation_dims_txt)
         del txt_attn
-        txt += apply_mod(self.txt_mlp(apply_mod(self.txt_norm2(txt), (1 + txt_mod2.scale), txt_mod2.shift, modulation_dims_txt)), txt_mod2.gate, None, modulation_dims_txt)
+        txt_mlp_in = fused_adaln(txt, self.txt_norm2, txt_mod2.scale, txt_mod2.shift) if modulation_dims_txt is None else apply_mod(self.txt_norm2(txt), (1 + txt_mod2.scale), txt_mod2.shift, modulation_dims_txt)
+        txt += apply_mod(self.txt_mlp(txt_mlp_in), txt_mod2.gate, None, modulation_dims_txt)
+        del txt_mlp_in
 
         txt = fp16_fix(txt)
 
@@ -307,7 +324,9 @@ class SingleStreamBlock(nn.Module):
         else:
             mod = vec
 
-        qkv, mlp = torch.split(self.linear1(apply_mod(self.pre_norm(x), (1 + mod.scale), mod.shift, modulation_dims)), [3 * self.hidden_size, self.mlp_hidden_dim_first], dim=-1)
+        x_mod = fused_adaln(x, self.pre_norm, mod.scale, mod.shift) if modulation_dims is None else apply_mod(self.pre_norm(x), (1 + mod.scale), mod.shift, modulation_dims)
+        qkv, mlp = torch.split(self.linear1(x_mod), [3 * self.hidden_size, self.mlp_hidden_dim_first], dim=-1)
+        del x_mod
 
         q, k, v = qkv.view(qkv.shape[0], qkv.shape[1], 3, self.num_heads, -1).permute(2, 0, 3, 1, 4)
         del qkv
@@ -341,7 +360,7 @@ class LastLayer(nn.Module):
             vec = vec[:, None, :]
 
         shift, scale = self.adaLN_modulation(vec).chunk(2, dim=-1)
-        x = apply_mod(self.norm_final(x), (1 + scale), shift, modulation_dims)
+        x = fused_adaln(x, self.norm_final, scale, shift) if modulation_dims is None else apply_mod(self.norm_final(x), (1 + scale), shift, modulation_dims)
         x = self.linear(x)
         return x
 
@@ -432,6 +451,7 @@ class IntegratedFluxTransformer2DModel(nn.Module):
             ]
         )
 
+        self.flux_final_input = nn.Identity()  # Spectrum/TeaCache pre-head capture seam (0 params)
         self.final_layer = LastLayer(self.hidden_size, 1, self.out_channels, bias=ops_bias)
 
         if global_modulation:
@@ -443,6 +463,81 @@ class IntegratedFluxTransformer2DModel(nn.Module):
         self.global_modulation = global_modulation
         self.default_ref_method = default_ref_method
         self.ref_index_scale = ref_index_scale
+        self._rope_cache: OrderedDict = OrderedDict()
+        self._txt_cache = ContextSnapshotCache(max_entries=4)
+
+    def clear_caches(self) -> None:
+        """Free cross-step RoPE and projected text caches."""
+
+        self._rope_cache.clear()
+        self._txt_cache.clear()
+
+    def _apply(self, fn, recurse=True):
+        self.clear_caches()
+        return super()._apply(fn, recurse=recurse)
+
+    def _embed_txt(self, txt: torch.Tensor, transformer_options: dict) -> torch.Tensor:
+        return cached_txt_embed(
+            self._txt_cache,
+            txt,
+            (self.txt_norm, self.txt_in),
+            lambda t: self.txt_in(self.txt_norm(t) if self.txt_norm is not None else t),
+            transformer_options,
+        )
+
+    def _compute_extra_vec(self, bs: int, device: torch.device, dtype: torch.dtype, y: torch.Tensor | None, guidance: torch.Tensor | None) -> torch.Tensor | None:
+        extra_vec = None
+        if self.guidance_embed and guidance is not None:
+            g_in = guidance.to(device=device).reshape(-1)
+            if g_in.shape[0] == 1 and bs > 1:
+                g_in = g_in.expand(bs)
+            extra_vec = self.guidance_in(timestep_embedding(g_in, 256).to(dtype))
+        if hasattr(self, "vec_in_dim"):
+            if y is None:
+                y_in = torch.zeros((bs, self.vec_in_dim), device=device, dtype=dtype)
+            else:
+                y_in = y.to(device=device, dtype=dtype)[:, : self.vec_in_dim]
+                if y_in.shape[0] == 1 and bs > 1:
+                    y_in = y_in.expand(bs, -1)
+            y_vec = self.vector_in(y_in)
+            extra_vec = y_vec if extra_vec is None else extra_vec + y_vec
+        return extra_vec
+
+    def _cached_pe(self, img_ids: torch.Tensor | None, txt_ids: torch.Tensor, cache_key: tuple | None) -> torch.Tensor | None:
+        if img_ids is None:
+            return None
+        if cache_key is not None and (cached_pe := lru_get(self._rope_cache, cache_key)) is not None:
+            return cached_pe
+        pe = self.pe_embedder(torch.cat((txt_ids, img_ids), dim=1))
+        return lru_put(self._rope_cache, cache_key, pe, _ROPE_CACHE_MAX) if cache_key is not None else pe
+
+    def compute_flux_final(
+        self,
+        feature: torch.Tensor,
+        timestep: torch.Tensor,
+        input_shape: tuple[int, ...],
+        *,
+        y: torch.Tensor | None = None,
+        guidance: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Run timestep embedding + ``final_layer`` + unpatchify on a cached/forecast pre-head feature."""
+
+        bs = feature.shape[0]
+        h_orig, w_orig = int(input_shape[-2]), int(input_shape[-1])
+        patch_size = self.patch_size
+        h_len = (h_orig + (patch_size // 2)) // patch_size
+        w_len = (w_orig + (patch_size // 2)) // patch_size
+
+        t_in = timestep.reshape(-1)
+        t_in = t_in.expand(bs) if t_in.shape[0] == 1 and bs > 1 else t_in
+        vec = self.time_in(timestep_embedding(t_in, 256).to(feature.dtype))
+
+        extra = self._compute_extra_vec(bs, feature.device, feature.dtype, y, guidance)
+        if extra is not None:
+            vec = vec + extra
+
+        out = self.final_layer(feature, vec)
+        return rearrange(out, "b (h w) (c ph pw) -> b c (h ph) (w pw)", h=h_len, w=w_len, ph=patch_size, pw=patch_size)[:, :, :h_orig, :w_orig]
 
     def forward_orig(
         self,
@@ -456,6 +551,9 @@ class IntegratedFluxTransformer2DModel(nn.Module):
         control=None,
         transformer_options: dict[str, list] = {},
         attn_mask: torch.Tensor = None,
+        *,
+        img_tokens: int | None = None,
+        pe_cache_key: tuple | None = None,
     ) -> torch.Tensor:
 
         patches = transformer_options.get("patches", {})
@@ -466,18 +564,11 @@ class IntegratedFluxTransformer2DModel(nn.Module):
         # running on sequences img
         img = self.img_in(img)
         vec = self.time_in(timestep_embedding(timesteps, 256).to(img.dtype))
-        if self.guidance_embed:
-            if guidance is not None:
-                vec = vec + self.guidance_in(timestep_embedding(guidance, 256).to(img.dtype))
+        extra_vec = self._compute_extra_vec(img.shape[0], img.device, img.dtype, y, guidance)
+        if extra_vec is not None:
+            vec = vec + extra_vec
 
-        if hasattr(self, "vec_in_dim"):
-            if y is None:
-                y = torch.zeros((img.shape[0], self.vec_in_dim), device=img.device, dtype=img.dtype)
-            vec = vec + self.vector_in(y[:, : self.vec_in_dim])
-
-        if self.txt_norm is not None:
-            txt = self.txt_norm(txt)
-        txt = self.txt_in(txt)
+        txt = self._embed_txt(txt, transformer_options)
 
         vec_orig = vec
         if self.global_modulation:
@@ -486,16 +577,10 @@ class IntegratedFluxTransformer2DModel(nn.Module):
         if "post_input" in patches:
             for p in patches["post_input"]:
                 out = p({"img": img, "txt": txt, "img_ids": img_ids, "txt_ids": txt_ids})
-                img = out["img"]
-                txt = out["txt"]
-                img_ids = out["img_ids"]
-                txt_ids = out["txt_ids"]
+                img, txt, img_ids, txt_ids = out["img"], out["txt"], out["img_ids"], out["txt_ids"]
+            pe_cache_key = None
 
-        if img_ids is not None:
-            ids = torch.cat((txt_ids, img_ids), dim=1)
-            pe = self.pe_embedder(ids)
-        else:
-            pe = None
+        pe = self._cached_pe(img_ids, txt_ids, pe_cache_key)
 
         blocks_replace = patches_replace.get("dit", {})
         transformer_options["total_blocks"] = len(self.double_blocks)
@@ -552,6 +637,9 @@ class IntegratedFluxTransformer2DModel(nn.Module):
                         img[:, txt.shape[1] : txt.shape[1] + add.shape[1], ...] += add
 
         img = img[:, txt.shape[1] :, ...]
+        if img_tokens is not None:
+            img = img[:, :img_tokens]
+        img = self.flux_final_input(img)
 
         return self.final_layer(img, vec_orig)  # (N, T, patch_size ** 2 * out_channels)
 
@@ -586,12 +674,14 @@ class IntegratedFluxTransformer2DModel(nn.Module):
         img_tokens = img.shape[1]
 
         ref_latents: list[torch.Tensor] = dynamic_args.ref_latents
+        ref_shapes: tuple[tuple[int, int], ...] = ()
+        ref_latents_method = kwargs.get("ref_latents_method", self.default_ref_method)
 
         if bool(ref_latents):
+            ref_shapes = tuple((int(ref.shape[-2]), int(ref.shape[-1])) for ref in ref_latents)
             h = 0
             w = 0
             index = 0
-            ref_latents_method = kwargs.get("ref_latents_method", self.default_ref_method)
             for ref in ref_latents:
                 if ref_latents_method == "index":
                     index += self.ref_index_scale
@@ -628,7 +718,8 @@ class IntegratedFluxTransformer2DModel(nn.Module):
             for i in self.txt_ids_dims:
                 txt_ids[:, :, i] = torch.linspace(0, context.shape[1] - 1, steps=context.shape[1], device=x.device, dtype=torch.float32)
 
-        out = self.forward_orig(img, img_ids, context, txt_ids, timestep, y, guidance, control, transformer_options, attn_mask=kwargs.get("attention_mask", None))
+        pe_cache_key = (bs, h_len, w_len, context.shape[1], ref_shapes, ref_latents_method if ref_shapes else None, x.device)
+        out = self.forward_orig(img, img_ids, context, txt_ids, timestep, y, guidance, control, transformer_options, attn_mask=kwargs.get("attention_mask", None), img_tokens=img_tokens, pe_cache_key=pe_cache_key)
         out = out[:, :img_tokens]
 
         return rearrange(out, "b (h w) (c ph pw) -> b c (h ph) (w pw)", h=h_len, w=w_len, ph=self.patch_size, pw=self.patch_size)[:, :, :h_orig, :w_orig]

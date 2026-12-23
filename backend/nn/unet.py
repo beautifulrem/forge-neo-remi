@@ -1,10 +1,16 @@
 import math
+import os
+import weakref
 
 import torch
 from einops import rearrange, repeat
 from torch import nn
 
 from backend.attention import attention_function
+from backend.nn._cache import ContextSnapshotCache, _data_ptr, tensor_version
+
+_SDXL_KV_CACHE_MAX_BYTES = 128 * 1024 * 1024
+_SDXL_KV_CACHE_KEY = "_remi_sdxl_ca_kv_cache"
 
 
 def checkpoint(f, args, parameters, enable=False):
@@ -136,16 +142,39 @@ class CrossAttention(nn.Module):
         self.to_v = nn.Linear(context_dim, inner_dim, bias=False)
         self.to_out = nn.Sequential(nn.Linear(inner_dim, query_dim), nn.Dropout(dropout))
 
+    def _kv_weight_token(self) -> tuple | None:
+        if getattr(self.to_k, "weight_function", None) or getattr(self.to_v, "weight_function", None):
+            return None
+        wk, wv = self.to_k.weight, self.to_v.weight
+        return (id(wk), _data_ptr(wk), tensor_version(wk), wk.dtype, wk.device, id(wv), _data_ptr(wv), tensor_version(wv), wv.dtype, wv.device)
+
+    def _project_kv(self, context: torch.Tensor, value: torch.Tensor | None, transformer_options: dict) -> tuple[torch.Tensor, torch.Tensor]:
+        if value is not None:
+            return self.to_k(context), self.to_v(value)
+        kv_state = transformer_options.get(_SDXL_KV_CACHE_KEY)
+        if kv_state is not None and kv_state[3]() is context and (w_token := self._kv_weight_token()) is not None:
+            store, ctx_id, budget, _ = kv_state
+            key = (id(self), ctx_id, w_token, context.dtype, context.device)
+            if (cached := store.get(key)) is not None:
+                return cached
+            k, v = self.to_k(context), self.to_v(context)
+            nbytes = (k.numel() + v.numel()) * k.element_size()
+            if budget[0] + nbytes <= _SDXL_KV_CACHE_MAX_BYTES:
+                store[key] = (k, v)
+                budget[0] += nbytes
+            return k, v
+        return self.to_k(context), self.to_v(context)
+
     def forward(self, x, context=None, value=None, mask=None, transformer_options={}):
         q = self.to_q(x)
-        context = default(context, x)
-        k = self.to_k(context)
-        if value is not None:
-            v = self.to_v(value)
-            del value
+        is_cross = context is not None and context is not x
+        ctx = context if is_cross else x
+        if is_cross:
+            k, v = self._project_kv(ctx, value, transformer_options)
         else:
-            v = self.to_v(context)
-        out = attention_function(q, k, v, self.heads, mask)
+            k = self.to_k(ctx)
+            v = self.to_v(value if value is not None else ctx)
+        out = attention_function(q, k, v, self.heads, mask, transformer_options=transformer_options)
         return self.to_out(out)
 
 
@@ -651,8 +680,42 @@ class IntegratedUNet2DConditionModel(nn.Module):
             nn.SiLU(),
             conv_nd(dims, model_channels, out_channels, 3, padding=1),
         )
+        self._ca_ctx_cache = ContextSnapshotCache(max_entries=2)
+        self._ca_kv_store: dict = {}
+        self._ca_kv_budget: list[int] = [0]
+
+    def clear_caches(self) -> None:
+        """Free cross-step SDXL cross-attention K/V cache."""
+
+        self._ca_ctx_cache.clear()
+        self._ca_kv_store.clear()
+        self._ca_kv_budget[0] = 0
+
+    def _apply(self, fn, recurse=True):
+        self.clear_caches()
+        return super()._apply(fn, recurse=recurse)
+
+    def _evict_stale_kv_entries(self) -> None:
+        active_ids = set(self._ca_ctx_cache._entries.keys())
+        for key in [k for k in self._ca_kv_store if k[1] not in active_ids]:
+            tk, tv = self._ca_kv_store.pop(key)
+            self._ca_kv_budget[0] = max(0, self._ca_kv_budget[0] - (tk.numel() + tv.numel()) * tk.element_size())
+
+    def _prepare_ca_kv_cache(self, context: torch.Tensor | None, transformer_options: dict) -> tuple | None:
+        disabled = not torch.is_tensor(context) or torch.is_grad_enabled() or torch.compiler.is_compiling() or os.environ.get("REMI_SDXL_CA_KV_CACHE", "1") == "0"
+        if disabled or "attn2_patch" in transformer_options.get("patches", {}) or transformer_options.get("patches_replace", {}).get("attn2"):
+            return None
+        ctx_id, _ = self._ca_ctx_cache.lookup(context, ())
+        if ctx_id is None:
+            ctx_id, _ = self._ca_ctx_cache.put(context, (), True)
+            self._evict_stale_kv_entries()
+        return (self._ca_kv_store, ctx_id, self._ca_kv_budget, weakref.ref(context))
 
     def forward(self, x, timesteps=None, context=None, y=None, control=None, transformer_options={}, **kwargs):
+        transformer_options = dict(transformer_options) if isinstance(transformer_options, dict) else {}
+        kv_state = self._prepare_ca_kv_cache(context, transformer_options)
+        if kv_state is not None:
+            transformer_options[_SDXL_KV_CACHE_KEY] = kv_state
         transformer_options["original_shape"] = list(x.shape)
         transformer_options["transformer_index"] = 0
         transformer_patches = transformer_options.get("patches", {})

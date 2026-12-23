@@ -97,3 +97,86 @@ def weakref_lru_put(cache: OrderedDict, key, target, value, max_size: int):
     except TypeError:
         return value
     return lru_put(cache, key, (ref, value), max_size=max_size)[1]
+
+
+class ContextSnapshotCache:
+    """Bounded LRU cache keyed by conditioning tensor identity/version with a
+    content-snapshot fallback for freshly concatenated CFG batches.
+
+    Fast path (zero device sync): matches ``(extra_key, id, data_ptr, version)``
+    guarded by a ``weakref``. Fallback path (handles ``cond_cat`` creating a new
+    ``torch.cat`` tensor per step): verifies shape/dtype/device and ``torch.equal``
+    against a cloned snapshot.
+    """
+
+    def __init__(self, max_entries: int = 4) -> None:
+        self._max_entries = max(1, int(max_entries))
+        self._entries: OrderedDict[int, tuple] = OrderedDict()
+        self._next_id = 1
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+    @staticmethod
+    def _matches(entry: tuple, extra_key: tuple, tensor: torch.Tensor, tid: int, ptr: int, ver: int) -> bool:
+        e_extra, wref, e_tid, e_ptr, e_ver, snap, _ = entry
+        if e_extra != extra_key:
+            return False
+        if ver >= 0 and wref is not None and wref() is tensor and e_tid == tid and e_ptr == ptr and e_ver == ver:
+            return True
+        return snap.shape == tensor.shape and snap.dtype == tensor.dtype and snap.device == tensor.device and torch.equal(snap, tensor)
+
+    def lookup(self, tensor: torch.Tensor, extra_key: tuple):
+        """Return ``(entry_id, value)`` on hit, or ``(None, None)`` on miss."""
+
+        tid, ptr, ver = id(tensor), _data_ptr(tensor), tensor_version(tensor)
+        for entry_id, entry in list(self._entries.items()):
+            if self._matches(entry, extra_key, tensor, tid, ptr, ver):
+                self._entries.move_to_end(entry_id)
+                return entry_id, entry[-1]
+        return None, None
+
+    def put(self, tensor: torch.Tensor, extra_key: tuple, value):
+        """Insert ``value`` and return ``(entry_id, value)``."""
+
+        try:
+            wref = weakref.ref(tensor)
+        except TypeError:
+            wref = None
+        entry_id = self._next_id
+        self._next_id += 1
+        self._entries[entry_id] = (
+            extra_key,
+            wref,
+            id(tensor),
+            _data_ptr(tensor),
+            tensor_version(tensor),
+            tensor.detach().clone(),
+            value,
+        )
+        while len(self._entries) > self._max_entries:
+            self._entries.popitem(last=False)
+        return entry_id, value
+
+
+def cached_txt_embed(
+    cache: ContextSnapshotCache,
+    tensor: torch.Tensor,
+    modules: tuple[nn.Module | None, ...],
+    embed_fn,
+    transformer_options: dict | None,
+) -> torch.Tensor:
+    """Cache cross-step text-embedding projections with clone-on-hit protection."""
+
+    active = tuple(m for m in modules if m is not None)
+    cacheable = options_cacheable(transformer_options) and not any(has_online_hooks(m) for m in active)
+    if cacheable:
+        extra_key = tuple(module_state_token(m) for m in active)
+        _, cached = cache.lookup(tensor, extra_key)
+        if cached is not None:
+            return cached.clone()
+    embedded = embed_fn(tensor)
+    if cacheable:
+        cache.put(tensor, extra_key, embedded.detach().clone())
+    return embedded
+

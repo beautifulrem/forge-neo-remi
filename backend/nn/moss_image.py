@@ -10,6 +10,7 @@ import torch.nn.functional as F
 from backend import memory_management
 from backend.args import dynamic_args
 from backend.attention import attention_function, attention_pytorch
+from backend.nn._cuda_fusion import fused_situ
 from backend.nn.flux import EmbedND, timestep_embedding
 from backend.nn.moss_control import (
     CONTROL_REFS_KEY,
@@ -201,8 +202,7 @@ class Block(nn.Module):
         if _uses_fused_input_act(ffn_down, y):
             ffn_out = linear_input_act(ffn_down, y, "situ")
         else:
-            hidden, gate = y.chunk(2, dim=-1)
-            ffn_out = ffn_down(situ(hidden, gate))
+            ffn_out = ffn_down(fused_situ(y))
         z = residual(x, ffn_out, mod, 5, ref)
         del x, y, ffn_out
         return fp16_fix(z)

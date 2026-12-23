@@ -10,6 +10,7 @@ upstream Forge Neo's Spectrum does.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import math
 import threading
@@ -621,6 +622,17 @@ def _record_actual_features(
         forecaster.update(state.step, chunk)
 
 
+def _bind_fast_forward(spectrum_cap, dit, predictor):
+    fn = spectrum_cap.spectrum_fast_forward if spectrum_cap is not None else None
+    if fn is None:
+        return None
+    try:
+        takes_cond = "cond" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        takes_cond = False
+    return (lambda s, x, f, c: fn(dit, predictor, s, x, f, cond=c)) if takes_cond else (lambda s, x, f, _c: fn(dit, predictor, s, x, f))
+
+
 class SpectrumNode:
     @staticmethod
     def patch(
@@ -712,6 +724,7 @@ class SpectrumNode:
             setattr(process, "_spectrum_states", [state])
         # The wrapper lives on the patcher past this generation: no strong p
         process = process_ref(process)
+        fast_forward = _bind_fast_forward(spectrum_cap, dit, predictor)
 
         def actual_forward(model_function, args):
             return call_model_wrapper(old_wrapper, model_function, args)
@@ -762,8 +775,8 @@ class SpectrumNode:
             # same branch would in one batch; it is not another cached step.
             if state.mode == "cached" and compatible and state.ready(keys):
                 feature = predict_branches([state.forecasters[key] for key in keys], state.step)
-                if spectrum_cap is not None and spectrum_cap.spectrum_fast_forward is not None:
-                    result = spectrum_cap.spectrum_fast_forward(dit, predictor, sigma, input_x, feature)
+                if fast_forward is not None:
+                    result = fast_forward(sigma, input_x, feature, args.get("c"))
                 else:
                     result = feature.to(input_x.dtype)
                 if not branch_step:

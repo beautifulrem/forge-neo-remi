@@ -12,6 +12,7 @@ from einops import repeat
 
 from backend.args import dynamic_args
 from backend.attention import attention_function
+from backend.nn._cuda_fusion import fused_rms_adaln, fused_rms_gated_residual
 from backend.nn.flux import EmbedND
 from backend.operations import main_stream_worker, weights_manual_cast
 from backend.quant_ops import ck
@@ -197,23 +198,19 @@ class JointTransformerBlock(nn.Module):
             assert adaln_input is not None
             scale_msa, gate_msa, scale_mlp, gate_mlp = self.adaLN_modulation(adaln_input).chunk(4, dim=1)
 
-            x = x + gate_msa.unsqueeze(1).tanh() * self.attention_norm2(
-                clamp_fp16(
-                    self.attention(
-                        modulate(self.attention_norm1(x), scale_msa),
-                        x_mask,
-                        freqs_cis,
-                        transformer_options=transformer_options,
-                    )
+            attn_out = clamp_fp16(
+                self.attention(
+                    fused_rms_adaln(x, self.attention_norm1, scale_msa.unsqueeze(1)),
+                    x_mask,
+                    freqs_cis,
+                    transformer_options=transformer_options,
                 )
             )
-            x = x + gate_mlp.unsqueeze(1).tanh() * self.ffn_norm2(
-                clamp_fp16(
-                    self.feed_forward(
-                        modulate(self.ffn_norm1(x), scale_mlp),
-                    )
-                )
-            )
+            x = fused_rms_gated_residual(attn_out, x, self.attention_norm2, gate_msa.unsqueeze(1).tanh())
+            del attn_out
+            ffn_out = clamp_fp16(self.feed_forward(fused_rms_adaln(x, self.ffn_norm1, scale_mlp.unsqueeze(1))))
+            x = fused_rms_gated_residual(ffn_out, x, self.ffn_norm2, gate_mlp.unsqueeze(1).tanh())
+            del ffn_out
         else:
             assert adaln_input is None
             x = x + self.attention_norm2(
