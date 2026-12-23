@@ -222,7 +222,7 @@ def _prep_mod_2d(mod: torch.Tensor, x: torch.Tensor) -> tuple[torch.Tensor, int]
 
 
 def _can_launch_triton(x: torch.Tensor) -> bool:
-    return _TRITON_AVAILABLE and fused_ops_enabled() and x.is_cuda and x.numel() > 0 and not torch.compiler.is_compiling()
+    return _TRITON_AVAILABLE and fused_ops_enabled() and x.is_cuda and not torch.version.hip and x.numel() > 0 and not torch.compiler.is_compiling()
 
 
 def fused_rms_adaln(x: torch.Tensor, norm: nn.Module, scale: torch.Tensor, shift: torch.Tensor | None = None) -> torch.Tensor:

@@ -2,6 +2,8 @@
 # Copyright Wan 2024-2025
 # Reference: https://github.com/Wan-Video/Wan2.1/blob/main/wan/modules/vae.py
 
+import os
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -9,6 +11,7 @@ from diffusers.configuration_utils import ConfigMixin, register_to_config
 from einops import rearrange
 
 from backend.attention import attention_function_vae
+from backend.nn import _cuda_kernels, _mps_kernels
 from backend.nn._vae import ProcessLatent
 from backend.nn._wan_cache import (
     CACHE_T,
@@ -21,6 +24,7 @@ from backend.nn._wan_cache import (
 
 
 class RMS_norm(nn.Module):
+    _remi_wan_rms_norm = True
 
     def __init__(self, dim, channel_first=True, images=True, bias=False):
         super().__init__()
@@ -33,7 +37,38 @@ class RMS_norm(nn.Module):
         self.bias = nn.Parameter(torch.zeros(shape)) if bias else None
 
     def forward(self, x):
-        return F.normalize(x, dim=(1 if self.channel_first else -1)) * self.scale * self.gamma.to(x) + (self.bias.to(x) if self.bias is not None else 0)
+        if self.channel_first and self.bias is None:
+            if x.device.type == "mps":
+                mps_out = _mps_kernels.mps_wan_rms_norm_bf16(x, self.gamma, self.scale)
+                if mps_out is not None:
+                    return mps_out
+            elif x.device.type == "cuda" and _cuda_kernels.is_wan_decoder_active():
+                cuda_out = _cuda_kernels.cuda_wan_rms_norm_bf16(x, self.gamma, self.scale)
+                if cuda_out is not None:
+                    return cuda_out
+        out = F.normalize(x, dim=(1 if self.channel_first else -1)) * self.scale * self.gamma.to(x)
+        return out + self.bias.to(x) if self.bias is not None else out
+
+
+def _to_nchw_2d(x: torch.Tensor, t: int) -> tuple[torch.Tensor, bool]:
+    was_cl3d = t == 1 and x.ndim == 5 and x.is_contiguous(memory_format=torch.channels_last_3d)
+    if was_cl3d:
+        return x.contiguous().squeeze(2), True
+    return rearrange(x, "b c t h w -> (b t) c h w"), False
+
+
+def _from_nchw_2d(x: torch.Tensor, t: int, restore_cl3d: bool) -> torch.Tensor:
+    if restore_cl3d:
+        return x.unsqueeze(2).to(memory_format=torch.channels_last_3d)
+    return rearrange(x, "(b t) c h w -> b c t h w", t=t)
+
+
+def _use_cuda_wan_decoder_cl3d(x: torch.Tensor, feat_cache) -> bool:
+    if feat_cache is not None or os.environ.get("REMI_CUDA_WAN_CL3D", "1") == "0":
+        return False
+    if torch.is_grad_enabled() or torch.compiler.is_compiling():
+        return False
+    return type(x) is torch.Tensor and x.device.type == "cuda" and x.dtype == torch.bfloat16 and x.ndim == 5 and x.shape[0] == 1 and x.shape[2] == 1
 
 
 class Resample(nn.Module):
@@ -82,12 +117,12 @@ class Resample(nn.Module):
                     x = x.reshape(b, c, t * 2, h, w)
         t = x.shape[2]
         if self.mode != "none":
-            x = rearrange(x, "b c t h w -> (b t) c h w")
+            x, was_cl3d = _to_nchw_2d(x, t)
             if self.mode in ("upsample2d", "upsample3d"):
                 x = strip_apply(lambda s, lo: self.resample(s), x, scale=2)
             else:
                 x = strip_down(self.resample, x)
-            x = rearrange(x, "(b t) c h w -> b c t h w", t=t)
+            x = _from_nchw_2d(x, t, was_cl3d)
 
         if self.mode == "downsample3d":
             if feat_cache is not None:
@@ -140,15 +175,15 @@ class AttentionBlock(nn.Module):
     def forward(self, x, feat_cache=None, feat_idx=[0], final=False):
         identity = x
         b, c, t, h, w = x.size()
-        x = rearrange(x, "b c t h w -> (b t) c h w")
+        x, was_cl3d = _to_nchw_2d(x, t)
         x = self.norm(x)
 
         q, k, v = self.to_qkv(x).chunk(3, dim=1)
         x = attention_function_vae(q, k, v)
 
         x = self.proj(x)
-        x = rearrange(x, "(b t) c h w-> b c t h w", t=t)
-        return x + identity
+        x = x.unsqueeze(2) if was_cl3d else rearrange(x, "(b t) c h w-> b c t h w", t=t)
+        return identity + x
 
 
 class Encoder3d(nn.Module):
@@ -278,25 +313,29 @@ class Decoder3d(nn.Module):
         self.run_up(layer_idx + 1, next_x_ref, feat_cache, feat_idx, out_chunks)
 
     def forward(self, x, feat_cache=None, feat_idx=[0]):
-        if feat_cache is not None:
-            idx = feat_idx[0]
-            cache_x = x[:, :, -CACHE_T:, :, :]
-            x = self.conv1(x, feat_cache[idx])
-            feat_cache[idx] = cache_x
-            feat_idx[0] += 1
-        else:
-            x = self.conv1(x)
-
-        for layer in self.middle:
+        use_cl3d = _use_cuda_wan_decoder_cl3d(x, feat_cache)
+        if use_cl3d:
+            x = x.to(memory_format=torch.channels_last_3d)
+        with _cuda_kernels.activate_wan_decoder_norm():
             if feat_cache is not None:
-                x = layer(x, feat_cache, feat_idx)
+                idx = feat_idx[0]
+                cache_x = x[:, :, -CACHE_T:, :, :]
+                x = self.conv1(x, feat_cache[idx])
+                feat_cache[idx] = cache_x
+                feat_idx[0] += 1
             else:
-                x = layer(x)
+                x = self.conv1(x)
 
-        out_chunks = []
+            for layer in self.middle:
+                if feat_cache is not None:
+                    x = layer(x, feat_cache, feat_idx)
+                else:
+                    x = layer(x)
 
-        self.run_up(0, [x], feat_cache, feat_idx, out_chunks)
-        return out_chunks
+            out_chunks = []
+
+            self.run_up(0, [x], feat_cache, feat_idx, out_chunks)
+            return [c.contiguous() for c in out_chunks] if use_cl3d else out_chunks
 
 
 def count_cache_layers(model):

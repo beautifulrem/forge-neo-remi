@@ -11,6 +11,7 @@ from torch import einsum
 from backend import memory_management, operations
 from backend.args import args
 from backend.logging import setup_logger
+from backend.nn import _mps_kernels
 
 logger = logging.getLogger("attention")
 setup_logger(logger)
@@ -190,12 +191,20 @@ def attention_basic(q, k, v, heads, mask=None, attn_precision=None, skip_reshape
         q, k, v = _reshape_qkv_to_heads(q, k, v, b, heads, dim_head, kwargs.get("enable_gqa", False))
         q, k, v = map(lambda t: t.permute(0, 2, 1, 3).reshape(b * heads, -1, dim_head).contiguous(), (q, k, v))
 
+    fused_softmax_done = False
+    allow_mps_scale_softmax = bool((kwargs.get("transformer_options") or {}).get("remi_mps_scale_softmax"))
     if attn_precision == torch.float32:
         sim = einsum("b i d, b j d -> b i j", q.float(), k.float()) * scale
+        del q, k
+    elif allow_mps_scale_softmax and not exists(mask) and q.device.type == "mps" and q.dtype == torch.bfloat16 and k.dtype == torch.bfloat16:
+        sim = einsum("b i d, b j d -> b i j", q, k)
+        del q, k
+        fused_softmax_done = _mps_kernels.mps_scale_softmax_inplace_bf16(sim, scale)
+        if not fused_softmax_done:
+            sim = sim * scale
     else:
         sim = einsum("b i d, b j d -> b i j", q, k) * scale
-
-    del q, k
+        del q, k
 
     if exists(mask):
         if mask.dtype == torch.bool:
@@ -215,7 +224,8 @@ def attention_basic(q, k, v, heads, mask=None, attn_precision=None, skip_reshape
             mask = mask.reshape(bs, -1, mask.shape[-2], mask.shape[-1]).expand(b, heads, -1, -1).reshape(-1, mask.shape[-2], mask.shape[-1])
             sim.add_(mask)
 
-    sim = sim.softmax(dim=-1)
+    if not fused_softmax_done:
+        sim = sim.softmax(dim=-1)
 
     out = einsum("b i j, b j d -> b i d", sim.to(v.dtype), v)
 

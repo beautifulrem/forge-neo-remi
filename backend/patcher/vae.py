@@ -217,6 +217,8 @@ class VAE:
             for x in range(0, batch_in.shape[0], batch_number):
                 out = chunk_fn(batch_in[x : x + batch_number])
                 if output is None:
+                    if x == 0 and batch_number >= batch_in.shape[0] and out.shape[0] == batch_in.shape[0]:
+                        return out.to(device=self.output_device, dtype=torch.float32)
                     output = torch.empty((batch_in.shape[0],) + tuple(out.shape[1:]), device=self.output_device)
                 output[x : x + batch_number] = out
             return output

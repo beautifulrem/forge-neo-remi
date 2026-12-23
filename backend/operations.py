@@ -4,6 +4,7 @@
 
 import contextlib
 import inspect
+import os
 import time
 from typing import Callable, Union
 
@@ -243,10 +244,26 @@ class _ForgeLayerMixin(ForgeWeights):
         return None
 
 
+_PLAIN_TENSOR_TYPES = (torch.Tensor, torch.nn.Parameter)
+
+
+def _can_use_resident_wb(layer, x: torch.Tensor) -> bool:
+    if layer.weight_function or layer.bias_function or type(x) is not torch.Tensor or os.environ.get("REMI_OPS_FAST_RESIDENT", "1") == "0":
+        return False
+    dev, dt = x.device, x.dtype
+    w = layer.weight
+    if w is not None and (type(w) not in _PLAIN_TENSOR_TYPES or w.device != dev or w.dtype != dt):
+        return False
+    b = layer.bias
+    return b is None or (type(b) in _PLAIN_TENSOR_TYPES and b.device == dev and b.dtype == dt)
+
+
 class ForgeOperations:
     class Linear(_ForgeLayerMixin, torch.nn.Linear):
         def forward(self, x):
             if self.parameters_manual_cast:
+                if _can_use_resident_wb(self, x):
+                    return torch.nn.functional.linear(x, self.weight, self.bias)
                 weight, bias, signal = weights_manual_cast(self, x)
                 with main_stream_worker(weight, bias, signal):
                     return torch.nn.functional.linear(x, weight, bias)
@@ -267,6 +284,8 @@ class ForgeOperations:
     class Conv2d(_ForgeLayerMixin, torch.nn.Conv2d):
         def forward(self, x):
             if self.parameters_manual_cast:
+                if _can_use_resident_wb(self, x):
+                    return self._conv_forward(x, self.weight, self.bias)
                 weight, bias, signal = weights_manual_cast(self, x)
                 with main_stream_worker(weight, bias, signal):
                     return self._conv_forward(x, weight, bias)
@@ -279,6 +298,8 @@ class ForgeOperations:
             if autopad == "causal_zero":
                 weight = weight[:, :, -input.shape[2] :, :, :]
             if memory_management.NVIDIA_CONV3D_WORKAROUND and weight.dtype in (torch.float16, torch.bfloat16):
+                if input.ndim == 5 and input.is_contiguous(memory_format=torch.channels_last_3d) and not weight.is_contiguous(memory_format=torch.channels_last_3d):
+                    weight = weight.contiguous(memory_format=torch.channels_last_3d)
                 out = torch.cudnn_convolution(input, weight, self.padding, self.stride, self.dilation, self.groups, benchmark=False, deterministic=False, allow_tf32=True)
                 if bias is not None:
                     out += bias.reshape((1, -1) + (1,) * (out.ndim - 2))
@@ -288,6 +309,8 @@ class ForgeOperations:
 
         def forward(self, x, *, autopad=None):
             if self.parameters_manual_cast or autopad is not None:
+                if _can_use_resident_wb(self, x):
+                    return self._conv_forward(x, self.weight, self.bias, autopad)
                 weight, bias, signal = weights_manual_cast(self, x)
                 with main_stream_worker(weight, bias, signal):
                     return self._conv_forward(x, weight, bias, autopad)
@@ -307,6 +330,8 @@ class ForgeOperations:
     class LayerNorm(_ForgeLayerMixin, torch.nn.LayerNorm):
         def forward(self, x):
             if self.parameters_manual_cast:
+                if _can_use_resident_wb(self, x):
+                    return torch.nn.functional.layer_norm(x, self.normalized_shape, self.weight, self.bias, self.eps)
                 weight, bias, signal = weights_manual_cast(self, x)
                 with main_stream_worker(weight, bias, signal):
                     return torch.nn.functional.layer_norm(x, self.normalized_shape, weight, bias, self.eps)
@@ -330,6 +355,8 @@ class ForgeOperations:
 
         def forward(self, x):
             if self.parameters_manual_cast:
+                if _can_use_resident_wb(self, x):
+                    return torch.nn.functional.rms_norm(x, self.normalized_shape, (self.weight + 1.0) if self.add else self.weight, self.eps)
                 weight, bias, signal = weights_manual_cast(self, x)
                 with main_stream_worker(weight, bias, signal):
                     return torch.nn.functional.rms_norm(x, self.normalized_shape, (weight + 1.0) if self.add else weight, self.eps)

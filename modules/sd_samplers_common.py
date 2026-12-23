@@ -59,7 +59,15 @@ def setup_img2img_steps(p, steps=None):
 approximation_indexes = {"Full": 0, "Approx NN": 1, "RGB": 2, "TAESD": 3}
 
 
-def samples_to_images_tensor(sample, approximation=None, model=None):
+def _accepts_kwarg(fn, name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD or (p.name == name and p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)) for p in params)
+
+
+def samples_to_images_tensor(sample, approximation=None, model=None, *, target_device=None):
     """Transforms 4-channel latent space images into 3-channel RGB image tensors, with values in range [-1, 1]."""
     x_sample = None
 
@@ -83,13 +91,17 @@ def samples_to_images_tensor(sample, approximation=None, model=None):
     if approximation == 2:
         x_sample = sd_vae_approx.cheap_approximation(sample).detach()
     elif x_sample is None:
-        x_sample = (model or shared.sd_model).decode_first_stage(sample)
+        decode_fn = (model or shared.sd_model).decode_first_stage
+        if target_device is not None and _accepts_kwarg(decode_fn, "target_device"):
+            x_sample = decode_fn(sample, target_device=target_device)
+        else:
+            x_sample = decode_fn(sample)
 
     return x_sample
 
 
 def single_sample_to_image(sample, approximation=None):
-    x_sample = samples_to_images_tensor(sample.unsqueeze(0), approximation)[0] * 0.5 + 0.5
+    x_sample = samples_to_images_tensor(sample.unsqueeze(0), approximation, target_device=devices.cpu)[0] * 0.5 + 0.5
     if x_sample.ndim == 4:
         x_sample = x_sample.squeeze(0)
 
@@ -103,9 +115,9 @@ def single_sample_to_image(sample, approximation=None):
     return Image.fromarray(x_sample)
 
 
-def decode_first_stage(model, x):
+def decode_first_stage(model, x, *, target_device=None):
     approx_index = approximation_indexes.get(opts.sd_vae_decode_method, 0)
-    return samples_to_images_tensor(x, approx_index, model)
+    return samples_to_images_tensor(x, approx_index, model, target_device=target_device)
 
 
 def sample_to_image(samples, index=0, approximation=None):
@@ -139,7 +151,7 @@ def frames_to_gif(frames: list[Image.Image], fps=16):
 
 
 def sample_to_video(samples, approximation=None):
-    x_sample = samples_to_images_tensor(samples, approximation)[0] * 0.5 + 0.5
+    x_sample = samples_to_images_tensor(samples, approximation, target_device=devices.cpu)[0] * 0.5 + 0.5
 
     x_sample = x_sample.cpu()
     x_sample.mul_(255.0)

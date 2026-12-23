@@ -711,8 +711,7 @@ class IntegratedUNet2DConditionModel(nn.Module):
         if disabled or "attn2_patch" in transformer_options.get("patches", {}) or transformer_options.get("patches_replace", {}).get("attn2"):
             return None
         if context.device.type == "cuda" and memory_management.get_free_memory(context.device) < _SDXL_KV_CACHE_MIN_FREE_BYTES:
-            if self._ca_kv_store:
-                self.clear_caches()
+            self.clear_caches()
             return None
         ctx_id, _ = self._ca_ctx_cache.lookup(context, ())
         if ctx_id is None:

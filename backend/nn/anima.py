@@ -6,6 +6,7 @@
 # References: https://github.com/nvidia-cosmos/cosmos-predict2
 
 import math
+import os
 from typing import Callable, Optional
 
 import torch
@@ -17,7 +18,7 @@ from torchvision.transforms import InterpolationMode, functional
 from backend.args import dynamic_args
 from backend.attention import attention_function
 from backend.memory_management import is_device_mps
-from backend.nn import anima_layout
+from backend.nn import _anima_kv_cache, _mps_kernels, anima_layout
 from backend.nn.anima_attention import ANIMA_ATTENTION_MODIFIERS, ANIMA_PROJECT_KV, run_anima_attention
 from backend.operations import (
     main_stream_worker,
@@ -32,6 +33,110 @@ BLOCK_MAPPINGS = anima_layout.BLOCK_MAPPINGS
 
 
 _FUSED_ADALN_BACKENDS: dict[tuple, bool] = {}
+_CUDA_ADALN_DTYPES = (torch.float32, torch.float16, torch.bfloat16)
+_CUDA_ROPE_DTYPES = (torch.float16, torch.bfloat16)
+
+
+def _direct_cuda_ck_backend(func_name: str):
+    """Return comfy-kitchen's CUDA backend module when eager direct dispatch is valid.
+
+    Bypasses per-call ``torch.library.custom_op`` boxing and ``BackendRegistry``
+    constraint scans while honoring ``use_backend``, ``disable_backend``,
+    ``set_backend_priority``, autograd, ``torch.compile``, torch-function modes,
+    and ``REMI_CK_DIRECT_DISPATCH=0``.
+    """
+    if os.environ.get("REMI_CK_DIRECT_DISPATCH", "1") == "0":
+        return None
+    if torch.is_grad_enabled() or torch.compiler.is_compiling() or torch._C._is_torch_function_mode_enabled():
+        return None
+    reg = getattr(ck, "registry", None)
+    if reg is None or getattr(getattr(reg, "_thread_local", None), "backend_override", None) is not None:
+        return None
+    priority = getattr(reg, "_priority", None)
+    capabilities = getattr(reg, "_capabilities", None)
+    backends = getattr(reg, "_backends", None)
+    if priority is None or capabilities is None or backends is None or not reg.is_available("cuda"):
+        return None
+    for name in priority:
+        if reg.is_available(name) and func_name in capabilities.get(name, ()):
+            if name != "cuda":
+                return None
+            constraints = reg.get_constraints("cuda", func_name)
+            min_cc = getattr(constraints, "min_compute_capability", None)
+            cc = getattr(reg, "_compute_capability", None)
+            if min_cc is not None and (cc is None or cc < min_cc):
+                return None
+            return backends.get("cuda")
+    return None
+
+
+def _try_direct_cuda_adaln(x: torch.Tensor, scale: torch.Tensor, shift: torch.Tensor, eps: float) -> Optional[torch.Tensor]:
+    if type(x) is not torch.Tensor or type(scale) is not torch.Tensor or type(shift) is not torch.Tensor:
+        return None
+    if x.ndim < 1 or x.numel() == 0 or x.device.type != "cuda" or scale.device != x.device or shift.device != x.device:
+        return None
+    if x.dtype not in _CUDA_ADALN_DTYPES or scale.dtype not in _CUDA_ADALN_DTYPES or shift.dtype not in _CUDA_ADALN_DTYPES:
+        return None
+    cuda_backend = _direct_cuda_ck_backend("adaln")
+    fn = getattr(cuda_backend, "adaln", None)
+    return None if fn is None else fn(x, scale, shift, eps)
+
+
+def _cuda_rms_rope_tensors_valid(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    rope_emb: torch.Tensor,
+    q_scale: torch.Tensor,
+    k_scale: torch.Tensor,
+) -> bool:
+    if any(type(t) is not torch.Tensor for t in (q, k, rope_emb, q_scale, k_scale)):
+        return False
+    dev = q.device
+    if dev.type != "cuda" or k.device != dev or rope_emb.device != dev or q_scale.device != dev or k_scale.device != dev:
+        return False
+    if q.dtype not in _CUDA_ROPE_DTYPES or k.dtype != q.dtype:
+        return False
+    return rope_emb.dtype in _CUDA_ADALN_DTYPES and q_scale.dtype in _CUDA_ADALN_DTYPES and k_scale.dtype == q_scale.dtype
+
+
+def _cuda_rms_rope_shapes_valid(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    rope_emb: torch.Tensor,
+    q_scale: torch.Tensor,
+    k_scale: torch.Tensor,
+) -> bool:
+    if q.ndim != 4 or q.numel() == 0 or q.shape != k.shape or rope_emb.ndim != 6:
+        return False
+    head_dim = q.shape[3]
+    if head_dim < 32 or (head_dim & 31) != 0:
+        return False
+    if q_scale.ndim != 1 or q_scale.numel() != head_dim or k_scale.ndim != 1 or k_scale.numel() != head_dim:
+        return False
+    if rope_emb.shape[3:] != (head_dim >> 1, 2, 2) or rope_emb.shape[0] not in (1, q.shape[0]):
+        return False
+    return (rope_emb.shape[1] == 1 and rope_emb.shape[2] in (1, q.shape[2])) or (rope_emb.shape[1] in (1, q.shape[1]) and rope_emb.shape[2] == 1)
+
+
+def _try_direct_cuda_rms_rope_split_half(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    rope_emb: torch.Tensor,
+    q_scale: torch.Tensor,
+    k_scale: Optional[torch.Tensor],
+    eps: float,
+) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
+    k_scale_eff = q_scale if k_scale is None else k_scale
+    if not _cuda_rms_rope_tensors_valid(q, k, rope_emb, q_scale, k_scale_eff):
+        return None
+    if not _cuda_rms_rope_shapes_valid(q, k, rope_emb, q_scale, k_scale_eff):
+        return None
+    cuda_backend = _direct_cuda_ck_backend("rms_rope_split_half")
+    ext = getattr(cuda_backend, "_C", None)
+    fn = getattr(cuda_backend, "rms_rope_split_half", None)
+    if fn is None or ext is None or not hasattr(ext, "rms_rope"):
+        return None
+    return fn(q, k, rope_emb, q_scale, k_scale_eff, eps)
 
 
 def fit_reference(ref: torch.Tensor, size) -> torch.Tensor:
@@ -82,7 +187,12 @@ def _fn(x: torch.Tensor, _norm: nn.Module, y: torch.Tensor, z: torch.Tensor) -> 
             # kernel skips the native path's intermediate bf16 roundings: not bit-identical
             # to CPU / eager, slightly more accurate
             scale = y if y.dtype == x.dtype else (1 + y).to(x.dtype) - 1
-            return ck.adaln(x, scale, z.to(x.dtype), _norm.eps)
+            shift = z if z.dtype == x.dtype else z.to(x.dtype)
+            if not torch.compiler.is_compiling():
+                direct = _try_direct_cuda_adaln(x, scale, shift, _norm.eps)
+                if direct is not None:
+                    return direct
+            return ck.adaln(x, scale, shift, _norm.eps)
     return torch.addcmul(z, _norm(x), 1 + y)
 
 
@@ -178,9 +288,22 @@ class GPT2FeedForward(nn.Module):
         self.layer2 = nn.Linear(d_ff, d_model, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        orig_shape = x.shape
+        flatten_2d = (
+            x.ndim > 2
+            and x.is_contiguous()
+            and not torch.compiler.is_compiling()
+            and not (self.layer1._forward_hooks or self.layer1._forward_pre_hooks)
+            and not (self.activation._forward_hooks or self.activation._forward_pre_hooks)
+            and not (self.layer2._forward_hooks or self.layer2._forward_pre_hooks)
+        )
+        if flatten_2d:
+            x = x.reshape(-1, orig_shape[-1])
         x = self.layer1(x)
         x = self.activation(x)
         x = self.layer2(x)
+        if flatten_2d:
+            x = x.reshape(*orig_shape[:-1], x.shape[-1])
         return x
 
 
@@ -216,6 +339,12 @@ class SelfCrossAttention(nn.Module):
         fused_rope = self.is_SelfAttn and rope_emb is not None
         if context is not None and not fused_rope:
             # the cross-attention K/V path is compute_kv's (NegPiP/FreeFuse re-project through it)
+            if not torch.compiler.is_compiling() and value_context is None:
+                ca_kv_cache = _anima_kv_cache.current_cache()
+                if ca_kv_cache is not None:
+                    cached = ca_kv_cache.get_or_compute(self, context)
+                    if cached is not None:
+                        return self.q_norm(q), cached[0], cached[1]
             k, v = self.compute_kv(context, value_context)
             return self.q_norm(q), k, v
 
@@ -231,7 +360,13 @@ class SelfCrossAttention(nn.Module):
             q_scale, _, q_offload_stream = weights_manual_cast(self.q_norm, q)
             k_scale, _, k_offload_stream = weights_manual_cast(self.k_norm, k)
             with main_stream_worker(q_scale, None, q_offload_stream), main_stream_worker(k_scale, None, k_offload_stream):
-                q, k = ck.rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
+                if torch.compiler.is_compiling():
+                    q, k = ck.rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
+                else:
+                    res = _mps_kernels.mps_rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
+                    if res is None:
+                        res = _try_direct_cuda_rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
+                    q, k = res if res is not None else ck.rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
         else:
             q = self.q_norm(q)
             k = self.k_norm(k)
@@ -563,6 +698,12 @@ class Anima(nn.Module):
             self.anima_v2_connector = SemanticConnector(**semantic_connector)
         else:
             self.llm_adapter = self.anima_v2_connector = None
+        self._ca_kv_cache = _anima_kv_cache._AnimaCrossAttnKVCache()
+
+    def _apply(self, fn, *args, **kwargs):
+        if (cache := getattr(self, "_ca_kv_cache", None)) is not None:
+            cache.clear()
+        return super()._apply(fn, *args, **kwargs)
 
     @staticmethod
     def _finalize_semantic_context(
@@ -707,7 +848,7 @@ class Anima(nn.Module):
         if context.ndim == 4:
             # Remi: each prompt's context is [1, tokens, dim], so a stacked batch is [B, 1, tokens, dim];
             # upstream's attention op flattened the middle dims, Remi's run_anima_attention does not
-            context = context.flatten(1, 2)
+            context = _anima_kv_cache.flatten_context_4d(context)
         crossattn_emb = self.semantic_context(context, timesteps, kwargs)
 
         x_B_T_H_W_D, rope_emb_L_1_1_D, extra_pos_emb_None = self.prepare_embedded_sequence(x_B_C_T_H_W, padding_mask=padding_mask)
@@ -720,6 +861,7 @@ class Anima(nn.Module):
         # A per-call copy: block_index below must not leak into the caller's
         # (shared) options dict.
         transformer_options = dict(kwargs.get("transformer_options", {}))
+        transformer_options.setdefault("remi_mps_scale_softmax", True)
         block_kwargs = {
             "rope_emb_L_1_1_D": rope_emb_L_1_1_D.unsqueeze(1).unsqueeze(0),
             "adaln_lora_B_T_3D": adaln_lora_B_T_3D,
@@ -734,16 +876,21 @@ class Anima(nn.Module):
 
         if not torch.compiler.is_compiling():
             _has_fused_adaln(x_B_T_H_W_D)  # resolved here, eagerly, for compiled blocks
-        for block_index, block in enumerate(self.blocks):
-            # Like Flux / Wan / UNet: lets attention overrides act per block
-            # (e.g. Sparse Attention's "Dense Blocks").
-            transformer_options["block_index"] = block_index
-            x_B_T_H_W_D = block(
-                x_B_T_H_W_D,
-                t_embedding_B_T_D,
-                crossattn_emb,
-                **block_kwargs,
-            )
+            _mps_kernels.prepare_mps_colmajor_linears(self)
+        has_semantic = kwargs.get("anima_semantic") is not None or any(r is not None for r in (kwargs.get("anima_semantic_rows") or ()))
+        cache_obj = getattr(self, "_ca_kv_cache", None)
+        ca_kv_cache = None if (cache_obj is None or torch.compiler.is_compiling()) else cache_obj.begin_forward(self, crossattn_emb, transformer_options, has_semantic=has_semantic)
+        with _anima_kv_cache.activate_cache(ca_kv_cache, crossattn_emb):
+            for block_index, block in enumerate(self.blocks):
+                # Like Flux / Wan / UNet: lets attention overrides act per block
+                # (e.g. Sparse Attention's "Dense Blocks").
+                transformer_options["block_index"] = block_index
+                x_B_T_H_W_D = block(
+                    x_B_T_H_W_D,
+                    t_embedding_B_T_D,
+                    crossattn_emb,
+                    **block_kwargs,
+                )
 
         x_B_T_H_W_O = self.final_layer(x_B_T_H_W_D.to(crossattn_emb.dtype), t_embedding_B_T_D, adaln_lora_B_T_3D=adaln_lora_B_T_3D)
         x_B_C_Tt_Hp_Wp = self.unpatchify(x_B_T_H_W_O)[:, :, : orig_shape[-3], : orig_shape[-2], : orig_shape[-1]]

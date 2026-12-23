@@ -1,6 +1,8 @@
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
+from backend.nn import _cuda_kernels
 from backend.operations import ForgeOperations as ops
 
 CACHE_T = 2
@@ -43,6 +45,30 @@ class CausalConv3d(ops.Conv3d):
         return super().forward(x)
 
 
+def _empty_like_format(y: torch.Tensor, shape: tuple[int, ...]) -> torch.Tensor:
+    if y.ndim == 5 and y.is_contiguous(memory_format=torch.channels_last_3d):
+        return torch.empty(shape, dtype=y.dtype, device=y.device, memory_format=torch.channels_last_3d)
+    if y.ndim == 4 and y.is_contiguous(memory_format=torch.channels_last):
+        return torch.empty(shape, dtype=y.dtype, device=y.device, memory_format=torch.channels_last)
+    return y.new_empty(shape)
+
+
+def _try_fused_rms_silu(norm_mod: nn.Module, silu_mod: nn.Module, s: torch.Tensor) -> torch.Tensor | None:
+    if s.device.type != "cuda" or not _cuda_kernels.is_wan_decoder_active() or type(silu_mod) is not nn.SiLU or silu_mod.inplace:
+        return None
+    if not type(norm_mod).__dict__.get("_remi_wan_rms_norm", False):
+        return None
+    if not getattr(norm_mod, "channel_first", False) or getattr(norm_mod, "bias", None) is not None:
+        return None
+    gamma = getattr(norm_mod, "gamma", None)
+    scale = getattr(norm_mod, "scale", None)
+    if gamma is None or scale is None:
+        return None
+    if norm_mod._forward_hooks or norm_mod._forward_pre_hooks or silu_mod._forward_hooks or silu_mod._forward_pre_hooks:
+        return None
+    return _cuda_kernels.cuda_wan_rms_norm_bf16(s, gamma, scale, apply_silu=True)
+
+
 def strip_apply(fn, x, scale=1, halo=1, out=None, accumulate=False):
     n = -(-x.numel() * scale * scale // STRIP_ELEMS)
     if n <= 1 and out is None:
@@ -57,7 +83,7 @@ def strip_apply(fn, x, scale=1, halo=1, out=None, accumulate=False):
         lo = max(0, a - halo)
         y = fn(x.narrow(-2, lo, min(size, b + halo) - lo), lo).narrow(-2, (a - lo) * scale, (b - a) * scale)
         if out is None:
-            out = y.new_empty(*y.shape[:-2], size * scale, y.shape[-1])
+            out = _empty_like_format(y, (*y.shape[:-2], size * scale, y.shape[-1]))
         if held is not None:
             put(out.narrow(-2, a * scale - held.shape[-2], held.shape[-2]), held)
         keep = min(halo, b - a)
@@ -81,15 +107,23 @@ def cached_chain(layers, x, feat_cache=None, feat_idx=[0]):
 
     def fn(s, lo):
         k = 0
-        for layer in layers:
+        idx = 0
+        n_layers = len(layers)
+        while idx < n_layers:
+            layer = layers[idx]
             if isinstance(layer, CausalConv3d):
                 if new[k] is not None:
                     off = min(lo, k)
                     new[k].narrow(-2, lo + off, s.shape[-2] - off).copy_(s[:, :, -CACHE_T:, off:])
                 s = layer(s, None if old[k] is None else old[k].narrow(-2, lo, s.shape[-2]))
                 k += 1
+            elif idx + 1 < n_layers and (fused := _try_fused_rms_silu(layer, layers[idx + 1], s)) is not None:
+                s = fused
+                idx += 2
+                continue
             else:
                 s = layer(s)
+            idx += 1
         return s
 
     return fn
@@ -99,7 +133,8 @@ def strip_residual(block, x, feat_cache=None, feat_idx=[0]):
     fn = cached_chain(block.residual, x, feat_cache, feat_idx)
     if block.in_dim == block.out_dim:
         return strip_apply(fn, x, halo=2, out=x, accumulate=True)
-    out = x.narrow(1, 0, block.out_dim) if block.in_dim > block.out_dim else None
+    is_cl3d = x.ndim == 5 and x.is_contiguous(memory_format=torch.channels_last_3d)
+    out = x.narrow(1, 0, block.out_dim) if block.in_dim > block.out_dim and not is_cl3d else None
     return strip_apply(lambda s, lo: fn(s, lo).add_(block.shortcut(s)), x, halo=2, out=out)
 
 
