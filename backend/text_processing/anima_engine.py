@@ -153,6 +153,10 @@ class Qwen06Engine:
         if cross_attn.shape[1] < 512:
             cross_attn = torch.nn.functional.pad(cross_attn, (0, 0, 0, 512 - cross_attn.shape[1]))
 
+        if cross_attn.is_inference() and not torch.compiler.is_compiling():
+            with torch.inference_mode(False), torch.no_grad():
+                cross_attn = cross_attn.clone()
+
         return cross_attn
 
     def semantic_text(self, line: str) -> str:

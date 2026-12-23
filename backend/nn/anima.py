@@ -18,7 +18,7 @@ from torchvision.transforms import InterpolationMode, functional
 from backend.args import dynamic_args
 from backend.attention import attention_function
 from backend.memory_management import is_device_mps
-from backend.nn import anima_layout
+from backend.nn import _anima_kv_cache, anima_layout
 from backend.nn.anima_attention import ANIMA_ATTENTION_MODIFIERS, ANIMA_PROJECT_KV, run_anima_attention
 from backend.operations import (
     main_stream_worker,
@@ -326,6 +326,12 @@ class SelfCrossAttention(nn.Module):
         fused_rope = self.is_SelfAttn and rope_emb is not None
         if context is not None and not fused_rope:
             # the cross-attention K/V path is compute_kv's (NegPiP/FreeFuse re-project through it)
+            if not torch.compiler.is_compiling() and value_context is None:
+                ca_kv_cache = _anima_kv_cache.current_cache()
+                if ca_kv_cache is not None:
+                    cached = ca_kv_cache.get_or_compute(self, context)
+                    if cached is not None:
+                        return self.q_norm(q), cached[0], cached[1]
             k, v = self.compute_kv(context, value_context)
             return self.q_norm(q), k, v
 
@@ -674,6 +680,12 @@ class Anima(nn.Module):
             self.anima_v2_connector = SemanticConnector(**semantic_connector)
         else:
             self.llm_adapter = self.anima_v2_connector = None
+        self._ca_kv_cache = _anima_kv_cache._AnimaCrossAttnKVCache()
+
+    def _apply(self, fn, *args, **kwargs):
+        if (cache := getattr(self, "_ca_kv_cache", None)) is not None:
+            cache.clear()
+        return super()._apply(fn, *args, **kwargs)
 
     @staticmethod
     def _finalize_semantic_context(
@@ -818,7 +830,7 @@ class Anima(nn.Module):
         if context.ndim == 4:
             # Remi: each prompt's context is [1, tokens, dim], so a stacked batch is [B, 1, tokens, dim];
             # upstream's attention op flattened the middle dims, Remi's run_anima_attention does not
-            context = context.flatten(1, 2)
+            context = _anima_kv_cache.flatten_context_4d(context)
         crossattn_emb = self.semantic_context(context, timesteps, kwargs)
 
         x_B_T_H_W_D, rope_emb_L_1_1_D, extra_pos_emb_None = self.prepare_embedded_sequence(x_B_C_T_H_W, padding_mask=padding_mask)
@@ -845,16 +857,20 @@ class Anima(nn.Module):
 
         if not torch.compiler.is_compiling():
             _has_fused_adaln(x_B_T_H_W_D)  # resolved here, eagerly, for compiled blocks
-        for block_index, block in enumerate(self.blocks):
-            # Like Flux / Wan / UNet: lets attention overrides act per block
-            # (e.g. Sparse Attention's "Dense Blocks").
-            transformer_options["block_index"] = block_index
-            x_B_T_H_W_D = block(
-                x_B_T_H_W_D,
-                t_embedding_B_T_D,
-                crossattn_emb,
-                **block_kwargs,
-            )
+        has_semantic = kwargs.get("anima_semantic") is not None or any(r is not None for r in (kwargs.get("anima_semantic_rows") or ()))
+        cache_obj = getattr(self, "_ca_kv_cache", None)
+        ca_kv_cache = None if (cache_obj is None or torch.compiler.is_compiling()) else cache_obj.begin_forward(self, crossattn_emb, transformer_options, has_semantic=has_semantic)
+        with _anima_kv_cache.activate_cache(ca_kv_cache, crossattn_emb):
+            for block_index, block in enumerate(self.blocks):
+                # Like Flux / Wan / UNet: lets attention overrides act per block
+                # (e.g. Sparse Attention's "Dense Blocks").
+                transformer_options["block_index"] = block_index
+                x_B_T_H_W_D = block(
+                    x_B_T_H_W_D,
+                    t_embedding_B_T_D,
+                    crossattn_emb,
+                    **block_kwargs,
+                )
 
         x_B_T_H_W_O = self.final_layer(x_B_T_H_W_D.to(crossattn_emb.dtype), t_embedding_B_T_D, adaln_lora_B_T_3D=adaln_lora_B_T_3D)
         x_B_C_Tt_Hp_Wp = self.unpatchify(x_B_T_H_W_O)[:, :, : orig_shape[-3], : orig_shape[-2], : orig_shape[-1]]
