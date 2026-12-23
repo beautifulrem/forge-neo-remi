@@ -596,6 +596,7 @@ class ModelPatcher:
 
         load_completely = []
         offloaded = []
+        streamed_offloaded = []
         offload_buffer = 0
         loading.sort(reverse=True)
         for i, x in enumerate(loading):
@@ -615,6 +616,7 @@ class ModelPatcher:
                     lowvram_weight = True
                     lowvram_counter += 1
                     lowvram_mem_counter += module_mem
+                    streamed_offloaded.append((module_offload_mem, module_mem, n, m, params))
                     if hasattr(m, "prev_parameters_manual_cast"):
                         continue
 
@@ -683,7 +685,7 @@ class ModelPatcher:
 
         prefetched_param_ids: set[int] = set()
         if lowvram_counter > 0:
-            offload_buffer, prefetched_param_ids = self._maybe_attach_block_prefetch(device_to, offload_buffer, offloaded)
+            offload_buffer, prefetched_param_ids = self._maybe_attach_block_prefetch(device_to, offload_buffer, streamed_offloaded)
 
         for x in offloaded:
             n = x[2]

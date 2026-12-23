@@ -542,8 +542,11 @@ def attach_block_prefetch(
     When ``only_cpu_params=False`` (standalone mode), moves non-offloaded modules
     (embedders, final head, and the first ``num_resident_blocks`` blocks) to ``device``
     while keeping all remaining eligible blocks in pinned CPU slabs streamed through
-    two reusable GPU slabs. Additional keyword arguments are forwarded to
-    :class:`BlockPrefetchController`.
+    two reusable GPU slabs. On failure after packing begins, hooks and GPU slabs are
+    torn down and partially moved resident tensors are returned to their prior device,
+    while already-packed offloaded blocks remain on CPU; callers can retry
+    :func:`detach_block_prefetch` if CUDA synchronization fails during rollback.
+    Additional keyword arguments are forwarded to :class:`BlockPrefetchController`.
     """
 
     _release_previous_controller(model)

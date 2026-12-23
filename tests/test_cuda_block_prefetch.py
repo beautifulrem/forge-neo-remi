@@ -414,3 +414,22 @@ def test_model_patcher_load_and_unpatch_detach_prefetch():
         assert buf_out == 16 * 1024 * 1024
         assert ids_out == set()
         assert ctrl_attached.active is False
+
+    # Repeated partial load still includes previously streamed modules (prev_parameters_manual_cast) in reserve check
+    seen_offloaded_counts: list[int] = []
+    orig_maybe = patcher._maybe_attach_block_prefetch
+
+    def spy_maybe(dev_to, buf, off_list):
+        seen_offloaded_counts.append(len(off_list))
+        return orig_maybe(dev_to, buf, off_list)
+
+    with (
+        patch("backend.patcher.base.memory_management.is_device_cuda", return_value=True),
+        patch("backend.patcher.base.memory_management.get_free_memory", return_value=4 * 1024**3),
+        patch.object(bp, "attach_block_prefetch", return_value=None),
+        patch.object(patcher, "_maybe_attach_block_prefetch", side_effect=spy_maybe),
+    ):
+        patcher.load(device_to=torch.device("cpu"), lowvram_model_memory=1, full_load=False)
+        patcher.load(device_to=torch.device("cpu"), lowvram_model_memory=1, full_load=False)
+    assert len(seen_offloaded_counts) == 2
+    assert seen_offloaded_counts[0] > 0 and seen_offloaded_counts[1] == seen_offloaded_counts[0]
