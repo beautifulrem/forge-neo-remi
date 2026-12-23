@@ -18,7 +18,7 @@ from torchvision.transforms import InterpolationMode, functional
 from backend.args import dynamic_args
 from backend.attention import attention_function
 from backend.memory_management import is_device_mps
-from backend.nn import _anima_kv_cache, anima_layout
+from backend.nn import _anima_kv_cache, _mps_kernels, anima_layout
 from backend.nn.anima_attention import ANIMA_ATTENTION_MODIFIERS, ANIMA_PROJECT_KV, run_anima_attention
 from backend.operations import (
     main_stream_worker,
@@ -288,9 +288,22 @@ class GPT2FeedForward(nn.Module):
         self.layer2 = nn.Linear(d_ff, d_model, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        orig_shape = x.shape
+        flatten_2d = (
+            x.ndim > 2
+            and x.is_contiguous()
+            and not torch.compiler.is_compiling()
+            and not (self.layer1._forward_hooks or self.layer1._forward_pre_hooks)
+            and not (self.activation._forward_hooks or self.activation._forward_pre_hooks)
+            and not (self.layer2._forward_hooks or self.layer2._forward_pre_hooks)
+        )
+        if flatten_2d:
+            x = x.reshape(-1, orig_shape[-1])
         x = self.layer1(x)
         x = self.activation(x)
         x = self.layer2(x)
+        if flatten_2d:
+            x = x.reshape(*orig_shape[:-1], x.shape[-1])
         return x
 
 
@@ -347,8 +360,13 @@ class SelfCrossAttention(nn.Module):
             q_scale, _, q_offload_stream = weights_manual_cast(self.q_norm, q)
             k_scale, _, k_offload_stream = weights_manual_cast(self.k_norm, k)
             with main_stream_worker(q_scale, None, q_offload_stream), main_stream_worker(k_scale, None, k_offload_stream):
-                cuda_res = None if torch.compiler.is_compiling() else _try_direct_cuda_rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
-                q, k = cuda_res if cuda_res is not None else ck.rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
+                if torch.compiler.is_compiling():
+                    q, k = ck.rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
+                else:
+                    res = _mps_kernels.mps_rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
+                    if res is None:
+                        res = _try_direct_cuda_rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
+                    q, k = res if res is not None else ck.rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
         else:
             q = self.q_norm(q)
             k = self.k_norm(k)
@@ -857,6 +875,7 @@ class Anima(nn.Module):
 
         if not torch.compiler.is_compiling():
             _has_fused_adaln(x_B_T_H_W_D)  # resolved here, eagerly, for compiled blocks
+            _mps_kernels.prepare_mps_colmajor_linears(self)
         has_semantic = kwargs.get("anima_semantic") is not None or any(r is not None for r in (kwargs.get("anima_semantic_rows") or ()))
         cache_obj = getattr(self, "_ca_kv_cache", None)
         ca_kv_cache = None if (cache_obj is None or torch.compiler.is_compiling()) else cache_obj.begin_forward(self, crossattn_emb, transformer_options, has_semantic=has_semantic)
