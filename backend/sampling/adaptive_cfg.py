@@ -99,21 +99,8 @@ def _tensor_id(obj: Any) -> Any:
     ver = tensor_version(tensor)
     if ver >= 0:
         return ("ref", id(tensor), int(tensor.data_ptr()), tuple(tensor.shape), tensor.dtype, ver)
-    # Inference tensors (torch.inference_mode()) do not track _version; use a bounded content digest
-    flat = tensor.detach().float().reshape(-1)
-    if flat.numel() == 0:
-        return ("inf", tuple(tensor.shape), tensor.dtype, 0.0, 0.0)
-    step = max(1, flat.numel() // 64)
-    sample = flat[::step]
-    return (
-        "inf",
-        tuple(tensor.shape),
-        tensor.dtype,
-        float(sample.sum().item()),
-        float(sample.abs().sum().item()),
-        float(flat[0].item()),
-        float(flat[-1].item()),
-    )
+    # Inference tensors (torch.inference_mode()) do not track _version; compare exact contents
+    return ("inf", tensor)
 
 
 def _cond_fingerprint(cond: list[dict] | None, uncond: list[dict] | None) -> tuple[Any, ...]:
@@ -121,11 +108,41 @@ def _cond_fingerprint(cond: list[dict] | None, uncond: list[dict] | None) -> tup
     for items in (cond, uncond):
         entry = items[0] if items else {}
         mc = entry.get("model_conds")
-        if isinstance(mc, dict):
-            sig.append(tuple((k, _tensor_id(v)) for k, v in sorted(mc.items()) if _tensor_id(v) is not None))
-        else:
-            sig.append(tuple((k, _tensor_id(v)) for k, v in sorted(entry.items()) if _tensor_id(v) is not None))
+        mapping: dict[Any, Any] = mc if isinstance(mc, dict) else entry
+        pairs = []
+        for k, v in sorted(mapping.items()):
+            tid = _tensor_id(v)
+            if tid is not None:
+                pairs.append((k, tid))
+        sig.append(tuple(pairs))
     return tuple(sig)
+
+
+def _sig_item_equal(pv: Any, cv: Any) -> bool:
+    if pv[0] != cv[0]:
+        return False
+    if pv[0] != "inf":
+        return bool(pv == cv)
+    pt, ct = pv[1], cv[1]
+    return pt.shape == ct.shape and pt.dtype == ct.dtype and pt.device == ct.device and torch.equal(pt, ct)
+
+
+def _sigs_equal(prev_sig: tuple[Any, ...], cur_sig: tuple[Any, ...]) -> bool:
+    if len(prev_sig) != len(cur_sig):
+        return False
+    for p_branch, c_branch in zip(prev_sig, cur_sig, strict=True):
+        if len(p_branch) != len(c_branch):
+            return False
+        if not all(pk == ck and _sig_item_equal(pv, cv) for (pk, pv), (ck, cv) in zip(p_branch, c_branch, strict=True)):
+            return False
+    return True
+
+
+def _snapshot_sig(sig: tuple[Any, ...]) -> tuple[Any, ...]:
+    return tuple(
+        tuple((k, ("inf", v[1].detach().clone()) if v[0] == "inf" else v) for k, v in branch)
+        for branch in sig
+    )
 
 
 def _resolve_step_info(timestep: torch.Tensor, model_options: dict) -> tuple[int | None, int | None, float]:
@@ -247,7 +264,11 @@ class AdaptiveCFGCache:
             return False
         if uncond is None or cond_scale <= 1.0 or math.isclose(cond_scale, 1.0):
             return False
-        return not (model_options.get("disable_cfg1_optimization", False) or "sampler_cfg_function" in model_options)
+        return not (
+            model_options.get("disable_cfg1_optimization", False)
+            or "sampler_cfg_function" in model_options
+            or bool(model_options.get("sampler_post_cfg_function"))
+        )
 
     def before_eval(
         self,
@@ -269,7 +290,7 @@ class AdaptiveCFGCache:
         step_idx_opt, total_steps, sigma = _resolve_step_info(timestep, model_options)
         reset_needed = self._should_reset(x, step_idx_opt, sigma)
         cond_sig = _cond_fingerprint(cond, uncond)
-        prompt_changed = self._cond_sig is not None and cond_sig != self._cond_sig
+        prompt_changed = self._cond_sig is not None and not _sigs_equal(self._cond_sig, cond_sig)
         step_repeated = (not reset_needed) and step_idx_opt is not None and self._last_step_idx == step_idx_opt
         step_idx = step_idx_opt if step_idx_opt is not None else (0 if reset_needed else self._step_counter)
         can_skip = (not reset_needed) and (not prompt_changed) and (not step_repeated) and self._can_skip(step_idx, total_steps)
@@ -284,9 +305,9 @@ class AdaptiveCFGCache:
         )
         return (None if can_skip else uncond), token
 
-    def _commit_meta(self, token: _StepToken) -> None:
+    def _commit_meta(self, token: _StepToken, committed_sig: tuple[Any, ...]) -> None:
         self._shape = token.shape
-        self._cond_sig = token.cond_sig
+        self._cond_sig = committed_sig
         self._last_sigma = token.sigma
         self._last_step_idx = token.step_idx
         self._step_counter = token.step_idx + 1
@@ -301,6 +322,7 @@ class AdaptiveCFGCache:
             drift = _rel_l1(delta, prev_delta_src.to(device=delta.device, dtype=delta.dtype), ref_scale=cond_pred) if prev_delta_src is not None else 0.0
             stored_delta = self._store_tensor(delta)
             stored_cond = self._store_tensor(cond_pred)
+            committed_sig = _snapshot_sig(token.cond_sig)
             if token.reset_needed:
                 self.reset()
             self._delta = stored_delta
@@ -308,7 +330,7 @@ class AdaptiveCFGCache:
             self._last_drift = drift
             self._consecutive_skips = 0
             self._force_refresh = False
-            self._commit_meta(token)
+            self._commit_meta(token, committed_sig)
             return uncond_pred
 
         assert self._delta is not None
@@ -327,17 +349,19 @@ class AdaptiveCFGCache:
             cond_drift = _rel_l1(cond_pred, self._prev_cond.to(device=cond_pred.device, dtype=cond_pred.dtype))
             force_refresh = cond_drift > (self.config.drift_thresh * 1.5)
         stored_cond = self._store_tensor(cond_pred)
+        committed_sig = self._cond_sig if self._cond_sig is not None else _snapshot_sig(token.cond_sig)
         self._prev_cond = stored_cond
         self._force_refresh = force_refresh
         self._consecutive_skips += 1
         self.uncond_skipped += 1
-        self._commit_meta(token)
+        self._commit_meta(token, committed_sig)
         return reconstructed
 
 
 def _select_run_owner(model_options: dict, model: Any) -> Any:
     opts = model_options.get("transformer_options") or {}
-    for cand in (model_options.get(_RUN_OWNER_KEY), opts.get("sampling_sigmas"), model):
+    # Prefer sampling_sigmas (per-trajectory lifetime, auto-freed on normal exit or skip)
+    for cand in (opts.get("sampling_sigmas"), model_options.get(_RUN_OWNER_KEY), model):
         if cand is None:
             continue
         try:
@@ -408,7 +432,12 @@ def run_with_cfg_cache(
     uncond_arg, token = cfg_cache.before_eval(cond, uncond, x, timestep, cond_scale, model_options)
     cond_pred, uncond_pred = eval_fn(model, cond, uncond_arg, x, timestep, model_options)
     if token is not None:
-        uncond_pred = cfg_cache.after_eval(cond_pred, uncond_pred, token)
+        try:
+            uncond_pred = cfg_cache.after_eval(cond_pred, uncond_pred, token)
+        except Exception:
+            cfg_cache.reset()
+            if token.skipped:
+                return eval_fn(model, cond, uncond, x, timestep, model_options)
     return cond_pred, uncond_pred
 
 

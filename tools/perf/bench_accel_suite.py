@@ -69,7 +69,11 @@ class BenchResult:
     vram_saved_pct: float
     psnr_db: float
     extra: str = ""
-    max_abs_err: float = 0.0
+    max_abs_err: float | None = None
+
+
+def _max_abs_err(ref: torch.Tensor, cand: torch.Tensor) -> float:
+    return float((ref.float() - cand.float()).abs().max().item())
 
 
 def compute_psnr(ref: torch.Tensor, cand: torch.Tensor) -> float:
@@ -391,21 +395,21 @@ def _bench_one_model(name: str, model: nn.Module, inp: dict[str, Any], dev: torc
         _call_model(model, inp, inp["x"].to(dev), torch.tensor([1.0], device=dev), inp["ctx"].to(dev), {"cond_or_uncond": [0]})
     _sync(dev)
     ref_out, base_ms, base_vram, _ = _run_cfg_trajectory(model, inp, dev, eff_steps)
-    rows.append(BenchResult(name, "Baseline (unquantized)", base_ms, 1.0, base_vram, 0.0, 99.0))
+    rows.append(BenchResult(name, "Baseline (unquantized)", base_ms, 1.0, base_vram, 0.0, 99.0, max_abs_err=0.0))
 
     p2_mode = "DeepCache" if name == "SDXL" else "TeaCache"
     out_p2, ms_p2, vram_p2, _ = _run_cfg_trajectory(model, inp, dev, eff_steps, step_cache_mode=p2_mode)
-    rows.append(BenchResult(name, f"PR2 {p2_mode}", ms_p2, base_ms / max(ms_p2, 1e-6), vram_p2, _vram_pct(base_vram, vram_p2), compute_psnr(ref_out, out_p2)))
+    rows.append(BenchResult(name, f"PR2 {p2_mode}", ms_p2, base_ms / max(ms_p2, 1e-6), vram_p2, _vram_pct(base_vram, vram_p2), compute_psnr(ref_out, out_p2), max_abs_err=_max_abs_err(ref_out, out_p2)))
 
     cfg_cache = AdaptiveCFGCache(AdaptiveCFGCacheConfig(warmup_steps=2, cooldown_steps=1, max_consecutive=2))
     out_p5, ms_p5, vram_p5, ex_p5 = _run_cfg_trajectory(model, inp, dev, eff_steps, cfg_cache=cfg_cache)
-    rows.append(BenchResult(name, "PR5 AdaptiveCFG", ms_p5, base_ms / max(ms_p5, 1e-6), vram_p5, _vram_pct(base_vram, vram_p5), compute_psnr(ref_out, out_p5), ex_p5))
+    rows.append(BenchResult(name, "PR5 AdaptiveCFG", ms_p5, base_ms / max(ms_p5, 1e-6), vram_p5, _vram_pct(base_vram, vram_p5), compute_psnr(ref_out, out_p5), ex_p5, _max_abs_err(ref_out, out_p5)))
     cfg_cache.reset()
     del cfg_cache
 
     cfg_stack = AdaptiveCFGCache(AdaptiveCFGCacheConfig(warmup_steps=2, cooldown_steps=1, max_consecutive=2))
     out_st, ms_st, vram_st, ex_st = _run_cfg_trajectory(model, inp, dev, eff_steps, cfg_cache=cfg_stack, step_cache_mode=p2_mode)
-    rows.append(BenchResult(name, f"Stacked (PR1+{p2_mode}+PR5)", ms_st, base_ms / max(ms_st, 1e-6), vram_st, _vram_pct(base_vram, vram_st), compute_psnr(ref_out, out_st), ex_st))
+    rows.append(BenchResult(name, f"Stacked (PR1+{p2_mode}+PR5)", ms_st, base_ms / max(ms_st, 1e-6), vram_st, _vram_pct(base_vram, vram_st), compute_psnr(ref_out, out_st), ex_st, _max_abs_err(ref_out, out_st)))
     cfg_stack.reset()
     del cfg_stack
 
@@ -451,12 +455,12 @@ def _bench_attn_shape(label: str, gh: int, heads: int, hd: int, dev: torch.devic
         ref_a, t_dense = _time_attn(lambda: F.scaled_dot_product_attention(q, k, v), dev)
         if ck_mod is not None and ck_mod.int8_attention_is_available(dev):
             out_ck, t_ck = _time_attn(lambda: ck_mod.int8_attention(q, k, v), dev)
-            rows.append(BenchResult(label, "PR3 CK-INT8", t_ck, t_dense / max(t_ck, 1e-6), 0.0, 0.0, compute_psnr(ref_a, out_ck)))
+            rows.append(BenchResult(label, "PR3 CK-INT8", t_ck, t_dense / max(t_ck, 1e-6), 0.0, 0.0, compute_psnr(ref_a, out_ck), max_abs_err=_max_abs_err(ref_a, out_ck)))
         if tsa.cuda_sparse_available(dev):
             out_sp, t_sp = _time_attn(lambda: tsa.triton_dynamic_sparse_attention(q, k, v, tau=1.3, extra_tokens=256), dev)
-            rows.append(BenchResult(label, "PR3 Sparse", t_sp, t_dense / max(t_sp, 1e-6), 0.0, 0.0, compute_psnr(ref_a, out_sp)))
+            rows.append(BenchResult(label, "PR3 Sparse", t_sp, t_dense / max(t_sp, 1e-6), 0.0, 0.0, compute_psnr(ref_a, out_sp), max_abs_err=_max_abs_err(ref_a, out_sp)))
             out_rad, t_rad = _time_attn(lambda: radial_mask.radial_2d_attention(q, k, v, gh, gh, decay_factor=0.2), dev)
-            rows.append(BenchResult(label, "PR3 2D-Radial", t_rad, t_dense / max(t_rad, 1e-6), 0.0, 0.0, compute_psnr(ref_a, out_rad)))
+            rows.append(BenchResult(label, "PR3 2D-Radial", t_rad, t_dense / max(t_rad, 1e-6), 0.0, 0.0, compute_psnr(ref_a, out_rad), max_abs_err=_max_abs_err(ref_a, out_rad)))
     return rows
 
 
