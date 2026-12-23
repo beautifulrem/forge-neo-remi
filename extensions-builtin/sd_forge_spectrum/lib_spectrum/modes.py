@@ -1,51 +1,82 @@
-"""Opt-in Spectrum forecasting & adaptive caching modes: TaylorSeer and MagCache.
-
-Both modes share the exact same pre-head feature capture seam and branch
-isolation contract as :class:`~lib_spectrum.forecaster.ChebyshevForecaster`:
+"""Opt-in Spectrum forecasting & adaptive caching modes: TaylorSeer, MagCache,
+TeaCache, FirstBlock, and DeepCache, plus optional CPU-pinned history offload.
 
 - **TaylorSeer** (:class:`TaylorSeerForecaster`, arXiv:2503.06923): higher-order
-  finite-difference Taylor / Newton divided-difference feature extrapolation
-  supporting both uniform and non-uniform step spacing between actual forwards,
-  computed in float64 weight space with a single float32 feature accumulator.
+  finite-difference Taylor / Newton divided-difference feature extrapolation.
 - **MagCache** (:class:`MagCacheTracker` + :class:`MagCacheForecaster`,
-  arXiv:2506.09045): magnitude-decay adaptive skip caching that tracks
-  step-to-step relative residual magnitude ratios and skips DiT evaluations
-  when accumulated magnitude drift remains below threshold, extrapolating
-  the cached feature with an optional exponentially decayed residual delta.
+  arXiv:2506.09045): magnitude-decay adaptive skip caching.
+- **TeaCache** (:mod:`lib_spectrum.teacache`, CVPR 2025): self-calibrated
+  timestep/modulation drift caching skipping all DiT transformer blocks on hit.
+- **FirstBlock** (:mod:`lib_spectrum.teacache`): first-block residual drift
+  caching running only Block 0 and skipping Blocks 1..N-1 on hit.
+- **DeepCache** (:mod:`lib_spectrum.deepcache`, CVPR 2024): UNet shallow outer
+  encoder/decoder execution at current timestep with cached deep trunk reuse.
 """
 
 from __future__ import annotations
 
 import math
+import os
 
 import torch
 
-FORECAST_MODES: tuple[str, ...] = ("Chebyshev", "TaylorSeer", "MagCache")
+FORECAST_MODES: tuple[str, ...] = ("Chebyshev", "TaylorSeer", "MagCache", "TeaCache", "FirstBlock", "DeepCache")
 
 _EPS = 1e-8
+_CPU_HISTORY_THRESHOLD_BYTES = 64 * 1024 * 1024
+
+
+def should_offload_history(tensor: torch.Tensor, slots: int = 1) -> bool:
+    """Whether to store Spectrum history tensors in pinned host RAM on CUDA.
+
+    Controlled by ``REMI_SPECTRUM_CPU_HISTORY``:
+    - ``0`` / ``off`` / ``false``: keep history resident on the compute device.
+    - ``1`` / ``on`` / ``true``: always offload CUDA history tensors to pinned CPU RAM.
+    - ``auto`` (default): offload CUDA tensors once ``slots`` copies reach 64 MiB.
+    """
+
+    mode = os.environ.get("REMI_SPECTRUM_CPU_HISTORY", "auto").strip().lower()
+    if mode in ("0", "false", "off", "no") or tensor.device.type != "cuda":
+        return False
+    if mode in ("1", "true", "on", "yes"):
+        return True
+    return tensor.numel() * tensor.element_size() * max(1, int(slots)) >= _CPU_HISTORY_THRESHOLD_BYTES
+
+
+def store_history_tensor(tensor: torch.Tensor, *, offload_cpu: bool) -> torch.Tensor:
+    """Clone ``tensor`` onto CPU pinned RAM when ``offload_cpu`` is active on CUDA."""
+
+    detached = tensor.detach()
+    if offload_cpu and detached.device.type == "cuda":
+        try:
+            buf = torch.empty(detached.shape, dtype=detached.dtype, pin_memory=True)
+            buf.copy_(detached, non_blocking=False)
+            return buf
+        except RuntimeError:
+            return detached.to(device="cpu", copy=True)
+    return detached.clone()
+
+
+def restore_history_tensor(tensor: torch.Tensor, device: torch.device) -> torch.Tensor:
+    """Return ``tensor`` on ``device`` (async H2D when pinned on CPU)."""
+
+    if tensor.device == device:
+        return tensor
+    return tensor.to(device=device, non_blocking=device.type == "cuda" and tensor.is_pinned())
 
 
 def _newton_extrapolation_weights(times: list[float], query: float) -> list[float]:
     """Return scalar combination weights ``w_0, ..., w_{m-1}`` such that
     ``sum(w_i * f(t_i))`` equals the degree-(m-1) Newton interpolating /
     Taylor-extrapolating polynomial evaluated at ``query``.
-
-    Computed in float64 (identical to exact finite-difference Taylor expansion
-    for uniform grids, and exact Newton divided differences for non-uniform
-    actual-step spacing after skipped steps).
     """
 
     m = len(times)
     if m == 1:
         return [1.0]
 
-    # Basis vectors e_j in R^m: run divided-difference table on each column
-    # (m <= 5, so this is < 50 scalar float operations on CPU).
     weights = [0.0] * m
     for j in range(m):
-        # Lagrange basis L_j(query) = prod_{k != j} (query - t_k) / (t_j - t_k)
-        # Mathematically identical to Newton divided-difference / finite-difference
-        # Taylor expansion of order m - 1, and directly yields the linear weights.
         num = 1.0
         den = 1.0
         tj = times[j]
@@ -53,17 +84,14 @@ def _newton_extrapolation_weights(times: list[float], query: float) -> list[floa
             if k == j:
                 continue
             diff = tj - times[k]
-            if abs(diff) < _EPS:
-                den = _EPS if diff >= 0 else -_EPS
-            else:
-                den *= diff
+            den *= _EPS if abs(diff) < _EPS and diff >= 0 else (-_EPS if abs(diff) < _EPS else diff)
             num *= query - times[k]
         weights[j] = num / den
     return weights
 
 
 class _HistoryForecasterBase:
-    """Shared feature-history buffer and float32 accumulator lifecycle."""
+    """Shared feature-history buffer, optional CPU-pinned offload, and float32 accumulator."""
 
     _label: str = "Spectrum"
 
@@ -72,17 +100,22 @@ class _HistoryForecasterBase:
         self.features: list[torch.Tensor] = []
         self.times: list[float] = []
         self.shape: tuple[int, ...] | None = None
+        self.device: torch.device | None = None
+        self.dtype: torch.dtype | None = None
         self._acc_buf: torch.Tensor | None = None
 
     def _push_feature(self, step: int, feature: torch.Tensor, *, dedup_same_step: bool = False) -> None:
         if self.shape is not None and tuple(feature.shape) != self.shape:
             self.clear()
         self.shape = tuple(feature.shape)
+        self.device = feature.device
+        self.dtype = feature.dtype
+        stored = store_history_tensor(feature, offload_cpu=should_offload_history(feature, self.history_size))
         step_f = float(step)
         if dedup_same_step and self.times and abs(self.times[-1] - step_f) < _EPS:
-            self.features[-1] = feature.detach().clone()
+            self.features[-1] = stored
             return
-        self.features.append(feature.detach().clone())
+        self.features.append(stored)
         self.times.append(step_f)
         if len(self.features) > self.history_size:
             del self.features[0]
@@ -95,7 +128,7 @@ class _HistoryForecasterBase:
             raise ValueError(f"{self._label} forecast of shape {self.shape} cannot be written to {tuple(out.shape)}")
         if out is None:
             latest = self.features[-1]
-            out = torch.empty(self.shape, dtype=latest.dtype, device=latest.device)
+            out = torch.empty(self.shape, dtype=self.dtype or latest.dtype, device=self.device or latest.device)
         return out
 
     def _float32_acc(self, out: torch.Tensor) -> torch.Tensor:
@@ -111,18 +144,13 @@ class _HistoryForecasterBase:
         self.features.clear()
         self.times.clear()
         self.shape = None
+        self.device = None
+        self.dtype = None
         self._acc_buf = None
 
 
 class TaylorSeerForecaster(_HistoryForecasterBase):
-    """Higher-order finite-difference feature extrapolation (TaylorSeer).
-
-    Maintains the last ``order + 1`` actual step features ``(t_k, F(t_k))`` and
-    extrapolates to future step ``step`` using exact order-``k`` divided
-    differences (equivalent to a ``k``-th order Taylor series around the latest
-    actual step). Memory footprint is bounded to ``order + 1`` feature tensors
-    plus a single float32 accumulator on prediction.
-    """
+    """Higher-order finite-difference feature extrapolation (TaylorSeer)."""
 
     _label = "TaylorSeer"
 
@@ -146,21 +174,15 @@ class TaylorSeerForecaster(_HistoryForecasterBase):
         acc = self._float32_acc(out)
         acc.zero_()
         for weight, feat in zip(weights, self.features[-window:]):
-            acc.add_(feat.reshape(self.shape), alpha=float(weight))
+            src = restore_history_tensor(feat, acc.device)
+            acc.add_(src.reshape(self.shape), alpha=float(weight))
         if acc is not out:
             out.copy_(acc)
         return out
 
 
 class MagCacheTracker:
-    """Magnitude-decay adaptive skip scheduler (MagCache).
-
-    Tracks consecutive actual-step feature change ratios:
-    ``delta_t = ||F_t - F_{t-1}||_2 / (||F_{t-1}||_2 + eps)``
-    and estimates the relative magnitude drift across skipped steps via a
-    geometric decay factor ``decay``. Skips when accumulated error remains below
-    ``threshold`` and ``consecutive_cached < max_skip``.
-    """
+    """Magnitude-decay adaptive skip scheduler (MagCache)."""
 
     def __init__(self, *, threshold: float = 0.12, max_skip: int = 2, decay: float = 0.95) -> None:
         self.threshold = max(1e-5, float(threshold))
@@ -182,7 +204,7 @@ class MagCacheTracker:
         cur_norm_t = torch.linalg.vector_norm(cur_f)
         ratio: float | None = None
         if previous is not None and previous.shape == current.shape:
-            prev_f = previous.detach().float()
+            prev_f = restore_history_tensor(previous, current.device).detach().float()
             prev_norm_t = torch.linalg.vector_norm(prev_f)
             diff_norm_t = torch.linalg.vector_norm(cur_f - prev_f)
             cur_norm, prev_norm, diff_norm = (float(v) for v in torch.stack((cur_norm_t, prev_norm_t, diff_norm_t)).cpu().tolist())
@@ -212,12 +234,7 @@ class MagCacheTracker:
 
 
 class MagCacheForecaster(_HistoryForecasterBase):
-    """Magnitude-decayed residual forecaster paired with :class:`MagCacheTracker`.
-
-    Predicts ``F(step) = F_last + (decay ** k) * (step - t_last) / dt * (F_last - F_prev)``
-    with optional damping so cached steps smoothly follow magnitude decay
-    without overshooting on sharp transitions.
-    """
+    """Magnitude-decayed residual forecaster paired with :class:`MagCacheTracker`."""
 
     _label = "MagCache"
 
@@ -235,18 +252,18 @@ class MagCacheForecaster(_HistoryForecasterBase):
     @torch.no_grad()
     def predict(self, step: int, out: torch.Tensor | None = None) -> torch.Tensor:
         out = self._prepare_output(out)
-        latest = self.features[-1]
+        latest = restore_history_tensor(self.features[-1], out.device)
         if len(self.features) < 2 or self.decay == 0.0:
             out.copy_(latest.reshape(self.shape))
             return out
 
+        prev = restore_history_tensor(self.features[-2], out.device)
         dt = max(self.times[-1] - self.times[-2], _EPS)
         ahead = max(0.0, float(step) - self.times[-1])
-        # Geometric sum of decayed residual steps: dampens drift as gap grows.
         damped_scale = (ahead / dt) * (self.decay ** max(1.0, ahead))
         acc = self._float32_acc(out)
         acc.copy_(latest.reshape(self.shape))
-        acc.add_(latest.reshape(self.shape) - self.features[-2].reshape(self.shape), alpha=float(damped_scale))
+        acc.add_(latest.reshape(self.shape) - prev.reshape(self.shape), alpha=float(damped_scale))
         if acc is not out:
             out.copy_(acc)
         return out

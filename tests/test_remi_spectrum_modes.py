@@ -30,7 +30,7 @@ from backend.nn.dit_registry import DiTCapability, register_dit_capability, unre
 
 
 def test_taylorseer_exact_polynomial_extrapolation_uniform_and_nonuniform():
-    assert set(FORECAST_MODES) == {"Chebyshev", "TaylorSeer", "MagCache"}
+    assert set(FORECAST_MODES) == {"Chebyshev", "TaylorSeer", "MagCache", "TeaCache", "FirstBlock", "DeepCache"}
 
     # Quadratic trajectory f(t) = a + b*t + c*t^2: order-2 TaylorSeer must extrapolate EXACTLY!
     a = torch.tensor([[[1.0, -2.0, 0.5]]])

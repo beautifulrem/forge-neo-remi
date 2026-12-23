@@ -24,8 +24,18 @@ from backend.nn.dit_registry import (
     match_spectrum_capability,
     resolve_spectrum_capture_module,
 )
-from lib_spectrum.modes import FORECAST_MODES, MagCacheForecaster, MagCacheTracker, TaylorSeerForecaster
+from lib_spectrum.deepcache import DeepCacheController, default_branch_depth, is_deepcache_unet
+from lib_spectrum.modes import (
+    FORECAST_MODES,
+    MagCacheForecaster,
+    MagCacheTracker,
+    TaylorSeerForecaster,
+    restore_history_tensor,
+    should_offload_history,
+    store_history_tensor,
+)
 from lib_spectrum.sea import SeaCalibration, flow_time, l1rel, sea_filter
+from lib_spectrum.teacache import BlockCacheController, resolve_dit_probe
 from modules import spectrum_force
 from modules.anima_support import call_model_wrapper, is_anima_auxiliary_denoiser, process_ref, sigma_value
 
@@ -48,6 +58,8 @@ class ChebyshevForecaster:
         self.features: list[torch.Tensor] = []
         self.times: list[float] = []
         self.shape = None
+        self.device: torch.device | None = None
+        self.dtype: torch.dtype | None = None
         self._acc_buf: torch.Tensor | None = None
 
     def _tau(self, value):
@@ -70,7 +82,9 @@ class ChebyshevForecaster:
         if self.shape is not None and tuple(feature.shape) != self.shape:
             self.clear()
         self.shape = tuple(feature.shape)
-        self.features.append(feature.detach().clone())
+        self.device = feature.device
+        self.dtype = feature.dtype
+        self.features.append(store_history_tensor(feature, offload_cpu=should_offload_history(feature, self.history_size)))
         self.times.append(float(step))
         if len(self.features) > self.history_size:
             del self.features[0]
@@ -116,7 +130,7 @@ class ChebyshevForecaster:
             weights[-1] += taylor_share * (1.0 + scale)
             weights[-2] -= taylor_share * scale
         if out is None:
-            out = torch.empty(self.shape, dtype=original_dtype, device=self.features[-1].device)
+            out = torch.empty(self.shape, dtype=self.dtype or original_dtype, device=self.device or self.features[-1].device)
         # Accumulate in float32: straight into ``out`` when that is float32,
         # else in a preallocated float32 scratch buffer cast into ``out`` at the end.
         if out.dtype == torch.float32:
@@ -129,7 +143,8 @@ class ChebyshevForecaster:
             prediction = buf
         prediction.zero_()
         for weight, feature in zip(weights, self.features):
-            prediction.add_(feature.reshape(self.shape), alpha=float(weight))
+            src = restore_history_tensor(feature, prediction.device)
+            prediction.add_(src.reshape(self.shape), alpha=float(weight))
         if prediction is not out:
             out.copy_(prediction)
         return out
@@ -138,6 +153,8 @@ class ChebyshevForecaster:
         self.features.clear()
         self.times.clear()
         self.shape = None
+        self.device = None
+        self.dtype = None
         self._acc_buf = None
 
 
@@ -147,7 +164,9 @@ def predict_branches(forecasters: Sequence[ChebyshevForecaster], step: int) -> t
 
     latest = forecasters[0].features[-1]
     rows = [forecaster.shape[0] for forecaster in forecasters]
-    output = torch.empty((sum(rows), *forecasters[0].shape[1:]), dtype=latest.dtype, device=latest.device)
+    out_device = forecasters[0].device or latest.device
+    out_dtype = forecasters[0].dtype or latest.dtype
+    output = torch.empty((sum(rows), *forecasters[0].shape[1:]), dtype=out_dtype, device=out_device)
     start = 0
     for forecaster, count in zip(forecasters, rows):
         forecaster.predict(step, out=output[start : start + count])
@@ -345,21 +364,36 @@ class SpectrumState:
             logger.warning("Unknown Spectrum forecast_mode %r; using Chebyshev.", mode)
             mode = "Chebyshev"
         self.forecast_mode = mode
+        self.effective_mode = mode
         self.taylor_order = max(1, min(int(taylor_order), 4))
         self.magcache_threshold = float(magcache_threshold)
         self.magcache_max_skip = max(1, int(magcache_max_skip))
         self.magcache_decay = float(magcache_decay)
         self.forecasters: dict[Hashable, ChebyshevForecaster | TaylorSeerForecaster | MagCacheForecaster] = {}
         self.magcache_trackers: dict[Hashable, MagCacheTracker] = {}
+        self.specialized_cache: BlockCacheController | DeepCacheController | None = None
         self.sea_distances: list[float] = []
         self.sea_delta = sea_calibration.load() if sea_calibration is not None else None
         self.sea_saved = self.sea_delta is not None
         self.warned_wrapper = False
         self.reset()
 
+    def clear_branch_caches(self, keys: Sequence[Hashable] | None = None) -> None:
+        if keys is None:
+            self.forecasters.clear()
+            self.magcache_trackers.clear()
+        else:
+            for key in keys:
+                self.forecasters.pop(key, None)
+                self.magcache_trackers.pop(key, None)
+        if self.specialized_cache is not None:
+            self.specialized_cache.drop_branches(keys)
+
     def reset(self):
         self.forecasters.clear()
         self.magcache_trackers.clear()
+        if self.specialized_cache is not None:
+            self.specialized_cache.reset()
         self.step = -1
         # Branches the current step's model calls have run so far
         self.step_branches: set = set()
@@ -435,13 +469,15 @@ class SpectrumState:
         features from the steps before it."""
         return self.step < self.stop_at - 1
 
-    def ready(self, branches):
+    def ready(self, branches, batch: int = 0):
+        if self.specialized_cache is not None:
+            return self.specialized_cache.ready(branches, batch)
         return all(key in self.forecasters and self.forecasters[key].ready for key in branches)
 
-    def decide(self, branches):
-        if self.step < self.warmup_steps or self.forecasting_ended or not self.ready(branches):
+    def decide(self, branches, batch: int = 0):
+        if self.step < self.warmup_steps or self.forecasting_ended or not self.ready(branches, batch):
             return "actual"
-        if self.forecast_mode == "MagCache":
+        if self.effective_mode == "MagCache":
             can_skip = all(key in self.magcache_trackers and self.magcache_trackers[key].should_skip() for key in branches)
             return "cached" if can_skip else "actual"
         if self.schedule == "SEA (auto-calibrated)" and self.sea_delta is not None:
@@ -458,7 +494,7 @@ class SpectrumState:
 
     def cached_completed(self, branches=None):
         self.consecutive_cached += 1
-        if self.forecast_mode == "MagCache":
+        if self.effective_mode == "MagCache":
             targets = branches if branches is not None else self.magcache_trackers.keys()
             for key in targets:
                 tracker = self.magcache_trackers.get(key)
@@ -504,32 +540,30 @@ def _sync_step_state(state: SpectrumState, input_x, keys, signatures, new_step: 
     previous_signatures = state.conditioning_signature
     if shape_changed or signatures is None or previous_signatures is None:
         if shape_changed or signatures != previous_signatures:
-            state.forecasters.clear()
-            state.magcache_trackers.clear()
+            state.clear_branch_caches()
         state.conditioning_signature = signatures
     else:
         # Per branch: the unconditional one may drop out of a step
         # (CFG 1, a limited CFG range) without invalidating the
         # conditional forecaster's history.
-        for key, signature in signatures.items():
-            if key in previous_signatures and previous_signatures[key] != signature:
-                state.forecasters.pop(key, None)
-                state.magcache_trackers.pop(key, None)
+        dropped = [key for key, sig in signatures.items() if key in previous_signatures and previous_signatures[key] != sig]
+        if dropped:
+            state.clear_branch_caches(dropped)
         state.conditioning_signature = {**previous_signatures, **signatures}
     if new_step:
         # A branch missing from a step would forecast across the gap.
         # Judged on the whole previous step: a split step's later
         # calls bring the other branch.
-        for key in [key for key in state.forecasters if key not in state.step_branches]:
-            del state.forecasters[key]
-            state.magcache_trackers.pop(key, None)
+        tracked = set(state.forecasters) | (state.specialized_cache.tracked_keys() if state.specialized_cache is not None else set())
+        missing = [key for key in tracked if key not in state.step_branches]
+        if missing:
+            state.clear_branch_caches(missing)
         state.step_branches = set(keys)
         if state.forecasting_ended:
             # Nothing is forecast again this pass: free the
             # (full-resolution) history before the tail, VAE decode
             # and Hires rather than when the next pass starts.
-            state.forecasters.clear()
-            state.magcache_trackers.clear()
+            state.clear_branch_caches()
     else:
         state.step_branches.update(keys)
     state.input_shape = tuple(input_x.shape[1:])
@@ -551,8 +585,7 @@ def _check_step_compatibility(
         if state.was_forced and not forced:
             # Forecasters were not updated inside the forced window;
             # rebuild history instead of extrapolating across it.
-            state.forecasters.clear()
-            state.magcache_trackers.clear()
+            state.clear_branch_caches()
             state.current_window = state.window_size
             state.consecutive_cached = 0
         state.was_forced = forced
@@ -601,14 +634,14 @@ def _record_actual_features(
     for key, chunk in zip(keys, feature.chunk(len(keys), dim=0)):
         forecaster = state.forecasters.get(key)
         if forecaster is None:
-            if state.forecast_mode == "TaylorSeer":
+            if state.effective_mode == "TaylorSeer":
                 forecaster = TaylorSeerForecaster(order=state.taylor_order, history_size=history_size)
-            elif state.forecast_mode == "MagCache":
+            elif state.effective_mode == "MagCache":
                 forecaster = MagCacheForecaster(decay=state.magcache_decay)
             else:
                 forecaster = ChebyshevForecaster(degree, history_size, lam, steps, weight)
             state.forecasters[key] = forecaster
-        if state.forecast_mode == "MagCache":
+        if state.effective_mode == "MagCache":
             tracker = state.magcache_trackers.get(key)
             if tracker is None:
                 tracker = MagCacheTracker(
@@ -631,6 +664,26 @@ def _bind_fast_forward(spectrum_cap, dit, predictor):
     except (TypeError, ValueError):
         takes_cond = False
     return (lambda s, x, f, c: fn(dit, predictor, s, x, f, cond=c)) if takes_cond else (lambda s, x, f, _c: fn(dit, predictor, s, x, f))
+
+
+def _init_specialized_cache(state: SpectrumState, dit, feature_cache: bool, fast_forward, window_size: int) -> None:
+    mode = state.forecast_mode
+    if mode not in ("TeaCache", "FirstBlock", "DeepCache"):
+        return
+    scale = max(0.5, float(window_size) / 2.0)
+    max_skip = max(1, int(window_size))
+    if mode == "DeepCache" and is_deepcache_unet(dit):
+        state.specialized_cache = DeepCacheController(depth=default_branch_depth(dit))
+        return
+    probe = resolve_dit_probe(dit) if (feature_cache and fast_forward is not None) else None
+    if probe is not None:
+        eff_mode = "FirstBlock" if mode == "DeepCache" else mode
+        base = 0.15 if eff_mode == "TeaCache" else 0.08
+        state.specialized_cache = BlockCacheController(mode=eff_mode, probe=probe, threshold=base * scale, max_skip=max_skip)
+        return
+    fallback = "Chebyshev" if mode == "DeepCache" else "MagCache"
+    logger.info("Spectrum %s is unavailable on %s; falling back to %s.", mode, type(dit).__name__, fallback)
+    state.effective_mode = fallback
 
 
 class SpectrumNode:
@@ -725,6 +778,7 @@ class SpectrumNode:
         # The wrapper lives on the patcher past this generation: no strong p
         process = process_ref(process)
         fast_forward = _bind_fast_forward(spectrum_cap, dit, predictor)
+        _init_specialized_cache(state, dit, feature_cache, fast_forward, window_size)
 
         def actual_forward(model_function, args):
             return call_model_wrapper(old_wrapper, model_function, args)
@@ -765,15 +819,29 @@ class SpectrumNode:
             )
 
             if new_step:
-                state.mode = state.decide(keys) if compatible else "actual"
+                state.mode = state.decide(keys, input_x.shape[0]) if compatible else "actual"
                 if state.verbose:
                     logger.info("Spectrum step %d/%d sigma=%.6g mode=%s", state.step + 1, state.steps, current_sigma, state.mode)
             elif compat_policy != "Legacy / fastest" and not branch_step:
                 state.mode = "actual"
 
+            if state.specialized_cache is not None:
+                return state.specialized_cache.step(
+                    state,
+                    actual_forward=actual_forward,
+                    model_function=model_function,
+                    args=args,
+                    capture_module=capture_module,
+                    fast_forward=fast_forward,
+                    keys=keys,
+                    compatible=compatible,
+                    new_step=new_step,
+                    branch_step=branch_step,
+                )
+
             # A split step's later branch follows the step's decision, as the
             # same branch would in one batch; it is not another cached step.
-            if state.mode == "cached" and compatible and state.ready(keys):
+            if state.mode == "cached" and compatible and state.ready(keys, input_x.shape[0]):
                 feature = predict_branches([state.forecasters[key] for key in keys], state.step)
                 if fast_forward is not None:
                     result = fast_forward(sigma, input_x, feature, args.get("c"))

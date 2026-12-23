@@ -103,7 +103,7 @@ class SpectrumForForge(scripts.Script):
                         list(FORECAST_MODES),
                         _DEFAULT_FORECAST_MODE,
                         label="Forecasting Mode",
-                        info="Chebyshev uses ridge regression with Taylor blending; TaylorSeer uses higher-order finite-difference extrapolation; MagCache adapts skips by feature magnitude drift.",
+                        info="Chebyshev uses ridge regression with Taylor blending; TaylorSeer uses higher-order finite-difference extrapolation; MagCache adapts skips by feature magnitude drift; TeaCache and FirstBlock skip DiT blocks on small input/first-block drift; DeepCache reuses the deep SDXL/UNet trunk.",
                         on_change="set_forecast_mode",
                     ),
                     ui.Choice(
