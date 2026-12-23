@@ -506,3 +506,96 @@ def mps_scale_softmax_inplace_bf16(sim: torch.Tensor, scale: float) -> bool:
     n_tg = (rows + 1) >> 1
     lib.scale_softmax_exact_bf16(sim, rows, n4, float(scale), threads=(n_tg * 64,), group_size=(64,))
     return True
+
+
+_WAN_RMS_METAL_SRC = (
+    _METAL_BF16_COMMON
+    + r"""
+kernel void wan_rms_apply_vec4_bf16(
+    device const bfloat4* x [[buffer(0)]],
+    device const bfloat4* denom [[buffer(1)]],
+    device const bfloat* gamma [[buffer(2)]],
+    device bfloat4* out [[buffer(3)]],
+    constant ulong& B [[buffer(4)]],
+    constant ulong& C [[buffer(5)]],
+    constant ulong& S4 [[buffer(6)]],
+    constant float& scale [[buffer(7)]],
+    uint3 gid [[thread_position_in_grid]]
+) {
+    ulong s4 = ulong(gid.x), c = ulong(gid.y), b = ulong(gid.z);
+    if (s4 >= S4 || c >= C || b >= B) return;
+    ulong idx = (b * C + c) * S4 + s4;
+    float4 d_raw = float4(denom[b * S4 + s4]);
+    float4 d_bf = float4(f4_bf16(select(d_raw, float4(1e-12f), d_raw < 1e-12f)));
+    float4 v = float4(x[idx]);
+    float4 n = float4(f4_bf16(float4(
+        precise::divide(v.x, d_bf.x),
+        precise::divide(v.y, d_bf.y),
+        precise::divide(v.z, d_bf.z),
+        precise::divide(v.w, d_bf.w)
+    )));
+    float4 ns = float4(f4_bf16(n * scale));
+    out[idx] = f4_bf16(ns * float(gamma[c]));
+}
+
+kernel void wan_rms_apply_scalar_bf16(
+    device const bfloat* x [[buffer(0)]],
+    device const bfloat* denom [[buffer(1)]],
+    device const bfloat* gamma [[buffer(2)]],
+    device bfloat* out [[buffer(3)]],
+    constant ulong& B [[buffer(4)]],
+    constant ulong& C [[buffer(5)]],
+    constant ulong& S [[buffer(6)]],
+    constant float& scale [[buffer(7)]],
+    uint3 gid [[thread_position_in_grid]]
+) {
+    ulong s = ulong(gid.x), c = ulong(gid.y), b = ulong(gid.z);
+    if (s >= S || c >= C || b >= B) return;
+    ulong idx = (b * C + c) * S + s;
+    float d_raw = float(denom[b * S + s]);
+    float d_bf = float(f32_to_bf16_rne(d_raw < 1e-12f ? 1e-12f : d_raw));
+    float v = float(x[idx]);
+    float n = float(f32_to_bf16_rne(precise::divide(v, d_bf)));
+    float ns = float(f32_to_bf16_rne(n * scale));
+    out[idx] = f32_to_bf16_rne(ns * float(gamma[c]));
+}
+"""
+)
+
+
+def _wan_rms_eligible(x: torch.Tensor, gamma: torch.Tensor) -> tuple[int, int, int] | None:
+    if os.environ.get("REMI_MPS_WAN_RMS_NORM", "1") == "0":
+        return None
+    if torch.is_grad_enabled() or torch.compiler.is_compiling():
+        return None
+    if x.device.type != "mps" or x.dtype != torch.bfloat16 or x.ndim < 3:
+        return None
+    B, C = x.shape[0], x.shape[1]
+    if B == 0 or C == 0 or x.numel() == 0 or B > 65535 or C > 65535:
+        return None
+    S = x.numel() // (B * C)
+    if S > (1 << 30) or gamma.shape != (C,) + (1,) * (x.ndim - 2):
+        return None
+    return B, C, S
+
+
+def mps_wan_rms_norm_bf16(x: torch.Tensor, gamma: torch.Tensor, scale: float) -> torch.Tensor | None:
+    """Bitwise-exact MPS fast path for channel-first bias-free ``WanVAE.RMS_norm`` on BF16."""
+    dims = _wan_rms_eligible(x, gamma)
+    if dims is None:
+        return None
+    lib = _compile_lib("wan_rms", _WAN_RMS_METAL_SRC)
+    if lib is None:
+        return None
+
+    B, C, S = dims
+    xc = x.contiguous()
+    denom = xc.norm(2, dim=1).contiguous()
+    g = gamma.to(device=xc.device, dtype=torch.bfloat16).reshape(C).contiguous()
+    out = torch.empty_like(xc)
+    if (S & 3) == 0 and (xc.storage_offset() & 3) == 0:
+        S4 = S >> 2
+        lib.wan_rms_apply_vec4_bf16(xc, denom, g, out, B, C, S4, float(scale), threads=(S4, C, B), group_size=(min(S4, 256), 1, 1))
+    else:
+        lib.wan_rms_apply_scalar_bf16(xc, denom, g, out, B, C, S, float(scale), threads=(S, C, B), group_size=(min(S, 256), 1, 1))
+    return out

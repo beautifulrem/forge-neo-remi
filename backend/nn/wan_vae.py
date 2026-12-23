@@ -9,6 +9,7 @@ from diffusers.configuration_utils import ConfigMixin, register_to_config
 from einops import rearrange
 
 from backend.attention import attention_function_vae
+from backend.nn import _mps_kernels
 from backend.nn._vae import ProcessLatent
 from backend.nn._wan_cache import (
     CACHE_T,
@@ -33,7 +34,12 @@ class RMS_norm(nn.Module):
         self.bias = nn.Parameter(torch.zeros(shape)) if bias else None
 
     def forward(self, x):
-        return F.normalize(x, dim=(1 if self.channel_first else -1)) * self.scale * self.gamma.to(x) + (self.bias.to(x) if self.bias is not None else 0)
+        if self.channel_first and self.bias is None and x.device.type == "mps":
+            mps_out = _mps_kernels.mps_wan_rms_norm_bf16(x, self.gamma, self.scale)
+            if mps_out is not None:
+                return mps_out
+        out = F.normalize(x, dim=(1 if self.channel_first else -1)) * self.scale * self.gamma.to(x)
+        return out + self.bias.to(x) if self.bias is not None else out
 
 
 class Resample(nn.Module):
