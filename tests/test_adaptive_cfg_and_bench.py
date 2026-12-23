@@ -159,20 +159,41 @@ def test_adaptive_cfg_bypasses_and_sampling_function_inner_integration(monkeypat
         eval_log.append(u is not None)
         return x_in + 1.0, (x_in + 0.2 if u is not None else torch.zeros_like(x_in))
 
+    model_obj = SimpleNamespace()
     with patch.object(sf, "calc_cond_uncond_batch", side_effect=fake_calc):
-        out0 = sf.sampling_function_inner(SimpleNamespace(), x, sigmas[0:1], uncond, cond, 5.0, {**patched.model_options})
-        out1 = sf.sampling_function_inner(SimpleNamespace(), x, sigmas[1:2], uncond, cond, 5.0, {**patched.model_options})
-        sf.sampling_function_inner(SimpleNamespace(), x, sigmas[2:3], uncond, cond, 5.0, {**patched.model_options}, denoised_callback=lambda c, u, _h: (c, u))
+        out0 = sf.sampling_function_inner(model_obj, x, sigmas[0:1], uncond, cond, 5.0, {**patched.model_options})
+        out1 = sf.sampling_function_inner(model_obj, x, sigmas[1:2], uncond, cond, 5.0, {**patched.model_options})
+        sf.sampling_function_inner(model_obj, x, sigmas[2:3], uncond, cond, 5.0, {**patched.model_options}, denoised_callback=lambda c, u, _h: (c, u))
     assert eval_log == [True, False, True]
     torch.testing.assert_close(out1, out0, atol=1e-4, rtol=1e-4)
 
-    # sampling_cleanup explicitly evicts and resets the trajectory cache before VAE decode / hires
+    # sampling_cleanup explicitly evicts and resets both sigma-owned and fallback denoiser-owned caches
     assert id(sigmas) in acfg._RUN_CACHES
-    fake_unet = SimpleNamespace(list_controlnets=lambda: [], model=SimpleNamespace(diffusion_model=None), model_options=patched.model_options)
+    fallback_owner = _FakeRun()
+    fake_model = SimpleNamespace(diffusion_model=None, current_weight_patches_uuid="u1")
+    fallback_cache = acfg.resolve_cfg_cache(
+        {acfg._MODEL_OPTIONS_KEY: acfg.AdaptiveCFGCacheConfig(warmup_steps=1), acfg._RUN_OWNER_KEY: fallback_owner},
+        model=fake_model,
+    )
+    assert fallback_cache is not None and id(fallback_owner) in acfg._RUN_CACHES
+    fake_unet = SimpleNamespace(list_controlnets=lambda: [], model=fake_model, model_options=patched.model_options)
     with patch.object(sf.memory_management, "soft_empty_cache"):
         sf.sampling_cleanup(fake_unet)
     assert id(sigmas) not in acfg._RUN_CACHES
+    assert id(fallback_owner) not in acfg._RUN_CACHES
     assert cache._delta is None
+
+    # Fast refiner handoff (_refiner_pass flip or weight UUID change) forces a fresh full evaluation
+    ref_owner = _FakeRun()
+    ref_owner._refiner_pass = False
+    ref_cache = acfg.AdaptiveCFGCache(acfg.AdaptiveCFGCacheConfig(warmup_steps=1, cooldown_steps=0, max_consecutive=3, drift_thresh=0.5))
+    ref_opts = {"transformer_options": {"sampling_sigmas": sigmas}, acfg._RUN_OWNER_KEY: ref_owner}
+    u0, t0 = ref_cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, ref_opts, model=fake_model)
+    assert u0 is uncond and t0 is not None and not t0.skipped
+    ref_cache.after_eval(torch.ones_like(x), torch.zeros_like(x), t0)
+    ref_owner._refiner_pass = True
+    u1, t1 = ref_cache.before_eval(cond, uncond, x, sigmas[1:2], 5.0, ref_opts, model=fake_model)
+    assert u1 is uncond and t1 is not None and not t1.skipped and t1.reset_needed is True
 
 
 def test_bench_accel_suite_smoke_covers_all_six_models(tmp_path):

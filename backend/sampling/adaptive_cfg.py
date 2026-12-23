@@ -28,7 +28,7 @@ from backend.sampling.condition import valid_src_sig
 
 _MODEL_OPTIONS_KEY = "remi_adaptive_cfg_cache"
 _RUN_OWNER_KEY = "_remi_adaptive_cfg_run_owner"
-_RUN_CACHES: dict[int, tuple[weakref.ref[Any], AdaptiveCFGCache]] = {}
+_RUN_CACHES: dict[int, tuple[weakref.ref[Any], AdaptiveCFGCache, int | None]] = {}
 
 
 def adaptive_cfg_env_mode() -> str:
@@ -64,6 +64,7 @@ class _StepToken:
     sigma: float
     shape: tuple[int, ...]
     cond_sig: tuple[Any, ...]
+    model_epoch: tuple[Any, ...]
     reset_needed: bool
 
 
@@ -194,6 +195,15 @@ def frequency_compensate_delta(
     return (low + scale_high * high).to(dtype=delta.dtype)
 
 
+def _model_epoch(model: Any, model_options: dict) -> tuple[Any, ...]:
+    owner = model_options.get(_RUN_OWNER_KEY)
+    return (
+        id(model) if model is not None else None,
+        getattr(model, "current_weight_patches_uuid", None),
+        bool(getattr(owner, "_refiner_pass", False)),
+    )
+
+
 def _options_allow_cfg_cache(model_options: dict) -> bool:
     if model_options.get("disable_cfg1_optimization", False):
         return False
@@ -215,6 +225,7 @@ class AdaptiveCFGCache:
         self._prev_cond: torch.Tensor | None = None
         self._shape: tuple[int, ...] | None = None
         self._cond_sig: tuple[Any, ...] | None = None
+        self._model_epoch: tuple[Any, ...] | None = None
         self._last_sigma: float | None = None
         self._last_step_idx: int | None = None
         self._step_counter = 0
@@ -230,6 +241,7 @@ class AdaptiveCFGCache:
         self._prev_cond = None
         self._shape = None
         self._cond_sig = None
+        self._model_epoch = None
         self._last_sigma = None
         self._last_step_idx = None
         self._step_counter = 0
@@ -286,6 +298,8 @@ class AdaptiveCFGCache:
         timestep: torch.Tensor,
         cond_scale: float,
         model_options: dict,
+        *,
+        model: Any = None,
     ) -> tuple[list[dict] | None, _StepToken | None]:
         """Decide whether to evaluate or skip the unconditional branch on this step."""
 
@@ -296,7 +310,9 @@ class AdaptiveCFGCache:
             return uncond, None
 
         step_idx_opt, total_steps, sigma = _resolve_step_info(timestep, model_options)
-        reset_needed = self._should_reset(x, step_idx_opt, sigma)
+        epoch = _model_epoch(model, model_options)
+        epoch_changed = self._model_epoch is not None and epoch != self._model_epoch
+        reset_needed = epoch_changed or self._should_reset(x, step_idx_opt, sigma)
         cond_sig = _cond_fingerprint(cond, uncond)
         prompt_changed = self._cond_sig is not None and not _sigs_equal(self._cond_sig, cond_sig)
         step_repeated = (not reset_needed) and step_idx_opt is not None and self._last_step_idx == step_idx_opt
@@ -309,6 +325,7 @@ class AdaptiveCFGCache:
             sigma=sigma,
             shape=tuple(x.shape),
             cond_sig=cond_sig,
+            model_epoch=epoch,
             reset_needed=reset_needed,
         )
         return (None if can_skip else uncond), token
@@ -316,6 +333,7 @@ class AdaptiveCFGCache:
     def _commit_meta(self, token: _StepToken, committed_sig: tuple[Any, ...]) -> None:
         self._shape = token.shape
         self._cond_sig = committed_sig
+        self._model_epoch = token.model_epoch
         self._last_sigma = token.sigma
         self._last_step_idx = token.step_idx
         self._step_counter = token.step_idx + 1
@@ -380,7 +398,7 @@ def _select_run_owner(model_options: dict, model: Any) -> Any:
     return None
 
 
-def _get_or_create_run_cache(owner: Any, cfg: AdaptiveCFGCacheConfig) -> AdaptiveCFGCache:
+def _get_or_create_run_cache(owner: Any, cfg: AdaptiveCFGCacheConfig, model_id: int | None) -> AdaptiveCFGCache:
     oid = id(owner)
     entry = _RUN_CACHES.get(oid)
     if entry is not None and entry[0]() is owner and entry[1].config == cfg:
@@ -392,7 +410,7 @@ def _get_or_create_run_cache(owner: Any, cfg: AdaptiveCFGCacheConfig) -> Adaptiv
         if cur is not None and cur[0] is dead_ref:
             _RUN_CACHES.pop(key, None)
 
-    _RUN_CACHES[oid] = (weakref.ref(owner, _evict), cache)
+    _RUN_CACHES[oid] = (weakref.ref(owner, _evict), cache, model_id)
     return cache
 
 
@@ -414,7 +432,7 @@ def resolve_cfg_cache(model_options: dict, *, model: Any = None) -> AdaptiveCFGC
     owner = _select_run_owner(model_options, model)
     if owner is None:
         return AdaptiveCFGCache(cfg)
-    return _get_or_create_run_cache(owner, cfg)
+    return _get_or_create_run_cache(owner, cfg, id(model) if model is not None else None)
 
 
 def run_with_cfg_cache(
@@ -437,7 +455,7 @@ def run_with_cfg_cache(
     cfg_cache = resolve_cfg_cache(model_options, model=model)
     if cfg_cache is None:
         return eval_fn(model, cond, uncond, x, timestep, model_options)
-    uncond_arg, token = cfg_cache.before_eval(cond, uncond, x, timestep, cond_scale, model_options)
+    uncond_arg, token = cfg_cache.before_eval(cond, uncond, x, timestep, cond_scale, model_options, model=model)
     cond_pred, uncond_pred = eval_fn(model, cond, uncond_arg, x, timestep, model_options)
     if token is not None:
         try:
@@ -457,10 +475,12 @@ def release_cfg_cache(model_options: dict | None = None, *, model: Any = None) -
     if isinstance(entry, AdaptiveCFGCache):
         entry.reset()
     t_opts = opts.get("transformer_options") or {}
-    for cand in (t_opts.get("sampling_sigmas"), opts.get(_RUN_OWNER_KEY), model):
-        if cand is None:
-            continue
-        rec = _RUN_CACHES.pop(id(cand), None)
+    oids = {id(c) for c in (t_opts.get("sampling_sigmas"), opts.get(_RUN_OWNER_KEY), model) if c is not None}
+    if model is not None:
+        mid = id(model)
+        oids.update(k for k, rec in _RUN_CACHES.items() if rec[2] == mid)
+    for oid in oids:
+        rec = _RUN_CACHES.pop(oid, None)
         if rec is not None:
             rec[1].reset()
 
