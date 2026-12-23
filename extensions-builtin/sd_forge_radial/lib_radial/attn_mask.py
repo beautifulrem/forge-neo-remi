@@ -511,6 +511,15 @@ def radial_2d_attention(
     return block_sparse_attention(q, k, v, mask, block_size=eff_block, scale=eff_scale, csr=(kv_indices, kv_counts))
 
 
+def clear_radial_caches() -> None:
+    """Release cached radial masks and CUDA index plans (e.g. on job cleanup)."""
+
+    query_log_mask.cache_clear()
+    query_2d_spatial_radial_mask.cache_clear()
+    query_2d_spatial_radial_csr.cache_clear()
+    query_2d_tiled_radial_plan.cache_clear()
+
+
 def mask_density(video_token_num, num_frame, block_size, decay_factor, device, model_type="wan") -> float:
     """The share of the attention the radial mask keeps (1 = dense), over the real tokens."""
     mask = query_log_mask(video_token_num, num_frame, (mask_grid(video_token_num),), device, "radial", block_size=block_size, decay_factor=decay_factor, model_type=model_type)

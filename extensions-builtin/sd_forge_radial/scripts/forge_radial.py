@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from backend.patcher.unet import UnetPatcher
 
 import torch
-from lib_radial.attn_mask import RADIAL_ENABLE, UNAVAILABLE_REASON, query_2d_spatial_radial_mask, query_2d_tiled_radial_plan, radial_2d_attention
+from lib_radial.attn_mask import RADIAL_ENABLE, UNAVAILABLE_REASON, clear_radial_caches, query_2d_spatial_radial_mask, query_2d_tiled_radial_plan, radial_2d_attention
 
 from backend.args import dynamic_args
 from backend.logging import setup_logger
@@ -178,8 +178,10 @@ def _patch_image_radial_attn(model: "UnetPatcher", diffusion_model, dense_block:
 
     def _try_radial(q, k, v, heads, kwargs):
         opts = kwargs.get("transformer_options") or {}
+        if opts.get("is_cross_attn"):
+            return None
         block_index = opts.get("block_index")
-        if isinstance(block_index, int) and block_index < dense_block:
+        if dense_block > 0 and (not isinstance(block_index, int) or block_index < dense_block):
             return None
         b, q_tokens, k_tokens, d, qh, kh, vh = _reshape_radial_qkv(q, k, v, heads, kwargs.get("skip_reshape", False))
         if q_tokens < _MIN_IMAGE_RADIAL_TOKENS or d not in (64, 128):
@@ -392,6 +394,7 @@ class RadialAttentionForForge(scripts.ScriptBuiltinUI):
     def cleanup(self, p, enable: bool = False, *args, **kwargs):
         # The wrapper swaps the module-global wan.attention and puts it back only on a dense step:
         # with no dense last step, or after an error, the next Wan generation (Radial off, or another
-        # size) would run this run's radial attention
+        # size) would run this run's radial attention. Also release cached CUDA radial masks/plans.
         if enable:
             wan.attention = ORIG_ATTENTION
+            clear_radial_caches()

@@ -245,6 +245,18 @@ def test_sparse_sigma_cache_and_triton_head_dim_64_dispatch(sparse_mod, monkeypa
     # In-place sigma mutation invalidates cached value via tensor_version
     sigmas.fill_(0.95)
     assert patch_obj.dense_reason({"sigmas": sigmas}, 1024, 0) == 'sigma outside the "Timestep Range"'
+    # Under torch.inference_mode() (tensor_version == -1), explicit model-call lifetime caches sigma per call
+    with torch.inference_mode():
+        inf_sigma = torch.tensor([0.5])
+        patch_obj.begin_call()
+        try:
+            assert patch_obj.dense_reason({"sigmas": inf_sigma}, 1024, 0) is None
+            assert patch_obj._call_sigma_val == pytest.approx(0.5)
+            # Reused within same model call without re-reading
+            assert patch_obj.dense_reason({"sigmas": inf_sigma}, 1024, 0) is None
+        finally:
+            patch_obj.end_call()
+        assert patch_obj._call_sigma_val is None
 
     # On CUDA with head_dim=64 (SDXL) where ck.sol_attn rejects dim_head!=128, override dispatches to Triton sparse
     triton_calls: list[tuple] = []
@@ -384,3 +396,49 @@ def test_radial_grid_prefix_with_refs_padding_and_qwen21_image_query(radial_mod)
     assert radial_mod._infer_image_grid("Flux3", 2, (1, 16, 32, 32), 256 + 64, 256 + 64, {}) == (16, 16, 0)
     # QwenImage21 image segment has q_len=img_tokens and k_len=prefix+img_tokens
     assert radial_mod._infer_image_grid("QwenImage21Transformer2DModel", 1, (1, 16, 32, 32), 1024, 1024 + 64, {}) == (32, 32, 64)
+
+
+def test_radial_skips_cross_attn_unindexed_blocks_and_clears_caches(radial_mod, monkeypatch):
+    from lib_radial import attn_mask
+
+    dummy_model = type("Anima", (), {"patch_spatial": 2})()
+
+    class _FakeUnet:
+        def __init__(self):
+            self.model_options = {"transformer_options": {}}
+            self.wrapper = None
+
+        def clone(self):
+            c = _FakeUnet()
+            c.model_options = {"transformer_options": dict(self.model_options["transformer_options"])}
+            return c
+
+        def get_model_object(self, _name):
+            return dummy_model
+
+        def set_model_unet_function_wrapper(self, fn):
+            self.wrapper = fn
+
+    seen: list[int] = []
+    monkeypatch.setattr(radial_mod, "radial_2d_attention", lambda qh, kh, vh, gh, gw, **kw: (seen.append(1), F.scaled_dot_product_attention(qh, kh, vh))[1])
+    patched = radial_mod.PatchRadialAttn.patch_radial_attn(_FakeUnet(), dense_block=1, dense_timestep=0, last_dense_timestep=0, block_size=64, decay_factor=0.2, allow_compile=False)
+    override = patched.model_options["transformer_options"]["optimized_attention_override"]
+    sigmas = torch.linspace(1.0, 0.0, 4)
+
+    def fake_model(_inp, _t, **_c):
+        q = torch.randn(1, 512, 2 * 128)
+        # 1) Cross-attention with equal q/k/v length (e.g. 512-token Anima prompt & 512-token grid) MUST stay dense
+        attention.attention_pytorch(q, q.clone(), q.clone(), heads=2, transformer_options={"optimized_attention_override": override, "block_index": 2, "is_cross_attn": True})
+        # 2) Unindexed refinement block (no block_index while dense_block=1) MUST stay dense
+        attention.attention_pytorch(q, q.clone(), q.clone(), heads=2, transformer_options={"optimized_attention_override": override})
+        # 3) Indexed self-attention block (>= dense_block) runs radial
+        attention.attention_pytorch(q, q.clone(), q.clone(), heads=2, transformer_options={"optimized_attention_override": override, "block_index": 2})
+
+    patched.wrapper(fake_model, {"input": torch.zeros(1, 16, 1, 32, 64), "timestep": sigmas[1:2], "c": {"transformer_options": {"sampling_sigmas": sigmas}}})
+    assert len(seen) == 1
+
+    # clear_radial_caches reclaims all cached radial plans/masks cleanly
+    attn_mask.query_2d_tiled_radial_plan(64, 64, 4096, decay_factor=0.2, text_prefix=0, device="cpu")
+    assert attn_mask.query_2d_tiled_radial_plan.cache_info().currsize > 0
+    attn_mask.clear_radial_caches()
+    assert attn_mask.query_2d_tiled_radial_plan.cache_info().currsize == 0

@@ -38,6 +38,16 @@ class SparseAttnPatch:
         self._sigma_ref: torch.Tensor | None = None
         self._sigma_key: tuple[int, int] | None = None
         self._sigma_val: float | None = None
+        self._in_call: bool = False
+        self._call_sigma_val: float | None = None
+
+    def begin_call(self) -> None:
+        self._in_call = True
+        self._call_sigma_val = None
+
+    def end_call(self) -> None:
+        self._in_call = False
+        self._call_sigma_val = None
 
     def _read_sigma(self, sigmas: torch.Tensor) -> float:
         ver = tensor_version(sigmas)
@@ -50,6 +60,10 @@ class SparseAttnPatch:
             self._sigma_key = key
             self._sigma_val = val
             return val
+        if self._in_call:
+            if self._call_sigma_val is None:
+                self._call_sigma_val = float(sigmas[0])
+            return self._call_sigma_val
         return float(sigmas[0])
 
     def log_once(self, key: str, message: str, *, always: bool = False):
@@ -93,6 +107,16 @@ class SparseAttnPatch:
         return None
 
 
+def _has_ck_sol_attn(device) -> bool:
+    dev = torch.device(device)
+    if dev.type != "cuda":
+        return False
+    try:
+        return bool(ck.sol_attn_is_available(dev))
+    except Exception:
+        return False
+
+
 def unavailable_reason(device) -> str | None:
     """Why the fused Sol-Attn kernels cannot run on ``device`` (None: they
     can). Checked once per sampling pass: elsewhere the run uses
@@ -101,11 +125,7 @@ def unavailable_reason(device) -> str | None:
     device = torch.device(device)
     if device.type != "cuda":
         return "CUDA device is required"
-    try:
-        available = ck.sol_attn_is_available(device)
-    except Exception:
-        available = False
-    if not available and not cuda_sparse_available(device):
+    if not _has_ck_sol_attn(device) and not cuda_sparse_available(device):
         return "sol_attn is not available for this GPU"
     return None
 
@@ -341,13 +361,20 @@ class SparseAttentionForForge(scripts.Script):
 
         from modules import devices
 
-        if (reason := unavailable_reason(devices.device)) is not None:
+        reason = unavailable_reason(devices.device)
+        using_cuda_fallback = reason is None and not _has_ck_sol_attn(devices.device) and cuda_sparse_available(devices.device)
+        if reason is not None:
             # The reference runs instead: said in the job's warnings (p.comment),
             # as it is slower than regular attention
             message = f"{self.title()} used the reference implementation ({reason}): slower than regular attention"
             if callable(comment := getattr(p, "comment", None)):
                 comment(message)
             logger.warning(message)
+        elif using_cuda_fallback:
+            message = f"{self.title()} used CUDA Tensor Core dynamic block-sparse (supertile) because ck.sol_attn requires SM 8.0+ (set REMI_TRITON_SPARSE_ATTN=0 for the pooled reference)"
+            if callable(comment := getattr(p, "comment", None)):
+                comment(message)
+            logger.info(message)
 
         unet = p.sd_model.forge_objects.unet
 
@@ -373,6 +400,8 @@ class SparseAttentionForForge(scripts.Script):
             extra[f"{INFOTEXT_PREFIX} extra tokens"] = extra_tokens
             if dense_blocks.strip():
                 extra[f"{INFOTEXT_PREFIX} dense blocks"] = dense_blocks.strip()
+            if using_cuda_fallback:
+                extra[f"{INFOTEXT_PREFIX} backend"] = "cuda_supertile"
 
     @staticmethod
     def _apply_block_sparse_attention(model: "ModelPatcher", tau: float, start_percent: float, end_percent: float, min_tokens: int, extra_tokens: int, dense_blocks: set[int], verbose: bool, fused: bool = True) -> "ModelPatcher":
@@ -394,6 +423,21 @@ class SparseAttentionForForge(scripts.Script):
         prev = m.model_options["transformer_options"].get("optimized_attention_override", None)
         override = make_attention_override(patch, prev)
         m.model_options["transformer_options"]["optimized_attention_override"] = override
+
+        if hasattr(m, "set_model_unet_function_wrapper"):
+            prev_wrapper = m.model_options.get("model_function_wrapper")
+
+            def _sigma_scope_wrapper(model_function, kwargs):
+                patch.begin_call()
+                try:
+                    if prev_wrapper is not None:
+                        return prev_wrapper(model_function, kwargs)
+                    return model_function(kwargs["input"], kwargs["timestep"], **kwargs["c"])
+                finally:
+                    patch.end_call()
+
+            _sigma_scope_wrapper.__spectrum_cache_safe__ = True
+            m.set_model_unet_function_wrapper(_sigma_scope_wrapper)
 
         return m
 
