@@ -720,7 +720,10 @@ class DecodedSamples(list):
 
 def decode_latent_batch(model, batch, target_device=None, check_for_nans=False):
     samples = DecodedSamples()
-    samples_pytorch = decode_first_stage(model, batch).to(target_device)
+    if target_device is not None and sd_samplers_common._accepts_kwarg(decode_first_stage, "target_device"):
+        samples_pytorch = decode_first_stage(model, batch, target_device=target_device).to(target_device)
+    else:
+        samples_pytorch = decode_first_stage(model, batch).to(target_device)
 
     for x in samples_pytorch:
         samples.append(x)
