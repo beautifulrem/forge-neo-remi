@@ -6,6 +6,7 @@
 # References: https://github.com/nvidia-cosmos/cosmos-predict2
 
 import math
+import os
 from typing import Callable, Optional
 
 import torch
@@ -32,6 +33,110 @@ BLOCK_MAPPINGS = anima_layout.BLOCK_MAPPINGS
 
 
 _FUSED_ADALN_BACKENDS: dict[tuple, bool] = {}
+_CUDA_ADALN_DTYPES = (torch.float32, torch.float16, torch.bfloat16)
+_CUDA_ROPE_DTYPES = (torch.float16, torch.bfloat16)
+
+
+def _direct_cuda_ck_backend(func_name: str):
+    """Return comfy-kitchen's CUDA backend module when eager direct dispatch is valid.
+
+    Bypasses per-call ``torch.library.custom_op`` boxing and ``BackendRegistry``
+    constraint scans while honoring ``use_backend``, ``disable_backend``,
+    ``set_backend_priority``, autograd, ``torch.compile``, torch-function modes,
+    and ``REMI_CK_DIRECT_DISPATCH=0``.
+    """
+    if os.environ.get("REMI_CK_DIRECT_DISPATCH", "1") == "0":
+        return None
+    if torch.is_grad_enabled() or torch.compiler.is_compiling() or torch._C._is_torch_function_mode_enabled():
+        return None
+    reg = getattr(ck, "registry", None)
+    if reg is None or getattr(getattr(reg, "_thread_local", None), "backend_override", None) is not None:
+        return None
+    priority = getattr(reg, "_priority", None)
+    capabilities = getattr(reg, "_capabilities", None)
+    backends = getattr(reg, "_backends", None)
+    if priority is None or capabilities is None or backends is None or not reg.is_available("cuda"):
+        return None
+    for name in priority:
+        if reg.is_available(name) and func_name in capabilities.get(name, ()):
+            if name != "cuda":
+                return None
+            constraints = reg.get_constraints("cuda", func_name)
+            min_cc = getattr(constraints, "min_compute_capability", None)
+            cc = getattr(reg, "_compute_capability", None)
+            if min_cc is not None and (cc is None or cc < min_cc):
+                return None
+            return backends.get("cuda")
+    return None
+
+
+def _try_direct_cuda_adaln(x: torch.Tensor, scale: torch.Tensor, shift: torch.Tensor, eps: float) -> Optional[torch.Tensor]:
+    if type(x) is not torch.Tensor or type(scale) is not torch.Tensor or type(shift) is not torch.Tensor:
+        return None
+    if x.ndim < 1 or x.numel() == 0 or x.device.type != "cuda" or scale.device != x.device or shift.device != x.device:
+        return None
+    if x.dtype not in _CUDA_ADALN_DTYPES or scale.dtype not in _CUDA_ADALN_DTYPES or shift.dtype not in _CUDA_ADALN_DTYPES:
+        return None
+    cuda_backend = _direct_cuda_ck_backend("adaln")
+    fn = getattr(cuda_backend, "adaln", None)
+    return None if fn is None else fn(x, scale, shift, eps)
+
+
+def _cuda_rms_rope_tensors_valid(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    rope_emb: torch.Tensor,
+    q_scale: torch.Tensor,
+    k_scale: torch.Tensor,
+) -> bool:
+    if any(type(t) is not torch.Tensor for t in (q, k, rope_emb, q_scale, k_scale)):
+        return False
+    dev = q.device
+    if dev.type != "cuda" or k.device != dev or rope_emb.device != dev or q_scale.device != dev or k_scale.device != dev:
+        return False
+    if q.dtype not in _CUDA_ROPE_DTYPES or k.dtype != q.dtype:
+        return False
+    return rope_emb.dtype in _CUDA_ADALN_DTYPES and q_scale.dtype in _CUDA_ADALN_DTYPES and k_scale.dtype == q_scale.dtype
+
+
+def _cuda_rms_rope_shapes_valid(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    rope_emb: torch.Tensor,
+    q_scale: torch.Tensor,
+    k_scale: torch.Tensor,
+) -> bool:
+    if q.ndim != 4 or q.numel() == 0 or q.shape != k.shape or rope_emb.ndim != 6:
+        return False
+    head_dim = q.shape[3]
+    if head_dim < 32 or (head_dim & 31) != 0:
+        return False
+    if q_scale.ndim != 1 or q_scale.numel() != head_dim or k_scale.ndim != 1 or k_scale.numel() != head_dim:
+        return False
+    if rope_emb.shape[3:] != (head_dim >> 1, 2, 2) or rope_emb.shape[0] not in (1, q.shape[0]):
+        return False
+    return (rope_emb.shape[1] == 1 and rope_emb.shape[2] in (1, q.shape[2])) or (rope_emb.shape[1] in (1, q.shape[1]) and rope_emb.shape[2] == 1)
+
+
+def _try_direct_cuda_rms_rope_split_half(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    rope_emb: torch.Tensor,
+    q_scale: torch.Tensor,
+    k_scale: Optional[torch.Tensor],
+    eps: float,
+) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
+    k_scale_eff = q_scale if k_scale is None else k_scale
+    if not _cuda_rms_rope_tensors_valid(q, k, rope_emb, q_scale, k_scale_eff):
+        return None
+    if not _cuda_rms_rope_shapes_valid(q, k, rope_emb, q_scale, k_scale_eff):
+        return None
+    cuda_backend = _direct_cuda_ck_backend("rms_rope_split_half")
+    ext = getattr(cuda_backend, "_C", None)
+    fn = getattr(cuda_backend, "rms_rope_split_half", None)
+    if fn is None or ext is None or not hasattr(ext, "rms_rope"):
+        return None
+    return fn(q, k, rope_emb, q_scale, k_scale_eff, eps)
 
 
 def fit_reference(ref: torch.Tensor, size) -> torch.Tensor:
@@ -82,7 +187,12 @@ def _fn(x: torch.Tensor, _norm: nn.Module, y: torch.Tensor, z: torch.Tensor) -> 
             # kernel skips the native path's intermediate bf16 roundings: not bit-identical
             # to CPU / eager, slightly more accurate
             scale = y if y.dtype == x.dtype else (1 + y).to(x.dtype) - 1
-            return ck.adaln(x, scale, z.to(x.dtype), _norm.eps)
+            shift = z if z.dtype == x.dtype else z.to(x.dtype)
+            if not torch.compiler.is_compiling():
+                direct = _try_direct_cuda_adaln(x, scale, shift, _norm.eps)
+                if direct is not None:
+                    return direct
+            return ck.adaln(x, scale, shift, _norm.eps)
     return torch.addcmul(z, _norm(x), 1 + y)
 
 
@@ -231,7 +341,8 @@ class SelfCrossAttention(nn.Module):
             q_scale, _, q_offload_stream = weights_manual_cast(self.q_norm, q)
             k_scale, _, k_offload_stream = weights_manual_cast(self.k_norm, k)
             with main_stream_worker(q_scale, None, q_offload_stream), main_stream_worker(k_scale, None, k_offload_stream):
-                q, k = ck.rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
+                cuda_res = None if torch.compiler.is_compiling() else _try_direct_cuda_rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
+                q, k = cuda_res if cuda_res is not None else ck.rms_rope_split_half(q, k, rope_emb, q_scale, k_scale, self.q_norm.eps)
         else:
             q = self.q_norm(q)
             k = self.k_norm(k)
