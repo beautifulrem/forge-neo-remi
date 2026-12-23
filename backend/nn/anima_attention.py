@@ -66,7 +66,9 @@ def run_anima_attention(
     on a backend that applies it (:func:`mask_honouring_attention`).
     """
 
-    options = transformer_options or {}
+    options: dict[str, Any] = transformer_options or {}
+    if "remi_mps_scale_softmax" not in options:
+        options = {**options, "remi_mps_scale_softmax": True}
 
     def base(q_value, k_value, v_value, *, mask=None):
         q_heads = q_value.movedim(-2, 1)
