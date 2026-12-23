@@ -69,6 +69,7 @@ class BenchResult:
     vram_saved_pct: float
     psnr_db: float
     extra: str = ""
+    max_abs_err: float = 0.0
 
 
 def compute_psnr(ref: torch.Tensor, cand: torch.Tensor) -> float:
@@ -376,7 +377,8 @@ def _bench_prefetch(name: str, model: nn.Module, inp: dict[str, Any], dev: torch
         with torch.inference_mode():
             exact_pf = _call_model(model, inp, inp["x"].to(dev), t0_s, inp["ctx"].to(dev), {"cond_or_uncond": [0]}).cpu()
         est_ms = ms_p4 * (eff_steps / pf_steps)
-        return BenchResult(name, "PR4 BlockPrefetch", est_ms, base_ms / max(est_ms, 1e-6), vram_p4, _vram_pct(base_vram, vram_p4), compute_psnr(exact_ref, exact_pf), f"offloaded={ctrl.num_offloaded_blocks}blks")
+        mae = float((exact_ref - exact_pf).abs().max().item())
+        return BenchResult(name, "PR4 BlockPrefetch", est_ms, base_ms / max(est_ms, 1e-6), vram_p4, _vram_pct(base_vram, vram_p4), compute_psnr(exact_ref, exact_pf), f"offloaded={ctrl.num_offloaded_blocks}blks", mae)
     finally:
         ctrl.detach()
 
@@ -398,10 +400,14 @@ def _bench_one_model(name: str, model: nn.Module, inp: dict[str, Any], dev: torc
     cfg_cache = AdaptiveCFGCache(AdaptiveCFGCacheConfig(warmup_steps=2, cooldown_steps=1, max_consecutive=2))
     out_p5, ms_p5, vram_p5, ex_p5 = _run_cfg_trajectory(model, inp, dev, eff_steps, cfg_cache=cfg_cache)
     rows.append(BenchResult(name, "PR5 AdaptiveCFG", ms_p5, base_ms / max(ms_p5, 1e-6), vram_p5, _vram_pct(base_vram, vram_p5), compute_psnr(ref_out, out_p5), ex_p5))
+    cfg_cache.reset()
+    del cfg_cache
 
     cfg_stack = AdaptiveCFGCache(AdaptiveCFGCacheConfig(warmup_steps=2, cooldown_steps=1, max_consecutive=2))
     out_st, ms_st, vram_st, ex_st = _run_cfg_trajectory(model, inp, dev, eff_steps, cfg_cache=cfg_stack, step_cache_mode=p2_mode)
     rows.append(BenchResult(name, f"Stacked (PR1+{p2_mode}+PR5)", ms_st, base_ms / max(ms_st, 1e-6), vram_st, _vram_pct(base_vram, vram_st), compute_psnr(ref_out, out_st), ex_st))
+    cfg_stack.reset()
+    del cfg_stack
 
     if (pf_row := _bench_prefetch(name, model, inp, dev, eff_steps, base_ms, base_vram)) is not None:
         rows.append(pf_row)

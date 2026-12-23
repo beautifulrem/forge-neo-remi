@@ -381,7 +381,9 @@ def sampling_function_inner(model, x, timestep, uncond, cond, cond_scale, model_
             return dynamic_args.context_handler.execute(calc_cond_uncond_batch, m, [c, u], x_in, t, opts)
         return calc_cond_uncond_batch(m, c, u, x_in, t, opts)
 
-    cond_pred, uncond_pred = adaptive_cfg.run_with_cfg_cache(_eval_batch, model, cond, uncond_, x, timestep, cond_scale, model_options)
+    cond_pred, uncond_pred = adaptive_cfg.run_with_cfg_cache(
+        _eval_batch, model, cond, uncond_, x, timestep, cond_scale, model_options, bypass=denoised_callback is not None
+    )
 
     if denoised_callback is not None:  # Remi: on_cfg_denoised (see _cfg_denoised_hook)
         cond_pred, uncond_pred = denoised_callback(cond_pred, uncond_pred, uncond_ is not None)
@@ -454,6 +456,7 @@ def sampling_function(self: "CFGDenoiser", denoiser_params: "CFGDenoiserParams",
     uncond = compile_conditions(denoiser_params.text_uncond)
     cond = compile_weighted_conditions(denoiser_params.text_cond, cond_composition)
     model_options = utils.join_dicts(unet_patcher.model_options, extra_model_options)
+    model_options[adaptive_cfg._RUN_OWNER_KEY] = self
     seed = self.p.seeds[0]
 
     if extra_concat_condition is not None:
