@@ -137,6 +137,10 @@ def test_adaptive_cfg_bypasses_and_sampling_function_inner_integration(monkeypat
     assert cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, {**patched.model_options, "disable_cfg1_optimization": True}) == (uncond, None)
     assert cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, {**patched.model_options, "sampler_cfg_function": lambda a: a["cond"]}) == (uncond, None)
     assert cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, {**patched.model_options, "sampler_post_cfg_function": [lambda a: a["denoised"]]}) == (uncond, None)
+    unsafe_wrapper = lambda fn, a: fn(a["input"], a["timestep"], **a["c"])  # noqa: E731
+    unsafe_wrapper.__spectrum_cache_safe__ = False
+    assert cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, {**patched.model_options, "model_function_wrapper": unsafe_wrapper}) == (uncond, None)
+    assert cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, {**patched.model_options, "transformer_options": {"sampling_sigmas": sigmas, "forge_spectrum_force_actual": (lambda *_: True,)}}) == (uncond, None)
     assert cache.before_eval([{**cond[0], "area": (4, 4, 0, 0)}], uncond, x, sigmas[0:1], 5.0, patched.model_options) == (uncond, None)
     monkeypatch.setenv("REMI_ADAPTIVE_CFG_CACHE", "0")
     assert acfg.resolve_cfg_cache(patched.model_options) is None
@@ -161,6 +165,14 @@ def test_adaptive_cfg_bypasses_and_sampling_function_inner_integration(monkeypat
         sf.sampling_function_inner(SimpleNamespace(), x, sigmas[2:3], uncond, cond, 5.0, {**patched.model_options}, denoised_callback=lambda c, u, _h: (c, u))
     assert eval_log == [True, False, True]
     torch.testing.assert_close(out1, out0, atol=1e-4, rtol=1e-4)
+
+    # sampling_cleanup explicitly evicts and resets the trajectory cache before VAE decode / hires
+    assert id(sigmas) in acfg._RUN_CACHES
+    fake_unet = SimpleNamespace(list_controlnets=lambda: [], model=SimpleNamespace(diffusion_model=None), model_options=patched.model_options)
+    with patch.object(sf.memory_management, "soft_empty_cache"):
+        sf.sampling_cleanup(fake_unet)
+    assert id(sigmas) not in acfg._RUN_CACHES
+    assert cache._delta is None
 
 
 def test_bench_accel_suite_smoke_covers_all_six_models(tmp_path):

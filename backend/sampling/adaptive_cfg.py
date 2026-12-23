@@ -194,6 +194,18 @@ def frequency_compensate_delta(
     return (low + scale_high * high).to(dtype=delta.dtype)
 
 
+def _options_allow_cfg_cache(model_options: dict) -> bool:
+    if model_options.get("disable_cfg1_optimization", False):
+        return False
+    if "sampler_cfg_function" in model_options or model_options.get("sampler_post_cfg_function"):
+        return False
+    wrapper = model_options.get("model_function_wrapper")
+    if wrapper is not None and getattr(wrapper, "__spectrum_cache_safe__", None) is False:
+        return False
+    t_opts = model_options.get("transformer_options") or {}
+    return not t_opts.get("forge_spectrum_force_actual")
+
+
 class AdaptiveCFGCache:
     """Stateful FasterCache unconditional-branch cache for a sampling run."""
 
@@ -264,11 +276,7 @@ class AdaptiveCFGCache:
             return False
         if uncond is None or cond_scale <= 1.0 or math.isclose(cond_scale, 1.0):
             return False
-        return not (
-            model_options.get("disable_cfg1_optimization", False)
-            or "sampler_cfg_function" in model_options
-            or bool(model_options.get("sampler_post_cfg_function"))
-        )
+        return _options_allow_cfg_cache(model_options)
 
     def before_eval(
         self,
@@ -439,6 +447,22 @@ def run_with_cfg_cache(
             if token.skipped:
                 return eval_fn(model, cond, uncond, x, timestep, model_options)
     return cond_pred, uncond_pred
+
+
+def release_cfg_cache(model_options: dict | None = None, *, model: Any = None) -> None:
+    """Explicitly reset and evict any cached CFG residuals at trajectory exit."""
+
+    opts = model_options if isinstance(model_options, dict) else {}
+    entry = opts.get(_MODEL_OPTIONS_KEY)
+    if isinstance(entry, AdaptiveCFGCache):
+        entry.reset()
+    t_opts = opts.get("transformer_options") or {}
+    for cand in (t_opts.get("sampling_sigmas"), opts.get(_RUN_OWNER_KEY), model):
+        if cand is None:
+            continue
+        rec = _RUN_CACHES.pop(id(cand), None)
+        if rec is not None:
+            rec[1].reset()
 
 
 def attach_adaptive_cfg_cache(model_patcher: Any, config: AdaptiveCFGCacheConfig | None = None) -> Any:

@@ -603,5 +603,6 @@ def sampling_cleanup(unet: "UnetPatcher"):
     dit = getattr(getattr(unet, "model", None), "diffusion_model", None)
     if callable(clear := getattr(dit, "clear_caches", None)):
         clear()
+    adaptive_cfg.release_cfg_cache(getattr(unet, "model_options", None), model=getattr(unet, "model", None))
 
     memory_management.soft_empty_cache()
