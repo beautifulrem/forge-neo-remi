@@ -39,9 +39,17 @@ def test_non_cuda_and_decoder_scope_guards(monkeypatch):
     assert e5.is_contiguous(memory_format=torch.channels_last_3d)
 
 
+def test_rocm_builds_keep_the_reference_path(monkeypatch):
+    monkeypatch.setattr(_cuda_kernels, "_WAN_RMS_KERNEL", object())
+    monkeypatch.setattr(_cuda_kernels, "_WAN_RMS_NHWC_KERNEL", object())
+    monkeypatch.setattr(torch.version, "hip", "7.0")
+    assert _cuda_kernels._get_wan_rms_kernels() == (None, None)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 @pytest.mark.parametrize("shape", [(1, 96, 1, 192, 192), (1, 192, 1, 128, 192), (1, 384, 128, 128)])
 def test_cuda_wan_rms_norm_and_silu_match_reference(shape, monkeypatch):
+    pytest.importorskip("triton")
     dev = torch.device("cuda")
     torch.manual_seed(shape[1])
     c = shape[1]
