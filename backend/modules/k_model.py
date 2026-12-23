@@ -45,7 +45,9 @@ class KModel(torch.nn.Module):
 
         xc = xc.to(dtype)
         t = self.predictor.timestep(t).float()
-        context = context.to(dtype)
+        from backend.sampling.condition import cast_tracked_tensor
+
+        context = cast_tracked_tensor(context, dtype)
         extra_conds = {}
         for o in kwargs:
             extra = kwargs[o]

@@ -321,6 +321,11 @@ def reconstruct_cond_batch(c: list[list[ScheduledPromptConditioning]], current_s
 def stack_conds(tensors: list[torch.Tensor]) -> torch.Tensor:
     if any(x.shape != tensors[0].shape for x in tensors):
         raise NotImplementedError("Stacking conditioning with varying shapes is not supported...\nPlease use batch count instead of batch size...")
+    if len(tensors) == 1:
+        from backend.sampling.condition import stack_single_cond
+
+        if (stacked := stack_single_cond(tensors[0])) is not None:
+            return stacked
     return torch.stack(tensors)
 
 
