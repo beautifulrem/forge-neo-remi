@@ -212,7 +212,10 @@ class BlockCacheController:
         if c_dict.get("control") is not None:
             return False
         t_opts = c_dict.get("transformer_options") or {}
-        return not t_opts.get("patches_replace", {}).get("dit")
+        if t_opts.get("patches_replace", {}).get("dit"):
+            return False
+        patches = t_opts.get("patches")
+        return not (isinstance(patches, dict) and any(patches.values()))
 
     def step(
         self,

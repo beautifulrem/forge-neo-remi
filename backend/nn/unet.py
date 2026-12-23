@@ -722,7 +722,7 @@ class IntegratedUNet2DConditionModel(nn.Module):
 
     def _deepcache_eligible(self, dc, control, block_modifiers, transformer_patches, transformer_options) -> bool:
         patches_replace = transformer_options.get("patches_replace") or {}
-        blocked_patches = ("input_block_patch", "input_block_patch_after_skip", "output_block_patch", "attn1_patch", "attn2_patch", "attn1_output_patch", "attn2_output_patch")
+        blocked_patches = ("input_block_patch", "input_block_patch_after_skip", "output_block_patch", "middle_patch", "attn1_patch", "attn2_patch", "attn1_output_patch", "attn2_output_patch")
         return (
             isinstance(dc, dict)
             and control is None

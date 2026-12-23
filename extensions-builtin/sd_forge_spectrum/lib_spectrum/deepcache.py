@@ -130,7 +130,7 @@ class DeepCacheController:
             self.entries[key] = _TrunkEntry(trunk=stored, shape=tuple(chunk.shape), dtype=chunk.dtype)
 
 
-_BLOCKED_PATCHES = ("input_block_patch", "input_block_patch_after_skip", "output_block_patch", "attn1_patch", "attn2_patch", "attn1_output_patch", "attn2_output_patch")
+_BLOCKED_PATCHES = ("input_block_patch", "input_block_patch_after_skip", "output_block_patch", "middle_patch", "attn1_patch", "attn2_patch", "attn1_output_patch", "attn2_output_patch")
 
 
 def _has_blocked_hooks(t_opts: dict) -> bool:
