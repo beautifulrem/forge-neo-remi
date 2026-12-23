@@ -17,18 +17,22 @@ from remi import ui
 logger = logging.getLogger("SolAttn")
 setup_logger(logger)
 
-HEAD_DIM = 128
+HEAD_DIMS = (64, 96, 128, 256)
+"""The head widths Comfy Kitchen builds its Sol-Attn kernels for (``SOL_ATTN_EXTRA_HEAD_DIMS`` and 128)."""
+
+SOL_ATTN, SPARK_ATTN = METHODS = ("Sol-Attn", "Spark-Attn")
 
 
 class SparseAttnPatch:
 
-    def __init__(self, tau, sigma_start, sigma_end, min_tokens, extra_tokens, dense_blocks, verbose, fused=True):
+    def __init__(self, tau, sigma_start, sigma_end, min_tokens, extra_tokens, dense_blocks, verbose, fused=True, topk_ratio=0.0):
         self.fused = fused  # the Sol-Attn kernels run the sparse calls (else reference_sol_attn)
         self.tau = tau
+        self.topk_ratio = topk_ratio  # above 0: Spark-Attn's share of exact key blocks (else Sol-Attn's tau)
         self.sigma_start = sigma_start
         self.sigma_end = sigma_end
         self.min_tokens = min_tokens
-        self.extra_tokens = extra_tokens
+        self.extra_tokens = 0 if topk_ratio else extra_tokens
         self.dense_blocks = dense_blocks
         self.verbose = verbose
 
@@ -62,12 +66,12 @@ class SparseAttnPatch:
         if fused:
             if q.device.type != "cuda":
                 return "CUDA device is required"
-            if not ck.sol_attn_is_available(q.device):
-                return "sol_attn is not available for this GPU"
+            if not ck.sol_attn_is_available(q.device, dim_head):
+                return f"sol_attn is not available for this GPU at head_dim {dim_head}"
         if q.dtype not in (torch.bfloat16, torch.float16, torch.float32):
             return f'dtype "{q.dtype}" is not supported'
-        if dim_head != HEAD_DIM:
-            return f"head_dim ({dim_head}) != {HEAD_DIM}"
+        if dim_head not in HEAD_DIMS:
+            return f"head_dim ({dim_head}) is not one of {HEAD_DIMS}"
         if q.shape != k.shape or q.shape != v.shape:
             return "cross-attention"
         if k.dtype != q.dtype or v.dtype != q.dtype:
@@ -258,14 +262,14 @@ def make_attention_override(patch: "SparseAttnPatch", prev_attn: Callable) -> Ca
         if patch.fused:
             if q.dtype == torch.float32:
                 qs, ks, vs = (t.to(dtype=torch.bfloat16) for t in (qs, ks, vs))
-            out = ck.sol_attn(qs, ks, vs, tau=patch.tau, scale=kwargs.get("scale"), token_aug=patch.extra_tokens).to(q.dtype)
+            out = ck.sol_attn(qs, ks, vs, tau=patch.tau, scale=kwargs.get("scale"), token_aug=patch.extra_tokens, topk_ratio=patch.topk_ratio, key_order_from=0 if patch.topk_ratio else None).to(q.dtype)
         else:
             try:
                 out = reference_sol_attn(qs, ks, vs, tau=patch.tau, scale=kwargs.get("scale"))
             except RuntimeError as error:  # out of memory, or too many tokens for the reference
                 patch.log_once(("reference failed", tuple(qs.shape)), f"dense: the reference sparse attention failed for {tuple(qs.shape)}: {error}", always=True)
                 return dense()
-        patch.log_once(("sparse", tuple(qs.shape)), "sparse" if patch.fused else "sparse (reference)")
+        patch.log_once(("sparse", tuple(qs.shape)), f"sparse: {SPARK_ATTN if patch.topk_ratio else SOL_ATTN}" + ("" if patch.fused else " (reference)"))
 
         if kwargs.get("skip_output_reshape", False):
             return out.transpose(1, 2)
@@ -291,31 +295,41 @@ class SparseAttentionForForge(scripts.Script):
             children=[
                 ui.Markdown(REQUIREMENT_NOTE + "\n\n" + DEFAULTS_NOTE),
                 ui.Row(
-                    ui.Slider("tau", 0.0, 4.0, 1.3, 0.05, label="Tau", info="higher = faster & worse quality", infotext=f"{INFOTEXT_PREFIX} tau"),
+                    ui.Slider("tau", 0.0, 4.0, 1.3, 0.05, label="Tau", info="higher = faster & worse quality", infotext=f"{INFOTEXT_PREFIX} tau", visible_if=ui.param("method", eq=SOL_ATTN)),
                     ui.RangeSlider("percent", 0.0, 1.0, (0.3, 1.0), 0.05, label="Timestep Range", infotext=f"{INFOTEXT_PREFIX} range"),
                 ),
                 ui.Row(
                     ui.Slider("min_tokens", 0, 32768, 4096, 512, label="Tokens Threshold", info="model & resolution dependent ; higher = slower & better quality", infotext=f"{INFOTEXT_PREFIX} min tokens"),
-                    ui.Slider("extra_tokens", 0, 256, 256, 64, label="Extra Tokens", info="higher = slower & better quality", infotext=f"{INFOTEXT_PREFIX} extra tokens"),
+                    ui.Slider("extra_tokens", 0, 256, 256, 64, label="Extra Tokens", info="higher = slower & better quality", infotext=f"{INFOTEXT_PREFIX} extra tokens", visible_if=ui.param("method", eq=SOL_ATTN)),
                 ),
                 ui.Text("dense_blocks", "", max_lines=1, placeholder="0, 1, 25-27", label="Dense Blocks", info="blocks to keep dense (i.e. slower / better quality)", paste=lambda d: d.get(f"{INFOTEXT_PREFIX} dense blocks", "" if f"{INFOTEXT_PREFIX} tau" in d else None)),
                 ui.Toggle("verbose", False, label="Verbose (Debug)"),
+                ui.Row(
+                    ui.Choice("method", METHODS, SOL_ATTN, style="radio", label="Method", info="Spark-Attn keeps a fixed share of key blocks and needs the fused kernels (supported GPUs only)", paste=lambda d: d.get(f"{INFOTEXT_PREFIX} method", SOL_ATTN if f"{INFOTEXT_PREFIX} tau" in d else None)),
+                    ui.Slider("keep_percent", 0.5, 95.0, 20.0, 0.5, label="Keep Percent", info="percentage of key blocks kept for exact attention", infotext=f"{INFOTEXT_PREFIX} keep percent", visible_if=ui.param("method", eq=SPARK_ATTN)),
+                ),
             ],
         )
 
-    def process_before_every_sampling(self, p, enable: bool, tau: float = 1.3, percent: tuple[float, float] = (0.3, 1.0), min_tokens: int = 4096, extra_tokens: int = 256, dense_blocks: str = "", verbose: bool = False, **kwargs):
+    def process_before_every_sampling(self, p, enable: bool, tau: float = 1.3, percent: tuple[float, float] = (0.3, 1.0), min_tokens: int = 4096, extra_tokens: int = 256, dense_blocks: str = "", verbose: bool = False, method: str = SOL_ATTN, keep_percent: float = 20.0, **kwargs):
         if not enable:
             return
 
         from modules import devices
 
+        spark = method == SPARK_ATTN
         if (reason := unavailable_reason(devices.device)) is not None:
             # The reference runs instead: said in the job's warnings (p.comment),
             # as it is slower than regular attention
-            message = f"{self.title()} used the reference implementation ({reason}): slower than regular attention"
+            if spark:  # its key regrouping has no reference implementation
+                message = f"{self.title()} did not run: {SPARK_ATTN} needs the fused kernels ({reason})"
+            else:
+                message = f"{self.title()} used the reference implementation ({reason}): slower than regular attention"
             if callable(comment := getattr(p, "comment", None)):
                 comment(message)
             logger.warning(message)
+            if spark:
+                return
 
         unet = p.sd_model.forge_objects.unet
 
@@ -329,6 +343,7 @@ class SparseAttentionForForge(scripts.Script):
             dense_blocks=self._parse_block_list(dense_blocks),
             verbose=verbose,
             fused=reason is None,
+            topk_ratio=keep_percent / 100.0 if spark else 0.0,
         )
 
         p.sd_model.forge_objects.unet = patched_unet
@@ -336,6 +351,9 @@ class SparseAttentionForForge(scripts.Script):
         extra = getattr(p, "extra_generation_params", None)
         if extra is not None:
             extra[f"{INFOTEXT_PREFIX} tau"] = tau
+            if spark:
+                extra[f"{INFOTEXT_PREFIX} method"] = method
+                extra[f"{INFOTEXT_PREFIX} keep percent"] = keep_percent
             extra[f"{INFOTEXT_PREFIX} range"] = f"{percent[0]}, {percent[1]}"
             extra[f"{INFOTEXT_PREFIX} min tokens"] = min_tokens
             extra[f"{INFOTEXT_PREFIX} extra tokens"] = extra_tokens
@@ -343,7 +361,7 @@ class SparseAttentionForForge(scripts.Script):
                 extra[f"{INFOTEXT_PREFIX} dense blocks"] = dense_blocks.strip()
 
     @staticmethod
-    def _apply_block_sparse_attention(model: "ModelPatcher", tau: float, start_percent: float, end_percent: float, min_tokens: int, extra_tokens: int, dense_blocks: set[int], verbose: bool, fused: bool = True) -> "ModelPatcher":
+    def _apply_block_sparse_attention(model: "ModelPatcher", tau: float, start_percent: float, end_percent: float, min_tokens: int, extra_tokens: int, dense_blocks: set[int], verbose: bool, fused: bool = True, topk_ratio: float = 0.0) -> "ModelPatcher":
         model_sampling = model.model.predictor
 
         patch = SparseAttnPatch(
@@ -355,6 +373,7 @@ class SparseAttentionForForge(scripts.Script):
             dense_blocks=dense_blocks,
             verbose=verbose,
             fused=fused,
+            topk_ratio=topk_ratio,
         )
 
         m = model.clone()

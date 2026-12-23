@@ -195,7 +195,7 @@ def _load_vae_component(cls_name: str, config_path: str, state_dict: dict) -> to
 
 def _instantiate_text_encoder(factory: Callable[[dict], torch.nn.Module], config: dict, state_dict: dict, state_dict_dtype, log_label: str, *, gguf_manual_cast: bool = False):
     quant_config = detect_quantization(state_dict)
-    te_dtype = memory_management.text_encoder_dtype()
+    te_dtype = memory_management.text_encoder_dtype(weight_dtype=state_dict_dtype)
     storage_dtype = _detect_component_dtype(log_label, te_dtype, state_dict, state_dict_dtype, quant_config)
     if storage_dtype == "gguf":
         model = _instantiate_with_ops(lambda: factory(config), device=memory_management.cpu, dtype=te_dtype, manual_cast_enabled=gguf_manual_cast, extra_dtype=storage_dtype)
@@ -392,7 +392,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
             from backend.nn.clip import IntegratedCLIP
 
             config = CLIPTextConfig.from_pretrained(config_path)
-            model = _instantiate_with_ops(lambda: IntegratedCLIP(CLIPTextModel, config, add_text_projection=True), device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=True, sd_dtype=state_dict_dtype)
+            model = _instantiate_with_ops(lambda: IntegratedCLIP(CLIPTextModel, config, add_text_projection=True), device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(weight_dtype=state_dict_dtype), manual_cast_enabled=True, sd_dtype=state_dict_dtype)
             load_state_dict(model, state_dict, ignore_errors=["transformer.text_projection.weight", "transformer.text_model.embeddings.position_ids", "logit_scale"], log_name=cls_name)
             return model
 

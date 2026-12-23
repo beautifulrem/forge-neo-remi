@@ -32,8 +32,8 @@ def kernel(sparse, monkeypatch):
     every call recorded. The CPU passes for a supported GPU."""
     calls = []
 
-    def sol_attn(q, k, v, *, tau, scale=None, token_aug=0):
-        calls.append({"shape": tuple(q.shape), "dtype": q.dtype, "tau": tau, "scale": scale, "token_aug": token_aug})
+    def sol_attn(q, k, v, *, tau, scale=None, token_aug=0, topk_ratio=0.0, key_order_from=None):
+        calls.append({"shape": tuple(q.shape), "dtype": q.dtype, "tau": tau, "scale": scale, "token_aug": token_aug, "topk_ratio": topk_ratio, "key_order_from": key_order_from})
         out = torch.nn.functional.scaled_dot_product_attention(*(t.transpose(1, 2).float() for t in (q, k, v)), scale=scale)
         return out.transpose(1, 2).to(q.dtype)
 
@@ -90,11 +90,17 @@ def test_eligible_attention_runs_through_the_sparse_kernel(sparse, kernel, layou
 
     out = _attention(unet, q, k, v, **layout)
 
-    assert kernel == [{"shape": (1, TOKENS, HEADS, DIM_HEAD), "dtype": torch.bfloat16, "tau": 1.5, "scale": None, "token_aug": 64}]
+    assert kernel == [{"shape": (1, TOKENS, HEADS, DIM_HEAD), "dtype": torch.bfloat16, "tau": 1.5, "scale": None, "token_aug": 64, "topk_ratio": 0.0, "key_order_from": None}]
     # the kernel's (b, n, heads, d) result in the caller's layout and dtype: the dense result
     dense = attention_pytorch(q, k, v, HEADS, **layout)
     assert out.shape == dense.shape and out.dtype == q.dtype
     torch.testing.assert_close(out, dense, atol=3e-2, rtol=3e-2)
+
+
+def test_spark_attn_keeps_a_share_of_the_regrouped_key_blocks(sparse, kernel):
+    """Spark-Attn: top-k routing over regrouped keys, without Sol-Attn's extra tokens (the kernel refuses both)."""
+    _attention(_enabled_unet(sparse, method="Spark-Attn", keep_percent=25.0, extra_tokens=256), *_qkv())
+    assert [(call["topk_ratio"], call["key_order_from"], call["token_aug"]) for call in kernel] == [(0.25, 0, 0)]
 
 
 @pytest.mark.parametrize(
@@ -147,9 +153,10 @@ def _meta(device="cuda", dtype=torch.bfloat16, shape=(1, TOKENS, HEADS, DIM_HEAD
     [
         (_meta(), _meta(), DIM_HEAD, True, None, None),
         (_meta(device="mps"), _meta(), DIM_HEAD, True, "CUDA device is required", None),
-        (_meta(), _meta(), DIM_HEAD, False, "sol_attn is not available for this GPU", None),
+        (_meta(), _meta(), DIM_HEAD, False, "sol_attn is not available for this GPU at head_dim 128", None),
         (_meta(dtype=torch.float64), _meta(dtype=torch.float64), DIM_HEAD, True, 'dtype "torch.float64" is not supported', 'dtype "torch.float64" is not supported'),
-        (_meta(shape=(1, TOKENS, HEADS, 64)), _meta(shape=(1, TOKENS, HEADS, 64)), 64, True, "head_dim (64) != 128", "head_dim (64) != 128"),
+        (_meta(shape=(1, TOKENS, HEADS, 64)), _meta(shape=(1, TOKENS, HEADS, 64)), 64, True, None, None),
+        (_meta(shape=(1, TOKENS, HEADS, 40)), _meta(shape=(1, TOKENS, HEADS, 40)), 40, True, "head_dim (40) is not one of (64, 96, 128, 256)", "head_dim (40) is not one of (64, 96, 128, 256)"),
         (_meta(), _meta(shape=(1, 77, HEADS, DIM_HEAD)), DIM_HEAD, True, "cross-attention", "cross-attention"),
         (_meta(), _meta(dtype=torch.float16), DIM_HEAD, True, "mixed dtypes: torch.bfloat16/torch.float16/torch.bfloat16", "mixed dtypes: torch.bfloat16/torch.float16/torch.bfloat16"),
     ],
@@ -157,7 +164,7 @@ def _meta(device="cuda", dtype=torch.bfloat16, shape=(1, TOKENS, HEADS, DIM_HEAD
 def test_the_kernel_rules(sparse, monkeypatch, q, k, dim_head, available, reason, reference_reason):
     """The fused kernels need a capable GPU; the reference takes the same
     calls on any device (so both make the same image)."""
-    monkeypatch.setattr(sparse.ck, "sol_attn_is_available", lambda device: available)
+    monkeypatch.setattr(sparse.ck, "sol_attn_is_available", lambda device, head_dim=128: available)
     assert sparse.SparseAttnPatch.ineligible(q, k, q, dim_head) == reason
     assert sparse.SparseAttnPatch.ineligible(q, k, q, dim_head, False) == reference_reason
 

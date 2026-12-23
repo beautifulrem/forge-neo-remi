@@ -21,6 +21,7 @@ from modules import (
     shared,
     shared_items,
 )
+from modules.util import model_path_sort_key
 
 logger = logging.getLogger("ui_models")
 setup_logger(logger)
@@ -97,11 +98,12 @@ def refresh_models() -> tuple[list[os.PathLike], list[os.PathLike]]:
             rel = os.path.normpath(os.path.relpath(path, vae_path))
             _module_map[file] = rel
 
+    sorted_modules = sorted(_module_list.items(), key=lambda item: model_path_sort_key(item[1]))
     module_list.clear()
     module_map.clear()
 
-    module_list.update({title: _module_list[title] for title in sorted(_module_list)})
-    module_map.update({title: _module_map[title] for title in sorted(_module_map)})
+    module_list.update(sorted_modules)
+    module_map.update((title, _module_map[title]) for title, _ in sorted_modules)
 
     if shared.opts.sd_modules_dropdown_use_short:
         return ckpt_list, list(module_list.keys())
