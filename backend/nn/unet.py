@@ -257,7 +257,6 @@ class BasicTransformerBlock(nn.Module):
             n = attn1_replace_patch[block_attn1](n, context_attn1, value_attn1, extra_options)
             n = self.attn1.to_out(n)
         else:
-            extra_options["is_cross_attn"] = bool(self.disable_self_attn)
             n = self.attn1(n, context=context_attn1, value=value_attn1, transformer_options=extra_options)
         if "attn1_output_patch" in transformer_patches:
             patch = transformer_patches["attn1_output_patch"]
@@ -272,7 +271,6 @@ class BasicTransformerBlock(nn.Module):
             n = self.norm2(x)
             context_attn2 = context
             value_attn2 = None
-            extra_options["is_cross_attn"] = True
             if "attn2_patch" in transformer_patches:
                 patch = transformer_patches["attn2_patch"]
                 value_attn2 = context_attn2

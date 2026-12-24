@@ -3,31 +3,22 @@
 
 from dataclasses import dataclass
 from functools import lru_cache
-import math
 
 import torch
-import torch.nn.functional as F
 from einops import rearrange, repeat
 
-from backend.nn._triton_sparse_attn import block_mask_to_csr, block_sparse_attention, cuda_sparse_available
+from backend.nn._triton_sparse_attn import block_sparse_attention, triton_sparse_available
 
 RADIAL_ENABLE = True
 # why the panel is hidden (None: shown): the import error of the kernel package
 UNAVAILABLE_REASON = None
-RADIAL_BACKEND = "sparge"
 
 try:
     from spas_sage_attn import block_sparse_sage2_attn_cuda
 except ImportError as e:
+    RADIAL_ENABLE = triton_sparse_available()  # the built-in kernel runs the same mask; plain PyTorch would be 7x slower than dense
+    UNAVAILABLE_REASON = f"{type(e).__name__}: {e}"
     block_sparse_sage2_attn_cuda = None
-    if cuda_sparse_available():
-        RADIAL_ENABLE = True
-        UNAVAILABLE_REASON = None
-        RADIAL_BACKEND = "tensorcore"
-    else:
-        RADIAL_ENABLE = False
-        UNAVAILABLE_REASON = f"{type(e).__name__}: {e}"
-        RADIAL_BACKEND = "none"
 
 # the masks are plain torch (built and tested without the kernel); only the attention needs it
 
@@ -239,18 +230,12 @@ def SpargeSageAttnBackend(query, key, value, mask_map=None, video_mask=None, pre
     return output
 
 
-def TritonRadialBackend(query, key, value, video_mask, block_size=128, scale=None):
-    """Zero-dependency NVIDIA Triton block-sparse FlashAttention-2 fallback for RadialAttention."""
-
-    q_hnd = rearrange(query.unsqueeze(0), "b s h d -> b h s d")
-    k_hnd = rearrange(key.unsqueeze(0), "b s h d -> b h s d")
-    v_hnd = rearrange(value.unsqueeze(0), "b s h d -> b h s d")
-    tokens = q_hnd.shape[2]
-    n64 = (tokens + 63) // 64
-    mask64 = video_mask.repeat_interleave(2, dim=0).repeat_interleave(2, dim=1) if block_size == 128 else video_mask
-    mask64 = mask64[:n64, :n64].to(device=q_hnd.device)
-    out = block_sparse_attention(q_hnd, k_hnd, v_hnd, mask64, block_size=64, scale=scale)
-    return rearrange(out, "b h s d -> s (b h) d", b=1)
+def BuiltinRadialBackend(query, key, value, video_mask, block_size=128):
+    """The same mask on the built-in Triton kernel."""
+    q, k, v = (rearrange(t.unsqueeze(0), "b s h d -> b h s d") for t in (query, key, value))
+    blocks = -(-q.shape[2] // 64)
+    mask = video_mask.repeat_interleave(block_size // 64, dim=0).repeat_interleave(block_size // 64, dim=1)[:blocks, :blocks]
+    return rearrange(block_sparse_attention(q, k, v, mask), "b h s d -> s (b h) d", b=1)
 
 
 def RadialAttention(
@@ -265,259 +250,9 @@ def RadialAttention(
     assert mask_map is not None
     assert query.shape[0] == mask_map.video_token_num, "one video: (tokens, heads, head_dim)"
     video_mask = query_log_mask(mask_map.video_token_num, mask_map.num_frame, (mask_grid(mask_map.video_token_num),), query.device, "radial", block_size=block_size, decay_factor=decay_factor, model_type=model_type)
-    if block_sparse_sage2_attn_cuda is not None:
-        return SpargeSageAttnBackend(query, key, value, mask_map, video_mask, None, block_size=block_size)
-    return TritonRadialBackend(query, key, value, video_mask, block_size=block_size)
-
-
-@lru_cache(maxsize=8, typed=False)
-def query_2d_spatial_radial_mask(
-    grid_h: int,
-    grid_w: int,
-    total_tokens: int,
-    block_size: int = 64,
-    decay_factor: float = 0.2,
-    text_prefix: int = 0,
-    device: str = "cpu",
-) -> torch.Tensor:
-    """2D spatial log-radial block mask ``(n_blocks, n_blocks)`` for image DiTs and UNets.
-
-    Image tokens occupy ``[text_prefix, text_prefix + grid_h * grid_w)``. Blocks
-    outside the image span (text prompts, reference latents) remain 100% dense so
-    conditioning and layout never degrade.
-    """
-
-    dev = torch.device(device)
-    n_blk = (total_tokens + block_size - 1) // block_size
-    img_tokens = grid_h * grid_w
-    if n_blk <= 4 or img_tokens <= 0:
-        return torch.ones((n_blk, n_blk), device=dev, dtype=torch.bool)
-
-    img_start = max(0, min(int(text_prefix), total_tokens))
-    img_end = min(total_tokens, img_start + img_tokens)
-    blk_start = img_start // block_size
-    blk_end = (img_end + block_size - 1) // block_size
-
-    # Compute 2D spatial center (cy, cx) of each block inside the image grid
-    blk_idx = torch.arange(n_blk, device=dev)
-    mid_tok = (blk_idx * block_size + block_size // 2 - img_start).clamp(0, max(img_tokens - 1, 0))
-    cy = (mid_tok // max(grid_w, 1)).float()
-    cx = (mid_tok % max(grid_w, 1)).float()
-
-    dist = torch.maximum((cy[:, None] - cy[None, :]).abs(), (cx[:, None] - cx[None, :]).abs())
-    local_rad = max(2.0, math.sqrt(block_size) * (0.5 + 1.5 * max(0.0, float(decay_factor))))
-    ratio = (dist / local_rad).clamp_min(1.0)
-    band = torch.floor(torch.log2(ratio)).to(torch.int64)
-    stride = torch.pow(2, band.clamp_max(6)).to(torch.int64)
-    blk_diff = (blk_idx[:, None] - blk_idx[None, :]).abs()
-    mask = (dist <= local_rad) | (blk_diff <= 1) | ((blk_diff % stride) == 0)
-
-    # Keep global anchor block and all non-image (text / reference) blocks 100% dense
-    if blk_start < n_blk:
-        mask[:, blk_start] = True
-        mask[blk_start, :] = True
-    if blk_start > 0:
-        mask[:blk_start, :] = True
-        mask[:, :blk_start] = True
-    if blk_end < n_blk:
-        mask[blk_end:, :] = True
-        mask[:, blk_end:] = True
-    # Boundary blocks that mix text & image tokens also stay dense
-    if img_start % block_size != 0 and blk_start < n_blk:
-        mask[blk_start, :] = True
-        mask[:, blk_start] = True
-    if img_end % block_size != 0 and blk_end > 0:
-        mask[blk_end - 1, :] = True
-        mask[:, blk_end - 1] = True
-    return mask
-
-
-@lru_cache(maxsize=8, typed=False)
-def query_2d_spatial_radial_csr(
-    grid_h: int,
-    grid_w: int,
-    total_tokens: int,
-    block_size: int = 64,
-    decay_factor: float = 0.2,
-    text_prefix: int = 0,
-    device: str = "cpu",
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Cached ``(mask, kv_indices, kv_counts)`` for 2D Spatial Radial Attention."""
-
-    mask = query_2d_spatial_radial_mask(grid_h, grid_w, total_tokens, block_size=block_size, decay_factor=decay_factor, text_prefix=text_prefix, device=device)
-    kv_indices, kv_counts = block_mask_to_csr(mask)
-    return mask, kv_indices, kv_counts
-
-
-@lru_cache(maxsize=8, typed=False)
-def query_2d_tiled_radial_plan(
-    grid_h: int,
-    grid_w: int,
-    total_tokens: int,
-    decay_factor: float = 0.2,
-    text_prefix: int = 0,
-    device: str = "cpu",
-) -> tuple[int, int, int, int, tuple[torch.Tensor, ...], float]:
-    """Build and cache a 2D spatial tiled log-radial attention plan.
-
-    Partitions the ``(grid_h, grid_w)`` image tokens into ``8x8`` (64-token) KV patches
-    and ``16x16`` (256-token) or ``8x8`` query super-tiles. Each query super-tile gets
-    a pre-built 1D ``torch.long`` KV index tensor containing dense text tokens, all
-    local 2D image patches within ``r_local``, and log-strided distant 2D anchors.
-    """
-
-    dev = torch.device(device)
-    img_tokens = grid_h * grid_w
-    img_start = max(0, min(int(text_prefix), total_tokens))
-    img_end = min(total_tokens, img_start + img_tokens)
-    qh = 16 if grid_h % 16 == 0 else 8
-    qw = 16 if grid_w % 16 == 0 else 8
-    n_qy, n_qx = grid_h // qh, grid_w // qw
-    sub_y, sub_x = qh // 8, qw // 8
-    n_ky, n_kx = grid_h // 8, grid_w // 8
-    r_local = 1.2 + 2.5 * max(0.0, float(decay_factor))
-
-    prefix_idx = torch.arange(0, img_start, device=dev, dtype=torch.long)
-    suffix_idx = torch.arange(img_end, total_tokens, device=dev, dtype=torch.long)
-    patch_offs = torch.arange(64, device=dev, dtype=torch.long)
-
-    ky = torch.arange(n_ky, device=dev, dtype=torch.long)
-    kx = torch.arange(n_kx, device=dev, dtype=torch.long)
-    st_idx = (ky[:, None] // sub_y) * n_qx + (kx[None, :] // sub_x)
-    sub_idx = (ky[:, None] % sub_y) * sub_x + (kx[None, :] % sub_x)
-    tile_starts = img_start + st_idx * (qh * qw) + sub_idx * 64
-    origin_anchor = (ky[:, None] == 0) & (kx[None, :] == 0)
-    ky_f, kx_f = ky[:, None].float(), kx[None, :].float()
-
-    per_tile_kv: list[torch.Tensor] = []
-    total_kept = 0
-    for ti in range(n_qy * n_qx):
-        qy, qx = divmod(ti, n_qx)
-        cy = qy * sub_y + (sub_y - 1) * 0.5
-        cx = qx * sub_x + (sub_x - 1) * 0.5
-        dist = torch.maximum((cy - ky_f).abs(), (cx - kx_f).abs())
-        band = torch.floor(torch.log2((dist / r_local).clamp_min(1.0))).to(torch.long)
-        stride = torch.pow(2, (band + 1).clamp_max(4)).to(torch.long)
-        keep = (dist <= r_local) | origin_anchor | (((ky[:, None] % stride) == 0) & ((kx[None, :] % stride) == 0))
-        img_kv = (tile_starts[keep][:, None] + patch_offs[None, :]).reshape(-1)
-        parts = [p for p in (prefix_idx, img_kv, suffix_idx) if p.numel() > 0]
-        kv_idx = torch.cat(parts, dim=0) if len(parts) > 1 else parts[0]
-        per_tile_kv.append(kv_idx)
-        total_kept += int(kv_idx.numel()) * (qh * qw)
-
-    total_kept += (total_tokens - img_tokens) * total_tokens
-    density = total_kept / max(1, total_tokens * total_tokens)
-    return qh, qw, img_start, img_end, tuple(per_tile_kv), density
-
-
-def _permute_image_2d_tiled(x: torch.Tensor, grid_h: int, grid_w: int, qh: int, qw: int, *, inverse: bool = False) -> torch.Tensor:
-    """Isometric permutation between raster ``(grid_h * grid_w)`` and 2D ``(qh, qw)`` / ``(8, 8)`` tiled layout."""
-
-    b, h, _s, d = x.shape
-    n_qy, n_qx = grid_h // qh, grid_w // qw
-    sub_y, sub_x = qh // 8, qw // 8
-    if not inverse:
-        return x.view(b, h, n_qy, sub_y, 8, n_qx, sub_x, 8, d).permute(0, 1, 2, 5, 3, 6, 4, 7, 8).reshape(b, h, grid_h * grid_w, d)
-    return x.view(b, h, n_qy, n_qx, sub_y, sub_x, 8, 8, d).permute(0, 1, 2, 4, 6, 3, 5, 7, 8).reshape(b, h, grid_h * grid_w, d)
-
-
-def _tile_sequence(t: torch.Tensor, img_start: int, img_end: int, grid_h: int, grid_w: int, qh: int, qw: int) -> torch.Tensor:
-    img = _permute_image_2d_tiled(t[:, :, img_start:img_end, :], grid_h, grid_w, qh, qw)
-    if img_start == 0 and img_end == t.shape[2]:
-        return img
-    parts = [p for p in (t[:, :, :img_start, :], img, t[:, :, img_end:, :]) if p.shape[2] > 0]
-    return torch.cat(parts, dim=2)
-
-
-def _fill_non_image_dense(out: torch.Tensor, qt: torch.Tensor, kt: torch.Tensor, vt: torch.Tensor, img_start: int, img_end: int, k_len: int, eff_scale: float) -> None:
-    if img_start > 0:
-        out[:, :, :img_start, :] = F.scaled_dot_product_attention(qt[:, :, :img_start, :], kt, vt, scale=eff_scale)
-    if img_end < k_len:
-        out[:, :, img_end:, :] = F.scaled_dot_product_attention(qt[:, :, img_end:, :], kt, vt, scale=eff_scale)
-
-
-def _run_2d_tiled_radial(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    grid_h: int,
-    grid_w: int,
-    decay_factor: float,
-    text_prefix: int,
-    eff_scale: float,
-) -> torch.Tensor:
-    q_len, k_len = q.shape[2], k.shape[2]
-    img_tokens = grid_h * grid_w
-    image_only_q = q_len == img_tokens and k_len > q_len
-    qh, qw, img_start, img_end, per_tile_kv, density = query_2d_tiled_radial_plan(
-        grid_h, grid_w, k_len, decay_factor=float(decay_factor), text_prefix=int(text_prefix), device=str(q.device)
-    )
-    if density >= 0.72:
-        return F.scaled_dot_product_attention(q, k, v, scale=eff_scale)
-
-    qt = _permute_image_2d_tiled(q, grid_h, grid_w, qh, qw) if image_only_q else _tile_sequence(q, img_start, img_end, grid_h, grid_w, qh, qw)
-    kt = _tile_sequence(k, img_start, img_end, grid_h, grid_w, qh, qw)
-    vt = _tile_sequence(v, img_start, img_end, grid_h, grid_w, qh, qw)
-    out = torch.empty_like(qt)
-    tile_toks = qh * qw
-    q_img_start = 0 if image_only_q else img_start
-    if not image_only_q:
-        _fill_non_image_dense(out, qt, kt, vt, img_start, img_end, k_len, eff_scale)
-    for ti, kv_idx in enumerate(per_tile_kv):
-        s0 = q_img_start + ti * tile_toks
-        out[:, :, s0 : s0 + tile_toks, :] = F.scaled_dot_product_attention(
-            qt[:, :, s0 : s0 + tile_toks, :], kt.index_select(2, kv_idx), vt.index_select(2, kv_idx), scale=eff_scale
-        )
-    out_img = _permute_image_2d_tiled(out[:, :, q_img_start : q_img_start + img_tokens, :], grid_h, grid_w, qh, qw, inverse=True)
-    if image_only_q or (img_start == 0 and img_end == k_len):
-        return out_img
-    out[:, :, img_start:img_end, :] = out_img
-    return out
-
-
-def radial_2d_attention(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    grid_h: int,
-    grid_w: int,
-    *,
-    block_size: int = 64,
-    decay_factor: float = 0.2,
-    text_prefix: int = 0,
-    scale: float | None = None,
-) -> torch.Tensor:
-    """2D Spatial Log-Radial Attention on ``(B, H, S, D)`` tensors.
-
-    Uses true 2D ``8x8``/``16x16`` spatial tiling with cached log-radial KV index plans
-    and native Tensor Core SDPA (2.0x–3.0x speedup on SM 7.5+ NVIDIA GPUs for both
-    ``head_dim=64`` SDXL and ``head_dim=128`` DiTs), falling back cleanly to dense SDPA
-    when density exceeds 72% or to raster block-sparse attention for non-multiple-of-8 grids.
-    """
-
-    q_len, k_len = q.shape[2], k.shape[2]
-    img_tokens = grid_h * grid_w
-    eff_scale = q.shape[3] ** -0.5 if scale is None else float(scale)
-    valid_q_k = (q_len == k_len and text_prefix + img_tokens <= k_len) or (q_len == img_tokens and k_len == text_prefix + img_tokens)
-    if grid_h >= 16 and grid_w >= 16 and grid_h % 8 == 0 and grid_w % 8 == 0 and img_tokens > 0 and valid_q_k:
-        return _run_2d_tiled_radial(q, k, v, grid_h, grid_w, decay_factor, text_prefix, eff_scale)
-    if q_len != k_len:
-        return F.scaled_dot_product_attention(q, k, v, scale=eff_scale)
-
-    eff_block = 64
-    mask, kv_indices, kv_counts = query_2d_spatial_radial_csr(
-        grid_h, grid_w, k_len, block_size=eff_block, decay_factor=float(decay_factor), text_prefix=int(text_prefix), device=str(q.device)
-    )
-    return block_sparse_attention(q, k, v, mask, block_size=eff_block, scale=eff_scale, csr=(kv_indices, kv_counts))
-
-
-def clear_radial_caches() -> None:
-    """Release cached radial masks and CUDA index plans (e.g. on job cleanup)."""
-
-    query_log_mask.cache_clear()
-    query_2d_spatial_radial_mask.cache_clear()
-    query_2d_spatial_radial_csr.cache_clear()
-    query_2d_tiled_radial_plan.cache_clear()
+    if block_sparse_sage2_attn_cuda is None:
+        return BuiltinRadialBackend(query, key, value, video_mask, block_size=block_size)
+    return SpargeSageAttnBackend(query, key, value, mask_map, video_mask, None, block_size=block_size)
 
 
 def mask_density(video_token_num, num_frame, block_size, decay_factor, device, model_type="wan") -> float:

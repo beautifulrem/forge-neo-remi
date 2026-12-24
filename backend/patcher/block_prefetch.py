@@ -30,8 +30,10 @@ import torch
 from torch import nn
 
 from backend import memory_management
+from backend.logging import setup_logger
 
 logger = logging.getLogger("BlockPrefetch")
+setup_logger(logger)
 
 ALIGN_BYTES = 256
 _ATTR_CONTROLLER = "_remi_block_prefetch_controller"
@@ -254,7 +256,7 @@ def _pack_block_slab(
         )
     # memory_management.pin_memory requires type name "Parameter"; wrap slab zero-copy without copying storage.
     pin_target = nn.Parameter(slab, requires_grad=False)
-    pinned = bool(memory_management.pin_memory(pin_target)) if torch.cuda.is_available() else False
+    pinned = bool(memory_management.pin_memory(pin_target, memory_management.MAX_PINNED_PREFETCH)) if torch.cuda.is_available() else False
     return _PackedBlock(module=block, slab_cpu=slab, nbytes=total, pinned=pinned, slices=slices, gpu_views=[])
 
 

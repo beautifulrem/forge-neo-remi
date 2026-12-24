@@ -590,12 +590,11 @@ class Block(nn.Module):
 
         def _x_fn(_x_B_T_H_W_D: torch.Tensor, layer_norm_cross_attn: Callable, _scale_cross_attn_B_T_1_1_D: torch.Tensor, _shift_cross_attn_B_T_1_1_D: torch.Tensor, transformer_options: Optional[dict] = {}) -> torch.Tensor:
             _normalized_x_B_T_H_W_D = _fn(_x_B_T_H_W_D, layer_norm_cross_attn, _scale_cross_attn_B_T_1_1_D, _shift_cross_attn_B_T_1_1_D)
-            cross_opts = {**transformer_options, "is_cross_attn": True} if isinstance(transformer_options, dict) else transformer_options
             _result_B_T_H_W_D = self.cross_attn(
                 _normalized_x_B_T_H_W_D.to(compute_dtype).flatten(1, 3),
                 crossattn_emb,
                 rope_emb=rope_emb_L_1_1_D,
-                transformer_options=cross_opts,
+                transformer_options=transformer_options,
             ).unflatten(1, (T, H, W))
             return _result_B_T_H_W_D
 
