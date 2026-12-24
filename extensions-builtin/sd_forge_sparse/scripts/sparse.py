@@ -248,7 +248,7 @@ REQUIREMENT_NOTE = (
     "**Faster on supported GPUs only:** the fused Comfy Kitchen Sol-Attn kernels need an NVIDIA GPU of compute capability "
     "8.0 or newer (RTX 30 series and later) or an AMD GPU with matrix cores (ROCm). RTX 20 series cards and SDXL run a "
     "built-in block-sparse attention instead: it skips the key blocks Sol-Attn would average, so the image moves further from "
-    "the dense one (1024\u00b2 on a T4: SDXL 26.0 to 24.3 s, Z-Image 35.7 to 27.0 s). Elsewhere (Apple Silicon (MPS), the "
+    "the dense one (1536\u00b2 on a T4: SDXL 70 to 65 s, Z-Image 77 to 67 s; almost no gain at 1024\u00b2). Elsewhere (Apple Silicon (MPS), the "
     "CPU, older GPUs) the run uses Comfy Kitchen's reference implementation of the same algorithm: the same sparse-attention "
     "image (up to the kernels' rounding), but slower than regular attention, and the job says so."
 )
