@@ -12,6 +12,7 @@ from PIL import Image
 
 from backend.args import dynamic_args
 from backend.diffusion_engine.base import ForgeDiffusionEngine
+from backend.sampling.adaptive_cfg import IGNORES_UNCOND
 from backend.text_processing.qwen_image_engine import Qwen25VL7BEngine
 
 
@@ -77,6 +78,9 @@ def true_cfg_norm(args: dict) -> torch.Tensor:
     v_cond = (x.float() - cond.float()) / sigma
     v = v_cfg * (_patch_norm(v_cond) / _patch_norm(v_cfg).clamp_min(1e-12))
     return (x.float() - v * sigma).to(denoised.dtype)
+
+
+setattr(true_cfg_norm, IGNORES_UNCOND, True)
 
 
 def target_size(height: int, width: int, area: int, multiple: int = 32) -> tuple[int, int]:

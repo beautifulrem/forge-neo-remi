@@ -17,12 +17,9 @@ from tools.perf import bench_accel_suite
 
 def test_adaptive_cfg_env_mode_and_frequency_compensation(monkeypatch):
     monkeypatch.delenv("REMI_ADAPTIVE_CFG_CACHE", raising=False)
-    assert acfg.adaptive_cfg_env_mode() == "auto"
+    assert acfg.new_run_cache() is None
     monkeypatch.setenv("REMI_ADAPTIVE_CFG_CACHE", "1")
-    assert acfg.adaptive_cfg_env_mode() == "1"
-    monkeypatch.setenv("REMI_ADAPTIVE_CFG_CACHE", "0")
-    assert acfg.adaptive_cfg_env_mode() == "0"
-    monkeypatch.delenv("REMI_ADAPTIVE_CFG_CACHE")
+    assert isinstance(acfg.new_run_cache(), acfg.AdaptiveCFGCache)
 
     # 2D Fourier frequency compensation on 4D & 5D latents + non-spatial passthrough
     torch.manual_seed(0)
@@ -46,8 +43,7 @@ def test_adaptive_cfg_env_mode_and_frequency_compensation(monkeypatch):
     assert len(mask_cache) <= 8
 
 
-def test_adaptive_cfg_cache_schedule_drift_gating_and_resets(monkeypatch):
-    monkeypatch.delenv("REMI_ADAPTIVE_CFG_CACHE", raising=False)
+def test_adaptive_cfg_cache_schedule_drift_gating_and_resets():
     cfg = acfg.AdaptiveCFGCacheConfig(warmup_steps=2, cooldown_steps=1, max_consecutive=2, drift_thresh=0.25, high_freq_boost=0.10)
     cache = acfg.AdaptiveCFGCache(cfg)
     sigmas = torch.linspace(1.0, 0.1, 8)  # 7 steps: 0..6
@@ -101,99 +97,66 @@ def test_adaptive_cfg_cache_schedule_drift_gating_and_resets(monkeypatch):
     assert u_new is uncond and tok_new is not None and tok_new.skipped is False
 
 
-def test_adaptive_cfg_bypasses_and_sampling_function_inner_integration(monkeypatch):
-    monkeypatch.delenv("REMI_ADAPTIVE_CFG_CACHE", raising=False)
+def test_adaptive_cfg_bypasses_and_sampling_function_inner_integration():
+    from backend.diffusion_engine.qwen import true_cfg_norm
+
     x = torch.randn(1, 4, 8, 8)
     cond = [{"cross_attn": torch.ones(1, 2, 4)}]
     uncond = [{"cross_attn": torch.zeros(1, 2, 4)}]
     sigmas = torch.linspace(1.0, 0.1, 6)
+    opts = {"transformer_options": {"sampling_sigmas": sigmas}}
+    cache = acfg.AdaptiveCFGCache(acfg.AdaptiveCFGCacheConfig(warmup_steps=1, cooldown_steps=0, max_consecutive=2))
 
-    # attach_adaptive_cfg_cache clones patcher and wires model_options
-    class _FakePatcher:
-        def __init__(self):
-            self.model_options = {"transformer_options": {"sampling_sigmas": sigmas}}
+    def bypassed(cond_scale=5.0, cond=cond, **extra):
+        return cache.before_eval(cond, uncond, x, sigmas[0:1], cond_scale, {**opts, **extra}) == (uncond, None)
 
-        def clone(self):
-            c = _FakePatcher()
-            c.model_options = {"transformer_options": dict(self.model_options["transformer_options"])}
-            return c
-
-    patched = acfg.attach_adaptive_cfg_cache(_FakePatcher(), acfg.AdaptiveCFGCacheConfig(warmup_steps=1, cooldown_steps=0, max_consecutive=2))
-    assert isinstance(patched.model_options[acfg._MODEL_OPTIONS_KEY], acfg.AdaptiveCFGCacheConfig)
-    cache = acfg.resolve_cfg_cache(patched.model_options)
-    assert isinstance(cache, acfg.AdaptiveCFGCache)
-    assert acfg.resolve_cfg_cache(patched.model_options) is cache
-
-    # Distinct sampling trajectories (distinct sampling_sigmas or run owners) get isolated caches
-    class _FakeRun:
-        pass
-
-    opts_a = {**patched.model_options, "transformer_options": {"sampling_sigmas": torch.linspace(1.0, 0.1, 6)}}
-    opts_b = {**patched.model_options, "transformer_options": {"sampling_sigmas": torch.linspace(1.0, 0.1, 6)}}
-    assert acfg.resolve_cfg_cache(opts_a) is not acfg.resolve_cfg_cache(opts_b)
-
-    # Bypasses: CFG=1, disable_cfg1_optimization, sampler_cfg_function, sampler_post_cfg_function, regional/area cond, kill switch REMI_ADAPTIVE_CFG_CACHE=0
-    assert cache.before_eval(cond, uncond, x, sigmas[0:1], 1.0, patched.model_options) == (uncond, None)
-    assert cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, {**patched.model_options, "disable_cfg1_optimization": True}) == (uncond, None)
-    assert cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, {**patched.model_options, "sampler_cfg_function": lambda a: a["cond"]}) == (uncond, None)
-    assert cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, {**patched.model_options, "sampler_post_cfg_function": [lambda a: a["denoised"]]}) == (uncond, None)
     unsafe_wrapper = lambda fn, a: fn(a["input"], a["timestep"], **a["c"])  # noqa: E731
     unsafe_wrapper.__spectrum_cache_safe__ = False
-    assert cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, {**patched.model_options, "model_function_wrapper": unsafe_wrapper}) == (uncond, None)
-    assert cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, {**patched.model_options, "transformer_options": {"sampling_sigmas": sigmas, "forge_spectrum_force_actual": (lambda *_: True,)}}) == (uncond, None)
-    assert cache.before_eval([{**cond[0], "area": (4, 4, 0, 0)}], uncond, x, sigmas[0:1], 5.0, patched.model_options) == (uncond, None)
-    monkeypatch.setenv("REMI_ADAPTIVE_CFG_CACHE", "0")
-    assert acfg.resolve_cfg_cache(patched.model_options) is None
-    monkeypatch.setenv("REMI_ADAPTIVE_CFG_CACHE", "1")
-    # Env-enabled cache persists across per-call model_options copies via run owner
-    env_owner = _FakeRun()
-    c_env1 = acfg.resolve_cfg_cache({acfg._RUN_OWNER_KEY: env_owner})
-    c_env2 = acfg.resolve_cfg_cache({acfg._RUN_OWNER_KEY: env_owner})
-    assert isinstance(c_env1, acfg.AdaptiveCFGCache) and c_env1 is c_env2
-    monkeypatch.delenv("REMI_ADAPTIVE_CFG_CACHE")
+    assert bypassed(cond_scale=1.0)
+    assert bypassed(disable_cfg1_optimization=True)
+    assert bypassed(sampler_cfg_function=lambda a: a["cond"])
+    assert bypassed(sampler_post_cfg_function=[lambda a: a["denoised"]])
+    assert bypassed(model_function_wrapper=unsafe_wrapper)
+    assert bypassed(transformer_options={"sampling_sigmas": sigmas, "forge_spectrum_force_actual": (lambda *_: True,)})
+    assert bypassed(cond=[{**cond[0], "area": (4, 4, 0, 0)}])
+    # Qwen-Image's own rescale reads the conditional prediction only
+    assert not bypassed(sampler_post_cfg_function=[true_cfg_norm])
 
-    # End-to-end sampling_function_inner integration: step 0 evaluates both; step 1 skips uncond; denoised_callback bypasses
+    # step 0 evaluates both branches, step 1 skips the unconditional one; a denoised_callback gets the real one
     eval_log: list[bool] = []
 
     def fake_calc(_model, _c, u, x_in, _t, _opts):
         eval_log.append(u is not None)
         return x_in + 1.0, (x_in + 0.2 if u is not None else torch.zeros_like(x_in))
 
-    model_obj = SimpleNamespace()
     with patch.object(sf, "calc_cond_uncond_batch", side_effect=fake_calc):
-        out0 = sf.sampling_function_inner(model_obj, x, sigmas[0:1], uncond, cond, 5.0, {**patched.model_options})
-        out1 = sf.sampling_function_inner(model_obj, x, sigmas[1:2], uncond, cond, 5.0, {**patched.model_options})
-        sf.sampling_function_inner(model_obj, x, sigmas[2:3], uncond, cond, 5.0, {**patched.model_options}, denoised_callback=lambda c, u, _h: (c, u))
+        out0 = sf.sampling_function_inner(None, x, sigmas[0:1], uncond, cond, 5.0, opts, cfg_cache=cache)
+        out1 = sf.sampling_function_inner(None, x, sigmas[1:2], uncond, cond, 5.0, opts, cfg_cache=cache)
+        sf.sampling_function_inner(None, x, sigmas[2:3], uncond, cond, 5.0, opts, cfg_cache=cache, denoised_callback=lambda c, u, _h: (c, u))
     assert eval_log == [True, False, True]
     torch.testing.assert_close(out1, out0, atol=1e-4, rtol=1e-4)
 
-    # sampling_cleanup explicitly evicts and resets both sigma-owned and fallback denoiser-owned caches
-    assert id(sigmas) in acfg._RUN_CACHES
-    fallback_owner = _FakeRun()
-    fake_model = SimpleNamespace(diffusion_model=None, current_weight_patches_uuid="u1")
-    fallback_cache = acfg.resolve_cfg_cache(
-        {acfg._MODEL_OPTIONS_KEY: acfg.AdaptiveCFGCacheConfig(warmup_steps=1), acfg._RUN_OWNER_KEY: fallback_owner},
-        model=fake_model,
-    )
-    assert fallback_cache is not None and id(fallback_owner) in acfg._RUN_CACHES
-    fake_unet = SimpleNamespace(list_controlnets=lambda: [], model=fake_model, model_options=patched.model_options)
-    with patch.object(sf.memory_management, "soft_empty_cache"):
-        sf.sampling_cleanup(fake_unet)
-    assert id(sigmas) not in acfg._RUN_CACHES
-    assert id(fallback_owner) not in acfg._RUN_CACHES
-    assert cache._delta is None
 
-    # Fast refiner handoff (_refiner_pass flip or weight UUID change) forces a fresh full evaluation
-    ref_owner = _FakeRun()
-    ref_owner._refiner_pass = False
-    ref_cache = acfg.AdaptiveCFGCache(acfg.AdaptiveCFGCacheConfig(warmup_steps=1, cooldown_steps=0, max_consecutive=3, drift_thresh=0.5))
-    ref_opts = {"transformer_options": {"sampling_sigmas": sigmas}, acfg._RUN_OWNER_KEY: ref_owner}
-    u0, t0 = ref_cache.before_eval(cond, uncond, x, sigmas[0:1], 5.0, ref_opts, model=fake_model)
-    assert u0 is uncond and t0 is not None and not t0.skipped
-    ref_cache.after_eval(torch.ones_like(x), torch.zeros_like(x), t0)
-    ref_owner._refiner_pass = True
-    u1, t1 = ref_cache.before_eval(cond, uncond, x, sigmas[1:2], 5.0, ref_opts, model=fake_model)
-    assert u1 is uncond and t1 is not None and not t1.skipped and t1.reset_needed is True
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_each_run_has_its_own_cache_and_releases_it(webui, monkeypatch, interrupted):
+    from modules import sd_samplers_common
+
+    monkeypatch.setenv("REMI_ADAPTIVE_CFG_CACHE", "1")
+    monkeypatch.setattr(sd_samplers_common, "state", SimpleNamespace(current_latent=None))
+    sampler = sd_samplers_common.Sampler("euler")
+    sampler.config = SimpleNamespace(total_steps=lambda steps: steps)
+    sampler.model_wrap_cfg = SimpleNamespace(cfg_cache=None)
+    seen = []
+
+    def run():
+        seen.append(sampler.model_wrap_cfg.cfg_cache)
+        if interrupted:
+            raise sd_samplers_common.InterruptedException
+
+    for _ in range(2):
+        sampler.launch_sampling(4, run)
+        assert sampler.model_wrap_cfg.cfg_cache is None
+    assert isinstance(seen[0], acfg.AdaptiveCFGCache) and seen[0] is not seen[1]
 
 
 def test_bench_accel_suite_smoke_covers_all_six_models(tmp_path):
@@ -244,7 +207,7 @@ def test_adaptive_cfg_prompt_schedule_refresh_and_exception_safety():
     c2 = [{"model_conds": {"c_crossattn": SimpleNamespace(cond=stack_single_cond(torch.randn(4, 8)))}}]
     u_arg2, tok2 = cache.before_eval(c2, u1_b, x, sigmas[1:2], 5.0, opts)
     assert u_arg2 is u1_b and tok2 is not None and not tok2.skipped
-    with patch.object(cache, "_store_tensor", side_effect=RuntimeError("OOM")), pytest.raises(RuntimeError, match="OOM"):
+    with patch.object(acfg, "_snapshot_sig", side_effect=RuntimeError("OOM")), pytest.raises(RuntimeError, match="OOM"):
         cache.after_eval(torch.ones_like(x) * 1.1, torch.zeros_like(x), tok2)
     # Fingerprint was NOT updated on failed refresh, so retry still forces full evaluation
     u_retry, tok_retry = cache.before_eval(c2, u1_b, x, sigmas[1:2], 5.0, opts)
@@ -272,25 +235,6 @@ def test_adaptive_cfg_prompt_schedule_refresh_and_exception_safety():
         # Single-element modification forces full refresh
         u_i2, tok_i2 = inf_cache.before_eval(inf_c2, inf_u, x, sigmas[2:3], 5.0, opts)
         assert u_i2 is inf_u and tok_i2 is not None and not tok_i2.skipped
-
-    # run_with_cfg_cache recovers gracefully if after_eval raises during storage or reconstruction
-    rec_cache = acfg.AdaptiveCFGCache(acfg.AdaptiveCFGCacheConfig(warmup_steps=1, cooldown_steps=0, max_consecutive=2))
-    rec_opts = {**opts, acfg._MODEL_OPTIONS_KEY: rec_cache}
-    eval_calls = []
-
-    def eval_stub(_m, _c, u, x_in, _t, _o):
-        eval_calls.append(u is not None)
-        return x_in + 1.0, (x_in + 0.5 if u is not None else torch.zeros_like(x_in))
-
-    with patch.object(rec_cache, "after_eval", side_effect=RuntimeError("cache store OOM")):
-        cp, up = acfg.run_with_cfg_cache(eval_stub, None, c1_a, u1_a, x, sigmas[0:1], 5.0, rec_opts)
-        torch.testing.assert_close(up, x + 0.5)
-    # Normal warmup then skipped-step reconstruction failure falls back to direct eval
-    acfg.run_with_cfg_cache(eval_stub, None, c1_a, u1_a, x, sigmas[0:1], 5.0, rec_opts)
-    with patch.object(rec_cache, "after_eval", side_effect=RuntimeError("fft OOM")):
-        cp2, up2 = acfg.run_with_cfg_cache(eval_stub, None, c1_b, u1_b, x, sigmas[1:2], 5.0, rec_opts)
-        torch.testing.assert_close(up2, x + 0.5)
-    assert eval_calls == [True, True, False, True]
 
     # Timestep-bounded conditioning bypasses caching cleanly
     c_timed = [{"c": torch.randn(1, 4, 8), "timestep_start": 0.5}]
