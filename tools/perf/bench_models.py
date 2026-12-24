@@ -45,6 +45,11 @@ def load_plan(path: Path) -> dict:
     else:
         known = {entry["id"]: entry for entry in json.loads((HERE / "prompts.json").read_text(encoding="utf-8"))}
         plan["prompts"] = [known[prompt] for prompt in chosen]
+    if min(plan["seeds"]) < 0:
+        raise SystemExit("a random seed (-1) draws another image for each variant: name the seeds")
+    requests = [plan["request"], *(variant.get("request", {}) for variant in plan["variants"].values())]
+    if any(request.get(key, 1) != 1 for request in requests for key in ("batch_size", "n_iter")):
+        raise SystemExit("one image per request: batch_size and n_iter must be 1")
     return plan
 
 

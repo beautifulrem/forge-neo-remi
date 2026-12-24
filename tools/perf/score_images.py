@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import re
 import statistics
 from pathlib import Path
 
@@ -99,7 +98,7 @@ class Judge:
 
 
 def prompt_scores(judge: Judge, found: dict[str, Path], questions: dict[str, list]) -> dict[str, dict[str, float]]:
-    return {name: {"prompt": statistics.fmean(judge.probability(path, *asked) for asked in questions[re.sub(r"--?\d+$", "", name)])} for name, path in found.items()}
+    return {name: {"prompt": statistics.fmean(judge.probability(path, *asked) for asked in questions[name.rpartition("-")[0]])} for name, path in found.items()}
 
 
 def sheet(name: str, columns: list[tuple[str, Path]], target: Path) -> None:

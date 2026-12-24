@@ -52,6 +52,12 @@ def test_variants_share_a_server_and_take_turns(bench, tmp_path):
     assert [(name, prompt["id"], seed) for name, prompt, seed in bench.schedule(plan, ["base", "fast"], 0, done)] == [("base", "counting", 2)]
 
 
+@pytest.mark.parametrize("change", [{"seeds": [1, -1]}, {"request": {"n_iter": 2}}, {"variants": {"base": {}, "fast": {"request": {"batch_size": 2}}}}])
+def test_a_plan_draws_one_known_image_per_request(bench, tmp_path, change):
+    with pytest.raises(SystemExit):
+        bench.load_plan(plan_file(tmp_path, **change))
+
+
 def test_a_run_discards_the_warm_up_and_goes_on(bench, tmp_path, monkeypatch):
     path, started = plan_file(tmp_path, prompts=["anime"], seeds=[1], variants={"base": {}, "fast": {"request": {"steps": 4}}, "int8": {"options": {"dtype": "int8"}}}), []
 
@@ -163,5 +169,5 @@ def test_the_prompt_score_is_the_mean_over_its_questions(monkeypatch, tmp_path):
     prompts = json.loads((PERF / "prompts.json").read_text(encoding="utf-8"))
     assert all(answer == "Yes" or answer in score.NUMBERS for entry in prompts for _, answer in entry["questions"])
     judge = SimpleNamespace(probability=lambda path, question, answer: 1.0 if answer == "Yes" else 0.5)
-    scores = score.prompt_scores(judge, {"counting--1": tmp_path}, {"counting": [["Red?", "Yes"], ["How many?", "three"]]})
-    assert scores == {"counting--1": {"prompt": 0.75}} and score.summary(scores).startswith("prompt median 0.750")
+    scores = score.prompt_scores(judge, {"counting-1": tmp_path}, {"counting": [["Red?", "Yes"], ["How many?", "three"]]})
+    assert scores == {"counting-1": {"prompt": 0.75}} and score.summary(scores).startswith("prompt median 0.750")
