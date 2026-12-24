@@ -549,6 +549,16 @@ def test_importing_the_options_does_not_probe_the_temporary_folder():
     assert result.returncode == 0, result.stderr[-3000:]
 
 
+def test_a_stored_low_bits_choice_keeps_working_under_its_new_name(tmp_path, opts):
+    from remi.model_selection import check_value
+
+    stored = tmp_path / "config.json"
+    stored.write_text(json.dumps({"forge_unet_storage_dtype": "int8 (Anima ConvRot)", "forge_unet_storage_dtype_anima": "float8-e4m3fn (Anima scaled, fp16 LoRA)", "forge_preset": "anima"}), encoding="utf-8")
+    opts.load(str(stored))
+    assert opts.data == {"forge_unet_storage_dtype": "int8 (ConvRot)", "forge_unet_storage_dtype_anima": "float8-e4m3fn (scaled, fp16 LoRA)", "forge_preset": "anima"}
+    assert check_value("forge_unet_storage_dtype", "int8 (Anima ConvRot)", dtypes=lambda: ["int8 (ConvRot)"]) == "int8 (ConvRot)"
+
+
 def test_options_load_corrupt_json_cast_value_bool_and_concurrent_save(tmp_path, opts):
     """Options.load() handles corrupt/non-dict JSON gracefully, cast_value()
     parses bool strings properly, and Options.save() is safe under concurrent dict mutation."""

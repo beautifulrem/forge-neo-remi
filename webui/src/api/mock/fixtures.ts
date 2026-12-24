@@ -374,7 +374,7 @@ export const models: Models = {
       ["clip_l.safetensors", 0.23], ["t5xxl_fp8_e4m3fn.safetensors", 4.6], ["qwen_3_06b_base.safetensors", 1.1],
     ] as const
   ).map(([name, gb]) => ({ name, size: Math.round(gb * GB) })),
-  unet_dtypes: ["Automatic", "Automatic (fp16 LoRA)", "float8-e4m3fn", "float8-e4m3fn (fp16 LoRA)", "float8-e5m2", "float8-e5m2 (fp16 LoRA)", "float8-e4m3fn (Anima scaled)", "int8 (Anima ConvRot)"],
+  unet_dtypes: ["Automatic", "Automatic (fp16 LoRA)", "float8-e4m3fn", "float8-e4m3fn (fp16 LoRA)", "float8-e5m2", "float8-e5m2 (fp16 LoRA)", "float8-e4m3fn (scaled)", "int8 (ConvRot)"],
   presets: ["sd", "xl", "flux", "klein", "qwen", "lumina", "zit", "wan", "anima", "ernie", "pid", "krea", "qwen21", "moss", "flux3", "sd3"],
   samplers: SAMPLERS.map((s) => ({ name: String(s.value), aliases: [] })),
   schedulers: SCHEDULERS.map((s) => ({ name: String(s.value) })),

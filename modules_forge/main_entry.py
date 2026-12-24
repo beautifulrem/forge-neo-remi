@@ -33,18 +33,18 @@ forge_unet_storage_dtype_options: dict[str, tuple[torch.dtype, bool]] = {
     "float8-e4m3fn (fp16 LoRA)": (torch.float8_e4m3fn, True),
     "float8-e5m2": (torch.float8_e5m2, False),
     "float8-e5m2 (fp16 LoRA)": (torch.float8_e5m2, True),
-    "float8-e4m3fn (Anima scaled)": (torch.float8_e4m3fn, False),
-    "float8-e4m3fn (Anima scaled, fp16 LoRA)": (torch.float8_e4m3fn, True),
-    "int8 (Anima ConvRot)": (None, False),
-    "int8 (Anima ConvRot, fp16 LoRA)": (None, True),
+    "float8-e4m3fn (scaled)": (torch.float8_e4m3fn, False),
+    "float8-e4m3fn (scaled, fp16 LoRA)": (torch.float8_e4m3fn, True),
+    "int8 (ConvRot)": (None, False),
+    "int8 (ConvRot, fp16 LoRA)": (None, True),
 }
-# Options that quantize an Anima DiT while loading (backend/nn/anima_quant.py);
+# Options that quantize a DiT while loading (backend/nn/anima_quant.py);
 # other models load with the option's plain storage dtype
 anima_quant_options: dict[str, str] = {
-    "float8-e4m3fn (Anima scaled)": ANIMA_QUANT_SCALED_FP8,
-    "float8-e4m3fn (Anima scaled, fp16 LoRA)": ANIMA_QUANT_SCALED_FP8,
-    "int8 (Anima ConvRot)": ANIMA_QUANT_INT8_CONVROT,
-    "int8 (Anima ConvRot, fp16 LoRA)": ANIMA_QUANT_INT8_CONVROT,
+    "float8-e4m3fn (scaled)": ANIMA_QUANT_SCALED_FP8,
+    "float8-e4m3fn (scaled, fp16 LoRA)": ANIMA_QUANT_SCALED_FP8,
+    "int8 (ConvRot)": ANIMA_QUANT_INT8_CONVROT,
+    "int8 (ConvRot, fp16 LoRA)": ANIMA_QUANT_INT8_CONVROT,
 }
 
 
@@ -142,7 +142,7 @@ def refresh_model_loading_parameters(*, refresh: bool = True, disable_log: bool 
 
     selected = dict(checkpoint=os.path.basename(ckpt), modules=modules, dtype=dtype)
     if anima_quant := parameters.get("anima_quant"):
-        selected["anima_quant"] = anima_quant  # Anima only; other models load with dtype
+        selected["anima_quant"] = anima_quant  # the DiTs it supports; other models load with dtype
     if not disable_log:
         logger.info("Model Selected:")
         print_json(data=selected)

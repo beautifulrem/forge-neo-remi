@@ -19,6 +19,7 @@ from modules import paths_internal
 from modules.shared_cmd_options import cmd_opts
 from modules.paths_internal import script_path
 from remi import ui
+from remi.model_selection import current_dtype
 
 
 # Remi: the repository's own settings file (--ui-settings-file's default, as the default data folder
@@ -474,6 +475,7 @@ class Options:
             print(f"Warning: invalid settings file format in {filename} (expected JSON object, got {type(loaded).__name__})", file=sys.stderr)
             loaded = {}
 
+        loaded = {k: current_dtype(v) if k.startswith("forge_unet_storage_dtype") and isinstance(v, str) else v for k, v in loaded.items()}
         with self._lock:
             self.data = loaded
             items = list(self.data.items())

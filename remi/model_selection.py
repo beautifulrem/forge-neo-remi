@@ -42,6 +42,12 @@ def unet_dtypes() -> list[str]:
     return [dtype] if dtype else ["Automatic"]
 
 
+def current_dtype(value: str) -> str:
+    """``value``, or the name a low-bits dtype has now: they were once offered for Anima alone."""
+
+    return value.replace("(Anima scaled", "(scaled").replace("(Anima ConvRot", "(ConvRot")
+
+
 def check_value(key: str, value: Any, dtypes: Callable[[], list[str]] | None = None) -> Any:
     """A model pick (one of :data:`MODEL_OPTIONS`) as the settings store it,
     or :class:`remi.ui.ParamError`: a checkpoint the WebUI knows, a list of
@@ -71,9 +77,9 @@ def check_value(key: str, value: Any, dtypes: Callable[[], list[str]] | None = N
         return names
     if key == "forge_unet_storage_dtype":
         offered = (dtypes or unet_dtypes)()
-        if not isinstance(value, str) or value not in offered:
+        if not isinstance(value, str) or current_dtype(value) not in offered:
             raise ParamError(Sentence("unknown dtype {{value}}", value=repr(value)))
-        return value
+        return current_dtype(value)
     raise KeyError(key)
 
 
