@@ -2,8 +2,8 @@
 
 Both modes run zero-weight-quantization cross-step residual reuse on top of
 Spectrum's existing pre-head capture seam and ``fast_forward`` head adapter,
-covering Anima, FLUX.1/2, Qwen-Image v1/2.1, MOSS-Image, Z-Image (NextDiT),
-FLUX.3, Krea 2, ERNIE-Image, and Fibo 2 without modifying per-model block loops:
+covering the DiTs of ``_ARCH_SPECS`` and FLUX.1/2 without modifying per-model
+block loops:
 
 - **TeaCache**: intercepts Block 0's pre-hook, measures relative L1 drift of the
   timestep-modulated input (with online self-calibration against true pre-head
@@ -250,6 +250,8 @@ class BlockCacheController:
             feeds=feeds,
         )
         if new_step:
+            state.mode = "cached" if hit else "actual"
+            state.log_step()
             state.cached_completed(keys) if hit else state.actual_completed()
         return result
 

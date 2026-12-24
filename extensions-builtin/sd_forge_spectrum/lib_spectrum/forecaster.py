@@ -485,6 +485,10 @@ class SpectrumState:
         divisor = max(1, math.floor(self.current_window))
         return "actual" if (self.consecutive_cached + 1) % divisor == 0 else "cached"
 
+    def log_step(self):
+        if self.verbose:
+            logger.info("Spectrum step %d/%d sigma=%.6g mode=%s", self.step + 1, self.steps, self.last_sigma, self.mode)
+
     def actual_completed(self):
         if self.step >= self.warmup_steps:
             self.current_window = round(self.current_window + self.flex_window, 3)
@@ -820,8 +824,9 @@ class SpectrumNode:
 
             if new_step:
                 state.mode = state.decide(keys, input_x.shape[0]) if compatible else "actual"
-                if state.verbose:
-                    logger.info("Spectrum step %d/%d sigma=%.6g mode=%s", state.step + 1, state.steps, current_sigma, state.mode)
+                # TeaCache / FirstBlock decide inside the call, at Block 0: they log their own step
+                if not isinstance(state.specialized_cache, BlockCacheController):
+                    state.log_step()
             elif compat_policy != "Legacy / fastest" and not branch_step:
                 state.mode = "actual"
 
