@@ -6,7 +6,7 @@ import inspect
 import os
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from backend.nn.zimage_variant import SAMPLING, TURBO_NAME_RE
@@ -744,6 +744,8 @@ def _name_re(words: str) -> re.Pattern[str]:
     return re.compile(rf"(?:^|[^a-z0-9])(?:{words})(?:[^a-z]|$)", re.IGNORECASE)
 
 
+_ZIMAGE_TURBO = FewStepRecipe("Z-Image Turbo", TURBO_NAME_RE, SAMPLING["turbo"]["steps"], "Apache-2.0", (("distilled_cfg_scale", SAMPLING["turbo"]["shift"]),))
+
 # By DiT family (or preset, for a family without a capability); the first matching recipe counts.
 FEW_STEP_RECIPES: dict[str, tuple[FewStepRecipe, ...]] = {
     "flux2": (
@@ -753,7 +755,7 @@ FEW_STEP_RECIPES: dict[str, tuple[FewStepRecipe, ...]] = {
     "qwen": (FewStepRecipe("Qwen-Image Lightning", _name_re("qwen.*lightning"), 8, "Apache-2.0", lora=True),),
     "wan": (FewStepRecipe("Wan LightX2V", _name_re("lightx2v|wan.*lightning"), 4, "Apache-2.0", (("distilled_cfg_scale", 5.0),), lora=True),),
     "xl": (FewStepRecipe("SDXL DMD2", _name_re("dmd2"), 4, "CC BY-NC 4.0", (("sampler.sampler_name", "LCM"),), lora=True),),
-    "zimage": (FewStepRecipe("Z-Image Turbo", TURBO_NAME_RE, SAMPLING["turbo"]["steps"], "Apache-2.0", (("distilled_cfg_scale", SAMPLING["turbo"]["shift"]),)),),
+    "zimage": (_ZIMAGE_TURBO, replace(_ZIMAGE_TURBO, name_re=_name_re("turbo.*distill"), lora=True)),
     "ernie": (FewStepRecipe("ERNIE-Image Turbo", _ERNIE_TURBO_RE, 8, "Apache-2.0"),),
 }
 
