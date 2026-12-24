@@ -19,6 +19,7 @@ from modules import paths_internal
 from modules.shared_cmd_options import cmd_opts
 from modules.paths_internal import script_path
 from remi import ui
+from remi.model_selection import current_dtype
 
 
 # Remi: the repository's own settings file (--ui-settings-file's default, as the default data folder
@@ -313,6 +314,11 @@ def _writable(key, value) -> bool:
     return True
 
 
+def current_value(key, value):
+    """Remi: ``value``, or what a renamed choice of the option ``key`` is called now"""
+    return current_dtype(value) if key.startswith("forge_unet_storage_dtype") and isinstance(value, str) else value
+
+
 class Options:
     typemap = {int: float}
 
@@ -381,6 +387,7 @@ class Options:
     def set(self, key, value, is_api=False, run_callbacks=True):
         """sets an option and calls its onchange callback, returning True if the option changed and False otherwise"""
 
+        value = current_value(key, value)
         oldval = self.data.get(key, None)
         if oldval == value:
             return False
@@ -474,6 +481,7 @@ class Options:
             print(f"Warning: invalid settings file format in {filename} (expected JSON object, got {type(loaded).__name__})", file=sys.stderr)
             loaded = {}
 
+        loaded = {key: current_value(key, value) for key, value in loaded.items()}
         with self._lock:
             self.data = loaded
             items = list(self.data.items())

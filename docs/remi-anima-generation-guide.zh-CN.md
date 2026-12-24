@@ -89,7 +89,7 @@ GUI 采用“最后选择获胜”并自动锁定冲突项；API/headless 采样
 | `Anima SPEED` + img2img/Hires 第二遍/inpaint/全分辨率 patch（FreeFuse/Regional/Artist/ControlNet/Spectrum/MultiDiffusion/Edit 参考图）/小图（<~1024×768） | 自动回退 `Anima Flow Euler` 并记入 `Anima conflict resolution`（Modulation、CFG-Zero*、DAVE、Cross-Attention Boost 不触发回退） |
 | DAVE / Cross-Attention Boost + Spectrum / `torch.compile` | 生效窗口步内 Spectrum 强制 actual、per-block compile 回退 eager；可与 Regional/FreeFuse/Artist/SPEED/NAG/NegPiP 组合 |
 | PiD + Hires fix | PiD 自动跳过并写元数据 |
-| Low Bits `Anima scaled`/`Anima ConvRot` + 已量化模型 / 非 Anima / 硬件不支持 | 已量化模型原样加载；非 Anima 退回普通 FP8 / Automatic；无 bf16 或无 INT8 GEMM（需 CUDA 13/`--enable-triton-backend` 且 SM 8.0+）退回普通 FP8 或全精度并告警 |
+| Low Bits `scaled`/`ConvRot` + 已量化模型 / 不支持的模型族 / 硬件不支持 | 已量化模型原样加载；不支持的模型族退回普通 FP8 / Automatic；无 bf16 或无 INT8 GEMM（需 CUDA 13/`--enable-triton-backend` 且 SM 8.0+）退回普通 FP8 或全精度并告警 |
 
 ## 推荐调参顺序
 

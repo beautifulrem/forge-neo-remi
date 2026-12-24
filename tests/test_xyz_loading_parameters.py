@@ -43,7 +43,7 @@ def _xyz_refresh():
     return namespace
 
 
-@pytest.mark.parametrize("option", ["int8 (Anima ConvRot)", "float8-e4m3fn (Anima scaled)", "float8-e4m3fn", "Automatic"])
+@pytest.mark.parametrize("option", ["int8 (ConvRot)", "float8-e4m3fn (scaled)", "float8-e4m3fn", "Automatic"])
 def test_xyz_grid_rebuilds_the_same_loading_parameters(monkeypatch, option):
     """The X/Y/Z grid rebuilds the parameters for each checkpoint and after the
     grid; dropping ``anima_quant`` there reloaded INT8 ConvRot as bf16."""

@@ -5,7 +5,7 @@ describe("deriveModelBadges", () => {
   it("combines server capabilities badges with filename and dtype heuristics", () => {
     const badges = deriveModelBadges({
       checkpoint: "qwen-image-2.1-turbo-fp8.safetensors",
-      dtype: "int8 (Anima ConvRot)",
+      dtype: "int8 (ConvRot)",
       preset: "qwen21",
       capabilities: {
         preset: "qwen21",
