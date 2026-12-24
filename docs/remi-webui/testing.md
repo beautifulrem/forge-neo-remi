@@ -78,6 +78,7 @@ cd webui && node tools/audit/real-server.mjs --base http://127.0.0.1:7860 --out 
 
 - **`smoke_real.py`** verifies Gradio-free interpreter, pixel-identical txt2img parity against `tests/fixtures/parity/anima_turbo_txt2img_seed12345.png` (`/sdapi/v1` and `/api/v2/jobs`), img2img, masked inpaint, and Extras Lanczos. `--features` adds seeded LoRA/LoKr/Refiner (`tools/anima_test_loras.py`), Layer Weight, Stage Scheduler, FreeFuse, Sparse Attention (deterministic MPS reference), and replaced-setting paste round-trips. `--models` checks `models/ESRGAN`, `models/ControlNet`, and `models/adetailer/face_yolov8n.pt` (mock-tested in `tests/test_smoke_real_models.py`).
 - **Performance tooling:** `tools/perf/{fixtures,serve_traced,startup,bench_inference}.py`, `webui/tools/perf/{bundle,browser}.mjs`.
+- **Speed and pictures of real checkpoints:** `tools/perf/bench_models.py plan.json <folder>` starts the WebUI and lets the plan's variants take turns on the prompts of `tools/perf/prompts.json`; it records how long the text encoder, model loading, every DiT step, the VAE, the upscaler and saving take, and goes on where it stopped when run again. `tools/perf/score_images.py` compares the pictures: `same` (PSNR, SSIM, LPIPS) for caches and quantization, `prompt` (a vision model answers questions about each picture) and `sheet --blind` for methods that draw another picture. `bench_accel_suite.py` uses small random-weight models and says nothing about real speed or quality.
 
 ## CI & Remote Validation
 
