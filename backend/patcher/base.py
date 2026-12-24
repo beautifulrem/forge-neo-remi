@@ -32,6 +32,7 @@ import torch
 from backend import memory_management, utils
 from backend.float import stochastic_rounding
 from backend.logging import setup_logger
+from backend.patcher import block_prefetch
 from backend.patcher.lora import merge_lora_to_weight, string_to_seed
 from backend.quant_ops import QuantizedTensor
 
@@ -551,7 +552,78 @@ class ModelPatcher:
                 count += 1
         return count
 
+    @staticmethod
+    def _legacy_offload_reserve(offloaded, prefetched_ids: set[int]) -> int:
+        legacy = [
+            (mod_offload_mem, mod_mem)
+            for mod_offload_mem, mod_mem, _n, m, params in offloaded
+            if any((p := getattr(m, pname, None)) is not None and id(p) not in prefetched_ids for pname in params)
+        ]
+        reserve = 0
+        for i, (mod_offload_mem, _mod_mem) in enumerate(legacy):
+            reserve = max(reserve, mod_offload_mem + sum(x[1] for x in legacy[i + 1 : i + 1 + memory_management.NUM_STREAMS]))
+        return reserve
+
+    def _block_prefetch_excluded(self) -> set[int]:
+        """The parameters with a LoRA: their blocks stream weight by weight, as the LoRA is merged on each weight."""
+
+        return {id(p) for k, p in self.model.named_parameters() if k in self.patches or k in self.backup}
+
+    def _block_prefetch_reserve(self, device_to, loading, budget: int) -> int:
+        """The offload buffer that holds two slabs of the blocks' offloaded weights plus the largest weight
+        streamed outside them (0: nothing to prefetch, or no room). The default buffer only holds one weight,
+        far less than a block. Each pass repeats the split in ``load``: a larger buffer offloads more."""
+
+        if not (memory_management.is_device_cuda(device_to) and block_prefetch.block_prefetch_enabled()):
+            return 0
+        excluded = self._block_prefetch_excluded()
+        block_of = {id(m): i for i, block in enumerate(block_prefetch.extract_sequential_blocks(self.model)) if block_prefetch.is_packable_block(block, excluded) for m in block.modules()}
+        reserve = 0
+        while reserve < budget:
+            blocks: dict[int, int] = {}
+            used, single, buffer = 0, 0, reserve
+            for offload_mem, mem, _n, m, params in loading:
+                potential = max(buffer, offload_mem)
+                if used + mem + potential < budget:
+                    used += mem
+                elif hasattr(m, "parameters_manual_cast"):
+                    buffer = potential
+                    block = block_of.get(id(m))
+                    if block is None:
+                        single = max(single, offload_mem)
+                    else:
+                        blocks[block] = blocks.get(block, 0) + mem + block_prefetch.ALIGN_BYTES * len(params)
+            slabs = 2 * max(blocks.values(), default=0)
+            if slabs == 0 or slabs >= sum(blocks.values()):
+                return 0
+            if slabs + single <= reserve:
+                return reserve
+            reserve = slabs + single
+        return 0
+
+    def _maybe_attach_block_prefetch(self, device_to, offload_buffer: int, offloaded) -> tuple[int, set[int]]:
+        if not (memory_management.is_device_cuda(device_to) and block_prefetch.block_prefetch_enabled()):
+            return offload_buffer, set()
+        if offload_buffer <= 0:
+            return offload_buffer, set()
+        ctrl = block_prefetch.attach_block_prefetch(
+            self.model,
+            device_to,
+            num_resident_blocks=0,
+            only_cpu_params=True,
+            min_block_bytes=1024 * 1024,
+            max_slab_budget_bytes=offload_buffer,
+            excluded_param_ids=self._block_prefetch_excluded(),
+        )
+        if ctrl is None:
+            return offload_buffer, set()
+        if ctrl.gpu_slab_bytes + self._legacy_offload_reserve(offloaded, ctrl.offloaded_param_ids) > offload_buffer:
+            ctrl.detach()
+            return offload_buffer, set()
+        return offload_buffer, ctrl.offloaded_param_ids
+
     def load(self, device_to=None, lowvram_model_memory=0, force_patch_weights=False, full_load=False):
+        block_prefetch.detach_block_prefetch(self.model)
         mem_counter = 0
         patch_counter = 0
         lowvram_counter = 0
@@ -560,8 +632,11 @@ class ModelPatcher:
 
         load_completely = []
         offloaded = []
-        offload_buffer = 0
+        streamed_offloaded = []
         loading.sort(reverse=True)
+        offload_buffer = 0 if full_load else self._block_prefetch_reserve(device_to, loading, lowvram_model_memory)
+        if offload_buffer > 0:  # the slabs are pinned as a whole; the other weights are pinned again below
+            self.unpin_all_weights()
         for i, x in enumerate(loading):
             module_offload_mem, module_mem, n, m, params = x
 
@@ -579,6 +654,7 @@ class ModelPatcher:
                     lowvram_weight = True
                     lowvram_counter += 1
                     lowvram_mem_counter += module_mem
+                    streamed_offloaded.append((module_offload_mem, module_mem, n, m, params))
                     if hasattr(m, "prev_parameters_manual_cast"):
                         continue
 
@@ -592,7 +668,7 @@ class ModelPatcher:
                 patch_counter += self._apply_lowvram_patches(m, weight_key, bias_key, force_patch_weights, replace=True)
 
                 cast_weight = True
-                offloaded.append((module_mem, n, m, params))
+                offloaded.append((module_offload_mem, module_mem, n, m, params))
             else:
                 if hasattr(m, "parameters_manual_cast"):
                     wipe_lowvram_weight(m)
@@ -642,10 +718,18 @@ class ModelPatcher:
         for x in load_completely:
             x[2].to(device_to)
 
+        prefetched_param_ids: set[int] = set()
+        if lowvram_counter > 0:
+            offload_buffer, prefetched_param_ids = self._maybe_attach_block_prefetch(device_to, offload_buffer, streamed_offloaded)
+
         for x in offloaded:
-            n = x[1]
-            params = x[3]
+            n = x[2]
+            m = x[3]
+            params = x[4]
             for param in params:
+                p_obj = getattr(m, param, None)
+                if p_obj is not None and id(p_obj) in prefetched_param_ids:
+                    continue
                 self.pin_weight_to_device(key_param_name_to_key(n, param))
 
         usable_stat = "{:.2f} MB usable, ".format(lowvram_model_memory / (1024 * 1024)) if lowvram_model_memory < 1e32 else ""
@@ -682,6 +766,7 @@ class ModelPatcher:
 
     def unpatch_model(self, device_to=None, unpatch_weights=True):
         if unpatch_weights:
+            block_prefetch.detach_block_prefetch(self.model)
             self.unpin_all_weights()
             if self.model.model_lowvram:
                 self.model.model_lowvram = False
@@ -719,6 +804,7 @@ class ModelPatcher:
         self.object_patches_backup.clear()
 
     def partially_unload(self, device_to, memory_to_free=0, force_patch_weights=False):
+        block_prefetch.detach_block_prefetch(self.model)
         memory_freed = 0
         patch_counter = 0
         unload_list = self._load_list()
@@ -810,6 +896,7 @@ class ModelPatcher:
         return self.model.model_loaded_weight_memory - current_used
 
     def detach(self, unpatch_all=True):
+        block_prefetch.detach_block_prefetch(self.model)
         self.model_patches_to(self.offload_device)
         if unpatch_all:
             self.unpatch_model(self.offload_device, unpatch_weights=unpatch_all)
