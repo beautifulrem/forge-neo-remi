@@ -17,6 +17,7 @@ SPECTRUM_ROOT = str(REPO / "extensions-builtin" / "sd_forge_spectrum")
 if SPECTRUM_ROOT not in sys.path:
     sys.path.insert(0, SPECTRUM_ROOT)
 
+from lib_spectrum import forecaster  # noqa: E402
 from lib_spectrum.deepcache import DeepCacheController, default_branch_depth, is_deepcache_unet  # noqa: E402
 from lib_spectrum.forecaster import ChebyshevForecaster, SpectrumNode, predict_branches  # noqa: E402
 from lib_spectrum.modes import (  # noqa: E402
@@ -57,7 +58,7 @@ class _FakePatcher:
         self.model_options["model_function_wrapper"] = fn
 
 
-def _patch_spectrum(dit, tmp_path, *, mode: str, steps: int = 8, warmup: int = 2, tail: int = 1, window: int = 3):
+def _patch_spectrum(dit, tmp_path, *, mode: str, steps: int = 8, warmup: int = 2, tail: int = 1, window: int = 3, verbose: bool = False):
     return SpectrumNode.patch(
         _FakePatcher(dit),
         steps=steps,
@@ -74,7 +75,7 @@ def _patch_spectrum(dit, tmp_path, *, mode: str, steps: int = 8, warmup: int = 2
         refresh_ratio=0.0,
         sea_beta=2.0,
         compat_policy="Conservative",
-        verbose=False,
+        verbose=verbose,
         sea_cache_dir=str(tmp_path),
         sea_cache_context={},
         forecast_mode=mode,
@@ -314,8 +315,10 @@ def test_teacache_and_firstblock_skip_blocks_across_all_six_dits(monkeypatch, tm
     probe = resolve_dit_probe(dit)
     assert probe is not None and probe.arch == arch
 
-    patched = _patch_spectrum(dit, tmp_path / f"{arch}_{mode}", mode=mode, steps=8, warmup=2, tail=1, window=4)
+    patched = _patch_spectrum(dit, tmp_path / f"{arch}_{mode}", mode=mode, steps=8, warmup=2, tail=1, window=4, verbose=True)
     wrapper = patched.model_options["model_function_wrapper"]
+    logged = []
+    monkeypatch.setattr(forecaster.logger, "info", lambda message, *args: logged.append(message % args))
 
     def model_fn(inp, t, **c):
         c_call = dict(c)
@@ -367,6 +370,7 @@ def test_teacache_and_firstblock_skip_blocks_across_all_six_dits(monkeypatch, tm
     else:
         # FirstBlock executes Block 0 on every step, skipping Blocks 1..N-1 on hits!
         assert block0_calls == 8 and block1_calls < 8
+    assert [sum(line.endswith(mode) for line in logged) for mode in ("mode=actual", "mode=cached")] == [block1_calls, 8 - block1_calls]
 
 
 def test_teacache_split_cfg_branches_remain_isolated(monkeypatch, tmp_path):
