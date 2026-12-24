@@ -682,8 +682,9 @@ def _init_specialized_cache(state: SpectrumState, dit, feature_cache: bool, fast
     probe = resolve_dit_probe(dit) if (feature_cache and fast_forward is not None) else None
     if probe is not None:
         eff_mode = "FirstBlock" if mode == "DeepCache" else mode
-        base = 0.15 if eff_mode == "TeaCache" else 0.08
-        state.specialized_cache = BlockCacheController(mode=eff_mode, probe=probe, threshold=base * scale, max_skip=max_skip)
+        # both modes compare the calibrated drift of the output, so they share the threshold (0.08 for
+        # FirstBlock never skipped a step on FLUX.2 klein, whose steps drift 0.08-0.17)
+        state.specialized_cache = BlockCacheController(mode=eff_mode, probe=probe, threshold=0.15 * scale, max_skip=max_skip)
         return
     fallback = "Chebyshev" if mode == "DeepCache" else "MagCache"
     logger.info("Spectrum %s is unavailable on %s; falling back to %s.", mode, type(dit).__name__, fallback)

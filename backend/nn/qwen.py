@@ -19,7 +19,6 @@ from backend.nn._cache import (
     lru_get,
     lru_put,
 )
-from backend.nn._cuda_fusion import fused_adaln
 from backend.nn.flux import EmbedND
 from backend.quant_ops import ck
 from backend.utils import pad_to_patch_size
@@ -314,19 +313,15 @@ class QwenImageTransformerBlock(nn.Module):
             eps=eps,
         )
 
-    def _modulate(self, x: torch.Tensor, mod_params: torch.Tensor, timestep_zero_index: Optional[int] = None, norm: nn.Module | None = None) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _modulate(self, x: torch.Tensor, mod_params: torch.Tensor, timestep_zero_index: Optional[int] = None) -> Tuple[torch.Tensor, torch.Tensor]:
         shift, scale, gate = torch.chunk(mod_params, 3, dim=-1)
         if timestep_zero_index is not None:
-            if norm is not None:
-                x = norm(x)
             # Remi: Qwen-Image-Edit-2511 ("index_timestep_zero"): mod_params holds the noisy rows, then
             # the t=0 rows; the tokens from timestep_zero_index on (the reference latents) take the t=0 ones
             batch = shift.size(0) // 2
             reg = torch.addcmul(shift[:batch].unsqueeze(1), x[:, :timestep_zero_index], 1 + scale[:batch].unsqueeze(1))
             zero = torch.addcmul(shift[batch:].unsqueeze(1), x[:, timestep_zero_index:], 1 + scale[batch:].unsqueeze(1))
             return torch.cat((reg, zero), dim=1), (gate[:batch].unsqueeze(1), gate[batch:].unsqueeze(1))
-        if norm is not None:
-            return fused_adaln(x, norm, scale.unsqueeze(1), shift.unsqueeze(1)), gate.unsqueeze(1)
         return torch.addcmul(shift.unsqueeze(1), x, 1 + scale.unsqueeze(1)), gate.unsqueeze(1)
 
     @staticmethod
@@ -352,8 +347,8 @@ class QwenImageTransformerBlock(nn.Module):
         img_mod1, img_mod2 = img_mod_params.chunk(2, dim=-1)
         txt_mod1, txt_mod2 = txt_mod_params.chunk(2, dim=-1)
 
-        img_modulated, img_gate1 = self._modulate(hidden_states, img_mod1, timestep_zero_index, norm=self.img_norm1)
-        txt_modulated, txt_gate1 = self._modulate(encoder_hidden_states, txt_mod1, norm=self.txt_norm1)
+        img_modulated, img_gate1 = self._modulate(self.img_norm1(hidden_states), img_mod1, timestep_zero_index)
+        txt_modulated, txt_gate1 = self._modulate(self.txt_norm1(encoder_hidden_states), txt_mod1)
 
         img_attn_output, txt_attn_output = self.attn(
             hidden_states=img_modulated,
@@ -365,17 +360,17 @@ class QwenImageTransformerBlock(nn.Module):
         del img_modulated, txt_modulated
 
         if timestep_zero_index is None:
-            hidden_states = torch.addcmul(hidden_states, img_gate1, img_attn_output)
+            hidden_states = hidden_states + img_gate1 * img_attn_output
         else:
             hidden_states = self._apply_gate(img_attn_output, hidden_states, img_gate1, timestep_zero_index)
-        encoder_hidden_states = torch.addcmul(encoder_hidden_states, txt_gate1, txt_attn_output)
+        encoder_hidden_states = encoder_hidden_states + txt_gate1 * txt_attn_output
         del img_attn_output, txt_attn_output
 
-        img_modulated2, img_gate2 = self._modulate(hidden_states, img_mod2, timestep_zero_index, norm=self.img_norm2)
+        img_modulated2, img_gate2 = self._modulate(self.img_norm2(hidden_states), img_mod2, timestep_zero_index)
         hidden_states = self._apply_gate(self.img_mlp(img_modulated2), hidden_states, img_gate2, timestep_zero_index)
         del img_modulated2
 
-        txt_modulated2, txt_gate2 = self._modulate(encoder_hidden_states, txt_mod2, norm=self.txt_norm2)
+        txt_modulated2, txt_gate2 = self._modulate(self.txt_norm2(encoder_hidden_states), txt_mod2)
         encoder_hidden_states = torch.addcmul(encoder_hidden_states, txt_gate2, self.txt_mlp(txt_modulated2))
         del txt_modulated2
 
@@ -392,7 +387,7 @@ class LastLayer(nn.Module):
     def forward(self, x: torch.Tensor, conditioning_embedding: torch.Tensor) -> torch.Tensor:
         emb = self.linear(self.silu(conditioning_embedding))
         scale, shift = torch.chunk(emb, 2, dim=1)
-        return fused_adaln(x, self.norm, scale[:, None, :], shift[:, None, :])
+        return torch.addcmul(shift[:, None, :], self.norm(x), (1 + scale)[:, None, :])
 
 
 class QwenImageTransformer2DModel(nn.Module):
@@ -609,7 +604,6 @@ class QwenImageTransformer2DModel(nn.Module):
         patches_replace = opts.get("patches_replace", {})
         patches = opts.get("patches", {})
         blocks_replace = patches_replace.get("dit", {})
-        opts["img_token_start"] = encoder_hidden_states.shape[1]
         opts["total_blocks"] = len(self.transformer_blocks)
         opts["block_type"] = "double"
 
