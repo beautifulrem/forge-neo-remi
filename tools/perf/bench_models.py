@@ -96,7 +96,9 @@ class Bench:
             return
         variant = self.plan["variants"][names[0]]
         env = {"REMI_PERF_STAGES": "1", "REMI_PERF_TRACE": str(self.trace), **variant.get("env", {})}
-        server = smoke_real.Server(self.python, self.port, self.out / "data", self.out / f"server-{names[0]}-{round_no}.log", variant.get("args"), env=env, launcher=str(HERE / "serve_traced.py"))
+        data = self.out / "data" / names[0]  # one per group: a server saves its settings there
+        data.mkdir(parents=True, exist_ok=True)
+        server = smoke_real.Server(self.python, self.port, data, self.out / f"server-{names[0]}-{round_no}.log", variant.get("args"), env=env, launcher=str(HERE / "serve_traced.py"))
         try:
             if not server.wait_ready(900):
                 raise RuntimeError(f"the server did not start: {server.log_path}")

@@ -53,11 +53,11 @@ def test_variants_share_a_server_and_take_turns(bench, tmp_path):
 
 
 def test_a_run_discards_the_warm_up_and_goes_on(bench, tmp_path, monkeypatch):
-    path, started = plan_file(tmp_path, prompts=["anime"], seeds=[1], variants={"base": {}, "fast": {"request": {"steps": 4}}}), []
+    path, started = plan_file(tmp_path, prompts=["anime"], seeds=[1], variants={"base": {}, "fast": {"request": {"steps": 4}}, "int8": {"options": {"dtype": "int8"}}}), []
 
     class Server:
-        def __init__(self, *args, env, launcher, **kwargs):
-            started.append((env["REMI_PERF_STAGES"], Path(launcher).name))
+        def __init__(self, python, port, data_dir, *args, env, launcher):
+            started.append((env["REMI_PERF_STAGES"], Path(launcher).name, data_dir.name))
             self.trace = Path(env["REMI_PERF_TRACE"])
 
         def wait_ready(self, timeout):
@@ -78,9 +78,9 @@ def test_a_run_discards_the_warm_up_and_goes_on(bench, tmp_path, monkeypatch):
     out = tmp_path / "out"
     assert bench.main([str(path), str(out)]) == 0
     rows = bench.read_rows(out)
-    assert [(row["variant"], row["round"]) for row in rows] == [("base", 0), ("fast", 0), ("fast", 1), ("base", 1)]
-    assert started == [("1", "serve_traced.py")] * 2 and (out / "images" / "fast" / "anime-1.png").is_file()
-    assert bench.main([str(path), str(out)]) == 0 and len(started) == 2  # nothing left to draw
+    assert [(row["variant"], row["round"]) for row in rows] == [("base", 0), ("fast", 0), ("int8", 0), ("fast", 1), ("base", 1), ("int8", 1)]
+    assert started == [("1", "serve_traced.py", group) for group in ("base", "int8")] * 2 and (out / "images" / "fast" / "anime-1.png").is_file()
+    assert bench.main([str(path), str(out)]) == 0 and len(started) == 4  # nothing left to draw
 
 
 def test_report_compares_medians_with_the_first_variant(bench):
