@@ -1,5 +1,5 @@
 """Shared NVIDIA CUDA block-sparse attention kernels and dynamic block-routing
-utilities for Sparse Attention and 2D/3D Radial Attention.
+utilities for Sparse Attention and (on Wan) Radial Attention.
 
 Two Tensor-Core-accelerated NVIDIA CUDA backends with zero model-weight quantization:
 - **Triton Block-Sparse FlashAttention-2** on SM 8.0+ (Ampere / Ada / Hopper /
@@ -317,11 +317,10 @@ def _launch_triton_block_sparse(  # pragma: no cover -- SM 8.0+ CUDA Triton laun
     v: torch.Tensor,
     block_mask: torch.Tensor,
     eff_scale: float,
-    csr: tuple[torch.Tensor, torch.Tensor] | None,
 ) -> torch.Tensor:
     b, h, q_len, d = q.shape
     k_len = k.shape[2]
-    kv_indices, kv_counts = csr if csr is not None else block_mask_to_csr(block_mask.to(q.device))
+    kv_indices, kv_counts = block_mask_to_csr(block_mask.to(q.device))
     bh = b * h
     q3 = q.reshape(bh, q_len, d).contiguous()
     k3 = k.reshape(bh, k_len, d).contiguous()
@@ -356,7 +355,6 @@ def block_sparse_attention(
     *,
     block_size: int = _BLOCK_SIZE,
     scale: float | None = None,
-    csr: tuple[torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     """Execute block-sparse attention on ``(B, H, S, D)`` tensors via Triton FlashAttention-2
     on NVIDIA SM 8.0+ CUDA (``head_dim in (64, 128)``), falling back to exact masked SDPA otherwise."""
@@ -377,7 +375,7 @@ def block_sparse_attention(
     )
     if not can_triton:
         return reference_block_sparse_attention(q, k, v, block_mask, block_size=block_size, scale=eff_scale)
-    return _launch_triton_block_sparse(q, k, v, block_mask, eff_scale, csr)
+    return _launch_triton_block_sparse(q, k, v, block_mask, eff_scale)
 
 
 def _route_supertile_topk(
@@ -510,12 +508,6 @@ def triton_dynamic_sparse_attention(
         mask = compute_dynamic_sparse_mask(q, k, tau=tau, scale=scale, block_size=_BLOCK_SIZE, sink_blocks=sink_blocks, extra_tokens=extra_tokens)
         out = block_sparse_attention(q, k, v, mask, block_size=_BLOCK_SIZE, scale=scale)
     return out.to(in_dtype) if out.dtype != in_dtype else out
-
-
-def mask_density_from_bool(block_mask: torch.Tensor) -> float:
-    """Return active block fraction in ``[0.0, 1.0]``."""
-
-    return float(block_mask.float().mean().item()) if block_mask.numel() > 0 else 1.0
 
 
 def parse_dense_block_spec(spec: str | None) -> tuple[frozenset[int], bool]:

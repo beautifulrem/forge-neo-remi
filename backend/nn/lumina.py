@@ -630,7 +630,6 @@ class NextDiT(nn.Module):
 
         opts = dict(transformer_options) if isinstance(transformer_options, dict) else {}
         blocks_replace = opts.get("patches_replace", {}).get("dit", {})
-        opts["img_token_start"] = cap_size[0] if cap_size else 0
         opts["total_blocks"] = len(self.layers)
         opts["block_type"] = "single"
         for i, layer in enumerate(self.layers):

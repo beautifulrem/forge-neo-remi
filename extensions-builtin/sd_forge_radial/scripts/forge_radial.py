@@ -8,9 +8,8 @@ if TYPE_CHECKING:
     from backend.patcher.unet import UnetPatcher
 
 import torch
-from lib_radial.attn_mask import RADIAL_ENABLE, UNAVAILABLE_REASON, clear_radial_caches, query_2d_spatial_radial_mask, query_2d_tiled_radial_plan, radial_2d_attention
+from lib_radial.attn_mask import RADIAL_ENABLE, UNAVAILABLE_REASON
 
-from backend.args import dynamic_args
 from backend.logging import setup_logger
 from backend.nn import wan
 from modules import scripts
@@ -19,26 +18,6 @@ from remi import ui
 ORIG_ATTENTION = wan.attention
 INFOTEXT_KEY = "RadialAttention"
 SHORT_KEY = "RadialAttention warning"
-
-_IMAGE_RADIAL_MODELS = frozenset({
-    "Anima",
-    "Flux",
-    "IntegratedFluxTransformer2DModel",
-    "Flux3",
-    "QwenImageTransformer2DModel",
-    "QwenImage21Transformer2DModel",
-    "MOSSImage",
-    "NextDiT",
-    "IntegratedUNet2DConditionModel",
-})
-_TEXT_PREFIX_MODELS = frozenset({
-    "Flux",
-    "IntegratedFluxTransformer2DModel",
-    "QwenImageTransformer2DModel",
-    "QwenImage21Transformer2DModel",
-    "NextDiT",
-})
-_MIN_IMAGE_RADIAL_TOKENS = 256
 
 # Below this many skipped tokens a query (the video's tokens x the share the mask drops) Radial was no
 # faster than dense: Wan 2.1 1.3B on an A100, panel defaults, whole job (two rounds): 0.95x at 2k, 1.03x at 5k,
@@ -50,9 +29,10 @@ MIN_SKIPPED_TOKENS = 10_000
 logger = logging.getLogger("RadialAttn")
 setup_logger(logger)
 
-if not RADIAL_ENABLE and torch.cuda.is_available():
-    # the panel is hidden: say why, once, where the user can see it
-    logger.info(f"RadialAttention is hidden: its kernel package spas_sage_attn (SpargeAttn) does not load ({UNAVAILABLE_REASON}); launch once with --sparge to install it")
+if UNAVAILABLE_REASON and torch.cuda.is_available():
+    # say once, where the user can see it, why the panel is hidden or slower than it can be
+    state = "runs on the built-in Triton kernel" if RADIAL_ENABLE else "is hidden"
+    logger.info(f"RadialAttention {state}: its kernel package spas_sage_attn (SpargeAttn) does not load ({UNAVAILABLE_REASON}); launch once with --sparge to install it")
 
 
 def get_radial_attn_func(video_token_num, num_frame, block_size, decay_factor, allow_compile):
@@ -91,140 +71,6 @@ def get_radial_attn_func(video_token_num, num_frame, block_size, decay_factor, a
     return radial_attn_func
 
 
-def _step_index_from_sigmas(sigmas: torch.Tensor, timestep: torch.Tensor) -> int:
-    if len(matched := (sigmas == timestep[0]).nonzero()) > 0:
-        return int(matched[0])
-    for i in range(len(sigmas) - 1):
-        if (sigmas[i] - timestep[0]) * (sigmas[i + 1] - timestep[0]) <= 0:
-            return i
-    return 0
-
-
-def _unet_spatial_grid(h: int, w: int, tokens: int) -> tuple[int, int, int] | None:
-    for stride in (1, 2, 4, 8):
-        gh, gw = h // stride, w // stride
-        if gh > 0 and gw > 0 and gh * gw == tokens:
-            return gh, gw, 0
-    return None
-
-
-def _resolve_text_prefix(cls_name: str, q_tokens: int, k_tokens: int, img_tokens: int, opts: dict) -> int | None:
-    if q_tokens != k_tokens:
-        return (k_tokens - q_tokens) if (cls_name == "QwenImage21Transformer2DModel" and q_tokens == img_tokens < k_tokens) else None
-    if isinstance(explicit := opts.get("img_token_start"), int):
-        return explicit if (0 <= explicit <= k_tokens - img_tokens) else None
-    if cls_name not in _TEXT_PREFIX_MODELS:
-        return 0
-    if dynamic_args.ref_latents or (cls_name == "NextDiT" and img_tokens % 32 != 0):
-        return None
-    return k_tokens - img_tokens
-
-
-def _infer_image_grid(cls_name: str, patch_size, input_shape: tuple[int, ...], q_tokens: int, k_tokens: int, opts: dict) -> tuple[int, int, int] | None:
-    if len(input_shape) < 4:
-        return None
-    h, w = int(input_shape[-2]), int(input_shape[-1])
-    if cls_name == "IntegratedUNet2DConditionModel":
-        return _unet_spatial_grid(h, w, q_tokens) if q_tokens == k_tokens else None
-    ph, pw = (int(patch_size[-2]), int(patch_size[-1])) if isinstance(patch_size, (tuple, list)) else (max(1, int(patch_size or 1)),) * 2
-    gh, gw = -(-h // ph), -(-w // pw)
-    img_tokens = gh * gw
-    if img_tokens <= 0 or k_tokens < img_tokens:
-        return None
-    text_prefix = _resolve_text_prefix(cls_name, q_tokens, k_tokens, img_tokens, opts)
-    return None if text_prefix is None else (gh, gw, text_prefix)
-
-
-def _reshape_radial_qkv(q, k, v, heads: int, skip_reshape: bool):
-    if skip_reshape:
-        return q.shape[0], q.shape[2], k.shape[2], q.shape[3], q, k, v
-    b, q_tokens, dim = q.shape
-    k_tokens = k.shape[1]
-    d = dim // heads
-    qh, kh, vh = (t.view(b, t.shape[1], heads, d).transpose(1, 2) for t in (q, k, v))
-    return b, q_tokens, k_tokens, d, qh, kh, vh
-
-
-def _log_image_radial_once(logged: set, cls_name: str, gh: int, gw: int, tokens: int, decay_factor: float, text_prefix: int) -> None:
-    if (gh, gw, tokens) in logged:
-        return
-    logged.add((gh, gw, tokens))
-    if gh >= 16 and gw >= 16 and gh % 8 == 0 and gw % 8 == 0 and text_prefix + gh * gw <= tokens:
-        *_, density = query_2d_tiled_radial_plan(gh, gw, tokens, decay_factor=decay_factor, text_prefix=text_prefix, device="cpu")
-    else:
-        density = float(query_2d_spatial_radial_mask(gh, gw, tokens, block_size=64, decay_factor=decay_factor, text_prefix=text_prefix, device="cpu").float().mean())
-    logger.info("RadialAttention 2D (%s): %dx%d grid (%d tokens, prefix=%d), decay=%.2f, keeps %.1f%% of attention", cls_name, gh, gw, tokens, text_prefix, decay_factor, density * 100.0)
-
-
-def _patch_image_radial_attn(model: "UnetPatcher", diffusion_model, dense_block: int, dense_timestep: int, last_dense_timestep: int, block_size: int, decay_factor: float):
-    cls_name = diffusion_model.__class__.__name__
-    if cls_name == "Anima":
-        patch_size = getattr(diffusion_model, "patch_spatial", 2)
-    elif cls_name in ("MOSSImage", "QwenImage21Transformer2DModel"):
-        patch_size = 1
-    else:
-        patch_size = getattr(diffusion_model, "patch_size", 2)
-
-    model = model.clone()
-    state = {"active": False, "shape": (), "logged": set()}
-    prev_attn = model.model_options["transformer_options"].get("optimized_attention_override")
-    previous_wrapper = model.model_options.get("model_function_wrapper")
-
-    def _call_dense(func, q, k, v, heads, mask, rest, kwargs):
-        if rest:
-            return func(q, k, v, heads, mask, *rest, **kwargs) if prev_attn is None else prev_attn(func, q, k, v, heads, mask, *rest, **kwargs)
-        extra = {**kwargs, "mask": mask} if mask is not None else kwargs
-        return func(q, k, v, heads, **extra) if prev_attn is None else prev_attn(func, q, k, v, heads, **extra)
-
-    def _try_radial(q, k, v, heads, kwargs):
-        opts = kwargs.get("transformer_options") or {}
-        if opts.get("is_cross_attn"):
-            return None
-        block_index = opts.get("block_index")
-        if dense_block > 0 and (not isinstance(block_index, int) or block_index < dense_block):
-            return None
-        b, q_tokens, k_tokens, d, qh, kh, vh = _reshape_radial_qkv(q, k, v, heads, kwargs.get("skip_reshape", False))
-        if q_tokens < _MIN_IMAGE_RADIAL_TOKENS or d not in (64, 128):
-            return None
-        grid = _infer_image_grid(cls_name, patch_size, state["shape"], q_tokens, k_tokens, opts)
-        if grid is None:
-            return None
-        gh, gw, text_prefix = grid
-        _log_image_radial_once(state["logged"], cls_name, gh, gw, k_tokens, decay_factor, text_prefix)
-        out = radial_2d_attention(qh, kh, vh, gh, gw, block_size=block_size, decay_factor=decay_factor, text_prefix=text_prefix, scale=kwargs.get("scale"))
-        return out if kwargs.get("skip_output_reshape", False) else out.transpose(1, 2).reshape(b, q_tokens, heads * d)
-
-    def override(func, q, k, v, heads, mask=None, *rest, **kwargs):
-        shape_ok = k.shape == v.shape and (q.shape == k.shape or cls_name == "QwenImage21Transformer2DModel")
-        if state["active"] and mask is None and not rest and shape_ok:
-            if (out := _try_radial(q, k, v, heads, kwargs)) is not None:
-                return out
-        return _call_dense(func, q, k, v, heads, mask, rest, kwargs)
-
-    def image_wrapper(model_function, kwargs):
-        inp = kwargs["input"]
-        timestep = kwargs["timestep"]
-        c = kwargs["c"]
-        sigmas = (c.get("transformer_options") or {}).get("sampling_sigmas")
-        state["shape"] = tuple(inp.shape)
-        if sigmas is not None and len(sigmas) > 1:
-            step_idx = _step_index_from_sigmas(sigmas, timestep)
-            state["active"] = dense_timestep <= step_idx < len(sigmas) - 1 - last_dense_timestep
-        else:
-            state["active"] = dense_timestep == 0 and last_dense_timestep == 0
-        try:
-            return previous_wrapper(model_function, kwargs) if previous_wrapper is not None else model_function(inp, timestep, **c)
-        finally:
-            state["active"] = False
-
-    from modules.anima_support import inherit_wrapper_flags
-
-    inherit_wrapper_flags(image_wrapper, previous_wrapper)
-    model.model_options["transformer_options"]["optimized_attention_override"] = override
-    model.set_model_unet_function_wrapper(image_wrapper)
-    return model
-
-
 class PatchRadialAttn:
 
     @staticmethod
@@ -232,11 +78,8 @@ class PatchRadialAttn:
         """``on_short(num_frame, frame_size, density)``: called once a size when the video is too short
         for Radial to be faster than dense (``MIN_SKIPPED_TOKENS``)."""
         diffusion_model = model.get_model_object("diffusion_model")
-        cls_name = diffusion_model.__class__.__name__
-        if cls_name in _IMAGE_RADIAL_MODELS:
-            return _patch_image_radial_attn(model, diffusion_model, dense_block, dense_timestep, last_dense_timestep, block_size, decay_factor)
-        if cls_name != "WanModel":
-            logger.warning(f"RadialAttention only applies to Wan (2.1 / 2.2) and supported image models, not {cls_name}: skipped")
+        if diffusion_model.__class__.__name__ != "WanModel":
+            logger.warning(f"RadialAttention only applies to Wan (2.1 / 2.2) models, not {diffusion_model.__class__.__name__}: skipped")
             return model
 
         model = model.clone()
@@ -396,7 +239,6 @@ class RadialAttentionForForge(scripts.ScriptBuiltinUI):
     def cleanup(self, p, enable: bool = False, *args, **kwargs):
         # The wrapper swaps the module-global wan.attention and puts it back only on a dense step:
         # with no dense last step, or after an error, the next Wan generation (Radial off, or another
-        # size) would run this run's radial attention. Also release cached CUDA radial masks/plans.
+        # size) would run this run's radial attention
         if enable:
             wan.attention = ORIG_ATTENTION
-            clear_radial_caches()

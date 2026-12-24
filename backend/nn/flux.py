@@ -581,7 +581,6 @@ class IntegratedFluxTransformer2DModel(nn.Module):
         pe = self._cached_pe(img_ids, txt_ids, pe_cache_key)
 
         blocks_replace = patches_replace.get("dit", {})
-        transformer_options["img_token_start"] = txt.shape[1]
         transformer_options["total_blocks"] = len(self.double_blocks)
         transformer_options["block_type"] = "double"
         for i, block in enumerate(self.double_blocks):
