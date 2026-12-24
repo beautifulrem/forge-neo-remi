@@ -272,6 +272,8 @@ def load_lora_for_models(model: "UnetPatcher", clip: "CLIP", lora: dict[str, tor
             notes["remap"] = note
     if dynamic_args.moss:
         process_moss(lora, metadata=metadata, filename=filename)
+    if "pdd.heads" in lora:  # its output head changes with the step: the other keys are only half of it
+        raise LoraNotApplied("PDD LoRAs switch the model's output head at every step, which is not supported; use the distilled FLUX.3 klein checkpoint")
 
     model_flag: str = type(model.model).__name__ if model is not None else "default"
 
