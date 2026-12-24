@@ -46,6 +46,9 @@ class CFGDenoiser(torch.nn.Module):
 
         self._refiner_pass = False
 
+        self.cfg_cache = None
+        """the AdaptiveCFGCache of the current run (see Sampler.launch_sampling)"""
+
     @property
     def inner_model(self):
         raise NotImplementedError()
@@ -101,6 +104,8 @@ class CFGDenoiser(torch.nn.Module):
             cond = self.sampler.sampler_extra_args["cond"]
             uncond = self.sampler.sampler_extra_args["uncond"]
             self._refiner_pass = True
+            if self.cfg_cache is not None:  # its residual comes from the base model
+                self.cfg_cache.reset()
 
         cond_composition, cond = prompt_parser.reconstruct_multicond_batch(cond, self.step)
         uncond = prompt_parser.reconstruct_cond_batch(uncond, self.step) if uncond is not None else None

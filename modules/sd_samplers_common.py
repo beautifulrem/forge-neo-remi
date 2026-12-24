@@ -16,6 +16,7 @@ from PIL import Image
 
 from backend import memory_management
 from backend.args import dynamic_args
+from backend.sampling import adaptive_cfg
 from backend.sampling.sampling_function import sampling_cleanup, sampling_prepare
 from modules import (
     devices,
@@ -508,6 +509,7 @@ class Sampler:
         state.sampling_steps = steps
         state.sampling_step = 0
 
+        self.model_wrap_cfg.cfg_cache = adaptive_cfg.new_run_cache(steps)
         try:
             return func()
         except RecursionError:
@@ -515,6 +517,10 @@ class Sampler:
             return state.current_latent
         except InterruptedException:
             return state.current_latent
+        finally:
+            cache, self.model_wrap_cfg.cfg_cache = self.model_wrap_cfg.cfg_cache, None
+            if cache is not None and cache.uncond_skipped:
+                self.p.extra_generation_params["Adaptive CFG cache"] = f"{cache.uncond_skipped}/{cache.total_steps_seen} steps"
 
     def number_of_needed_noises(self, p):
         return p.steps
