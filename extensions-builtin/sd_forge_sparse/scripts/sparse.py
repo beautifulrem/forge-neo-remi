@@ -248,7 +248,7 @@ REQUIREMENT_NOTE = (
     "**Faster on supported GPUs only:** the fused Comfy Kitchen Sol-Attn kernels need an NVIDIA GPU of compute capability "
     "8.0 or newer (RTX 30 series and later) or an AMD GPU with matrix cores (ROCm). RTX 20 series cards and SDXL run a "
     "built-in block-sparse attention instead: it skips the key blocks Sol-Attn would average, so the image moves further from "
-    "the dense one (1024\u00b2 on a T4: SDXL 26.0 to 24.3 s, Z-Image 35.7 to 27.0 s). Elsewhere (Apple Silicon (MPS), the "
+    "the dense one (1536\u00b2 on a T4: SDXL 70 to 65 s, Z-Image 77 to 67 s; almost no gain at 1024\u00b2). Elsewhere (Apple Silicon (MPS), the "
     "CPU, older GPUs) the run uses Comfy Kitchen's reference implementation of the same algorithm: the same sparse-attention "
     "image (up to the kernels' rounding), but slower than regular attention, and the job says so."
 )
@@ -389,7 +389,7 @@ class SparseAttentionForForge(scripts.Script):
             if spark:
                 return
         elif using_cuda_fallback:
-            message = f"{self.title()} used CUDA Tensor Core dynamic block-sparse (supertile) because ck.sol_attn requires SM 8.0+ (set REMI_TRITON_SPARSE_ATTN=0 for the pooled reference)"
+            message = f"{self.title()} ran the built-in block-sparse attention: Comfy Kitchen's Sol-Attn kernels are not available for this GPU (REMI_TRITON_SPARSE_ATTN=0 runs its slower reference)"
             if callable(comment := getattr(p, "comment", None)):
                 comment(message)
             logger.info(message)
@@ -423,7 +423,7 @@ class SparseAttentionForForge(scripts.Script):
             if dense_blocks.strip():
                 extra[f"{INFOTEXT_PREFIX} dense blocks"] = dense_blocks.strip()
             if using_cuda_fallback:
-                extra[f"{INFOTEXT_PREFIX} backend"] = "cuda_supertile"
+                extra[f"{INFOTEXT_PREFIX} backend"] = "built-in"
 
     @staticmethod
     def _apply_block_sparse_attention(model: "ModelPatcher", tau: float, start_percent: float, end_percent: float, min_tokens: int, extra_tokens: int, dense_blocks: set[int], verbose: bool, fused: bool = True, topk_ratio: float = 0.0) -> "ModelPatcher":
