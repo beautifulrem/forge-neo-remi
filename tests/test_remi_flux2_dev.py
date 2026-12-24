@@ -53,6 +53,20 @@ def _bfl_names(sd):
 # region detection, routing and loading
 
 
+def test_low_bit_storage_quantizes_the_blocks_and_nothing_else():
+    from backend.nn.anima_quant import quantize_int8_convrot_state_dict, scale_fp8_state_dict, should_keep_sensitive_weights_precise, should_quantize_on_load
+
+    assert should_quantize_on_load("int8_convrot", "Flux2Transformer2DModel", None, False, torch.bfloat16) is True
+    # plain FP8 storage stays what it was: every weight in FP8
+    assert should_keep_sensitive_weights_precise("Flux2Transformer2DModel", torch.float8_e4m3fn, torch.bfloat16) is False
+
+    blocks = {f"double_blocks.0.{s}_{m}.weight" for s in ("img", "txt") for m in ("attn.qkv", "attn.proj", "mlp.0", "mlp.2")} | {f"single_blocks.{i}.linear{n}.weight" for i in (0, 1) for n in (1, 2)}
+    for quantize, dtype in ((lambda sd: quantize_int8_convrot_state_dict(sd, device=torch.device("cpu")), torch.int8), (lambda sd: scale_fp8_state_dict(sd, fp8_matmul=False, device=torch.device("cpu")), torch.float8_e4m3fn)):
+        sd = {k: v.detach().to(torch.bfloat16) for k, v in _tiny_dit().state_dict().items()}
+        assert quantize(sd) == len(blocks)
+        assert {k for k, v in sd.items() if v.dtype == dtype} == blocks
+
+
 def test_full_size_dev_layout_routes_to_the_dev_engine():
     import huggingface_guess
     from huggingface_guess import model_list

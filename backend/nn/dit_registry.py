@@ -416,6 +416,7 @@ _ERNIE_INT8 = (".self_attention.to_q.weight", ".self_attention.to_k.weight", ".s
 _FIBO2_PREFIXES = ("layers.", "noise_refiner.", "perceiver.layers.")
 _FIBO2_INT8 = (".attention.qkv.weight", ".attention.out.weight", ".cross_attention.to_q.weight", ".cross_attention.to_kv.weight", ".cross_attention.to_out.weight", ".self_attention.to_q.weight", ".self_attention.to_kv.weight", ".self_attention.to_out.weight", ".feed_forward.w13.weight", ".feed_forward.w2.weight", ".ffn.w13.weight", ".ffn.w2.weight")
 _FIBO1_PREFIXES = ("transformer_blocks.", "single_transformer_blocks.")
+_FLUX_PREFIXES = ("double_blocks.", "single_blocks.")
 
 
 def _lazy(module: str, *attrs: str) -> Callable[..., Any]:
@@ -484,6 +485,10 @@ def _is_krea2_state_dict(sd: dict[str, torch.Tensor]) -> bool:
 
 def _is_flux3_state_dict(sd: dict[str, torch.Tensor]) -> bool:
     return "single_stream_modulations.txt.lin.weight" in sd or "content_mode_blocks.image.0.attn_out.weight" in sd
+
+
+def _is_flux2_state_dict(sd: dict[str, torch.Tensor]) -> bool:
+    return "double_stream_modulation_img.lin.weight" in sd
 
 
 def _is_qwen21_state_dict(sd: dict[str, torch.Tensor]) -> bool:
@@ -638,14 +643,19 @@ for _cap in (
     ),
     DiTCapability(
         name="flux2",
-        dit_cls_name="Flux2Transformer2DModel (Diffusers layout)",
+        dit_cls_name="Flux2Transformer2DModel",
         model_type_name="Flux2Transformer2DModel (Diffusers layout)",
         engine_label="FLUX.2",
+        matches_state_dict=_is_flux2_state_dict,
+        block_linear_filter=_wfilter(_FLUX_PREFIXES, exclude=".norm."),
+        fp8_rowwise=True,
+        int8_convrot_filter=_wfilter(_FLUX_PREFIXES),
         **_diffusers("backend.nn.flux2_diffusers", "flux2", "flux-2/diffusers", single_prefix="flux2"),
         **_FLUX_SPECTRUM,
         capabilities=frozenset({"multi_reference", "distilled_cfg1", "spectrum"}),
         preset_arch="klein",
         max_references=4,
+        quant_formats=_DIT_QUANTS,
     ),
 ):
     register_dit_capability(_cap)
