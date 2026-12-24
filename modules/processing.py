@@ -460,10 +460,15 @@ class StableDiffusionProcessing:
     def cached_params(self, required_prompts: list[str], steps: int, extra_network_data: dict, hires_steps: int | None):
         """Returns parameters that invalidate the cond cache if changed"""
 
+        # Remi: Hires. fix encoded every prompt a second time. The step counts only matter to a scheduled
+        # prompt ("[a:b:0.5]"); SDXL's conds hold the pass's size, an edit model's its fitted references
+        model = getattr(self, "sd_model", None)
+        per_pass = any("[" in prompt for prompt in required_prompts) or getattr(model, "is_sdxl", False) or bool(getattr(model, "ref_latents", None)) or bool(args.dynamic_args.ref_latents)
+
         return (
             required_prompts,
-            steps,
-            hires_steps,
+            (steps, hires_steps) if per_pass else None,
+            getattr(required_prompts, "distilled_cfg_scale", None),
             extra_network_data,
             self.width,
             self.height,
