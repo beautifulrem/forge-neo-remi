@@ -433,3 +433,39 @@ def test_model_patcher_load_and_unpatch_detach_prefetch():
         patcher.load(device_to=torch.device("cpu"), lowvram_model_memory=1, full_load=False)
     assert len(seen_offloaded_counts) == 2
     assert seen_offloaded_counts[0] > 0 and seen_offloaded_counts[1] == seen_offloaded_counts[0]
+
+
+def test_load_reserves_two_block_slabs_and_attaches():
+    from backend import operations
+    from backend.patcher.base import ModelPatcher
+
+    with operations.using_forge_operations(dtype=torch.float32, manual_cast_enabled=True):
+        model = _DummyDiT(n_blocks=12, dim=512).eval()
+    for block in model.blocks:
+        block.norm = nn.Identity()  # small weights stay resident, which only shows on a GPU
+    for p in model.parameters():
+        nn.init.normal_(p, std=0.02)
+    model.__dict__.update(model_lowvram=False, lowvram_patch_counter=0, model_loaded_weight_memory=0, model_offload_buffer_memory=0, current_weight_patches_uuid=None)
+    x = torch.randn(1, 4, 512)
+    with torch.inference_mode():
+        expected = model(x)
+    size = sum(p.numel() * p.element_size() for p in model.parameters())
+    budget = size // 4
+    patcher = ModelPatcher(model, load_device=torch.device("cpu"), offload_device=torch.device("cpu"))
+
+    with patch("backend.patcher.base.memory_management.is_device_cuda", return_value=True):
+        for _ in range(2):  # a second load finds the first one's pinned weights and streamed modules
+            patcher.load(device_to=torch.device("cpu"), lowvram_model_memory=budget)
+            ctrl = getattr(model, bp._ATTR_CONTROLLER, None)
+            assert ctrl is not None and ctrl.num_offloaded_blocks == 12
+            assert ctrl.gpu_slab_bytes <= model.model_offload_buffer_memory
+            assert model.model_loaded_weight_memory + model.model_offload_buffer_memory <= budget
+            with torch.inference_mode():
+                assert torch.equal(model(x), expected)
+
+        # nothing to prefetch when the model fits, or when a LoRA patches every block
+        loading = sorted(patcher._load_list(), key=lambda entry: entry[:2], reverse=True)
+        assert patcher._block_prefetch_reserve(torch.device("cpu"), loading, 4 * size) == 0
+        patcher.patches = {f"blocks.{i}.fc1.weight": [] for i in range(12)}
+        assert patcher._block_prefetch_reserve(torch.device("cpu"), loading, budget) == 0
+    patcher.unpatch_model(unpatch_weights=True)

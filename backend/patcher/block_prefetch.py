@@ -33,7 +33,7 @@ from backend import memory_management
 
 logger = logging.getLogger("BlockPrefetch")
 
-_ALIGN_BYTES = 256
+ALIGN_BYTES = 256
 _ATTR_CONTROLLER = "_remi_block_prefetch_controller"
 _ORPHANED_UNPINS: list[torch.Tensor] = []
 
@@ -51,7 +51,7 @@ def block_prefetch_enabled() -> bool:
 
 
 def _align_up(n: int) -> int:
-    return (n + (_ALIGN_BYTES - 1)) & ~(_ALIGN_BYTES - 1)
+    return (n + (ALIGN_BYTES - 1)) & ~(ALIGN_BYTES - 1)
 
 
 def unwrap_diffusion_model(model: nn.Module) -> nn.Module:
@@ -161,6 +161,10 @@ def _has_active_weight_patch(block: nn.Module) -> bool:
 
 def _is_packable_tensor(data: torch.Tensor) -> bool:
     return type(data) is torch.Tensor and data.is_floating_point() and not data.is_meta and not data.is_sparse
+
+
+def is_packable_block(block: nn.Module, excluded_param_ids: set[int]) -> bool:
+    return not _has_active_weight_patch(block) and all(id(p) not in excluded_param_ids and _is_packable_tensor(p.data) for p in block.parameters())
 
 
 def _find_aliased_ptrs(model: nn.Module) -> set[int]:
