@@ -315,19 +315,31 @@ def fast_forward_anima(dit, predictor, sigma, input_x, feature):
     return predictor.calculate_denoised(sigma, model_output.float(), input_x)
 
 
-def _fast_forward_head(method_name: str):
-    def _forward(dit, predictor, sigma, input_x, feature):
+def _fast_forward_head(method_name: str, *, cond_keys: tuple[str, ...] = ()):
+    if not cond_keys:
+        def _forward(dit, predictor, sigma, input_x, feature):
+            internal_timestep = predictor.timestep(sigma).float()
+            model_output = getattr(dit, method_name)(feature, internal_timestep, tuple(input_x.shape))
+            return predictor.calculate_denoised(sigma, model_output.float(), input_x)
+
+        return _forward
+
+    def _forward_cond(dit, predictor, sigma, input_x, feature, cond=None):
         internal_timestep = predictor.timestep(sigma).float()
-        model_output = getattr(dit, method_name)(feature, internal_timestep, tuple(input_x.shape))
+        extra = {k: cond.get(k) for k in cond_keys} if isinstance(cond, Mapping) else {}
+        model_output = getattr(dit, method_name)(feature, internal_timestep, tuple(input_x.shape), **extra)
         return predictor.calculate_denoised(sigma, model_output.float(), input_x)
 
-    return _forward
+    return _forward_cond
 
 
 fast_forward_moss = _fast_forward_head("compute_video_head")
 fast_forward_krea2 = _fast_forward_head("compute_last")
 fast_forward_flux3 = _fast_forward_head("compute_final")
 fast_forward_qwen21 = fast_forward_flux3
+fast_forward_flux = _fast_forward_head("compute_flux_final", cond_keys=("y", "guidance"))
+fast_forward_qwen = _fast_forward_head("compute_qwen_final", cond_keys=("guidance",))
+_FLUX_SPECTRUM = {"spectrum_required_attrs": ("flux_final_input", "final_layer", "time_in", "compute_flux_final"), "spectrum_capture_attr": "flux_final_input", "spectrum_fast_forward": fast_forward_flux}
 
 
 def match_spectrum_capability(dit) -> DiTCapability | None:
@@ -619,6 +631,9 @@ for _cap in (
         model_type_name="QwenImageTransformer2DModel (Diffusers layout)",
         engine_label="Qwen-Image",
         **_diffusers("backend.nn.qwen_image_diffusers", "qwen_image", "qwen-image/diffusers"),
+        spectrum_required_attrs=("qwen_final_input", "norm_out", "proj_out", "time_text_embed", "compute_qwen_final"),
+        spectrum_capture_attr="qwen_final_input",
+        spectrum_fast_forward=fast_forward_qwen,
         lora_key_map=_lazy("backend.nn.anima_diffusers", "dit_lora_key_map"),
     ),
     DiTCapability(
@@ -627,7 +642,8 @@ for _cap in (
         model_type_name="Flux2Transformer2DModel (Diffusers layout)",
         engine_label="FLUX.2",
         **_diffusers("backend.nn.flux2_diffusers", "flux2", "flux-2/diffusers", single_prefix="flux2"),
-        capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
+        **_FLUX_SPECTRUM,
+        capabilities=frozenset({"multi_reference", "distilled_cfg1", "spectrum"}),
         preset_arch="klein",
         max_references=4,
     ),
@@ -759,7 +775,14 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
     )
     aux = (
         DiTCapability(name="flux1_tools", dit_cls_name="Flux1ToolsAdvice", model_type_name="Flux1ToolsAdvice", engine_label="FLUX.1 Tools", workflow_advice=flux_tools_workflow_advice),
-        DiTCapability(name="flux1_diffusers", dit_cls_name="FluxTransformer2DModel (Diffusers layout)", model_type_name="FluxTransformer2DModel (Diffusers layout)", engine_label="FLUX.1", **_diffusers("backend.nn.flux1_diffusers", "flux1", "flux-1/diffusers")),
+        DiTCapability(
+            name="flux1_diffusers",
+            dit_cls_name="FluxTransformer2DModel (Diffusers layout)",
+            model_type_name="FluxTransformer2DModel (Diffusers layout)",
+            engine_label="FLUX.1",
+            **_diffusers("backend.nn.flux1_diffusers", "flux1", "flux-1/diffusers"),
+            **_FLUX_SPECTRUM,
+        ),
     )
     for cap in (*primary, *aux):
         register_dit_capability(cap)

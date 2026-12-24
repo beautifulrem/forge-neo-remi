@@ -1,6 +1,7 @@
 # https://github.com/comfyanonymous/ComfyUI/blob/v0.3.64/comfy/ldm/qwen_image/model.py
 # Reference: https://github.com/QwenLM/Qwen-Image
 
+from collections import OrderedDict
 import math
 from typing import Optional, Tuple
 
@@ -11,7 +12,15 @@ from einops import repeat
 
 from backend.args import dynamic_args
 from backend.attention import attention_function
+from backend.nn._cache import (
+    ROPE_CACHE_MAX as _ROPE_CACHE_MAX,
+    ContextSnapshotCache,
+    cached_txt_embed,
+    lru_get,
+    lru_put,
+)
 from backend.nn.flux import EmbedND
+from backend.quant_ops import ck
 from backend.utils import pad_to_patch_size
 
 TIMESTEP_ZERO = "index_timestep_zero"
@@ -226,6 +235,7 @@ class Attention(nn.Module):
         encoder_hidden_states_mask: torch.FloatTensor = None,
         attention_mask: Optional[torch.FloatTensor] = None,
         image_rotary_emb: Optional[torch.Tensor] = None,
+        transformer_options: dict | None = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         seq_txt = encoder_hidden_states.shape[1]
 
@@ -245,15 +255,21 @@ class Attention(nn.Module):
         joint_query = torch.cat([txt_query, img_query], dim=1)
         joint_key = torch.cat([txt_key, img_key], dim=1)
         joint_value = torch.cat([txt_value, img_value], dim=1)
+        del img_query, img_key, img_value, txt_query, txt_key, txt_value
 
-        joint_query = apply_rotary_emb(joint_query, image_rotary_emb)
-        joint_key = apply_rotary_emb(joint_key, image_rotary_emb)
+        if image_rotary_emb is not None and joint_query.shape[1] > 0:
+            joint_query, joint_key = ck.apply_rope(joint_query, joint_key, image_rotary_emb)
 
-        joint_query = joint_query.flatten(start_dim=2)
-        joint_key = joint_key.flatten(start_dim=2)
-        joint_value = joint_value.flatten(start_dim=2)
-
-        joint_hidden_states = attention_function(joint_query, joint_key, joint_value, self.heads, attention_mask)
+        joint_hidden_states = attention_function(
+            joint_query.transpose(1, 2),
+            joint_key.transpose(1, 2),
+            joint_value.transpose(1, 2),
+            self.heads,
+            attention_mask,
+            skip_reshape=True,
+            transformer_options=transformer_options or {},
+        )
+        del joint_query, joint_key, joint_value
 
         txt_attn_output = joint_hidden_states[:, :seq_txt, :]
         img_attn_output = joint_hidden_states[:, seq_txt:, :]
@@ -322,6 +338,7 @@ class QwenImageTransformerBlock(nn.Module):
         temb: torch.Tensor,
         image_rotary_emb: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
         timestep_zero_index: Optional[int] = None,
+        transformer_options: dict | None = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         img_mod_params = self.img_mod(temb)
         if timestep_zero_index is not None:
@@ -330,31 +347,32 @@ class QwenImageTransformerBlock(nn.Module):
         img_mod1, img_mod2 = img_mod_params.chunk(2, dim=-1)
         txt_mod1, txt_mod2 = txt_mod_params.chunk(2, dim=-1)
 
-        img_normed = self.img_norm1(hidden_states)
-        img_modulated, img_gate1 = self._modulate(img_normed, img_mod1, timestep_zero_index)
-        txt_normed = self.txt_norm1(encoder_hidden_states)
-        txt_modulated, txt_gate1 = self._modulate(txt_normed, txt_mod1)
+        img_modulated, img_gate1 = self._modulate(self.img_norm1(hidden_states), img_mod1, timestep_zero_index)
+        txt_modulated, txt_gate1 = self._modulate(self.txt_norm1(encoder_hidden_states), txt_mod1)
 
         img_attn_output, txt_attn_output = self.attn(
             hidden_states=img_modulated,
             encoder_hidden_states=txt_modulated,
             encoder_hidden_states_mask=encoder_hidden_states_mask,
             image_rotary_emb=image_rotary_emb,
+            transformer_options=transformer_options,
         )
+        del img_modulated, txt_modulated
 
         if timestep_zero_index is None:
             hidden_states = hidden_states + img_gate1 * img_attn_output
         else:
             hidden_states = self._apply_gate(img_attn_output, hidden_states, img_gate1, timestep_zero_index)
         encoder_hidden_states = encoder_hidden_states + txt_gate1 * txt_attn_output
+        del img_attn_output, txt_attn_output
 
-        img_normed2 = self.img_norm2(hidden_states)
-        img_modulated2, img_gate2 = self._modulate(img_normed2, img_mod2, timestep_zero_index)
+        img_modulated2, img_gate2 = self._modulate(self.img_norm2(hidden_states), img_mod2, timestep_zero_index)
         hidden_states = self._apply_gate(self.img_mlp(img_modulated2), hidden_states, img_gate2, timestep_zero_index)
+        del img_modulated2
 
-        txt_normed2 = self.txt_norm2(encoder_hidden_states)
-        txt_modulated2, txt_gate2 = self._modulate(txt_normed2, txt_mod2)
+        txt_modulated2, txt_gate2 = self._modulate(self.txt_norm2(encoder_hidden_states), txt_mod2)
         encoder_hidden_states = torch.addcmul(encoder_hidden_states, txt_gate2, self.txt_mlp(txt_modulated2))
+        del txt_modulated2
 
         return encoder_hidden_states, hidden_states
 
@@ -369,8 +387,7 @@ class LastLayer(nn.Module):
     def forward(self, x: torch.Tensor, conditioning_embedding: torch.Tensor) -> torch.Tensor:
         emb = self.linear(self.silu(conditioning_embedding))
         scale, shift = torch.chunk(emb, 2, dim=1)
-        x = torch.addcmul(shift[:, None, :], self.norm(x), (1 + scale)[:, None, :])
-        return x
+        return torch.addcmul(shift[:, None, :], self.norm(x), (1 + scale)[:, None, :])
 
 
 class QwenImageTransformer2DModel(nn.Module):
@@ -412,8 +429,76 @@ class QwenImageTransformer2DModel(nn.Module):
             self.register_buffer(TIMESTEP_ZERO_MARKER, torch.tensor([]))
 
         if final_layer:
+            self.qwen_final_input = nn.Identity()  # Spectrum/TeaCache pre-head capture seam (0 params)
             self.norm_out = LastLayer(self.inner_dim, self.inner_dim)
             self.proj_out = nn.Linear(self.inner_dim, patch_size * patch_size * self.out_channels, bias=True)
+
+        self._rope_cache: OrderedDict = OrderedDict()
+        self._txt_cache = ContextSnapshotCache(max_entries=4)
+
+    def clear_caches(self) -> None:
+        """Free cross-step RoPE and projected text caches."""
+
+        if (rope := getattr(self, "_rope_cache", None)) is not None:
+            rope.clear()
+        if (txt := getattr(self, "_txt_cache", None)) is not None:
+            txt.clear()
+
+    def _apply(self, fn, recurse=True):
+        self.clear_caches()
+        return super()._apply(fn, recurse=recurse)
+
+    def _embed_txt(self, context: torch.Tensor, transformer_options: dict) -> torch.Tensor:
+        return cached_txt_embed(self._txt_cache, context, (self.txt_norm, self.txt_in), lambda c: self.txt_in(self.txt_norm(c)), transformer_options)
+
+    def _cached_rope(
+        self,
+        x: torch.Tensor,
+        img_ids: torch.Tensor,
+        txt_len: int,
+        txt_start: int,
+        timestep_zero_index: int | None,
+        ref_method: str | None = None,
+    ) -> torch.Tensor:
+        ref_shapes = tuple((int(r.shape[-2]), int(r.shape[-1])) for r in (dynamic_args.ref_latents or ()))
+        rope_key = (x.shape[0], tuple(x.shape[-2:]), txt_len, ref_shapes, ref_method if ref_shapes else None, txt_start, timestep_zero_index, x.device, x.dtype)
+        if (cached_rope := lru_get(self._rope_cache, rope_key)) is not None:
+            return cached_rope
+        txt_ids = torch.arange(txt_start, txt_start + txt_len, device=x.device).reshape(1, -1, 1).repeat(x.shape[0], 1, 3)
+        rope = self.pe_embedder(torch.cat((txt_ids, img_ids), dim=1)).squeeze(1).unsqueeze(2).to(x.dtype)
+        return lru_put(self._rope_cache, rope_key, rope, _ROPE_CACHE_MAX)
+
+    def compute_qwen_final(
+        self,
+        feature: torch.Tensor,
+        timestep: torch.Tensor,
+        input_shape: tuple[int, ...],
+        *,
+        guidance: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Run timestep embedding + ``norm_out`` + ``proj_out`` + unpatchify on a cached/forecast pre-head feature."""
+
+        bs = feature.shape[0]
+        h_orig, w_orig = int(input_shape[-2]), int(input_shape[-1])
+        t_orig = int(input_shape[2]) if len(input_shape) >= 5 else 1
+        p = self.patch_size
+        h_pad = ((h_orig + p - 1) // p) * p
+        w_pad = ((w_orig + p - 1) // p) * p
+        t_in = timestep.reshape(-1)
+        if t_in.shape[0] == 1 and bs > 1:
+            t_in = t_in.expand(bs)
+        if guidance is not None:
+            g_in = guidance.to(device=feature.device, dtype=feature.dtype).reshape(-1)
+            if g_in.shape[0] == 1 and bs > 1:
+                g_in = g_in.expand(bs)
+            temb = self.time_text_embed(t_in, g_in * 1000, feature)
+        else:
+            temb = self.time_text_embed(t_in, feature)
+        hidden = self.proj_out(self.norm_out(feature, temb))
+        hidden = hidden.view(bs, h_pad // p, w_pad // p, self.out_channels, p, p)
+        hidden = hidden.permute(0, 3, 1, 4, 2, 5).reshape(bs, self.out_channels, t_orig, h_pad, w_pad)
+        out = hidden[:, :, :, :h_orig, :w_orig]
+        return out if len(input_shape) >= 5 else out.squeeze(2)
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         if self.default_ref_method == TIMESTEP_ZERO:
@@ -503,33 +588,35 @@ class QwenImageTransformer2DModel(nn.Module):
         num_embeds = hidden_states.shape[1]
 
         hidden_states, img_ids, timestep, timestep_zero_index, txt_start = self.embed_references(x, hidden_states, img_ids, timestep, kwargs)
-        txt_ids = torch.arange(txt_start, txt_start + context.shape[1], device=x.device).reshape(1, -1, 1).repeat(x.shape[0], 1, 3)
-        ids = torch.cat((txt_ids, img_ids), dim=1)
-        image_rotary_emb = self.pe_embedder(ids).squeeze(1).unsqueeze(2).to(x.dtype)
-        del ids, txt_ids, img_ids
+        ref_method = (kwargs.get("ref_latents_method") or resolve_ref_method(self.default_ref_method)) if dynamic_args.ref_latents else None
+        image_rotary_emb = self._cached_rope(x, img_ids, context.shape[1], txt_start, timestep_zero_index, ref_method=ref_method)
+        del img_ids
 
         hidden_states = self.img_in(hidden_states)
-        encoder_hidden_states = self.txt_norm(encoder_hidden_states)
-        encoder_hidden_states = self.txt_in(encoder_hidden_states)
+        encoder_hidden_states = self._embed_txt(encoder_hidden_states, transformer_options)
 
         if guidance is not None:
             guidance = guidance * 1000
 
         temb = self.time_text_embed(timestep, hidden_states) if guidance is None else self.time_text_embed(timestep, guidance, hidden_states)
 
-        patches_replace = transformer_options.get("patches_replace", {})
-        patches = transformer_options.get("patches", {})
+        opts = dict(transformer_options) if isinstance(transformer_options, dict) else {}
+        patches_replace = opts.get("patches_replace", {})
+        patches = opts.get("patches", {})
         blocks_replace = patches_replace.get("dit", {})
+        opts["total_blocks"] = len(self.transformer_blocks)
+        opts["block_type"] = "double"
 
         for i, block in enumerate(self.transformer_blocks):
+            opts["block_index"] = i
             if ("double_block", i) in blocks_replace:
 
                 def block_wrap(args):
                     out = {}
-                    out["txt"], out["img"] = block(hidden_states=args["img"], encoder_hidden_states=args["txt"], encoder_hidden_states_mask=encoder_hidden_states_mask, temb=args["vec"], image_rotary_emb=args["pe"], timestep_zero_index=timestep_zero_index)
+                    out["txt"], out["img"] = block(hidden_states=args["img"], encoder_hidden_states=args["txt"], encoder_hidden_states_mask=encoder_hidden_states_mask, temb=args["vec"], image_rotary_emb=args["pe"], timestep_zero_index=timestep_zero_index, transformer_options=args.get("transformer_options"))
                     return out
 
-                out = blocks_replace[("double_block", i)]({"img": hidden_states, "txt": encoder_hidden_states, "vec": temb, "pe": image_rotary_emb}, {"original_block": block_wrap})
+                out = blocks_replace[("double_block", i)]({"img": hidden_states, "txt": encoder_hidden_states, "vec": temb, "pe": image_rotary_emb, "transformer_options": opts}, {"original_block": block_wrap})
                 hidden_states = out["img"]
                 encoder_hidden_states = out["txt"]
             else:
@@ -540,6 +627,7 @@ class QwenImageTransformer2DModel(nn.Module):
                     temb=temb,
                     image_rotary_emb=image_rotary_emb,
                     timestep_zero_index=timestep_zero_index,
+                    transformer_options=opts,
                 )
 
             if "double_block" in patches:
@@ -558,9 +646,10 @@ class QwenImageTransformer2DModel(nn.Module):
         if timestep_zero_index is not None:
             temb = temb.chunk(2, dim=0)[0]
 
+        hidden_states = self.qwen_final_input(hidden_states[:, :num_embeds])
         hidden_states = self.norm_out(hidden_states, temb)
         hidden_states = self.proj_out(hidden_states)
 
-        hidden_states = hidden_states[:, :num_embeds].view(orig_shape[0], orig_shape[-2] // 2, orig_shape[-1] // 2, orig_shape[1], 2, 2)
+        hidden_states = hidden_states.view(orig_shape[0], orig_shape[-2] // 2, orig_shape[-1] // 2, orig_shape[1], 2, 2)
         hidden_states = hidden_states.permute(0, 3, 1, 4, 2, 5)
         return hidden_states.reshape(orig_shape)[:, :, :, : x.shape[-2], : x.shape[-1]]

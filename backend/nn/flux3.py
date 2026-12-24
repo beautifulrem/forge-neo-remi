@@ -384,19 +384,23 @@ class Flux3(nn.Module):
         joint = torch.cat([tokens for tokens, _ in parts], dim=1)
         del img, parts
 
-        blocks_replace = transformer_options.get("patches_replace", {}).get("dit", {}) if isinstance(transformer_options, dict) else {}
+        opts = dict(transformer_options) if isinstance(transformer_options, dict) else {}
+        blocks_replace = opts.get("patches_replace", {}).get("dit", {})
+        opts["total_blocks"] = len(self.single_blocks)
+        opts["block_type"] = "single"
         for i, block in enumerate(self.single_blocks):
+            opts["block_index"] = i
             if ("single_block", i) in blocks_replace:
 
                 def block_wrap(args, _block=block):
                     return {"img": _block(args["img"], args["spans"], args["pe"], args["transformer_options"])}
 
                 joint = blocks_replace[("single_block", i)](
-                    {"img": joint, "spans": spans, "vec": vec_img, "pe": pe, "transformer_options": transformer_options},
+                    {"img": joint, "spans": spans, "vec": vec_img, "pe": pe, "transformer_options": opts},
                     {"original_block": block_wrap},
                 )["img"]
             else:
-                joint = block(joint, spans, pe, transformer_options)
+                joint = block(joint, spans, pe, opts)
 
         feature = self.final_input(joint[:, :n_img])
         out = self.final_layer["image"](feature, vec_img)
