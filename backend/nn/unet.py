@@ -334,6 +334,7 @@ class SpatialTransformer(nn.Module):
         x = rearrange(x, "b c h w -> b (h w) c").contiguous()
         if self.use_linear:
             x = self.proj_in(x)
+        transformer_options["total_blocks"] = len(self.transformer_blocks)
         for i, block in enumerate(self.transformer_blocks):
             transformer_options["block_index"] = i
             x = block(x, context=context[i], transformer_options=transformer_options)

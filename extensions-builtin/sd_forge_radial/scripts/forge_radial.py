@@ -29,9 +29,10 @@ MIN_SKIPPED_TOKENS = 10_000
 logger = logging.getLogger("RadialAttn")
 setup_logger(logger)
 
-if not RADIAL_ENABLE and torch.cuda.is_available():
-    # the panel is hidden: say why, once, where the user can see it
-    logger.info(f"RadialAttention is hidden: its kernel package spas_sage_attn (SpargeAttn) does not load ({UNAVAILABLE_REASON}); launch once with --sparge to install it")
+if UNAVAILABLE_REASON and torch.cuda.is_available():
+    # say once, where the user can see it, why the panel is hidden or slower than it can be
+    state = "runs on the built-in Triton kernel" if RADIAL_ENABLE else "is hidden"
+    logger.info(f"RadialAttention {state}: its kernel package spas_sage_attn (SpargeAttn) does not load ({UNAVAILABLE_REASON}); launch once with --sparge to install it")
 
 
 def get_radial_attn_func(video_token_num, num_frame, block_size, decay_factor, allow_compile):

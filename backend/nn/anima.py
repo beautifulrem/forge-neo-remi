@@ -881,6 +881,7 @@ class Anima(nn.Module):
         cache_obj = getattr(self, "_ca_kv_cache", None)
         ca_kv_cache = None if (cache_obj is None or torch.compiler.is_compiling()) else cache_obj.begin_forward(self, crossattn_emb, transformer_options, has_semantic=has_semantic)
         with _anima_kv_cache.activate_cache(ca_kv_cache, crossattn_emb):
+            transformer_options["total_blocks"] = len(self.blocks)
             for block_index, block in enumerate(self.blocks):
                 # Like Flux / Wan / UNet: lets attention overrides act per block
                 # (e.g. Sparse Attention's "Dense Blocks").

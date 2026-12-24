@@ -7,6 +7,8 @@ from functools import lru_cache
 import torch
 from einops import rearrange, repeat
 
+from backend.nn._triton_sparse_attn import block_sparse_attention, triton_sparse_available
+
 RADIAL_ENABLE = True
 # why the panel is hidden (None: shown): the import error of the kernel package
 UNAVAILABLE_REASON = None
@@ -14,7 +16,7 @@ UNAVAILABLE_REASON = None
 try:
     from spas_sage_attn import block_sparse_sage2_attn_cuda
 except ImportError as e:
-    RADIAL_ENABLE = False
+    RADIAL_ENABLE = triton_sparse_available()  # the built-in kernel runs the same mask; plain PyTorch would be 7x slower than dense
     UNAVAILABLE_REASON = f"{type(e).__name__}: {e}"
     block_sparse_sage2_attn_cuda = None
 
@@ -228,6 +230,14 @@ def SpargeSageAttnBackend(query, key, value, mask_map=None, video_mask=None, pre
     return output
 
 
+def BuiltinRadialBackend(query, key, value, video_mask, block_size=128):
+    """The same mask on the built-in Triton kernel."""
+    q, k, v = (rearrange(t.unsqueeze(0), "b s h d -> b h s d") for t in (query, key, value))
+    blocks = -(-q.shape[2] // 64)
+    mask = video_mask.repeat_interleave(block_size // 64, dim=0).repeat_interleave(block_size // 64, dim=1)[:blocks, :blocks]
+    return rearrange(block_sparse_attention(q, k, v, mask), "b h s d -> s (b h) d", b=1)
+
+
 def RadialAttention(
     query,
     key,
@@ -240,6 +250,8 @@ def RadialAttention(
     assert mask_map is not None
     assert query.shape[0] == mask_map.video_token_num, "one video: (tokens, heads, head_dim)"
     video_mask = query_log_mask(mask_map.video_token_num, mask_map.num_frame, (mask_grid(mask_map.video_token_num),), query.device, "radial", block_size=block_size, decay_factor=decay_factor, model_type=model_type)
+    if block_sparse_sage2_attn_cuda is None:
+        return BuiltinRadialBackend(query, key, value, video_mask, block_size=block_size)
     return SpargeSageAttnBackend(query, key, value, mask_map, video_mask, None, block_size=block_size)
 
 

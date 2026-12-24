@@ -10,6 +10,8 @@ if TYPE_CHECKING:
 import torch
 
 from backend.logging import setup_logger
+from backend.nn._cache import _data_ptr, tensor_version
+from backend.nn._triton_sparse_attn import cuda_sparse_available, triton_dynamic_sparse_attention
 from backend.quant_ops import ck
 from modules import scripts
 from remi import ui
@@ -37,6 +39,36 @@ class SparseAttnPatch:
         self.verbose = verbose
 
         self._logged: set[str] = set()
+        self._sigma_ref: torch.Tensor | None = None
+        self._sigma_key: tuple[int, int] | None = None
+        self._sigma_val: float | None = None
+        self._in_call: bool = False
+        self._call_sigma_val: float | None = None
+
+    def begin_call(self) -> None:
+        self._in_call = True
+        self._call_sigma_val = None
+
+    def end_call(self) -> None:
+        self._in_call = False
+        self._call_sigma_val = None
+
+    def _read_sigma(self, sigmas: torch.Tensor) -> float:
+        ver = tensor_version(sigmas)
+        if ver >= 0:
+            key = (_data_ptr(sigmas), ver)
+            if sigmas is self._sigma_ref and key == self._sigma_key and self._sigma_val is not None:
+                return self._sigma_val
+            val = float(sigmas[0])
+            self._sigma_ref = sigmas
+            self._sigma_key = key
+            self._sigma_val = val
+            return val
+        if self._in_call:
+            if self._call_sigma_val is None:
+                self._call_sigma_val = float(sigmas[0])
+            return self._call_sigma_val
+        return float(sigmas[0])
 
     def log_once(self, key: str, message: str, *, always: bool = False):
         """Log ``message`` once per ``key``: with "Verbose", or ``always`` (a warning)."""
@@ -46,7 +78,7 @@ class SparseAttnPatch:
 
     def dense_reason(self, transformer_options: dict, tokens: int, block_index: int) -> str | None:
         if (sigmas := transformer_options.get("sigmas")) is not None:
-            sigma = float(sigmas[0])
+            sigma = self._read_sigma(sigmas)
             if sigma > self.sigma_start or sigma < self.sigma_end:
                 return 'sigma outside the "Timestep Range"'
         if tokens < self.min_tokens:
@@ -79,6 +111,16 @@ class SparseAttnPatch:
         return None
 
 
+def _has_ck_sol_attn(device) -> bool:
+    dev = torch.device(device)
+    if dev.type != "cuda":
+        return False
+    try:
+        return bool(ck.sol_attn_is_available(dev))
+    except Exception:
+        return False
+
+
 def unavailable_reason(device) -> str | None:
     """Why the fused Sol-Attn kernels cannot run on ``device`` (None: they
     can). Checked once per sampling pass: elsewhere the run uses
@@ -87,11 +129,7 @@ def unavailable_reason(device) -> str | None:
     device = torch.device(device)
     if device.type != "cuda":
         return "CUDA device is required"
-    try:
-        available = ck.sol_attn_is_available(device)
-    except Exception:
-        available = False
-    if not available:
+    if not _has_ck_sol_attn(device) and not cuda_sparse_available(device):
         return "sol_attn is not available for this GPU"
     return None
 
@@ -208,7 +246,9 @@ INFOTEXT_PREFIX = "Sparse attention"
 # What unavailable_reason() decides, said before a run instead of after it
 REQUIREMENT_NOTE = (
     "**Faster on supported GPUs only:** the fused Comfy Kitchen Sol-Attn kernels need an NVIDIA GPU of compute capability "
-    "8.0 or newer (RTX 30 series and later) or an AMD GPU with matrix cores (ROCm). Elsewhere (Apple Silicon (MPS), the "
+    "8.0 or newer (RTX 30 series and later) or an AMD GPU with matrix cores (ROCm). RTX 20 series cards and SDXL run a "
+    "built-in block-sparse attention instead: it skips the key blocks Sol-Attn would average, so the image moves further from "
+    "the dense one (1536\u00b2 on a T4: SDXL 70 to 65 s, Z-Image 77 to 67 s; almost no gain at 1024\u00b2). Elsewhere (Apple Silicon (MPS), the "
     "CPU, older GPUs) the run uses Comfy Kitchen's reference implementation of the same algorithm: the same sparse-attention "
     "image (up to the kernels' rounding), but slower than regular attention, and the job says so."
 )
@@ -221,13 +261,44 @@ DEFAULTS_NOTE = (
 )
 
 
+def _can_use_triton_sparse(qs: torch.Tensor, ks: torch.Tensor, vs: torch.Tensor, dim_head: int) -> bool:
+    return (
+        dim_head in (64, 128)
+        and qs.device.type == "cuda"
+        and qs.shape == ks.shape == vs.shape
+        and qs.dtype == ks.dtype == vs.dtype
+        and qs.dtype in (torch.float16, torch.bfloat16, torch.float32)
+        and cuda_sparse_available(qs.device)
+    )
+
+
+def _run_sparse_backend(patch: "SparseAttnPatch", qs: torch.Tensor, ks: torch.Tensor, vs: torch.Tensor, dim_head: int, q_dtype: torch.dtype, scale) -> torch.Tensor | None:
+    reason = patch.ineligible(qs, ks, vs, dim_head, patch.fused)
+    if reason is not None:
+        if patch.fused and not patch.topk_ratio and _can_use_triton_sparse(qs, ks, vs, dim_head):
+            out = triton_dynamic_sparse_attention(qs.transpose(1, 2), ks.transpose(1, 2), vs.transpose(1, 2), tau=patch.tau, scale=scale, extra_tokens=patch.extra_tokens).transpose(1, 2)
+            patch.log_once(("sparse", tuple(qs.shape)), "sparse: built-in block-sparse")
+            return out
+        patch.log_once(("ineligible", tuple(qs.shape), reason), f"dense: {reason}")
+        return None
+    if patch.fused:
+        if q_dtype == torch.float32:
+            qs, ks, vs = (t.to(dtype=torch.bfloat16) for t in (qs, ks, vs))
+        out = ck.sol_attn(qs, ks, vs, tau=patch.tau, scale=scale, token_aug=patch.extra_tokens, topk_ratio=patch.topk_ratio, key_order_from=0 if patch.topk_ratio else None).to(q_dtype)
+        patch.log_once(("sparse", tuple(qs.shape)), f"sparse: {SPARK_ATTN if patch.topk_ratio else SOL_ATTN}")
+        return out
+    try:
+        out = reference_sol_attn(qs, ks, vs, tau=patch.tau, scale=scale)
+    except RuntimeError as error:
+        patch.log_once(("reference failed", tuple(qs.shape)), f"dense: the reference sparse attention failed for {tuple(qs.shape)}: {error}", always=True)
+        return None
+    patch.log_once(("sparse", tuple(qs.shape)), f"sparse: {SOL_ATTN} (reference)")
+    return out
+
+
 def make_attention_override(patch: "SparseAttnPatch", prev_attn: Callable) -> Callable:
 
     def override(func: Callable, q, k, v, heads, mask=None, *rest, **kwargs):
-        # backend.attention's functions take (q, k, v, heads, mask=None, ...) and
-        # some models pass the mask positionally (Lumina / Z-Image:
-        # attention(q, k, v, heads, x_mask, skip_reshape=True, ...)), even as None
-
         def dense():
             if rest:
                 args, extra = (q, k, v, heads, mask, *rest), kwargs
@@ -254,27 +325,10 @@ def make_attention_override(patch: "SparseAttnPatch", prev_attn: Callable) -> Ca
             dim_head //= heads
             qs, ks, vs = (t.view(b, -1, heads, dim_head) for t in (q, k, v))
 
-        reason = patch.ineligible(qs, ks, vs, dim_head, patch.fused)
-        if reason is not None:
-            patch.log_once(("ineligible", tuple(qs.shape), reason), f"dense: {reason}")
+        out = _run_sparse_backend(patch, qs, ks, vs, dim_head, q.dtype, kwargs.get("scale"))
+        if out is None:
             return dense()
-
-        if patch.fused:
-            if q.dtype == torch.float32:
-                qs, ks, vs = (t.to(dtype=torch.bfloat16) for t in (qs, ks, vs))
-            out = ck.sol_attn(qs, ks, vs, tau=patch.tau, scale=kwargs.get("scale"), token_aug=patch.extra_tokens, topk_ratio=patch.topk_ratio, key_order_from=0 if patch.topk_ratio else None).to(q.dtype)
-        else:
-            try:
-                out = reference_sol_attn(qs, ks, vs, tau=patch.tau, scale=kwargs.get("scale"))
-            except RuntimeError as error:  # out of memory, or too many tokens for the reference
-                patch.log_once(("reference failed", tuple(qs.shape)), f"dense: the reference sparse attention failed for {tuple(qs.shape)}: {error}", always=True)
-                return dense()
-        patch.log_once(("sparse", tuple(qs.shape)), f"sparse: {SPARK_ATTN if patch.topk_ratio else SOL_ATTN}" + ("" if patch.fused else " (reference)"))
-
-        if kwargs.get("skip_output_reshape", False):
-            return out.transpose(1, 2)
-        else:
-            return out.reshape(b, -1, heads * dim_head)
+        return out.transpose(1, 2) if kwargs.get("skip_output_reshape", False) else out.reshape(b, -1, heads * dim_head)
 
     return override
 
@@ -318,7 +372,11 @@ class SparseAttentionForForge(scripts.Script):
         from modules import devices
 
         spark = method == SPARK_ATTN
-        if (reason := unavailable_reason(devices.device)) is not None:
+        reason = unavailable_reason(devices.device)
+        using_cuda_fallback = reason is None and not _has_ck_sol_attn(devices.device) and cuda_sparse_available(devices.device)
+        if spark and using_cuda_fallback:  # the supertile route selects blocks by tau only
+            reason, using_cuda_fallback = "sol_attn is not available for this GPU", False
+        if reason is not None:
             # The reference runs instead: said in the job's warnings (p.comment),
             # as it is slower than regular attention
             if spark:  # its key regrouping has no reference implementation
@@ -330,6 +388,11 @@ class SparseAttentionForForge(scripts.Script):
             logger.warning(message)
             if spark:
                 return
+        elif using_cuda_fallback:
+            message = f"{self.title()} ran the built-in block-sparse attention: Comfy Kitchen's Sol-Attn kernels are not available for this GPU (REMI_TRITON_SPARSE_ATTN=0 runs its slower reference)"
+            if callable(comment := getattr(p, "comment", None)):
+                comment(message)
+            logger.info(message)
 
         unet = p.sd_model.forge_objects.unet
 
@@ -359,6 +422,8 @@ class SparseAttentionForForge(scripts.Script):
             extra[f"{INFOTEXT_PREFIX} extra tokens"] = extra_tokens
             if dense_blocks.strip():
                 extra[f"{INFOTEXT_PREFIX} dense blocks"] = dense_blocks.strip()
+            if using_cuda_fallback:
+                extra[f"{INFOTEXT_PREFIX} backend"] = "built-in"
 
     @staticmethod
     def _apply_block_sparse_attention(model: "ModelPatcher", tau: float, start_percent: float, end_percent: float, min_tokens: int, extra_tokens: int, dense_blocks: set[int], verbose: bool, fused: bool = True, topk_ratio: float = 0.0) -> "ModelPatcher":
@@ -381,6 +446,23 @@ class SparseAttentionForForge(scripts.Script):
         prev = m.model_options["transformer_options"].get("optimized_attention_override", None)
         override = make_attention_override(patch, prev)
         m.model_options["transformer_options"]["optimized_attention_override"] = override
+
+        if hasattr(m, "set_model_unet_function_wrapper"):
+            prev_wrapper = m.model_options.get("model_function_wrapper")
+
+            def _sigma_scope_wrapper(model_function, kwargs):
+                patch.begin_call()
+                try:
+                    if prev_wrapper is not None:
+                        return prev_wrapper(model_function, kwargs)
+                    return model_function(kwargs["input"], kwargs["timestep"], **kwargs["c"])
+                finally:
+                    patch.end_call()
+
+            from modules.anima_support import inherit_wrapper_flags
+
+            inherit_wrapper_flags(_sigma_scope_wrapper, prev_wrapper)
+            m.set_model_unet_function_wrapper(_sigma_scope_wrapper)
 
         return m
 
