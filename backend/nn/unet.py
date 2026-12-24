@@ -786,7 +786,7 @@ class IntegratedUNet2DConditionModel(nn.Module):
         dc = transformer_options.get(_DEEPCACHE_KEY)
         dc_ok = self._deepcache_eligible(dc, control, block_modifiers, transformer_patches, transformer_options)
         if dc_ok and dc.get("mode") == "reuse" and isinstance(dc.get("trunk"), torch.Tensor):
-            return self._forward_deepcache_reuse(x, emb, context, transformer_options, dc)
+            return self._forward_deepcache_reuse(x, emb, context, transformer_options, dc).type(x.dtype)
         h = x
         for id, module in enumerate(self.input_blocks):
             transformer_options["block"] = ("input", id)
