@@ -6,8 +6,15 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 
 ## Unreleased
 
+### Added
+
+- **Spark-Attn** in Sparse Attention: a fixed share of key blocks stays exact. It needs the fused kernels (NVIDIA RTX 30 series and later, or AMD with matrix cores). Sparse Attention now also runs on models with 64, 96 or 256 channels per head.
+- Live previews can follow a percentage of the steps instead of a step count.
+- `--fast-fp16-excl-bf16`: `--fast-fp16` without converting bf16 models. `[model_architecture]` in file name patterns. 3-bit and 5-bit INT8-family checkpoints (`w3a8_int8`, `w5a8_int8`).
+
 ### Changed
 
+- **Synced with Forge Neo `8b582a82`** (comfy-kitchen 0.2.43). Text encoders stored in bf16 now run in bf16 where the device supports it, so images from the same seed can differ slightly; `--fp16-text-enc` brings the old behavior back. TAESD previews are decoded in tiles when VRAM is short, model lists sort by folder and then name, and a refresh no longer races with checkpoint hashing.
 - **NVIDIA CUDA Asynchronous Double-Buffered Block-Level Prefetcher (`backend/patcher/block_prefetch.py`):** Packs offloaded sequential blocks across Anima, FLUX.1/2/3, Qwen-Image v1/2.1, MOSS-Image, Z-Image, and SDXL into 256-byte-aligned pinned CPU flat slabs and streams them via two reusable GPU slabs on a dedicated `torch.cuda.Stream`, delivering 40–85% block VRAM savings with 0.000000 MAE (zero weight quantization) and automatic integration in `ModelPatcher.load` (`REMI_BLOCK_PREFETCH=0` kill switch).
 - **NVIDIA CUDA Attention Suite (Sage / Comfy-Kitchen INT8, Tensor-Core Sparse, 2D Spatial Radial):** Upgraded `attention_comfy_kitchen_int8` (always-defined CUDA eligibility pre-check, runtime fallback, and `REMI_INT8_ATTN_DENSE_BLOCKS` sensitive-block dense fallback) and `attention_sage` (`sm_scale`, `enable_gqa`, BF16 cast on Ampere+, mask/Sage3 pre-checks); eliminated `sd_forge_sparse`'s per-call `float(sigmas[0])` CUDA sync stall and added shared NVIDIA CUDA block-sparse attention (`backend/nn/_triton_sparse_attn.py`: Triton FlashAttention-2 on SM 8.0+ and Super-Tile Tensor Core SDPA on SM 7.5+) unlocking `head_dim=64` (SDXL) and SM 7.5 GPUs; extended `sd_forge_radial` with 2D Spatial Tiled Log-Radial Attention and zero-dependency CUDA fallback across Anima, FLUX, Qwen-Image, MOSS-Image, Z-Image, and SDXL.
 - **Cross-step TeaCache, FirstBlock, DeepCache, and CPU-pinned Spectrum history:** Spectrum now includes `TeaCache` (0-block skip via self-calibrated modulation drift) and `FirstBlock` (Block-0 residual drift skipping Blocks 1..N-1) across Anima, FLUX.1/2, Qwen-Image v1/2.1, MOSS-Image, and Z-Image, `DeepCache` shallow-branch trunk reuse for SDXL/UNet, and automatic CUDA CPU-pinned feature history offload (`REMI_SPECTRUM_CPU_HISTORY`, cutting Spectrum VRAM overhead by up to 90%).

@@ -26,6 +26,7 @@ def _fake_mps_module(*, recommended: int, current: int, driver: int, empty_calls
         current_allocated_memory=lambda: current,
         driver_allocated_memory=lambda: driver,
         empty_cache=empty_cache,
+        synchronize=lambda: None,
     )
 
 
@@ -121,6 +122,7 @@ def test_mps_free_memory_clears_regenerable_caches_before_evicting_models(monkey
         current_allocated_memory=lambda: state["current"],
         driver_allocated_memory=lambda: state["driver"],
         empty_cache=lambda: (calls.append("empty_cache"), state.__setitem__("driver", state["current"])),
+        synchronize=lambda: None,
     )
     monkeypatch.setattr(torch, "mps", fake_mps, raising=False)
     monkeypatch.setattr(memory_management, "cpu_state", memory_management.CPUState.MPS)
