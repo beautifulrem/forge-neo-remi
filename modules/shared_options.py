@@ -547,7 +547,9 @@ _sec(
         ),
         "live_preview_fast_interrupt": _opt(False, "Return image with the selected preview method on interruption", info="speed up interruption"),
         "js_live_preview_in_modal_lightbox": _opt(False, "Show the live previews in full page image viewer"),
+        "use_live_previews_percent": _opt(False, "Use a percentage-based live preview interval"),
         "show_progress_every_n_steps": _slider(1, "Generate live preview every N step", -1, 32, 1, info="-1 = only after completion of a batch"),
+        "show_progress_every_n_percent": _slider(0.1, "Generate live preview every N percent", 0.0, 1.0, 0.05, info="1.0 = only after completion of a batch"),
         "prevent_screen_sleep_during_generation": _opt(True, "Force the screen to stay awake during generation"),
     },
 )

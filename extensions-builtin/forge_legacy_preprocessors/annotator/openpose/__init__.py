@@ -8,6 +8,7 @@
 
 
 import os
+from threading import Lock
 
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
@@ -193,6 +194,7 @@ class OpenposeDetector:
         self.face_estimation = None
 
         self.dw_pose_estimation = None
+        self.dw_pose_lock = Lock()
         self.animal_pose_estimation = None
 
     def load_model(self):
@@ -350,10 +352,10 @@ class OpenposeDetector:
         """
         from .wholebody import Wholebody  # DW Pose
 
-        if self.dw_pose_estimation is None:
-            self.load_dw_model()
-
-        with torch.no_grad():
+        # OpenCV DNN sessions keep mutable input buffers.
+        with self.dw_pose_lock, torch.no_grad():
+            if self.dw_pose_estimation is None:
+                self.load_dw_model()
             keypoints_info = self.dw_pose_estimation(oriImg.copy())
             return Wholebody.format_result(keypoints_info)
 

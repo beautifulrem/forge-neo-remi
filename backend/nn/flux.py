@@ -487,13 +487,15 @@ class IntegratedFluxTransformer2DModel(nn.Module):
             transformer_options,
         )
 
-    def _compute_extra_vec(self, bs: int, device: torch.device, dtype: torch.dtype, y: torch.Tensor | None, guidance: torch.Tensor | None) -> torch.Tensor | None:
-        extra_vec = None
+    def _add_extra_vec(self, vec: torch.Tensor, bs: int, y: torch.Tensor | None, guidance: torch.Tensor | None) -> torch.Tensor:
+        """Add the guidance and pooled-text embeddings one after the other: the order sets the half-precision rounding."""
+
+        device, dtype = vec.device, vec.dtype
         if self.guidance_embed and guidance is not None:
             g_in = guidance.to(device=device, dtype=dtype).reshape(-1)
             if g_in.shape[0] == 1 and bs > 1:
                 g_in = g_in.expand(bs)
-            extra_vec = self.guidance_in(timestep_embedding(g_in, 256).to(dtype))
+            vec = vec + self.guidance_in(timestep_embedding(g_in, 256).to(dtype))
         if hasattr(self, "vec_in_dim"):
             if y is None:
                 y_in = torch.zeros((bs, self.vec_in_dim), device=device, dtype=dtype)
@@ -501,9 +503,8 @@ class IntegratedFluxTransformer2DModel(nn.Module):
                 y_in = y.to(device=device, dtype=dtype)[:, : self.vec_in_dim]
                 if y_in.shape[0] == 1 and bs > 1:
                     y_in = y_in.expand(bs, -1)
-            y_vec = self.vector_in(y_in)
-            extra_vec = y_vec if extra_vec is None else extra_vec + y_vec
-        return extra_vec
+            vec = vec + self.vector_in(y_in)
+        return vec
 
     def _cached_pe(self, img_ids: torch.Tensor | None, txt_ids: torch.Tensor, cache_key: tuple | None) -> torch.Tensor | None:
         if img_ids is None:
@@ -533,10 +534,7 @@ class IntegratedFluxTransformer2DModel(nn.Module):
         t_in = timestep.reshape(-1)
         t_in = t_in.expand(bs) if t_in.shape[0] == 1 and bs > 1 else t_in
         vec = self.time_in(timestep_embedding(t_in, 256).to(feature.dtype))
-
-        extra = self._compute_extra_vec(bs, feature.device, feature.dtype, y, guidance)
-        if extra is not None:
-            vec = vec + extra
+        vec = self._add_extra_vec(vec, bs, y, guidance)
 
         out = self.final_layer(feature, vec)
         return rearrange(out, "b (h w) (c ph pw) -> b c (h ph) (w pw)", h=h_len, w=w_len, ph=patch_size, pw=patch_size)[:, :, :h_orig, :w_orig]
@@ -566,9 +564,7 @@ class IntegratedFluxTransformer2DModel(nn.Module):
         # running on sequences img
         img = self.img_in(img)
         vec = self.time_in(timestep_embedding(timesteps, 256).to(img.dtype))
-        extra_vec = self._compute_extra_vec(img.shape[0], img.device, img.dtype, y, guidance)
-        if extra_vec is not None:
-            vec = vec + extra_vec
+        vec = self._add_extra_vec(vec, img.shape[0], y, guidance)
 
         txt = self._embed_txt(txt, transformer_options)
 

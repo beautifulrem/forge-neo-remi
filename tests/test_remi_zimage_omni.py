@@ -569,7 +569,7 @@ def test_siglip_features_match_zimage_omni_pipeline(tmp_path, monkeypatch):
     Siglip2ImageProcessorFast(patch_size=16, max_num_patches=64).save_pretrained(tmp_path / "siglip_processor")
     monkeypatch.setattr(memory_management, "get_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(memory_management, "text_encoder_offload_device", lambda: torch.device("cpu"))
-    monkeypatch.setattr(memory_management, "text_encoder_dtype", lambda device=None: torch.float32)
+    monkeypatch.setattr(memory_management, "text_encoder_dtype", lambda *_a, **_kw: torch.float32)
 
     eng, _ = _engine("omni", monkeypatch)
     eng._siglip_dirs = (str(tmp_path / "siglip"), str(tmp_path / "siglip_processor"))

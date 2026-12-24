@@ -750,13 +750,12 @@ def test_an_imported_job_and_its_import_record_are_stored_together(server):
     from remi.jobs.store import Job
 
     store = server.services.store
-    count = lambda: store._db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]  # noqa: E731
-    before = count()
-    store._db.execute("DROP TABLE imports")
+    before = store._scalar("SELECT COUNT(*) FROM jobs")
+    store._exec("DROP TABLE imports")  # under the store's lock: the queue thread reads on this connection too
     job = Job(id="", seq=0, tab="txt2img", core={"prompt": "old"}, scripts={}, status="completed")
     with pytest.raises(sqlite3.OperationalError):
         server.services.queue.add_imported(job, source="prompt-queue", source_id="x")
-    assert count() == before and not store._db.in_transaction
+    assert store._scalar("SELECT COUNT(*) FROM jobs") == before and not store._db.in_transaction
 
 
 def test_safe_unpickler_blocks_bytearray_range_reconstructor_oom_and_zlib_truncation():

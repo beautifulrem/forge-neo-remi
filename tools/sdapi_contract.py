@@ -41,7 +41,7 @@ from typing import Any
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UPSTREAM = "upstream/neo"
-LAST_ABSORBED = "5998fb39ea347dfe3a72a8ec88a971e909ed8738"
+LAST_ABSORBED = "8b582a826d7e8e8f44b668c76305222a9268abf8"
 """The last Forge Neo commit merged into Remi (the 2026-11-22 sync, merge commit 613ce4f47);
 update it with each sync (tests/test_remi_sdapi_contract.py checks it against
 the merge base when the ``upstream`` remote is there)."""

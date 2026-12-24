@@ -5092,6 +5092,10 @@
          "label": "show_mahiro"
         },
         {
+         "value": "show_progress_every_n_percent",
+         "label": "show_progress_every_n_percent"
+        },
+        {
          "value": "show_progress_every_n_steps",
          "label": "show_progress_every_n_steps"
         },
@@ -5262,6 +5266,10 @@
         {
          "value": "use_karras_sigmas",
          "label": "use_karras_sigmas"
+        },
+        {
+         "value": "use_live_previews_percent",
+         "label": "use_live_previews_percent"
         },
         {
          "value": "use_old_hires_fix_width_height",
@@ -6224,6 +6232,12 @@
        "default": false
       },
       {
+       "type": "toggle",
+       "name": "use_live_previews_percent",
+       "label": "Use a percentage-based live preview interval",
+       "default": false
+      },
+      {
        "type": "slider",
        "name": "show_progress_every_n_steps",
        "label": "Generate live preview every N step",
@@ -6234,6 +6248,19 @@
        "integer": true,
        "notes": [
         "-1 = only after completion of a batch"
+       ]
+      },
+      {
+       "type": "slider",
+       "name": "show_progress_every_n_percent",
+       "label": "Generate live preview every N percent",
+       "default": 0.1,
+       "minimum": 0.0,
+       "maximum": 1.0,
+       "step": 0.05,
+       "integer": false,
+       "notes": [
+        "1.0 = only after completion of a batch"
        ]
       },
       {
@@ -16245,7 +16272,9 @@
   "show_progress_type": "RGB",
   "live_preview_fast_interrupt": false,
   "js_live_preview_in_modal_lightbox": false,
+  "use_live_previews_percent": false,
   "show_progress_every_n_steps": 1,
+  "show_progress_every_n_percent": 0.1,
   "prevent_screen_sleep_during_generation": true,
   "hide_samplers": [],
   "hide_schedulers": [],
@@ -16894,7 +16923,9 @@
   "show_progress_type": "RGB",
   "live_preview_fast_interrupt": false,
   "js_live_preview_in_modal_lightbox": false,
+  "use_live_previews_percent": false,
   "show_progress_every_n_steps": 1,
+  "show_progress_every_n_percent": 0.1,
   "prevent_screen_sleep_during_generation": true,
   "hide_samplers": [],
   "hide_schedulers": [],
