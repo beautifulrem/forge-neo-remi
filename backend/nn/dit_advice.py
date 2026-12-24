@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import inspect
+import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from backend.nn.zimage_variant import TURBO_NAME_RE
+from backend.nn.zimage_variant import SAMPLING, TURBO_NAME_RE
 from remi.ui.sentence import Sentence, sentence_fields
 
 Severity = Literal["info", "warning", "error"]
@@ -169,7 +170,7 @@ def _zimage_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     if (sd_model := _model_for(p, "is_zimage_engine", "ZImage")) is None:
         return []
 
-    from backend.nn.zimage_variant import DEFAULT_VARIANT, LABELS, REFERENCE_VARIANTS, SAMPLING, TURBO, TURBO_NAME_RE, variant_from_name
+    from backend.nn.zimage_variant import DEFAULT_VARIANT, LABELS, REFERENCE_VARIANTS, TURBO, variant_from_name
 
     ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
     variant = getattr(sd_model, "zimage_variant", None) or variant_from_name(ckpt_name) or DEFAULT_VARIANT
@@ -733,9 +734,10 @@ class FewStepRecipe:
     steps: int  # when the name does not say ("4steps", "8-step")
     license: str
     extra: tuple[tuple[str, Any], ...] = ()  # more form values the weights need
+    lora: bool = False  # a LoRA of this name is few-step weights too, not a style for them
 
 
-_NAMED_STEPS_RE = re.compile(r"(?<![0-9])([1-9])[-_ ]?steps?(?![a-z])", re.IGNORECASE)
+_NAMED_STEPS_RE = re.compile(r"(?<![0-9])([1-9][0-9]?)[-_ ]?steps?(?![a-z])", re.IGNORECASE)
 
 
 def _name_re(words: str) -> re.Pattern[str]:
@@ -748,10 +750,10 @@ FEW_STEP_RECIPES: dict[str, tuple[FewStepRecipe, ...]] = {
         FewStepRecipe("FLUX.2 klein 9B", re.compile(r"^(?!.*base).*klein.*9b", re.IGNORECASE), 4, "FLUX Non-Commercial"),
         FewStepRecipe("FLUX.2 klein 4B", re.compile(r"^(?!.*base).*klein", re.IGNORECASE), 4, "Apache-2.0"),
     ),
-    "qwen": (FewStepRecipe("Qwen-Image Lightning", _name_re("lightning"), 8, "Apache-2.0"),),
-    "wan": (FewStepRecipe("Wan LightX2V", _name_re("lightx2v|lightning"), 4, "Apache-2.0", (("distilled_cfg_scale", 5.0),)),),
-    "xl": (FewStepRecipe("SDXL DMD2", _name_re("dmd2"), 4, "CC BY-NC 4.0", (("sampler.sampler_name", "LCM"),)),),
-    "zimage": (FewStepRecipe("Z-Image Turbo", TURBO_NAME_RE, 8, "Apache-2.0"),),
+    "qwen": (FewStepRecipe("Qwen-Image Lightning", _name_re("qwen.*lightning"), 8, "Apache-2.0", lora=True),),
+    "wan": (FewStepRecipe("Wan LightX2V", _name_re("lightx2v|wan.*lightning"), 4, "Apache-2.0", (("distilled_cfg_scale", 5.0),), lora=True),),
+    "xl": (FewStepRecipe("SDXL DMD2", _name_re("dmd2"), 4, "CC BY-NC 4.0", (("sampler.sampler_name", "LCM"),), lora=True),),
+    "zimage": (FewStepRecipe("Z-Image Turbo", TURBO_NAME_RE, SAMPLING["turbo"]["steps"], "Apache-2.0", (("distilled_cfg_scale", SAMPLING["turbo"]["shift"]),)),),
     "ernie": (FewStepRecipe("ERNIE-Image Turbo", _ERNIE_TURBO_RE, 8, "Apache-2.0"),),
 }
 
@@ -759,9 +761,10 @@ FEW_STEP_RECIPES: dict[str, tuple[FewStepRecipe, ...]] = {
 def _few_step_advice(dit_key: str, state: Mapping[str, Any]) -> list[AdviceItem]:
     """The recipe of the distilled weights a form uses, when its steps or CFG are the undistilled model's."""
 
+    # a LoRA names its own steps: the last one in the prompt has the last word
+    loras = _active_lora_names_from_prompts([state["prompt"]])[::-1]
     for recipe in FEW_STEP_RECIPES.get(dit_key, ()):
-        # a LoRA names its own steps: the last one in the prompt has the last word
-        for name in [*reversed(state["lora_names"]), state["ckpt_name"]]:
+        for name in map(os.path.basename, [*(loras if recipe.lora else ()), state["ckpt_name"]]):
             if not recipe.name_re.search(name):
                 continue
             steps = int(named.group(1)) if (named := _NAMED_STEPS_RE.search(name)) else recipe.steps

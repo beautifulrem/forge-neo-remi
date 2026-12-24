@@ -186,12 +186,16 @@ def test_structured_advice_anima_runtime_and_form(monkeypatch):
         ("wan", "wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors", "a cat <lora:wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise:1>", 20, {"sampler.steps": 4, "cfg_scale": 1.0, "distilled_cfg_scale": 5.0}),
         ("xl", "sd_xl_base_1.0.safetensors", "a cat <lora:dmd2_sdxl_4step_lora:1>", 24, {"sampler.steps": 4, "cfg_scale": 1.0, "sampler.sampler_name": "LCM"}),
         ("xl", "sd_xl_base_1.0.safetensors", "a cat <lora:dmd2_sdxl_4step_lora:0>", 24, None),
-        ("zit", "z_image_turbo_bf16.safetensors", "a cat", 30, {"sampler.steps": 8, "cfg_scale": 1.0}),
+        ("zit", "z_image_turbo_bf16.safetensors", "a cat", 30, {"sampler.steps": 9, "cfg_scale": 1.0, "distilled_cfg_scale": 3.0}),
+        ("zit", "zit/z_image_bf16.safetensors", "a cat", 30, None),
+        ("klein", "flux-2-klein-base-4b.safetensors", "a cat <lora:klein-9b-watercolor:1>", 24, None),
+        ("qwen", "qwen_image_fp8_e4m3fn.safetensors", "a cat <lora:Qwen-Image-Lightning-16steps:1>", 40, {"sampler.steps": 16, "cfg_scale": 1.0}),
+        ("qwen", "qwen_image_fp8_e4m3fn.safetensors", "a cat <lora:lightning-storm:1>", 24, None),
         ("ernie", "ernie-image-turbo.safetensors", "a cat", 30, {"sampler.steps": 8, "cfg_scale": 1.0}),
     ],
 )
 def test_few_step_weights_offer_their_recipe(preset, checkpoint, prompt, steps, patch):
-    form = {"core": {"cfg_scale": 1.0, "prompt": prompt}, "sampler": {"steps": steps}}
+    form = {"core": {"cfg_scale": 1.0, "prompt": prompt, "hr_prompt": "<lora:Qwen-Image-Lightning-2steps:1>"}, "sampler": {"steps": steps}}  # Hires. fix is off
     items = derive_model_advice(preset, "txt2img", form, opts=SimpleNamespace(sd_model_checkpoint=checkpoint))
     assert [item.patch for item in items] == ([{key: {"value": value} for key, value in patch.items()}] if patch else [])
 
