@@ -6,8 +6,15 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 
 ## Unreleased
 
+### Added
+
+- **Spark-Attn** in Sparse Attention: a fixed share of key blocks stays exact. It needs the fused kernels (NVIDIA RTX 30 series and later, or AMD with matrix cores). Sparse Attention now also runs on models with 64, 96 or 256 channels per head.
+- Live previews can follow a percentage of the steps instead of a step count.
+- `--fast-fp16-excl-bf16`: `--fast-fp16` without converting bf16 models. `[model_architecture]` in file name patterns. 3-bit and 5-bit INT8-family checkpoints (`w3a8_int8`, `w5a8_int8`).
+
 ### Changed
 
+- **Synced with Forge Neo `8b582a82`** (comfy-kitchen 0.2.43). Text encoders stored in bf16 now run in bf16 where the device supports it, so images from the same seed can differ slightly; `--fp16-text-enc` brings the old behavior back. TAESD previews are decoded in tiles when VRAM is short, model lists sort by folder and then name, and a refresh no longer races with checkpoint hashing.
 - **Multi-model full-precision acceleration seams and lossless caching:** FLUX.1 / FLUX.2, Qwen-Image, FLUX.3, MOSS-Image, Z-Image, and SDXL gain lossless cross-step RoPE, text-projection, and SDXL cross-attention K/V caching, proper `transformer_options` / `block_index` propagation for Sparse and Radial Attention overrides, pre-head Spectrum/TeaCache forecasting seams on FLUX and Qwen-Image, and NVIDIA CUDA fused AdaLN / RMS-gated residual / Triton `situ` paths without weight quantization.
 - **Inference performance (Apple Silicon MPS & NVIDIA CUDA).** Reduced steady-state end-to-end generation latency by over 10% on both MPS and CUDA (MPS output is pixel-identical; CUDA BF16 output differs by rounding only, PSNR above 66 dB): added a fast lossless Sub-filter + Huffman PNG encoder with `export_for_4chan` size bounds (PNG files of flat images such as screenshots get larger, about 1.3-2x; `REMI_FAST_PNG=0` keeps the smaller files), eliminated the VAE decode GPU→CPU→GPU→CPU round-trip and single-chunk staging copy, added a resident unpatched fast path in `ForgeOperations`, added direct eager CUDA `comfy-kitchen` dispatch and a bounded zero-sync cross-attention K/V cache for Anima, added bitwise-exact MPS Metal kernels (Anima RMSNorm+RoPE, in-place attention scale+softmax, resident BF16 column-major Linear layout, and WanVAE `RMS_norm`), and added a CUDA Triton `Decoder3d` `channels_last_3d` + fused `RMS_norm+SiLU` path for WanVAE. Each fast path can be disabled individually via `REMI_*=0` environment variables.
 
