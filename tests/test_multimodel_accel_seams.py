@@ -1,6 +1,6 @@
 """Tests for multi-model full-precision acceleration seams, lossless cross-step
-caching, attention override propagation, and CUDA fused operator dispatch across
-FLUX, Qwen-Image, FLUX.3, MOSS-Image, Z-Image, and SDXL."""
+caching, attention override propagation, and the MOSS-Image activation kernel across
+FLUX, Qwen-Image, FLUX.3, MOSS-Image, and SDXL."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from backend.nn._cache import ContextSnapshotCache
 from backend.nn.dit_registry import get_dit_capability, match_spectrum_capability
 from backend.nn.flux import IntegratedFluxTransformer2DModel, timestep_embedding
 from backend.nn.flux3 import Flux3
-from backend.nn.lumina import NextDiT
 from backend.nn.moss_image import MOSSImage, situ
 from backend.nn.qwen import QwenImageTransformer2DModel
 from backend.nn.unet import IntegratedUNet2DConditionModel
@@ -79,103 +78,13 @@ def _tiny_sdxl_unet() -> IntegratedUNet2DConditionModel:
     ).eval()
 
 
-# region 1. _cuda_fusion helpers & fallback / mocked CUDA dispatch
+# region 1. MOSS-Image activation kernel
 
 
-def test_cuda_fusion_env_guards_and_fallback_exactness(monkeypatch):
-    _cuda_fusion.clear_fused_op_cache()
-    x = torch.randn(2, 6, 16)
-    scale = torch.randn(2, 1, 16)
-    shift = torch.randn(2, 1, 16)
-    gate = torch.randn(2, 1, 16)
-    res = torch.randn(2, 6, 16)
-
-    ln = nn.LayerNorm(16, elementwise_affine=False, eps=1e-6)
-    torch.testing.assert_close(_cuda_fusion.fused_adaln(x, ln, scale, shift), torch.addcmul(shift, ln(x), 1 + scale))
-
-    rms = nn.RMSNorm(16, eps=1e-6)
-    torch.testing.assert_close(_cuda_fusion.fused_rms_adaln(x, rms, scale), rms(x) * (1 + scale))
-    torch.testing.assert_close(_cuda_fusion.fused_rms_adaln(x, rms, scale, shift), torch.addcmul(shift, rms(x), 1 + scale))
-    torch.testing.assert_close(_cuda_fusion.fused_rms_gated_residual(x, res, rms, gate), res + gate * rms(x))
-
-    # Small BF16 RMS weights with zero scale must preserve the nonzero learned multiplier
-    rms_small = nn.RMSNorm(16, eps=1e-6).to(torch.bfloat16)
-    with torch.no_grad():
-        rms_small.weight.fill_(0.001)
-    x_bf16 = torch.randn(2, 6, 16, dtype=torch.bfloat16)
-    zero_scale = torch.zeros(2, 1, 16, dtype=torch.bfloat16)
-    out_small = _cuda_fusion.fused_rms_adaln(x_bf16, rms_small, zero_scale)
-    torch.testing.assert_close(out_small, rms_small(x_bf16))
-    assert out_small.abs().max() > 0
-
+def test_fused_situ_falls_back_to_the_exact_activation():
     y = torch.randn(2, 6, 32)
-    h, g = y.chunk(2, dim=-1)
-    torch.testing.assert_close(_cuda_fusion.fused_situ(y), situ(h, g))
-
-    # Modulation shape prep covers per-token, per-batch, global, and unsupported shapes
-    assert _cuda_fusion._prep_mod_2d(torch.randn(2, 6, 16), x)[1] == 1
-    assert _cuda_fusion._prep_mod_2d(torch.randn(2, 1, 16), x)[1] == 6
-    assert _cuda_fusion._prep_mod_2d(torch.randn(1, 1, 16), x)[1] == 12
-    assert _cuda_fusion._prep_mod_2d(torch.randn(2, 6, 8), x) is None
-    assert _cuda_fusion._prep_mod_2d(torch.randn(3, 2, 16), x) is None
-
-    monkeypatch.delenv("REMI_CUDA_FUSED_OPS", raising=False)
-    assert _cuda_fusion.fused_ops_enabled() is True
-    assert _cuda_fusion.has_fused_ck_op("adaln", x) is False
-
-    monkeypatch.setenv("REMI_CUDA_FUSED_OPS", "0")
-    assert _cuda_fusion.fused_ops_enabled() is False
-    assert _cuda_fusion.has_fused_ck_op("adaln", x) is False
-
-
-def test_cuda_fusion_dispatches_to_ck_and_handles_plain_vs_forge_rms():
-    _cuda_fusion.clear_fused_op_cache()
-    x = torch.randn(2, 4, 16)
-    scale = torch.randn(2, 1, 16)
-    shift = torch.randn(2, 1, 16)
-    gate = torch.randn(2, 1, 16)
-    res = torch.randn(2, 4, 16)
-    ln = nn.LayerNorm(16, elementwise_affine=False, eps=1e-6)
-    rms_no_weight = nn.RMSNorm(16, eps=1e-6, elementwise_affine=False)
-    plain_rms = nn.RMSNorm(16, eps=1e-6, elementwise_affine=True)
-    with operations.using_forge_operations(device=torch.device("cpu"), dtype=torch.float32, manual_cast_enabled=True):
-        forge_rms = nn.RMSNorm(16, eps=1e-6, elementwise_affine=True)
-    calls: list[str] = []
-
-    with (
-        patch.object(_cuda_fusion, "has_fused_ck_op", return_value=True),
-        patch.object(_cuda_fusion.ck, "adaln", side_effect=lambda a, s, sh, eps: calls.append("adaln") or torch.addcmul(sh, ln(a), 1 + s)),
-        patch.object(_cuda_fusion.ck, "rms_adaln", side_effect=lambda a, s, sh, eps: calls.append("rms_adaln") or torch.addcmul(sh, torch.nn.functional.rms_norm(a, (16,), eps=eps), 1 + s)),
-        patch.object(_cuda_fusion.ck, "rms_gated_residual", side_effect=lambda a, w, r, g, eps: calls.append("rms_gated_residual") or r + g * torch.nn.functional.rms_norm(a, (16,), w, eps)),
-    ):
-        out_adaln = _cuda_fusion.fused_adaln(x, ln, scale, shift)
-        out_rms = _cuda_fusion.fused_rms_adaln(x, rms_no_weight, scale)
-        # Ordinary nn.RMSNorm works without Forge weight_function/bias_function attributes
-        out_plain = _cuda_fusion.fused_rms_gated_residual(x, res, plain_rms, gate)
-        # Forge-wrapped RMSNorm uses weights_manual_cast cleanly
-        out_forge = _cuda_fusion.fused_rms_gated_residual(x, res, forge_rms, gate)
-
-    assert calls == ["adaln", "rms_adaln", "rms_gated_residual", "rms_gated_residual"]
-    torch.testing.assert_close(out_adaln, torch.addcmul(shift, ln(x), 1 + scale))
-    torch.testing.assert_close(out_rms, rms_no_weight(x) * (1 + scale))
-    torch.testing.assert_close(out_plain, res + gate * plain_rms(x))
-    torch.testing.assert_close(out_forge, res + gate * forge_rms(x))
-
-
-def test_has_fused_ck_op_caches_cuda_registry_probe():
-    _cuda_fusion.clear_fused_op_cache()
-    fake_x = SimpleNamespace(device=torch.device("cuda", 0), dtype=torch.bfloat16)
-    with patch.object(_cuda_fusion.ck.registry, "get_capable_backend", return_value="cuda") as probe:
-        assert _cuda_fusion.has_fused_ck_op("adaln", fake_x) is True
-        assert _cuda_fusion.has_fused_ck_op("adaln", fake_x) is True
-        assert probe.call_count == 1
-    _cuda_fusion.clear_fused_op_cache()
-    with patch.object(_cuda_fusion.ck.registry, "get_capable_backend", side_effect=RuntimeError("no backend")):
-        assert _cuda_fusion.has_fused_ck_op("adaln", fake_x) is False
-    _cuda_fusion.clear_fused_op_cache()
-    with patch.object(torch.compiler, "is_compiling", return_value=True):
-        assert _cuda_fusion.has_fused_ck_op("adaln", fake_x) is False
-    _cuda_fusion.clear_fused_op_cache()
+    hidden, gate = y.chunk(2, dim=-1)
+    torch.testing.assert_close(_cuda_fusion.fused_situ(y), situ(hidden, gate))
 
 
 # endregion
@@ -371,42 +280,17 @@ def test_flux3_sets_block_index_without_mutating_caller_options(monkeypatch):
     assert "block_index" not in caller_opts
 
 
-def test_zimage_and_moss_forward_with_fused_helpers(monkeypatch):
+def test_moss_forward_runs_its_activation_through_fused_situ(monkeypatch):
     monkeypatch.setattr(dynamic_args, "ref_latents", [])
-    monkeypatch.setattr(dynamic_args, "zimage", False, raising=False)
     with operations.using_forge_operations(device=torch.device("cpu"), dtype=torch.float32, manual_cast_enabled=True):
-        zdit = NextDiT(
-            patch_size=2,
-            in_channels=4,
-            dim=32,
-            n_layers=2,
-            n_refiner_layers=1,
-            n_heads=2,
-            multiple_of=8,
-            ffn_dim_multiplier=2.0,
-            qk_norm=True,
-            cap_feat_dim=16,
-            axes_dims=(4, 6, 6),
-            z_image_modulation=True,
-        ).eval()
         moss = MOSSImage(dim=32, ffn_dim=64, num_heads=2, num_layers=1, text_dim=16, latent_channels=8).eval()
     with torch.no_grad():
-        for model in (zdit, moss):
-            for p in model.parameters():
-                p.normal_(0.0, 0.02)
-    with (
-        torch.inference_mode(),
-        patch("backend.nn.lumina.fused_rms_adaln", wraps=_cuda_fusion.fused_rms_adaln) as rms_adaln_spy,
-        patch("backend.nn.lumina.fused_rms_gated_residual", wraps=_cuda_fusion.fused_rms_gated_residual) as rms_res_spy,
-        patch("backend.nn.moss_image.fused_situ", wraps=_cuda_fusion.fused_situ) as situ_spy,
-    ):
-        z_out = zdit(torch.randn(1, 4, 8, 8), torch.tensor([0.5]), torch.randn(1, 5, 16))
-        m_out = moss(torch.randn(1, 8, 4, 4), torch.tensor([0.5]), torch.randn(1, 4, 16))
-        assert rms_adaln_spy.call_count > 0
-        assert rms_res_spy.call_count > 0
-        assert situ_spy.call_count > 0
-    assert z_out.shape == (1, 4, 8, 8) and torch.isfinite(z_out).all()
-    assert m_out.shape == (1, 8, 4, 4) and torch.isfinite(m_out).all()
+        for p in moss.parameters():
+            p.normal_(0.0, 0.02)
+    with torch.inference_mode(), patch("backend.nn.moss_image.fused_situ", wraps=_cuda_fusion.fused_situ) as situ_spy:
+        out = moss(torch.randn(1, 8, 4, 4), torch.tensor([0.5]), torch.randn(1, 4, 16))
+    assert situ_spy.call_count > 0
+    assert out.shape == (1, 8, 4, 4) and torch.isfinite(out).all()
 
 
 # endregion
