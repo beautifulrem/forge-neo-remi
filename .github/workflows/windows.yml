@@ -64,6 +64,9 @@ env:
   PYTHONUNBUFFERED: "1"
   PYTHONUTF8: "0" # a user's console default: the code must not rely on UTF-8 mode
   PYTHONDONTWRITEBYTECODE: "1"
+  # Runners on a Xeon 8573C report AMX wrongly (actions/runner-images#14483): oneDNN's bfloat16 matmul
+  # then dies with an illegal instruction (0xc000001d). This is the highest level without AMX.
+  ONEDNN_MAX_CPU_ISA: AVX512_CORE_FP16
 
 jobs:
   windows:

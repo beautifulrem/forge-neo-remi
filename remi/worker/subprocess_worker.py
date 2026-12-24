@@ -930,6 +930,7 @@ FORGE_BOOL_ARGS = {
     "expandable_segments": "--expandable-segments",
     "fast_fp8": "--fast-fp8",
     "fast_fp16": "--fast-fp16",
+    "fast_fp16_excl_bf16": "--fast-fp16-excl-bf16",
     "autotune": "--autotune",
     "mmap_torch_files": "--mmap-torch-files",
     "disable_mmap": "--disable-mmap",

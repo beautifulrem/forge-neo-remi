@@ -491,7 +491,8 @@ def prepare_environment():
 import torch
 device = torch.accelerator.current_accelerator(check_available=True)
 assert device is not None
-torch.ones([1], device=device).mul_(2.0).cpu()
+x = torch.ones([1], device=device)
+y = x.mul(2.0).cpu()
         """
 
         success, err = check_run_python(TORCH_CHECK, return_error=True)
@@ -771,15 +772,17 @@ def configure_comfy_reference(comfy_home: Path):
     _configure_reference(comfy_home, _COMFY_REFS)
 
 
-def _configure_yaml(base: str, config: str | list, arg: str):
+def _configure_yaml(base: str | Path, config: str | list[str], arg: str):
     if config is None:
         return
-    if isinstance(config, str):
-        config = [config]
+    elif isinstance(config, str):
+        config = config.splitlines()
 
     assert isinstance(config, list)
 
     for folder in config:
+        if not folder.strip():
+            continue
         path = os.path.abspath(os.path.normpath(os.path.join(base, folder)))
         if os.path.isdir(path):
             sys.argv.extend([arg, str(path)])
@@ -793,8 +796,11 @@ def configure_comfy_yaml(comfy_yaml: Path):
     with open(comfy_yaml, "r", encoding="utf-8") as file:
         configs: dict[str, dict[str, os.PathLike]] = yaml.safe_load(file)
 
-    for config in configs.values():
-        base = config.get("base_path", "")
+    for config in (configs or {}).values():
+        if config is None:
+            continue
+
+        base = config.get("base_path") or comfy_yaml.parent  # as ComfyUI resolves it
         for ref in _COMFY_REFS:
             _configure_yaml(base, config.get(ref.relative_path, None), ref.arg_name)
 

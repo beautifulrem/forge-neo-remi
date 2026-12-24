@@ -682,7 +682,9 @@ def _get_disabled_quants(device):
     if not memory_management.supports_int8_compute(device):
         disabled.add("int8_tensorwise")
         disabled.add("convrot_w4a4")
+        disabled.add("w3a8_int8")
         disabled.add("asym_w4a8_int8")
+        disabled.add("w5a8_int8")
         disabled.add("w6a8_int8")
 
     return disabled

@@ -405,7 +405,7 @@ def test_anima_qwen35_loads_and_runs_from_hf_and_gguf_weights(monkeypatch):
         no_mlp_layers: tuple = (3,)
 
     monkeypatch.setattr(anima_qwen35, "Qwen35_4BConfig", TinyQwen35Config)
-    monkeypatch.setattr(loader.memory_management, "text_encoder_dtype", lambda: torch.float32)
+    monkeypatch.setattr(loader.memory_management, "text_encoder_dtype", lambda **_kw: torch.float32)
 
     # 1. Build a reference HF Qwen3.5-4B state dict (with extra unused HF keys)
     torch.manual_seed(11)

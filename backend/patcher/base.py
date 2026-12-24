@@ -675,10 +675,7 @@ class ModelPatcher:
             m.forge_patched_weights = True
 
         if patched_any:
-            if memory_management.is_device_cuda(device_to):
-                torch.cuda.synchronize()
-            elif memory_management.is_device_xpu(device_to):
-                torch.xpu.synchronize()
+            memory_management.synchronize()
 
         for x in load_completely:
             x[2].to(device_to)
