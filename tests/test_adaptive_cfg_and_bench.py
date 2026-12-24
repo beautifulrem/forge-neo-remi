@@ -17,9 +17,9 @@ from tools.perf import bench_accel_suite
 
 def test_adaptive_cfg_env_mode_and_frequency_compensation(monkeypatch):
     monkeypatch.delenv("REMI_ADAPTIVE_CFG_CACHE", raising=False)
-    assert acfg.new_run_cache() is None
+    assert acfg.new_run_cache(20) is None
     monkeypatch.setenv("REMI_ADAPTIVE_CFG_CACHE", "1")
-    assert isinstance(acfg.new_run_cache(), acfg.AdaptiveCFGCache)
+    assert isinstance(acfg.new_run_cache(20), acfg.AdaptiveCFGCache)
 
     # 2D Fourier frequency compensation on 4D & 5D latents + non-spatial passthrough
     torch.manual_seed(0)
@@ -140,6 +140,22 @@ def test_adaptive_cfg_bypasses_and_sampling_function_inner_integration():
         sf.sampling_function_inner(None, x, sigmas[2:3], uncond, cond, 5.0, opts, cfg_cache=cache, denoised_callback=lambda c, u, _h: (c, u))
     assert eval_log == [True, False, True]
     torch.testing.assert_close(out1, out0, atol=1e-4, rtol=1e-4)
+
+
+def test_a_run_without_sampling_sigmas_keeps_the_warmup_and_the_cooldown(monkeypatch):
+    """DDIM, PLMS and UniPC pass timesteps and publish no ``sampling_sigmas``."""
+
+    monkeypatch.setenv("REMI_ADAPTIVE_CFG_CACHE", "1")
+    cache = acfg.new_run_cache(20)
+    x = torch.randn(1, 4, 8, 8)
+    cond, uncond = [{"cross_attn": torch.zeros(1, 4, 8)}], [{"cross_attn": torch.zeros(1, 4, 8)}]
+    skipped = []
+    for step, timestep in enumerate(range(951, 0, -50)):
+        _, token = cache.before_eval(cond, uncond, x, torch.tensor([timestep]), 5.0, {"transformer_options": {}})
+        cache.after_eval(x + 1.0, x, token)
+        if token.skipped:
+            skipped.append(step)
+    assert skipped == [6, 7, 9, 10, 12, 13, 15, 16]
 
 
 @pytest.mark.parametrize("interrupted", [False, True])

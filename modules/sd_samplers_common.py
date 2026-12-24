@@ -509,7 +509,7 @@ class Sampler:
         state.sampling_steps = steps
         state.sampling_step = 0
 
-        self.model_wrap_cfg.cfg_cache = adaptive_cfg.new_run_cache()
+        self.model_wrap_cfg.cfg_cache = adaptive_cfg.new_run_cache(steps)
         try:
             return func()
         except RecursionError:

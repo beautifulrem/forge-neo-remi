@@ -30,10 +30,10 @@ IGNORES_UNCOND = "_anima_ignores_uncond"
 (``lib_anima_guidance.advanced`` marks its own the same way)."""
 
 
-def new_run_cache() -> AdaptiveCFGCache | None:
+def new_run_cache(steps: int) -> AdaptiveCFGCache | None:
     """The cache of a new sampling run, or ``None`` unless ``REMI_ADAPTIVE_CFG_CACHE=1``."""
 
-    return AdaptiveCFGCache() if os.environ.get("REMI_ADAPTIVE_CFG_CACHE") == "1" else None
+    return AdaptiveCFGCache(steps=steps) if os.environ.get("REMI_ADAPTIVE_CFG_CACHE") == "1" else None
 
 
 @dataclass(frozen=True)
@@ -205,8 +205,10 @@ def _options_allow_cfg_cache(model_options: dict) -> bool:
 class AdaptiveCFGCache:
     """Stateful FasterCache unconditional-branch cache for a sampling run."""
 
-    def __init__(self, config: AdaptiveCFGCacheConfig | None = None):
+    def __init__(self, config: AdaptiveCFGCacheConfig | None = None, steps: int | None = None):
         self.config = config if config is not None else AdaptiveCFGCacheConfig()
+        self.steps = steps
+        """the run's length, for the samplers that publish no ``sampling_sigmas`` (DDIM, PLMS, UniPC)"""
         self._delta: torch.Tensor | None = None
         self._prev_cond: torch.Tensor | None = None
         self._shape: tuple[int, ...] | None = None
@@ -285,6 +287,7 @@ class AdaptiveCFGCache:
             return uncond, None
 
         step_idx_opt, total_steps, sigma = _resolve_step_info(timestep, model_options)
+        total_steps = total_steps or self.steps
         reset_needed = self._should_reset(x, step_idx_opt, sigma)
         cond_sig = _cond_fingerprint(cond, uncond)
         prompt_changed = self._cond_sig is not None and not _sigs_equal(self._cond_sig, cond_sig)
