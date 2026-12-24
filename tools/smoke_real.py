@@ -149,10 +149,10 @@ class Report:
 
 
 class Server:
-    def __init__(self, python: str, port: int, data_dir: Path, log: Path, extra_args: list[str] | None = None, *, model_ref: Path = ROOT / "models", env: dict[str, str] | None = None) -> None:
+    def __init__(self, python: str, port: int, data_dir: Path, log: Path, extra_args: list[str] | None = None, *, model_ref: Path = ROOT / "models", env: dict[str, str] | None = None, launcher: str = "launch.py") -> None:
         self.base = f"http://127.0.0.1:{port}"
         self.log_path = log
-        args = [python, "launch.py", "--skip-prepare-environment", "--skip-install", "--api", "--port", str(port), "--data-dir", str(data_dir), "--model-ref", str(model_ref), *(extra_args or [])]
+        args = [python, launcher, "--skip-prepare-environment", "--skip-install", "--api", "--port", str(port), "--data-dir", str(data_dir), "--model-ref", str(model_ref), *(extra_args or [])]
         env = {**os.environ, **(env or {}), "REMI_SKIP_WEBUI_BUILD": "1", "PYTHONUNBUFFERED": "1", "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
         self.log = open(log, "wb")  # noqa: SIM115 - open for the life of the process
         self.process = subprocess.Popen(args, cwd=ROOT, env=env, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)

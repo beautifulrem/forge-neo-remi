@@ -31,6 +31,12 @@ tokens, width 2,048, fp16) on the GPU (MPS / CUDA, else CPU), then makes a live 
 about 3 s per step on an M4 (Anima Turbo at 512×512: 3.1 s). It measures the UI's overhead on a
 GPU-bound sampling loop without the model (``browser.mjs --only interleaved``); ``REMI_PERF_DIST``
 serves another SPA build (to compare two frontends against the same server).
+
+``REMI_PERF_STAGES=1`` also splits every ``process_images`` call into its stages (``STAGES``) and
+emits ``{"e": "stages", "t", "total", "stages", "dit_steps", "peak_mb"}``, in seconds. A stage's time
+leaves out the stages inside it (the VAE's decode without the load it waited for), and ``other`` is
+what no stage covers. The GPU is synchronized around every stage, so the queued work of one is not
+billed to the next. ``bench_models.py`` reads these records.
 """
 
 from __future__ import annotations
@@ -237,6 +243,89 @@ class _FakeSampler:
         return SimpleNamespace(images=[image], infotexts=[info], info=info, index_of_first_image=0, extra_images=[], js=lambda: "{}")
 
 
+class StageClock:
+    """Seconds per stage of one ``process_images`` call, each without the stages nested in it."""
+
+    def __init__(self) -> None:
+        self.open: list[list] = []  # [start, seconds spent in nested stages]
+        self.reset()
+
+    def reset(self) -> None:
+        self.stages: dict[str, float] = {}
+        self.dit_steps: list[float] = []
+
+    @staticmethod
+    def now() -> float:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        elif torch.backends.mps.is_available():
+            torch.mps.synchronize()
+        return time.perf_counter()
+
+    def wrap(self, name: str, fn):
+        @functools.wraps(fn)
+        def timed(*args, **kwargs):
+            entry = [self.now(), 0.0]
+            self.open.append(entry)
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                self.open.pop()
+                spent = self.now() - entry[0]
+                if self.open:
+                    self.open[-1][1] += spent
+                self.stages[name] = self.stages.get(name, 0.0) + spent - entry[1]
+                if name == "dit":
+                    self.dit_steps.append(round(spent - entry[1], 5))
+
+        return timed
+
+
+_clock = StageClock()
+
+STAGES = {
+    "backend.memory_management": (("load", "load_models_gpu"),),
+    "backend.patcher.vae": (("vae_encode", "VAE.encode"), ("vae_encode", "VAE.encode_tiled"), ("vae_decode", "VAE.decode"), ("vae_decode", "VAE.decode_tiled")),
+    "modules.images": (("save", "save_image"),),
+    "modules.processing": (("text", "StableDiffusionProcessing.setup_conds"), ("text", "StableDiffusionProcessingTxt2Img.calculate_hr_conds")),
+    "modules.sd_models": (("load", "forge_model_reload"),),
+    "modules.sd_samplers_cfg_denoiser": (("dit", "sampling_function"),),
+    "modules.upscaler": (("upscale", "Upscaler.upscale"),),
+}
+"""The timed functions, by the module whose name for them the callers use."""
+
+
+def _patch_stages(module) -> None:
+    for name, path in STAGES[module.__name__]:
+        *parents, attribute = path.split(".")
+        owner = functools.reduce(getattr, parents, module)
+        setattr(owner, attribute, _clock.wrap(name, getattr(owner, attribute)))
+    if module.__name__ != "modules.processing":
+        return
+    timed = _clock.wrap("other", module.process_images)
+
+    @functools.wraps(timed)
+    def process_images(p):
+        import torch
+
+        if _clock.open:  # ADetailer's passes belong to the request that runs them
+            return timed(p)
+        cuda = torch.cuda.is_available()
+        _clock.reset()
+        if cuda:
+            torch.cuda.reset_peak_memory_stats()
+        try:
+            return timed(p)
+        finally:
+            stages = {name: round(seconds, 4) for name, seconds in _clock.stages.items()}
+            peak = round(torch.cuda.max_memory_allocated() / 2**20) if cuda else None
+            emit(e="stages", t=time.time(), total=round(sum(stages.values()), 4), stages=stages, dit_steps=_clock.dit_steps, peak_mb=peak)
+
+    module.process_images = process_images
+
+
 def _patch_processing(module) -> None:
     blocks = os.environ.get("REMI_PERF_FAKE_SAMPLER")
     if not blocks:
@@ -259,13 +348,16 @@ def _patch_spa(module) -> None:
 
 
 PATCHES = {
-    "modules.shared_state": _patch_shared_state,
-    "modules.sd_samplers_common": _patch_samplers,
-    "modules.processing": _patch_processing,
-    "remi.realtime": _patch_realtime,
-    "remi.server.ws": _patch_ws,
-    "remi.server.spa": _patch_spa,
+    "modules.shared_state": [_patch_shared_state],
+    "modules.sd_samplers_common": [_patch_samplers],
+    "modules.processing": [_patch_processing],
+    "remi.realtime": [_patch_realtime],
+    "remi.server.ws": [_patch_ws],
+    "remi.server.spa": [_patch_spa],
 }
+if os.environ.get("REMI_PERF_STAGES") == "1":
+    for _name in STAGES:
+        PATCHES.setdefault(_name, []).append(_patch_stages)
 
 
 class _PostImport(importlib.abc.MetaPathFinder):
@@ -285,7 +377,8 @@ class _PostImport(importlib.abc.MetaPathFinder):
 
         def exec_and_patch(module):
             exec_module(module)
-            PATCHES[name](module)
+            for patch in PATCHES[name]:
+                patch(module)
 
         spec.loader.exec_module = exec_and_patch
         return spec
