@@ -41,6 +41,8 @@ class AdaptiveCFGCacheConfig:
     """Configuration for FasterCache-style unconditional branch caching."""
 
     warmup_steps: int = 3
+    # the first steps set the composition: skipping from step 3 of 30 changed the pose and the clothes on Anima
+    warmup_ratio: float = 0.3
     cooldown_steps: int = 2
     max_consecutive: int = 2
     drift_thresh: float = 0.20
@@ -251,9 +253,9 @@ class AdaptiveCFGCache:
         cfg = self.config
         if self._delta is None or self._force_refresh:
             return False
-        if step_idx < cfg.warmup_steps:
+        if step_idx < max(cfg.warmup_steps, math.ceil(cfg.warmup_ratio * (total_steps or 0))):
             return False
-        if total_steps is not None and step_idx >= max(cfg.warmup_steps, total_steps - cfg.cooldown_steps):
+        if total_steps is not None and step_idx >= total_steps - cfg.cooldown_steps:
             return False
         if self._consecutive_skips >= cfg.max_consecutive:
             return False

@@ -518,7 +518,9 @@ class Sampler:
         except InterruptedException:
             return state.current_latent
         finally:
-            self.model_wrap_cfg.cfg_cache = None
+            cache, self.model_wrap_cfg.cfg_cache = self.model_wrap_cfg.cfg_cache, None
+            if cache is not None and cache.uncond_skipped:
+                self.p.extra_generation_params["Adaptive CFG cache"] = f"{cache.uncond_skipped}/{cache.total_steps_seen} steps"
 
     def number_of_needed_noises(self, p):
         return p.steps

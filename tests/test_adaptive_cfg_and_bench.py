@@ -44,7 +44,7 @@ def test_adaptive_cfg_env_mode_and_frequency_compensation(monkeypatch):
 
 
 def test_adaptive_cfg_cache_schedule_drift_gating_and_resets():
-    cfg = acfg.AdaptiveCFGCacheConfig(warmup_steps=2, cooldown_steps=1, max_consecutive=2, drift_thresh=0.25, high_freq_boost=0.10)
+    cfg = acfg.AdaptiveCFGCacheConfig(warmup_ratio=0.0, warmup_steps=2, cooldown_steps=1, max_consecutive=2, drift_thresh=0.25, high_freq_boost=0.10)
     cache = acfg.AdaptiveCFGCache(cfg)
     sigmas = torch.linspace(1.0, 0.1, 8)  # 7 steps: 0..6
     opts = {"transformer_options": {"sampling_sigmas": sigmas}}
@@ -91,6 +91,11 @@ def test_adaptive_cfg_cache_schedule_drift_gating_and_resets():
     st = cache.stats()
     assert st["total_steps"] == 7 and st["uncond_skipped"] == 2 and st["skip_ratio"] == pytest.approx(2 / 7)
 
+    # By default the composition steps (the first 30%) always evaluate both branches
+    default = acfg.AdaptiveCFGCache()
+    default._delta = x
+    assert [default._can_skip(step, 30) for step in (3, 8, 9, 27, 28)] == [False, False, True, True, False]
+
     # Shape change or sigma jump resets cache cleanly
     x_new = torch.randn(1, 4, 16, 16)
     u_new, tok_new = cache.before_eval(cond, uncond, x_new, sigmas[2:3], 5.0, opts)
@@ -105,7 +110,7 @@ def test_adaptive_cfg_bypasses_and_sampling_function_inner_integration():
     uncond = [{"cross_attn": torch.zeros(1, 2, 4)}]
     sigmas = torch.linspace(1.0, 0.1, 6)
     opts = {"transformer_options": {"sampling_sigmas": sigmas}}
-    cache = acfg.AdaptiveCFGCache(acfg.AdaptiveCFGCacheConfig(warmup_steps=1, cooldown_steps=0, max_consecutive=2))
+    cache = acfg.AdaptiveCFGCache(acfg.AdaptiveCFGCacheConfig(warmup_ratio=0.0, warmup_steps=1, cooldown_steps=0, max_consecutive=2))
 
     def bypassed(cond_scale=5.0, cond=cond, **extra):
         return cache.before_eval(cond, uncond, x, sigmas[0:1], cond_scale, {**opts, **extra}) == (uncond, None)
@@ -146,16 +151,19 @@ def test_each_run_has_its_own_cache_and_releases_it(webui, monkeypatch, interrup
     sampler = sd_samplers_common.Sampler("euler")
     sampler.config = SimpleNamespace(total_steps=lambda steps: steps)
     sampler.model_wrap_cfg = SimpleNamespace(cfg_cache=None)
+    sampler.p = SimpleNamespace(extra_generation_params={})
     seen = []
 
     def run():
-        seen.append(sampler.model_wrap_cfg.cfg_cache)
+        seen.append(cache := sampler.model_wrap_cfg.cfg_cache)
+        cache.total_steps_seen, cache.uncond_skipped = 4, 2 * (len(seen) - 1)
         if interrupted:
             raise sd_samplers_common.InterruptedException
 
     for _ in range(2):
         sampler.launch_sampling(4, run)
         assert sampler.model_wrap_cfg.cfg_cache is None
+        assert sampler.p.extra_generation_params == ({} if len(seen) == 1 else {"Adaptive CFG cache": "2/4 steps"})
     assert isinstance(seen[0], acfg.AdaptiveCFGCache) and seen[0] is not seen[1]
 
 
@@ -175,7 +183,7 @@ def test_bench_accel_suite_smoke_covers_all_six_models(tmp_path):
 def test_adaptive_cfg_prompt_schedule_refresh_and_exception_safety():
     from backend.sampling.condition import stack_single_cond
 
-    cfg = acfg.AdaptiveCFGCacheConfig(warmup_steps=1, cooldown_steps=0, max_consecutive=3, drift_thresh=0.5)
+    cfg = acfg.AdaptiveCFGCacheConfig(warmup_ratio=0.0, warmup_steps=1, cooldown_steps=0, max_consecutive=3, drift_thresh=0.5)
     cache = acfg.AdaptiveCFGCache(cfg)
     x = torch.randn(1, 4, 8, 8)
     sigmas = torch.linspace(1.0, 0.1, 6)
@@ -224,7 +232,7 @@ def test_adaptive_cfg_prompt_schedule_refresh_and_exception_safety():
         inf_c1_clone = [{"model_conds": {"c_crossattn": SimpleNamespace(cond=t_inf1.clone())}}]
         inf_c2 = [{"model_conds": {"c_crossattn": SimpleNamespace(cond=t_inf2)}}]
         inf_u = [{"model_conds": {"c_crossattn": SimpleNamespace(cond=torch.zeros(1, 128))}}]
-        inf_cache = acfg.AdaptiveCFGCache(acfg.AdaptiveCFGCacheConfig(warmup_steps=1, cooldown_steps=0, max_consecutive=3, drift_thresh=0.5))
+        inf_cache = acfg.AdaptiveCFGCache(acfg.AdaptiveCFGCacheConfig(warmup_ratio=0.0, warmup_steps=1, cooldown_steps=0, max_consecutive=3, drift_thresh=0.5))
         u_i0, tok_i0 = inf_cache.before_eval(inf_c1, inf_u, x, sigmas[0:1], 5.0, opts)
         assert u_i0 is inf_u and tok_i0 is not None and not tok_i0.skipped
         inf_cache.after_eval(torch.ones_like(x), torch.zeros_like(x), tok_i0)
