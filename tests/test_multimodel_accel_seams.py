@@ -15,7 +15,7 @@ from backend.args import dynamic_args
 from backend.nn import _cuda_fusion
 from backend.nn._cache import ContextSnapshotCache
 from backend.nn.dit_registry import get_dit_capability, match_spectrum_capability
-from backend.nn.flux import IntegratedFluxTransformer2DModel
+from backend.nn.flux import IntegratedFluxTransformer2DModel, timestep_embedding
 from backend.nn.flux3 import Flux3
 from backend.nn.lumina import NextDiT
 from backend.nn.moss_image import MOSSImage, situ
@@ -266,6 +266,16 @@ def test_flux_pre_head_seam_split_cfg_and_cross_step_caches(monkeypatch):
 
 
 # region 4. Qwen-Image v1 attention override propagation, caching & pre-head seam
+
+
+def test_flux_adds_guidance_before_the_pooled_text_in_half_precision():
+    torch.manual_seed(0)
+    model = _tiny_flux().to(torch.bfloat16)
+    vec, y, guidance = torch.randn(2, 32, dtype=torch.bfloat16), torch.randn(2, 16, dtype=torch.bfloat16), torch.tensor([3.5, 3.5])
+    with torch.inference_mode():
+        expected = vec + model.guidance_in(timestep_embedding(guidance.to(torch.bfloat16), 256).to(torch.bfloat16))
+        expected = expected + model.vector_in(y)
+        assert torch.equal(model._add_extra_vec(vec, 2, y, guidance), expected)
 
 
 def test_qwen_override_propagation_caching_ref_methods_and_pre_head_seam(monkeypatch):
