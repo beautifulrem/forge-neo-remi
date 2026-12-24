@@ -19,7 +19,6 @@ from backend.nn._cache import (
     lru_get,
     lru_put,
 )
-from backend.nn._cuda_fusion import fused_adaln
 from backend.quant_ops import ck
 from backend.utils import fp16_fix, pad_to_patch_size
 
@@ -229,10 +228,8 @@ class DoubleStreamBlock(nn.Module):
             (img_mod1, img_mod2), (txt_mod1, txt_mod2) = vec
 
         # prepare image for attention
-        if modulation_dims_img is None:
-            img_modulated = fused_adaln(img, self.img_norm1, img_mod1.scale, img_mod1.shift)
-        else:
-            img_modulated = apply_mod(self.img_norm1(img), (1 + img_mod1.scale), img_mod1.shift, modulation_dims_img)
+        img_modulated = self.img_norm1(img)
+        img_modulated = apply_mod(img_modulated, (1 + img_mod1.scale), img_mod1.shift, modulation_dims_img)
         img_qkv = self.img_attn.qkv(img_modulated)
         del img_modulated
         img_q, img_k, img_v = img_qkv.view(img_qkv.shape[0], img_qkv.shape[1], 3, self.num_heads, -1).permute(2, 0, 3, 1, 4)
@@ -240,10 +237,8 @@ class DoubleStreamBlock(nn.Module):
         img_q, img_k = self.img_attn.norm(img_q, img_k, img_v)
 
         # prepare txt for attention
-        if modulation_dims_txt is None:
-            txt_modulated = fused_adaln(txt, self.txt_norm1, txt_mod1.scale, txt_mod1.shift)
-        else:
-            txt_modulated = apply_mod(self.txt_norm1(txt), (1 + txt_mod1.scale), txt_mod1.shift, modulation_dims_txt)
+        txt_modulated = self.txt_norm1(txt)
+        txt_modulated = apply_mod(txt_modulated, (1 + txt_mod1.scale), txt_mod1.shift, modulation_dims_txt)
         txt_qkv = self.txt_attn.qkv(txt_modulated)
         del txt_modulated
         txt_q, txt_k, txt_v = txt_qkv.view(txt_qkv.shape[0], txt_qkv.shape[1], 3, self.num_heads, -1).permute(2, 0, 3, 1, 4)
@@ -265,16 +260,12 @@ class DoubleStreamBlock(nn.Module):
         # calculate the img blocks
         img += apply_mod(self.img_attn.proj(img_attn), img_mod1.gate, None, modulation_dims_img)
         del img_attn
-        img_mlp_in = fused_adaln(img, self.img_norm2, img_mod2.scale, img_mod2.shift) if modulation_dims_img is None else apply_mod(self.img_norm2(img), (1 + img_mod2.scale), img_mod2.shift, modulation_dims_img)
-        img += apply_mod(self.img_mlp(img_mlp_in), img_mod2.gate, None, modulation_dims_img)
-        del img_mlp_in
+        img += apply_mod(self.img_mlp(apply_mod(self.img_norm2(img), (1 + img_mod2.scale), img_mod2.shift, modulation_dims_img)), img_mod2.gate, None, modulation_dims_img)
 
         # calculate the txt blocks
         txt += apply_mod(self.txt_attn.proj(txt_attn), txt_mod1.gate, None, modulation_dims_txt)
         del txt_attn
-        txt_mlp_in = fused_adaln(txt, self.txt_norm2, txt_mod2.scale, txt_mod2.shift) if modulation_dims_txt is None else apply_mod(self.txt_norm2(txt), (1 + txt_mod2.scale), txt_mod2.shift, modulation_dims_txt)
-        txt += apply_mod(self.txt_mlp(txt_mlp_in), txt_mod2.gate, None, modulation_dims_txt)
-        del txt_mlp_in
+        txt += apply_mod(self.txt_mlp(apply_mod(self.txt_norm2(txt), (1 + txt_mod2.scale), txt_mod2.shift, modulation_dims_txt)), txt_mod2.gate, None, modulation_dims_txt)
 
         txt = fp16_fix(txt)
 
@@ -324,9 +315,7 @@ class SingleStreamBlock(nn.Module):
         else:
             mod = vec
 
-        x_mod = fused_adaln(x, self.pre_norm, mod.scale, mod.shift) if modulation_dims is None else apply_mod(self.pre_norm(x), (1 + mod.scale), mod.shift, modulation_dims)
-        qkv, mlp = torch.split(self.linear1(x_mod), [3 * self.hidden_size, self.mlp_hidden_dim_first], dim=-1)
-        del x_mod
+        qkv, mlp = torch.split(self.linear1(apply_mod(self.pre_norm(x), (1 + mod.scale), mod.shift, modulation_dims)), [3 * self.hidden_size, self.mlp_hidden_dim_first], dim=-1)
 
         q, k, v = qkv.view(qkv.shape[0], qkv.shape[1], 3, self.num_heads, -1).permute(2, 0, 3, 1, 4)
         del qkv
@@ -360,7 +349,7 @@ class LastLayer(nn.Module):
             vec = vec[:, None, :]
 
         shift, scale = self.adaLN_modulation(vec).chunk(2, dim=-1)
-        x = fused_adaln(x, self.norm_final, scale, shift) if modulation_dims is None else apply_mod(self.norm_final(x), (1 + scale), shift, modulation_dims)
+        x = apply_mod(self.norm_final(x), (1 + scale), shift, modulation_dims)
         x = self.linear(x)
         return x
 
