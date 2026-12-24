@@ -81,6 +81,9 @@ def test_a_run_discards_the_warm_up_and_goes_on(bench, tmp_path, monkeypatch):
     assert [(row["variant"], row["round"]) for row in rows] == [("base", 0), ("fast", 0), ("int8", 0), ("fast", 1), ("base", 1), ("int8", 1)]
     assert started == [("1", "serve_traced.py", group) for group in ("base", "int8")] * 2 and (out / "images" / "fast" / "anime-1.png").is_file()
     assert bench.main([str(path), str(out)]) == 0 and len(started) == 4  # nothing left to draw
+    path = plan_file(tmp_path, prompts=["anime"], seeds=[1], variants={"base": {}, "fast": {"request": {"steps": 6}}})
+    with pytest.raises(SystemExit, match="variant fast"):
+        bench.main([str(path), str(out)])
 
 
 def test_report_compares_medians_with_the_first_variant(bench):
@@ -111,6 +114,22 @@ def test_stages_leave_out_what_is_nested_in_them(traced, monkeypatch, tmp_path):
     record = json.loads((tmp_path / "trace.jsonl").read_text().splitlines()[-1])
     assert record["total"] == 12.0 and record["dit_steps"] == [4.0]
     assert record["stages"] == {"load": 3.0, "vae_decode": 1.0, "dit": 4.0, "other": 4.0}
+
+
+def test_a_nested_pass_counts_towards_its_request(traced, monkeypatch, tmp_path):
+    step = traced._clock.wrap("dit", lambda: None)
+
+    def process_images(p):
+        step()
+        if p == "outer":
+            module.process_images("inner")
+
+    module = SimpleNamespace(__name__="modules.processing", process_images=process_images)
+    monkeypatch.setitem(traced.STAGES, "modules.processing", ())
+    traced._patch_stages(module)
+    module.process_images("outer")
+    (record,) = [json.loads(line) for line in (tmp_path / "trace.jsonl").read_text().splitlines() if '"stages"' in line]
+    assert len(record["dit_steps"]) == 2
 
 
 def test_every_timed_function_exists(traced):
@@ -144,5 +163,5 @@ def test_the_prompt_score_is_the_mean_over_its_questions(monkeypatch, tmp_path):
     prompts = json.loads((PERF / "prompts.json").read_text(encoding="utf-8"))
     assert all(answer == "Yes" or answer in score.NUMBERS for entry in prompts for _, answer in entry["questions"])
     judge = SimpleNamespace(probability=lambda path, question, answer: 1.0 if answer == "Yes" else 0.5)
-    scores = score.prompt_scores(judge, {"counting-1": tmp_path}, {"counting": [["Red?", "Yes"], ["How many?", "three"]]})
-    assert scores == {"counting-1": {"prompt": 0.75}} and score.summary(scores).startswith("prompt median 0.750")
+    scores = score.prompt_scores(judge, {"counting--1": tmp_path}, {"counting": [["Red?", "Yes"], ["How many?", "three"]]})
+    assert scores == {"counting--1": {"prompt": 0.75}} and score.summary(scores).startswith("prompt median 0.750")

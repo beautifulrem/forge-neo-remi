@@ -310,6 +310,8 @@ def _patch_stages(module) -> None:
     def process_images(p):
         import torch
 
+        if _clock.open:  # ADetailer's passes belong to the request that runs them
+            return timed(p)
         cuda = torch.cuda.is_available()
         _clock.reset()
         if cuda:

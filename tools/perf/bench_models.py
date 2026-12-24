@@ -68,6 +68,17 @@ def schedule(plan: dict, names: list[str], round_no: int, done: set[tuple]) -> l
     return out
 
 
+def check_plan(plan: dict, out: Path) -> None:
+    """Refuse to go on in a folder whose images another plan drew. More rounds, seeds, prompts or variants are fine."""
+
+    now = {"options": plan["options"], "request": plan["request"], **{f"variant {name}": variant for name, variant in plan["variants"].items()}, **{f"prompt {entry['id']}": entry["prompt"] for entry in plan["prompts"]}}
+    path = out / "plan.json"
+    before = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if changed := [key for key, value in now.items() if before.get(key, value) != value]:
+        raise SystemExit(f"{out} holds the results of another plan ({', '.join(changed)}): use a new folder")
+    path.write_text(json.dumps({**before, **now}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 def read_rows(out: Path) -> list[dict]:
     path = out / "results.jsonl"
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
@@ -81,7 +92,7 @@ class Bench:
     def draw(self, server, name: str, prompt: dict, seed: int) -> tuple[dict, str, str]:
         """One image: its stages (with ``wall``, the whole request), its PNG as base64, its infotext."""
 
-        body = {"save_images": True, "prompt": prompt["prompt"], "seed": seed, **self.plan["request"], **self.plan["variants"][name].get("request", {})}
+        body = {"save_images": True, **self.plan["request"], **self.plan["variants"][name].get("request", {}), "prompt": prompt["prompt"], "seed": seed}
         self.trace.write_text("", encoding="utf-8")
         start = time.perf_counter()
         answer = server.request("POST", "/sdapi/v1/txt2img", body, timeout=3600)
@@ -119,7 +130,6 @@ class Bench:
             server.stop()
 
     def run(self) -> None:
-        self.out.mkdir(parents=True, exist_ok=True)
         for round_no in range(self.plan["rounds"]):
             for names in server_groups(self.plan):
                 self.run_group(names, round_no)
@@ -160,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", action="store_true", help="only print the table of the results so far")
     options = parser.parse_args(argv)
     plan, out = load_plan(options.plan), options.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    check_plan(plan, out)
     if not options.report:
         Bench(plan, out, options.python, options.port).run()
     print(report(plan, read_rows(out)))

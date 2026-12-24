@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 import statistics
 from pathlib import Path
 
@@ -79,12 +80,13 @@ class Judge:
         self.model = AutoModelForImageTextToText.from_pretrained(JUDGE, dtype=torch.bfloat16, device_map="cuda")
 
     def spellings(self, answer: str) -> set[int]:
-        """The first tokens an answer can start with."""
+        """The tokens that are the whole answer: " 5" is two, and its first one, a space, would fit any number."""
 
         words = {answer.lower(), answer.capitalize()}
         if answer in NUMBERS:
             words.add(str(NUMBERS.index(answer)))
-        return {self.processor.tokenizer.encode(lead + word, add_special_tokens=False)[0] for word in words for lead in ("", " ")}
+        tokens = [self.processor.tokenizer.encode(lead + word, add_special_tokens=False) for word in words for lead in ("", " ")]
+        return {found[0] for found in tokens if len(found) == 1}
 
     def probability(self, path: Path, question: str, answer: str) -> float:
         """How sure the model is of ``answer`` as its next token."""
@@ -97,7 +99,7 @@ class Judge:
 
 
 def prompt_scores(judge: Judge, found: dict[str, Path], questions: dict[str, list]) -> dict[str, dict[str, float]]:
-    return {name: {"prompt": statistics.fmean(judge.probability(path, *asked) for asked in questions[name.rsplit("-", 1)[0]])} for name, path in found.items()}
+    return {name: {"prompt": statistics.fmean(judge.probability(path, *asked) for asked in questions[re.sub(r"--?\d+$", "", name)])} for name, path in found.items()}
 
 
 def sheet(name: str, columns: list[tuple[str, Path]], target: Path) -> None:
