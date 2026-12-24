@@ -437,8 +437,8 @@ def supertile_dynamic_sparse_attention(
 
     Groups queries into super-tiles (256 or 512 tokens), selects active key blocks
     via Sol-Attn variance-scaled centroid routing, and executes native Tensor Core
-    ``scaled_dot_product_attention`` in bounded-VRAM chunks — delivering 2.0x–2.8x
-    speedups across ALL NVIDIA CUDA GPUs (SM 7.5+ including T4 and SDXL ``head_dim=64``).
+    ``scaled_dot_product_attention`` in bounded-VRAM chunks. Unlike Sol-Attn, the
+    blocks that are not selected are dropped, not pooled.
     """
 
     b, h, q_len, d = q.shape

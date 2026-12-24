@@ -246,7 +246,9 @@ INFOTEXT_PREFIX = "Sparse attention"
 # What unavailable_reason() decides, said before a run instead of after it
 REQUIREMENT_NOTE = (
     "**Faster on supported GPUs only:** the fused Comfy Kitchen Sol-Attn kernels need an NVIDIA GPU of compute capability "
-    "8.0 or newer (RTX 30 series and later) or an AMD GPU with matrix cores (ROCm). Elsewhere (Apple Silicon (MPS), the "
+    "8.0 or newer (RTX 30 series and later) or an AMD GPU with matrix cores (ROCm). RTX 20 series cards and SDXL run a "
+    "built-in block-sparse attention instead: it skips the key blocks Sol-Attn would average, so the image moves further from "
+    "the dense one (1024\u00b2 on a T4: SDXL 26.0 to 24.3 s, Z-Image 35.7 to 27.0 s). Elsewhere (Apple Silicon (MPS), the "
     "CPU, older GPUs) the run uses Comfy Kitchen's reference implementation of the same algorithm: the same sparse-attention "
     "image (up to the kernels' rounding), but slower than regular attention, and the job says so."
 )
@@ -275,7 +277,7 @@ def _run_sparse_backend(patch: "SparseAttnPatch", qs: torch.Tensor, ks: torch.Te
     if reason is not None:
         if patch.fused and not patch.topk_ratio and _can_use_triton_sparse(qs, ks, vs, dim_head):
             out = triton_dynamic_sparse_attention(qs.transpose(1, 2), ks.transpose(1, 2), vs.transpose(1, 2), tau=patch.tau, scale=scale, extra_tokens=patch.extra_tokens).transpose(1, 2)
-            patch.log_once(("sparse", tuple(qs.shape)), "sparse (supertile)")
+            patch.log_once(("sparse", tuple(qs.shape)), "sparse: built-in block-sparse")
             return out
         patch.log_once(("ineligible", tuple(qs.shape), reason), f"dense: {reason}")
         return None
