@@ -225,6 +225,8 @@ def _same_selection(key: str, value: Any, other: Any) -> bool:
     modules the same file names in any order (``modules_change`` finds a module
     by its file name; the settings store its path)."""
 
+    if key == "forge_unet_storage_dtype" and isinstance(value, str):
+        value = current_dtype(value)
     if _same_pick(value, other):
         return True
     if key != "forge_additional_modules" or not isinstance(value, list) or not isinstance(other, list) or not all(isinstance(item, str) for item in value + other):

@@ -550,7 +550,7 @@ def test_importing_the_options_does_not_probe_the_temporary_folder():
 
 
 def test_a_stored_low_bits_choice_keeps_working_under_its_new_name(tmp_path, opts):
-    from remi.model_selection import check_value
+    from remi.model_selection import _same_selection, check_value
 
     stored = tmp_path / "config.json"
     stored.write_text(json.dumps({"forge_unet_storage_dtype": "int8 (Anima ConvRot)", "forge_unet_storage_dtype_anima": "float8-e4m3fn (Anima scaled, fp16 LoRA)", "forge_preset": "anima"}), encoding="utf-8")
@@ -559,6 +559,7 @@ def test_a_stored_low_bits_choice_keeps_working_under_its_new_name(tmp_path, opt
     opts.set("forge_unet_storage_dtype", "float8-e4m3fn (Anima scaled)")  # a request's override_settings
     assert opts.data["forge_unet_storage_dtype"] == "float8-e4m3fn (scaled)"
     assert check_value("forge_unet_storage_dtype", "int8 (Anima ConvRot)", dtypes=lambda: ["int8 (ConvRot)"]) == "int8 (ConvRot)"
+    assert _same_selection("forge_unet_storage_dtype", "int8 (Anima ConvRot)", "int8 (ConvRot)")  # posted back: no change, frozen or not
 
 
 def test_options_load_corrupt_json_cast_value_bool_and_concurrent_save(tmp_path, opts):
