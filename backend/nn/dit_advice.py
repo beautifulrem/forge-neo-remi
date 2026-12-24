@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import inspect
+import os
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
+from backend.nn.zimage_variant import REFERENCE_VARIANTS, SAMPLING, TURBO_NAME_RE, variant_from_name
 from remi.ui.sentence import Sentence, sentence_fields
 
 Severity = Literal["info", "warning", "error"]
@@ -168,7 +170,7 @@ def _zimage_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     if (sd_model := _model_for(p, "is_zimage_engine", "ZImage")) is None:
         return []
 
-    from backend.nn.zimage_variant import DEFAULT_VARIANT, LABELS, REFERENCE_VARIANTS, SAMPLING, TURBO, TURBO_NAME_RE, variant_from_name
+    from backend.nn.zimage_variant import DEFAULT_VARIANT, LABELS, REFERENCE_VARIANTS, TURBO, variant_from_name
 
     ckpt_name, lora_names = _prompt_and_checkpoint_names(p)
     variant = getattr(sd_model, "zimage_variant", None) or variant_from_name(ckpt_name) or DEFAULT_VARIANT
@@ -723,6 +725,60 @@ def _extract_form_state(preset: str, tab: str, values: Mapping[str, Any] | None,
     }
 
 
+@dataclass(frozen=True)
+class FewStepRecipe:
+    """What a distilled checkpoint or LoRA samples with, by its file name."""
+
+    label: str
+    name_re: re.Pattern[str]
+    steps: int  # when the name does not say ("4steps", "8-step")
+    license: str
+    extra: tuple[tuple[str, Any], ...] = ()  # more form values the weights need
+    lora: bool = False  # a LoRA of this name is few-step weights too, not a style for them
+
+
+_NAMED_STEPS_RE = re.compile(r"(?<![0-9])([1-9][0-9]?)[-_ ]?steps?(?![a-z])", re.IGNORECASE)
+
+
+def _name_re(words: str) -> re.Pattern[str]:
+    return re.compile(rf"(?:^|[^a-z0-9])(?:{words})(?:[^a-z]|$)", re.IGNORECASE)
+
+
+_ZIMAGE_TURBO = FewStepRecipe("Z-Image Turbo", TURBO_NAME_RE, SAMPLING["turbo"]["steps"], "Apache-2.0", (("distilled_cfg_scale", SAMPLING["turbo"]["shift"]),))
+
+# By DiT family (or preset, for a family without a capability); the first matching recipe counts.
+FEW_STEP_RECIPES: dict[str, tuple[FewStepRecipe, ...]] = {
+    "flux2": (
+        FewStepRecipe("FLUX.2 klein 9B", re.compile(r"^(?!.*base).*klein.*9b", re.IGNORECASE), 4, "FLUX Non-Commercial"),
+        FewStepRecipe("FLUX.2 klein 4B", re.compile(r"^(?!.*base).*klein", re.IGNORECASE), 4, "Apache-2.0"),
+    ),
+    "qwen": (FewStepRecipe("Qwen-Image Lightning", _name_re("qwen.*lightning"), 8, "Apache-2.0", lora=True),),
+    "wan": (FewStepRecipe("Wan LightX2V", _name_re("lightx2v|wan.*lightning"), 4, "Apache-2.0", (("distilled_cfg_scale", 5.0),), lora=True),),
+    "xl": (FewStepRecipe("SDXL DMD2", _name_re("dmd2"), 4, "CC BY-NC 4.0", (("sampler.sampler_name", "LCM"),), lora=True),),
+    "zimage": (_ZIMAGE_TURBO, replace(_ZIMAGE_TURBO, name_re=_name_re("turbo.*distill(?:ed)?"), lora=True)),
+    "ernie": (FewStepRecipe("ERNIE-Image Turbo", _ERNIE_TURBO_RE, 8, "Apache-2.0"),),
+}
+
+
+def _few_step_advice(dit_key: str, state: Mapping[str, Any]) -> list[AdviceItem]:
+    """The recipe of the distilled weights a form uses, when its steps or CFG are the undistilled model's."""
+
+    ckpt_name = os.path.basename(state["ckpt_name"])
+    if dit_key == "zimage" and variant_from_name(ckpt_name) in REFERENCE_VARIANTS:
+        return []  # the Turbo distillation is for Base weights
+    recipes = FEW_STEP_RECIPES.get(dit_key, ())
+    # a LoRA names its own steps: the last one in the prompt counts, and the checkpoint only without one
+    loras = map(os.path.basename, _active_lora_names_from_prompts([state["prompt"]])[::-1])
+    for name, recipe in [*((name, recipe) for name in loras for recipe in recipes if recipe.lora), *((ckpt_name, recipe) for recipe in recipes)]:
+        if recipe.name_re.search(name):
+            steps = int(named.group(1)) if (named := _NAMED_STEPS_RE.search(name)) else recipe.steps
+            if not _high_steps_or_cfg(state["steps"], state["cfg"], 2 * steps, strict_steps=True):
+                return []
+            message = Sentence("{{label}} detected with steps={{steps}}, cfg={{cfg}}: it is distilled for {{rec_steps}} steps with CFG 1.0. Few-step weights draw less varied images. License: {{license}}.", label=recipe.label, steps=state["steps"], cfg=state["cfg"], rec_steps=steps, license=recipe.license)
+            return [AdviceItem("few_step.mismatch", "warning", message, _step_cfg_patch(steps, 1.0, **dict(recipe.extra)))]
+    return []
+
+
 def _evaluate_form_for_dit(dit_key: str, state: Mapping[str, Any], opts: Any) -> list[AdviceItem]:
     if dit_key == "anima":
         return _evaluate_anima_advice(ckpt_name=state["ckpt_name"], lora_names=state["lora_names"], prompt=state["prompt"], steps=state["steps"], cfg=state["cfg"], has_refs=state["ref_count"] > 0, has_transparent_init=False, opts=opts, vae_is_rgba="rgba" in state["ckpt_name"].lower())
@@ -737,4 +793,4 @@ def _evaluate_form_for_dit(dit_key: str, state: Mapping[str, Any], opts: Any) ->
         combined = " ".join([state["ckpt_name"], *state["lora_names"]]).strip()
         is_turbo = (True if _QWEN21_TURBO_RE.search(combined) else (False if state["ckpt_name"] else None)) if combined else None
         return _evaluate_qwen21_advice(is_turbo=is_turbo, prompt=state["prompt"], steps=state["steps"], cfg=state["cfg"], ref_count=state["ref_count"], opts=opts)
-    return []
+    return _few_step_advice(dit_key, state)

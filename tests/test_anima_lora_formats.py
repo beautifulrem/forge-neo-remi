@@ -16,8 +16,8 @@ from modules_forge.packages.comfy.lora import model_lora_keys_unet
 _SOURCE = Path(__file__).parents[1] / "extensions-builtin" / "sd_forge_lora" / "networks.py"
 _tree = ast.parse(_SOURCE.read_text(encoding="utf-8"))
 _opts = SimpleNamespace(anima_lora_inserted_blocks="copy")
-_ns = {"torch": torch, "logger": logging.getLogger("test"), "Optional": Optional, "anima_layout": anima_layout, "shared": SimpleNamespace(opts=_opts)}
-_wanted = {"process_anima", "anima_inserted_blocks_policy", "LoraNotApplied"}
+_ns = {"torch": torch, "logger": logging.getLogger("test"), "Optional": Optional, "anima_layout": anima_layout, "shared": SimpleNamespace(opts=_opts), "dynamic_args": SimpleNamespace(nunchaku=False, anima=False, moss=False)}
+_wanted = {"process_anima", "anima_inserted_blocks_policy", "LoraNotApplied", "load_lora_for_models"}
 exec(compile(ast.Module([n for n in _tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in _wanted], []), str(_SOURCE), "exec"), _ns)  # noqa: S102 - our own source file
 process_anima = _ns["process_anima"]
 LoraNotApplied = _ns["LoraNotApplied"]
@@ -149,3 +149,9 @@ def test_too_deep_or_unknown_depth_is_reported():
         process_anima(_lora(range(28)), 30)
     with pytest.raises(LoraNotApplied, match="Declared"):
         process_anima(_lora(range(40)), 28, declared=28)
+
+
+def test_a_pdd_lora_is_refused_not_half_applied():
+    lora = {"diffusion_model.single_blocks.0.qkv.lora_A.weight": torch.zeros(2, 2), "pdd.heads": torch.zeros(1)}
+    with pytest.raises(LoraNotApplied, match="PDD"):
+        _ns["load_lora_for_models"](None, None, lora, 1.0, 1.0)
