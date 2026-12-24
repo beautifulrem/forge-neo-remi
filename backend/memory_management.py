@@ -1610,6 +1610,9 @@ if args.pin_shared_memory:
             MAX_PINNED_MEMORY = get_total_memory(torch.device("cpu")) * 0.95
         logger.info("Pinned Memory: {} MB".format(round(MAX_PINNED_MEMORY / (1024 * 1024))))
 
+# Remi: the block prefetcher pins its slabs without --pin-shared-memory too: the driver copies pageable memory synchronously
+MAX_PINNED_PREFETCH = max(MAX_PINNED_MEMORY, get_total_memory(torch.device("cpu")) * 0.45 if is_nvidia() else 0)
+
 
 def discard_cuda_async_error():
     # Remi: CUDA only. On MPS torch.cuda.synchronize() raises "Torch not compiled with CUDA enabled",
@@ -1625,9 +1628,10 @@ def discard_cuda_async_error():
         pass
 
 
-def pin_memory(tensor):
+def pin_memory(tensor, limit=None):
     global TOTAL_PINNED_MEMORY
-    if MAX_PINNED_MEMORY <= 0:
+    limit = MAX_PINNED_MEMORY if limit is None else limit
+    if limit <= 0:
         return False
 
     if type(tensor).__name__ != PINNING_ALLOWED_TYPES:
@@ -1643,7 +1647,7 @@ def pin_memory(tensor):
         return False
 
     size = tensor.numel() * tensor.element_size()
-    if (TOTAL_PINNED_MEMORY + size) > MAX_PINNED_MEMORY:
+    if (TOTAL_PINNED_MEMORY + size) > limit:
         return False
 
     ptr = tensor.data_ptr()
@@ -1662,9 +1666,6 @@ def pin_memory(tensor):
 
 def unpin_memory(tensor):
     global TOTAL_PINNED_MEMORY
-    if MAX_PINNED_MEMORY <= 0:
-        return False
-
     if not is_device_cpu(tensor.device):
         return False
 

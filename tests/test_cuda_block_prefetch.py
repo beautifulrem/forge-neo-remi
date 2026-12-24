@@ -202,7 +202,7 @@ def test_init_prefetch_failure_sync_failure_and_unpin_retry():
     ops2 = _FlakySyncOps(torch.device("cpu"))
     with (
         patch.object(torch.cuda, "is_available", return_value=True),
-        patch.object(bp.memory_management, "pin_memory", side_effect=lambda t: type(t).__name__ == "Parameter"),
+        patch.object(bp.memory_management, "pin_memory", side_effect=lambda t, _limit: type(t).__name__ == "Parameter"),
     ):
         ctrl = bp.attach_block_prefetch(model2, "cpu", num_resident_blocks=0, stream_ops=ops2)
     assert ctrl is not None and ctrl.total_pinned_bytes == ctrl.total_offloaded_bytes
