@@ -556,6 +556,8 @@ def test_a_stored_low_bits_choice_keeps_working_under_its_new_name(tmp_path, opt
     stored.write_text(json.dumps({"forge_unet_storage_dtype": "int8 (Anima ConvRot)", "forge_unet_storage_dtype_anima": "float8-e4m3fn (Anima scaled, fp16 LoRA)", "forge_preset": "anima"}), encoding="utf-8")
     opts.load(str(stored))
     assert opts.data == {"forge_unet_storage_dtype": "int8 (ConvRot)", "forge_unet_storage_dtype_anima": "float8-e4m3fn (scaled, fp16 LoRA)", "forge_preset": "anima"}
+    opts.set("forge_unet_storage_dtype", "float8-e4m3fn (Anima scaled)")  # a request's override_settings
+    assert opts.data["forge_unet_storage_dtype"] == "float8-e4m3fn (scaled)"
     assert check_value("forge_unet_storage_dtype", "int8 (Anima ConvRot)", dtypes=lambda: ["int8 (ConvRot)"]) == "int8 (ConvRot)"
 
 
