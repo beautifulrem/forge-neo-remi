@@ -165,12 +165,11 @@ INT8 比 FP8 快 1.57 倍，而且更接近原图。BF16 权重为 24.5 GB，超
 **本仓库现状**：
 
 - `backend/nn/anima_quant.py` 能在载入时把 BF16 转成 INT8 ConvRot。
-- 已登记 `int8_convrot_filter` 的有 Anima、MOSS-Image、Krea 2、FLUX.3、Qwen-Image 2.1、Z-Image、ERNIE-Image、FIBO 2。
-- 没有的是 FLUX.1、FLUX.2 klein、Qwen-Image v1、Chroma、SD3.5、Wan、FIBO 1。
-- 界面选项叫 “int8 (Anima ConvRot)”，其他模型的用户看不出自己也能用。
+- 已登记 `int8_convrot_filter` 的有 Anima、MOSS-Image、Krea 2、FLUX.3、Qwen-Image 2.1、Z-Image、ERNIE-Image、FIBO 2、FLUX.2。
+- 没有的是 FLUX.1、Qwen-Image v1、Chroma、SD3.5、Wan、FIBO 1。
 - 之前测到“L4 上几乎没收益”的是 INT8 **注意力**，不是 INT8 **线性层**。两者要分开测。
 
-**实测**（L4，1024²，交替运行两轮，两轮相差都在 1% 以内；画质对 BF16）：
+**实测**（L4，1024²，交替运行两轮，两轮相差都在 2% 以内；画质对 BF16）：
 
 | 模型 | 格式 | 每步 | 整个请求 | 加速 | PSNR 中位数 | LPIPS 中位数 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -180,15 +179,19 @@ INT8 比 FP8 快 1.57 倍，而且更接近原图。BF16 权重为 24.5 GB，超
 | Anima，30 步，CFG | BF16 | 769 ms | 23.84 s | 1 | – | – |
 | Anima，30 步，CFG | FP8 | 746 ms | 23.18 s | 1.03 倍 | 18.4 dB | 0.262 |
 | Anima，30 步，CFG | **INT8 ConvRot** | **628 ms** | **19.61 s** | **1.22 倍** | **26.4 dB** | **0.051** |
+| klein base 4B，30 步，CFG | BF16 | 1527 ms | 47.71 s | 1 | – | – |
+| klein base 4B，30 步，CFG | FP8 | 1511 ms | 47.16 s | 1.01 倍 | 15.7 dB | 0.347 |
+| klein base 4B，30 步，CFG | FP8 (scaled) | 1765 ms | 54.88 s | 0.87 倍 | 22.1 dB | 0.095 |
+| klein base 4B，30 步，CFG | **INT8 ConvRot** | **1020 ms** | **32.45 s** | **1.47 倍** | **27.0 dB** | **0.036** |
 
 FP8 不加快计算，只省显存；Z-Image 的 BF16 每张还要花 2.3 秒换入换出权重。INT8 又快又更接近原图。T4 不支持：INT8 矩阵乘需要 SM 8.0 以上，T4 会按原精度载入，所以第二张卡改用 A100。
 
 **实施步骤**：
 
 1. ~~先在已支持的 Z-Image 和 Anima 上对比 BF16、FP8、INT8~~：已完成，收益真实存在。
-2. 补 klein：双流块和单流块的线性层做 INT8，输入输出投影、时间和文本嵌入保持高精度。
+2. ~~补 klein~~：已完成。双流块和单流块的线性层做 INT8，输入输出投影、调制、时间和文本嵌入保持高精度。
 3. 补 Qwen-Image v1，然后 Wan、FLUX.1、Chroma。每个模型族单独一个 PR。
-4. 选项改名为通用的 “int8 (ConvRot)”，保留旧值的读取。
+4. ~~选项改名为通用的 “int8 (ConvRot)”，保留旧值的读取~~：已完成。
 5. 量化结果缓存到磁盘，避免每次载入重算。先测量化耗时，不明显就不做。
 6. 对没有量化文件的 BF16 大模型，在界面建议里推荐该选项。
 
