@@ -1,20 +1,9 @@
-"""End-to-end 6-model full-precision NVIDIA CUDA acceleration benchmark suite.
+"""Overhead of the CUDA speed-ups on six small random-weight models.
 
-Evaluates zero-weight-quantization algorithmic speedups, peak VRAM savings, and
-quality fidelity (PSNR dB) across all six target diffusion model families:
-  1. Anima (``Anima``)
-  2. FLUX (``IntegratedFluxTransformer2DModel``)
-  3. Qwen-Image (``QwenImageTransformer2DModel``)
-  4. MOSS-Image (``MOSSImage``)
-  5. Z-Image (``NextDiT``)
-  6. SDXL (``IntegratedUNet2DConditionModel``)
-
-Exercises all five optimization pillars individually and stacked:
-  - PR 1: Lossless cross-step caching + CUDA/Triton fused ops
-  - PR 2: TeaCache / FirstBlock / DeepCache cross-step forecasting
-  - PR 3: Comfy-Kitchen Hadamard INT8 / Tensor-Core Dynamic Sparse / 2D Radial Attention
-  - PR 4: Asynchronous double-buffered flat-slab block prefetcher (0.0000 MAE)
-  - PR 5: Adaptive unconditional CFG caching (FasterCache)
+The models have the real architectures (Anima, FLUX, Qwen-Image, MOSS-Image, Z-Image, SDXL) but few
+blocks and random weights: the times show whether a speed-up saves more than it costs and whether it
+runs at all. The PSNR compares latents of noise, so it says nothing about image quality, and the
+speed of a real checkpoint differs; measure that with a real one (see tools/smoke_real.py).
 
 Usage:
   uv run python tools/perf/bench_accel_suite.py --smoke           # fast CPU/CI check
@@ -39,7 +28,7 @@ import torch.nn.functional as F
 from torch import nn
 
 REPO = Path(__file__).resolve().parents[2]
-for extra_path in (str(REPO), str(REPO / "extensions-builtin" / "sd_forge_spectrum"), str(REPO / "extensions-builtin" / "sd_forge_radial")):
+for extra_path in (str(REPO), str(REPO / "extensions-builtin" / "sd_forge_spectrum")):
     if extra_path not in sys.path:
         sys.path.insert(0, extra_path)
 
@@ -49,7 +38,6 @@ if __name__ == "__main__":
     _CLI_ARGV = sys.argv[1:]
     sys.argv = [sys.argv[0]]
 
-from lib_radial import attn_mask as radial_mask  # noqa: E402
 from lib_spectrum.forecaster import SpectrumNode  # noqa: E402
 
 from backend import attention  # noqa: E402
@@ -459,8 +447,6 @@ def _bench_attn_shape(label: str, gh: int, heads: int, hd: int, dev: torch.devic
         if tsa.cuda_sparse_available(dev):
             out_sp, t_sp = _time_attn(lambda: tsa.triton_dynamic_sparse_attention(q, k, v, tau=1.3, extra_tokens=256), dev)
             rows.append(BenchResult(label, "PR3 Sparse", t_sp, t_dense / max(t_sp, 1e-6), 0.0, 0.0, compute_psnr(ref_a, out_sp), max_abs_err=_max_abs_err(ref_a, out_sp)))
-            out_rad, t_rad = _time_attn(lambda: radial_mask.radial_2d_attention(q, k, v, gh, gh, decay_factor=0.2), dev)
-            rows.append(BenchResult(label, "PR3 2D-Radial", t_rad, t_dense / max(t_rad, 1e-6), 0.0, 0.0, compute_psnr(ref_a, out_rad), max_abs_err=_max_abs_err(ref_a, out_rad)))
     return rows
 
 
@@ -496,7 +482,7 @@ def format_markdown(results: list[BenchResult]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Full-precision 6-model CUDA acceleration benchmark suite")
+    parser = argparse.ArgumentParser(description="Overhead of the CUDA speed-ups on small random-weight models")
     parser.add_argument("--device", default="auto", choices=("auto", "cuda", "cpu"))
     parser.add_argument("--steps", type=int, default=12)
     parser.add_argument("--smoke", action="store_true", help="Fast small-model smoke run across all 6 model families")
