@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
-from backend.nn.zimage_variant import SAMPLING, TURBO_NAME_RE
+from backend.nn.zimage_variant import REFERENCE_VARIANTS, SAMPLING, TURBO_NAME_RE, variant_from_name
 from remi.ui.sentence import Sentence, sentence_fields
 
 Severity = Literal["info", "warning", "error"]
@@ -755,7 +755,7 @@ FEW_STEP_RECIPES: dict[str, tuple[FewStepRecipe, ...]] = {
     "qwen": (FewStepRecipe("Qwen-Image Lightning", _name_re("qwen.*lightning"), 8, "Apache-2.0", lora=True),),
     "wan": (FewStepRecipe("Wan LightX2V", _name_re("lightx2v|wan.*lightning"), 4, "Apache-2.0", (("distilled_cfg_scale", 5.0),), lora=True),),
     "xl": (FewStepRecipe("SDXL DMD2", _name_re("dmd2"), 4, "CC BY-NC 4.0", (("sampler.sampler_name", "LCM"),), lora=True),),
-    "zimage": (_ZIMAGE_TURBO, replace(_ZIMAGE_TURBO, name_re=_name_re("turbo.*distill"), lora=True)),
+    "zimage": (_ZIMAGE_TURBO, replace(_ZIMAGE_TURBO, name_re=_name_re("turbo.*distill(?:ed)?"), lora=True)),
     "ernie": (FewStepRecipe("ERNIE-Image Turbo", _ERNIE_TURBO_RE, 8, "Apache-2.0"),),
 }
 
@@ -763,12 +763,14 @@ FEW_STEP_RECIPES: dict[str, tuple[FewStepRecipe, ...]] = {
 def _few_step_advice(dit_key: str, state: Mapping[str, Any]) -> list[AdviceItem]:
     """The recipe of the distilled weights a form uses, when its steps or CFG are the undistilled model's."""
 
-    # a LoRA names its own steps: the last one in the prompt has the last word
-    loras = _active_lora_names_from_prompts([state["prompt"]])[::-1]
-    for recipe in FEW_STEP_RECIPES.get(dit_key, ()):
-        for name in map(os.path.basename, [*(loras if recipe.lora else ()), state["ckpt_name"]]):
-            if not recipe.name_re.search(name):
-                continue
+    ckpt_name = os.path.basename(state["ckpt_name"])
+    if dit_key == "zimage" and variant_from_name(ckpt_name) in REFERENCE_VARIANTS:
+        return []  # the Turbo distillation is for Base weights
+    recipes = FEW_STEP_RECIPES.get(dit_key, ())
+    # a LoRA names its own steps: the last one in the prompt counts, and the checkpoint only without one
+    loras = map(os.path.basename, _active_lora_names_from_prompts([state["prompt"]])[::-1])
+    for name, recipe in [*((name, recipe) for name in loras for recipe in recipes if recipe.lora), *((ckpt_name, recipe) for recipe in recipes)]:
+        if recipe.name_re.search(name):
             steps = int(named.group(1)) if (named := _NAMED_STEPS_RE.search(name)) else recipe.steps
             if not _high_steps_or_cfg(state["steps"], state["cfg"], 2 * steps, strict_steps=True):
                 return []
