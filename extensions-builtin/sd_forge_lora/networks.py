@@ -261,6 +261,8 @@ def load_lora_for_models(model: "UnetPatcher", clip: "CLIP", lora: dict[str, tor
     caller reports it instead of the generation quietly running without it.
     ``notes`` receives ``"remap"``: how an Anima LoRA was re-mapped."""
 
+    if "pdd.heads" in lora:  # its output head changes with the step: the other keys are only half of it
+        raise LoraNotApplied("PDD LoRAs switch the model's output head at every step, which is not supported; use the distilled FLUX.3 klein checkpoint")
     if dynamic_args.nunchaku:
         if not hasattr(model.model.diffusion_model, "loras"):  # SVDQ Flux / Qwen compose LoRAs; SVDQ Z-Image has no LoRA path
             raise LoraNotApplied(f"LoRAs do not apply to this Nunchaku (SVDQuant) model ({type(model.model.diffusion_model).__name__}); use its bf16 / fp8 checkpoint")
@@ -272,8 +274,6 @@ def load_lora_for_models(model: "UnetPatcher", clip: "CLIP", lora: dict[str, tor
             notes["remap"] = note
     if dynamic_args.moss:
         process_moss(lora, metadata=metadata, filename=filename)
-    if "pdd.heads" in lora:  # its output head changes with the step: the other keys are only half of it
-        raise LoraNotApplied("PDD LoRAs switch the model's output head at every step, which is not supported; use the distilled FLUX.3 klein checkpoint")
 
     model_flag: str = type(model.model).__name__ if model is not None else "default"
 
