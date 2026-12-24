@@ -627,7 +627,7 @@ def test_spectrum_script_exposes_taylorseer_and_magcache_without_breaking_slots(
     # The 16 earlier slots stay where they were; forecast_mode is a real 17th argument after them
     assert layout.names == ["enable", *mod.PARAM_NAMES, "preset_name", "forecast_mode"]
     assert layout.by_name["forecast_mode"].arg
-    assert layout.by_name["forecast_mode"].values(ui.Context()) == ["Chebyshev", "TaylorSeer", "MagCache"]
+    assert layout.by_name["forecast_mode"].values(ui.Context()) == ["Chebyshev", "TaylorSeer", "MagCache", "TeaCache", "FirstBlock", "DeepCache"]
 
     try:
         # The control's action is a UI echo only: a run reads its own argument

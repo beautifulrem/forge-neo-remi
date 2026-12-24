@@ -13,6 +13,7 @@ from backend.nn._cache import ContextSnapshotCache, _data_ptr, tensor_version
 _SDXL_KV_CACHE_MAX_BYTES = 128 * 1024 * 1024
 _SDXL_KV_CACHE_MIN_FREE_BYTES = 2 * _SDXL_KV_CACHE_MAX_BYTES
 _SDXL_KV_CACHE_KEY = "_remi_sdxl_ca_kv_cache"
+_DEEPCACHE_KEY = "_remi_deepcache"
 
 
 def checkpoint(f, args, parameters, enable=False):
@@ -719,6 +720,50 @@ class IntegratedUNet2DConditionModel(nn.Module):
             self._evict_stale_kv_entries()
         return (self._ca_kv_store, ctx_id, self._ca_kv_budget, weakref.ref(context))
 
+    def _deepcache_eligible(self, dc, control, block_modifiers, transformer_patches, transformer_options) -> bool:
+        patches_replace = transformer_options.get("patches_replace") or {}
+        blocked_patches = ("input_block_patch", "input_block_patch_after_skip", "output_block_patch", "middle_patch", "attn1_patch", "attn2_patch", "attn1_output_patch", "attn2_output_patch")
+        return (
+            isinstance(dc, dict)
+            and control is None
+            and not block_modifiers
+            and not transformer_options.get("block_inner_modifiers")
+            and len(self.input_blocks) == len(self.output_blocks)
+            and 1 <= int(dc.get("depth", 0)) < len(self.input_blocks)
+            and not any(k in transformer_patches for k in blocked_patches)
+            and not patches_replace.get("attn1")
+            and not patches_replace.get("attn2")
+        )
+
+    def _run_out_head(self, h, transformer_options, block_modifiers):
+        transformer_options["block"] = ("last", 0)
+        for block_modifier in block_modifiers:
+            h = block_modifier(h, "before", transformer_options)
+        if "group_norm_wrapper" in transformer_options:
+            out_norm, out_rest = self.out[0], self.out[1:]
+            h = transformer_options["group_norm_wrapper"](out_norm, h, transformer_options)
+            h = out_rest(h)
+        else:
+            h = self.out(h)
+        for block_modifier in block_modifiers:
+            h = block_modifier(h, "after", transformer_options)
+        return h
+
+    def _forward_deepcache_reuse(self, h, emb, context, transformer_options, dc):
+        depth = int(dc["depth"])
+        hs = []
+        for idx in range(depth):
+            transformer_options["block"] = ("input", idx)
+            h = self.input_blocks[idx](h, emb, context, transformer_options)
+            hs.append(h)
+        h = dc["trunk"].to(device=h.device, dtype=h.dtype)
+        dc["used"] = True
+        for idx in range(len(self.output_blocks) - depth, len(self.output_blocks)):
+            transformer_options["block"] = ("output", idx)
+            h = torch.cat([h, hs.pop()], dim=1)
+            h = self.output_blocks[idx](h, emb, context, transformer_options, hs[-1].shape if hs else None)
+        return self._run_out_head(h, transformer_options, ())
+
     def forward(self, x, timesteps=None, context=None, y=None, control=None, transformer_options={}, **kwargs):
         transformer_options = dict(transformer_options) if isinstance(transformer_options, dict) else {}
         kv_state = self._prepare_ca_kv_cache(context, transformer_options)
@@ -735,6 +780,10 @@ class IntegratedUNet2DConditionModel(nn.Module):
         if self.num_classes is not None:
             assert y.shape[0] == x.shape[0]
             emb = emb + self.label_emb(y)
+        dc = transformer_options.get(_DEEPCACHE_KEY)
+        dc_ok = self._deepcache_eligible(dc, control, block_modifiers, transformer_patches, transformer_options)
+        if dc_ok and dc.get("mode") == "reuse" and isinstance(dc.get("trunk"), torch.Tensor):
+            return self._forward_deepcache_reuse(x, emb, context, transformer_options, dc).type(x.dtype)
         h = x
         for id, module in enumerate(self.input_blocks):
             transformer_options["block"] = ("input", id)
@@ -760,6 +809,7 @@ class IntegratedUNet2DConditionModel(nn.Module):
         h = apply_control(h, control, "middle")
         for block_modifier in block_modifiers:
             h = block_modifier(h, "after", transformer_options)
+        capture_idx = len(self.output_blocks) - int(dc["depth"]) - 1 if (dc_ok and dc.get("mode") == "capture") else -1
         for id, module in enumerate(self.output_blocks):
             transformer_options["block"] = ("output", id)
             hsp = hs.pop()
@@ -779,15 +829,6 @@ class IntegratedUNet2DConditionModel(nn.Module):
             h = module(h, emb, context, transformer_options, output_shape)
             for block_modifier in block_modifiers:
                 h = block_modifier(h, "after", transformer_options)
-        transformer_options["block"] = ("last", 0)
-        for block_modifier in block_modifiers:
-            h = block_modifier(h, "before", transformer_options)
-        if "group_norm_wrapper" in transformer_options:
-            out_norm, out_rest = self.out[0], self.out[1:]
-            h = transformer_options["group_norm_wrapper"](out_norm, h, transformer_options)
-            h = out_rest(h)
-        else:
-            h = self.out(h)
-        for block_modifier in block_modifiers:
-            h = block_modifier(h, "after", transformer_options)
-        return h.type(x.dtype)
+            if id == capture_idx:
+                dc["captured"] = h.detach()
+        return self._run_out_head(h, transformer_options, block_modifiers).type(x.dtype)
