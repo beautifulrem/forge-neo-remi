@@ -2,7 +2,7 @@ import copy
 import shlex
 
 import modules.scripts as scripts
-from modules import errors, sd_models, sd_samplers
+from modules import errors, sd_models, sd_samplers, shared
 from modules.processing import Processed, fix_seed, process_images
 from modules.shared import state
 from remi import ui
@@ -58,7 +58,52 @@ prompt_tags = {
 }
 
 
-def cmdargs(line):
+_OUTPATH_OPTION_KEYS = {
+    "outpath_samples": (
+        "outdir_samples",
+        "outdir_txt2img_samples",
+        "outdir_img2img_samples",
+        "outdir_hires_samples",
+        "outdir_extras_samples",
+        "outdir_videos",
+    ),
+    "outpath_grids": (
+        "outdir_grids",
+        "outdir_txt2img_grids",
+        "outdir_img2img_grids",
+    ),
+}
+
+
+def _is_outpath_override_disallowed(tag: str, p=None) -> bool:
+    option_keys = _OUTPATH_OPTION_KEYS.get(tag)
+    if not option_keys:
+        return False
+    if p is not None and getattr(p, "is_api", False):
+        return True
+    cmd_opts = shared.cmd_opts
+    if getattr(cmd_opts, "hide_ui_dir_config", False):
+        return True
+    if getattr(cmd_opts, "freeze_settings", False):
+        return True
+    frozen_sections = getattr(cmd_opts, "freeze_settings_in_sections", None)
+    if frozen_sections and "saving-paths" in [item.strip() for item in frozen_sections.split(",")]:
+        return True
+    frozen_keys = getattr(cmd_opts, "freeze_specific_settings", None)
+    if frozen_keys:
+        frozen_set = {item.strip() for item in frozen_keys.split(",")}
+        if any(key in frozen_set for key in option_keys):
+            return True
+    opts = getattr(shared, "opts", None)
+    if opts is not None and getattr(opts, "data_labels", None):
+        from remi.setting_values import frozen_reason
+
+        if any(key in opts.data_labels and frozen_reason(opts, key, cmd_opts) is not None for key in option_keys):
+            return True
+    return False
+
+
+def cmdargs(line, p=None):
     args = shlex.split(line)
     pos = 0
     res = {}
@@ -84,6 +129,9 @@ def cmdargs(line):
 
         func = prompt_tags.get(tag, None)
         assert func, f"unknown commandline option: {arg}"
+
+        if tag in _OUTPATH_OPTION_KEYS and _is_outpath_override_disallowed(tag, p):
+            raise ValueError(f"not possible to set '{tag}' because output directory overrides are restricted")
 
         val = args[pos + 1]
         if tag == "sampler_name":
@@ -137,7 +185,7 @@ class PromptsFromTexts(scripts.Script):
         for line in lines:
             if "--" in line:
                 try:
-                    args = cmdargs(line)
+                    args = cmdargs(line, p=p)
                 except Exception:
                     errors.report(f'Error parsing line "{line}"', exc_info=True)
                     args = {"prompt": line}
@@ -172,6 +220,8 @@ class PromptsFromTexts(scripts.Script):
                     copy_p.override_settings["sd_model_checkpoint"] = v
                 elif k == "styles" and isinstance(v, str):
                     copy_p.styles = [s.strip() for s in v.split(",") if s.strip()]
+                elif k in _OUTPATH_OPTION_KEYS and _is_outpath_override_disallowed(k, p):
+                    continue
                 else:
                     setattr(copy_p, k, v)
 

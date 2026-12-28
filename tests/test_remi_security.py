@@ -1342,4 +1342,227 @@ def test_sdapi_data_uri_without_base64_and_restart_webui_shutdown(webui, monkeyp
     ]
 
 
+def test_save_image_enforces_restricted_opts_and_prunes_override_settings(webui, options, tmp_path, monkeypatch):
+    """--hide-ui-dir-config blocks restricted saving overrides, prunes rejected keys
+    from override_settings, and keeps save_image outputs inside allowed_outdir."""
+    from pathlib import Path
+
+    from modules import images as images_mod
+    from modules import shared, shared_options
+    from modules.sysinfo import set_config
+
+    assert {"save_images_add_number", "save_images_replace_action", "grid_zip_filename_pattern"} <= shared_options.restricted_opts
+    assert {"save_images_add_number", "save_images_replace_action", "grid_zip_filename_pattern"} <= shared.opts.restricted_opts
+
+    allowed_outdir = tmp_path / "allowed"
+    escape_dir = tmp_path / "escape"
+    allowed_outdir.mkdir()
+
+    monkeypatch.setitem(shared.opts.data, "samples_filename_pattern", "")
+    monkeypatch.setitem(shared.opts.data, "save_images_add_number", True)
+    monkeypatch.setitem(shared.opts.data, "save_images_replace_action", "Override")
+    monkeypatch.setitem(shared.opts.data, "save_txt", False)
+    monkeypatch.setitem(shared.opts.data, "save_to_dirs", False)
+
+    options(hide_ui_dir_config=True)
+    img = Image.new("RGB", (8, 8), (10, 20, 30))
+
+    for bad_pattern in (str(escape_dir / "forge-pattern-canary"), "../escape/forge-pattern-canary"):
+        p = SimpleNamespace(
+            override_settings={
+                "save_images_add_number": False,
+                "save_images_replace_action": "Number Suffix",
+                "save_txt": True,
+                "samples_filename_pattern": bad_pattern,
+            }
+        )
+        set_config(p.override_settings, is_api=True, run_callbacks=False, save_config=False)
+        assert "samples_filename_pattern" not in p.override_settings
+        assert "save_images_add_number" not in p.override_settings
+        assert "save_images_replace_action" not in p.override_settings
+        assert p.override_settings.get("save_txt") is True
+        assert shared.opts.samples_filename_pattern == ""
+        assert shared.opts.save_images_add_number is True
+        assert shared.opts.save_images_replace_action == "Override"
+
+        fullfn, txt_fullfn = images_mod.save_image(
+            img,
+            path=str(allowed_outdir),
+            basename="",
+            seed=12345,
+            prompt="canary",
+            extension="png",
+            info="canary-sidecar-text",
+            p=p,
+        )
+        assert Path(fullfn).resolve().is_relative_to(allowed_outdir.resolve())
+        assert txt_fullfn is not None and Path(txt_fullfn).resolve().is_relative_to(allowed_outdir.resolve())
+        assert not escape_dir.exists()
+
+    # When --hide-ui-dir-config is off, saving options remain configurable.
+    options(hide_ui_dir_config=False)
+    allowed_overrides = {
+        "save_images_add_number": False,
+        "save_images_replace_action": "Number Suffix",
+    }
+    set_config(allowed_overrides, is_api=True, run_callbacks=False, save_config=False)
+    assert shared.opts.save_images_add_number is False
+    assert shared.opts.save_images_replace_action == "Number Suffix"
+    assert allowed_overrides == {"save_images_add_number": False, "save_images_replace_action": "Number Suffix"}
+
+
+def test_save_image_and_resolve_output_path_enforce_folder_containment(webui, options, tmp_path, monkeypatch):
+    """_resolve_output_path and save_image reject absolute paths, .. traversal, and
+    symlinks escaping folder while allowing valid relative subdirectories."""
+    from pathlib import Path
+
+    from modules import images as images_mod
+    from modules import shared
+
+    allowed_outdir = tmp_path / "allowed"
+    escape_dir = tmp_path / "escape"
+    allowed_outdir.mkdir()
+    escape_dir.mkdir()
+    link_out = allowed_outdir / "out_link"
+    link_out.symlink_to(escape_dir, target_is_directory=True)
+
+    options(hide_ui_dir_config=False)
+    monkeypatch.setitem(shared.opts.data, "save_txt", True)
+    monkeypatch.setitem(shared.opts.data, "save_to_dirs", False)
+    monkeypatch.setitem(shared.opts.data, "save_images_add_number", False)
+
+    img = Image.new("RGB", (8, 8), (40, 50, 60))
+
+    for bad_decoration in (str(escape_dir / "abs_canary"), "../escape/rel_canary", "out_link/sym_canary"):
+        with pytest.raises(ValueError, match="escapes target directory"):
+            images_mod._resolve_output_path(str(allowed_outdir), "", bad_decoration, "png", add_number=False)
+        with pytest.raises(ValueError, match="escapes target directory"):
+            images_mod.save_image(img, path=str(allowed_outdir), basename="", seed=1, prompt="p", forced_filename=bad_decoration, info="sidecar")
+
+    # Traversal with add_number=True is also rejected before writing.
+    with pytest.raises(ValueError, match="escapes target directory"):
+        images_mod._resolve_output_path(str(allowed_outdir), "", "-/../../escape/num_canary", "png", add_number=True)
+
+    assert list(escape_dir.iterdir()) == []
+
+    # Valid relative subdirectory inside folder continues to work when --hide-ui-dir-config is off.
+    subdir = allowed_outdir / "nested"
+    subdir.mkdir()
+    monkeypatch.setitem(shared.opts.data, "samples_filename_pattern", "nested/[seed]")
+    fullfn, txt_fullfn = images_mod.save_image(img, path=str(allowed_outdir), basename="", seed=42, prompt="ok", extension="png", info="ok-sidecar")
+    assert Path(fullfn).resolve() == (subdir / "42.png").resolve()
+    assert txt_fullfn is not None and Path(txt_fullfn).resolve() == (subdir / "42.txt").resolve()
+
+
+def test_prompts_from_file_blocks_outpath_overrides_when_restricted(webui, options, tmp_path, monkeypatch):
+    """PromptsFromTexts and cmdargs block --outpath_samples and --outpath_grids under
+    CLI hardening flags or API mode, while permitting unrestricted local runs."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    from remi import ui
+
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "prompts_from_file.py"
+    spec = importlib.util.spec_from_file_location("prompts_from_file_security_test", script_path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+
+    script = mod.PromptsFromTexts()
+    layout = ui.ScriptLayout(script.params(False), owner="script", order=script.param_order)
+
+    allowed_samples = tmp_path / "allowed_samples"
+    allowed_grids = tmp_path / "allowed_grids"
+    canary_samples = tmp_path / "canary_samples"
+    canary_grids = tmp_path / "canary_grids"
+    allowed_samples.mkdir()
+    allowed_grids.mkdir()
+
+    seen = []
+
+    def fake_process_images(copy_p):
+        seen.append((copy_p.outpath_samples, copy_p.outpath_grids, copy_p.prompt))
+        return mod.Processed(copy_p, [], copy_p.seed, "", subseed=copy_p.subseed, all_prompts=[copy_p.prompt], all_negative_prompts=[""], all_seeds=[copy_p.seed], all_subseeds=[copy_p.subseed], infotexts=[""])
+
+    from modules import processing as processing_mod
+    from modules.processing import StableDiffusionProcessingTxt2Img
+
+    fake_state = SimpleNamespace(job_count=0, job_no=0, job="", job_timestamp="0", interrupted=False, stopping_generation=False)
+    monkeypatch.setattr(mod, "process_images", fake_process_images)
+    monkeypatch.setattr(mod, "state", fake_state)
+    monkeypatch.setattr(processing_mod, "state", fake_state)
+
+    def make_p(*, is_api=False):
+        p = StableDiffusionProcessingTxt2Img(
+            outpath_samples=str(allowed_samples),
+            outpath_grids=str(allowed_grids),
+            prompt="",
+            negative_prompt="",
+            seed=123,
+            subseed=0,
+            batch_size=1,
+            n_iter=1,
+            do_not_save_samples=False,
+            do_not_save_grid=False,
+            override_settings={},
+        )
+        p.is_api = is_api
+        return p
+
+    payload_line = f"--prompt canary --outpath_samples {canary_samples} --outpath_grids {canary_grids} --do_not_save_samples false --do_not_save_grid false"
+    script_args = layout.values_to_args({"prompt_txt": payload_line})
+
+    # Base unrestricted CLI flags
+    base_flags = {
+        "hide_ui_dir_config": False,
+        "freeze_settings": False,
+        "freeze_settings_in_sections": None,
+        "freeze_specific_settings": None,
+    }
+
+    for extra_flags in (
+        {"hide_ui_dir_config": True},
+        {"freeze_settings": True},
+        {"freeze_settings_in_sections": "saving-paths"},
+        {"freeze_specific_settings": "outdir_samples"},
+        {"freeze_specific_settings": "outdir_grids"},
+    ):
+        options(**{**base_flags, **extra_flags})
+        with pytest.raises(ValueError, match="restricted"):
+            mod.cmdargs(payload_line)
+
+        seen.clear()
+        p = make_p(is_api=False)
+        script.run(p, *script_args)
+        assert len(seen) == 1
+        assert seen[0][0] == str(allowed_samples)
+        assert seen[0][1] == str(allowed_grids)
+        assert not canary_samples.exists() and not canary_grids.exists()
+
+    # API mode blocks overrides even without CLI hardening flags.
+    options(**base_flags)
+    p_api = make_p(is_api=True)
+    with pytest.raises(ValueError, match="restricted"):
+        mod.cmdargs(payload_line, p=p_api)
+    seen.clear()
+    script.run(p_api, *script_args)
+    assert len(seen) == 1
+    assert seen[0][0] == str(allowed_samples)
+    assert seen[0][1] == str(allowed_grids)
+    assert not canary_samples.exists() and not canary_grids.exists()
+
+    # Unrestricted local run continues to allow --outpath_samples and --outpath_grids.
+    options(**base_flags)
+    parsed = mod.cmdargs(payload_line)
+    assert parsed["outpath_samples"] == str(canary_samples)
+    assert parsed["outpath_grids"] == str(canary_grids)
+    seen.clear()
+    p_local = make_p(is_api=False)
+    script.run(p_local, *script_args)
+    assert len(seen) == 1
+    assert seen[0][0] == str(canary_samples)
+    assert seen[0][1] == str(canary_grids)
+
+
 # endregion

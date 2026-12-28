@@ -14,6 +14,7 @@ import time
 import uuid
 import zlib
 from collections import namedtuple
+from pathlib import Path
 
 import numpy as np
 import piexif
@@ -614,14 +615,22 @@ def _exif_user_comment(geninfo):
     return piexif.dump({"Exif": {piexif.ExifIFD.UserComment: piexif.helper.UserComment.dump(geninfo or "", encoding="unicode")}})
 
 
+def _ensure_path_inside_folder(candidate_path: str, folder: str, *, allow_equal: bool = False) -> str:
+    folder_real = Path(os.path.realpath(folder))
+    candidate_real = Path(os.path.realpath(candidate_path))
+    if not candidate_real.is_relative_to(folder_real) or (not allow_equal and candidate_real == folder_real):
+        raise ValueError(f"Output path {candidate_path!r} escapes target directory {folder!r}")
+    return candidate_path
+
+
 def _resolve_output_path(folder, basename, file_decoration, extension, add_number, *, max_tries=500):
     if not add_number:
-        return os.path.join(folder, f"{file_decoration}.{extension}")
+        return _ensure_path_inside_folder(os.path.join(folder, f"{file_decoration}.{extension}"), folder)
     basecount = get_next_sequence_number(folder, basename)
     fullfn = None
     for i in range(max_tries):
         fn = f"{basecount + i:05}" if basename == "" else f"{basename}-{basecount + i:04}"
-        fullfn = os.path.join(folder, f"{fn}{file_decoration}.{extension}")
+        fullfn = _ensure_path_inside_folder(os.path.join(folder, f"{fn}{file_decoration}.{extension}"), folder)
         if not os.path.exists(fullfn):
             break
     return fullfn
@@ -798,20 +807,16 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
         save_to_dirs = (grid and opts.grid_save_to_dirs) or (not grid and opts.save_to_dirs and not no_prompt)
 
     if save_to_dirs:
+        base_path = path
         dirname = namegen.apply(opts.directories_filename_pattern or "[prompt_words]").lstrip(" ").rstrip("\\ /")
-        path = os.path.join(path, dirname)
+        path = _ensure_path_inside_folder(os.path.join(base_path, dirname), base_path, allow_equal=True)
 
     os.makedirs(path, exist_ok=True)
 
     if forced_filename is None:
         if short_filename or seed is None:
             file_decoration = ""
-        elif hasattr(p, "override_settings"):
-            file_decoration = p.override_settings.get("samples_filename_pattern")
         else:
-            file_decoration = None
-
-        if file_decoration is None:
             file_decoration = opts.samples_filename_pattern or ("[seed]" if opts.save_to_dirs else "[seed]-[prompt_spaces]")
 
         file_decoration = namegen.apply(file_decoration) + suffix
@@ -823,7 +828,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
 
         fullfn = _resolve_output_path(path, basename, file_decoration, extension, add_number, max_tries=500)
     else:
-        fullfn = os.path.join(path, f"{forced_filename}.{extension}")
+        fullfn = _ensure_path_inside_folder(os.path.join(path, f"{forced_filename}.{extension}"), path)
 
     pnginfo = dict(existing_info or {})
     if info is not None:
