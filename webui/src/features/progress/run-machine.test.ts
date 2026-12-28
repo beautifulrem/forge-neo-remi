@@ -210,8 +210,8 @@ describe("run machine", () => {
         { type: "interrupt" },
       ])
       expect(effects.slice(-2)).toEqual([
-        { type: "interrupt", jobId: "a" },
         { type: "cancel", jobId: "b" },
+        { type: "interrupt", jobId: "a" },
       ])
       expect(state.jobs).toEqual(["a"])
       expect(phaseOf(state)).toBe("interrupting")

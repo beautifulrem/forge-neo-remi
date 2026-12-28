@@ -151,9 +151,9 @@ function answer(s: RunState, key: string | undefined, ok: boolean): { presses: r
 
 function interrupt(s: RunState): Result {
   const effects: RunEffect[] = []
-  if (s.running) effects.push({ type: "interrupt", jobId: s.running })
   const queued = s.jobs.filter((id) => id !== s.running)
   for (const jobId of queued) effects.push({ type: "cancel", jobId })
+  if (s.running) effects.push({ type: "interrupt", jobId: s.running })
   return [
     {
       ...s,

@@ -359,6 +359,27 @@ describe("resync after missed events", () => {
     send(ws, { type: "queue.changed", size: 0, running: "q1" })
     expect(phaseOf(useRuns.getState().runs.img2img)).toBe("running")
   })
+
+  it("prunes a deleted queued job on queue.changed and returns to idle when the running job finishes", async () => {
+    const ws = await socket()
+    dispatchRun("txt2img", { type: "submitted", jobIds: ["job-1", "job-2"] })
+    send(ws, { type: "job.started", job_id: "job-1", seq: 1 })
+    expect(useRuns.getState().runs.txt2img).toMatchObject({ jobs: ["job-1", "job-2"], running: "job-1" })
+    expect(persistedJobs("txt2img")).toEqual(["job-1", "job-2"])
+
+    // job-2 was cancelled from /queue: server returns 404 for job-2 and broadcasts queue.changed.
+    const get = serverJobs({ "job-1": job("job-1", "running") })
+    send(ws, { type: "queue.changed", size: 0, paused: false, running: "job-1" })
+
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["job-1"]))
+    expect(get).toHaveBeenCalledWith("job-2")
+    expect(get).not.toHaveBeenCalledWith("job-1")
+    expect(persistedJobs("txt2img")).toEqual(["job-1"])
+
+    send(ws, { type: "job.completed", job_id: "job-1", seq: 1, status: "completed", outputs: [] })
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("idle")
+    expect(sessionStorage.getItem(persistKey("txt2img"))).toBeNull()
+  })
 })
 
 // A stored repeat count is one the Repeat field can give (it takes at most 999 runs): a hand-edited

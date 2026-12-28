@@ -219,6 +219,27 @@ test.describe("generate", () => {
     await expect(page.getByRole("listbox", { name: "History" }).getByRole("option")).toHaveCount(3)
   })
 
+  test("returns GenerateBar to idle after cancelling a queued job from the Queue page", async ({ page }) => {
+    await open(page)
+    await setNumber(page, "Sampling steps", 20)
+    await idleGenerate(page).click()
+    const queueAnother = page.getByRole("button", { name: /^Queue another/ })
+    await expect(queueAnother).toBeVisible()
+    await queueAnother.click()
+
+    await page.evaluate(() => (location.hash = "#/queue"))
+    const queued = page.getByRole("list", { name: "Queued jobs" }).getByRole("listitem")
+    await expect(queued).toHaveCount(1)
+    await queued.first().getByRole("button", { name: /^More actions for job/ }).click()
+    await page.getByRole("menuitem", { name: "Cancel job" }).click()
+    await expect(queued).toHaveCount(0)
+
+    await page.evaluate(() => (location.hash = "#/txt2img"))
+    await expect(idleGenerate(page)).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole("button", { name: "Interrupt" })).toBeHidden()
+    expect(await page.evaluate(() => sessionStorage.getItem("remi-run:txt2img"))).toBeNull()
+  })
+
   test("phone layout stacks the panes with the run controls at the bottom @phone", async ({ page }) => {
     await open(page)
     const bar = page.getByRole("button", { name: /^Generate/ }).first()

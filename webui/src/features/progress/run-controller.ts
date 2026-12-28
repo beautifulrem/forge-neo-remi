@@ -83,7 +83,23 @@ export function dispatchRun(tab: GenerateTab, event: RunEvent) {
     useRuns.setState((s) => ({ runs: { ...s.runs, [tab]: after } }))
     if (after.jobs !== before.jobs || after.forever !== before.forever || after.repeatLeft !== before.repeatLeft) persist(tab, after)
   }
-  for (const effect of effects) perform(tab, effect)
+  performEffects(tab, effects)
+}
+
+function performEffects(tab: GenerateTab, effects: readonly RunEffect[]) {
+  const cancels = effects.filter((e): e is Extract<RunEffect, { type: "cancel" }> => e.type === "cancel")
+  const interrupts = effects.filter((e): e is Extract<RunEffect, { type: "interrupt" }> => e.type === "interrupt")
+  for (const effect of effects) {
+    if (effect.type !== "cancel" && effect.type !== "interrupt") perform(tab, effect)
+  }
+  if (cancels.length > 0 && interrupts.length > 0) {
+    void Promise.all(cancels.map((e) => api.jobs.remove(e.jobId).catch(() => {}))).then(() => {
+      for (const e of interrupts) void api.jobs.interrupt(e.jobId).catch(() => {})
+    })
+    return
+  }
+  for (const effect of cancels) perform(tab, effect)
+  for (const effect of interrupts) perform(tab, effect)
 }
 
 function perform(tab: GenerateTab, effect: RunEffect) {

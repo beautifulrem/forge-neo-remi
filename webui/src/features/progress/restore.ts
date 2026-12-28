@@ -176,7 +176,8 @@ async function runPoll() {
 /**
  * Resyncs after every `hello` (a reconnect: events sent while the socket was
  * down are lost), when `queue.changed` names a running job other than the
- * one a form believes runs, and polls over HTTP while the WebSocket is
+ * one a form believes runs (and checks non-running tracked jobs on queue
+ * changes), and polls over HTTP while the WebSocket is
  * unhealthy/disconnected during active runs.
  */
 export function wireRunSync() {
@@ -196,6 +197,9 @@ export function wireRunSync() {
         // The job this form believes runs has ended without its event reaching us.
         if (run.running && run.running !== running) void resyncRuns([tab])
         if (running && run.jobs.includes(running) && run.running !== running) dispatchRun(tab, { type: "started", jobId: running })
+        for (const jobId of run.jobs) {
+          if (jobId !== running) void check(tab, jobId)
+        }
       }
     }),
     useWs.subscribe((s, prev) => {

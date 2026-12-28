@@ -125,4 +125,34 @@ describe("run controller", () => {
     send({ type: "job.completed", job_id: "f1", seq: 3, status: "interrupted", outputs: [] })
     expect(useRuns.getState().runs.txt2img).toMatchObject({ forever: false, jobs: [], pending: 0 })
   })
+
+  it("awaits queued job cancellations (resolved or rejected) before interrupting the running job", async () => {
+    const send = await socket()
+    dispatchRun("txt2img", { type: "submitted", jobIds: ["r1", "q1", "q2"] })
+    send({ type: "job.started", job_id: "r1", seq: 1 })
+
+    const deferred = new Map<string, { resolve: () => void; reject: (err: Error) => void }>()
+    const remove = vi.spyOn(api.jobs, "remove").mockImplementation(
+      (id) =>
+        new Promise<undefined>((resolve, reject) => {
+          deferred.set(id, { resolve: () => resolve(undefined), reject })
+        }),
+    )
+    const interrupt = vi.spyOn(api.jobs, "interrupt").mockResolvedValue(jobOf("r1", "interrupted"))
+
+    dispatchRun("txt2img", { type: "interrupt" })
+
+    expect(remove.mock.calls.map(([id]) => id)).toEqual(["q1", "q2"])
+    expect(interrupt).not.toHaveBeenCalled()
+
+    // First cancel resolves; interrupt must still wait for the second cancel.
+    deferred.get("q1")!.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(interrupt).not.toHaveBeenCalled()
+
+    // Second cancel rejects (e.g. 404); interrupt must still run once all cancels settle.
+    deferred.get("q2")!.reject(new Error("404 not found"))
+    await vi.waitFor(() => expect(interrupt).toHaveBeenCalledWith("r1"))
+  })
 })
