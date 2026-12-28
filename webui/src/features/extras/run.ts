@@ -12,7 +12,9 @@ import { hydrateRunningJob, useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
 import type { Job, JobOutput, TabSchema } from "@/api/types"
 import { onWsEvent } from "@/api/ws"
+import { runJobControl } from "@/features/progress/job-control"
 import { submitTabJob } from "@/features/progress/submit-job"
+import { t } from "@/i18n"
 import type { RefusedValue } from "@/ui/schema"
 import { bestEffortStorage, isRecord, isText, keepEntries, mergeTyped } from "@/lib/persist"
 import { sessionIsOwn } from "@/lib/tab-identity"
@@ -31,6 +33,7 @@ export type ExtrasResult = {
 
 type ExtrasRunState = {
   submitting: boolean
+  interrupting: boolean
   /** Jobs this page queued that have not finished, oldest first. */
   jobs: string[]
   sources: Record<string, string | null>
@@ -43,7 +46,7 @@ type ExtrasRunState = {
 const KEEP = 30
 
 export const useExtrasRuns = create<ExtrasRunState>()(
-  persist(() => ({ submitting: false, jobs: [], sources: {}, results: [], selected: null }) as ExtrasRunState, {
+  persist(() => ({ submitting: false, interrupting: false, jobs: [], sources: {}, results: [], selected: null }) as ExtrasRunState, {
     name: "remi-extras-runs",
     version: 1,
     storage: bestEffortStorage(() => sessionStorage),
@@ -123,9 +126,43 @@ export async function runExtras(): Promise<void> {
 
 /** Interrupts the running Extras job and cancels the queued ones of this page. */
 export function interruptExtras() {
-  const { jobs } = useExtrasRuns.getState()
+  const { jobs, interrupting } = useExtrasRuns.getState()
+  if (jobs.length === 0 || interrupting) return
   const running = useProgress.getState().running?.jobId
-  for (const id of jobs) void (id === running ? api.jobs.interrupt(id) : api.jobs.remove(id)).catch(() => {})
+  useExtrasRuns.setState({ interrupting: true })
+  let cancelReported = false
+  const reportCancel = () => {
+    if (cancelReported) return false
+    cancelReported = true
+    return true
+  }
+  let hadRunning = false
+  let runningInterrupted = false
+  let failed = false
+  const tasks = jobs.map(async (id) => {
+    if (id === running) {
+      hadRunning = true
+      let gone = false
+      const ok = await runJobControl(
+        () =>
+          api.jobs.interrupt(id).catch((error: unknown) => {
+            if (error instanceof ApiError && error.status === 404) gone = true
+            throw error
+          }),
+        t("Could not interrupt"),
+      )
+      if (!ok) failed = true
+      else if (!gone) runningInterrupted = true
+    } else {
+      const ok = await runJobControl(() => api.jobs.remove(id), t("Could not cancel the job"), { shouldToast: reportCancel })
+      if (!ok) failed = true
+    }
+  })
+  void Promise.all(tasks).then(() => {
+    if (failed || !hadRunning || !runningInterrupted) {
+      useExtrasRuns.setState({ interrupting: false })
+    }
+  })
 }
 
 /** Records a finished job of this page (from the progress store). */
@@ -143,8 +180,10 @@ export function finishExtras(result: { jobId: string; outputs: JobOutput[]; info
     }
     const sources = { ...s.sources }
     delete sources[result.jobId]
+    const jobs = s.jobs.filter((id) => id !== result.jobId)
     return {
-      jobs: s.jobs.filter((id) => id !== result.jobId),
+      jobs,
+      interrupting: jobs.length === 0 ? false : s.interrupting,
       sources,
       results: [finished, ...s.results.filter((item) => item.jobId !== result.jobId)].slice(0, KEEP),
       selected: null,
@@ -183,7 +222,8 @@ export function forgetCopiedJobs() {
   useExtrasRuns.setState((s) => {
     const sources = { ...s.sources }
     for (const id of storedJobs) delete sources[id]
-    return { jobs: s.jobs.filter((id) => !storedJobs.includes(id)), sources }
+    const jobs = s.jobs.filter((id) => !storedJobs.includes(id))
+    return { jobs, interrupting: jobs.length === 0 ? false : s.interrupting, sources }
   })
 }
 
@@ -226,5 +266,5 @@ export async function resyncExtras(): Promise<void> {
 
 /** Tests: forget everything. */
 export function resetExtrasRuns() {
-  useExtrasRuns.setState({ submitting: false, jobs: [], sources: {}, results: [], selected: null })
+  useExtrasRuns.setState({ submitting: false, interrupting: false, jobs: [], sources: {}, results: [], selected: null })
 }

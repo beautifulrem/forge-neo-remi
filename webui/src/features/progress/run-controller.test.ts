@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { toast } from "sonner"
 import { tabSchema } from "@/api/mock/fixtures"
 import { api } from "@/api/endpoints"
+import { ApiError, RequestError } from "@/api/http"
 import { useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
 import { useWs } from "@/api/ws"
@@ -124,5 +126,91 @@ describe("run controller", () => {
     expect(interrupt).toHaveBeenCalledWith("f1")
     send({ type: "job.completed", job_id: "f1", seq: 3, status: "interrupted", outputs: [] })
     expect(useRuns.getState().runs.txt2img).toMatchObject({ forever: false, jobs: [], pending: 0 })
+  })
+
+  it("rolls back interrupting and shows a toast when interrupt fails with HTTP 500 or a network error", async () => {
+    const send = await socket()
+    vi.spyOn(api.jobs, "create").mockResolvedValue(created("j1"))
+    const errorToast = vi.spyOn(toast, "error")
+    const interruptSpy = vi.spyOn(api.jobs, "interrupt").mockRejectedValueOnce(new ApiError(500, "boom"))
+
+    dispatchRun("txt2img", { type: "generate" })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"]))
+    send({ type: "job.started", job_id: "j1", seq: 1 })
+    dispatchRun("txt2img", { type: "shortcut" })
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("interrupting")
+
+    await vi.waitFor(() => expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("running"))
+    expect(useRuns.getState().runs.txt2img).toMatchObject({ interrupting: false, restart: false })
+    expect(errorToast).toHaveBeenCalledWith("Could not interrupt", { description: "The server ran into an error (500)." })
+
+    // also handles network error (RequestError)
+    errorToast.mockClear()
+    interruptSpy.mockRejectedValueOnce(new RequestError(new TypeError("Failed to fetch")))
+    dispatchRun("txt2img", { type: "interrupt" })
+    await vi.waitFor(() => expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("running"))
+    expect(errorToast).toHaveBeenCalledWith("Could not interrupt", { description: "The server cannot be reached." })
+  })
+
+  it("shows a toast when skip fails with a non-404 error while keeping the active run intact", async () => {
+    const send = await socket()
+    vi.spyOn(api.jobs, "create").mockResolvedValue(created("j1"))
+    vi.spyOn(api.jobs, "skip").mockRejectedValue(new ApiError(500, "boom"))
+    const errorToast = vi.spyOn(toast, "error")
+
+    dispatchRun("txt2img", { type: "generate" })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"]))
+    send({ type: "job.started", job_id: "j1", seq: 1 })
+    dispatchRun("txt2img", { type: "skip" })
+
+    await vi.waitFor(() => expect(errorToast).toHaveBeenCalledWith("Could not skip", { description: "The server ran into an error (500)." }))
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("running")
+    expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"])
+  })
+
+  it("restores failed queued cancels in state and sessionStorage and deduplicates batch cancel toasts", async () => {
+    const send = await socket()
+    const create = vi.spyOn(api.jobs, "create")
+    create.mockResolvedValueOnce(created("j1")).mockResolvedValueOnce(created("j2")).mockResolvedValueOnce(created("j3"))
+    vi.spyOn(api.jobs, "interrupt").mockResolvedValue(jobOf("j1", "interrupted"))
+    vi.spyOn(api.jobs, "remove").mockRejectedValue(new ApiError(500, "boom"))
+    const errorToast = vi.spyOn(toast, "error")
+
+    dispatchRun("txt2img", { type: "generate", key: "k1", at: 1000 })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"]))
+    send({ type: "job.started", job_id: "j1", seq: 1 })
+    dispatchRun("txt2img", { type: "generate", key: "k2", at: 2000 })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1", "j2"]))
+    dispatchRun("txt2img", { type: "generate", key: "k3", at: 3000 })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1", "j2", "j3"]))
+
+    dispatchRun("txt2img", { type: "interrupt" })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1", "j2", "j3"]))
+    expect(JSON.parse(sessionStorage.getItem(persistKey("txt2img"))!)).toMatchObject({ jobs: ["j1", "j2", "j3"] })
+    expect(errorToast).toHaveBeenCalledTimes(1)
+    expect(errorToast).toHaveBeenCalledWith("Could not cancel the job", { description: "The server ran into an error (500)." })
+  })
+
+  it("treats HTTP 404 as benign for interrupt, skip, and cancel without showing error toasts", async () => {
+    const send = await socket()
+    const create = vi.spyOn(api.jobs, "create")
+    create.mockResolvedValueOnce(created("j1")).mockResolvedValueOnce(created("j2"))
+    vi.spyOn(api.jobs, "skip").mockRejectedValue(new ApiError(404, "not found"))
+    vi.spyOn(api.jobs, "interrupt").mockRejectedValue(new ApiError(404, "not found"))
+    vi.spyOn(api.jobs, "remove").mockRejectedValue(new ApiError(404, "not found"))
+    const errorToast = vi.spyOn(toast, "error")
+
+    dispatchRun("txt2img", { type: "generate", key: "k1", at: 1000 })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"]))
+    send({ type: "job.started", job_id: "j1", seq: 1 })
+    dispatchRun("txt2img", { type: "generate", key: "k2", at: 2000 })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1", "j2"]))
+
+    dispatchRun("txt2img", { type: "skip" })
+    dispatchRun("txt2img", { type: "interrupt" })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(errorToast).not.toHaveBeenCalled()
+    expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"])
   })
 })

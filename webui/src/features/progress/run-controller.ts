@@ -12,7 +12,9 @@ import { idempotencyKey } from "@/api/http"
 import { keys, queryClient } from "@/api/queries"
 import type { FormTab, TabSchema } from "@/api/types"
 import { onWsEvent } from "@/api/ws"
+import { t } from "@/i18n"
 import { notifyResults } from "./effects"
+import { runJobControl } from "./job-control"
 import { answerLoopQueries } from "./loop-owner"
 import { noteUpscale } from "@/features/gallery/session-store"
 import { IDLE, type JobOutcome, reduce, type RunEffect, type RunEvent, type RunState, type UpscaleSource } from "./run-machine"
@@ -83,22 +85,33 @@ export function dispatchRun(tab: GenerateTab, event: RunEvent) {
     useRuns.setState((s) => ({ runs: { ...s.runs, [tab]: after } }))
     if (after.jobs !== before.jobs || after.forever !== before.forever || after.repeatLeft !== before.repeatLeft) persist(tab, after)
   }
-  for (const effect of effects) perform(tab, effect)
+  let cancelReported = false
+  const reportCancel = () => {
+    if (cancelReported) return false
+    cancelReported = true
+    return true
+  }
+  for (const effect of effects) perform(tab, effect, reportCancel)
 }
 
-function perform(tab: GenerateTab, effect: RunEffect) {
+function perform(tab: GenerateTab, effect: RunEffect, reportCancel: () => boolean) {
   switch (effect.type) {
     case "submit":
       void submit(tab, effect.key ?? idempotencyKey(), effect.upscale)
       return
     case "interrupt":
-      void api.jobs.interrupt(effect.jobId).catch(() => {})
+      void runJobControl(() => api.jobs.interrupt(effect.jobId), t("Could not interrupt"), {
+        onError: () => dispatchRun(tab, { type: "interrupt-failed", jobId: effect.jobId }),
+      })
       return
     case "skip":
-      void api.jobs.skip(effect.jobId).catch(() => {})
+      void runJobControl(() => api.jobs.skip(effect.jobId), t("Could not skip"))
       return
     case "cancel":
-      void api.jobs.remove(effect.jobId).catch(() => {})
+      void runJobControl(() => api.jobs.remove(effect.jobId), t("Could not cancel the job"), {
+        onError: () => dispatchRun(tab, { type: "cancel-failed", jobId: effect.jobId }),
+        shouldToast: reportCancel,
+      })
       return
   }
 }

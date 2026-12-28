@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { toast } from "sonner"
 import { extrasSchema } from "@/api/mock/fixtures"
 import { useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
@@ -94,7 +95,47 @@ describe("extras runs", () => {
     useExtrasRuns.setState({ jobs: ["a", "b"] })
     useProgress.setState({ running: { jobId: "a", step: 0, steps: 0 } })
     interruptExtras()
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
     await vi.waitFor(() => expect(calls.map((call) => `${call.method} ${call.path}`).sort()).toEqual(["DELETE /jobs/b", "POST /jobs/a/interrupt"]))
+    // stays interrupting until the jobs finish
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
+    finishExtras({ jobId: "a", outputs: [] })
+    finishExtras({ jobId: "b", outputs: [] })
+    expect(useExtrasRuns.getState().interrupting).toBe(false)
+  })
+
+  it("clears interrupting and shows a toast when interruptExtras fails with a non-404 error", async () => {
+    mockFetch(() => [500, { detail: "boom" }])
+    const errorToast = vi.spyOn(toast, "error")
+    useExtrasRuns.setState({ jobs: ["a"] })
+    useProgress.setState({ running: { jobId: "a", step: 0, steps: 0 } })
+
+    interruptExtras()
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
+    await vi.waitFor(() => expect(useExtrasRuns.getState().interrupting).toBe(false))
+    expect(errorToast).toHaveBeenCalledWith("Could not interrupt", { description: "The server ran into an error (500)." })
+  })
+
+  it("deduplicates cancel error toasts when multiple queued Extras jobs fail to cancel", async () => {
+    mockFetch(() => [500, { detail: "boom" }])
+    const errorToast = vi.spyOn(toast, "error")
+    useExtrasRuns.setState({ jobs: ["q1", "q2"] })
+
+    interruptExtras()
+    await vi.waitFor(() => expect(useExtrasRuns.getState().interrupting).toBe(false))
+    expect(errorToast).toHaveBeenCalledTimes(1)
+    expect(errorToast).toHaveBeenCalledWith("Could not cancel the job", { description: "The server ran into an error (500)." })
+  })
+
+  it("treats HTTP 404 on interruptExtras as benign without a toast and clears interrupting", async () => {
+    mockFetch(() => [404, { detail: "not found" }])
+    const errorToast = vi.spyOn(toast, "error")
+    useExtrasRuns.setState({ jobs: ["a", "b"] })
+    useProgress.setState({ running: { jobId: "a", step: 0, steps: 0 } })
+
+    interruptExtras()
+    await vi.waitFor(() => expect(useExtrasRuns.getState().interrupting).toBe(false))
+    expect(errorToast).not.toHaveBeenCalled()
   })
 
   it("keeps following a job while the server is unreachable and settles it once it answers", async () => {
