@@ -104,7 +104,12 @@ class Bench:
         wall = time.perf_counter() - start
         records = [json.loads(line) for line in self.trace.read_text(encoding="utf-8").splitlines()]
         record = [entry for entry in records if entry["e"] == "stages"][-1]
-        return {"wall": round(wall, 4), **{key: record[key] for key in ("total", "stages", "dit_steps", "peak_mb")}}, answer["images"][0], json.loads(answer["info"])["infotexts"][0]
+        row = {"wall": round(wall, 4), **{key: record[key] for key in ("total", "stages", "dit_steps", "peak_mb")}}
+        if "fp8_mode" in record:
+            row["fp8_mode"] = record["fp8_mode"]
+        if "rowwise_fallback_count" in record:
+            row["rowwise_fallback_count"] = record["rowwise_fallback_count"]
+        return row, answer["images"][0], json.loads(answer["info"])["infotexts"][0]
 
     def run_group(self, names: list[str], round_no: int) -> None:
         todo = schedule(self.plan, names, round_no, {(r["variant"], r["prompt"], r["seed"], r["round"]) for r in read_rows(self.out)})
@@ -153,7 +158,10 @@ def spread(rows: list[dict]) -> float:
 def report(plan: dict, rows: list[dict]) -> str:
     """Medians per variant: the request, its stages, a DiT step; the highest peak of the memory."""
 
-    lines = [f"| Variant | Images | Request (s) | Speed-up | Spread | {' | '.join(STAGES)} | DiT step (ms) | Peak (MiB) |", "|---|" + "---:|" * (len(STAGES) + 6)]
+    has_fp8 = any("fp8_mode" in row or "rowwise_fallback_count" in row for row in rows)
+    extra_header = " | FP8 mode | Rowwise fallbacks" if has_fp8 else ""
+    extra_sep = "---:|" * 2 if has_fp8 else ""
+    lines = [f"| Variant | Images | Request (s) | Speed-up | Spread | {' | '.join(STAGES)} | DiT step (ms) | Peak (MiB){extra_header} |", "|---|" + "---:|" * (len(STAGES) + 6) + extra_sep]
     found = {name: [row for row in rows if row["variant"] == name] for name in plan["variants"]}
     found = {name: mine for name, mine in found.items() if mine}
     walls = {name: statistics.median(row["wall"] for row in mine) for name, mine in found.items()}
@@ -162,7 +170,13 @@ def report(plan: dict, rows: list[dict]) -> str:
         stages = " | ".join(f"{statistics.median(row['stages'].get(stage, 0.0) for row in mine):.2f}" for stage in STAGES)
         step = statistics.median(seconds for row in mine for seconds in row["dit_steps"]) * 1000
         peak = max(row["peak_mb"] or 0 for row in mine)
-        lines.append(f"| {name} | {len(mine)} | {walls[name]:.2f} | {speed_up:.2f}x | {spread(mine):.1f}% | {stages} | {step:.0f} | {peak} |")
+        extra_cells = ""
+        if has_fp8:
+            modes = list(dict.fromkeys(row.get("fp8_mode") for row in mine if row.get("fp8_mode")))
+            mode_str = ",".join(modes) if modes else "-"
+            fallbacks = sum(int(row.get("rowwise_fallback_count") or 0) for row in mine)
+            extra_cells = f" | {mode_str} | {fallbacks}"
+        lines.append(f"| {name} | {len(mine)} | {walls[name]:.2f} | {speed_up:.2f}x | {spread(mine):.1f}% | {stages} | {step:.0f} | {peak}{extra_cells} |")
     return "\n".join(lines)
 
 

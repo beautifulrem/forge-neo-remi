@@ -725,8 +725,20 @@ def using_forge_operations(
         elif extra_dtype in ["vae"] and args.tiled_conv2d:
             memory_management.logger.info(f"Using TiledOperations ({args.tiled_conv2d}) for VAE")
             operations = TiledOperations
-        elif dtype is torch.float8_e4m3fn and args.fast_fp8 and memory_management.supports_fp8_compute(memory_management.get_torch_device()):
-            operations = ForgeOperationsFP8
+        elif dtype is torch.float8_e4m3fn:
+            from backend.quant_ops import reset_fp8_telemetry
+
+            if args.fast_fp8 and memory_management.supports_fp8_compute(memory_management.get_torch_device()):
+                operations = ForgeOperationsFP8
+                reset_fp8_telemetry(execution_mode="native_fp8")
+            else:
+                reason = "--fast-fp8 is disabled" if not args.fast_fp8 else "supports_fp8_compute is false"
+                memory_management.logger.warning(
+                    f"FP8 weights ({dtype}) running in VRAM-only dequantize-to-BF16 mode ({reason}); "
+                    "compute will not speed up. Consider int8 (ConvRot) on SM 8.0+ GPUs or pass --fast-fp8 on Ada/Hopper (SM 8.9+) GPUs."
+                )
+                operations = ForgeOperations
+                reset_fp8_telemetry(execution_mode="dequant_bf16")
         else:
             operations = ForgeOperations
 

@@ -295,7 +295,9 @@ def _load_dit_component(guess, cls_name: str, state_dict: dict, state_dict_dtype
     override_dtype = backend.args.dynamic_args.forge_unet_storage_dtype
 
     from backend.nn.anima_quant import keep_sensitive_weights_precise, quantize_on_load, should_keep_sensitive_weights_precise, should_quantize_on_load
+    from backend.quant_ops import reset_fp8_telemetry
 
+    reset_fp8_telemetry(execution_mode=None)
     anima_quant = backend.args.dynamic_args.anima_quant
     if should_quantize_on_load(anima_quant, cls_name, quant_config, guess.nunchaku, state_dict_dtype):
         quantize_on_load(state_dict, anima_quant, load_device)

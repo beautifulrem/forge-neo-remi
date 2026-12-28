@@ -210,6 +210,17 @@ def quantize_on_load(state_dict: dict[str, torch.Tensor], mode: str, load_device
             return
         fp8_matmul = args.fast_fp8 and memory_management.supports_fp8_compute(load_device)
         quantized = scale_fp8_state_dict(state_dict, fp8_matmul=fp8_matmul, device=load_device)
+        from backend.quant_ops import reset_fp8_telemetry
+
+        if fp8_matmul:
+            reset_fp8_telemetry(execution_mode="native_fp8")
+        else:
+            reason = "--fast-fp8 is disabled" if not args.fast_fp8 else "supports_fp8_compute is false"
+            logger.warning(
+                f"{label}: scaled FP8 running in VRAM-only dequantize-to-BF16 mode ({reason}); "
+                "compute will not speed up. Consider int8 (ConvRot) on SM 8.0+ GPUs or pass --fast-fp8 on Ada/Hopper (SM 8.9+) GPUs."
+            )
+            reset_fp8_telemetry(execution_mode="dequant_bf16")
         logger.info(f"{label}: stored {quantized} weights as scaled FP8" + (" (FP8 matmul)" if fp8_matmul else ""))
     elif mode == ANIMA_QUANT_INT8_CONVROT:
         if not int8_matmul_available(load_device) and not is_mps:

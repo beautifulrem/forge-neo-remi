@@ -1,5 +1,7 @@
 # https://github.com/Comfy-Org/ComfyUI/blob/v0.33.1/comfy/quant_ops.py
 
+import logging
+import threading
 from dataclasses import dataclass
 
 import comfy_kitchen as ck
@@ -217,16 +219,65 @@ class RowWiseFP8E5M2Layout(RowWiseFP8LayoutBase):
     FP8_DTYPE = torch.float8_e5m2
 
 
-def _rowwise_fp8_linear(input_tensor: torch.Tensor, weight: QuantizedTensor, bias: torch.Tensor | None = None, out_dtype: torch.dtype | None = None) -> torch.Tensor:
-    if isinstance(input_tensor, QuantizedTensor):
-        input_tensor = input_tensor.dequantize()
-    if getattr(weight._params, "transposed", False):
-        return torch.nn.functional.linear(input_tensor, weight.dequantize().to(dtype=input_tensor.dtype), bias)
+logger = logging.getLogger("quant_ops")
 
-    w_qdata, w_scale = RowWiseFP8LayoutBase.get_plain_tensors(weight)
-    target_dtype = out_dtype or input_tensor.dtype
+_fp8_telemetry_lock = threading.Lock()
+_fp8_execution_mode: str | None = None
+_rowwise_fp8_fallback_count: int = 0
+_rowwise_fp8_warned_signatures: set[tuple[str, tuple[int, int, int]]] = set()
 
-    if (
+
+def reset_fp8_telemetry(*, execution_mode: str | None = None) -> None:
+    """Reset per-load FP8 fallback telemetry and record the active execution mode."""
+    global _fp8_execution_mode, _rowwise_fp8_fallback_count
+    with _fp8_telemetry_lock:
+        _fp8_execution_mode = execution_mode
+        _rowwise_fp8_fallback_count = 0
+        _rowwise_fp8_warned_signatures.clear()
+
+
+def set_fp8_execution_mode(mode: str | None) -> None:
+    """Update the active FP8 execution mode without resetting counters."""
+    global _fp8_execution_mode
+    with _fp8_telemetry_lock:
+        _fp8_execution_mode = mode
+
+
+def get_rowwise_fp8_fallback_count() -> int:
+    with _fp8_telemetry_lock:
+        return _rowwise_fp8_fallback_count
+
+
+def get_fp8_telemetry() -> dict[str, object]:
+    with _fp8_telemetry_lock:
+        return {
+            "fp8_mode": _fp8_execution_mode,
+            "rowwise_fallback_count": _rowwise_fp8_fallback_count,
+        }
+
+
+def _record_rowwise_fp8_fallback(exc: Exception, m: int, k: int, n: int) -> None:
+    global _rowwise_fp8_fallback_count
+    signature = (type(exc).__name__, (m, k, n))
+    with _fp8_telemetry_lock:
+        _rowwise_fp8_fallback_count += 1
+        should_warn = signature not in _rowwise_fp8_warned_signatures
+        if should_warn:
+            _rowwise_fp8_warned_signatures.add(signature)
+    if should_warn:
+        logger.warning(
+            "Rowwise FP8 scaled_mm failed (%s for shape m=%d, k=%d, n=%d): %s; "
+            "falling back to BF16 dequantization (further identical failures suppressed for this model load)",
+            type(exc).__name__,
+            m,
+            k,
+            n,
+            exc,
+        )
+
+
+def _can_use_rowwise_scaled_mm(input_tensor: torch.Tensor, w_qdata: torch.Tensor, w_scale: torch.Tensor, target_dtype: torch.dtype) -> bool:
+    return (
         input_tensor.is_cuda
         and w_qdata.is_cuda
         and getattr(torch.version, "hip", None) is None
@@ -236,7 +287,19 @@ def _rowwise_fp8_linear(input_tensor: torch.Tensor, weight: QuantizedTensor, bia
         and w_scale.dim() == 2
         and w_scale.shape[1] == 1
         and target_dtype in (torch.bfloat16, torch.float16, torch.float32)
-    ):
+    )
+
+
+def _rowwise_fp8_linear(input_tensor: torch.Tensor, weight: QuantizedTensor, bias: torch.Tensor | None = None, out_dtype: torch.dtype | None = None) -> torch.Tensor:
+    if isinstance(input_tensor, QuantizedTensor):
+        input_tensor = input_tensor.dequantize()
+    if getattr(weight._params, "transposed", False):
+        return torch.nn.functional.linear(input_tensor, weight.dequantize().to(dtype=input_tensor.dtype), bias)
+
+    w_qdata, w_scale = RowWiseFP8LayoutBase.get_plain_tensors(weight)
+    target_dtype = out_dtype or input_tensor.dtype
+
+    if _can_use_rowwise_scaled_mm(input_tensor, w_qdata, w_scale, target_dtype):
         orig_shape = input_tensor.shape
         x2d = input_tensor.reshape(-1, orig_shape[-1])
         m, k = x2d.shape
@@ -259,8 +322,8 @@ def _rowwise_fp8_linear(input_tensor: torch.Tensor, weight: QuantizedTensor, bia
                     use_fast_accum=True,
                 )
                 return out.reshape((*orig_shape[:-1], n))
-            except (RuntimeError, TypeError):
-                pass
+            except (RuntimeError, TypeError) as exc:
+                _record_rowwise_fp8_fallback(exc, m, k, n)
 
     w_deq = (w_qdata.to(dtype=torch.float32) * w_scale.to(device=w_qdata.device, dtype=torch.float32)).to(dtype=input_tensor.dtype)
     return torch.nn.functional.linear(input_tensor, w_deq, bias)
