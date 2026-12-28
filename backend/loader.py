@@ -54,6 +54,7 @@ from backend.utils import (
 )
 from modules_forge.packages.comfy.utils import convert_diffusers_mmdit
 from remi.ui.errors import UnusableModel
+from remi.ui.sentence import Sentence
 
 possible_models: tuple["ForgeDiffusionEngine"] = (StableDiffusion, StableDiffusionXLRefiner, StableDiffusionXL, Mugen, Chroma, Flux, Flux2, Flux2Dev, Flux3, Wan, QwenImage, QwenImage21, Krea2, Lumina2, ZImage, Anima, ErnieImage, PiD, MOSSImage, Fibo2, Fibo1, StableDiffusion3)
 
@@ -497,7 +498,7 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
                 from backend.nn.svdq import SVDQ_AVAILABLE, SVDQT5
 
                 if not SVDQ_AVAILABLE:
-                    raise UnsupportedModelError(f"{os.path.basename(filename)}: the Nunchaku (AWQ INT4) T5 needs the nunchaku package; {nunchaku_install_hint()}")
+                    raise UnsupportedModelError(Sentence("{{name}}: the Nunchaku (AWQ INT4) T5 needs the nunchaku package; {{hint}}", name=os.path.basename(filename), hint=nunchaku_install_hint()))
                 logger.info("Using Nunchaku T5XXL")
                 return SVDQT5(filename)
             from backend.nn.t5 import IntegratedT5
@@ -817,9 +818,12 @@ def refuse_anima_without_adapter(enc: dict[str, torch.Tensor], path) -> None:
     without it the text encoder's adapter would run uninitialized."""
     if not any(k.startswith("llm_adapter") for k in enc):
         raise UnsupportedModelError(
-            f"{os.path.basename(os.path.normpath(os.fspath(path)))}: no Anima LLM adapter in this DiT or the selected modules. "
-            "Cosmos-Predict2 checkpoints are not supported yet (see ROADMAP.md); for an Anima DiT saved without its adapter, "
-            "also select its LLM adapter (text_conditioner) file"
+            Sentence(
+                "{{name}}: no Anima LLM adapter in this DiT or the selected modules. "
+                "Cosmos-Predict2 checkpoints are not supported yet (see ROADMAP.md); for an Anima DiT saved without its adapter, "
+                "also select its LLM adapter (text_conditioner) file",
+                name=os.path.basename(os.path.normpath(os.fspath(path))),
+            )
         )
 
 
@@ -1004,10 +1008,11 @@ def _unrecognised_layout(sd) -> str | None:
 
 
 def refuse_unsupported_layouts(sd, path, metadata=None) -> None:
-    for suffix, name in _UNSUPPORTED_LAYOUTS:
+    file_name = os.path.basename(os.fspath(path))
+    for suffix, model in _UNSUPPORTED_LAYOUTS:
         if any(key == suffix or key.endswith("." + suffix) for key in sd):
-            raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet")
-    name = (
+            raise UnsupportedModelError(Sentence("{{name}}: {{model}} checkpoints are not supported yet", name=file_name, model=model))
+    model = (
         _unsupported_wan_variant(sd)
         or _unsupported_flux_variant(sd)
         or _unsupported_qwen_image_variant(sd)
@@ -1017,8 +1022,8 @@ def refuse_unsupported_layouts(sd, path, metadata=None) -> None:
         or _unsupported_marked_model(metadata)
         or _unrecognised_layout(sd)
     )
-    if name is not None:
-        raise UnsupportedModelError(f"{os.path.basename(os.fspath(path))}: {name} checkpoints are not supported yet (see ROADMAP.md)")
+    if model is not None:
+        raise UnsupportedModelError(Sentence("{{name}}: {{model}} checkpoints are not supported yet (see ROADMAP.md)", name=file_name, model=model))
     refuse_broken_anima_gguf(sd, path)
 
 
@@ -1032,7 +1037,10 @@ def refuse_broken_anima_gguf(sd, path) -> None:
     norm = sd.get(embed.removesuffix("embed.weight") + "norm.weight")
     if norm is not None and len(norm.shape) == 1 and len(sd[embed].shape) == 2 and sd[embed].shape[1] == 2 * norm.shape[0]:
         raise UnsupportedModelError(
-            f"{os.path.basename(os.fspath(path))}: a broken GGUF conversion (every quantized tensor is twice as wide as the model: the bf16 bytes were quantized as numbers); use another GGUF of this model or its safetensors"
+            Sentence(
+                "{{name}}: a broken GGUF conversion (every quantized tensor is twice as wide as the model: the bf16 bytes were quantized as numbers); use another GGUF of this model or its safetensors",
+                name=os.path.basename(os.fspath(path)),
+            )
         )
 
 
@@ -1061,18 +1069,20 @@ def refuse_unusable_svdq(path, metadata: dict | None, *, flux_engine: bool = Fal
     try:
         from nunchaku.utils import get_precision
     except Exception as e:  # noqa: BLE001 - ImportError, or the extension failing to load
-        raise UnsupportedModelError(f"{name}: SVDQuant (Nunchaku) checkpoints need the nunchaku package ({type(e).__name__}: {e}); {nunchaku_install_hint()}") from None
+        raise UnsupportedModelError(Sentence("{{name}}: SVDQuant (Nunchaku) checkpoints need the nunchaku package ({{error}}); {{hint}}", name=name, error=f"{type(e).__name__}: {e}", hint=nunchaku_install_hint())) from None
     if not torch.cuda.is_available():
-        raise UnsupportedModelError(f"{name}: SVDQuant (Nunchaku) checkpoints need an NVIDIA GPU")
+        raise UnsupportedModelError(Sentence("{{name}}: SVDQuant (Nunchaku) checkpoints need an NVIDIA GPU", name=name))
     config = _parse_json_meta(metadata, "quantization_config")
     dtype = str((config.get("weight") or {}).get("dtype") or "") if isinstance(config.get("weight"), dict) else ""
     # Nunchaku ships FP4 kernels for sm_120 / sm_121 only (get_precision() says "fp4" there)
     if "fp4" in dtype and get_precision() != "fp4":
-        raise UnsupportedModelError(f"{name}: an SVDQuant FP4 checkpoint cannot run on this GPU ({torch.cuda.get_device_name()}): FP4 files need an RTX 50-series GPU; use the INT4 file (svdq-int4_...)")
+        raise UnsupportedModelError(Sentence("{{name}}: an SVDQuant FP4 checkpoint cannot run on this GPU ({{gpu}}): FP4 files need an RTX 50-series GPU; use the INT4 file (svdq-int4_...)", name=name, gpu=torch.cuda.get_device_name()))
     # Nunchaku's C++ Flux engine refuses INT4 on sm_120 / sm_121 ("Please use "fp4" quantization for
     # Blackwell GPUs"), which reached the user as an internal server error; Z-Image / Qwen-Image INT4 run there
     if flux_engine and dtype == "int4" and get_precision() == "fp4":
-        raise UnsupportedModelError(f"{name}: an SVDQuant INT4 Flux checkpoint cannot run on this GPU ({torch.cuda.get_device_name()}): Nunchaku's Flux engine needs the FP4 file (svdq-fp4_...) on RTX 50-series GPUs")
+        raise UnsupportedModelError(
+            Sentence("{{name}}: an SVDQuant INT4 Flux checkpoint cannot run on this GPU ({{gpu}}): Nunchaku's Flux engine needs the FP4 file (svdq-fp4_...) on RTX 50-series GPUs", name=name, gpu=torch.cuda.get_device_name())
+        )
 
 
 def refuse_unsupported_diffusers_dir(path) -> None:
@@ -1083,12 +1093,12 @@ def refuse_unsupported_diffusers_dir(path) -> None:
     name = os.path.basename(os.path.normpath(root))
     transformer = _read_json(os.path.join(root, "transformer", "config.json")) or {}
     if "alignment_padding_mode" in transformer:
-        raise UnsupportedModelError(f"{name}: Ming-Image checkpoints are not supported yet (see ROADMAP.md)")
+        raise UnsupportedModelError(Sentence("{{name}}: {{model}} checkpoints are not supported yet (see ROADMAP.md)", name=name, model="Ming-Image"))
     index = _read_json(os.path.join(root, "model_index.json"))
     if index is None:
         return
     pipeline = index.get("_class_name") or "unknown"
-    raise UnsupportedModelError(f"{name}: Diffusers pipeline {pipeline} is not supported")
+    raise UnsupportedModelError(Sentence("{{name}}: Diffusers pipeline {{pipeline}} is not supported", name=name, pipeline=pipeline))
 
 
 def _load_single_file(path: os.PathLike):
@@ -1164,7 +1174,7 @@ def split_state_dict(path: os.PathLike, additional_state_dicts: list[os.PathLike
             sd, metadata, guess = _load_diffusers_dir(path)
         elif os.path.isdir(path):
             refuse_unsupported_diffusers_dir(path)
-            raise UnsupportedModelError(f"{os.path.basename(os.path.normpath(os.fspath(path)))}: not a model folder this WebUI can load")
+            raise UnsupportedModelError(Sentence("{{name}}: not a model folder this WebUI can load", name=os.path.basename(os.path.normpath(os.fspath(path)))))
         else:
             sd, metadata, guess = _load_single_file(path)
     finally:

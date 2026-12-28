@@ -1064,9 +1064,6 @@
   "unsupported upsample mode {{mode}}; expected one of {{modes}}": "不支持的扩写模式 {{mode}}；应为以下之一：{{modes}}",
   "reference_images entries must be data:image/... URIs; pass uploaded/output images via reference_file_ids": "reference_images 的每一项都必须是 data:image/... URI；已上传或生成的图像请通过 reference_file_ids 传递",
   "both prompts are empty": "两个提示词都是空的",
-  "Z-Image Base detected with steps={{steps}}, cfg={{cfg}}: undistilled Z-Image Base typically needs ~25-40 steps and CFG 3.5-5.0 (or use Z-Image-Turbo for 8-step CFG 1.0).": "检测到 Z-Image Base，steps={{steps}}，cfg={{cfg}}：未蒸馏的 Z-Image Base 通常需要约 25–40 步、CFG 3.5–5.0（或用 Z-Image-Turbo 以 8 步、CFG 1.0 生成）。",
-  "Z-Image-Turbo detected with steps={{steps}}, cfg={{cfg}}: the 8-step distilled Turbo variant works best at ~8 steps with CFG 1.0.": "检测到 Z-Image-Turbo，steps={{steps}}，cfg={{cfg}}：8 步蒸馏的 Turbo 变体在约 8 步、CFG 1.0 时效果最好。",
-  "Z-Image: reference images are attached while Z-Image Omni/Edit reference mode is disabled.": "Z-Image：已附加参考图，但 Z-Image Omni/Edit 参考模式未开启。",
   "{{variant}} detected with steps={{steps}}, cfg={{cfg}}: distilled/Turbo variants typically work best at 4-16 steps and CFG 1.0 (with SLG automatically disabled at CFG 1).": "检测到 {{variant}}，steps={{steps}}，cfg={{cfg}}：蒸馏/Turbo 变体通常在 4–16 步、CFG 1.0 时效果最好（CFG 为 1 时会自动关闭 SLG）。",
   "a choice is required": "需要选择一项",
   "a seed is -1 (random) or between 0 and {{maximum}}, got {{value}}": "种子须为 -1（随机）或 0 到 {{maximum}} 之间，当前为 {{value}}",
@@ -1310,5 +1307,16 @@
   "longest side of reference images passed to Qwen3.5-9B vision (384 = Edit-HQ v3 / ai-toolkit default ; 512 = Edit-HQ v5 / CharRef)": "传入 Qwen3.5-9B 视觉塔的参考图最长边（384 = Edit-HQ v3 / ai-toolkit 默认；512 = Edit-HQ v5 / CharRef）",
   "multiplies video->reference attention logits (1.0 = neutral fast path ; < 1 looser layout ; > 1 stronger identity/reference lock)": "缩放生成画面对参考图的注意力权重（1.0 = 中性快速路径；< 1 构图更自由；> 1 身份与参考锁定更强）",
   "precompute reference K/V once per generation (fast); turn off for full joint self-attention when an Edit/CharRef LoRA requires it": "每次生成仅预计算一次参考图 K/V（速度快）；当部分 Edit/CharRef LoRA 需要完整联合自注意力时可关闭",
-  "{{variant}} detected with steps={{steps}}, cfg={{cfg}}: distilled/Turbo variants typically work best at 2-16 steps and CFG 1.0 (with SLG automatically disabled at CFG 1).": "检测到 {{variant}}（当前 steps={{steps}}, cfg={{cfg}}）：蒸馏/Turbo 变体通常在 2–16 步与 CFG 1.0 下效果最佳（CFG 为 1 时自动停用 SLG）。"
+  "{{variant}} detected with steps={{steps}}, cfg={{cfg}}: distilled/Turbo variants typically work best at 2-16 steps and CFG 1.0 (with SLG automatically disabled at CFG 1).": "检测到 {{variant}}（当前 steps={{steps}}, cfg={{cfg}}）：蒸馏/Turbo 变体通常在 2–16 步与 CFG 1.0 下效果最佳（CFG 为 1 时自动停用 SLG）。",
+  "{{name}}: Diffusers pipeline {{pipeline}} is not supported": "{{name}}：不支持 Diffusers 管线 {{pipeline}}",
+  "{{name}}: SVDQuant (Nunchaku) checkpoints need an NVIDIA GPU": "{{name}}：SVDQuant（Nunchaku）模型需要 NVIDIA GPU",
+  "{{name}}: SVDQuant (Nunchaku) checkpoints need the nunchaku package ({{error}}); {{hint}}": "{{name}}：SVDQuant（Nunchaku）模型需要 nunchaku 包（{{error}}）；{{hint}}",
+  "{{name}}: a broken GGUF conversion (every quantized tensor is twice as wide as the model: the bf16 bytes were quantized as numbers); use another GGUF of this model or its safetensors": "{{name}}：GGUF 转换已损坏（每个量化张量的宽度都是模型的两倍：bf16 字节被当作数值量化了）；请改用该模型的其他 GGUF 或 safetensors 文件",
+  "{{name}}: an SVDQuant FP4 checkpoint cannot run on this GPU ({{gpu}}): FP4 files need an RTX 50-series GPU; use the INT4 file (svdq-int4_...)": "{{name}}：SVDQuant FP4 模型无法在此 GPU（{{gpu}}）上运行：FP4 文件需要 RTX 50 系列 GPU；请改用 INT4 文件（svdq-int4_...）",
+  "{{name}}: an SVDQuant INT4 Flux checkpoint cannot run on this GPU ({{gpu}}): Nunchaku's Flux engine needs the FP4 file (svdq-fp4_...) on RTX 50-series GPUs": "{{name}}：SVDQuant INT4 Flux 模型无法在此 GPU（{{gpu}}）上运行：在 RTX 50 系列 GPU 上，Nunchaku 的 Flux 引擎需要 FP4 文件（svdq-fp4_...）",
+  "{{name}}: no Anima LLM adapter in this DiT or the selected modules. Cosmos-Predict2 checkpoints are not supported yet (see ROADMAP.md); for an Anima DiT saved without its adapter, also select its LLM adapter (text_conditioner) file": "{{name}}：此 DiT 或所选模块中未找到 Anima LLM 适配器。暂不支持 Cosmos-Predict2 模型（见 ROADMAP.md）；若 Anima DiT 未内置适配器，请同时选择其 LLM 适配器（text_conditioner）文件",
+  "{{name}}: not a model folder this WebUI can load": "{{name}}：不是此 WebUI 可加载的模型文件夹",
+  "{{name}}: the Nunchaku (AWQ INT4) T5 needs the nunchaku package; {{hint}}": "{{name}}：Nunchaku（AWQ INT4）T5 需要 nunchaku 包；{{hint}}",
+  "{{name}}: {{model}} checkpoints are not supported yet": "{{name}}：暂不支持 {{model}} 模型",
+  "{{name}}: {{model}} checkpoints are not supported yet (see ROADMAP.md)": "{{name}}：暂不支持 {{model}} 模型（见 ROADMAP.md）"
 }
