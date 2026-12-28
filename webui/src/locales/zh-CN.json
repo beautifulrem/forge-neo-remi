@@ -1741,5 +1741,8 @@
   "Manage recipes": "管理参数配方",
   "All model capabilities": "全部模型能力",
   "Folder": "文件夹",
-  "All folders": "全部文件夹"
+  "All folders": "全部文件夹",
+  "No checkpoints": "暂无模型",
+  "No checkpoints installed": "未安装模型",
+  "Put checkpoint files in {{path}}, then refresh.": "将模型文件放入 {{path}}，然后刷新。"
 }

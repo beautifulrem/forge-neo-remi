@@ -5,7 +5,7 @@
  * Bits". While the server loads a model, `model.loading` shows its stage.
  */
 import { useQuery } from "@tanstack/react-query"
-import { Box, CircleHelp, Hourglass, Layers, Loader2, SlidersHorizontal, TriangleAlert } from "@/components/icons"
+import { Box, CircleHelp, Hourglass, Layers, Loader2, RefreshCw, SlidersHorizontal, TriangleAlert } from "@/components/icons"
 import { useEffect, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useClientOption } from "@/api/app-options"
@@ -25,14 +25,13 @@ import { useRoute } from "@/app/router"
 import { getFormStore } from "@/ui/form-store"
 import { useStore } from "zustand"
 import { deriveModelBadges } from "./model-badges"
-import { checkpointLabel, fileName, formatBytes, MODEL_OPTION_KEYS, presetLabel, useApplyPreset, useOptionWrite, writeModules } from "./model-options"
+import { checkpointLabel, fileName, formatBytes, MODEL_OPTION_KEYS, MODULES_HELP_URL, presetLabel, useApplyPreset, useOptionWrite, useRefreshModels, writeModules } from "./model-options"
 import { ModulesChecklist } from "./ModulesChecklist"
 import { WorkerHealthPill } from "./WorkerHealthPill"
 
 const DEFAULT_PRESETS = ["sd", "xl", "flux", "anima"]
 const DEFAULT_DTYPES = ["Automatic", "Automatic (fp16 LoRA)", "float8-e4m3fn", "float8-e5m2"]
-/** Where to download VAEs and text encoders (the Gradio UI's "?" link next to the modules dropdown). */
-export const MODULES_HELP_URL = "https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models"
+export { MODULES_HELP_URL }
 
 const useModelBusy = () => useProgress((s) => s.modelLoading)
 
@@ -64,12 +63,14 @@ function CheckpointPicker({ className }: { className?: string }) {
   const failure = useLoadFailure(models)
   const current = useClientOption("sd_model_checkpoint")
   const write = useOptionWrite<string>(MODEL_OPTION_KEYS.checkpoint)
+  const refresh = useRefreshModels()
   const loading = useModelBusy()
   const options = (models.data?.checkpoints ?? []).map((m) => ({
     value: m.title ?? m.name,
     label: checkpointLabel(m.name),
     hint: [m.arch ? presetLabel(m.arch) : null, formatBytes(m.size)].filter(Boolean).join(" · ") || undefined,
   }))
+  const noCheckpoints = models.isSuccess && Array.isArray(models.data?.checkpoints) && options.length === 0
   const busy = write.isPending || loading !== null
   // A retry that brings the list replaces its button with the picker: the focus the button had
   // goes to the picker, not to the page (unless the user has moved it meanwhile).
@@ -116,7 +117,32 @@ function CheckpointPicker({ className }: { className?: string }) {
       popupMinWidth="28rem"
       options={options}
       value={write.isPending ? (write.variables ?? null) : current}
-      placeholder={models.isPending ? t("Loading…") : t("Select a checkpoint")}
+      placeholder={models.isPending ? t("Loading…") : noCheckpoints ? t("No checkpoints") : t("Select a checkpoint")}
+      emptyContent={
+        noCheckpoints ? (
+          <div className="flex flex-col gap-2 text-xs text-muted-foreground">
+            <p className="font-medium text-foreground">{t("No checkpoints installed")}</p>
+            <p>
+              {t("Put checkpoint files in {{path}}, then refresh.", { path: "models/Stable-diffusion" })}{" "}
+              <a
+                href={MODULES_HELP_URL}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="inline-flex items-center gap-1 rounded-sm font-medium text-foreground/80 underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-focus-ring"
+              >
+                <CircleHelp className="size-3.5" aria-hidden />
+                {t("Where to get them")}
+              </a>
+            </p>
+            <div>
+              <Button variant="outline" size="xs" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+                {refresh.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+                {t("Refresh")}
+              </Button>
+            </div>
+          </div>
+        ) : undefined
+      }
       onValueChange={(name) => name !== current && write.mutate(name)}
       disabled={write.isPending}
       prefix={

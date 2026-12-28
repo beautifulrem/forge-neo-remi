@@ -10,6 +10,10 @@ import { t } from "@/i18n"
 import { runAction } from "@/ui/actions"
 import { getFormStore } from "@/ui/form-store"
 import { failureText } from "@/features/errors/error-text"
+import { useActionMutation } from "@/lib/use-action-mutation"
+
+/** Where to download models, VAEs, and text encoders (the Gradio UI's "?" link next to the modules dropdown). */
+export const MODULES_HELP_URL = "https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models"
 
 export const MODEL_OPTION_KEYS = {
   checkpoint: "sd_model_checkpoint",
@@ -121,5 +125,15 @@ export function useApplyPreset() {
       void queryClient.invalidateQueries({ queryKey: keys.app })
       void queryClient.invalidateQueries({ queryKey: ["schema"] })
     },
+  })
+}
+
+/** Rescans checkpoints, VAE, text encoders, and upscalers on the server and invalidates cached model lists. */
+export function useRefreshModels() {
+  return useActionMutation({
+    mutationFn: () => api.refreshModels(),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: keys.models }),
+    error: () => t("Could not refresh"),
+    formatError: failureText,
   })
 }

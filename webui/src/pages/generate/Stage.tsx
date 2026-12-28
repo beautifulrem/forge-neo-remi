@@ -4,18 +4,21 @@
  * result), with step / percent / ETA over the image, the result actions and
  * the generation parameters.
  */
-import { ChevronDown, Maximize, Radio } from "@/components/icons"
+import { useQuery } from "@tanstack/react-query"
+import { ChevronDown, CircleHelp, Loader2, Maximize, Radio, RefreshCw } from "@/components/icons"
 import { Suspense, type ReactNode, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useStore } from "zustand"
 import { useClientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
 import { progressFraction, type RunningJob } from "@/api/progress"
+import { modelsQuery } from "@/api/queries"
 import { useWs } from "@/api/ws"
 import { Button } from "@/components/ui/button"
 import { useKeyboardHints, useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
 import { selectedItem, useSession } from "@/features/gallery/session-store"
+import { MODULES_HELP_URL, useRefreshModels } from "@/features/model-bar/model-options"
 import { formatShortcut } from "@/app/commands"
 import { ExposureSheet } from "@/features/progress/ExposureSheet"
 import { formatEta, stepText, useShowsStageProgress } from "@/features/progress/effects"
@@ -80,6 +83,8 @@ function ProgressOverlay({ job, tab }: { job: RunningJob; tab: GenerateTab }) {
  */
 function EmptyViewfinder({ tab, waiting }: { tab: GenerateTab; waiting: boolean }) {
   const { t } = useTranslation()
+  const models = useQuery(modelsQuery)
+  const refresh = useRefreshModels()
   const store = getFormStore(tab)
   const rawWidth = useStore(store, (s) => s.values.core?.width)
   const rawHeight = useStore(store, (s) => s.values.core?.height)
@@ -87,6 +92,7 @@ function EmptyViewfinder({ tab, waiting }: { tab: GenerateTab; waiting: boolean 
   const ratioValue = metrics.width / metrics.height
   // a touch screen without a keyboard has no shortcut to press
   const keyboard = useKeyboardHints()
+  const noCheckpoints = !waiting && models.isSuccess && Array.isArray(models.data?.checkpoints) && models.data.checkpoints.length === 0
 
   return (
     // a short stage (a phone held sideways) gives up the frame's room, never the next step's: the
@@ -125,13 +131,37 @@ function EmptyViewfinder({ tab, waiting }: { tab: GenerateTab; waiting: boolean 
         <p data-slot="viewfinder-spec" className="font-mono text-xs text-muted-foreground tabular-nums">
           {metrics.width} × {metrics.height} · {metrics.ratio} · {metrics.megapixels}
         </p>
-        <p className="text-xs text-balance text-muted-foreground">
-          {waiting
-            ? t("Waiting for the first preview…")
-            : keyboard
-              ? t("Write a prompt, then press {{shortcut}} to generate", { shortcut: formatShortcut("Mod+Enter") })
-              : t("Write a prompt, then tap Generate")}
-        </p>
+        {noCheckpoints ? (
+          <div className="flex flex-col items-center gap-1.5 [@media(max-height:32rem)]:gap-1">
+            <p className="text-xs font-medium text-foreground">{t("No checkpoints installed")}</p>
+            <p className="text-xs text-balance text-muted-foreground">
+              {t("Put checkpoint files in {{path}}, then refresh.", { path: "models/Stable-diffusion" })}
+            </p>
+            <div className="mt-0.5 flex flex-wrap items-center justify-center gap-2 [@media(max-height:32rem)]:mt-0">
+              <Button variant="outline" size="xs" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+                {refresh.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+                {t("Refresh")}
+              </Button>
+              <a
+                href={MODULES_HELP_URL}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-foreground/80 underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-focus-ring"
+              >
+                <CircleHelp className="size-3.5" aria-hidden />
+                {t("Where to get them")}
+              </a>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-balance text-muted-foreground">
+            {waiting
+              ? t("Waiting for the first preview…")
+              : keyboard
+                ? t("Write a prompt, then press {{shortcut}} to generate", { shortcut: formatShortcut("Mod+Enter") })
+                : t("Write a prompt, then tap Generate")}
+          </p>
+        )}
       </div>
     </div>
   )

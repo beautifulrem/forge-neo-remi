@@ -1,5 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { toast } from "sonner"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
@@ -367,5 +368,89 @@ describe("model badges route reactivity", () => {
     renderBar()
     const badges = document.querySelector('[data-slot="model-badges"]') as HTMLElement
     expect(within(badges).queryByRole("button")).toBeNull()
+  })
+})
+
+describe("checkpoint picker when zero checkpoints are installed", () => {
+  const emptyModels = { ...models, checkpoints: [] }
+  const emptyBootstrap = () => {
+    const copy = structuredClone(bootstrap)
+    copy.options.sd_model_checkpoint = ""
+    return copy
+  }
+
+  beforeEach(() => {
+    queryClient.setQueryData(keys.app, emptyBootstrap())
+    vi.spyOn(api, "app").mockResolvedValue(emptyBootstrap())
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    queryClient.clear()
+  })
+
+  it("shows No checkpoints in the trigger and setup guidance with help link and Refresh inside the popup", async () => {
+    queryClient.setQueryData(keys.models, emptyModels)
+    renderBar()
+    const trigger = screen.getByRole("combobox", { name: "Checkpoint" })
+    expect(trigger).toHaveTextContent("No checkpoints")
+    fireEvent.click(trigger)
+    const popup = await screen.findByRole("dialog", { name: "Checkpoint" })
+    expect(within(popup).getByText("No checkpoints installed")).toBeInTheDocument()
+    expect(within(popup).getByText(/models\/Stable-diffusion/)).toBeInTheDocument()
+    expect(within(popup).queryByText("No matches")).toBeNull()
+    const link = within(popup).getByRole("link", { name: "Where to get them" })
+    expect(link).toHaveAttribute("href", MODULES_HELP_URL)
+    expect(link).toHaveAttribute("target", "_blank")
+    expect(link.getAttribute("rel")).toContain("noopener")
+    expect(link.getAttribute("rel")).toContain("noreferrer")
+    expect(within(popup).getByRole("button", { name: "Refresh" })).toBeEnabled()
+  })
+
+  it("refreshes models on click, disables the button with a spinner while pending, and transitions when checkpoints appear", async () => {
+    queryClient.setQueryData(keys.models, emptyModels)
+    let resolveRefresh: (value: { ok: boolean }) => void = () => {}
+    const refreshSpy = vi.spyOn(api, "refreshModels").mockImplementation(() => new Promise((resolve) => (resolveRefresh = resolve)))
+    const modelsSpy = vi.spyOn(api, "models").mockResolvedValue(models)
+    renderBar()
+    const trigger = screen.getByRole("combobox", { name: "Checkpoint" })
+    fireEvent.click(trigger)
+    const popup = await screen.findByRole("dialog", { name: "Checkpoint" })
+    const refreshBtn = within(popup).getByRole("button", { name: "Refresh" })
+    fireEvent.click(refreshBtn)
+
+    await waitFor(() => expect(refreshBtn).toBeDisabled())
+    expect(refreshBtn.querySelector(".animate-spin")).not.toBeNull()
+    expect(refreshSpy).toHaveBeenCalledTimes(1)
+
+    await act(async () => resolveRefresh({ ok: true }))
+    await waitFor(() => expect(modelsSpy).toHaveBeenCalled())
+    await waitFor(() => expect(within(popup).queryByText("No checkpoints installed")).toBeNull())
+    expect(trigger).toHaveTextContent("Select a checkpoint")
+    expect(within(popup).getByText("animagine-xl-4.0.safetensors")).toBeInTheDocument()
+  })
+
+  it("shows an error toast and re-enables Refresh when refreshing fails", async () => {
+    queryClient.setQueryData(keys.models, emptyModels)
+    vi.spyOn(api, "refreshModels").mockRejectedValue(new ApiError(500, "scan failed"))
+    const errorToast = vi.spyOn(toast, "error").mockImplementation(() => "")
+    renderBar()
+    fireEvent.click(screen.getByRole("combobox", { name: "Checkpoint" }))
+    const popup = await screen.findByRole("dialog", { name: "Checkpoint" })
+    const refreshBtn = within(popup).getByRole("button", { name: "Refresh" })
+    fireEvent.click(refreshBtn)
+
+    await waitFor(() => expect(errorToast).toHaveBeenCalledWith("Could not refresh", expect.objectContaining({ description: expect.any(String) })))
+    await waitFor(() => expect(refreshBtn).toBeEnabled())
+  })
+
+  it("does not show No checkpoints or setup guidance while models are still loading", async () => {
+    vi.spyOn(api, "models").mockImplementation(() => new Promise(() => {}))
+    renderBar()
+    const trigger = screen.getByRole("combobox", { name: "Checkpoint" })
+    expect(trigger).toHaveTextContent("Loading…")
+    expect(trigger).not.toHaveTextContent("No checkpoints")
+    fireEvent.click(trigger)
+    const popup = await screen.findByRole("dialog", { name: "Checkpoint" })
+    expect(within(popup).queryByText("No checkpoints installed")).toBeNull()
   })
 })
