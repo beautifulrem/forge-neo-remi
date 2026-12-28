@@ -1458,6 +1458,7 @@ def test_prompts_from_file_blocks_outpath_overrides_when_restricted(webui, optio
     """PromptsFromTexts and cmdargs block --outpath_samples and --outpath_grids under
     CLI hardening flags or API mode, while permitting unrestricted local runs."""
     import importlib.util
+    import shlex
     import sys
     from pathlib import Path
 
@@ -1510,7 +1511,10 @@ def test_prompts_from_file_blocks_outpath_overrides_when_restricted(webui, optio
         p.is_api = is_api
         return p
 
-    payload_line = f"--prompt canary --outpath_samples {canary_samples} --outpath_grids {canary_grids} --do_not_save_samples false --do_not_save_grid false"
+    payload_line = (
+        f"--prompt canary --outpath_samples {shlex.quote(str(canary_samples))} "
+        f"--outpath_grids {shlex.quote(str(canary_grids))} --do_not_save_samples false --do_not_save_grid false"
+    )
     script_args = layout.values_to_args({"prompt_txt": payload_line})
 
     # Base unrestricted CLI flags
@@ -1557,6 +1561,8 @@ def test_prompts_from_file_blocks_outpath_overrides_when_restricted(webui, optio
     parsed = mod.cmdargs(payload_line)
     assert parsed["outpath_samples"] == str(canary_samples)
     assert parsed["outpath_grids"] == str(canary_grids)
+    win_sample_path = r"C:\Users\runner\tmp\canary_samples"
+    assert mod.cmdargs(f"--outpath_samples {shlex.quote(win_sample_path)}")["outpath_samples"] == win_sample_path
     seen.clear()
     p_local = make_p(is_api=False)
     script.run(p_local, *script_args)
