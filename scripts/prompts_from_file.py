@@ -64,8 +64,6 @@ _OUTPATH_OPTION_KEYS = {
         "outdir_txt2img_samples",
         "outdir_img2img_samples",
         "outdir_hires_samples",
-        "outdir_extras_samples",
-        "outdir_videos",
     ),
     "outpath_grids": (
         "outdir_grids",
@@ -73,6 +71,10 @@ _OUTPATH_OPTION_KEYS = {
         "outdir_img2img_grids",
     ),
 }
+
+
+class OutpathOverrideRestricted(ValueError):
+    pass
 
 
 def _is_outpath_override_disallowed(tag: str, p=None) -> bool:
@@ -131,7 +133,7 @@ def cmdargs(line, p=None):
         assert func, f"unknown commandline option: {arg}"
 
         if tag in _OUTPATH_OPTION_KEYS and _is_outpath_override_disallowed(tag, p):
-            raise ValueError(f"not possible to set '{tag}' because output directory overrides are restricted")
+            raise OutpathOverrideRestricted(f"not possible to set '{tag}' because output directory overrides are restricted")
 
         val = args[pos + 1]
         if tag == "sampler_name":
@@ -186,6 +188,9 @@ class PromptsFromTexts(scripts.Script):
             if "--" in line:
                 try:
                     args = cmdargs(line, p=p)
+                except OutpathOverrideRestricted:
+                    errors.report(f'Rejected restricted line "{line}"', exc_info=True)
+                    continue
                 except Exception:
                     errors.report(f'Error parsing line "{line}"', exc_info=True)
                     args = {"prompt": line}

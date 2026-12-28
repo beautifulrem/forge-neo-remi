@@ -636,10 +636,12 @@ def _resolve_output_path(folder, basename, file_decoration, extension, add_numbe
     return fullfn
 
 
-def _write_txt_sidecar(base_without_ext, info):
+def _write_txt_sidecar(base_without_ext, info, *, folder=None):
     if not (opts.save_txt and info is not None):
         return None
     txt_fullfn = f"{base_without_ext}.txt"
+    if folder is not None:
+        _ensure_path_inside_folder(txt_fullfn, folder)
     with open(txt_fullfn, "w", encoding="utf8") as file:
         file.write(f"{info}\n")
     return txt_fullfn
@@ -816,6 +818,13 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
     if forced_filename is None:
         if short_filename or seed is None:
             file_decoration = ""
+        elif (
+            isinstance(getattr(p, "override_settings", None), dict)
+            and p.override_settings.get("samples_filename_pattern") == ""
+            and opts.samples_filename_pattern == ""
+            and not (shared.cmd_opts.hide_ui_dir_config and "samples_filename_pattern" in opts.restricted_opts)
+        ):
+            file_decoration = ""
         else:
             file_decoration = opts.samples_filename_pattern or ("[seed]" if opts.save_to_dirs else "[seed]-[prompt_spaces]")
 
@@ -875,6 +884,9 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
         params.filename = fullfn_without_extension + extension
         fullfn = params.filename
 
+    if opts.save_txt and info is not None:
+        _ensure_path_inside_folder(f"{fullfn_without_extension}.txt", path)
+
     fullfn_without_extension = _atomically_save_image(image, fullfn_without_extension, extension)
     fullfn = fullfn_without_extension + extension
     image.already_saved_as = fullfn
@@ -899,7 +911,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
         except Exception as e:
             errors.display(e, "saving image as downscaled JPG")
 
-    txt_fullfn = _write_txt_sidecar(fullfn_without_extension, info)
+    txt_fullfn = _write_txt_sidecar(fullfn_without_extension, info, folder=path)
 
     script_callbacks.image_saved_callback(params)
 
@@ -1040,6 +1052,8 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
             file_decoration = f"-{file_decoration}"
 
     fullfn = _resolve_output_path(folder, basename, file_decoration, extension, add_number, max_tries=256)
+    if opts.save_txt and info is not None:
+        _ensure_path_inside_folder(f"{os.path.splitext(fullfn)[0]}.txt", folder)
 
     crf = int(opts.video_crf)
     preset = str(opts.video_preset)
@@ -1112,6 +1126,6 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
     if rc != 0:
         raise RuntimeError(f"ffmpeg failed with exit status {rc}")
 
-    _write_txt_sidecar(os.path.splitext(fullfn)[0], info)
+    _write_txt_sidecar(os.path.splitext(fullfn)[0], info, folder=folder)
 
     return fullfn

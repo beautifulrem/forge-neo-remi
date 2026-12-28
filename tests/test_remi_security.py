@@ -1399,16 +1399,38 @@ def test_save_image_enforces_restricted_opts_and_prunes_override_settings(webui,
         assert txt_fullfn is not None and Path(txt_fullfn).resolve().is_relative_to(allowed_outdir.resolve())
         assert not escape_dir.exists()
 
-    # When --hide-ui-dir-config is off, saving options remain configurable.
+    # When --hide-ui-dir-config is off, saving options remain configurable and an
+    # explicit empty samples_filename_pattern override ("") is preserved.
     options(hide_ui_dir_config=False)
+    monkeypatch.setitem(shared.opts.data, "samples_filename_pattern", "[seed]-custom")
     allowed_overrides = {
         "save_images_add_number": False,
         "save_images_replace_action": "Number Suffix",
+        "samples_filename_pattern": "",
     }
     set_config(allowed_overrides, is_api=True, run_callbacks=False, save_config=False)
     assert shared.opts.save_images_add_number is False
     assert shared.opts.save_images_replace_action == "Number Suffix"
-    assert allowed_overrides == {"save_images_add_number": False, "save_images_replace_action": "Number Suffix"}
+    assert shared.opts.samples_filename_pattern == ""
+    assert allowed_overrides == {
+        "save_images_add_number": False,
+        "save_images_replace_action": "Number Suffix",
+        "samples_filename_pattern": "",
+    }
+    empty_override_dir = tmp_path / "empty_override"
+    empty_override_dir.mkdir()
+    p_empty = SimpleNamespace(override_settings=dict(allowed_overrides))
+    fullfn_empty, _ = images_mod.save_image(
+        img,
+        path=str(empty_override_dir),
+        basename="",
+        seed=12345,
+        prompt="canary",
+        extension="png",
+        info="empty-override-info",
+        p=p_empty,
+    )
+    assert Path(fullfn_empty).name == "00000.png"
 
 
 def test_save_image_and_resolve_output_path_enforce_folder_containment(webui, options, tmp_path, monkeypatch):
@@ -1442,6 +1464,25 @@ def test_save_image_and_resolve_output_path_enforce_folder_containment(webui, op
     # Traversal with add_number=True is also rejected before writing.
     with pytest.raises(ValueError, match="escapes target directory"):
         images_mod._resolve_output_path(str(allowed_outdir), "", "-/../../escape/num_canary", "png", add_number=True)
+
+    # A pre-existing symlink at the derived .txt sidecar path escaping the output directory
+    # must be rejected before writing either the image or the sidecar.
+    victim_txt = escape_dir / "victim.txt"
+    victim_txt.write_text("original", encoding="utf8")
+    (allowed_outdir / "sidecar_escape.txt").symlink_to(victim_txt)
+    with pytest.raises(ValueError, match="escapes target directory"):
+        images_mod.save_image(
+            img,
+            path=str(allowed_outdir),
+            basename="",
+            seed=1,
+            prompt="p",
+            forced_filename="sidecar_escape",
+            info="overwritten",
+        )
+    assert not (allowed_outdir / "sidecar_escape.png").exists()
+    assert victim_txt.read_text(encoding="utf8") == "original"
+    victim_txt.unlink()
 
     assert list(escape_dir.iterdir()) == []
 
@@ -1525,6 +1566,9 @@ def test_prompts_from_file_blocks_outpath_overrides_when_restricted(webui, optio
         "freeze_specific_settings": None,
     }
 
+    assert "outdir_extras_samples" not in mod._OUTPATH_OPTION_KEYS["outpath_samples"]
+    assert "outdir_videos" not in mod._OUTPATH_OPTION_KEYS["outpath_samples"]
+
     for extra_flags in (
         {"hide_ui_dir_config": True},
         {"freeze_settings": True},
@@ -1533,27 +1577,30 @@ def test_prompts_from_file_blocks_outpath_overrides_when_restricted(webui, optio
         {"freeze_specific_settings": "outdir_grids"},
     ):
         options(**{**base_flags, **extra_flags})
-        with pytest.raises(ValueError, match="restricted"):
+        with pytest.raises(mod.OutpathOverrideRestricted, match="restricted"):
             mod.cmdargs(payload_line)
 
         seen.clear()
         p = make_p(is_api=False)
         script.run(p, *script_args)
-        assert len(seen) == 1
-        assert seen[0][0] == str(allowed_samples)
-        assert seen[0][1] == str(allowed_grids)
+        assert seen == []
         assert not canary_samples.exists() and not canary_grids.exists()
+
+    # A restricted line is skipped while a subsequent valid line still runs normally.
+    options(**{**base_flags, "hide_ui_dir_config": True})
+    seen.clear()
+    mixed_args = layout.values_to_args({"prompt_txt": f"{payload_line}\nsafe prompt"})
+    script.run(make_p(is_api=False), *mixed_args)
+    assert seen == [(str(allowed_samples), str(allowed_grids), "safe prompt")]
 
     # API mode blocks overrides even without CLI hardening flags.
     options(**base_flags)
     p_api = make_p(is_api=True)
-    with pytest.raises(ValueError, match="restricted"):
+    with pytest.raises(mod.OutpathOverrideRestricted, match="restricted"):
         mod.cmdargs(payload_line, p=p_api)
     seen.clear()
     script.run(p_api, *script_args)
-    assert len(seen) == 1
-    assert seen[0][0] == str(allowed_samples)
-    assert seen[0][1] == str(allowed_grids)
+    assert seen == []
     assert not canary_samples.exists() and not canary_grids.exists()
 
     # Unrestricted local run continues to allow --outpath_samples and --outpath_grids.
