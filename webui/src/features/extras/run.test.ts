@@ -90,18 +90,82 @@ describe("extras runs", () => {
     expect(useExtrasRuns.getState().jobs).toEqual([])
   })
 
-  it("interrupts the running job and cancels the queued ones", async () => {
+  it("interrupts the running job, settles removed queued jobs locally, and clears interrupting when the running job finishes", async () => {
     const calls = mockFetch(() => [200, {}])
-    useExtrasRuns.setState({ jobs: ["a", "b"] })
+    useExtrasRuns.setState({ jobs: ["a", "b"], sources: { a: "up1", b: "up2" } })
     useProgress.setState({ running: { jobId: "a", step: 0, steps: 0 } })
     interruptExtras()
     expect(useExtrasRuns.getState().interrupting).toBe(true)
     await vi.waitFor(() => expect(calls.map((call) => `${call.method} ${call.path}`).sort()).toEqual(["DELETE /jobs/b", "POST /jobs/a/interrupt"]))
-    // stays interrupting until the jobs finish
+    // queued job b is settled locally on successful removal without a terminal WS event
+    await vi.waitFor(() => expect(useExtrasRuns.getState().jobs).toEqual(["a"]))
+    expect(useExtrasRuns.getState().sources).toEqual({ a: "up1" })
+    // stays interrupting until the running job finishes
     expect(useExtrasRuns.getState().interrupting).toBe(true)
     finishExtras({ jobId: "a", outputs: [] })
+    expect(useExtrasRuns.getState().interrupting).toBe(false)
+    expect(useExtrasRuns.getState().jobs).toEqual([])
+  })
+
+  it("clears interrupting when the interrupted job finishes even if a new job was queued afterward", async () => {
+    const calls = mockFetch(() => [200, {}])
+    useExtrasRuns.setState({ jobs: ["a"], sources: { a: "up1" } })
+    useProgress.setState({ running: { jobId: "a", step: 0, steps: 0 } })
+
+    interruptExtras()
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
+    await vi.waitFor(() => expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["POST /jobs/a/interrupt"]))
+
+    // User queues B while A is still interrupting.
+    useExtrasRuns.setState((s) => ({ jobs: [...s.jobs, "b"], sources: { ...s.sources, b: "up2" } }))
+    finishExtras({ jobId: "a", outputs: [] })
+    expect(useExtrasRuns.getState().jobs).toEqual(["b"])
+    expect(useExtrasRuns.getState().interrupting).toBe(false)
+
+    // B can now be interrupted.
+    interruptExtras()
+    await vi.waitFor(() => expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["POST /jobs/a/interrupt", "DELETE /jobs/b"]))
+    await vi.waitFor(() => expect(useExtrasRuns.getState().interrupting).toBe(false))
+    expect(useExtrasRuns.getState().jobs).toEqual([])
+  })
+
+  it("does not let a late-settling older interruptExtras clear a newer interruption", async () => {
+    let rejectFirst!: (error: unknown) => void
+    let resolveSecond!: () => void
+    const first = new Promise<void>((_, reject) => {
+      rejectFirst = reject
+    })
+    const second = new Promise<void>((resolve) => {
+      resolveSecond = resolve
+    })
+    const { api } = await import("@/api/endpoints")
+    const spy = vi.spyOn(api.jobs, "interrupt").mockImplementation((id) => (id === "a" ? (first as never) : (second as never)))
+    vi.spyOn(toast, "error").mockImplementation(() => "")
+
+    useExtrasRuns.setState({ jobs: ["a"] })
+    useProgress.setState({ running: { jobId: "a", step: 0, steps: 0 } })
+    interruptExtras()
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
+
+    // A finishes before its interrupt request settles; user starts and interrupts B.
+    finishExtras({ jobId: "a", outputs: [] })
+    expect(useExtrasRuns.getState().interrupting).toBe(false)
+    useExtrasRuns.setState({ jobs: ["b"] })
+    useProgress.setState({ running: { jobId: "b", step: 0, steps: 0 } })
+    interruptExtras()
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
+
+    // A's stale interrupt request now rejects; B's interruption must remain active.
+    rejectFirst(new Error("network"))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
+
+    resolveSecond()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
     finishExtras({ jobId: "b", outputs: [] })
     expect(useExtrasRuns.getState().interrupting).toBe(false)
+    expect(spy).toHaveBeenCalledTimes(2)
   })
 
   it("clears interrupting and shows a toast when interruptExtras fails with a non-404 error", async () => {

@@ -152,6 +152,35 @@ describe("run controller", () => {
     expect(errorToast).toHaveBeenCalledWith("Could not interrupt", { description: "The server cannot be reached." })
   })
 
+  it("does not clear restart when an older concurrent shortcut interrupt fails after a newer one succeeds", async () => {
+    const send = await socket()
+    const create = vi.spyOn(api.jobs, "create").mockResolvedValueOnce(created("j1")).mockResolvedValueOnce(created("j2"))
+    vi.spyOn(toast, "error").mockImplementation(() => "")
+    let rejectFirst!: (error: unknown) => void
+    const firstInterrupt = new Promise<never>((_, reject) => {
+      rejectFirst = reject
+    })
+    vi.spyOn(api.jobs, "interrupt")
+      .mockReturnValueOnce(firstInterrupt)
+      .mockResolvedValueOnce(jobOf("j1", "interrupted"))
+
+    dispatchRun("txt2img", { type: "generate" })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"]))
+    send({ type: "job.started", job_id: "j1", seq: 1 })
+
+    dispatchRun("txt2img", { type: "shortcut" })
+    dispatchRun("txt2img", { type: "shortcut" })
+
+    // Second request resolves first; then the first request rejects.
+    rejectFirst(new ApiError(500, "boom"))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(useRuns.getState().runs.txt2img).toMatchObject({ interrupting: true, restart: true })
+
+    send({ type: "job.completed", job_id: "j1", seq: 1, status: "interrupted", outputs: [] })
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2))
+    expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j2"])
+  })
+
   it("shows a toast when skip fails with a non-404 error while keeping the active run intact", async () => {
     const send = await socket()
     vi.spyOn(api.jobs, "create").mockResolvedValue(created("j1"))

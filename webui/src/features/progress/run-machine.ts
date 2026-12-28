@@ -27,6 +27,8 @@ export type RunState = {
   /** Submits in flight (Generate can be pressed again meanwhile); a double click is one. */
   pending: number
   interrupting: boolean
+  /** Monotonic counter of interrupt requests sent (guards stale `interrupt-failed` rollbacks). */
+  interruptAttempt: number
   forever: boolean
   /** Runs still to queue, one after another (repeat N). */
   repeatLeft: number
@@ -62,7 +64,7 @@ export type RunEvent =
   | { type: "started"; jobId: string }
   | { type: "finished"; jobId: string; outcome: JobOutcome }
   | { type: "interrupt" }
-  | { type: "interrupt-failed"; jobId: string }
+  | { type: "interrupt-failed"; jobId: string; attempt: number }
   | { type: "cancel-failed"; jobId: string }
   | { type: "skip" }
   | { type: "forever"; on: boolean }
@@ -85,7 +87,7 @@ export type UpscaleSource = { fileId: string; key: string }
 export type RunEffect =
   /** `key`: the `Idempotency-Key` to send (a fresh one when absent). */
   | { type: "submit"; upscale?: UpscaleSource; key?: string }
-  | { type: "interrupt"; jobId: string }
+  | { type: "interrupt"; jobId: string; attempt: number }
   | { type: "skip"; jobId: string }
   /** Remove a queued (not yet started) job. */
   | { type: "cancel"; jobId: string }
@@ -100,6 +102,7 @@ export const IDLE: RunState = {
   running: null,
   pending: 0,
   interrupting: false,
+  interruptAttempt: 0,
   forever: false,
   repeatLeft: 0,
   restart: false,
@@ -153,7 +156,8 @@ function answer(s: RunState, key: string | undefined, ok: boolean): { presses: r
 
 function interrupt(s: RunState): Result {
   const effects: RunEffect[] = []
-  if (s.running) effects.push({ type: "interrupt", jobId: s.running })
+  const interruptAttempt = s.running ? s.interruptAttempt + 1 : s.interruptAttempt
+  if (s.running) effects.push({ type: "interrupt", jobId: s.running, attempt: interruptAttempt })
   const queued = s.jobs.filter((id) => id !== s.running)
   for (const jobId of queued) effects.push({ type: "cancel", jobId })
   return [
@@ -161,6 +165,7 @@ function interrupt(s: RunState): Result {
       ...s,
       jobs: s.running ? [s.running] : [],
       interrupting: Boolean(s.running),
+      interruptAttempt,
       forever: false,
       repeatLeft: 0,
       restart: false,
@@ -229,7 +234,7 @@ export function reduce(s: RunState, event: RunEvent, options: RunOptions): Resul
     case "interrupt":
       return interrupt(s)
     case "interrupt-failed":
-      if (!s.interrupting || s.running !== event.jobId) return [s, []]
+      if (!s.interrupting || s.running !== event.jobId || s.interruptAttempt !== event.attempt) return [s, []]
       return [{ ...s, interrupting: false, restart: false }, []]
     case "cancel-failed":
       return s.jobs.includes(event.jobId) ? [s, []] : [{ ...s, jobs: [...s.jobs, event.jobId] }, []]

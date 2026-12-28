@@ -124,11 +124,27 @@ export async function runExtras(): Promise<void> {
   }
 }
 
+let interruptOp = 0
+let activeInterrupt: { op: number; jobs: Set<string> } | null = null
+
+function settleInterrupted(ids: Iterable<string>, op?: number): boolean {
+  if (!activeInterrupt) return false
+  if (op !== undefined && activeInterrupt.op !== op) return true
+  for (const id of ids) activeInterrupt.jobs.delete(id)
+  if (activeInterrupt.jobs.size === 0) {
+    activeInterrupt = null
+    return false
+  }
+  return true
+}
+
 /** Interrupts the running Extras job and cancels the queued ones of this page. */
 export function interruptExtras() {
   const { jobs, interrupting } = useExtrasRuns.getState()
   if (jobs.length === 0 || interrupting) return
   const running = useProgress.getState().running?.jobId
+  const op = ++interruptOp
+  activeInterrupt = { op, jobs: new Set(jobs) }
   useExtrasRuns.setState({ interrupting: true })
   let cancelReported = false
   const reportCancel = () => {
@@ -156,10 +172,20 @@ export function interruptExtras() {
     } else {
       const ok = await runJobControl(() => api.jobs.remove(id), t("Could not cancel the job"), { shouldToast: reportCancel })
       if (!ok) failed = true
+      else {
+        useExtrasRuns.setState((s) => {
+          const remaining = s.jobs.filter((job) => job !== id)
+          const sources = { ...s.sources }
+          delete sources[id]
+          const nextInterrupting = activeInterrupt?.op === op ? settleInterrupted([id], op) : s.interrupting
+          return { jobs: remaining, sources, interrupting: nextInterrupting }
+        })
+      }
     }
   })
   void Promise.all(tasks).then(() => {
-    if (failed || !hadRunning || !runningInterrupted) {
+    if ((failed || !hadRunning || !runningInterrupted) && activeInterrupt?.op === op) {
+      activeInterrupt = null
       useExtrasRuns.setState({ interrupting: false })
     }
   })
@@ -181,9 +207,10 @@ export function finishExtras(result: { jobId: string; outputs: JobOutput[]; info
     const sources = { ...s.sources }
     delete sources[result.jobId]
     const jobs = s.jobs.filter((id) => id !== result.jobId)
+    const interrupting = activeInterrupt ? settleInterrupted([result.jobId]) : jobs.length === 0 ? false : s.interrupting
     return {
       jobs,
-      interrupting: jobs.length === 0 ? false : s.interrupting,
+      interrupting,
       sources,
       results: [finished, ...s.results.filter((item) => item.jobId !== result.jobId)].slice(0, KEEP),
       selected: null,
@@ -223,7 +250,8 @@ export function forgetCopiedJobs() {
     const sources = { ...s.sources }
     for (const id of storedJobs) delete sources[id]
     const jobs = s.jobs.filter((id) => !storedJobs.includes(id))
-    return { jobs, interrupting: jobs.length === 0 ? false : s.interrupting, sources }
+    const interrupting = activeInterrupt ? settleInterrupted(storedJobs) : jobs.length === 0 ? false : s.interrupting
+    return { jobs, interrupting, sources }
   })
 }
 
@@ -266,5 +294,7 @@ export async function resyncExtras(): Promise<void> {
 
 /** Tests: forget everything. */
 export function resetExtrasRuns() {
+  interruptOp = 0
+  activeInterrupt = null
   useExtrasRuns.setState({ submitting: false, interrupting: false, jobs: [], sources: {}, results: [], selected: null })
 }

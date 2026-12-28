@@ -101,7 +101,7 @@ function perform(tab: GenerateTab, effect: RunEffect, reportCancel: () => boolea
       return
     case "interrupt":
       void runJobControl(() => api.jobs.interrupt(effect.jobId), t("Could not interrupt"), {
-        onError: () => dispatchRun(tab, { type: "interrupt-failed", jobId: effect.jobId }),
+        onError: () => dispatchRun(tab, { type: "interrupt-failed", jobId: effect.jobId, attempt: effect.attempt }),
       })
       return
     case "skip":
