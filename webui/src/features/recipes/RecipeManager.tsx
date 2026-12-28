@@ -1,8 +1,9 @@
 /** Cross-Model Parameter Recipes Manager: search, filter, JSON import/export, capture, and one-click Apply. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { useDeferredValue, useRef, useState } from "react"
+import { useDeferredValue, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
+import { useClientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
 import type { FormTab, Recipe } from "@/api/types"
 import { useRouteParams, useRouteSearch } from "@/app/route-params"
@@ -10,11 +11,11 @@ import { ConfirmDialogView } from "@/components/ConfirmDialogView"
 import { BookOpen, ClipboardPaste, Download, Pencil, Plus, Trash2, Upload } from "@/components/icons"
 import { LoadFailed, QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
+import { SearchSelect } from "@/components/SearchSelect"
 import { Segmented } from "@/components/Segmented"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { PRESSED_TINT_CLASS } from "@/components/ui/toggle"
 import { useFilePicker } from "@/components/use-file-picker"
 import { errorText } from "@/features/errors/error-text"
 import { CATEGORY_LABELS } from "@/features/library/labels"
@@ -35,7 +36,8 @@ import {
 } from "./capture"
 
 const PRIORITY_FAMILIES = ["anima", "qwen21", "flux3", "moss", "fibo"] as const
-const FAMILIES = ["", ...PRIORITY_FAMILIES, ...Object.keys(PRESET_LABELS).filter((id) => !(PRIORITY_FAMILIES as readonly string[]).includes(id))] as const
+const FAMILY_IDS = [...PRIORITY_FAMILIES, ...Object.keys(PRESET_LABELS).filter((id) => !(PRIORITY_FAMILIES as readonly string[]).includes(id))] as const
+const KNOWN_FAMILIES = new Set<string>(FAMILY_IDS)
 const RECIPE_PARAMS = { recipes: "", family: "" }
 
 type RecipeDraft = { name: string; description: string; modelFamily: string; tagsText: string }
@@ -44,6 +46,12 @@ const parseTags = (text: string) => text.split(",").map((s) => s.trim()).filter(
 
 export function RecipeManager() {
   const { t, i18n } = useTranslation()
+  const familyFieldId = useId()
+  const activePreset = useClientOption("forge_preset")
+  const defaultCaptureFamily = KNOWN_FAMILIES.has(activePreset) ? activePreset : ""
+  const familyOptions = FAMILY_IDS.map((id) => ({ value: id, label: presetLabel(id) }))
+  const filterFamilyOptions = [{ value: "", label: t("All families") }, ...familyOptions]
+  const dialogFamilyOptions = [{ value: "", label: t("Any family") }, ...familyOptions]
   const [params, setParams] = useRouteParams(RECIPE_PARAMS)
   const [search, setSearch] = useRouteSearch(params.recipes, (recipes) => setParams({ recipes }))
   const family = params.family
@@ -79,7 +87,7 @@ export function RecipeManager() {
 
   type SaveRecipePayload =
     | { editId: string; name: string; description: string; tags: string[]; model_family: string | null }
-    | { editId?: undefined; name: string; description: string; tags: string[]; model_family: string; tab: FormTab; core_patch: CapturedOverrides["core_patch"]; scripts_patch: CapturedOverrides["scripts_patch"] }
+    | { editId?: undefined; name: string; description: string; tags: string[]; model_family: string | null; tab: FormTab; core_patch: CapturedOverrides["core_patch"]; scripts_patch: CapturedOverrides["scripts_patch"] }
 
   const save = useActionMutation({
     mutationFn: (payload: SaveRecipePayload) => {
@@ -142,25 +150,14 @@ export function RecipeManager() {
           wrapperClassName="min-w-44 flex-1 sm:max-w-xs"
         />
 
-        <div className="-mx-1 flex flex-wrap items-center gap-0.5 px-1" role="group" aria-label={t("Model family")}>
-          {FAMILIES.map((item) => (
-            <button
-              key={item || "all"}
-              type="button"
-              aria-pressed={family === item}
-              title={item ? presetLabel(item) : undefined}
-              onClick={() => setParams({ family: item })}
-              className={cn(
-                "h-7 rounded-sm px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-focus-ring",
-                item && "font-mono",
-                "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-                PRESSED_TINT_CLASS,
-              )}
-            >
-              {item || t("All families")}
-            </button>
-          ))}
-        </div>
+        <SearchSelect
+          size="sm"
+          aria-label={t("Model family")}
+          className="w-44"
+          value={family}
+          onValueChange={(value) => setParams({ family: value })}
+          options={filterFamilyOptions}
+        />
 
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={importPicker.open}>
@@ -177,6 +174,7 @@ export function RecipeManager() {
             variant="secondary"
             className="h-7 gap-1.5 px-3 text-xs font-medium"
             onClick={() => {
+              setCaptureDraft((prev) => (prev === EMPTY_DRAFT ? { ...EMPTY_DRAFT, modelFamily: defaultCaptureFamily } : prev))
               setDialog({ kind: "capture" })
               readForm(captureTab)
             }}
@@ -227,7 +225,7 @@ export function RecipeManager() {
             ) : (
               <ul className="divide-y divide-border/70">
                 {recipes.map((recipe) => {
-                  const meta = [recipe.model_family, t(CATEGORY_LABELS[recipe.tab]), t("{{count}} params", { count: countRecipeParams(recipe) })].filter(Boolean)
+                  const meta = [recipe.model_family ? presetLabel(recipe.model_family) : null, t(CATEGORY_LABELS[recipe.tab]), t("{{count}} params", { count: countRecipeParams(recipe) })].filter(Boolean)
                   const details = [...recipeHighlights(recipe, i18n.language), ...recipe.capabilities, ...recipe.tags.map((tag) => `#${tag}`)]
                   return (
                     <li key={recipe.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
@@ -309,12 +307,13 @@ export function RecipeManager() {
               e.preventDefault()
               if (!draft.name.trim() || save.isPending) return
               const common = { name: draft.name.trim(), description: draft.description.trim(), tags: parseTags(draft.tagsText) }
+              const model_family = draft.modelFamily.trim() || null
               if (isCapture) {
                 if (capture?.overrides) {
-                  save.mutate({ ...common, model_family: draft.modelFamily.trim(), tab: captureTab, core_patch: captured.core_patch, scripts_patch: captured.scripts_patch })
+                  save.mutate({ ...common, model_family, tab: captureTab, core_patch: captured.core_patch, scripts_patch: captured.scripts_patch })
                 }
               } else if (dialog?.kind === "edit") {
-                save.mutate({ editId: dialog.recipe.id, ...common, model_family: draft.modelFamily.trim() || null })
+                save.mutate({ editId: dialog.recipe.id, ...common, model_family })
               }
             }}
           >
@@ -359,10 +358,15 @@ export function RecipeManager() {
               <Input value={draft.description} onChange={(e) => patchDraft({ description: e.target.value })} placeholder={t("Description")} className="h-8" />
             </label>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="flex flex-col gap-1 text-xs font-medium">
-                {t("Model family")}
-                <Input value={draft.modelFamily} onChange={(e) => patchDraft({ modelFamily: e.target.value })} placeholder="anima / qwen21 / flux3" className="h-8" />
-              </label>
+              <div className="flex flex-col gap-1 text-xs font-medium">
+                <label htmlFor={familyFieldId}>{t("Model family")}</label>
+                <SearchSelect
+                  id={familyFieldId}
+                  options={dialogFamilyOptions}
+                  value={draft.modelFamily}
+                  onValueChange={(modelFamily) => patchDraft({ modelFamily })}
+                />
+              </div>
               <label className="flex flex-col gap-1 text-xs font-medium">
                 {t("Tags (comma-separated)")}
                 <Input value={draft.tagsText} onChange={(e) => patchDraft({ tagsText: e.target.value })} placeholder="turbo, portrait" className="h-8" />
