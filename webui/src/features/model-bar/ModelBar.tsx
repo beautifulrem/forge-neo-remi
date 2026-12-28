@@ -9,7 +9,6 @@ import { Box, CircleHelp, Hourglass, Layers, Loader2, RefreshCw, SlidersHorizont
 import { useEffect, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useClientOption } from "@/api/app-options"
-import { useLoadFailure } from "@/api/load-failure"
 import { useProgress } from "@/api/progress"
 import { modelsQuery } from "@/api/queries"
 import { useFocusAfterRetry } from "@/components/focus-after-retry"
@@ -25,7 +24,7 @@ import { useRoute } from "@/app/router"
 import { getFormStore } from "@/ui/form-store"
 import { useStore } from "zustand"
 import { deriveModelBadges } from "./model-badges"
-import { checkpointLabel, fileName, formatBytes, MODEL_OPTION_KEYS, MODULES_HELP_URL, presetLabel, useApplyPreset, useOptionWrite, useRefreshModels, writeModules } from "./model-options"
+import { checkpointLabel, fileName, formatBytes, MODEL_OPTION_KEYS, MODULES_HELP_URL, presetLabel, useApplyPreset, useModelsLoadFailure, useOptionWrite, useRefreshModels, writeModules } from "./model-options"
 import { ModulesChecklist } from "./ModulesChecklist"
 import { WorkerHealthPill } from "./WorkerHealthPill"
 
@@ -60,7 +59,7 @@ function PresetSelect({ className }: { className?: string }) {
 function CheckpointPicker({ className }: { className?: string }) {
   const { t, i18n } = useTranslation()
   const models = useQuery(modelsQuery)
-  const failure = useLoadFailure(models)
+  const failure = useModelsLoadFailure(models)
   const current = useClientOption("sd_model_checkpoint")
   const write = useOptionWrite<string>(MODEL_OPTION_KEYS.checkpoint)
   const refresh = useRefreshModels()

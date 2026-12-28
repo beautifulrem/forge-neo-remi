@@ -406,11 +406,12 @@ describe("checkpoint picker when zero checkpoints are installed", () => {
     expect(within(popup).getByRole("button", { name: "Refresh" })).toBeEnabled()
   })
 
-  it("refreshes models on click, disables the button with a spinner while pending, and transitions when checkpoints appear", async () => {
+  it("refreshes models on click, keeps Refresh pending until the models refetch finishes, and transitions when checkpoints appear", async () => {
     queryClient.setQueryData(keys.models, emptyModels)
     let resolveRefresh: (value: { ok: boolean }) => void = () => {}
+    let resolveModels: (value: typeof models) => void = () => {}
     const refreshSpy = vi.spyOn(api, "refreshModels").mockImplementation(() => new Promise((resolve) => (resolveRefresh = resolve)))
-    const modelsSpy = vi.spyOn(api, "models").mockResolvedValue(models)
+    const modelsSpy = vi.spyOn(api, "models").mockImplementation(() => new Promise((resolve) => (resolveModels = resolve)))
     renderBar()
     const trigger = screen.getByRole("combobox", { name: "Checkpoint" })
     fireEvent.click(trigger)
@@ -423,10 +424,37 @@ describe("checkpoint picker when zero checkpoints are installed", () => {
     expect(refreshSpy).toHaveBeenCalledTimes(1)
 
     await act(async () => resolveRefresh({ ok: true }))
-    await waitFor(() => expect(modelsSpy).toHaveBeenCalled())
+    await waitFor(() => expect(modelsSpy).toHaveBeenCalledTimes(1))
+    // Refresh stays disabled with spinner while the dependent GET /models refetch is still in flight
+    expect(refreshBtn).toBeDisabled()
+    expect(refreshBtn.querySelector(".animate-spin")).not.toBeNull()
+
+    await act(async () => resolveModels(models))
     await waitFor(() => expect(within(popup).queryByText("No checkpoints installed")).toBeNull())
     expect(trigger).toHaveTextContent("Select a checkpoint")
     expect(within(popup).getByText("animagine-xl-4.0.safetensors")).toBeInTheDocument()
+  })
+
+  it("shows an inline Retry state when the models refetch fails with cached empty checkpoints, and recovers on retry", async () => {
+    queryClient.setQueryData(keys.models, emptyModels)
+    vi.spyOn(api, "refreshModels").mockResolvedValue({ ok: true })
+    const modelsSpy = vi.spyOn(api, "models").mockRejectedValue(new ApiError(404, "boom")) // a 4xx is not retried
+    renderBar()
+    fireEvent.click(screen.getByRole("combobox", { name: "Checkpoint" }))
+    const popup = await screen.findByRole("dialog", { name: "Checkpoint" })
+    fireEvent.click(within(popup).getByRole("button", { name: "Refresh" }))
+
+    const retry = await screen.findByRole("button", { name: /Could not load the models/ })
+    expect(retry).toHaveTextContent("Retry")
+
+    let resolveRetry: (value: typeof models) => void = () => {}
+    modelsSpy.mockImplementation(() => new Promise((resolve) => (resolveRetry = resolve)))
+    fireEvent.click(retry)
+    await waitFor(() => expect(retry).toHaveAttribute("aria-disabled", "true"))
+
+    await act(async () => resolveRetry(models))
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Could not load the models/ })).toBeNull())
+    expect(screen.getByRole("combobox", { name: "Checkpoint" })).toHaveTextContent("Select a checkpoint")
   })
 
   it("shows an error toast and re-enables Refresh when refreshing fails", async () => {

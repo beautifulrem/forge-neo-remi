@@ -14,11 +14,12 @@ import { api } from "@/api/endpoints"
 import { progressFraction, type RunningJob } from "@/api/progress"
 import { modelsQuery } from "@/api/queries"
 import { useWs } from "@/api/ws"
+import { LoadFailed } from "@/components/LoadFailed"
 import { Button } from "@/components/ui/button"
 import { useKeyboardHints, useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
 import { selectedItem, useSession } from "@/features/gallery/session-store"
-import { MODULES_HELP_URL, useRefreshModels } from "@/features/model-bar/model-options"
+import { MODULES_HELP_URL, useModelsLoadFailure, useRefreshModels } from "@/features/model-bar/model-options"
 import { formatShortcut } from "@/app/commands"
 import { ExposureSheet } from "@/features/progress/ExposureSheet"
 import { formatEta, stepText, useShowsStageProgress } from "@/features/progress/effects"
@@ -84,6 +85,7 @@ function ProgressOverlay({ job, tab }: { job: RunningJob; tab: GenerateTab }) {
 function EmptyViewfinder({ tab, waiting }: { tab: GenerateTab; waiting: boolean }) {
   const { t } = useTranslation()
   const models = useQuery(modelsQuery)
+  const failure = useModelsLoadFailure(models)
   const refresh = useRefreshModels()
   const store = getFormStore(tab)
   const rawWidth = useStore(store, (s) => s.values.core?.width)
@@ -131,7 +133,15 @@ function EmptyViewfinder({ tab, waiting }: { tab: GenerateTab; waiting: boolean 
         <p data-slot="viewfinder-spec" className="font-mono text-xs text-muted-foreground tabular-nums">
           {metrics.width} × {metrics.height} · {metrics.ratio} · {metrics.megapixels}
         </p>
-        {noCheckpoints ? (
+        {!waiting && failure ? (
+          <LoadFailed
+            error={failure.error}
+            message={t("Could not load the models")}
+            retrying={failure.retrying}
+            onRetry={() => void models.refetch()}
+            className="justify-center py-0 text-xs"
+          />
+        ) : noCheckpoints ? (
           <div className="flex flex-col items-center gap-1.5 [@media(max-height:32rem)]:gap-1">
             <p className="text-xs font-medium text-foreground">{t("No checkpoints installed")}</p>
             <p className="text-xs text-balance text-muted-foreground">
