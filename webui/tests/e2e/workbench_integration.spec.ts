@@ -198,7 +198,8 @@ test.describe("Workbench integration", () => {
     await openRoute(page, "queue?view=recipes")
 
     // Filter to flux3 (img2img recipe) on a fresh session where #/img2img was never opened.
-    await page.getByRole("group", { name: "Model family" }).getByRole("button", { name: "flux3", exact: true }).click()
+    await page.getByRole("combobox", { name: "Model family" }).click()
+    await page.getByRole("option", { name: "FLUX.3 Image Klein", exact: true }).click()
     await expect(page.getByText("FLUX.3 Klein · Detail Refine")).toBeVisible()
 
     // Edit flow while on #/queue?view=recipes
