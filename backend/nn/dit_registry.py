@@ -16,6 +16,7 @@ import importlib
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 import torch
@@ -59,6 +60,18 @@ from backend.nn.dit_advice import (  # noqa: F401 -- backward-compat re-exports
 
 
 @dataclass(frozen=True)
+class VariantCapabilityOverride:
+    """Declarative per-variant capability overrides for a multi-variant ``DiTCapability``."""
+
+    add_capabilities: frozenset[str] = frozenset()
+    remove_capabilities: frozenset[str] = frozenset()
+    max_references: int | None = None
+    reference_slot_format: str | None = None
+    supports_rgba: bool | None = None
+    supports_control_blocks: bool | None = None
+
+
+@dataclass(frozen=True)
 class DiTCapability:
     """Declarative specification of a DiT family's capabilities and hooks."""
 
@@ -98,6 +111,18 @@ class DiTCapability:
     structured_advice: Callable[..., list[AdviceItem]] | None = None
     form_advice: Callable[..., list[AdviceItem]] | None = None
     lora_key_map: Callable[..., dict[str, object]] | None = None
+    variant_resolver: Callable[[Any], str | None] | None = None
+    variant_overrides: Mapping[str, VariantCapabilityOverride] | None = None
+
+    def resolve_variant_override(self, sd_model: Any) -> VariantCapabilityOverride | None:
+        """Resolve per-variant capability overrides for ``sd_model``, if declared."""
+
+        if sd_model is None or self.variant_resolver is None or not self.variant_overrides:
+            return None
+        variant = self.variant_resolver(sd_model)
+        if not variant:
+            return None
+        return self.variant_overrides.get(str(variant).strip().lower())
 
 
 _REGISTRY: dict[str, DiTCapability] = {}
@@ -651,6 +676,48 @@ for _cap in (
     register_dit_capability(_cap)
 
 
+def _zimage_variant_from_model(sd_model: Any) -> str | None:
+    variant = getattr(sd_model, "zimage_variant", None)
+    if isinstance(variant, str) and variant.strip():
+        return variant.strip().lower()
+    if getattr(sd_model, "is_zimage_omni", False):
+        return "omni"
+    if getattr(sd_model, "is_zimage_turbo", False):
+        return "turbo"
+    if getattr(sd_model, "is_zimage_engine", False) or type(sd_model).__name__ == "ZImage" or any(hasattr(sd_model, attr) for attr in ("zimage_variant", "is_zimage_omni", "is_zimage_turbo")):
+        return "unknown"
+    return None
+
+
+_ZIMAGE_VARIANT_OVERRIDES: Mapping[str, VariantCapabilityOverride] = MappingProxyType(
+    {
+        "turbo": VariantCapabilityOverride(
+            add_capabilities=frozenset({"distilled_cfg1"}),
+            remove_capabilities=frozenset({"multi_reference"}),
+            max_references=0,
+        ),
+        "base": VariantCapabilityOverride(
+            remove_capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
+            max_references=0,
+        ),
+        "omni": VariantCapabilityOverride(
+            add_capabilities=frozenset({"multi_reference"}),
+            remove_capabilities=frozenset({"distilled_cfg1"}),
+            max_references=4,
+        ),
+        "edit": VariantCapabilityOverride(
+            add_capabilities=frozenset({"multi_reference"}),
+            remove_capabilities=frozenset({"distilled_cfg1"}),
+            max_references=4,
+        ),
+        "unknown": VariantCapabilityOverride(
+            remove_capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
+            max_references=0,
+        ),
+    }
+)
+
+
 def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
     """Idempotently register ``zimage``, ``ernie``, ``fibo``, ``fibo1``, ``sd3``,
     ``flux1_tools``, and ``flux1_diffusers`` in ``dit_registry``."""
@@ -681,6 +748,8 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             quant_formats=("bf16", "fp8", "scaled_fp8", "int8_convrot", "svdq_w4a4", "gguf"),
             structured_advice=_zimage_structured_advice,
             lora_key_map=_lazy("backend.nn.zimage_diffusers", "zimage_lora_key_map"),
+            variant_resolver=_zimage_variant_from_model,
+            variant_overrides=_ZIMAGE_VARIANT_OVERRIDES,
         ),
         DiTCapability(
             name="ernie",

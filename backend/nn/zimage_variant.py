@@ -24,13 +24,13 @@ from collections.abc import Mapping
 
 import torch
 
-TURBO, BASE, OMNI, EDIT = "turbo", "base", "omni", "edit"
+TURBO, BASE, OMNI, EDIT, UNKNOWN = "turbo", "base", "omni", "edit", "unknown"
 ZIMAGE_VARIANTS = (TURBO, BASE, OMNI, EDIT)
 REFERENCE_VARIANTS = frozenset({OMNI, EDIT})
-DEFAULT_VARIANT = TURBO
-"""An unnamed file that matches neither official ``x_pad_token``: Turbo, the release most fine-tunes start from."""
+DEFAULT_VARIANT = UNKNOWN
+"""An unnamed file that matches neither official ``x_pad_token``: unconfirmed variant."""
 
-LABELS = {TURBO: "Z-Image-Turbo", BASE: "Z-Image Base", OMNI: "Z-Image-Omni", EDIT: "Z-Image-Edit"}
+LABELS = {TURBO: "Z-Image-Turbo", BASE: "Z-Image Base", OMNI: "Z-Image-Omni", EDIT: "Z-Image-Edit", UNKNOWN: "Z-Image"}
 
 SAMPLING = {
     # Tongyi-MAI/Z-Image-Turbo: model card 8 NFE (9 steps), guidance 0 (CFG 1); scheduler shift 3.0
@@ -44,7 +44,7 @@ SAMPLING = {
 
 SIGLIP_KEYS = ("siglip_embedder.", "siglip_refiner.", "siglip_pad_token")
 
-TURBO_NAME_RE = re.compile(r"(?:^|[-_ ./])(?:turbo|zit|distill(?:ed)?|[48][-_]?steps?)(?:$|[-_ ./\d])", re.IGNORECASE)
+TURBO_NAME_RE = re.compile(r"(?:(?:^|[-_ ./])(?:turbo|zit|distill(?:ed)?|[48][-_]?steps?)|(?-i:(?<=[a-z])ZIT))(?:$|[-_ ./\d])", re.IGNORECASE)
 OMNI_NAME_RE = re.compile(r"(?:^|[-_ ./])omni(?:$|[-_ ./])", re.IGNORECASE)
 EDIT_NAME_RE = re.compile(r"(?:^|[-_ ./])edit(?:$|[-_ ./\d])", re.IGNORECASE)
 BASE_NAME_RE = re.compile(r"(?:^|[-_ ./])base(?:$|[-_ ./\d])", re.IGNORECASE)
@@ -96,17 +96,17 @@ def variant_from_x_pad_token(state_dict: Mapping[str, torch.Tensor]) -> str | No
 
 
 def detect_zimage_variant(state_dict: Mapping[str, torch.Tensor], *, path: str | os.PathLike | None = None, metadata: Mapping | None = None) -> str:
-    """Variant of a loaded Z-Image transformer: weights first, then metadata, then the name, then ``x_pad_token``."""
+    """Variant of a loaded Z-Image transformer: structural SigLIP weights, explicit metadata, non-reference name, then ``x_pad_token``."""
 
     named = variant_from_name(path)
     if has_siglip_branch(state_dict.keys()):
         return EDIT if named == EDIT else OMNI
     declared = str((metadata or {}).get("zimage_variant", "") or "").lower()
-    if declared in ZIMAGE_VARIANTS:
+    if declared in ZIMAGE_VARIANTS or declared == UNKNOWN:
         return declared
-    if named is not None:
+    if named is not None and named not in REFERENCE_VARIANTS:
         return named
-    return variant_from_x_pad_token(state_dict) or DEFAULT_VARIANT
+    return variant_from_x_pad_token(state_dict) or UNKNOWN
 
 
 def _read_json(path: str) -> dict:

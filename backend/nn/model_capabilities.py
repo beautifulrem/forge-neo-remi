@@ -254,24 +254,35 @@ def capability_summary_for_preset(
         unet_dtype = getattr(opts, f"forge_unet_storage_dtype_{norm}", None) or getattr(opts, "forge_unet_storage_dtype", None)
 
     base = baseline or _PresetBaseline(norm, norm.upper(), attention_backends=("sdpa",))
+    override = dit.resolve_variant_override(sd_model) if dit is not None and sd_model is not None else None
     if dit is not None:
+        effective_max_refs = override.max_references if override is not None and override.max_references is not None else dit.max_references
+        effective_rgba = override.supports_rgba if override is not None and override.supports_rgba is not None else dit.supports_rgba
+        effective_control = override.supports_control_blocks if override is not None and override.supports_control_blocks is not None else dit.supports_control_blocks
         caps = set(dit.capabilities)
         for token, cond in (
             ("per_block_compile", bool(dit.compile_preset)),
             ("spectrum", dit.spectrum_fast_forward is not None),
-            ("rgba_output", dit.supports_rgba),
-            ("control_blocks", dit.supports_control_blocks),
-            ("multi_reference", dit.max_references > 0),
+            ("rgba_output", effective_rgba),
+            ("control_blocks", effective_control),
+            ("multi_reference", effective_max_refs > 0),
             ("video", is_video),
         ):
             if cond:
                 caps.add(token)
-        slot_fmt = dit.reference_slot_format if dit.reference_slot_format is not None else base.reference_slot_format
+        if override is not None:
+            caps.difference_update(override.remove_capabilities)
+            caps.update(override.add_capabilities)
+        slot_fmt = (
+            override.reference_slot_format
+            if override is not None and override.reference_slot_format is not None
+            else (dit.reference_slot_format if dit.reference_slot_format is not None else base.reference_slot_format)
+        )
         slot_start = _slot_start_for_format(slot_fmt, base.reference_slot_start)
-        supports_rgba = bool(dit.supports_rgba or base.supports_rgba)
-        supports_control_blocks = bool(dit.supports_control_blocks or base.supports_control_blocks)
+        supports_rgba = bool(override.supports_rgba) if override is not None and override.supports_rgba is not None else bool(dit.supports_rgba or base.supports_rgba)
+        supports_control_blocks = bool(override.supports_control_blocks) if override is not None and override.supports_control_blocks is not None else bool(dit.supports_control_blocks or base.supports_control_blocks)
         engine_label, dit_name, compile_preset = dit.engine_label, dit.name, dit.compile_preset
-        max_refs = dit.max_references if dit.max_references > 0 else base.max_references
+        max_refs = override.max_references if override is not None and override.max_references is not None else (dit.max_references if dit.max_references > 0 else base.max_references)
         attention_backends = dit.attention_backends or (baseline.attention_backends if baseline else ("sdpa", "flash", "sage"))
         quant_formats = dit.quant_formats or base.quant_formats
     else:
@@ -284,7 +295,7 @@ def capability_summary_for_preset(
         getattr(sd_model, "is_flux3_distilled", False)
         or getattr(sd_model, "is_fibo_turbo", False)
         or getattr(sd_model, "is_fibo_distilled", False)
-        or getattr(sd_model, "is_zimage_turbo", False)
+        or (override is not None and "distilled_cfg1" in override.add_capabilities)
         or (getattr(sd_model, "is_qwen21_engine", False) and not getattr(sd_model, "use_dynamic_shifting", True))
     )
     badges = detect_model_badges(
