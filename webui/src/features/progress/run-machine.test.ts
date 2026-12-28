@@ -302,6 +302,22 @@ describe("run machine", () => {
       const stopped = run([{ type: "stop-repeats" }, { type: "finished", jobId: "a", outcome: "completed" }], restart, started.state)
       expect(submits(stopped.effects)).toBe(0)
     })
+
+    it("external interrupts stop forever and repeat loops without submitting again", () => {
+      const forever = run([{ type: "forever", on: true }, { type: "submitted", jobIds: ["a"] }, { type: "started", jobId: "a" }])
+      const interruptedForever = run([{ type: "finished", jobId: "a", outcome: "interrupted" }], restart, forever.state)
+      expect(interruptedForever.state.forever).toBe(false)
+      expect(interruptedForever.state.repeatLeft).toBe(0)
+      expect(interruptedForever.phase).toBe("idle")
+      expect(submits(interruptedForever.effects)).toBe(0)
+
+      const repeat = run([{ type: "generate", runs: 3 }, { type: "submitted", jobIds: ["b"] }, { type: "started", jobId: "b" }])
+      const interruptedRepeat = run([{ type: "finished", jobId: "b", outcome: "interrupted" }], restart, repeat.state)
+      expect(interruptedRepeat.state.forever).toBe(false)
+      expect(interruptedRepeat.state.repeatLeft).toBe(0)
+      expect(interruptedRepeat.phase).toBe("idle")
+      expect(submits(interruptedRepeat.effects)).toBe(0)
+    })
   })
 
   it("restores jobs found after a reload", () => {

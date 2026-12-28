@@ -13,8 +13,9 @@
  * - Interrupt stops the running job, cancels this form's queued jobs and
  *   ends "generate forever" and repeats. Skip only skips the current image.
  * - "Generate forever" and "repeat N" queue the next job when the previous
- *   one has finished (so each run picks up edits); a failure stops them. A
- *   reload keeps them going (`resume`, after the jobs are restored).
+ *   one has finished (so each run picks up edits); failures and external
+ *   interrupts stop them. A reload keeps them going (`resume`, after the
+ *   jobs are restored).
  */
 
 export type RunPhase = "idle" | "submitting" | "queued" | "running" | "interrupting"
@@ -174,7 +175,7 @@ function settle(s: RunState, outcome: JobOutcome, effects: RunEffect[] = []): Re
   const next = { ...s, interrupting: false }
   const then = ([state, more]: Result): Result => [state, [...effects, ...more]]
   if (next.restart) return then(submit({ ...next, restart: false }))
-  if (outcome === "failed") return [{ ...next, forever: false, repeatLeft: 0 }, effects]
+  if (outcome !== "completed") return [{ ...next, forever: false, repeatLeft: 0 }, effects]
   if (next.forever) return then(submit(next))
   if (next.repeatLeft > 0) return then(submit({ ...next, repeatLeft: next.repeatLeft - 1 }))
   return [next, effects]
