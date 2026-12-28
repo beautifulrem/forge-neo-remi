@@ -378,7 +378,7 @@ class SubprocessWorker(_BaseWorker):
                 alive=alive,
             )
 
-    def cancel(self, job_id: str) -> bool:
+    def _send_job_signal(self, msg_type: str, job_id: str) -> bool:
         with self._lock:
             if self._current_job_id != job_id or self._proc is None or self._proc.poll() is not None:
                 return False
@@ -386,10 +386,19 @@ class SubprocessWorker(_BaseWorker):
         if stdin is None or stdin.closed:
             return False
         try:
-            self._write_stdin(stdin, encode_message(WorkerMessage("cancel", {"job_id": job_id})))
+            self._write_stdin(stdin, encode_message(WorkerMessage(msg_type, {"job_id": job_id})))
             return True
         except (OSError, ValueError):
             return False
+
+    def cancel(self, job_id: str) -> bool:
+        return self._send_job_signal("cancel", job_id)
+
+    def skip(self, job_id: str) -> bool:
+        return self._send_job_signal("skip", job_id)
+
+    def stop_generating(self, job_id: str) -> bool:
+        return self._send_job_signal("stop_generating", job_id)
 
     @staticmethod
     def _read_line(lines: queue.Queue[bytes | None], deadline: float | None) -> bytes | None:
@@ -551,12 +560,39 @@ class SubprocessWorker(_BaseWorker):
 JobHandler = Callable[[JobEnvelope, Callable[[WorkerProgress], None], Callable[[PreviewChunk], None], threading.Event], WorkerResult]
 
 
+class _JobCancelEvent(threading.Event):
+    """``threading.Event`` for job cancellation carrying per-job ``skip_event``
+    and ``stop_generating_event`` signals while preserving the 4-argument
+    :data:`JobHandler` signature."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.skip_event = threading.Event()
+        self.stop_generating_event = threading.Event()
+
+
 def _interrupt_shared_state() -> None:
     shared = sys.modules.get("modules.shared")
     state = getattr(shared, "state", None) if shared is not None else None
     if state is not None and hasattr(state, "interrupt"):
         with contextlib.suppress(Exception):
             state.interrupt()
+
+
+def _skip_shared_state() -> None:
+    shared = sys.modules.get("modules.shared")
+    state = getattr(shared, "state", None) if shared is not None else None
+    if state is not None and hasattr(state, "skip"):
+        with contextlib.suppress(Exception):
+            state.skip()
+
+
+def _stop_generating_shared_state() -> None:
+    shared = sys.modules.get("modules.shared")
+    state = getattr(shared, "state", None) if shared is not None else None
+    if state is not None and hasattr(state, "stop_generating"):
+        with contextlib.suppress(Exception):
+            state.stop_generating()
 
 
 def _apply_job_settings(envelope: JobEnvelope) -> dict[str, Any] | None:
@@ -699,10 +735,20 @@ def default_forge_handler(
     def _get_opts() -> Any:
         return getattr(sys.modules.get("modules.shared"), "opts", None)
 
+    skip_event: threading.Event | None = getattr(cancel_event, "skip_event", None)
+    stop_generating_event: threading.Event | None = getattr(cancel_event, "stop_generating_event", None)
+    begun_event = threading.Event()
+
     def _on_begin() -> None:
         nonlocal monitor, encoder
         if cancel_event.is_set():
             _interrupt_shared_state()
+        elif stop_generating_event is not None and stop_generating_event.is_set():
+            _stop_generating_shared_state()
+        if skip_event is not None and skip_event.is_set():
+            skip_event.clear()
+            _skip_shared_state()
+        begun_event.set()
         shared = sys.modules.get("modules.shared")
         if shared is not None and getattr(shared, "state", None) is not None and getattr(shared, "opts", None) is not None:
             monitor = ProgressMonitor(bus, lambda: ref, state=_get_state)
@@ -710,13 +756,22 @@ def default_forge_handler(
             monitor.start()
             encoder.start()
 
-    def _watch_cancel() -> None:
+    def _watch_signals() -> None:
+        cancelled_applied = False
+        stop_applied = False
         while not done_event.is_set():
-            if cancel_event.wait(0.02):
+            if not cancelled_applied and cancel_event.is_set():
                 _interrupt_shared_state()
-                return
+                cancelled_applied = True
+            if not stop_applied and stop_generating_event is not None and stop_generating_event.is_set():
+                _stop_generating_shared_state()
+                stop_applied = True
+            if begun_event.is_set() and skip_event is not None and skip_event.is_set():
+                skip_event.clear()
+                _skip_shared_state()
+            done_event.wait(0.02)
 
-    watcher = threading.Thread(target=_watch_cancel, name=f"worker-cancel-{envelope.job_id}", daemon=True)
+    watcher = threading.Thread(target=_watch_signals, name=f"worker-signals-{envelope.job_id}", daemon=True)
     watcher.start()
     previous_opts: dict[str, Any] | None = None
     try:
@@ -737,8 +792,17 @@ def default_forge_handler(
         except ValidationError as error:
             return WorkerResult(job_id=envelope.job_id, status="failed", error=str(error), errors=error.to_json()["errors"])
         report = register_result_outputs(files, job.id, job.tab, result)
-        # the cancel signal wins over the storage report, as it does in the queue
-        status = "cancelled" if (cancel_event.is_set() or ctx.interrupted) else "failed" if report.error is not None else "completed"
+        # the cancel/stop signal wins over the storage report, as it does in the queue
+        stopped = stop_generating_event is not None and stop_generating_event.is_set()
+        status = (
+            "cancelled"
+            if (cancel_event.is_set() or ctx.interrupted)
+            else "interrupted"
+            if stopped
+            else "failed"
+            if report.error is not None
+            else "completed"
+        )
         warnings = report.notes()
         for note in [*collected, *(result.warnings or [])]:
             if note not in warnings and len(warnings) < MAX_WARNINGS:
@@ -799,8 +863,8 @@ def run_worker_stdio_loop(
     out_lock = threading.Lock()
     cancel_lock = threading.Lock()
     caps = capabilities or WorkerCapabilities(backend="forge-pytorch", device=os.environ.get("CUDA_VISIBLE_DEVICES", "cpu"))
-    cancel_events: dict[str, threading.Event] = {}
-    job_queue: queue.Queue[tuple[JobEnvelope, threading.Event] | None] = queue.Queue()
+    cancel_events: dict[str, _JobCancelEvent] = {}
+    job_queue: queue.Queue[tuple[JobEnvelope, _JobCancelEvent] | None] = queue.Queue()
 
     def send(msg: WorkerMessage) -> None:
         raw = encode_message(msg)
@@ -866,13 +930,25 @@ def run_worker_stdio_loop(
                     ev = cancel_events.get(jid)
                 if ev is not None:
                     ev.set()
+            elif msg.type == "skip":
+                jid = str(msg.payload.get("job_id") or "")
+                with cancel_lock:
+                    ev = cancel_events.get(jid)
+                if ev is not None:
+                    ev.skip_event.set()
+            elif msg.type == "stop_generating":
+                jid = str(msg.payload.get("job_id") or "")
+                with cancel_lock:
+                    ev = cancel_events.get(jid)
+                if ev is not None:
+                    ev.stop_generating_event.set()
             elif msg.type == "run_job":
                 try:
                     envelope = JobEnvelope.from_dict(msg.payload)
                 except Exception as error:
                     send(WorkerMessage("error", {"error": f"invalid job envelope: {error}"}))
                     continue
-                cancel_ev = threading.Event()
+                cancel_ev = _JobCancelEvent()
                 with cancel_lock:
                     cancel_events[envelope.job_id] = cancel_ev
                 job_queue.put((envelope, cancel_ev))

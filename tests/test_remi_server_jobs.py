@@ -601,6 +601,26 @@ def test_interrupt_after_current_lets_the_current_image_finish_first(webui, tmp_
         assert server.services.queue.wait_idle()
 
 
+def test_interrupt_after_current_uses_requested_batch_count_when_job_count_is_uninitialized(webui, tmp_path, monkeypatch):
+    # shared.state.begin() initializes job_count = -1 before process_images_inner()
+    # sets state.job_count = p.n_iter; an early interrupt on a multi-image job must
+    # still call state.stop_generating() instead of state.interrupt().
+    from modules import shared
+
+    monkeypatch.setitem(shared.opts.data, "interrupt_after_current", True)
+    with blocked_server(tmp_path) as server:
+        response = server.client.post("/api/v2/jobs", json={"tab": "txt2img", "core": {"prompt": "batch", "batch_count": 3}, "scripts": {}})
+        assert response.status_code == 201, response.text
+        job_id = response.json()["job_id"]
+        assert server.executor.started.wait(5)
+        server.state.job_count = -1
+        assert server.client.post(f"/api/v2/jobs/{job_id}/interrupt").status_code == 200
+        assert server.state.stopping_generation and not server.state.interrupted
+        server.executor.gate.set()
+        assert server.services.queue.wait_idle()
+        assert server.client.get(f"/api/v2/jobs/{job_id}").json()["status"] == INTERRUPTED
+
+
 def test_skip_flips_the_skip_flag_of_the_running_job_only(webui, tmp_path):
     with blocked_server(tmp_path) as server:
         job_id = submit(server)["job_id"]

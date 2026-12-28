@@ -82,6 +82,7 @@ class _JobState:
     last progress (for ``GET /jobs``), and flags shared with the loop."""
 
     job_id: str
+    backend: str = ""
     worker: Any = None
     progress: WorkerProgress | None = None
     cancel_requested: threading.Event = field(default_factory=threading.Event)
@@ -182,7 +183,7 @@ class QueueDispatch:
 
         mlx = bool(envelope.meta.get("mlx_model"))
         backend = "mlx-mflux" if mlx else "forge-pytorch"
-        state = _JobState(job_id=job.id)
+        state = _JobState(job_id=job.id, backend=backend)
         with self._lock:
             self._states[job.id] = state
 
@@ -201,7 +202,7 @@ class QueueDispatch:
             return state.cancel_requested.is_set() or (cancelled is not None and cancelled())
 
         def cancel_result() -> WorkerResult:
-            return WorkerResult(job_id=job.id, status="cancelled", error="Cancelled")
+            return WorkerResult(job_id=job.id, status="cancelled", error=None)
 
         try:
             if stopped_now():  # signalled before any of this ran
@@ -266,6 +267,49 @@ class QueueDispatch:
             if isinstance(worker, MlxSidecarWorker) and worker.status().state == "stopped":
                 worker.start()
 
+    def _deliver_signal(
+        self,
+        job_id: str,
+        method: str,
+        *,
+        fallback_cancel: bool = False,
+        mark_cancel: bool = False,
+    ) -> bool:
+        with self._lock:
+            state = self._states.get(job_id)
+        if state is None:
+            return False
+        if mark_cancel:
+            state.cancel_requested.set()
+        worker = state.worker
+        if worker is not None:
+            fn = getattr(worker, method, None)
+            if not callable(fn):
+                return self.cancel(job_id) if fallback_cancel else False
+            if fn(job_id):
+                return True
+        elif mark_cancel:
+            return True  # flagged: execute's checkpoints end it even with no line to write
+        elif not any(callable(getattr(w, method, None)) for w in self.pool.workers() if w.capabilities().backend == state.backend):
+            return self.cancel(job_id) if fallback_cancel else False
+
+        def deliver() -> None:
+            deadline = time.monotonic() + self.CANCEL_DELIVERY
+            while not state.done.is_set() and (mark_cancel or not state.cancel_requested.is_set()) and time.monotonic() < deadline:
+                w = state.worker
+                if w is not None:
+                    fn = getattr(w, method, None)
+                    if not callable(fn):
+                        if fallback_cancel:
+                            self.cancel(job_id)
+                        return
+                    if fn(job_id):
+                        return
+                time.sleep(0.02)
+
+        threading.Thread(target=deliver, name=f"dispatch-{method}-{job_id}", daemon=True).start()
+        return True
+
     def cancel(self, job_id: str) -> bool:
         """Cancel the running remote job — never blocks: the flag alone ends
         the job at the next checkpoint, and the worker's cancel line can only
@@ -273,25 +317,21 @@ class QueueDispatch:
         narrow window where the worker is assigned but its job is not on it
         yet (or the worker is still booting)."""
 
-        with self._lock:
-            state = self._states.get(job_id)
-        if state is None:
-            return False
-        state.cancel_requested.set()
-        worker = state.worker
-        if worker is None or worker.cancel(job_id):
-            return True  # flagged: execute's checkpoints end it even with no line to write
+        return self._deliver_signal(job_id, "cancel", mark_cancel=True)
 
-        def deliver() -> None:
-            deadline = time.monotonic() + self.CANCEL_DELIVERY
-            while not state.done.is_set() and time.monotonic() < deadline:
-                worker = state.worker
-                if worker is not None and worker.cancel(job_id):
-                    return
-                time.sleep(0.02)
+    def skip(self, job_id: str) -> bool:
+        """Skip the current batch iteration of the running remote job — never
+        blocks; returns ``False`` when the job is not active or its worker
+        backend does not support skip (e.g. MLX sidecar)."""
 
-        threading.Thread(target=deliver, name=f"dispatch-cancel-{job_id}", daemon=True).start()
-        return True  # requested: the job ends cancelled even if delivery raced its end
+        return self._deliver_signal(job_id, "skip")
+
+    def stop_generating(self, job_id: str) -> bool:
+        """Ask the running remote job's worker to stop after the current batch
+        iteration — never blocks; falls back to :meth:`cancel` when the worker
+        does not implement ``stop_generating``."""
+
+        return self._deliver_signal(job_id, "stop_generating", fallback_cancel=True)
 
     def progress(self, job_id: str) -> WorkerProgress | None:
         """The job's last worker progress tick (``GET /jobs`` of a remote job)."""

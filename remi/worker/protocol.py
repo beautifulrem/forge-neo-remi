@@ -25,7 +25,7 @@ PROTOCOL_VERSION = 1
 
 WorkerState = Literal["starting", "idle", "busy", "restarting", "stopped", "error", "unavailable"]
 WorkerBackend = Literal["inprocess", "forge-pytorch", "mlx-mflux"]
-MessageType = Literal["run_job", "cancel", "heartbeat", "ping", "pong", "progress", "preview", "result", "capabilities", "shutdown", "error"]
+MessageType = Literal["run_job", "cancel", "skip", "stop_generating", "heartbeat", "ping", "pong", "progress", "preview", "result", "capabilities", "shutdown", "error"]
 
 
 def _to_json_dict(obj: Any) -> dict[str, Any]:

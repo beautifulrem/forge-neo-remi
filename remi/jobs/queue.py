@@ -818,7 +818,7 @@ class JobQueue:
         with self._cv:
             remote = list(self._external)
         for job_id in remote:
-            self._signal(job_id, self._interrupted)
+            self._user_interrupt(job_id)
         if job is None or self._current is None:
             self.state().interrupt()  # an /sdapi request or a GPU action
         self._changed()
@@ -867,6 +867,20 @@ class JobQueue:
             raise JobError(Sentence("no such job"), 404)
         return job
 
+    @staticmethod
+    def _requested_job_count(job: Job | None) -> int:
+        if job is None or not isinstance(job.core, dict):
+            return 0
+        raw = job.core.get("batch_count")
+        if raw is None:
+            raw = job.core.get("n_iter")
+        if isinstance(raw, bool):
+            return 0
+        try:
+            return int(raw) if raw is not None else 0
+        except (TypeError, ValueError):
+            return 0
+
     def _signal(self, job_id: str, bucket: set[str]) -> bool:
         """Record an interrupt/cancel (or skip, ``bucket`` ``_skips``) for
         the claimed job; flip ``shared.state`` now if the job has begun,
@@ -882,14 +896,34 @@ class JobQueue:
                 if self._begun and self._current is job:
                     self._apply_signals(job_id)
                 return True
-            if job_id not in self._external:
+            remote_job = self._external.get(job_id)
+            if remote_job is None:
                 return False
-            if bucket is self._skips:
-                raise JobError(Sentence("a job on a worker cannot be skipped"), status=409)
-            bucket.add(job_id)
             workers = self.workers
+            if bucket is self._skips:
+                action = "skip"
+            else:
+                bucket.add(job_id)
+                after_current = job_id in self._after_current
+                self._after_current.discard(job_id)
+                if bucket is self._interrupted and job_id not in self._cancelled and after_current:
+                    action = "stop_generating"
+                else:
+                    action = "cancel"
+        if action == "skip":
+            if workers is None or not workers.skip(job_id):
+                raise JobError(Sentence("a job on a worker cannot be skipped"), status=409)
+            return True
         if workers is not None:
-            workers.cancel(job_id)
+            if action == "stop_generating":
+                prog = workers.progress(job_id)
+                job_count = prog.job_count if (prog is not None and prog.job_count > 0) else self._requested_job_count(remote_job)
+                if job_count > 1:
+                    workers.stop_generating(job_id)
+                else:
+                    workers.cancel(job_id)
+            else:
+                workers.cancel(job_id)
         return True
 
     def _user_interrupt(self, job_id: str) -> None:
@@ -907,7 +941,10 @@ class JobQueue:
         state = self.state()
         after_current = job_id in self._after_current
         self._after_current.discard(job_id)
-        if job_id in self._interrupted and job_id not in self._cancelled and after_current and getattr(state, "job_count", 0) > 1 and not getattr(state, "stopping_generation", False):
+        job_count = getattr(state, "job_count", 0)
+        if not isinstance(job_count, int) or job_count <= 0:
+            job_count = self._requested_job_count(self._current or self._claimed)
+        if job_id in self._interrupted and job_id not in self._cancelled and after_current and job_count > 1 and not getattr(state, "stopping_generation", False):
             state.stop_generating()
         elif job_id in self._interrupted or job_id in self._cancelled:
             state.interrupt()
