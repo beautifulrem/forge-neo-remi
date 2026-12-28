@@ -21,8 +21,10 @@ class JobContext:
     runs right after ``shared.state.begin()`` (the queue re-applies an
     interrupt or skip that arrived before the job started); ``interrupted``
     tells the caller afterwards whether ``shared.state`` was interrupted while
-    the job ran (also past the queue: ``/sdapi/v1/interrupt``), since the
-    flag itself is cleared when the job ends."""
+    the job ran (also past the queue: ``/sdapi/v1/interrupt``), and ``skipped``
+    whether any iteration was skipped (even when a later iteration cleared
+    ``shared.state.skipped``), since the flags themselves are cleared when the
+    job ends."""
 
     id_task: str = ""
     user: str | None = None
@@ -30,6 +32,7 @@ class JobContext:
     extra: dict[str, Any] = field(default_factory=dict)
     on_begin: Callable[[], None] | None = None
     interrupted: bool = False
+    skipped: bool = False
 
     def context(self) -> Context:
         return Context(resolve_upload=self.resolve_upload)
@@ -45,21 +48,45 @@ def job_state(job: JobContext) -> Generator[None, None, None]:
     from modules import progress, shared
 
     id_task = job.id_task or None
-    shared.state.begin(job=job.id_task or "(remi)")
+    state = shared.state
+    state.begin(job=job.id_task or "(remi)")
     progress.start_task(id_task)
+    orig_skip = getattr(state, "skip", None)
+    has_instance_skip = "skip" in getattr(state, "__dict__", {})
+    wrapped_skip = False
+    if callable(orig_skip):
+
+        def _record_skip(*args: Any, **kwargs: Any) -> Any:
+            job.skipped = True
+            return orig_skip(*args, **kwargs)
+
+        try:
+            state.skip = _record_skip
+            wrapped_skip = True
+        except (AttributeError, TypeError):
+            wrapped_skip = False
     try:
         if job.on_begin is not None:
             job.on_begin()
         yield
     finally:
-        job.interrupted = job.interrupted or bool(shared.state.interrupted)
+        job.interrupted = job.interrupted or bool(state.interrupted)
+        job.skipped = job.skipped or bool(state.skipped)
+        if wrapped_skip:
+            if has_instance_skip:
+                state.skip = orig_skip
+            else:
+                try:
+                    delattr(state, "skip")
+                except AttributeError:
+                    state.skip = orig_skip
         progress.finish_task(id_task)
-        shared.state.end()
-        shared.state.skipped = False
-        shared.state.interrupted = False
-        shared.state.stopping_generation = False
-        shared.state.job_count = 0
-        shared.state.job = ""
+        state.end()
+        state.skipped = False
+        state.interrupted = False
+        state.stopping_generation = False
+        state.job_count = 0
+        state.job = ""
 
 
 def apply_job_extra(p: Any, job: JobContext) -> Any:

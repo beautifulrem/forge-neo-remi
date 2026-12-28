@@ -54,20 +54,35 @@ def run_job(job: Job, ctx: JobContext) -> JobResult:
                 image = upscale_source(inner, source)
                 from modules.txt2img import run_txt2img_upscale
 
-                return _from_processed(run_txt2img_upscale(job.core, job.scripts, inner, image, _source_infotext(image)), said)
-            from modules.txt2img import run_txt2img
+                processed = run_txt2img_upscale(job.core, job.scripts, inner, image, _source_infotext(image))
+            else:
+                from modules.txt2img import run_txt2img
 
-            return _from_processed(run_txt2img(job.core, job.scripts, inner), said)
+                processed = run_txt2img(job.core, job.scripts, inner)
+            return _from_processed(
+                processed,
+                said,
+                interrupted=ctx.interrupted or inner.interrupted,
+                skipped=ctx.skipped or inner.skipped,
+            )
         finally:
             ctx.interrupted = ctx.interrupted or inner.interrupted
+            ctx.skipped = ctx.skipped or inner.skipped
     if job.tab == "img2img":
         from modules.img2img import run_img2img
 
         inner, said = collect_comments(ctx)
         try:
-            return _from_processed(run_img2img(job.core, job.scripts, inner), said)
+            processed = run_img2img(job.core, job.scripts, inner)
+            return _from_processed(
+                processed,
+                said,
+                interrupted=ctx.interrupted or inner.interrupted,
+                skipped=ctx.skipped or inner.skipped,
+            )
         finally:
             ctx.interrupted = ctx.interrupted or inner.interrupted
+            ctx.skipped = ctx.skipped or inner.skipped
     if job.tab == "extras":
         from modules.postprocessing import run_extras_named
 
@@ -141,7 +156,67 @@ def collect_comments(ctx: JobContext) -> tuple[JobContext, dict[Any, int]]:
     return replace(ctx, extra={**ctx.extra, "comments": said}), said
 
 
-def _from_processed(processed: Any, said: Iterable[Any] = ()) -> JobResult:
+def _filter_incomplete(
+    processed: Any,
+    items: list[tuple[Any, str | None, str]],
+    info: str | None,
+    *,
+    interrupted: bool,
+    skipped: bool,
+) -> tuple[list[tuple[Any, str | None, str]], str | None]:
+    """Drop unsaved partial/skipped main images when ``save_incomplete_images`` is
+    false, and rebuild or omit any stale upstream grid that included them."""
+
+    if not (interrupted or skipped):
+        return items, info
+
+    from remi.setting_values import setting
+
+    if setting("save_incomplete_images", False):
+        return items, info
+
+    samples_save = bool(setting("samples_save", True))
+    grid_only_if_multiple = bool(setting("grid_only_if_multiple", True))
+    raw_batch_size = getattr(processed, "batch_size", 1)
+    batch_size = raw_batch_size if isinstance(raw_batch_size, int) and raw_batch_size > 0 else 1
+
+    grid_items = [item for item in items if item[1] == "grid"]
+    main_items = [item for item in items if item[1] is None]
+    extra_items = [item for item in items if item[1] == "extra"]
+
+    if samples_save:
+        kept_main = [item for item in main_items if getattr(item[0], "already_saved_as", None)]
+    elif interrupted:
+        drop_count = min(len(main_items), batch_size)
+        kept_main = main_items[:-drop_count] if drop_count else main_items
+    else:
+        kept_main = main_items
+
+    if len(kept_main) == len(main_items):
+        return items, info
+
+    rebuilt_grid: list[tuple[Any, str | None, str]] = []
+    if grid_items and (len(kept_main) >= 2 or (not grid_only_if_multiple and len(kept_main) == 1)):
+        from modules.images import image_grid
+
+        grid = image_grid([image for image, _, _ in kept_main], batch_size)
+        grid_text = kept_main[0][2] or grid_items[0][2] or info or ""
+        if setting("enable_pnginfo", True) and grid_text:
+            grid.info["parameters"] = grid_text
+        rebuilt_grid.append((grid, "grid", grid_text))
+
+    surviving = [*rebuilt_grid, *kept_main, *extra_items]
+    surviving_info = surviving[0][2] if surviving and surviving[0][2] else info
+    return surviving, surviving_info
+
+
+def _from_processed(
+    processed: Any,
+    said: Iterable[Any] = (),
+    *,
+    interrupted: bool = False,
+    skipped: bool = False,
+) -> JobResult:
     main = list(getattr(processed, "images", None) or [])
     first = getattr(processed, "index_of_first_image", 0)
     first = first if isinstance(first, int) else 0
@@ -153,9 +228,18 @@ def _from_processed(processed: Any, said: Iterable[Any] = ()) -> JobResult:
     raw_info = infotexts[0] if infotexts else getattr(processed, "info", None)
     info = raw_info if isinstance(raw_info, str) else None
     texts = [infotexts[index] if index < len(infotexts) else (_image_infotext(image) or info or "") for index, image in enumerate(images)]
+    items = [(image, role, text) for (image, role), text in zip(pairs, texts, strict=True)]
+    items, info = _filter_incomplete(processed, items, info, interrupted=interrupted, skipped=skipped)
     video = getattr(processed, "video_path", None)
     files = [video] if isinstance(video, str) and video else []
-    return JobResult(images=images, infotexts=texts, info=info, files=files, roles=[role for _, role in pairs], warnings=comment_notes([*said, *_lines(getattr(processed, "comments", None))]))
+    return JobResult(
+        images=[image for image, _, _ in items],
+        infotexts=[text for _, _, text in items],
+        info=info,
+        files=files,
+        roles=[role for _, role, _ in items],
+        warnings=comment_notes([*said, *_lines(getattr(processed, "comments", None))]),
+    )
 
 
 def _lines(comments: Any) -> list[Any]:

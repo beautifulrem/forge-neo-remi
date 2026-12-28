@@ -159,6 +159,38 @@ def test_upscale_from_txt2img_propagates_interrupted_context(stub_module):
     assert ctx.interrupted is True
 
 
+@pytest.mark.parametrize(("tab", "module", "entry"), [("txt2img", "txt2img", "run_txt2img"), ("img2img", "img2img", "run_img2img")])
+def test_skipped_inner_context_propagates_to_caller_context(stub_module, tab, module, entry):
+    processed = SimpleNamespace(images=[], infotexts=[], info=None)
+
+    def run(core, scripts, inner):
+        inner.skipped = True
+        return processed
+
+    stub_module(module, **{entry: run})
+    ctx = JobContext(id_task="task-skip")
+    runner.run_job(make_job(tab), ctx)
+    assert ctx.skipped is True
+
+
+def test_job_state_tracks_skipped_after_next_iteration_clears_state(webui, monkeypatch):
+    from modules import shared
+    from remi.core.job import job_state
+    from remi.server.testing import FakeState
+
+    state = FakeState()
+    monkeypatch.setattr(shared, "state", state)
+    ctx = JobContext(id_task="task-multi-skip")
+    with job_state(ctx):
+        shared.state.skip()
+        assert shared.state.skipped is True
+        # modules/processing.py clears state.skipped at the start of the next iteration
+        shared.state.skipped = False
+    assert ctx.skipped is True
+    assert shared.state.skipped is False
+    assert "skip" not in shared.state.__dict__
+
+
 # endregion
 
 # region Processed results
@@ -182,6 +214,139 @@ def test_processed_without_infotexts_uses_its_info_string_only():
     result = runner._from_processed(SimpleNamespace(images=[], info={"not": "a string"}))
     assert result.info is None and result.images == [] and result.infotexts == []
     assert runner._from_processed(None) == runner.JobResult()
+
+
+def _saved_image(text: str, path: str, color=(255, 0, 0)) -> Image.Image:
+    image = image_with_infotext(text, color)
+    image.already_saved_as = path
+    return image
+
+
+def test_filter_incomplete_drops_unsaved_on_interrupt_and_omits_single_grid(webui, monkeypatch):
+    from modules import shared
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+    stale_grid = image_with_infotext("grid info", (10, 10, 10))
+    saved = _saved_image("prompt\nSeed: 1", "/out/1.png", (255, 0, 0))
+    partial = image_with_infotext("prompt\nSeed: 2", (0, 255, 0))
+    processed = SimpleNamespace(
+        images=[stale_grid, saved, partial],
+        index_of_first_image=1,
+        infotexts=["grid info", "prompt\nSeed: 1", "prompt\nSeed: 2"],
+        info="grid info",
+        batch_size=1,
+    )
+    result = runner._from_processed(processed, interrupted=True)
+    assert result.images == [saved]
+    assert result.roles == [None]
+    assert result.infotexts == ["prompt\nSeed: 1"]
+    assert result.info == "prompt\nSeed: 1"
+
+
+def test_filter_incomplete_rebuilds_grid_on_skip_and_aligns_infotexts(webui, monkeypatch):
+    from modules import shared
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+    stale_grid = image_with_infotext("grid info", (10, 10, 10))
+    skipped_img = image_with_infotext("prompt\nSeed: 0", (100, 0, 0))
+    saved1 = _saved_image("prompt\nSeed: 1", "/out/1.png", (0, 255, 0))
+    saved2 = _saved_image("prompt\nSeed: 2", "/out/2.png", (0, 0, 255))
+    processed = SimpleNamespace(
+        images=[stale_grid, skipped_img, saved1, saved2],
+        index_of_first_image=1,
+        infotexts=["grid info", "prompt\nSeed: 0", "prompt\nSeed: 1", "prompt\nSeed: 2"],
+        info="grid info",
+        batch_size=1,
+    )
+    result = runner._from_processed(processed, skipped=True)
+    assert result.roles == ["grid", None, None]
+    assert result.images[0] is not stale_grid
+    assert result.images[1:] == [saved1, saved2]
+    assert result.infotexts == ["prompt\nSeed: 1", "prompt\nSeed: 1", "prompt\nSeed: 2"]
+    assert result.info == "prompt\nSeed: 1"
+
+
+def test_filter_incomplete_rebuilds_single_image_grid_when_grid_only_if_multiple_false(webui, monkeypatch):
+    from modules import shared
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", False)
+    stale_grid = image_with_infotext("grid info", (10, 10, 10))
+    saved = _saved_image("prompt\nSeed: 1", "/out/1.png", (255, 0, 0))
+    partial = image_with_infotext("prompt\nSeed: 2", (0, 255, 0))
+    processed = SimpleNamespace(
+        images=[stale_grid, saved, partial],
+        index_of_first_image=1,
+        infotexts=["grid info", "prompt\nSeed: 1", "prompt\nSeed: 2"],
+        info="grid info",
+        batch_size=1,
+    )
+    result = runner._from_processed(processed, interrupted=True)
+    assert result.roles == ["grid", None]
+    assert result.images[0] is not stale_grid
+    assert result.images[1] is saved
+
+
+def test_filter_incomplete_early_interrupt_returns_no_images(webui, monkeypatch):
+    from modules import shared
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    partial = image_with_infotext("prompt\nSeed: 0", (0, 255, 0))
+    processed = SimpleNamespace(images=[partial], index_of_first_image=0, infotexts=["prompt\nSeed: 0"], info="prompt\nSeed: 0", batch_size=1)
+    result = runner._from_processed(processed, interrupted=True)
+    assert result.images == [] and result.roles == [] and result.infotexts == []
+
+
+def test_filter_incomplete_keeps_partial_when_save_incomplete_images_true(webui, monkeypatch):
+    from modules import shared
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", True)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    stale_grid = image_with_infotext("grid info", (10, 10, 10))
+    saved = _saved_image("prompt\nSeed: 1", "/out/1.png", (255, 0, 0))
+    partial = image_with_infotext("prompt\nSeed: 2", (0, 255, 0))
+    processed = SimpleNamespace(
+        images=[stale_grid, saved, partial],
+        index_of_first_image=1,
+        infotexts=["grid info", "prompt\nSeed: 1", "prompt\nSeed: 2"],
+        info="grid info",
+        batch_size=1,
+    )
+    result = runner._from_processed(processed, interrupted=True)
+    assert result.images == [stale_grid, saved, partial]
+    assert result.roles == ["grid", None, None]
+
+
+def test_filter_incomplete_samples_save_false_drops_trailing_batch_on_interrupt(webui, monkeypatch):
+    from modules import shared
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", False)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+    stale_grid = image_with_infotext("grid info", (10, 10, 10))
+    imgs = [image_with_infotext(f"prompt\nSeed: {i}", (i * 50, 0, 0)) for i in range(4)]
+    processed = SimpleNamespace(
+        images=[stale_grid, *imgs],
+        index_of_first_image=1,
+        infotexts=["grid info", *(f"prompt\nSeed: {i}" for i in range(4))],
+        info="grid info",
+        batch_size=2,
+    )
+    interrupted_result = runner._from_processed(processed, interrupted=True)
+    assert interrupted_result.roles == ["grid", None, None]
+    assert interrupted_result.images[0] is not stale_grid
+    assert interrupted_result.images[1:] == imgs[:2]
+    assert interrupted_result.infotexts == ["prompt\nSeed: 0", "prompt\nSeed: 0", "prompt\nSeed: 1"]
+
+    skipped_result = runner._from_processed(processed, skipped=True)
+    assert skipped_result.images == [stale_grid, *imgs]
+    assert skipped_result.roles == ["grid", None, None, None, None]
 
 
 # endregion
