@@ -121,9 +121,7 @@ def test_the_anima_preset_reaches_every_panel(webui):
 
 
 def test_infotext_paste_restores_the_panels(webui):
-    values, problems = webui.txt2img.paste_values(
-        {"Anima region 2 active": "False", "Anima region 1 prompt": "a red cat", "Anima FreeFuse collect step": "5", "Anima DAVE tau": "0.05", "Anima xattn boost renorm": "0.25"}
-    )
+    values, problems = webui.txt2img.paste_values({"Anima region 2 active": "False", "Anima region 1 prompt": "a red cat", "Anima FreeFuse collect step": "5", "Anima DAVE tau": "0.05", "Anima xattn boost renorm": "0.25"})
     assert problems == []
     assert values[IDS["regional"]] == {"region1_prompt": "a red cat", "region2_active": False}
     assert values[IDS["freefuse"]] == {"collect_step": 5}

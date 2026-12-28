@@ -837,16 +837,7 @@ def test_non_bytes_exif_user_comment_across_all_metadata_routes(webui, tmp_path)
     from remi.server import Services, create_app
     from remi.server.auth import Auth
 
-    tiff_long = (
-        b"II"
-        + struct.pack("<HI", 42, 8)
-        + struct.pack("<H", 1)
-        + struct.pack("<HHII", 0x8769, 4, 1, 26)
-        + struct.pack("<I", 0)
-        + struct.pack("<H", 1)
-        + struct.pack("<HHII", 0x9286, 4, 1, 12345)
-        + struct.pack("<I", 0)
-    )
+    tiff_long = b"II" + struct.pack("<HI", 42, 8) + struct.pack("<H", 1) + struct.pack("<HHII", 0x8769, 4, 1, 26) + struct.pack("<I", 0) + struct.pack("<H", 1) + struct.pack("<HHII", 0x9286, 4, 1, 12345) + struct.pack("<I", 0)
     jpg_buf = io.BytesIO()
     Image.new("RGB", (8, 8), (4, 5, 6)).save(jpg_buf, format="JPEG", exif=b"Exif\x00\x00" + tiff_long)
     jpg_bytes = jpg_buf.getvalue()
@@ -1556,12 +1547,7 @@ def test_launch_utils_run_extension_installer_timeout_failure_and_shell_metachar
     tricky_ext = tmp_path / tricky_name
     tricky_ext.mkdir()
     (tricky_ext / "install.py").write_text(
-        "import json, os, pathlib, sys\n"
-        f"pathlib.Path({str(ok_marker)!r}).write_text(json.dumps({{\n"
-        "    'pip_no_input': os.environ.get('PIP_NO_INPUT'),\n"
-        "    'git_prompt': os.environ.get('GIT_TERMINAL_PROMPT'),\n"
-        "    'stdin': sys.stdin.read(),\n"
-        "}), encoding='utf-8')\n",
+        f"import json, os, pathlib, sys\npathlib.Path({str(ok_marker)!r}).write_text(json.dumps({{\n    'pip_no_input': os.environ.get('PIP_NO_INPUT'),\n    'git_prompt': os.environ.get('GIT_TERMINAL_PROMPT'),\n    'stdin': sys.stdin.read(),\n}}), encoding='utf-8')\n",
         encoding="utf-8",
     )
     assert launch_utils.run_extension_installer(str(tricky_ext), timeout=15.0) is True
@@ -1588,10 +1574,7 @@ def test_launch_utils_run_extension_installer_timeout_failure_and_shell_metachar
     hang_ext.mkdir()
     child_pid_file = tmp_path / "grandchild.pid"
     (hang_ext / "install.py").write_text(
-        "import pathlib, subprocess, sys, time\n"
-        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        f"pathlib.Path({str(child_pid_file)!r}).write_text(str(child.pid), encoding='utf-8')\n"
-        "time.sleep(60)\n",
+        f"import pathlib, subprocess, sys, time\nchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\npathlib.Path({str(child_pid_file)!r}).write_text(str(child.pid), encoding='utf-8')\ntime.sleep(60)\n",
         encoding="utf-8",
     )
     assert launch_utils.run_extension_installer(str(hang_ext), timeout=0.4) is False
@@ -1606,6 +1589,3 @@ def test_launch_utils_run_extension_installer_timeout_failure_and_shell_metachar
                 break
             time.sleep(0.05)
         assert not alive, f"grandchild process {grandchild_pid} survived installer timeout cleanup"
-
-
-

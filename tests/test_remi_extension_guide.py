@@ -31,7 +31,7 @@ def guide_examples(text: str) -> dict[str, str]:
 
 
 def test_marker_parsing_handles_indented_blocks():
-    text = "intro\n\n  <!-- guide-example: a/b.json -->\n  ```json\n  {\n   \"x\": 1\n  }\n  ```\n\n<!-- guide-example: c.py -->\n```python\nprint(1)\n```\n"
+    text = 'intro\n\n  <!-- guide-example: a/b.json -->\n  ```json\n  {\n   "x": 1\n  }\n  ```\n\n<!-- guide-example: c.py -->\n```python\nprint(1)\n```\n'
     assert guide_examples(text) == {"a/b.json": '{\n "x": 1\n}\n', "c.py": "print(1)\n"}
 
 

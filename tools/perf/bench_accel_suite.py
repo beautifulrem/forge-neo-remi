@@ -148,27 +148,54 @@ def _build_flux_anima_qwen(d: _SuiteDims, dtype: torch.dtype) -> dict[str, tuple
 
     m_anima = _init_stable_weights(
         Anima(
-            in_channels=16, out_channels=16, patch_spatial=2, patch_temporal=1,
-            model_channels=d.dim, num_blocks=d.n_blk, num_heads=d.heads,
-            crossattn_emb_channels=d.dim, adaln_lora_dim=min(64, d.dim // 2), concat_padding_mask=True,
+            in_channels=16,
+            out_channels=16,
+            patch_spatial=2,
+            patch_temporal=1,
+            model_channels=d.dim,
+            num_blocks=d.n_blk,
+            num_heads=d.heads,
+            crossattn_emb_channels=d.dim,
+            adaln_lora_dim=min(64, d.dim // 2),
+            concat_padding_mask=True,
         ),
-        dtype, seed=1,
+        dtype,
+        seed=1,
     )
     m_flux = _init_stable_weights(
         IntegratedFluxTransformer2DModel(
-            in_channels=16, out_channels=16, vec_in_dim=d.dim, context_in_dim=d.dim, hidden_size=d.dim,
-            mlp_ratio=2.0, num_heads=d.heads, depth=max(2, d.n_blk // 2), depth_single_blocks=d.n_blk,
-            axes_dim=list(d.axes_dim), theta=10000, patch_size=2, qkv_bias=True, guidance_embed=True,
+            in_channels=16,
+            out_channels=16,
+            vec_in_dim=d.dim,
+            context_in_dim=d.dim,
+            hidden_size=d.dim,
+            mlp_ratio=2.0,
+            num_heads=d.heads,
+            depth=max(2, d.n_blk // 2),
+            depth_single_blocks=d.n_blk,
+            axes_dim=list(d.axes_dim),
+            theta=10000,
+            patch_size=2,
+            qkv_bias=True,
+            guidance_embed=True,
         ),
-        dtype, seed=2,
+        dtype,
+        seed=2,
     )
     m_qwen = _init_stable_weights(
         QwenImageTransformer2DModel(
-            patch_size=2, in_channels=16, out_channels=4, num_layers=d.n_blk,
-            attention_head_dim=d.head_dim, num_attention_heads=d.heads,
-            joint_attention_dim=d.dim, pooled_projection_dim=d.dim, axes_dims_rope=d.axes_dim,
+            patch_size=2,
+            in_channels=16,
+            out_channels=4,
+            num_layers=d.n_blk,
+            attention_head_dim=d.head_dim,
+            num_attention_heads=d.heads,
+            joint_attention_dim=d.dim,
+            pooled_projection_dim=d.dim,
+            axes_dims_rope=d.axes_dim,
         ),
-        dtype, seed=3,
+        dtype,
+        seed=3,
     )
     return {
         "Anima": (m_anima, {"x": torch.randn(1, 16, 1, d.h_lat, d.h_lat, dtype=dtype), "ctx": torch.randn(1, d.txt_len, d.dim, dtype=dtype), "kind": "anima"}),
@@ -184,24 +211,47 @@ def _build_moss_zimage_sdxl(d: _SuiteDims, dtype: torch.dtype) -> dict[str, tupl
 
     m_moss = _init_stable_weights(
         MOSSImage(dim=d.dim, ffn_dim=d.dim * 2, num_heads=d.heads, num_layers=d.n_blk, text_dim=d.dim, latent_channels=16),
-        dtype, seed=4,
+        dtype,
+        seed=4,
     )
     m_zimg = _init_stable_weights(
         NextDiT(
-            patch_size=2, in_channels=16, dim=d.dim, n_layers=d.n_blk, n_refiner_layers=1, n_heads=d.heads,
-            multiple_of=8, ffn_dim_multiplier=2.0, qk_norm=True, cap_feat_dim=d.dim, axes_dims=d.axes_dim, z_image_modulation=True,
+            patch_size=2,
+            in_channels=16,
+            dim=d.dim,
+            n_layers=d.n_blk,
+            n_refiner_layers=1,
+            n_heads=d.heads,
+            multiple_of=8,
+            ffn_dim_multiplier=2.0,
+            qk_norm=True,
+            cap_feat_dim=d.dim,
+            axes_dims=d.axes_dim,
+            z_image_modulation=True,
         ),
-        dtype, seed=5,
+        dtype,
+        seed=5,
     )
     td_in, td_mid, td_out = d.sdxl_depths
     m_sdxl = _init_stable_weights(
         IntegratedUNet2DConditionModel(
-            in_channels=4, model_channels=d.sdxl_ch, out_channels=4, num_res_blocks=1, channel_mult=(1, 2, 2),
-            use_spatial_transformer=True, transformer_depth=td_in, transformer_depth_middle=td_mid,
-            transformer_depth_output=td_out, context_dim=d.dim, num_head_channels=d.sdxl_head_ch,
-            use_linear_in_transformer=True, num_classes="sequential", adm_in_channels=d.dim,
+            in_channels=4,
+            model_channels=d.sdxl_ch,
+            out_channels=4,
+            num_res_blocks=1,
+            channel_mult=(1, 2, 2),
+            use_spatial_transformer=True,
+            transformer_depth=td_in,
+            transformer_depth_middle=td_mid,
+            transformer_depth_output=td_out,
+            context_dim=d.dim,
+            num_head_channels=d.sdxl_head_ch,
+            use_linear_in_transformer=True,
+            num_classes="sequential",
+            adm_in_channels=d.dim,
         ),
-        dtype, seed=6,
+        dtype,
+        seed=6,
     )
     return {
         "MOSS-Image": (m_moss, {"x": torch.randn(1, 16, d.h_lat // 2, d.h_lat // 2, dtype=dtype), "ctx": torch.randn(1, d.txt_len, d.dim, dtype=dtype), "kind": "moss"}),

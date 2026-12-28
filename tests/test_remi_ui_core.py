@@ -1036,8 +1036,6 @@ def test_forge_preset_action_switches_the_model_on_the_server(webui, monkeypatch
             ui.call_action(core_actions, "__forge_preset__", ui.ActionContext(tab="extras", extra={"preset": "sd"}), {})
         assert calls == [] and webui.opts.forge_preset == "anima"
 
-
-
         # frozen settings: refused with the reason (the setter asserted: a 500), nothing changed
         calls.clear()
         for flag, value, reason in (("freeze_settings", True, "changing settings is disabled (--freeze-settings)"), ("freeze_specific_settings", "sd_model_checkpoint", "this setting is frozen")):

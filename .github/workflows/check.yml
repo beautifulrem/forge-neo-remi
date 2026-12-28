@@ -68,6 +68,7 @@ jobs:
               - 'docs/**'
               - 'README.md'
               - 'README.zh-CN.md'
+              - 'CHANGELOG.md'
               - 'launch.py'
               - 'webui.py'
               - 'webui.sh'
@@ -78,12 +79,14 @@ jobs:
               - 'models/**'
               - 'download_configs.py'
               - 'pyproject.toml'
-              - 'pyrightconfig.json'
               - 'requirements.txt'
               - 'requirements-dev.txt'
               - '.dockerignore'
               - '.github/dependabot.yml'
               - '.github/workflows/check.yml'
+              - '.github/workflows/release.yml'
+              - '.github/workflows/nightly.yml'
+              - '.github/workflows/windows.yml'
               - 'webui/package.json'
               - 'webui/pnpm-lock.yaml'
               - 'webui/vite.config.ts'
@@ -107,7 +110,7 @@ jobs:
               - '.github/workflows/check.yml'
 
   python:
-    name: Python (Gradio-free env, ruff, pytest + coverage, contracts, i18n)
+    name: Python (Gradio-free env, ruff, ty, pytest + coverage, contracts, i18n)
     needs: changes
     if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || inputs.ref || (needs.changes.result == 'success' && needs.changes.outputs.python == 'true')) }}
     runs-on: ubuntu-latest
@@ -140,14 +143,7 @@ jobs:
         env:
           PYTHON: .venv/bin/python
           REMI_CHECK_LOGS: ${{ runner.temp }}/remi-check
-        run: tools/check.sh --only env,ruff,pytest,contract,i18n:server
-
-      - name: Scoped typecheck (ty)
-        run: uvx ty check --extra-search-path modules_forge/packages --python .venv/bin/python --output-format concise tools/remote
-
-      - name: Advisory typecheck (ty:remi)
-        continue-on-error: true
-        run: uvx ty check --extra-search-path modules_forge/packages --python .venv/bin/python --output-format concise remi
+        run: tools/check.sh --only env,ruff,ty,pytest,contract,i18n:server --strict
 
       - name: Logs
         if: failure()
@@ -229,7 +225,7 @@ jobs:
           CI: "1"
           PYTHON: .venv/bin/python
           REMI_CHECK_LOGS: ${{ runner.temp }}/remi-check
-        run: tools/check.sh --only pnpm,i18n:spa,api-docs,perf,e2e
+        run: tools/check.sh --only pnpm,i18n:spa,api-docs,perf,e2e --strict
 
       - name: Logs and Playwright report
         if: failure()
@@ -242,3 +238,22 @@ jobs:
             ${{ runner.temp }}/remi-check
             webui/node_modules/.e2e-results
             webui/node_modules/.e2e-report
+
+  gate:
+    name: Check gate
+    needs: [changes, python, webui]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify required jobs
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          PYTHON_RESULT: ${{ needs.python.result }}
+          WEBUI_RESULT: ${{ needs.webui.result }}
+        run: |
+          for result in "$CHANGES_RESULT" "$PYTHON_RESULT" "$WEBUI_RESULT"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Upstream job failed or was cancelled (changes=$CHANGES_RESULT, python=$PYTHON_RESULT, webui=$WEBUI_RESULT)" >&2
+              exit 1
+            fi
+          done

@@ -142,4 +142,3 @@ class ExtraNetworksPage:
             except OSError:
                 pass
         return None
-

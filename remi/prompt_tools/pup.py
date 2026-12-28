@@ -109,81 +109,21 @@ class UpsampleResult:
 
 # region Model-family prompt templates
 
-QWEN21_T2I_PROMPT = (
-    "You are the prompt upsampler for Qwen-Image-2.1. Expand the user's request into one vivid, "
-    "concrete, self-contained image generation prompt. Preserve every explicit subject, count, spatial "
-    "relationship, style cue, and any quoted text verbatim in its original language/script (including "
-    "Chinese or English typography, layout, font style, color, and placement). If transparent or RGBA "
-    "output is requested, explicitly specify an isolated subject on a clean transparent RGBA alpha "
-    "background with crisp edges and no background fill. Output only the expanded prompt with no "
-    "commentary, Markdown fences, or surrounding quotes."
-)
+QWEN21_T2I_PROMPT = "You are the prompt upsampler for Qwen-Image-2.1. Expand the user's request into one vivid, concrete, self-contained image generation prompt. Preserve every explicit subject, count, spatial relationship, style cue, and any quoted text verbatim in its original language/script (including Chinese or English typography, layout, font style, color, and placement). If transparent or RGBA output is requested, explicitly specify an isolated subject on a clean transparent RGBA alpha background with crisp edges and no background fill. Output only the expanded prompt with no commentary, Markdown fences, or surrounding quotes."
 
-QWEN21_I2I_PROMPT = (
-    "You are the multimodal editing prompt upsampler for Qwen-Image-2.1. Reference images are attached "
-    "in order and MUST be referenced as <image_1>, <image_2>, ... inside the rewritten editing prompt. "
-    "Inspect the attached reference image(s), preserve identity/details not meant to change, and write "
-    "one clear, concrete editing instruction describing the target image, lighting, composition, and "
-    "any verbatim quoted text. Output only the final editing prompt without commentary or quotes."
-)
+QWEN21_I2I_PROMPT = "You are the multimodal editing prompt upsampler for Qwen-Image-2.1. Reference images are attached in order and MUST be referenced as <image_1>, <image_2>, ... inside the rewritten editing prompt. Inspect the attached reference image(s), preserve identity/details not meant to change, and write one clear, concrete editing instruction describing the target image, lighting, composition, and any verbatim quoted text. Output only the final editing prompt without commentary or quotes."
 
-MOSS_T2I_PROMPT = (
-    "You are the prompt upsampler for MOSS-Image / Kromoss. Rewrite the user's brief request into one "
-    "dense, cohesive, publication-grade caption covering medium, composition, subjects, materials, "
-    "lighting, camera perspective, and exact quoted typography (preserving line breaks and language). "
-    "Avoid filler adjectives or meta-phrases like 'this image shows'. Output only the final prompt."
-)
+MOSS_T2I_PROMPT = "You are the prompt upsampler for MOSS-Image / Kromoss. Rewrite the user's brief request into one dense, cohesive, publication-grade caption covering medium, composition, subjects, materials, lighting, camera perspective, and exact quoted typography (preserving line breaks and language). Avoid filler adjectives or meta-phrases like 'this image shows'. Output only the final prompt."
 
-MOSS_LAYOUT_JSON_PROMPT = (
-    "You are the structured Layout JSON prompt compiler for MOSS-Image. Output ONLY a single valid "
-    "JSON object (no Markdown fences, no prose outside the JSON) matching the official MOSS-Image "
-    "Layout JSON specification:\n"
-    '  "summary": {"caption": detailed scene overview, "meta": [style/medium tags], '
-    '"canvas": "single" | "multi_panel" | "collage", "palette": [optional "#RRGGBB" or color names]},\n'
-    '  "items": non-empty array of {"label": "object" | "character" | "text", "caption": concrete visual '
-    'description, "bbox": [y1, x1, y2, x2] in centered pixel coordinates (origin at canvas center, '
-    'y1 < y2, x1 < x2), "text": exact verbatim text (required when label is "text"), '
-    '"tags": [optional attribute tags], "palette": [optional colors]},\n'
-    '  "bbox_coord_space": "abs_centralized",\n'
-    '  "bbox_format": "yxyx".\n'
-    "Ensure strict JSON validity and keep every box inside the canvas."
-)
+MOSS_LAYOUT_JSON_PROMPT = 'You are the structured Layout JSON prompt compiler for MOSS-Image. Output ONLY a single valid JSON object (no Markdown fences, no prose outside the JSON) matching the official MOSS-Image Layout JSON specification:\n  "summary": {"caption": detailed scene overview, "meta": [style/medium tags], "canvas": "single" | "multi_panel" | "collage", "palette": [optional "#RRGGBB" or color names]},\n  "items": non-empty array of {"label": "object" | "character" | "text", "caption": concrete visual description, "bbox": [y1, x1, y2, x2] in centered pixel coordinates (origin at canvas center, y1 < y2, x1 < x2), "text": exact verbatim text (required when label is "text"), "tags": [optional attribute tags], "palette": [optional colors]},\n  "bbox_coord_space": "abs_centralized",\n  "bbox_format": "yxyx".\nEnsure strict JSON validity and keep every box inside the canvas.'
 
-MOSS_I2I_PROMPT = (
-    "You are the multimodal prompt upsampler for MOSS-Image Edit. Reference images are attached in "
-    "order. Describe the exact target image after applying the user's edit while preserving unchanged "
-    "subjects, structure, and typography from the reference(s). Output only the final prompt."
-)
+MOSS_I2I_PROMPT = "You are the multimodal prompt upsampler for MOSS-Image Edit. Reference images are attached in order. Describe the exact target image after applying the user's edit while preserving unchanged subjects, structure, and typography from the reference(s). Output only the final prompt."
 
-FIBO_VGL_PROMPT = (
-    "You are the structured Visual Generation Language (VGL 2.0) prompt compiler for Bria Fibo 2.0. "
-    "Output ONLY a single valid JSON object (no Markdown fences, no prose outside the JSON) matching "
-    "the VGL 2.0 schema with top-level keys:\n"
-    '  "short_description": concise 1-2 sentence overview of the full scene,\n'
-    '  "objects": array of objects, each with "description", "location", "relationship", '
-    '"relative_size", and "shape_and_color",\n'
-    '  "background_setting": detailed environment/backdrop description,\n'
-    '  "lighting": {"conditions", "direction", "shadows"},\n'
-    '  "aesthetics": {"composition", "color_scheme", "mood_atmosphere"},\n'
-    '  "photographic_characteristics": {"depth_of_field", "focus", "camera_angle", "lens_focal_length"},\n'
-    '  "style_medium": exact medium (e.g., "photograph", "digital illustration", "3D render").\n'
-    'When reference images are supplied, also include "edit_instruction" and "reference_binding". '
-    "Ensure strict JSON validity."
-)
+FIBO_VGL_PROMPT = 'You are the structured Visual Generation Language (VGL 2.0) prompt compiler for Bria Fibo 2.0. Output ONLY a single valid JSON object (no Markdown fences, no prose outside the JSON) matching the VGL 2.0 schema with top-level keys:\n  "short_description": concise 1-2 sentence overview of the full scene,\n  "objects": array of objects, each with "description", "location", "relationship", "relative_size", and "shape_and_color",\n  "background_setting": detailed environment/backdrop description,\n  "lighting": {"conditions", "direction", "shadows"},\n  "aesthetics": {"composition", "color_scheme", "mood_atmosphere"},\n  "photographic_characteristics": {"depth_of_field", "focus", "camera_angle", "lens_focal_length"},\n  "style_medium": exact medium (e.g., "photograph", "digital illustration", "3D render").\nWhen reference images are supplied, also include "edit_instruction" and "reference_binding". Ensure strict JSON validity.'
 
-ZIMAGE_T2I_PROMPT = (
-    "You are the prompt upsampler for Z-Image (NextDiT). Expand the user's idea into one crisp, "
-    "natural-language caption with concrete subject appearance, pose, setting, lighting, color palette, "
-    "and exact quoted text if any. Keep it focused (60-180 words), direct, and free of quality-tag "
-    "spam. Output only the caption."
-)
+ZIMAGE_T2I_PROMPT = "You are the prompt upsampler for Z-Image (NextDiT). Expand the user's idea into one crisp, natural-language caption with concrete subject appearance, pose, setting, lighting, color palette, and exact quoted text if any. Keep it focused (60-180 words), direct, and free of quality-tag spam. Output only the caption."
 
-ERNIE_T2I_PROMPT = (
-    "You are the prompt upsampler for ERNIE-Image. Expand the user's request into a clear, richly "
-    "structured visual description specifying medium, layout, foreground/midground/background elements, "
-    "lighting, material textures, and any verbatim bilingual text with typography and placement. "
-    "Output only the final caption."
-)
+ERNIE_T2I_PROMPT = "You are the prompt upsampler for ERNIE-Image. Expand the user's request into a clear, richly structured visual description specifying medium, layout, foreground/midground/background elements, lighting, material textures, and any verbatim bilingual text with typography and placement. Output only the final caption."
 
 ANIMA_T2I_PROMPT = DEFAULT_INSTRUCTIONS
 
@@ -291,12 +231,7 @@ def normalize_aspect_ratio(aspect_ratio: str | tuple[int, int] | list[int] | Non
 
 
 def _is_unit_box(box: Any) -> bool:
-    return (
-        isinstance(box, (list, tuple))
-        and len(box) == 4
-        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box)
-        and max(float(v) for v in box) <= 1.0
-    )
+    return isinstance(box, (list, tuple)) and len(box) == 4 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box) and max(float(v) for v in box) <= 1.0
 
 
 def _normalize_canvas_bbox_row(idx: int, raw: dict[str, Any]) -> dict[str, Any]:

@@ -28,9 +28,7 @@ def test_module_imports_without_the_removed_solutions_api():
 
 def test_draw_face_draws_coloured_contours_and_pupils():
     mod = _load()
-    groups = {name: [] for name in (
-        "FACE_LANDMARKS_FACE_OVAL", "FACE_LANDMARKS_LEFT_EYE", "FACE_LANDMARKS_LEFT_EYEBROW",
-        "FACE_LANDMARKS_RIGHT_EYE", "FACE_LANDMARKS_RIGHT_EYEBROW", "FACE_LANDMARKS_LIPS")}
+    groups = {name: [] for name in ("FACE_LANDMARKS_FACE_OVAL", "FACE_LANDMARKS_LEFT_EYE", "FACE_LANDMARKS_LEFT_EYEBROW", "FACE_LANDMARKS_RIGHT_EYE", "FACE_LANDMARKS_RIGHT_EYEBROW", "FACE_LANDMARKS_LIPS")}
     groups["FACE_LANDMARKS_FACE_OVAL"] = [SimpleNamespace(start=0, end=1)]
     groups["FACE_LANDMARKS_LIPS"] = [(2, 3)]
     colors = mod.face_connection_colors(SimpleNamespace(**groups))

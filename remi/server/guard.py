@@ -423,9 +423,5 @@ def guard_new_routes(app: Any, before: set[int], exclude: Iterable[str] = ()) ->
     with and only the cross-site checks apply."""
 
     exclude = tuple(exclude)
-    routes = [
-        route
-        for route in _routes(app)
-        if id(route) not in before and not (exclude and getattr(route, "path", "").startswith(exclude))
-    ]
+    routes = [route for route in _routes(app) if id(route) not in before and not (exclude and getattr(route, "path", "").startswith(exclude))]
     return _wrap(app, routes, _login_required(_cmd_opts(), app), accept_api_auth=True, api_route=True)

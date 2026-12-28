@@ -106,11 +106,37 @@ API_PASTE = {
     "seed_resize_from_h": "Seed resize from-2",
 }
 API_IGNORED = {
-    "script_name", "script_args", "alwayson_scripts", "send_images", "save_images", "do_not_save_samples", "do_not_save_grid",
-    "init_images", "mask", "include_init_images", "infotext", "force_task_id", "firstpass_image",
-    "override_settings_restore_afterwards", "eta", "s_min_uncond", "s_churn", "s_tmax", "s_tmin", "s_noise", "comments",
-    "disable_extra_networks", "refiner_checkpoint", "refiner_switch_at", "restore_faces", "tiling", "firstphase_width",
-    "firstphase_height", "hr_sampler_index", "latent_mask", "initial_noise_multiplier",
+    "script_name",
+    "script_args",
+    "alwayson_scripts",
+    "send_images",
+    "save_images",
+    "do_not_save_samples",
+    "do_not_save_grid",
+    "init_images",
+    "mask",
+    "include_init_images",
+    "infotext",
+    "force_task_id",
+    "firstpass_image",
+    "override_settings_restore_afterwards",
+    "eta",
+    "s_min_uncond",
+    "s_churn",
+    "s_tmax",
+    "s_tmin",
+    "s_noise",
+    "comments",
+    "disable_extra_networks",
+    "refiner_checkpoint",
+    "refiner_switch_at",
+    "restore_faces",
+    "tiling",
+    "firstphase_width",
+    "firstphase_height",
+    "hr_sampler_index",
+    "latent_mask",
+    "initial_noise_multiplier",
 }
 
 
@@ -318,9 +344,14 @@ class SafeUnpickler(pickle.Unpickler):
         self._images: list[tuple[Any, type]] = []
 
     ALLOWED = {
-        ("builtins", "set"), ("builtins", "frozenset"), ("builtins", "complex"),
-        ("builtins", "slice"), ("collections", "OrderedDict"), ("collections", "defaultdict"),
-        ("builtins", "object"), ("numpy", "dtype"),
+        ("builtins", "set"),
+        ("builtins", "frozenset"),
+        ("builtins", "complex"),
+        ("builtins", "slice"),
+        ("collections", "OrderedDict"),
+        ("collections", "defaultdict"),
+        ("builtins", "object"),
+        ("numpy", "dtype"),
     }
     NUMPY_MODULES = ("numpy.core.multiarray", "numpy._core.multiarray")
     PIL_MODULES = ("PIL.Image", "PIL.PngImagePlugin", "PIL.JpegImagePlugin", "PIL.WebPImagePlugin", "PIL.GifImagePlugin", "PIL.BmpImagePlugin", "PIL.TiffImagePlugin")
@@ -991,10 +1022,25 @@ class Importer:
         if mapper.opaque:
             meta["opaque"] = {"count": len(mapper.opaque), "preview": [describe(value) for value in mapper.opaque[:OPAQUE_PREVIEW]]}
         job = Job(
-            id="", seq=0, tab=tab, core=core, scripts=scripts, layout_hash=self._layout_hash(tab), status=status,
-            created=created or 0.0, started=None, finished=finished, outputs=outputs, infotext=infotext, error=error_text,
-            errors=errors, summary=_summary(core, tab), user=self.user, starred=bool(row.get("bookmarked")),
-            replayable=replayable, meta=meta,
+            id="",
+            seq=0,
+            tab=tab,
+            core=core,
+            scripts=scripts,
+            layout_hash=self._layout_hash(tab),
+            status=status,
+            created=created or 0.0,
+            started=None,
+            finished=finished,
+            outputs=outputs,
+            infotext=infotext,
+            error=error_text,
+            errors=errors,
+            summary=_summary(core, tab),
+            user=self.user,
+            starred=bool(row.get("bookmarked")),
+            replayable=replayable,
+            meta=meta,
         )
         return self._record_imported(source=AGENT_SCHEDULER, source_id=source_id, title=meta.get("name") or job.summary, outcome=outcome, notes=mapper.notes, job=job)
 
@@ -1058,10 +1104,19 @@ class Importer:
                 status, outcome, errors = self._validate_queued(tab, core, {}, notes)
                 created = _timestamp(item.get("created"))
                 job = Job(
-                    id="", seq=0, tab=tab, core=core, scripts={}, layout_hash=self._layout_hash(tab), status=status,
-                    created=created or 0.0, finished=None if status == QUEUED else created,
+                    id="",
+                    seq=0,
+                    tab=tab,
+                    core=core,
+                    scripts={},
+                    layout_hash=self._layout_hash(tab),
+                    status=status,
+                    created=created or 0.0,
+                    finished=None if status == QUEUED else created,
                     errors=errors,
-                    summary=_summary(core, tab), user=self.user, meta={"source": PROMPT_QUEUE, "source_id": source_id, "notes": notes},
+                    summary=_summary(core, tab),
+                    user=self.user,
+                    meta={"source": PROMPT_QUEUE, "source_id": source_id, "notes": notes},
                 )
                 report.add(self._record_imported(source=PROMPT_QUEUE, source_id=source_id, title=title, outcome=outcome, notes=notes, job=job))
             except Exception as error:

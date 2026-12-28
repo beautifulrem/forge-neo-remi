@@ -163,6 +163,7 @@ import asyncio, json, struct, requests, websockets
 
 HTTP, WS = "http://127.0.0.1:7860/api/v2", "ws://127.0.0.1:7860/api/v2/ws"
 
+
 async def main() -> None:
     async with websockets.connect(WS) as ws:  # with --auth: additional_headers={"Authorization": "Basic ..."}
         await ws.send(json.dumps({"type": "hello", "features": ["events.v1", "preview.binary", "preview.jpeg", "preview.webp"]}))
@@ -178,6 +179,7 @@ async def main() -> None:
                 elif ev["type"] in ("job.completed", "job.failed"):
                     print(ev["type"], ev["status"], [o["id"] for o in ev.get("outputs", [])])
                     return
+
 
 asyncio.run(main())
 ```

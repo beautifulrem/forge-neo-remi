@@ -31,10 +31,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = os.path.join(ROOT, "tools", "upstream_crlf.txt")
-HEADER = (
-    "# Files that are CRLF in the last absorbed Forge Neo commit and still exist in Remi.\n"
-    "# They must keep CRLF line endings: tools/check_line_endings.py (--update regenerates this list).\n"
-)
+HEADER = "# Files that are CRLF in the last absorbed Forge Neo commit and still exist in Remi.\n# They must keep CRLF line endings: tools/check_line_endings.py (--update regenerates this list).\n"
 
 
 def read_manifest(path: str = MANIFEST) -> list[str]:

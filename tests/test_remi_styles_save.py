@@ -47,19 +47,14 @@ def test_load_from_csv_skips_rows_missing_name(tmp_path):
     csv_path = tmp_path / "styles.csv"
     # Malformed rows: missing name, empty name, and valid rows
     csv_path.write_text(
-        "name,prompt,negative_prompt\n"
-        ",empty name,bad\n"
-        "#commented,ignored,ignored\n"
-        "ValidStyle,portrait,blurry\n",
+        "name,prompt,negative_prompt\n,empty name,bad\n#commented,ignored,ignored\nValidStyle,portrait,blurry\n",
         encoding="utf-8-sig",
         newline="",
     )
     # Also test a CSV where the 'name' column is absent on a short row (csv.DictReader produces None)
     short_csv = tmp_path / "short.csv"
     short_csv.write_text(
-        "prompt,negative_prompt,name\n"
-        "no-name-col\n"
-        "good prompt,good neg,KeepMe\n",
+        "prompt,negative_prompt,name\nno-name-col\ngood prompt,good neg,KeepMe\n",
         encoding="utf-8-sig",
         newline="",
     )

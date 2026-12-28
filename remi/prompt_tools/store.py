@@ -162,8 +162,7 @@ class PromptToolsStore(SqliteStore):
         column = "uses_neg" if negative else "uses_pos"
         with self._tx() as db:
             db.execute(
-                f"INSERT INTO usage (name, type, {column}, last_used) VALUES (?, ?, 1, ?) "
-                f"ON CONFLICT (name, type) DO UPDATE SET {column} = {column} + 1, last_used = excluded.last_used",
+                f"INSERT INTO usage (name, type, {column}, last_used) VALUES (?, ?, 1, ?) ON CONFLICT (name, type) DO UPDATE SET {column} = {column} + 1, last_used = excluded.last_used",
                 (name, type, when if when is not None else time.time()),
             )
 
@@ -194,9 +193,7 @@ class PromptToolsStore(SqliteStore):
     @staticmethod
     def _upsert_history(db: sqlite3.Connection, prompt: str, negative: str, tab: str, when: float, name: str = "") -> None:
         db.execute(
-            "INSERT INTO history (id, tab, prompt, negative, name, created, last_used, uses) VALUES (?, ?, ?, ?, ?, ?, ?, 1) "
-            "ON CONFLICT (prompt, negative) DO UPDATE SET last_used = MAX(last_used, excluded.last_used), uses = uses + 1, tab = excluded.tab, "
-            "name = CASE WHEN excluded.name != '' THEN excluded.name ELSE name END",
+            "INSERT INTO history (id, tab, prompt, negative, name, created, last_used, uses) VALUES (?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT (prompt, negative) DO UPDATE SET last_used = MAX(last_used, excluded.last_used), uses = uses + 1, tab = excluded.tab, name = CASE WHEN excluded.name != '' THEN excluded.name ELSE name END",
             (_new_id(), tab, prompt, negative, name, when, when),
         )
 
@@ -296,9 +293,7 @@ class PromptToolsStore(SqliteStore):
     # region Favorites and collections
 
     def collections(self) -> list[dict[str, Any]]:
-        rows = self._all(
-            "SELECT c.id, c.name, c.created, COUNT(f.id) AS count FROM collections c LEFT JOIN favorites f ON f.collection_id = c.id GROUP BY c.id ORDER BY lower(c.name)"
-        )
+        rows = self._all("SELECT c.id, c.name, c.created, COUNT(f.id) AS count FROM collections c LEFT JOIN favorites f ON f.collection_id = c.id GROUP BY c.id ORDER BY lower(c.name)")
         unsorted = int(self._scalar("SELECT COUNT(*) FROM favorites WHERE collection_id IS NULL", (), 0))
         return [{"id": None, "name": "", "created": 0.0, "count": unsorted}, *(dict(row) for row in rows)]
 
@@ -478,22 +473,15 @@ class PromptToolsStore(SqliteStore):
         collections = {item["id"]: item["name"] for item in self.collections() if item["id"]}
         return {
             "version": 1,
-            "favorites": [
-                {"collection": collections.get(item["collection_id"], ""), "kind": item["kind"], "text": item["text"], "name": item["name"]}
-                for item in self.favorites(all_collections=True)
-            ],
+            "favorites": [{"collection": collections.get(item["collection_id"], ""), "kind": item["kind"], "text": item["text"], "name": item["name"]} for item in self.favorites(all_collections=True)],
         }
 
     def _bulk_insert_favorites(self, db: sqlite3.Connection, entries: Iterable[tuple[str | None, str, str, str]]) -> int:
         """Bulk-insert ``(collection_name, kind, text, name)`` skipping existing duplicates."""
 
         col_by_name: dict[str, str] = {row["name"]: row["id"] for row in db.execute("SELECT id, name FROM collections")}
-        existing: set[tuple[str | None, str, str]] = {
-            (row["collection_id"], row["kind"], row["text"]) for row in db.execute("SELECT collection_id, kind, text FROM favorites")
-        }
-        max_pos: dict[str | None, float] = {
-            row["collection_id"]: float(row["p"]) for row in db.execute("SELECT collection_id, MAX(position) AS p FROM favorites GROUP BY collection_id") if row["p"] is not None
-        }
+        existing: set[tuple[str | None, str, str]] = {(row["collection_id"], row["kind"], row["text"]) for row in db.execute("SELECT collection_id, kind, text FROM favorites")}
+        max_pos: dict[str | None, float] = {row["collection_id"]: float(row["p"]) for row in db.execute("SELECT collection_id, MAX(position) AS p FROM favorites GROUP BY collection_id") if row["p"] is not None}
         now = time.time()
         new_cols: list[tuple[str, str, float]] = []
         new_favs: list[tuple[str, str | None, str, str, str, float, float]] = []
@@ -600,8 +588,7 @@ class PromptToolsStore(SqliteStore):
                 except (ValueError, OverflowError):
                     when = time.time()
                 db.execute(
-                    "INSERT INTO usage (name, type, uses_pos, uses_neg, last_used) VALUES (?, ?, ?, ?, ?) "
-                    "ON CONFLICT (name, type) DO UPDATE SET uses_pos = uses_pos + excluded.uses_pos, uses_neg = uses_neg + excluded.uses_neg, last_used = MAX(last_used, excluded.last_used)",
+                    "INSERT INTO usage (name, type, uses_pos, uses_neg, last_used) VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, type) DO UPDATE SET uses_pos = uses_pos + excluded.uses_pos, uses_neg = uses_neg + excluded.uses_neg, last_used = MAX(last_used, excluded.last_used)",
                     (name, kind, positive, negative, when),
                 )
                 added += 1
@@ -619,11 +606,7 @@ class PromptToolsStore(SqliteStore):
             added += 1
         kind = "negative" if negative else "prompt"
         collection_name = f"Prompt All-in-One · {tab}{' negative' if negative else ''}"
-        fav_entries = [
-            (collection_name, kind, text, _aio_name(item))
-            for item in _read_aio_json_list(directory / f"favorite.{tab}{suffix}.json")
-            if (text := _aio_prompt_text(item)) is not None
-        ]
+        fav_entries = [(collection_name, kind, text, _aio_name(item)) for item in _read_aio_json_list(directory / f"favorite.{tab}{suffix}.json") if (text := _aio_prompt_text(item)) is not None]
         if fav_entries:
             added += self._bulk_insert_favorites(db, fav_entries)
         return added

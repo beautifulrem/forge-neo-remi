@@ -180,6 +180,7 @@ def resolve_cpu_pytest_targets(app_dir: Path, pytest_targets: list[str] | tuple[
         raise FileNotFoundError(f"Missing configured CPU pytest target(s) under {app_dir}: {missing}")
     return targets
 
+
 CUDA_SUBRUNS: tuple[str, ...] = ("anima", "extensions", "families", "bench")
 TIERS: tuple[str, ...] = ("cpu", "prefetch", "cuda", "billing")
 
@@ -350,11 +351,7 @@ def _check_snapshot_line_endings(app_dir: Path) -> dict[str, Any]:
     included = [name for name in files if name not in skipped_ignored]
     found = mod.problems(included, root=str(app_dir))
     elapsed_s = round(time.monotonic() - t0, 3)
-    stdout_tail = (
-        "\n".join(found[-40:])
-        if found
-        else f"{len(included)} snapshot-included upstream CRLF files keep their line endings (skipped {len(skipped_ignored)} snapshot-ignored)"
-    )
+    stdout_tail = "\n".join(found[-40:]) if found else f"{len(included)} snapshot-included upstream CRLF files keep their line endings (skipped {len(skipped_ignored)} snapshot-ignored)"
     return {
         "cmd": cmd,
         "returncode": 1 if found else 0,
@@ -419,14 +416,7 @@ def _execute_cpu_suite(pytest_targets: list[str] | None = None) -> dict[str, Any
         bench_payload = json.loads(Path(bench_out).read_text(encoding="utf-8"))
     steps["bench:cpu_synthetic"] = {**bench, "summary": (bench_payload or {}).get("suites")}
 
-    ok = (
-        steps["env:gradio-free"]["ok"]
-        and steps["pytest:cpu_subset"]["returncode"] == 0
-        and steps["contract:upstream-budget"]["returncode"] == 0
-        and steps["contract:line-endings"]["returncode"] == 0
-        and steps["bench:cpu_synthetic"]["returncode"] == 0
-        and steps["contract:sdapi"]["returncode"] in (0, 77)
-    )
+    ok = steps["env:gradio-free"]["ok"] and steps["pytest:cpu_subset"]["returncode"] == 0 and steps["contract:upstream-budget"]["returncode"] == 0 and steps["contract:line-endings"]["returncode"] == 0 and steps["bench:cpu_synthetic"]["returncode"] == 0 and steps["contract:sdapi"]["returncode"] in (0, 77)
     return _to_builtin_primitives({"tier": "cpu", "ok": ok, "steps": steps})
 
 
@@ -858,11 +848,7 @@ if modal is not None:
         .add_local_dir(str(REPO_ROOT), REMOTE_APP_DIR, copy=False, ignore=_matcher)
     )
 
-    prefetch_image = (
-        modal.Image.debian_slim(python_version="3.13")
-        .uv_pip_install("huggingface-hub==0.36.2", "hf_transfer")
-        .env({"HF_HUB_CACHE": HF_CACHE_MOUNT_PATH, "HF_HUB_ENABLE_HF_TRANSFER": "1"})
-    )
+    prefetch_image = modal.Image.debian_slim(python_version="3.13").uv_pip_install("huggingface-hub==0.36.2", "hf_transfer").env({"HF_HUB_CACHE": HF_CACHE_MOUNT_PATH, "HF_HUB_ENABLE_HF_TRANSFER": "1"})
 
     cuda_image = (
         modal.Image.debian_slim(python_version="3.13")
@@ -1049,9 +1035,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     print(
-        "Direct python execution only supports --dry-run, --tier billing, or --help.\n"
-        f"To launch an ephemeral Modal run, execute:\n  modal run tools/remote/modal_validate.py --tier {args.tier}"
-        + (f" --subrun {args.subrun} --gpu {args.gpu}" if args.tier == "cuda" else ""),
+        f"Direct python execution only supports --dry-run, --tier billing, or --help.\nTo launch an ephemeral Modal run, execute:\n  modal run tools/remote/modal_validate.py --tier {args.tier}" + (f" --subrun {args.subrun} --gpu {args.gpu}" if args.tier == "cuda" else ""),
         file=sys.stderr,
     )
     return 2

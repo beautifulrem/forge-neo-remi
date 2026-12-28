@@ -1,6 +1,3 @@
-[tool.black]
-line-length = 1024
-
 [tool.ruff]
 target-version = "py311"
 line-length = 1024
@@ -16,7 +13,7 @@ extend-exclude = ["extensions", "webui/node_modules", "webui/dist", "models", "o
 # (vendored third-party code) for syntax errors and banned imports.
 select = ["N805", "S307", "S102", "T", "W", "F", "E", "I", "B", "UP", "SIM", "C4", "RUF", "PIE", "PLE", "TID251"]
 ignore = [
-    "E501", # long lines are the house style (black at 1024)
+    "E501", # long lines are the house style (ruff format at 1024)
     "RUF001", "RUF002", "RUF003", # CJK punctuation in strings and comments is intended
     "RUF012", # pydantic models declare mutable defaults safely
     "SIM105", "SIM108", # try/except/pass and if/else blocks are often clearer

@@ -187,18 +187,8 @@ def _png_bytes() -> bytes:
 
 
 def test_structured_parameter_diff_and_adopt_patch():
-    info_a = (
-        "1girl, silver hair, snow, <lora:style_a:0.7>, <lora:detail:0.5>\n"
-        "Negative prompt: blurry, lowres\n"
-        "Steps: 20, Sampler: Euler, Schedule type: Simple, CFG scale: 5.0, Seed: 1001, Size: 832x1216, "
-        "Model: anima_2b, DAVE strength: 0.3, ADetailer model: face_yolov8n.pt"
-    )
-    info_b = (
-        "1girl, golden hair, snow, sunset, <lora:style_a:0.9>, <lora:cinematic:0.4>\n"
-        "Negative prompt: blurry, watermark\n"
-        "Steps: 28, Sampler: Euler a, Schedule type: Simple, CFG scale: 4.0, Seed: 2002, Size: 1024x1024, "
-        "Model: anima_3.8b, DAVE strength: 0.5, ControlNet 0: \"weight: 0.8\""
-    )
+    info_a = "1girl, silver hair, snow, <lora:style_a:0.7>, <lora:detail:0.5>\nNegative prompt: blurry, lowres\nSteps: 20, Sampler: Euler, Schedule type: Simple, CFG scale: 5.0, Seed: 1001, Size: 832x1216, Model: anima_2b, DAVE strength: 0.3, ADetailer model: face_yolov8n.pt"
+    info_b = '1girl, golden hair, snow, sunset, <lora:style_a:0.9>, <lora:cinematic:0.4>\nNegative prompt: blurry, watermark\nSteps: 28, Sampler: Euler a, Schedule type: Simple, CFG scale: 4.0, Seed: 2002, Size: 1024x1024, Model: anima_3.8b, DAVE strength: 0.5, ControlNet 0: "weight: 0.8"'
 
     diff = diff_parameters(info_a, info_b)
     assert diff["identical"] is False

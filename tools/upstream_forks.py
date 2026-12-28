@@ -600,8 +600,7 @@ def format_budget_report(report: BudgetReport, *, verbose: bool = False) -> str:
         "In-tree runtime divergence audit:",
         forked_line,
         diverged_line,
-        f"  Classes:       {report.counts_by_category[REMI_RUNTIME_FIX]} {REMI_RUNTIME_FIX}, "
-        f"{report.counts_by_category[REMI_ARCHITECTURE_HOOK]} {REMI_ARCHITECTURE_HOOK}",
+        f"  Classes:       {report.counts_by_category[REMI_RUNTIME_FIX]} {REMI_RUNTIME_FIX}, {report.counts_by_category[REMI_ARCHITECTURE_HOOK]} {REMI_ARCHITECTURE_HOOK}",
         f"  Pinning tests: {report.pinning_tests_verified} / {report.pinning_tests_total} verified on disk",
     ]
     if verbose:

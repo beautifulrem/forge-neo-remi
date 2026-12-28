@@ -341,7 +341,6 @@ def extension_of_owner(owner: Any) -> str | None:
     return extension_of(path)
 
 
-
 def not_ported() -> list[dict[str, Any]]:
     """What could not be loaded: script files that failed to import, scripts
     and Extras operations left out by their runner (no ``params()``, or it
@@ -366,6 +365,7 @@ def _script_title(script: Any) -> str:
         return str(script.title())
     except Exception:
         return os.path.basename(script.filename or "script")
+
 
 __all__ = [
     "MANIFEST_FILENAME",

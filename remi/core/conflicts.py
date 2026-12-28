@@ -80,9 +80,7 @@ def _format_conflict_patch(
         # the notes are the runtime's rule texts (modules/anima_feature_conflicts.py): a parameter of a catalog message
         patch["__toast__"] = {"level": "warning", "message": catalog_message("Compatibility: {{notes}}", notes="; ".join(messages))}
 
-    effective_values: dict[str, dict[str, Any]] = {
-        owner: dict(owner_values) for owner, owner_values in values.items() if isinstance(owner_values, Mapping)
-    }
+    effective_values: dict[str, dict[str, Any]] = {owner: dict(owner_values) for owner, owner_values in values.items() if isinstance(owner_values, Mapping)}
     for (owner, name), resolved_value in state.items():
         effective_values.setdefault(owner, {})[name] = resolved_value
     patch["__advice__"] = derive_advice(tab, effective_values)

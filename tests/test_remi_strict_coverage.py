@@ -194,9 +194,7 @@ def test_flux3_layout_validation_reconcile_and_reference_size():
     )
     assert "<obj_1>" in reconciled and '"desc": "cat"' in reconciled
 
-    probs = fl.layout_problems(
-        'only <a1> [{"bad": 1}, {"id": "a1", "bbox": [0, 0, 1, 1]}, {"id": "a1", "bbox": [10, 10, 50, 50]}]'
-    )
+    probs = fl.layout_problems('only <a1> [{"bad": 1}, {"id": "a1", "bbox": [0, 0, 1, 1]}, {"id": "a1", "bbox": [10, 10, 50, 50]}]')
     assert len(probs) >= 3
     assert fl.reference_size(32, 100000, 3)[0] == 32
     assert fl.reference_size(4096, 4096, 3) == (512, 512)
@@ -262,9 +260,7 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
     ernie_shard = tmp_path / "ernie_shard"
     ernie_shard.mkdir()
     save_file({"layers.0.adaLN_sa_ln.weight": torch.zeros(2), "layers.0.mlp.linear_fc2.weight": torch.zeros(2)}, str(ernie_shard / "model.safetensors"))
-    (ernie_shard / "model.safetensors.index.json").write_text(
-        json.dumps({"weight_map": {"layers.0.adaLN_sa_ln.weight": "model.safetensors", "layers.0.mlp.linear_fc2.weight": "model.safetensors"}})
-    )
+    (ernie_shard / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"layers.0.adaLN_sa_ln.weight": "model.safetensors", "layers.0.mlp.linear_fc2.weight": "model.safetensors"}}))
     assert ed.is_sharded_ernie_transformer_dir(ernie_shard) is True
     assert "model.diffusion_model.layers.0.adaLN_sa_ln.weight" in ed.load_ernie_diffusers_dir(ernie_shard)[0]
     assert ed.is_sharded_ernie_transformer_dir(empty_dir) is False

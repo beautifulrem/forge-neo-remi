@@ -128,7 +128,7 @@ def test_extension_and_layer_code_does_not_reach_the_server_services():
 
 
 def test_the_services_pattern_sees_every_spelling():
-    for line in ('services = request.app.state.services', 'getattr(app.state, "services")', 'getattr(app.state, "services", None)', "getattr(app.state, 'services' , None)"):
+    for line in ("services = request.app.state.services", 'getattr(app.state, "services")', 'getattr(app.state, "services", None)', "getattr(app.state, 'services' , None)"):
         assert SERVICES_RE.search(line), line
 
 

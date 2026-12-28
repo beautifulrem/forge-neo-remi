@@ -1,10 +1,11 @@
 # Remi WebUI — Tests & Quality Gates
 
-One command runs every automated gate of `tools/check.sh` (CI adds a `ty` typecheck; see [CI & Remote Validation](#ci--remote-validation)):
+One command runs every automated gate of `tools/check.sh` (see [CI & Remote Validation](#ci--remote-validation)):
 
 ```sh
 tools/check.sh                      # full suite (~10 min, 3 parallel lanes)
 tools/check.sh --skip e2e           # exclude steps by name/prefix (comma-separated)
+tools/check.sh --only env,ruff,ty   # fast Gradio-free env, Ruff lint/format, and ty typecheck
 tools/check.sh --only ruff,pytest   # run selected steps ("pytest" = core + all extensions)
 tools/check.sh --list               # print step names
 tools/check.sh --strict             # fail on skipped steps (e.g. missing legacy Gradio env)
@@ -14,12 +15,14 @@ tools/check.sh --e2e-workers N      # override Playwright worker count
 
 ## Gate Pipeline (`tools/check.sh`)
 
-Three parallel lanes execute concurrently — `python` (`env:gradio-free`, ruff, `pytest:tests`), `suites` (extension suites, contracts, `legacy-ui`, `i18n:server`), and `frontend` (`pnpm:install` -> `pnpm:vitest`) — then `pytest:coverage` once the `python` and `suites` lanes finish, and `e2e` once every other lane has finished. `COMMANDLINE_ARGS` is stripped so shell env flags never leak into test runs; logs go to `$REMI_CHECK_LOGS`.
+Three parallel lanes execute concurrently — `python` (`env:gradio-free`, `ruff`, `ty`, `pytest:tests`), `suites` (extension suites, contracts, `legacy-ui`, `i18n:server`), and `frontend` (`pnpm:install` -> `pnpm:vitest`) — then `pytest:coverage` once the `python` and `suites` lanes finish, and `e2e` once every other lane has finished. `COMMANDLINE_ARGS` is stripped so shell env flags never leak into test runs; logs go to `$REMI_CHECK_LOGS`.
 
 | Step | Scope |
 |---|---|
 | `env:gradio-free` | Fails if `$PYTHON` can import `gradio`, `gradio_client`, or `gradio_rangeslider`. |
 | `ruff:{remi,tests,extensions,core,syntax}` | Strict rules (`E,I,B,UP,SIM,C4,RUF,PIE,PLE`) on Remi-owned Python; Forge legacy rules on shared runtime; repo-wide `E9` + `TID251` (bans `gradio*` and `from tests import ...`). |
+| `ruff:format` | `ruff format --check` on Remi-owned Python (`line-length = 1024`, avoiding upstream CRLF files tracked by `contract:line-endings`). |
+| `ty:{remote,remi}` | Pinned `ty check --extra-search-path modules_forge/packages --output-format concise` on `tools/remote` and `remi`. |
 | `pytest:tests` | `pytest tests -m "not spa_build" --cov=remi` (`>= 92%` coverage floor on `remi/`). |
 | `pytest:extensions` | One batched `pytest extensions-builtin/*/tests --import-mode=importlib` run over every extension's suite. |
 | `pytest:coverage` | `tools/check_coverage.py strict`: `>= 90%` line coverage per Remi file outside `remi/` over combined pytest data. |
@@ -82,9 +85,9 @@ cd webui && node tools/audit/real-server.mjs --base http://127.0.0.1:7860 --out 
 
 ## CI & Remote Validation
 
-`.github/workflows/check.yml` splits `tools/check.sh` into two jobs (Python + SPA, excluding local-only `legacy-ui*`). A path filter skips a job when its side of the tree did not change, and the Python job also runs `ty` (a blocking check of `tools/remote`, an advisory one of `remi`). For Linux CPU / NVIDIA CUDA validation via Modal, see `tools/remote/README.md` and `tools/remote/modal_validate.py`.
+`.github/workflows/check.yml` splits `tools/check.sh --strict` into two jobs (Python + SPA, excluding local-only `legacy-ui*`) behind a path filter and a final Ubuntu `gate` job. Both `ruff:format` and `ty` (`ty:remote`, `ty:remi`) run as blocking steps inside `tools/check.sh`. For Linux CPU / NVIDIA CUDA validation via Modal, see `tools/remote/README.md` and `tools/remote/modal_validate.py`.
 
 ```sh
-PYTHON=/path/to/gradio-free/python tools/check.sh --only env,ruff,pytest,contract,i18n:server
-PYTHON=/path/to/gradio-free/python tools/check.sh --only pnpm,i18n:spa,api-docs,perf,e2e
+PYTHON=/path/to/gradio-free/python tools/check.sh --only env,ruff,ty,pytest,contract,i18n:server --strict
+PYTHON=/path/to/gradio-free/python tools/check.sh --only pnpm,i18n:spa,api-docs,perf,e2e --strict
 ```

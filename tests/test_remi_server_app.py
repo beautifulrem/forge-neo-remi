@@ -135,14 +135,7 @@ def test_an_extension_action_that_fails_counts_against_its_extension(server, web
     # a page an extension registers: its actions count against the extension too
     from remi import pages
 
-    source = (
-        "from remi import pages, ui\n"
-        "class Actions:\n"
-        "    @ui.action('boom')\n"
-        "    def boom(self, ctx, values):\n"
-        "        raise RuntimeError('page kaput')\n"
-        "page = pages.register(pages.Page('diag-test', 'Diag', actions=Actions()))\n"
-    )
+    source = "from remi import pages, ui\nclass Actions:\n    @ui.action('boom')\n    def boom(self, ctx, values):\n        raise RuntimeError('page kaput')\npage = pages.register(pages.Page('diag-test', 'Diag', actions=Actions()))\n"
     path = builtin / "page-ext" / "scripts" / "page.py"
     namespace = {"__file__": str(path), "__name__": "page_ext_script"}
     exec(compile(source, str(path), "exec"), namespace)
@@ -759,8 +752,8 @@ def test_the_shell_carries_the_theme_of_launch_flag_before_its_own_script(tmp_pa
     auth = Auth({}, b"k" * 32)
     shell = Spa(auth, dist, theme="Light").index("").decode()
     assert shell.index('window.__REMI_THEME__="light"') < shell.index("applyTheme()")
-    assert 'window.__REMI_THEME__=null' in Spa(auth, dist, theme="purple").index("").decode()
-    assert 'window.__REMI_THEME__=null' in Spa(auth, dist).index("").decode()
+    assert "window.__REMI_THEME__=null" in Spa(auth, dist, theme="purple").index("").decode()
+    assert "window.__REMI_THEME__=null" in Spa(auth, dist).index("").decode()
 
 
 def test_removed_extension_apis_answer_gone_instead_of_the_spa(webui, tmp_path):
@@ -893,9 +886,7 @@ def test_a_route_with_its_own_422_still_lists_the_422_of_a_malformed_request(ser
     assert malformed.status_code == 422 and isinstance(malformed.json()["detail"], list)
     document = server.client.get("/openapi.json").json()
     request_422 = {"$ref": "#/components/schemas/HTTPValidationError"}
-    assert _resolve_response(document, document["paths"]["/api/v2/jobs"]["post"]["responses"]["422"])["content"]["application/json"]["schema"] == {
-        "anyOf": [{"$ref": "#/components/schemas/ValidationErrorBody"}, request_422]
-    }
+    assert _resolve_response(document, document["paths"]["/api/v2/jobs"]["post"]["responses"]["422"])["content"]["application/json"]["schema"] == {"anyOf": [{"$ref": "#/components/schemas/ValidationErrorBody"}, request_422]}
     for path, item in document["paths"].items():
         for method, operation in item.items():
             if operation.get("parameters") or (operation.get("requestBody") and path != "/api/v2/uploads"):

@@ -238,6 +238,10 @@ def test_check_workflow_runs_every_job_when_called():
     for name in ("python", "webui"):
         assert "inputs.ref" in jobs[name]["if"]
 
+    windows_jobs = _workflow("windows.yml")["jobs"]
+    assert "!inputs.ref" in windows_jobs["changes"]["if"]
+    assert "inputs.ref" in windows_jobs["windows"]["if"]
+
 
 # endregion
 

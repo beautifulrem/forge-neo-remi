@@ -23,22 +23,52 @@ _LORA_TAG_RE = re.compile(r"<(?:lora|lyco):([^:<>]+):([^<>]+)>", re.IGNORECASE)
 _KV_RE = re.compile(r'(?<![^,:])(\s*+[^\s:,][^:,\n]*?|\s++):\s*+("(?:\\.|[^"\\])*"|\{[^{}]*\}|\[[^\[\]]*\]|[^,\n]*?)(?:,|$)')
 
 _CORE_PARAM_MAP: dict[str, str] = {
-    "Steps": "scripts.sampler.steps", "Sampler": "scripts.sampler.sampler_name", "Schedule type": "scripts.sampler.scheduler",
-    "CFG scale": "core.cfg_scale", "Distilled CFG Scale": "core.distilled_cfg_scale", "Seed": "scripts.seed.seed",
-    "Size": "core.size", "Model": "core.model", "Model hash": "core.model_hash", "Denoising strength": "core.denoising_strength",
-    "Clip skip": "core.clip_skip", "Hires upscale": "core.hr_scale", "Hires steps": "core.hr_second_pass_steps",
-    "Hires upscaler": "core.hr_upscaler", "Hires resize": "core.hr_resize", "Hires CFG Scale": "core.hr_cfg",
-    "RNG": "core.rng", "Module 1": "core.module_1", "Version": "core.version",
+    "Steps": "scripts.sampler.steps",
+    "Sampler": "scripts.sampler.sampler_name",
+    "Schedule type": "scripts.sampler.scheduler",
+    "CFG scale": "core.cfg_scale",
+    "Distilled CFG Scale": "core.distilled_cfg_scale",
+    "Seed": "scripts.seed.seed",
+    "Size": "core.size",
+    "Model": "core.model",
+    "Model hash": "core.model_hash",
+    "Denoising strength": "core.denoising_strength",
+    "Clip skip": "core.clip_skip",
+    "Hires upscale": "core.hr_scale",
+    "Hires steps": "core.hr_second_pass_steps",
+    "Hires upscaler": "core.hr_upscaler",
+    "Hires resize": "core.hr_resize",
+    "Hires CFG Scale": "core.hr_cfg",
+    "RNG": "core.rng",
+    "Module 1": "core.module_1",
+    "Version": "core.version",
 }
 _ADOPT_KEYS: dict[str, bool] = {
-    "CFG scale": True, "Distilled CFG Scale": True, "Denoising strength": True, "Hires steps": True,
-    "Hires upscaler": False, "Steps": True, "Sampler": False, "Schedule type": False, "Seed": True,
+    "CFG scale": True,
+    "Distilled CFG Scale": True,
+    "Denoising strength": True,
+    "Hires steps": True,
+    "Hires upscaler": False,
+    "Steps": True,
+    "Sampler": False,
+    "Schedule type": False,
+    "Seed": True,
 }
 _EXT_GROUP_PREFIXES: tuple[tuple[str, str], ...] = (
-    ("ADetailer", "ADetailer"), ("ControlNet", "ControlNet"), ("DAVE", "DAVE"), ("FreeFuse", "FreeFuse"),
-    ("Anima", "Anima"), ("Regional", "Regional"), ("Spectrum", "Spectrum"), ("NAG", "NAG"),
-    ("Lora", "LoRA"), ("TI", "Embeddings"), ("Hires", "Hires"), ("Soft inpainting", "Soft Inpainting"),
-    ("MultiDiffusion", "MultiDiffusion"), ("Detail Daemon", "Detail Daemon"),
+    ("ADetailer", "ADetailer"),
+    ("ControlNet", "ControlNet"),
+    ("DAVE", "DAVE"),
+    ("FreeFuse", "FreeFuse"),
+    ("Anima", "Anima"),
+    ("Regional", "Regional"),
+    ("Spectrum", "Spectrum"),
+    ("NAG", "NAG"),
+    ("Lora", "LoRA"),
+    ("TI", "Embeddings"),
+    ("Hires", "Hires"),
+    ("Soft inpainting", "Soft Inpainting"),
+    ("MultiDiffusion", "MultiDiffusion"),
+    ("Detail Daemon", "Detail Daemon"),
 )
 
 
@@ -281,13 +311,7 @@ def diff_parameters(infotext_a: str | None, infotext_b: str | None) -> dict[str,
         kind = "changed" if (in_a and in_b) else ("added" if in_b else "removed")
         lora_diffs.append({"name": name, "a": loras_a.get(name), "b": loras_b.get(name), "kind": kind})
 
-    identical = (
-        parsed_a["prompt"] == parsed_b["prompt"]
-        and parsed_a["negative_prompt"] == parsed_b["negative_prompt"]
-        and not core_diffs
-        and not lora_diffs
-        and not extension_diffs
-    )
+    identical = parsed_a["prompt"] == parsed_b["prompt"] and parsed_a["negative_prompt"] == parsed_b["negative_prompt"] and not core_diffs and not lora_diffs and not extension_diffs
 
     return {
         "identical": identical,

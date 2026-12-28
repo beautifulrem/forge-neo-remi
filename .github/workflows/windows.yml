@@ -7,43 +7,7 @@ name: windows
 on:
   push:
     branches: [remi, 'ci/**'] # ci/*: try a change on Windows before it reaches remi
-    paths:
-      - 'remi/**'
-      - 'modules/**'
-      - 'modules_forge/**'
-      - 'backend/**'
-      - 'scripts/**'
-      - 'extensions-builtin/**'
-      - 'tests/**'
-      - 'tools/**'
-      - 'localizations/**'
-      - 'launch.py'
-      - 'webui.py'
-      - 'webui.bat'
-      - 'webui-user.bat'
-      - 'pyproject.toml'
-      - 'requirements.txt'
-      - 'requirements-dev.txt'
-      - '.github/workflows/windows.yml'
   pull_request:
-    paths:
-      - 'remi/**'
-      - 'modules/**'
-      - 'modules_forge/**'
-      - 'backend/**'
-      - 'scripts/**'
-      - 'extensions-builtin/**'
-      - 'tests/**'
-      - 'tools/**'
-      - 'localizations/**'
-      - 'launch.py'
-      - 'webui.py'
-      - 'webui.bat'
-      - 'webui-user.bat'
-      - 'pyproject.toml'
-      - 'requirements.txt'
-      - 'requirements-dev.txt'
-      - '.github/workflows/windows.yml'
   workflow_dispatch:
   # release.yml runs this job on the tagged commit before publishing a release
   workflow_call:
@@ -55,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: windows-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -69,8 +34,47 @@ env:
   ONEDNN_MAX_CPU_ISA: AVX512_CORE_FP16
 
 jobs:
+  changes:
+    name: Detect changed paths
+    if: ${{ github.event_name != 'workflow_dispatch' && !inputs.ref }}
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.filter.outputs.windows }}
+    steps:
+      - if: ${{ github.event_name == 'push' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          base: ${{ github.event_name == 'push' && github.ref || '' }}
+          filters: |
+            windows:
+              - 'remi/**'
+              - 'modules/**'
+              - 'modules_forge/**'
+              - 'backend/**'
+              - 'scripts/**'
+              - 'extensions-builtin/**'
+              - 'tests/**'
+              - 'tools/**'
+              - 'localizations/**'
+              - 'launch.py'
+              - 'webui.py'
+              - 'webui.bat'
+              - 'webui-user.bat'
+              - 'pyproject.toml'
+              - 'requirements.txt'
+              - 'requirements-dev.txt'
+              - '.github/workflows/windows.yml'
+
   windows:
     name: Windows (pytest, webui.bat start)
+    needs: changes
+    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || inputs.ref || (needs.changes.result == 'success' && needs.changes.outputs.windows == 'true')) }}
     runs-on: windows-latest
     timeout-minutes: 75
     defaults:
@@ -139,3 +143,21 @@ jobs:
         with:
           name: windows-logs
           path: ${{ runner.temp }}\webui
+
+  gate:
+    name: Windows gate
+    needs: [changes, windows]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify required jobs
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: |
+          for result in "$CHANGES_RESULT" "$WINDOWS_RESULT"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Upstream job failed or was cancelled (changes=$CHANGES_RESULT, windows=$WINDOWS_RESULT)" >&2
+              exit 1
+            fi
+          done

@@ -289,13 +289,7 @@ def test_setup_img2img_steps_and_schedulers_guard_zero_denoise(monkeypatch):
 
         inner = SimpleNamespace(
             sigmas=torch.linspace(0.0, 1.0, 1000),
-            inner_model=SimpleNamespace(
-                forge_objects=SimpleNamespace(
-                    unet=SimpleNamespace(
-                        model=SimpleNamespace(predictor=SimpleNamespace(sigmas=torch.linspace(0.0, 1.0, 1000)))
-                    )
-                )
-            ),
+            inner_model=SimpleNamespace(forge_objects=SimpleNamespace(unet=SimpleNamespace(model=SimpleNamespace(predictor=SimpleNamespace(sigmas=torch.linspace(0.0, 1.0, 1000)))))),
         )
         for sched_fn in (simple_scheduler, turbo_scheduler, ddim_scheduler):
             out = sched_fn(0, 0.0, 1.0, inner, "cpu")
@@ -1683,6 +1677,3 @@ def test_krea2_derived_lora_aliases_match_conversion_maps():
     assert kd._LORA_TOP_ALIASES["first"] == "img_in"
     assert kd._LORA_TOP_ALIASES["last.linear"] == "final_layer.linear"
     assert kd._LORA_TOP_ALIASES["txtfusion.projector"] == "text_fusion.projector"
-
-
-

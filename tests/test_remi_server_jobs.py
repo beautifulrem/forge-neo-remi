@@ -1165,9 +1165,7 @@ def test_job_store_mutations_are_atomic_and_nan_cursors_are_ignored(tmp_path):
 
         # Trigger failure inside JobStore.reorder must leave original positions intact
         before = [(j.id, j.position) for j in store.queued()]
-        store._db.execute(
-            f"CREATE TEMP TRIGGER refuse_second BEFORE UPDATE OF position ON jobs WHEN NEW.id = '{j1.id}' BEGIN SELECT RAISE(ABORT, 'refused'); END"
-        )
+        store._db.execute(f"CREATE TEMP TRIGGER refuse_second BEFORE UPDATE OF position ON jobs WHEN NEW.id = '{j1.id}' BEGIN SELECT RAISE(ABORT, 'refused'); END")
         with pytest.raises(sqlite3.IntegrityError):
             store.reorder([j2.id, j1.id])
         store._db.execute("DROP TRIGGER refuse_second")

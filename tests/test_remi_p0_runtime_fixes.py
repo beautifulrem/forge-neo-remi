@@ -949,7 +949,3 @@ def test_batch_11b_pause_total_tqdm_and_screw_yolo_thread_safety(monkeypatch: py
     ultra_path = Path(__file__).resolve().parents[1] / "extensions-builtin/ADetailer-Neo/lib_adetailer/detection/ultralytics.py"
     assert "_ORIG_MAKEDIRS = None" not in ultra_path.read_text(encoding="utf-8")
     assert importlib.util.find_spec("modules.shared") is not None
-
-
-
-

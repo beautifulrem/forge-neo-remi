@@ -174,11 +174,7 @@ def _openai_chat(
 
 
 def _openai(config: ProviderConfig, texts: Sequence[str], target: str, post: Post) -> list[str]:
-    instructions = (
-        f"Translate each item of the JSON array into {language_name(target)}. The items are Stable Diffusion prompt tags or phrases: "
-        "keep them short, keep booru tag conventions, keep any text that is already in the target language unchanged, "
-        "and answer with only a JSON array of strings of the same length and order."
-    )
+    instructions = f"Translate each item of the JSON array into {language_name(target)}. The items are Stable Diffusion prompt tags or phrases: keep them short, keep booru tag conventions, keep any text that is already in the target language unchanged, and answer with only a JSON array of strings of the same length and order."
     content = _openai_chat(
         config,
         [{"role": "system", "content": instructions}, {"role": "user", "content": json.dumps(list(texts), ensure_ascii=False)}],
@@ -214,16 +210,8 @@ NETWORK = {"libretranslate": _libretranslate, "openai": _openai, "deepl": _deepl
 
 MAX_DESCRIPTION = 4000
 
-DEFAULT_INSTRUCTIONS = (
-    "You write prompts for Stable Diffusion image models. Turn the user's description into one prompt: comma-separated "
-    "English booru-style tags and short phrases, the most important first (subject, appearance, clothing, pose, setting, "
-    "lighting, style), with (tag:1.2) weights only where emphasis matters. Answer with the prompt only, on one line, "
-    "without explanations or quotes."
-)
-NEGATIVE_INSTRUCTIONS = (
-    "You write negative prompts for Stable Diffusion image models: comma-separated English tags of what the image must "
-    "not show. Answer with the negative prompt only, on one line, without explanations or quotes."
-)
+DEFAULT_INSTRUCTIONS = "You write prompts for Stable Diffusion image models. Turn the user's description into one prompt: comma-separated English booru-style tags and short phrases, the most important first (subject, appearance, clothing, pose, setting, lighting, style), with (tag:1.2) weights only where emphasis matters. Answer with the prompt only, on one line, without explanations or quotes."
+NEGATIVE_INSTRUCTIONS = "You write negative prompts for Stable Diffusion image models: comma-separated English tags of what the image must not show. Answer with the negative prompt only, on one line, without explanations or quotes."
 
 
 def _clean_prompt(text: str, *, preserve_newlines: bool = False) -> str:

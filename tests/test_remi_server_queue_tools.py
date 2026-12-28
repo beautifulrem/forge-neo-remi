@@ -100,9 +100,7 @@ def test_history_search_matches_every_word_in_prompt_or_infotext(server):
 
 
 def test_a_job_that_is_not_replayable_is_never_retried_or_duplicated(server):
-    job = server.services.store.add_record(
-        Job(id="", seq=0, tab="txt2img", core={"prompt": "x"}, scripts={}, status=CANCELLED, replayable=False, meta={"opaque": {"count": 2, "preview": ["1", "2"]}})
-    )
+    job = server.services.store.add_record(Job(id="", seq=0, tab="txt2img", core={"prompt": "x"}, scripts={}, status=CANCELLED, replayable=False, meta={"opaque": {"count": 2, "preview": ["1", "2"]}}))
     for action in ("retry", "duplicate"):
         response = server.client.post(f"/api/v2/jobs/{job.id}/{action}")
         assert response.status_code == 409 and "do not map" in response.json()["detail"]
@@ -275,11 +273,34 @@ def sign(values):
 
 def txt2img_args(prompt, **extra):
     args = {
-        "id_task": "task(x)", "request": {"username": None}, "prompt": prompt, "negative_prompt": "bad", "prompt_styles": [], "n_iter": 2,
-        "batch_size": 1, "cfg_scale": 6.5, "distilled_cfg_scale": 3.5, "height": 768, "width": 512, "enable_hr": False, "denoising_strength": 0.7,
-        "hr_scale": 2, "hr_upscaler": "Latent", "hr_second_pass_steps": 0, "hr_resize_x": 0, "hr_resize_y": 0, "hr_checkpoint_name": "Use same checkpoint",
-        "hr_additional_modules": ["Use same choices"], "hr_sampler_name": "Use same sampler", "hr_scheduler": "Use same scheduler", "hr_prompt": "",
-        "hr_negative_prompt": "", "hr_cfg": 1.0, "hr_distilled_cfg": 3.5, "override_settings_texts": [], "restore_faces": False,
+        "id_task": "task(x)",
+        "request": {"username": None},
+        "prompt": prompt,
+        "negative_prompt": "bad",
+        "prompt_styles": [],
+        "n_iter": 2,
+        "batch_size": 1,
+        "cfg_scale": 6.5,
+        "distilled_cfg_scale": 3.5,
+        "height": 768,
+        "width": 512,
+        "enable_hr": False,
+        "denoising_strength": 0.7,
+        "hr_scale": 2,
+        "hr_upscaler": "Latent",
+        "hr_second_pass_steps": 0,
+        "hr_resize_x": 0,
+        "hr_resize_y": 0,
+        "hr_checkpoint_name": "Use same checkpoint",
+        "hr_additional_modules": ["Use same choices"],
+        "hr_sampler_name": "Use same sampler",
+        "hr_scheduler": "Use same scheduler",
+        "hr_prompt": "",
+        "hr_negative_prompt": "",
+        "hr_cfg": 1.0,
+        "hr_distilled_cfg": 3.5,
+        "override_settings_texts": [],
+        "restore_faces": False,
     }
     args.update(extra)
     return args
@@ -514,11 +535,7 @@ def test_every_import_note_is_translated_in_the_spa():
 
     root = pathlib.Path(__file__).resolve().parents[1]
     tree = ast.parse((root / "remi/jobs/importers.py").read_text(encoding="utf-8"))
-    messages = {
-        node.args[0].value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "note" and node.args and isinstance(node.args[0], ast.Constant)
-    }
+    messages = {node.args[0].value for node in ast.walk(tree) if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "note" and node.args and isinstance(node.args[0], ast.Constant)}
     assert len(messages) >= 15
     catalog = json.loads((root / "webui/src/locales/zh-CN.json").read_text(encoding="utf-8"))
     assert sorted(message for message in messages if message not in catalog) == []

@@ -97,7 +97,7 @@ def test_reference_methods_route_the_img2img_image_and_stitched_references(engin
     engine.ini_latent, engine.ref_latents = "init", ["stitched"]
 
     engine.get_learned_conditioning(_prompt("make it blue"))
-    (prompt, images), = engine.text_processing_engine_qwen.calls
+    ((prompt, images),) = engine.text_processing_engine_qwen.calls
     assert prompt == ["make it blue"] and images == ([("vision", "init"), ("vision", "stitched")] if vision else [])
     assert dynamic_args.moss_reference_method == method and dynamic_args.ref_latents == [("latent", "init"), ("latent", "stitched")]
     assert engine.ini_latent is None  # consumed by the positive prompt
@@ -623,7 +623,7 @@ def test_unsloth_torchao_qdata_fp8_int8_and_int8_convrot_load_and_run(monkeypatc
     assert torch.nn.functional.cosine_similarity(cr_out.flatten(), ref_out.flatten(), dim=0) > 0.99
     # Verify Hadamard rotation is actually active: dequantizing without convrot destroys weight alignment
     w_rot_deq = TensorWiseINT8Layout.dequantize(cr_q.weight._qdata, cr_q.weight._params).float()
-    w_unrot_deq = (cr_q.weight._qdata.float() * cr_q.weight._params.scale.float())
+    w_unrot_deq = cr_q.weight._qdata.float() * cr_q.weight._params.scale.float()
     w_ref = ref_sd["layers.0.proj.q.weight"].float()
     assert torch.nn.functional.cosine_similarity(w_rot_deq.flatten(), w_ref.flatten(), dim=0) > 0.999
     assert torch.nn.functional.cosine_similarity(w_unrot_deq.flatten(), w_ref.flatten(), dim=0) < 0.25
@@ -1058,9 +1058,7 @@ def test_moss_smaller_encoder_loader_order_independence_engine_and_vision_guard(
 
     # 5. Vision-mode guard reports text-only smaller encoder explicitly
     monkeypatch.setattr(moss_image, "opts", SimpleNamespace(moss_do_reference="ai-toolkit"))
-    engine.forge_objects.clip.cond_stage_model = SimpleNamespace(
-        qwen35_9b=SimpleNamespace(has_vision=False, moss_encoder_adapter=proj_multi)
-    )
+    engine.forge_objects.clip.cond_stage_model = SimpleNamespace(qwen35_9b=SimpleNamespace(has_vision=False, moss_encoder_adapter=proj_multi))
     engine.ref_latents = ["r1"]
     with pytest.raises(ValueError, match=r"Qwen3\.5-4B smaller-encoder adapter is text-only"):
         engine.get_learned_conditioning(_prompt("edit the hat"))
@@ -1684,7 +1682,6 @@ def test_moss_audit_hardening_ref_strength_zero_masked_sdpa_gguf_set_weight_cach
     # 4. comments.strip_comments strips comments on unclosed leading '{' wildcard prompts
     monkeypatch.setattr(mod_shared, "opts", SimpleNamespace(enable_prompt_comments=True))
     assert comments.strip_comments("{red|blue # remove this") == "{red|blue"
-
 
 
 # region Conditioning scope — references are prepared once per setup_conds (the negative

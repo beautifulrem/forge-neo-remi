@@ -236,11 +236,7 @@ class RecipeStore(SqliteStore):
         if query:
             terms = [term.lower() for term in query.split() if term.strip()]
             if terms:
-                recipes = [
-                    r
-                    for r in recipes
-                    if all(term in " ".join([r.name, r.description, r.model_family or "", *r.tags, *r.capabilities]).lower() for term in terms)
-                ]
+                recipes = [r for r in recipes if all(term in " ".join([r.name, r.description, r.model_family or "", *r.tags, *r.capabilities]).lower() for term in terms)]
         return recipes
 
     def list(
@@ -502,11 +498,7 @@ def apply_recipe(
             labels = [CAPABILITY_LABELS.get(cap, cap) for cap in missing]  # catalog names: the UI translates each
             warnings.append(Sentence("Active model lacks required capabilities: {{capabilities}}", capabilities=labels))
 
-    conflicts = (
-        _apply_recipe_conflicts(recipe, effective_tab, merged_core, merged_scripts, patch, warnings)
-        if check_conflicts and effective_tab in ("txt2img", "img2img")
-        else {}
-    )
+    conflicts = _apply_recipe_conflicts(recipe, effective_tab, merged_core, merged_scripts, patch, warnings) if check_conflicts and effective_tab in ("txt2img", "img2img") else {}
 
     return {
         "tab": effective_tab,

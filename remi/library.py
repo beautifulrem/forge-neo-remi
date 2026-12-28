@@ -131,6 +131,7 @@ class BoardError(DomainError, ValueError):
 
     status = 422
 
+
 _COLUMNS = "f.id, f.kind, f.path, f.name, f.mime, f.size, f.width, f.height, f.created, f.job_id, f.tab, f.infotext"
 
 
@@ -400,9 +401,7 @@ class GalleryIndex(SqliteStore):
         if not force and self._last_restore_check and now - self._last_restore_check < MISSING_DIRS_TTL:
             return
         with self._lock:
-            rows = self._db.execute(
-                "SELECT g.file_id, f.path FROM gallery_meta g JOIN files f ON f.id = g.file_id WHERE g.missing_since IS NOT NULL"
-            ).fetchall()
+            rows = self._db.execute("SELECT g.file_id, f.path FROM gallery_meta g JOIN files f ON f.id = g.file_id WHERE g.missing_since IS NOT NULL").fetchall()
             self._last_restore_check = now
             if not rows:
                 self._has_missing = False
@@ -630,10 +629,7 @@ class GalleryIndex(SqliteStore):
             if after is not None:
                 page_where.append(f"({key} {op} ? OR ({key} = ? AND f.rowid {op} ?))")
                 page_args += [after[0], after[0], after[1]]
-            sql = (
-                f"SELECT {_COLUMNS}, g.model, g.category, g.starred, {key}, f.rowid FROM files f JOIN gallery_meta g ON g.file_id = f.id "
-                f"WHERE {' AND '.join(page_where)} ORDER BY {key} {direction}, f.rowid {direction} LIMIT ?"
-            )
+            sql = f"SELECT {_COLUMNS}, g.model, g.category, g.starred, {key}, f.rowid FROM files f JOIN gallery_meta g ON g.file_id = f.id WHERE {' AND '.join(page_where)} ORDER BY {key} {direction}, f.rowid {direction} LIMIT ?"
             with self._lock:
                 rows = self._db.execute(sql, [*page_args, limit + 1]).fetchall()
             more = False
@@ -981,9 +977,7 @@ class GalleryIndex(SqliteStore):
 
     _LINEAGE_UPSERT_SQL = (
         # an edge indexed again keeps its first time (the lists sort by it); an unchanged one is not written
-        "INSERT INTO asset_lineage (child_id, parent_id, relation, job_id, chain_id, stage_index, created) VALUES (?, ?, ?, ?, ?, ?, ?)"
-        " ON CONFLICT (child_id, parent_id, relation) DO UPDATE SET job_id = excluded.job_id, chain_id = excluded.chain_id, stage_index = excluded.stage_index"
-        " WHERE job_id IS NOT excluded.job_id OR chain_id IS NOT excluded.chain_id OR stage_index IS NOT excluded.stage_index"
+        "INSERT INTO asset_lineage (child_id, parent_id, relation, job_id, chain_id, stage_index, created) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (child_id, parent_id, relation) DO UPDATE SET job_id = excluded.job_id, chain_id = excluded.chain_id, stage_index = excluded.stage_index WHERE job_id IS NOT excluded.job_id OR chain_id IS NOT excluded.chain_id OR stage_index IS NOT excluded.stage_index"
     )
 
     def record_lineage(
@@ -1009,13 +1003,7 @@ class GalleryIndex(SqliteStore):
         stage_index = meta.get("stage_index") if isinstance(meta.get("stage_index"), int) else None
         job_id = getattr(job, "id", None)
         now = time.time()
-        rows = [
-            (child_id, parent_id, relation, job_id, chain_id, stage_index, now + idx * 1e-6)
-            for child_id in output_file_ids
-            if isinstance(child_id, str) and child_id
-            for idx, (parent_id, relation) in enumerate(parents)
-            if parent_id != child_id
-        ]
+        rows = [(child_id, parent_id, relation, job_id, chain_id, stage_index, now + idx * 1e-6) for child_id in output_file_ids if isinstance(child_id, str) and child_id for idx, (parent_id, relation) in enumerate(parents) if parent_id != child_id]
         if rows:
             with self._tx() as db:
                 db.executemany(self._LINEAGE_UPSERT_SQL, rows)
@@ -1065,9 +1053,7 @@ class GalleryIndex(SqliteStore):
         found: dict[str, list[tuple]] = {}
         for chunk in chunks(ids):
             rows = self._all(
-                f"SELECT a.{mine}, a.{other}, a.relation, a.job_id, a.chain_id, a.stage_index, a.created, {self._NODE_COLUMNS}"
-                f" FROM asset_lineage a LEFT JOIN files f ON f.id = a.{other} LEFT JOIN gallery_meta g ON g.file_id = a.{other}"
-                f" WHERE a.{mine} IN ({placeholders(len(chunk))})",
+                f"SELECT a.{mine}, a.{other}, a.relation, a.job_id, a.chain_id, a.stage_index, a.created, {self._NODE_COLUMNS} FROM asset_lineage a LEFT JOIN files f ON f.id = a.{other} LEFT JOIN gallery_meta g ON g.file_id = a.{other} WHERE a.{mine} IN ({placeholders(len(chunk))})",
                 chunk,
             )
             for row in sorted(rows, key=lambda row: row[6]):
@@ -1163,9 +1149,7 @@ class GalleryIndex(SqliteStore):
         sib_rows: list[tuple] = []
         for chunk in chunks(parent_ids):
             sib_rows += self._all(
-                f"SELECT DISTINCT a.child_id, a.job_id, a.chain_id, a.stage_index, {self._NODE_COLUMNS}"
-                " FROM asset_lineage a LEFT JOIN files f ON f.id = a.child_id LEFT JOIN gallery_meta g ON g.file_id = a.child_id"
-                f" WHERE a.parent_id IN ({placeholders(len(chunk))}) AND a.child_id != ?",
+                f"SELECT DISTINCT a.child_id, a.job_id, a.chain_id, a.stage_index, {self._NODE_COLUMNS} FROM asset_lineage a LEFT JOIN files f ON f.id = a.child_id LEFT JOIN gallery_meta g ON g.file_id = a.child_id WHERE a.parent_id IN ({placeholders(len(chunk))}) AND a.child_id != ?",
                 (*chunk, file_id),
             )
         for sib_id, edge_job_id, chain_id, stage_index, *columns in sib_rows:

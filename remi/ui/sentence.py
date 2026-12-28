@@ -27,10 +27,7 @@ class Sentence(str):
     params: dict[str, str | list[str]]
 
     def __new__(cls, template: str, /, **params: Any) -> Sentence:
-        values: dict[str, str | list[str]] = {
-            name: [item if isinstance(item, Sentence) else str(item) for item in value] if isinstance(value, (list, tuple)) else value if isinstance(value, Sentence) else str(value)
-            for name, value in params.items()
-        }
+        values: dict[str, str | list[str]] = {name: [item if isinstance(item, Sentence) else str(item) for item in value] if isinstance(value, (list, tuple)) else value if isinstance(value, Sentence) else str(value) for name, value in params.items()}
         english = {name: ", ".join(value) if isinstance(value, list) else value for name, value in values.items()}
         sentence = super().__new__(cls, _PLACEHOLDER.sub(lambda match: english.get(match.group(1), match.group(0)), template))
         sentence.template = template

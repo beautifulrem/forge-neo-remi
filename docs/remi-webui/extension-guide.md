@@ -31,14 +31,14 @@ from remi import ui
 
 
 class PromptSuffix(scripts.Script):
-    sorting_priority = 50          # position among the scripts of its slot (ascending)
-    section = None                 # slot of the generation form to render in (see below)
+    sorting_priority = 50  # position among the scripts of its slot (ascending)
+    section = None  # slot of the generation form to render in (see below)
 
     def title(self):
-        return "Prompt Suffix"     # also the source of the script id: "prompt_suffix"
+        return "Prompt Suffix"  # also the source of the script id: "prompt_suffix"
 
     def show(self, is_img2img):
-        return scripts.AlwaysVisible   # or True: selectable in the "Script" dropdown; False: hidden
+        return scripts.AlwaysVisible  # or True: selectable in the "Script" dropdown; False: hidden
 
     def params(self, is_img2img):  # replaces ui(); one layout node, or None
         return ui.Section(
@@ -147,8 +147,7 @@ class ScriptPostprocessingDegrid(scripts_postprocessing.ScriptPostprocessing):
             children=[ui.Slider("degrid_threshold", 0.0, 1.0, 0.0, 0.05, label="Threshold", info="0.0 for Auto")],
         )
 
-    def process(self, pp, degrid_enabled: bool = True, degrid_threshold: float = 0.0):
-        ...
+    def process(self, pp, degrid_enabled: bool = True, degrid_threshold: float = 0.0): ...
 ```
 
 ## 9. Pages (the former `on_ui_tabs`)

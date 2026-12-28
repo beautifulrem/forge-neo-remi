@@ -364,19 +364,29 @@ class JobStore(SqliteStore):
         return self._exec("DELETE FROM jobs WHERE id = ? AND status != ?", (job_id, RUNNING)) > 0
 
     def update(self, job_id: str, *, priority: int | None = None, forever: bool | None = None) -> Job | None:
-        sets, args = build_updates((
-            ("priority", int(priority) if priority is not None else ...),
-            ("forever", int(forever) if forever is not None else ...),
-        ))
+        sets, args = build_updates(
+            (
+                ("priority", int(priority) if priority is not None else ...),
+                ("forever", int(forever) if forever is not None else ...),
+            )
+        )
         if sets:
             self._exec(f"UPDATE jobs SET {', '.join(sets)} WHERE id = ?", (*args, job_id))
         return self.get(job_id)
 
     def _requeue(self, job: Job, *, forever: bool, meta: dict | None) -> Job:
         return self.add(
-            job.tab, job.core, job.scripts,
-            priority=job.priority, layout_hash=job.layout_hash, schema_version=job.schema_version,
-            summary=job.summary, forever=forever, user=job.user, retry_of=job.id, meta=meta,
+            job.tab,
+            job.core,
+            job.scripts,
+            priority=job.priority,
+            layout_hash=job.layout_hash,
+            schema_version=job.schema_version,
+            summary=job.summary,
+            forever=forever,
+            user=job.user,
+            retry_of=job.id,
+            meta=meta,
         )
 
     def requeue_forever(self, job_id: str) -> Job | None:
@@ -536,9 +546,7 @@ class JobStore(SqliteStore):
         found: set[str] = set()
         for job in self._fetch(f"SELECT {_COLUMNS} FROM jobs WHERE status IN (?, ?)", (QUEUED, RUNNING)):
             found.update(walk_strings((job.core, job.scripts, job.meta.get("upscale_from"))))
-        rows = self._all(
-            "SELECT sr.core, sr.scripts, sr.config, sr.output_file_ids FROM stage_runs sr JOIN chains c ON c.id = sr.chain_id WHERE c.status IN ('queued', 'running', 'paused')"
-        ) + self._all("SELECT stages FROM chain_templates")
+        rows = self._all("SELECT sr.core, sr.scripts, sr.config, sr.output_file_ids FROM stage_runs sr JOIN chains c ON c.id = sr.chain_id WHERE c.status IN ('queued', 'running', 'paused')") + self._all("SELECT stages FROM chain_templates")
         for row in rows:
             for raw in row:
                 try:

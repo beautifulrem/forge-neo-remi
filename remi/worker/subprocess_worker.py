@@ -302,7 +302,7 @@ class SubprocessWorker(_BaseWorker):
     ) -> None:
         if proc is None:
             return
-        with (stdin_lock if stdin_lock is not None else contextlib.nullcontext()), contextlib.suppress(Exception):
+        with stdin_lock if stdin_lock is not None else contextlib.nullcontext(), contextlib.suppress(Exception):
             if proc.stdin and not proc.stdin.closed:
                 proc.stdin.write(encode_message(WorkerMessage("shutdown")))
                 proc.stdin.flush()
@@ -318,7 +318,7 @@ class SubprocessWorker(_BaseWorker):
         else:
             close_outputs = not had_pipes
         pipes_to_close = (proc.stdin, proc.stdout, proc.stderr) if close_outputs else (proc.stdin,)
-        with (stdin_lock if stdin_lock is not None else contextlib.nullcontext()):
+        with stdin_lock if stdin_lock is not None else contextlib.nullcontext():
             for pipe in pipes_to_close:
                 if pipe is not None and not pipe.closed:
                     with contextlib.suppress(Exception):

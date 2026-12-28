@@ -173,11 +173,7 @@ def test_the_same_bytes_under_two_names_keep_both_names_and_share_one_file(tmp_p
     legacy = tmp_path / "legacy"
     legacy.mkdir()
     db = sqlite3.connect(legacy / "files.db")
-    db.executescript(
-        "CREATE TABLE files (id TEXT PRIMARY KEY, kind TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,"
-        " width INTEGER, height INTEGER, created REAL NOT NULL, sha256 TEXT, job_id TEXT, tab TEXT, infotext TEXT);"
-        " CREATE UNIQUE INDEX files_kind_path ON files(kind, path);"
-    )
+    db.executescript("CREATE TABLE files (id TEXT PRIMARY KEY, kind TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, width INTEGER, height INTEGER, created REAL NOT NULL, sha256 TEXT, job_id TEXT, tab TEXT, infotext TEXT); CREATE UNIQUE INDEX files_kind_path ON files(kind, path);")
     db.close()
     store = FileStore(legacy)
     first = store.add_upload_bytes(png(color=(8, 8, 8)), "a.png")
@@ -1113,6 +1109,7 @@ def test_a_store_whose_commit_failed_takes_the_next_transaction(tmp_path, which,
 
         def write():
             assert store.delete_board(board_id)
+
     real = store._db
     try:
         store._db = _FailingConnection(real, "COMMIT")
@@ -1259,33 +1256,7 @@ def test_register_output_works_outside_launch_without_parsing_cli_args(tmp_path,
 
     # 3. Subprocess check (no conftest pre-importing modules.shared_cmd_options):
     #    both register_output and symlink containment work with foreign sys.argv.
-    script = (
-        "import sys\n"
-        "from pathlib import Path\n"
-        "from PIL import Image\n"
-        "from remi.files import FileError, FileStore\n"
-        "root = Path(sys.argv[1])\n"
-        "store = FileStore(root / 'store')\n"
-        "try:\n"
-        "    rec = store.save_output_image(Image.new('RGB', (8, 8)), 'ok')\n"
-        "    assert rec.kind == 'output'\n"
-        "    assert 'modules.shared' not in sys.modules\n"
-        "    assert 'modules.shared_cmd_options' not in sys.modules\n"
-        "    outside = root / 'outside'\n"
-        "    outside.mkdir(exist_ok=True)\n"
-        "    secret = outside / 's.png'\n"
-        "    Image.new('RGB', (8, 8)).save(secret)\n"
-        "    link_dir = store.outputs_dir / 'link_out'\n"
-        "    link_dir.symlink_to(outside, target_is_directory=True)\n"
-        "    try:\n"
-        "        store.register_output(link_dir / 's.png')\n"
-        "    except FileError:\n"
-        "        pass\n"
-        "    else:\n"
-        "        raise AssertionError('expected FileError for symlink escape')\n"
-        "finally:\n"
-        "    store.close()\n"
-    )
+    script = "import sys\nfrom pathlib import Path\nfrom PIL import Image\nfrom remi.files import FileError, FileStore\nroot = Path(sys.argv[1])\nstore = FileStore(root / 'store')\ntry:\n    rec = store.save_output_image(Image.new('RGB', (8, 8)), 'ok')\n    assert rec.kind == 'output'\n    assert 'modules.shared' not in sys.modules\n    assert 'modules.shared_cmd_options' not in sys.modules\n    outside = root / 'outside'\n    outside.mkdir(exist_ok=True)\n    secret = outside / 's.png'\n    Image.new('RGB', (8, 8)).save(secret)\n    link_dir = store.outputs_dir / 'link_out'\n    link_dir.symlink_to(outside, target_is_directory=True)\n    try:\n        store.register_output(link_dir / 's.png')\n    except FileError:\n        pass\n    else:\n        raise AssertionError('expected FileError for symlink escape')\nfinally:\n    store.close()\n"
     sub_root = tmp_path / "sub"
     sub_root.mkdir()
     proc = subprocess.run(

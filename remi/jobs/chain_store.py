@@ -299,9 +299,16 @@ class ChainStore(SqliteStore):
             self._db.execute(
                 "INSERT INTO stage_runs (chain_id, stage_index, kind, name, enabled, tab, core, scripts, config, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    chain_id, idx, spec.kind, spec.name, int(spec.enabled), spec.tab,
-                    json.dumps(spec.core, ensure_ascii=False), json.dumps(spec.scripts, ensure_ascii=False),
-                    json.dumps(spec.config, ensure_ascii=False), "pending" if spec.enabled else "skipped",
+                    chain_id,
+                    idx,
+                    spec.kind,
+                    spec.name,
+                    int(spec.enabled),
+                    spec.tab,
+                    json.dumps(spec.core, ensure_ascii=False),
+                    json.dumps(spec.scripts, ensure_ascii=False),
+                    json.dumps(spec.config, ensure_ascii=False),
+                    "pending" if spec.enabled else "skipped",
                 ),
             )
 
@@ -312,17 +319,31 @@ class ChainStore(SqliteStore):
         if not stages:
             return stages
         rows = self._db.execute(
-            "SELECT chain_id, stage_index, kind, name, enabled, tab, core, scripts, config, status, stage_hash, cached, job_id, output_file_ids, output_prompt, infotext, error, started, finished "
-            f"FROM stage_runs WHERE chain_id IN ({placeholders(len(stages))}) ORDER BY chain_id, stage_index ASC",
+            f"SELECT chain_id, stage_index, kind, name, enabled, tab, core, scripts, config, status, stage_hash, cached, job_id, output_file_ids, output_prompt, infotext, error, started, finished FROM stage_runs WHERE chain_id IN ({placeholders(len(stages))}) ORDER BY chain_id, stage_index ASC",
             list(stages),
         ).fetchall()
         for row in rows:
             stages[row[0]].append(
                 StageRun(
-                    row[0], int(row[1]), row[2], row[3], bool(row[4]), row[5],
-                    json.loads(row[6]), json.loads(row[7]), json.loads(row[8]),
-                    row[9], row[10], bool(row[11]), row[12], json.loads(row[13]),
-                    row[14], row[15], row[16], row[17], row[18],
+                    row[0],
+                    int(row[1]),
+                    row[2],
+                    row[3],
+                    bool(row[4]),
+                    row[5],
+                    json.loads(row[6]),
+                    json.loads(row[7]),
+                    json.loads(row[8]),
+                    row[9],
+                    row[10],
+                    bool(row[11]),
+                    row[12],
+                    json.loads(row[13]),
+                    row[14],
+                    row[15],
+                    row[16],
+                    row[17],
+                    row[18],
                 )
             )
         return stages
@@ -370,9 +391,7 @@ class ChainStore(SqliteStore):
             wanted = [item.strip() for item in status.split(",") if item.strip() in CHAIN_STATUSES]
             where.append(f"status IN ({placeholders(len(wanted))})" if wanted else "0=1")
             args.extend(wanted)
-        rows, next_cursor, total = self._page_created(
-            "chains", self._CHAIN_COLS, " AND ".join(where), args, cursor=cursor, limit=limit, key_col="id", key_type=str, created_index=8, key_index=0, repr_created=True
-        )
+        rows, next_cursor, total = self._page_created("chains", self._CHAIN_COLS, " AND ".join(where), args, cursor=cursor, limit=limit, key_col="id", key_type=str, created_index=8, key_index=0, repr_created=True)
         with self._lock:
             stages = self._load_stages([row[0] for row in rows])
         return [self._row_to_chain(row, stages[row[0]]) for row in rows], next_cursor, total
@@ -388,15 +407,17 @@ class ChainStore(SqliteStore):
         started: Any = ...,
         finished: Any = ...,
     ) -> JobChain | None:
-        sets, args = build_updates((
-            ("updated", time.time()),
-            ("status", status if status is not None else ...),
-            ("current_stage", int(current_stage) if current_stage is not None else ...),
-            ("model_fingerprint", model_fingerprint if model_fingerprint is not None else ...),
-            ("error", error),
-            ("started", started),
-            ("finished", finished),
-        ))
+        sets, args = build_updates(
+            (
+                ("updated", time.time()),
+                ("status", status if status is not None else ...),
+                ("current_stage", int(current_stage) if current_stage is not None else ...),
+                ("model_fingerprint", model_fingerprint if model_fingerprint is not None else ...),
+                ("error", error),
+                ("started", started),
+                ("finished", finished),
+            )
+        )
         self._exec(f"UPDATE chains SET {', '.join(sets)} WHERE id = ?", [*args, chain_id])
         return self.get_chain(chain_id)
 
@@ -413,9 +434,7 @@ class ChainStore(SqliteStore):
 
         with self._tx() as db:
             db.execute(
-                "UPDATE stage_runs SET status = CASE WHEN enabled THEN 'pending' ELSE 'skipped' END, "
-                "stage_hash = NULL, cached = 0, job_id = NULL, output_file_ids = '[]', output_prompt = NULL, "
-                "infotext = NULL, error = NULL, started = NULL, finished = NULL WHERE chain_id = ?",
+                "UPDATE stage_runs SET status = CASE WHEN enabled THEN 'pending' ELSE 'skipped' END, stage_hash = NULL, cached = 0, job_id = NULL, output_file_ids = '[]', output_prompt = NULL, infotext = NULL, error = NULL, started = NULL, finished = NULL WHERE chain_id = ?",
                 (chain_id,),
             )
             db.execute("UPDATE chains SET updated = ? WHERE id = ?", (time.time(), chain_id))
@@ -451,18 +470,20 @@ class ChainStore(SqliteStore):
         started: Any = ...,
         finished: Any = ...,
     ) -> None:
-        sets, args = build_updates((
-            ("status", status if status is not None else ...),
-            ("stage_hash", stage_hash),
-            ("cached", int(cached) if cached is not None else ...),
-            ("job_id", job_id),
-            ("output_file_ids", json.dumps(list(output_file_ids), ensure_ascii=False) if output_file_ids is not None else ...),
-            ("output_prompt", output_prompt),
-            ("infotext", infotext),
-            ("error", error),
-            ("started", started),
-            ("finished", finished),
-        ))
+        sets, args = build_updates(
+            (
+                ("status", status if status is not None else ...),
+                ("stage_hash", stage_hash),
+                ("cached", int(cached) if cached is not None else ...),
+                ("job_id", job_id),
+                ("output_file_ids", json.dumps(list(output_file_ids), ensure_ascii=False) if output_file_ids is not None else ...),
+                ("output_prompt", output_prompt),
+                ("infotext", infotext),
+                ("error", error),
+                ("started", started),
+                ("finished", finished),
+            )
+        )
         if not sets:
             return
         with self._tx() as db:
@@ -591,10 +612,14 @@ class ChainStore(SqliteStore):
         self._mutate_unique(
             "INSERT INTO chain_templates (id, name, description, model_family, stages, tags, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                template_id, clean_name[:200], (description or "").strip()[:2000],
+                template_id,
+                clean_name[:200],
+                (description or "").strip()[:2000],
                 model_family.strip() if isinstance(model_family, str) and model_family.strip() else None,
                 json.dumps([spec.to_dict() for spec in stages], ensure_ascii=False),
-                json.dumps(clean_tags, ensure_ascii=False), now, now,
+                json.dumps(clean_tags, ensure_ascii=False),
+                now,
+                now,
             ),
             lambda: ChainError(Sentence("a chain template named {{name}} already exists", name=repr(clean_name)), status=409),
         )

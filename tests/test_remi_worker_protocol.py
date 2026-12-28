@@ -82,21 +82,7 @@ def test_runtime_bridge_local_and_remote_modes():
 def test_subprocess_worker_real_ipc_and_crash_recovery(tmp_path):
     handler_file = tmp_path / "fake_worker_handler.py"
     handler_file.write_text(
-        "import os, time\n"
-        "from remi.worker.protocol import PreviewChunk, WorkerProgress, WorkerResult\n\n"
-        "def handle(envelope, emit_progress, emit_preview, cancel_event):\n"
-        "    if envelope.core.get('test_action') == 'crash':\n"
-        "        os._exit(137)\n"
-        "    emit_progress(WorkerProgress(job_id=envelope.job_id, seq=envelope.seq, step=1, steps=2, progress=0.5, text='sampling'))\n"
-        "    emit_preview(PreviewChunk.from_bytes(envelope.job_id, envelope.seq, 1, b'\\xff\\xd8\\xff\\xd9', fmt='jpeg'))\n"
-        "    emit_progress(WorkerProgress(job_id=envelope.job_id, seq=envelope.seq, step=2, steps=2, progress=1.0, text='done'))\n"
-        "    return WorkerResult(\n"
-        "        job_id=envelope.job_id,\n"
-        "        status='completed',\n"
-        "        output_file_ids=[f'out-{envelope.job_id}'],\n"
-        "        outputs=[{'id': f'out-{envelope.job_id}', 'kind': 'image'}],\n"
-        "        infotext=f'pid={os.getpid()} prompt={envelope.core.get(\"prompt\", \"\")}',\n"
-        "    )\n",
+        "import os, time\nfrom remi.worker.protocol import PreviewChunk, WorkerProgress, WorkerResult\n\ndef handle(envelope, emit_progress, emit_preview, cancel_event):\n    if envelope.core.get('test_action') == 'crash':\n        os._exit(137)\n    emit_progress(WorkerProgress(job_id=envelope.job_id, seq=envelope.seq, step=1, steps=2, progress=0.5, text='sampling'))\n    emit_preview(PreviewChunk.from_bytes(envelope.job_id, envelope.seq, 1, b'\\xff\\xd8\\xff\\xd9', fmt='jpeg'))\n    emit_progress(WorkerProgress(job_id=envelope.job_id, seq=envelope.seq, step=2, steps=2, progress=1.0, text='done'))\n    return WorkerResult(\n        job_id=envelope.job_id,\n        status='completed',\n        output_file_ids=[f'out-{envelope.job_id}'],\n        outputs=[{'id': f'out-{envelope.job_id}', 'kind': 'image'}],\n        infotext=f'pid={os.getpid()} prompt={envelope.core.get(\"prompt\", \"\")}',\n    )\n",
         encoding="utf-8",
     )
     worker = SubprocessWorker(
@@ -163,17 +149,7 @@ for line in sys.stdin:
 
 
 def test_a_crashing_worker_includes_stderr_hint_in_result():
-    child = (
-        "import json, sys\n"
-        "for line in sys.stdin:\n"
-        "    msg = json.loads(line)\n"
-        "    if msg['type'] == 'ping':\n"
-        "        print(json.dumps({'protocol_version': 1, 'type': 'pong', 'payload': {}}), flush=True)\n"
-        "    elif msg['type'] == 'run_job':\n"
-        "        sys.stderr.write('BOOM_CUDA_OOM\\n')\n"
-        "        sys.stderr.flush()\n"
-        "        sys.exit(1)\n"
-    )
+    child = "import json, sys\nfor line in sys.stdin:\n    msg = json.loads(line)\n    if msg['type'] == 'ping':\n        print(json.dumps({'protocol_version': 1, 'type': 'pong', 'payload': {}}), flush=True)\n    elif msg['type'] == 'run_job':\n        sys.stderr.write('BOOM_CUDA_OOM\\n')\n        sys.stderr.flush()\n        sys.exit(1)\n"
     worker = SubprocessWorker(worker_id="w-crash-stderr", command=[sys.executable, "-c", child], auto_restart=False, startup_timeout=10.0)
     worker.start()
     try:
@@ -214,12 +190,7 @@ def test_a_worker_that_never_answers_times_out_on_time():
 def test_a_restart_during_a_job_ends_the_job_and_leaves_one_worker(tmp_path):
     handler_file = tmp_path / "slow_handler.py"
     handler_file.write_text(
-        "import time\n"
-        "from remi.worker.protocol import WorkerResult\n\n"
-        "def handle(envelope, emit_progress, emit_preview, cancel_event):\n"
-        "    if envelope.core.get('hang'):\n"
-        "        time.sleep(60)\n"
-        "    return WorkerResult(job_id=envelope.job_id, status='completed')\n",
+        "import time\nfrom remi.worker.protocol import WorkerResult\n\ndef handle(envelope, emit_progress, emit_preview, cancel_event):\n    if envelope.core.get('hang'):\n        time.sleep(60)\n    return WorkerResult(job_id=envelope.job_id, status='completed')\n",
         encoding="utf-8",
     )
     worker = SubprocessWorker(worker_id="w-restart", handler_import=f"{handler_file}:handle", auto_restart=False, restart_backoff_s=0.0, startup_timeout=10.0)
@@ -352,6 +323,7 @@ def test_mlx_sidecar_worker_adapter_and_unavailable_fallback(tmp_path):
     # Available environment with mock runner writes output into FileStore cleanly
     files = FileStore(tmp_path / "files")
     try:
+
         def fake_mlx_runner(envelope, output_path, on_progress, cancel_event):
             Image.new("RGB", (16, 16), (0, 200, 120)).save(output_path, format="PNG")
             return {"infotext": "cat\nBackend: MLX", "model": "flux-schnell-4bit"}
@@ -633,10 +605,7 @@ def test_subprocess_worker_stdio_loop_helpers_and_edge_cases(tmp_path, monkeypat
 
     # execute: capabilities + failed result, error message, OSError crash, cancel True / False
     w_exec = SubprocessWorker(worker_id="w-ex", auto_restart=False)
-    out_seq = (
-        encode_message(WorkerMessage("capabilities", WorkerCapabilities(device="cuda:0", loaded_model="m2").to_dict()))
-        + encode_message(WorkerMessage("result", WorkerResult(job_id="j-fail", status="failed", error="bad").to_dict()))
-    )
+    out_seq = encode_message(WorkerMessage("capabilities", WorkerCapabilities(device="cuda:0", loaded_model="m2").to_dict())) + encode_message(WorkerMessage("result", WorkerResult(job_id="j-fail", status="failed", error="bad").to_dict()))
     proc_exec = FakeProc(out_seq)
     w_exec._proc = proc_exec
     w_exec._state = "idle"
@@ -856,11 +825,7 @@ def test_subprocess_worker_stop_during_active_job_does_not_respawn(tmp_path):
 
     handler_file = tmp_path / "sleep_handler.py"
     handler_file.write_text(
-        "import time\n"
-        "from remi.worker.protocol import WorkerResult\n\n"
-        "def handle(envelope, emit_progress, emit_preview, cancel_event):\n"
-        "    time.sleep(30)\n"
-        "    return WorkerResult(job_id=envelope.job_id, status='completed')\n",
+        "import time\nfrom remi.worker.protocol import WorkerResult\n\ndef handle(envelope, emit_progress, emit_preview, cancel_event):\n    time.sleep(30)\n    return WorkerResult(job_id=envelope.job_id, status='completed')\n",
         encoding="utf-8",
     )
     worker = SubprocessWorker(
@@ -970,11 +935,7 @@ def test_subprocess_worker_timeout_non_json_stdout_finally_cleanup_and_single_re
     # 1. Job timeout triggers structured failure and cleans up worker state
     hang_handler = tmp_path / "hang_handler.py"
     hang_handler.write_text(
-        "import time\n"
-        "from remi.worker.protocol import WorkerResult\n\n"
-        "def handle(envelope, emit_progress, emit_preview, cancel_event):\n"
-        "    time.sleep(30)\n"
-        "    return WorkerResult(job_id=envelope.job_id, status='completed')\n",
+        "import time\nfrom remi.worker.protocol import WorkerResult\n\ndef handle(envelope, emit_progress, emit_preview, cancel_event):\n    time.sleep(30)\n    return WorkerResult(job_id=envelope.job_id, status='completed')\n",
         encoding="utf-8",
     )
     w_to = SubprocessWorker(
@@ -995,20 +956,7 @@ def test_subprocess_worker_timeout_non_json_stdout_finally_cleanup_and_single_re
         w_to.stop()
 
     # 2. Non-JSON stdout lines during startup & execution are ignored cleanly
-    noisy_child = (
-        "import json, sys\n"
-        "print('PyTorch diagnostic warning', flush=True)\n"
-        "for line in sys.stdin:\n"
-        "    msg = json.loads(line)\n"
-        "    if msg['type'] == 'ping':\n"
-        "        print(json.dumps({'protocol_version': 1, 'type': 'pong', 'payload': {}}), flush=True)\n"
-        "    elif msg['type'] == 'run_job':\n"
-        "        print('CUDA kernel info line', flush=True)\n"
-        "        jid = msg['payload']['job_id']\n"
-        "        print(json.dumps({'protocol_version': 1, 'type': 'result', 'payload': {'job_id': jid, 'status': 'completed'}}), flush=True)\n"
-        "    elif msg['type'] == 'shutdown':\n"
-        "        break\n"
-    )
+    noisy_child = "import json, sys\nprint('PyTorch diagnostic warning', flush=True)\nfor line in sys.stdin:\n    msg = json.loads(line)\n    if msg['type'] == 'ping':\n        print(json.dumps({'protocol_version': 1, 'type': 'pong', 'payload': {}}), flush=True)\n    elif msg['type'] == 'run_job':\n        print('CUDA kernel info line', flush=True)\n        jid = msg['payload']['job_id']\n        print(json.dumps({'protocol_version': 1, 'type': 'result', 'payload': {'job_id': jid, 'status': 'completed'}}), flush=True)\n    elif msg['type'] == 'shutdown':\n        break\n"
     w_noisy = SubprocessWorker(worker_id="w-noisy", command=[sys.executable, "-c", noisy_child], auto_restart=False, startup_timeout=10.0)
     w_noisy.start()
     try:
@@ -1022,18 +970,7 @@ def test_subprocess_worker_timeout_non_json_stdout_finally_cleanup_and_single_re
     # 3. Unexpected callback error still resets _state and _current_job_id in finally
     import io
 
-    prog_child = (
-        "import json, sys\n"
-        "for line in sys.stdin:\n"
-        "    msg = json.loads(line)\n"
-        "    if msg['type'] == 'ping':\n"
-        "        print(json.dumps({'protocol_version': 1, 'type': 'pong', 'payload': {}}), flush=True)\n"
-        "    elif msg['type'] == 'run_job':\n"
-        "        jid = msg['payload']['job_id']\n"
-        "        print(json.dumps({'protocol_version': 1, 'type': 'progress', 'payload': {'job_id': jid, 'seq': 1, 'step': 1, 'steps': 2}}), flush=True)\n"
-        "    elif msg['type'] == 'shutdown':\n"
-        "        break\n"
-    )
+    prog_child = "import json, sys\nfor line in sys.stdin:\n    msg = json.loads(line)\n    if msg['type'] == 'ping':\n        print(json.dumps({'protocol_version': 1, 'type': 'pong', 'payload': {}}), flush=True)\n    elif msg['type'] == 'run_job':\n        jid = msg['payload']['job_id']\n        print(json.dumps({'protocol_version': 1, 'type': 'progress', 'payload': {'job_id': jid, 'seq': 1, 'step': 1, 'steps': 2}}), flush=True)\n    elif msg['type'] == 'shutdown':\n        break\n"
     w_cb = SubprocessWorker(worker_id="w-cb", command=[sys.executable, "-c", prog_child], auto_restart=False, startup_timeout=10.0)
     w_cb.start()
     try:
@@ -1172,15 +1109,7 @@ def test_worker_protocol_hardening_null_fields_stale_result_bad_payload_and_mlx_
     assert w._handle_message("cur-job", stale_msg, None, None) is None
 
     # Local NaN in envelope fails cleanly without crashing the worker process.
-    echo_child = (
-        "import json, sys\n"
-        "for raw in sys.stdin:\n"
-        "    m = json.loads(raw)\n"
-        "    if m['type'] == 'ping':\n"
-        "        print(json.dumps({'protocol_version': 1, 'type': 'pong', 'payload': {'worker_id': 'w-nan'}}), flush=True)\n"
-        "    elif m['type'] == 'shutdown':\n"
-        "        break\n"
-    )
+    echo_child = "import json, sys\nfor raw in sys.stdin:\n    m = json.loads(raw)\n    if m['type'] == 'ping':\n        print(json.dumps({'protocol_version': 1, 'type': 'pong', 'payload': {'worker_id': 'w-nan'}}), flush=True)\n    elif m['type'] == 'shutdown':\n        break\n"
     w_nan = SubprocessWorker(worker_id="w-nan", command=[sys.executable, "-c", echo_child], auto_restart=False, startup_timeout=10.0)
     w_nan.start()
     try:
@@ -1190,7 +1119,6 @@ def test_worker_protocol_hardening_null_fields_stale_result_bad_payload_and_mlx_
         assert w_nan.status().state == "idle"
     finally:
         w_nan.stop()
-
 
 
 def test_default_forge_handler_output_failure(tmp_path, monkeypatch):

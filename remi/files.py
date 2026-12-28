@@ -644,9 +644,7 @@ class FileStore(SqliteStore):
         for pattern in like_terms(query):
             where.append("(infotext LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')")
             args += [pattern, pattern]
-        rows, next_cursor, total = self._page_created(
-            "files", f"{_COLUMNS}, rowid", " AND ".join(where), args, cursor=cursor, limit=limit, key_col="rowid", key_type=int, created_index=8, key_index=-1
-        )
+        rows, next_cursor, total = self._page_created("files", f"{_COLUMNS}, rowid", " AND ".join(where), args, cursor=cursor, limit=limit, key_col="rowid", key_type=int, created_index=8, key_index=-1)
         return [FileRecord(*row[:-1]) for row in rows], next_cursor, total
 
     def scan_outputs(self, directories: Iterable[str | os.PathLike], *, limit: int = 50_000) -> int:
@@ -708,10 +706,7 @@ class FileStore(SqliteStore):
                     before = self._db.total_changes
                     self._db.executemany(
                         f"INSERT OR IGNORE INTO files ({_COLUMNS}, sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        [
-                            (r.id, r.kind, r.path, r.name, r.mime, r.size, r.width, r.height, r.created, r.job_id, r.tab, r.infotext, None)
-                            for r in batch_records
-                        ],
+                        [(r.id, r.kind, r.path, r.name, r.mime, r.size, r.width, r.height, r.created, r.job_id, r.tab, r.infotext, None) for r in batch_records],
                     )
                     new_rows = self._db.total_changes - before
                     if new_rows:

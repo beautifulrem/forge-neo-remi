@@ -28,11 +28,12 @@ Security issues: see [SECURITY.md](SECURITY.md) instead of opening a public issu
 Run the full gate before opening a PR:
 
 ```sh
-tools/check.sh                      # every step (Python, extensions, contracts, SPA build, Vitest, Playwright)
-tools/check.sh --only ruff,pytest   # a quick subset while iterating
+tools/check.sh                         # every step (Python, extensions, contracts, SPA build, Vitest, Playwright)
+tools/check.sh --only env,ruff,ty      # fast Gradio-free env, Ruff lint/format, and ty typecheck
+tools/check.sh --only ruff,ty,pytest   # a quick subset while iterating
 ```
 
-Steps, coverage floors and the real-server smoke tests are described in [testing.md](docs/remi-webui/testing.md). CI (`.github/workflows/check.yml`) runs the same steps in two jobs and adds a `ty` typecheck.
+Steps, coverage floors and the real-server smoke tests are described in [testing.md](docs/remi-webui/testing.md). CI (`.github/workflows/check.yml`) runs the same steps (including `ruff:format` and `ty`) in two jobs with `--strict`.
 
 ## License
 

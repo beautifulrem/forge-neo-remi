@@ -42,6 +42,7 @@ class JobResult:
 
 Executor = Callable[[Job, JobContext], JobResult]
 
+
 def run_job(job: Job, ctx: JobContext) -> JobResult:
     """Generate ``job`` with the WebUI's processing (txt2img, img2img or
     extras); raises ``remi.ui.ValidationError`` for bad values."""

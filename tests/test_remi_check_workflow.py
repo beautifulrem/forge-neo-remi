@@ -187,6 +187,10 @@ def test_webui_job_does_not_install_torch_or_full_backend_requirements():
         ("docs/remi-webui/api.md", True, False),
         ("docker/Dockerfile", True, False),
         ("README.md", True, False),
+        ("CHANGELOG.md", True, False),
+        (".github/workflows/release.yml", True, False),
+        (".github/workflows/nightly.yml", True, False),
+        (".github/workflows/windows.yml", True, False),
         ("requirements.txt", True, False),
         ("webui.sh", True, False),
         ("webui-user.sh", True, False),
@@ -240,3 +244,49 @@ def test_upstream_crlf_manifest_and_webui_licenses_match_python_filter():
     for rel_path in licenses:
         assert _matches_any(filters["python"], rel_path), rel_path
         assert _matches_any(filters["webui"], rel_path), rel_path
+
+
+def test_check_workflow_uses_strict_mode_pinned_ty_and_gate_job():
+    raw_text = WORKFLOW_PATH.read_text(encoding="utf-8")
+    workflow = _load_workflow()
+    jobs = workflow["jobs"]
+
+    assert "continue-on-error" not in raw_text
+    assert "uvx ty" not in raw_text
+
+    python_checks = next(step for step in jobs["python"]["steps"] if "tools/check.sh" in str(step.get("run", "")))
+    assert "--strict" in str(python_checks["run"])
+    assert "ty" in str(python_checks["run"])
+
+    webui_checks = next(step for step in jobs["webui"]["steps"] if "tools/check.sh" in str(step.get("run", "")))
+    assert "--strict" in str(webui_checks["run"])
+
+    gate = jobs["gate"]
+    assert gate["runs-on"] == "ubuntu-latest"
+    assert set(gate["needs"]) == {"changes", "python", "webui"}
+    assert "always()" in str(gate["if"])
+
+
+def test_windows_workflow_uses_internal_path_filter_and_gate_job():
+    windows_path = ROOT / ".github" / "workflows" / "windows.yml"
+    raw_text = windows_path.read_text(encoding="utf-8")
+    workflow = yaml.safe_load(raw_text)
+    triggers = _triggers(workflow)
+
+    assert "paths" not in (triggers.get("push") or {})
+    assert "paths" not in (triggers.get("pull_request") or {})
+    assert workflow["permissions"] == {"contents": "read", "pull-requests": "read"}
+
+    uses = re.findall(r"uses: (\S+)", raw_text)
+    assert any(use == "dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d" for use in uses), uses
+
+    jobs = workflow["jobs"]
+    assert "!inputs.ref" in str(jobs["changes"]["if"])
+    assert "workflow_dispatch" in str(jobs["changes"]["if"])
+    assert jobs["windows"]["needs"] == "changes"
+    assert "needs.changes.outputs.windows == 'true'" in str(jobs["windows"]["if"])
+
+    gate = jobs["gate"]
+    assert gate["runs-on"] == "ubuntu-latest"
+    assert set(gate["needs"]) == {"changes", "windows"}
+    assert "always()" in str(gate["if"])

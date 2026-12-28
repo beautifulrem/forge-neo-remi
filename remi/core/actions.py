@@ -111,7 +111,7 @@ class CoreActions:
 
 
 def hires_resolution(values: dict[str, Any]) -> dict | str:
-    """"from <w>×<h> to <W>×<H>" for the Hires. fix values, as a translatable
+    """ "from <w>×<h> to <W>×<H>" for the Hires. fix values, as a translatable
     :func:`remi.ui.message` (empty when off)."""
 
     if not values.get("enable_hr"):

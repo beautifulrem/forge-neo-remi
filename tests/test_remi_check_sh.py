@@ -22,7 +22,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 CHECK = REPO / "tools" / "check.sh"
-OTHER_STEPS = "env,ruff,pytest,contract,i18n,pnpm,api-docs,perf,e2e"
+OTHER_STEPS = "env,ruff,ty,pytest,contract,i18n,pnpm,api-docs,perf,e2e"
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or sys.platform == "win32", reason="tools/check.sh is a bash script (on Windows, bash is WSL's launcher)")
 
@@ -66,7 +66,7 @@ def test_list_names_every_step_including_legacy_ui():
     assert listed.returncode == 0, listed.stderr
     steps = listed.stdout.split()
     assert "legacy-ui" in steps and "legacy-ui:fixtures" in steps
-    assert {"env:gradio-free", "ruff:remi", "pytest:tests", "pytest:extensions", "contract:openapi", "pnpm:build", "api-docs", "pnpm:lint", "pnpm:vitest", "e2e"} <= set(steps)
+    assert {"env:gradio-free", "ruff:remi", "ruff:format", "ty:remote", "ty:remi", "pytest:tests", "pytest:extensions", "contract:openapi", "pnpm:build", "api-docs", "pnpm:lint", "pnpm:vitest", "e2e"} <= set(steps)
     assert [step for step in steps if step.startswith("pytest:")] == ["pytest:tests", "pytest:extensions", "pytest:coverage"]
     assert steps.index("api-docs") == steps.index("pnpm:build") + 1
 
@@ -343,13 +343,7 @@ def test_pytest_lanes_use_xdist_importlib_and_separate_coverage_files(checkout: 
     python = tmp_path / "bin" / "python"
     python.parent.mkdir()
     python.write_text(
-        f'#!/bin/sh\n'
-        f'case "$*" in\n'
-        f'  *"check_coverage.py sources"*) echo "--cov=modules.redact"; exit 0 ;;\n'
-        f'  *"-m pytest"*) [ -n "${{COVERAGE_FILE:-}}" ] && : > "$COVERAGE_FILE" ;;\n'
-        f'esac\n'
-        f'echo "${{COVERAGE_FILE-unset}} $*" >> "{record}"\n'
-        f'exit 0\n',
+        f'#!/bin/sh\ncase "$*" in\n  *"check_coverage.py sources"*) echo "--cov=modules.redact"; exit 0 ;;\n  *"-m pytest"*) [ -n "${{COVERAGE_FILE:-}}" ] && : > "$COVERAGE_FILE" ;;\nesac\necho "${{COVERAGE_FILE-unset}} $*" >> "{record}"\nexit 0\n',
         encoding="utf-8",
     )
     python.chmod(python.stat().st_mode | stat.S_IXUSR)
