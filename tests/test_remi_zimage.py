@@ -74,6 +74,7 @@ def _tiny_zimage(*, dim: int = 32, n_heads: int = 2, n_layers: int = 2) -> NextD
             cap_feat_dim=16,
             axes_dims=(dim // n_heads // 4, (dim // n_heads) // 2 - (dim // n_heads // 4), (dim // n_heads) // 2),
             z_image_modulation=True,
+            pad_tokens_multiple=32,
         ).eval()
     with torch.no_grad():
         for p in m.parameters():

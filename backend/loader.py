@@ -1081,7 +1081,7 @@ def refuse_unsupported_diffusers_dir(path) -> None:
 
     root = os.fspath(path)
     name = os.path.basename(os.path.normpath(root))
-    transformer = _read_json(os.path.join(root, "transformer", "config.json")) or {}
+    transformer = _read_json(os.path.join(root, "transformer", "config.json")) or _read_json(os.path.join(root, "config.json")) or {}
     if "alignment_padding_mode" in transformer:
         raise UnsupportedModelError(f"{name}: Ming-Image checkpoints are not supported yet (see ROADMAP.md)")
     index = _read_json(os.path.join(root, "model_index.json"))

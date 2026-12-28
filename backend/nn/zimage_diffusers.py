@@ -16,12 +16,14 @@ Covers the full Z-Image family (6B Apache-2.0):
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 
 import torch
 
 from backend.nn.anima_diffusers import (
     DiffusersDirSpec,
+    _read_json,
     diffusers_primary_file,
     register_dit_lora_key,
     register_fused_dit_lora_slices,
@@ -39,6 +41,10 @@ def is_zimage_state_dict(state_dict: Mapping[str, torch.Tensor]) -> bool:
     256-dim AdaLN or 3840 hidden dim)."""
 
     keys = {_strip_prefix(k): v for k, v in state_dict.items()}
+    if any(k.startswith("clip_text_pooled_proj.") for k in keys):
+        return False
+    if "cap_pad_token" not in keys and "x_pad_token" not in keys:
+        return False
     has_nextdit = (
         ("cap_embedder.1.weight" in keys or "cap_embedder.0.weight" in keys)
         and ("noise_refiner.0.attention.qkv.weight" in keys or "noise_refiner.0.attention.to_q.weight" in keys or "layers.0.attention.qkv.weight" in keys or "layers.0.attention.to_q.weight" in keys)
@@ -148,11 +154,30 @@ def _zimage_post_pipeline(root: str, _sd: dict[str, torch.Tensor], metadata: dic
         metadata["zimage_siglip_dir"], metadata["zimage_siglip_processor_dir"] = dirs
 
 
+def _is_zimage_weight_map(weight_map: Mapping[str, object]) -> bool:
+    keys = {_strip_prefix(k) for k in weight_map}
+    if any(k.startswith("clip_text_pooled_proj.") for k in keys):
+        return False
+    if "cap_pad_token" not in keys and "x_pad_token" not in keys:
+        return False
+    return "all_x_embedder.2-1.weight" in keys or ("cap_embedder.1.weight" in keys and "layers.0.adaLN_modulation.0.weight" in keys)
+
+
+def _has_rejected_zimage_config(path: os.PathLike | str) -> bool:
+    cfg = _read_json(os.path.join(os.fspath(path), "config.json"))
+    if not cfg:
+        return False
+    if "alignment_padding_mode" in cfg:
+        return True
+    cls_name = cfg.get("_class_name")
+    return bool(cls_name) and cls_name != DIFFUSERS_CLASS
+
+
 _DIR_SPEC = DiffusersDirSpec(
     label="Z-Image",
     class_tokens=(*DIFFUSERS_PIPELINE_CLASSES, "ZImage"),
     transformer_classes=(DIFFUSERS_CLASS,),
-    weight_map_pred=lambda wm: "all_x_embedder.2-1.weight" in wm or ("cap_embedder.1.weight" in wm and "layers.0.adaLN_modulation.0.weight" in wm),
+    weight_map_pred=_is_zimage_weight_map,
     convert_transformer=lambda raw: convert_diffusers_zimage_transformer(raw) if is_diffusers_zimage_transformer(raw) else raw,
     components=(("text_encoder", "text_encoders.qwen3_4b.transformer.", lambda k: k if k.startswith("model.") else f"model.{k}"),),
     vae_kwargs={"convert_sd_vae": True},
@@ -160,8 +185,22 @@ _DIR_SPEC = DiffusersDirSpec(
 )
 
 is_zimage_diffusers_dir = _DIR_SPEC.is_pipeline
-is_sharded_zimage_transformer_dir = _DIR_SPEC.is_sharded
-is_zimage_checkpoint_dir = _DIR_SPEC.is_checkpoint
+
+
+def is_sharded_zimage_transformer_dir(path: os.PathLike | str) -> bool:
+    """True when ``path`` is a standalone sharded Z-Image transformer directory."""
+
+    if _has_rejected_zimage_config(path):
+        return False
+    return _DIR_SPEC.is_sharded(path)
+
+
+def is_zimage_checkpoint_dir(path: os.PathLike | str) -> bool:
+    """True when ``path`` is a Z-Image Diffusers pipeline or sharded transformer directory."""
+
+    return is_zimage_diffusers_dir(path) or is_sharded_zimage_transformer_dir(path)
+
+
 load_zimage_diffusers_dir = _DIR_SPEC.load
 
 

@@ -342,3 +342,126 @@ def test_layouts_no_detection_matched_are_named(keys, name):
 def test_a_key_is_matched_as_a_whole_path():
     # Z-Image's cap_embedder ends in "p_embedder", LTX-2's audio_adaln_single in "adaln_single"
     loader.refuse_unsupported_layouts(dict.fromkeys(("cap_embedder.pooled_embedder.linear_1.weight", "audio_caption_norm.weight")), "x.safetensors")
+
+
+def _write_sharded_dir(root, weights, *, config=None):
+    root.mkdir(parents=True, exist_ok=True)
+    if config is not None:
+        (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    shard = "diffusion_pytorch_model-00001-of-00001.safetensors"
+    safetensors.torch.save_file(weights, str(root / shard))
+    index = {"metadata": {}, "weight_map": dict.fromkeys(weights, shard)}
+    (root / "diffusion_pytorch_model.safetensors.index.json").write_text(json.dumps(index), encoding="utf-8")
+    return root
+
+
+def test_zimage_discovery_rejects_ming_image_and_newbie_folders(tmp_path):
+    from backend.nn import zimage_diffusers as zd
+
+    ming_root = _ming_folder(tmp_path / "Ming-Image-0.2-Design")
+    assert zd.is_zimage_checkpoint_dir(ming_root) is False
+    assert zd.is_zimage_checkpoint_dir(ming_root / "transformer") is False
+    assert zd.is_sharded_zimage_transformer_dir(ming_root / "transformer") is False
+
+    # Even without config.json, a pad-tokenless Ming-Image Design shard index is rejected
+    no_cfg = _write_sharded_dir(
+        tmp_path / "ming_no_cfg",
+        {"all_x_embedder.2-1.weight": torch.zeros(1), "cap_embedder.1.weight": torch.zeros(3840, 2560), "layers.0.adaLN_modulation.0.weight": torch.zeros(1)},
+    )
+    assert zd.is_sharded_zimage_transformer_dir(no_cfg) is False
+    assert zd.is_zimage_checkpoint_dir(no_cfg) is False
+
+    # Config with alignment_padding_mode or non-Z-Image _class_name is rejected even if pad tokens exist
+    z_weights = {"all_x_embedder.2-1.weight": torch.zeros(1), "cap_embedder.1.weight": torch.zeros(3840, 2560), "layers.0.adaLN_modulation.0.weight": torch.zeros(1), "cap_pad_token": torch.zeros(1, 3840), "x_pad_token": torch.zeros(1, 3840)}
+    with_pad_mode = _write_sharded_dir(tmp_path / "ming_pad_mode", z_weights, config={"_class_name": zd.DIFFUSERS_CLASS, "alignment_padding_mode": "zero_masked"})
+    assert zd.is_sharded_zimage_transformer_dir(with_pad_mode) is False
+    assert zd.is_zimage_checkpoint_dir(with_pad_mode) is False
+
+    with_other_cls = _write_sharded_dir(tmp_path / "ming_diff_transformer", z_weights, config={"_class_name": "DiffusionTransformer"})
+    assert zd.is_sharded_zimage_transformer_dir(with_other_cls) is False
+    assert zd.is_zimage_checkpoint_dir(with_other_cls) is False
+
+    # Sharded folder with clip_text_pooled_proj (NewBie-Image) is rejected
+    newbie_dir = _write_sharded_dir(tmp_path / "newbie_sharded", z_weights | {"clip_text_pooled_proj.0.weight": torch.zeros(1)})
+    assert zd.is_sharded_zimage_transformer_dir(newbie_dir) is False
+    assert zd.is_zimage_checkpoint_dir(newbie_dir) is False
+
+
+@pytest.mark.parametrize("prefix", ["", "transformer.", "model.diffusion_model."])
+def test_zimage_discovery_accepts_valid_base_turbo_omni_and_prefixed_sharded_dirs(tmp_path, prefix):
+    from backend.nn import zimage_diffusers as zd
+
+    # Standalone sharded Z-Image directory (including wrapped prefixes in weight_map)
+    sharded = _write_sharded_dir(
+        tmp_path / f"zimage_sharded_{prefix or 'bare'}",
+        {
+            f"{prefix}all_x_embedder.2-1.weight": torch.zeros(1),
+            f"{prefix}cap_embedder.1.weight": torch.zeros(3840, 2560),
+            f"{prefix}layers.0.adaLN_modulation.0.weight": torch.zeros(1),
+            f"{prefix}cap_pad_token": torch.zeros(1, 3840),
+        },
+    )
+    assert zd.is_sharded_zimage_transformer_dir(sharded) is True
+    assert zd.is_zimage_checkpoint_dir(sharded) is True
+
+    # Full Diffusers pipeline folders for Base, Turbo, and Omni
+    for name, pipeline_cls in (("Z-Image", "ZImagePipeline"), ("Z-Image-Turbo", "ZImageTurboPipeline"), ("Z-Image-Omni", "ZImageOmniPipeline")):
+        pipe = tmp_path / f"{name}_{prefix or 'bare'}"
+        (pipe / "transformer").mkdir(parents=True)
+        (pipe / "model_index.json").write_text(json.dumps({"_class_name": pipeline_cls, "transformer": ["diffusers", zd.DIFFUSERS_CLASS]}), encoding="utf-8")
+        safetensors.torch.save_file({"cap_pad_token": torch.zeros(1, 3840)}, str(pipe / "transformer" / "diffusion_pytorch_model.safetensors"))
+        assert zd.is_zimage_checkpoint_dir(pipe) is True
+
+
+@pytest.mark.parametrize("prefix", ["", "transformer.", "model.diffusion_model."])
+def test_is_zimage_state_dict_rejects_ming_image_and_newbie_image(prefix):
+    from backend.nn.zimage_diffusers import is_zimage_state_dict
+
+    # Ming-Image Design: NextDiT + 3840 dim + adaLN_modulation.0 + all_x_embedder.2-1, but no pad tokens
+    ming_sd = {
+        f"{prefix}cap_embedder.1.weight": torch.empty(3840, 2560, device="meta"),
+        f"{prefix}noise_refiner.0.attention.qkv.weight": torch.empty(1, device="meta"),
+        f"{prefix}layers.0.attention.qkv.weight": torch.empty(1, device="meta"),
+        f"{prefix}layers.0.adaLN_modulation.0.weight": torch.empty(1, device="meta"),
+        f"{prefix}all_x_embedder.2-1.weight": torch.empty(1, device="meta"),
+    }
+    assert is_zimage_state_dict(ming_sd) is False
+
+    # NewBie-Image: clip_text_pooled_proj present (rejected even if pad tokens and Z-Image keys exist)
+    newbie_sd = ming_sd | {
+        f"{prefix}cap_pad_token": torch.empty(1, 3840, device="meta"),
+        f"{prefix}x_pad_token": torch.empty(1, 3840, device="meta"),
+        f"{prefix}clip_text_pooled_proj.0.weight": torch.empty(1, device="meta"),
+    }
+    assert is_zimage_state_dict(newbie_sd) is False
+
+
+@pytest.mark.parametrize("prefix", ["", "transformer.", "model.diffusion_model."])
+@pytest.mark.parametrize("pad_key", ["cap_pad_token", "x_pad_token"])
+def test_is_zimage_state_dict_accepts_base_turbo_and_omni_fixtures(prefix, pad_key):
+    from backend.nn.zimage_diffusers import is_zimage_state_dict
+
+    # Native / ComfyUI Z-Image Base & Turbo
+    native_sd = {
+        f"{prefix}cap_embedder.1.weight": torch.empty(3840, 2560, device="meta"),
+        f"{prefix}noise_refiner.0.attention.qkv.weight": torch.empty(1, device="meta"),
+        f"{prefix}layers.0.adaLN_modulation.0.weight": torch.empty(1, device="meta"),
+        f"{prefix}{pad_key}": torch.empty(1, 3840, device="meta"),
+    }
+    assert is_zimage_state_dict(native_sd) is True
+
+    # Diffusers single-file Z-Image Turbo / Base (split to_q + all_x_embedder.2-1)
+    diffusers_sd = {
+        f"{prefix}cap_embedder.1.weight": torch.empty(3840, 2560, device="meta"),
+        f"{prefix}layers.0.attention.to_q.weight": torch.empty(1, device="meta"),
+        f"{prefix}all_x_embedder.2-1.weight": torch.empty(1, device="meta"),
+        f"{prefix}{pad_key}": torch.empty(1, 3840, device="meta"),
+    }
+    assert is_zimage_state_dict(diffusers_sd) is True
+
+    # Z-Image Omni (adds siglip_embedder + siglip_pad_token)
+    omni_sd = native_sd | {
+        f"{prefix}siglip_embedder.1.weight": torch.empty(3840, 1152, device="meta"),
+        f"{prefix}siglip_pad_token": torch.empty(1, 3840, device="meta"),
+    }
+    assert is_zimage_state_dict(omni_sd) is True
