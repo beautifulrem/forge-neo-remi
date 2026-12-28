@@ -1133,6 +1133,12 @@ class JobQueue:
         except ValidationError as error:
             return self._failure_terminal(str(error), errors=error.to_json()["errors"])
         except BaseException as error:  # an extension's sys.exit() fails its job, not the queue
+            with self._cv:
+                cancelled = job.id in self._cancelled
+                interrupted = job.id in self._interrupted or ctx.interrupted
+            if cancelled or interrupted:
+                log.debug("job %s raised after %s", job.id, "cancel" if cancelled else "interrupt", exc_info=True)
+                return _Terminal(status=CANCELLED if cancelled else INTERRUPTED, warnings=warnings[:MAX_WARNINGS])
             return self._failure_terminal(self._error_message(error), retry=True)
         finally:
             self.poll()
@@ -1185,6 +1191,13 @@ class JobQueue:
         self._changed()
         result = workers.execute(job, env, cancelled=lambda: self._remote_stopped(job.id))
         warnings = list(result.warnings or [])[:MAX_WARNINGS]
+        if result.status == FAILED and not result.errors:
+            with self._cv:
+                cancelled = job.id in self._cancelled
+                interrupted = job.id in self._interrupted
+            if cancelled or interrupted:
+                log.debug("remote job %s failed after %s: %s", job.id, "cancel" if cancelled else "interrupt", result.error)
+                return _Terminal(status=CANCELLED if cancelled else INTERRUPTED, warnings=warnings)
         from remi.jobs.runner import storage_partial
 
         return _Terminal(

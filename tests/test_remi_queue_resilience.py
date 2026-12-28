@@ -18,9 +18,9 @@ from PIL import Image
 
 from remi.files import FileStore
 from remi.jobs import JobError, JobQueue, JobResult, JobStore, Submission, run_inline
-from remi.jobs.store import COMPLETED, FAILED, INTERRUPTED, QUEUED, RUNNING, Job
+from remi.jobs.store import CANCELLED, COMPLETED, FAILED, INTERRUPTED, QUEUED, RUNNING, Job
 from remi.realtime import EventBus
-from remi.server.testing import FakeState
+from remi.server.testing import WS_URL, FakeState, StubExecutor, server_app
 
 
 def wait_for(predicate, timeout: float = 10.0) -> bool:
@@ -574,6 +574,130 @@ def test_settle_a_committed_success_outranks_the_proposed_failure(tmp_path):
         assert len(completed) == 1 and completed[0]["status"] == COMPLETED
         assert not [e for e in r.events if e["type"] == "job.failed"]
         assert r.jobs.count(QUEUED) == 0  # the proposed failure is not re-queued
+
+
+@pytest.mark.parametrize(
+    ("trigger", "expected_status"),
+    [("interrupt", INTERRUPTED), ("cancel", CANCELLED), ("external", INTERRUPTED)],
+)
+def test_post_interrupt_exception_settles_cleanly_and_runs_next_job(webui, tmp_path, trigger, expected_status):
+    """An exception raised after interrupt, cancel, or external ctx.interrupted
+    settles as interrupted/cancelled with error=None and job.completed, then
+    the next queued job runs and attributes its outputs cleanly."""
+
+    state = FakeState()
+    stub = StubExecutor(state)
+    e1_started = threading.Event()
+    e1_release = threading.Event()
+
+    def executor(job, ctx):
+        if job.core.get("prompt") == "early-int":
+            state.begin()
+            if ctx.on_begin is not None:
+                ctx.on_begin()
+            e1_started.set()
+            assert e1_release.wait(10)
+            if trigger == "external":
+                ctx.interrupted = True
+            raise TypeError("'NoneType' object is not iterable")
+        return stub(job, ctx)
+
+    with server_app(tmp_path, state=state, executor=executor) as server, server.client.websocket_connect(WS_URL) as socket:
+        socket.receive_json()  # hello
+        socket.receive_json()  # initial queue.changed
+
+        e1_id = server.client.post("/api/v2/jobs", json={"tab": "txt2img", "core": {"prompt": "early-int"}, "scripts": {}}).json()["job_id"]
+        assert e1_started.wait(10)
+        e2_id = server.client.post("/api/v2/jobs", json={"tab": "txt2img", "core": {"prompt": "after-early-int"}, "scripts": {}}).json()["job_id"]
+
+        if trigger == "interrupt":
+            assert server.client.post(f"/api/v2/jobs/{e1_id}/interrupt").status_code == 200
+        elif trigger == "cancel":
+            assert server.client.delete(f"/api/v2/jobs/{e1_id}").status_code == 204
+        e1_release.set()
+
+        assert server.services.queue.wait_idle(10)
+
+        ws_events: list[dict[str, Any]] = []
+        while True:
+            msg = socket.receive_json()
+            ws_events.append(msg)
+            if msg.get("type") in ("job.completed", "job.failed") and msg.get("job_id") == e2_id:
+                break
+
+        e1 = server.client.get(f"/api/v2/jobs/{e1_id}").json()
+        assert e1["status"] == expected_status
+        assert e1["error"] is None
+        assert e1["outputs"] == []
+
+        e2 = server.client.get(f"/api/v2/jobs/{e2_id}").json()
+        assert e2["status"] == COMPLETED
+        assert e2["error"] is None
+        assert e2["core"] == {"prompt": "after-early-int"}
+        assert e2["summary"] == "after-early-int"
+        assert (e2["infotext"] or "").startswith("after-early-int")
+        assert len(e2["outputs"]) == 1
+
+        gallery = server.client.get("/api/v2/outputs").json()["items"]
+        assert [item["id"] for item in gallery] == [e2["outputs"][0]["id"]]
+        assert gallery[0]["job_id"] == e2_id
+
+        lifecycle = [(e["type"], e.get("job_id"), e.get("status")) for e in ws_events if e.get("type") in ("job.started", "job.completed", "job.failed")]
+        assert lifecycle == [
+            ("job.started", e1_id, None),
+            ("job.completed", e1_id, expected_status),
+            ("job.started", e2_id, None),
+            ("job.completed", e2_id, COMPLETED),
+        ]
+
+
+@pytest.mark.parametrize(
+    ("trigger", "expected_status"),
+    [("interrupt", INTERRUPTED), ("cancel", CANCELLED)],
+)
+def test_remote_failure_after_interrupt_or_cancel_settles_cleanly(tmp_path, trigger, expected_status):
+    """A remote worker returning FAILED (without validation errors) after an
+    interrupt or cancel settles as interrupted/cancelled with error=None and
+    publishes job.completed rather than job.failed."""
+
+    from remi.worker.protocol import WorkerResult
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class FakeWorkers:
+        def external(self, job: Job) -> bool:
+            return True
+
+        def prepare(self, job: Job) -> dict[str, Any]:
+            return {"job_id": job.id}
+
+        def execute(self, job: Job, env: Any, *, cancelled: Callable[[], bool] | None = None) -> WorkerResult:
+            started.set()
+            assert release.wait(10)
+            return WorkerResult(job_id=job.id, status=FAILED, error="TypeError: 'NoneType' object is not iterable")
+
+        def cancel(self, job_id: str) -> None:
+            pass
+
+    with rig(tmp_path) as r:
+        r.queue.workers = FakeWorkers()  # type: ignore[assignment]
+        [job] = r.queue.submit(Submission("txt2img", {"prompt": "remote-int"}, {}))
+        assert started.wait(10)
+        if trigger == "interrupt":
+            r.queue._user_interrupt(job.id)
+        else:
+            r.queue.delete(job.id)
+        release.set()
+        assert r.queue.wait_idle(10)
+
+        finished = r.jobs.get(job.id)
+        assert finished is not None
+        assert finished.status == expected_status
+        assert finished.error is None
+        completed = [e for e in r.events if e["type"] == "job.completed" and e.get("job_id") == job.id]
+        assert len(completed) == 1 and completed[0]["status"] == expected_status
+        assert not [e for e in r.events if e["type"] == "job.failed"]
 
 
 # endregion
