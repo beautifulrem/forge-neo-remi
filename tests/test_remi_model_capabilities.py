@@ -17,6 +17,7 @@ from backend.args import dynamic_args
 from backend.nn.dit_registry import (
     AdviceItem,
     DiTCapability,
+    VariantCapabilityOverride,
     all_dit_capabilities,
     capability_for_preset,
     collect_structured_advice,
@@ -102,6 +103,9 @@ def test_dit_capability_minimal_constructor_stays_backward_compatible():
     assert minimal.quant_formats == ()
     assert minimal.structured_advice is None
     assert minimal.form_advice is None
+    assert minimal.variant_resolver is None
+    assert minimal.variant_overrides is None
+    assert minimal.resolve_variant_override(SimpleNamespace()) is None
 
 
 # endregion
@@ -710,3 +714,98 @@ def test_conditioning_settings_contract_with_registered_options_and_processing(w
     edit_base = p.cached_params(["a cat"], 4, {}, None)
     monkeypatch.setitem(shared.opts.data, "qwen_edit_prompt_format", f"{shared.opts.qwen_edit_prompt_format}-x")
     assert p.cached_params(["a cat"], 4, {}, None) != edit_base  # and the edit family's format while it edits
+
+
+@pytest.mark.parametrize(
+    ("sd_model", "expect_multi_ref", "expect_distilled", "expect_max_refs"),
+    [
+        (SimpleNamespace(is_zimage_engine=True, zimage_variant="turbo", is_zimage_turbo=True, is_zimage_omni=False), False, True, 0),
+        (SimpleNamespace(is_zimage_engine=True, zimage_variant="base", is_zimage_turbo=False, is_zimage_omni=False), False, False, 0),
+        (SimpleNamespace(is_zimage_engine=True, zimage_variant="omni", is_zimage_turbo=False, is_zimage_omni=True), True, False, 4),
+        (SimpleNamespace(is_zimage_engine=True, zimage_variant="edit", is_zimage_turbo=False, is_zimage_omni=True), True, False, 4),
+        (SimpleNamespace(is_zimage_engine=True, zimage_variant="unknown", is_zimage_turbo=False, is_zimage_omni=False), False, False, 0),
+        (SimpleNamespace(is_zimage_turbo=True), False, True, 0),
+        (SimpleNamespace(is_zimage_omni=True), True, False, 4),
+        (SimpleNamespace(is_zimage_engine=True), False, False, 0),
+        (SimpleNamespace(is_zimage_engine=True, zimage_variant="future"), False, False, 0),
+    ],
+)
+def test_zimage_variant_capability_overrides_resolve_via_dit_capability(sd_model, expect_multi_ref, expect_distilled, expect_max_refs):
+    summary = capability_summary_for_preset("zit", sd_model=sd_model, checkpoint="custom_model.safetensors")
+    caps = set(summary["capabilities"])
+    assert ("multi_reference" in caps) is expect_multi_ref
+    assert ("distilled_cfg1" in caps) is expect_distilled
+    assert summary["max_references"] == expect_max_refs
+    assert {"control_blocks", "per_block_compile", "spectrum"} <= caps
+    assert ("Turbo" in summary["badges"]) is expect_distilled
+
+    # Without sd_model or with an unrelated engine, family-level capabilities remain unchanged
+    static = capability_summary_for_preset("zit")
+    unrelated = capability_summary_for_preset("zit", sd_model=SimpleNamespace(is_sdxl_engine=True))
+    assert static["max_references"] == 4 and "multi_reference" in static["capabilities"]
+    assert unrelated["capabilities"] == static["capabilities"] and unrelated["max_references"] == static["max_references"]
+
+
+def test_confirmed_variant_takes_priority_over_turbo_in_the_filename():
+    model = SimpleNamespace(is_zimage_engine=True, zimage_variant="base")
+    checkpoint = "custom-turbo-fp8.safetensors"
+    assert "Turbo" in capability_summary_for_preset("zit", checkpoint=checkpoint)["badges"]
+    summary = capability_summary_for_preset("zit", sd_model=model, checkpoint=checkpoint)
+    assert "Turbo" not in summary["badges"] and "FP8" in summary["badges"]
+    assert "distilled_cfg1" not in summary["capabilities"]
+
+
+def test_declarative_variant_capability_override_for_synthetic_dit():
+    cap = DiTCapability(
+        name="multi_variant_toy",
+        dit_cls_name="MultiVariantToyDiT",
+        model_type_name="MultiVariantToy",
+        engine_label="MultiVariantToy",
+        preset_arch="multi_variant_toy",
+        capabilities=frozenset({"control_blocks", "rgba_output", "multi_reference"}),
+        max_references=2,
+        supports_rgba=True,
+        supports_control_blocks=True,
+        variant_resolver=lambda m: getattr(m, "toy_variant", None),
+        variant_overrides={
+            "disabled": VariantCapabilityOverride(max_references=0, supports_rgba=False, supports_control_blocks=False),
+            "lite": VariantCapabilityOverride(
+                add_capabilities=frozenset({"distilled_cfg1"}),
+                remove_capabilities=frozenset({"multi_reference", "control_blocks"}),
+                max_references=0,
+                supports_control_blocks=False,
+            ),
+            "pro": VariantCapabilityOverride(
+                add_capabilities=frozenset({"rgba_output"}),
+                max_references=6,
+                reference_slot_format="ref_{i}",
+                supports_rgba=True,
+            ),
+        },
+    )
+    register_dit_capability(cap)
+    try:
+        disabled = capability_summary_for_preset("multi_variant_toy", sd_model=SimpleNamespace(toy_variant="disabled"))
+        assert disabled["max_references"] == 0 and not disabled["supports_rgba"] and not disabled["supports_control_blocks"]
+        assert {"rgba_output", "multi_reference", "control_blocks"}.isdisjoint(disabled["capabilities"])
+
+        lite = capability_summary_for_preset("multi_variant_toy", sd_model=SimpleNamespace(toy_variant="lite"))
+        assert lite["max_references"] == 0 and lite["supports_control_blocks"] is False
+        assert "distilled_cfg1" in lite["capabilities"] and "multi_reference" not in lite["capabilities"] and "control_blocks" not in lite["capabilities"]
+
+        pro = capability_summary_for_preset("multi_variant_toy", sd_model=SimpleNamespace(toy_variant="pro"))
+        assert pro["max_references"] == 6 and pro["supports_rgba"] is True
+        assert pro["reference_slot_format"] == "ref_{i}" and pro["reference_slot_start"] == 0
+        assert {"multi_reference", "rgba_output", "control_blocks"} <= set(pro["capabilities"])
+
+        fallback = capability_summary_for_preset("multi_variant_toy", sd_model=SimpleNamespace(toy_variant="other"))
+        assert fallback["max_references"] == 2 and "multi_reference" in fallback["capabilities"]
+    finally:
+        unregister_dit_capability("multi_variant_toy")
+
+
+def test_capability_summary_for_preset_has_no_zimage_specific_branches():
+    import inspect
+
+    source = inspect.getsource(capability_summary_for_preset)
+    assert "zimage" not in source.lower()

@@ -163,4 +163,28 @@ describe("extras page", () => {
     expect(interrupt).toHaveBeenCalledWith("e-run")
     expect(remove).not.toHaveBeenCalled()
   })
+
+  it("shows Interrupting… while stopping and re-enables Interrupt when the request fails", async () => {
+    mockFetch()
+    useExtrasRuns.setState({ jobs: ["e-run"] })
+    useProgress.setState({ running: { jobId: "e-run", step: 1, steps: 2 }, owned: { "e-run": "extras" } })
+    let rejectInterrupt!: (err: unknown) => void
+    vi.spyOn(api.jobs, "interrupt").mockImplementation(() => new Promise((_, reject) => (rejectInterrupt = reject)))
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ExtrasPage />
+      </QueryClientProvider>,
+    )
+    const button = await screen.findByRole("button", { name: "Interrupt" })
+    expect(button).toBeEnabled()
+
+    fireEvent.click(button)
+    expect(button).toBeDisabled()
+    expect(screen.getByText("Interrupting…")).toBeInTheDocument()
+
+    act(() => rejectInterrupt(new TypeError("Failed to fetch")))
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(screen.queryByText("Interrupting…")).not.toBeInTheDocument()
+  })
 })

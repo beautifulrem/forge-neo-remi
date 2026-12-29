@@ -174,6 +174,8 @@ def _zimage_structured_advice(p, *, opts=None) -> list[AdviceItem]:
     variant = getattr(sd_model, "zimage_variant", None) or variant_from_name(ckpt_name) or DEFAULT_VARIANT
     if variant not in REFERENCE_VARIANTS and any(TURBO_NAME_RE.search(name) for name in lora_names):
         variant = TURBO  # a Turbo / distill LoRA (Comfy-Org's distill patch) on Base samples like Turbo
+    if variant not in SAMPLING:
+        return []
     label, rec = LABELS[variant], SAMPLING[variant]
     steps, cfg = getattr(p, "steps", None), getattr(p, "cfg_scale", None)
 

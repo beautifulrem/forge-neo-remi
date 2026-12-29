@@ -170,6 +170,7 @@ def detect_model_badges(
     supports_rgba: bool = False,
     supports_control_blocks: bool = False,
     is_distilled: bool = False,
+    infer_distilled: bool = True,
 ) -> tuple[str, ...]:
     """Derive compact Model Bar metadata badges from checkpoint, dtype, and capabilities."""
 
@@ -183,7 +184,7 @@ def detect_model_badges(
             if pattern.search(combined):
                 badges.append(label)
                 break
-    if is_distilled or (ckpt and _TURBO_RE.search(ckpt)):
+    if is_distilled or (infer_distilled and ckpt and _TURBO_RE.search(ckpt)):
         badges.append("Turbo")
     if supports_rgba:
         badges.append("RGBA")
@@ -255,6 +256,7 @@ def capability_summary_for_preset(
         unet_dtype = getattr(opts, f"forge_unet_storage_dtype_{norm}", None) or getattr(opts, "forge_unet_storage_dtype", None)
 
     base = baseline or _PresetBaseline(norm, norm.upper(), attention_backends=("sdpa",))
+    override = dit.resolve_variant_override(sd_model) if dit is not None and sd_model is not None else None
     if dit is not None:
         caps = set(dit.capabilities)
         for token, cond in (
@@ -267,12 +269,30 @@ def capability_summary_for_preset(
         ):
             if cond:
                 caps.add(token)
-        slot_fmt = dit.reference_slot_format if dit.reference_slot_format is not None else base.reference_slot_format
+        if override is not None:
+            caps.difference_update(override.remove_capabilities)
+            caps.update(override.add_capabilities)
+            # An explicit scalar also controls its token, including inherited tokens.
+            for token, enabled in (
+                ("rgba_output", override.supports_rgba),
+                ("control_blocks", override.supports_control_blocks),
+                ("multi_reference", None if override.max_references is None else override.max_references > 0),
+            ):
+                if enabled is not None:
+                    if enabled:
+                        caps.add(token)
+                    else:
+                        caps.discard(token)
+        slot_fmt = (
+            override.reference_slot_format
+            if override is not None and override.reference_slot_format is not None
+            else (dit.reference_slot_format if dit.reference_slot_format is not None else base.reference_slot_format)
+        )
         slot_start = _slot_start_for_format(slot_fmt, base.reference_slot_start)
-        supports_rgba = bool(dit.supports_rgba or base.supports_rgba)
-        supports_control_blocks = bool(dit.supports_control_blocks or base.supports_control_blocks)
+        supports_rgba = bool(override.supports_rgba) if override is not None and override.supports_rgba is not None else bool(dit.supports_rgba or base.supports_rgba)
+        supports_control_blocks = bool(override.supports_control_blocks) if override is not None and override.supports_control_blocks is not None else bool(dit.supports_control_blocks or base.supports_control_blocks)
         engine_label, dit_name, compile_preset = dit.engine_label, dit.name, dit.compile_preset
-        max_refs = dit.max_references if dit.max_references > 0 else base.max_references
+        max_refs = override.max_references if override is not None and override.max_references is not None else (dit.max_references if dit.max_references > 0 else base.max_references)
         attention_backends = dit.attention_backends or (baseline.attention_backends if baseline else ("sdpa", "flash", "sage"))
         quant_formats = dit.quant_formats or base.quant_formats
     else:
@@ -285,7 +305,7 @@ def capability_summary_for_preset(
         getattr(sd_model, "is_flux3_distilled", False)
         or getattr(sd_model, "is_fibo_turbo", False)
         or getattr(sd_model, "is_fibo_distilled", False)
-        or getattr(sd_model, "is_zimage_turbo", False)
+        or (override is not None and "distilled_cfg1" in override.add_capabilities)
         or (getattr(sd_model, "is_qwen21_engine", False) and not getattr(sd_model, "use_dynamic_shifting", True))
     )
     badges = detect_model_badges(
@@ -295,6 +315,7 @@ def capability_summary_for_preset(
         supports_rgba=supports_rgba,
         supports_control_blocks=supports_control_blocks,
         is_distilled=is_distilled,
+        infer_distilled=override is None or "distilled_cfg1" not in override.remove_capabilities,
     )
     return ModelCapabilitySummary(
         preset=norm,
