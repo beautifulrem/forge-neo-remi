@@ -104,6 +104,9 @@ jobs:
               - 'remi/server/api_docs.py'
               - 'docs/remi-webui/frontend.md'
               - 'tools/check.sh'
+              - 'tools/webui_python_pins.py'
+              - 'requirements.txt'
+              - 'requirements-dev.txt'
               - '.github/workflows/check.yml'
 
   python:
@@ -175,13 +178,18 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: true
-          cache-dependency-glob: .github/workflows/check.yml
+          cache-dependency-glob: |
+            .github/workflows/check.yml
+            tools/webui_python_pins.py
+            requirements.txt
+            requirements-dev.txt
 
       - name: Install Python environment for api-docs
         working-directory: .
         run: |
           uv venv .venv
-          uv pip install --python .venv/bin/python pytest==9.1.1 fastapi==0.136.3 starlette==1.10.0 pydantic==2.10.6 pydantic-core==2.27.2 httpx==0.28.1 Pillow==13.0.0
+          .venv/bin/python tools/webui_python_pins.py --output "${RUNNER_TEMP:-/tmp}/webui-python-pins.txt"
+          uv pip install --python .venv/bin/python -r "${RUNNER_TEMP:-/tmp}/webui-python-pins.txt"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
