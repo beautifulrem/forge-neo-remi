@@ -2,7 +2,19 @@ import { renderHook } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as toasts from "@/lib/toast"
 import { createFormStore } from "./form-store"
-import { MAX_PREVIEWS, previewUrlOf, releaseUpload, uploadFile, useUploader } from "./uploads"
+import {
+  describeFile,
+  hasUploadEntry,
+  markUploadAlpha,
+  MAX_METADATA_ENTRIES,
+  MAX_PREVIEWS,
+  previewUrlOf,
+  releaseUpload,
+  rememberImageSize,
+  uploadCacheSize,
+  uploadFile,
+  useUploader,
+} from "./uploads"
 
 let n = 0
 function mockUploads() {
@@ -51,6 +63,112 @@ describe("upload previews", () => {
     // Every id is referenced, so only the cap evicts the oldest ones.
     expect(revoked.length).toBeGreaterThanOrEqual(2)
     expect(previewUrlOf(ids.at(-1)!)).toBeDefined()
+    store.setState({ values: { core: { list: [] } } })
+  })
+
+  it("revokes overwritten blob URLs across 65 deduplicated re-upload cycles", async () => {
+    const created = new Set<string>()
+    const revoked = new Set<string>()
+    let seq = 0
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify({ id: "up-dedup" }), { headers: { "Content-Type": "application/json" } }),
+    )
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
+      const url = `blob:dedup/${++seq}`
+      created.add(url)
+      return url
+    })
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => void revoked.add(url))
+
+    for (let i = 0; i < 65; i++) {
+      await uploadFile(image())
+    }
+    const unrevoked = () => [...created].filter((url) => !revoked.has(url))
+    // Only the latest preview URL should still be alive before release.
+    expect(unrevoked()).toHaveLength(1)
+
+    releaseUpload("up-dedup")
+    await flush()
+    expect(unrevoked()).toHaveLength(0)
+    expect(previewUrlOf("up-dedup")).toBeUndefined()
+  })
+
+  it("preserves a referenced deduplicated preview URL across forms and leaks 0 URLs after release", async () => {
+    const created = new Set<string>()
+    const revoked = new Set<string>()
+    let seq = 0
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify({ id: "up-shared" }), { headers: { "Content-Type": "application/json" } }),
+    )
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
+      const url = `blob:shared/${++seq}`
+      created.add(url)
+      return url
+    })
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => void revoked.add(url))
+
+    const formA = createFormStore("uploads-shared-a", { persistDrafts: false })
+    const formB = createFormStore("uploads-shared-b", { persistDrafts: false })
+    const first = await uploadFile(image())
+    formA.setState({ values: { core: { img: first.id } } })
+
+    for (let i = 0; i < 65; i++) {
+      const next = await uploadFile(image())
+      formB.setState({ values: { core: { img: next.id } } })
+    }
+    const unrevoked = () => [...created].filter((url) => !revoked.has(url))
+    // Form A's active blob URL was never revoked out from under it, and no extra URLs were leaked.
+    expect(revoked.has(first.url!)).toBe(false)
+    expect(created.size).toBe(1)
+    expect(previewUrlOf(first.id)).toBe(first.url)
+
+    formB.setState({ values: { core: { img: null } } })
+    releaseUpload(first.id)
+    await flush()
+    expect(revoked.has(first.url!)).toBe(false) // formA still holds it
+
+    formA.setState({ values: { core: { img: null } } })
+    releaseUpload(first.id)
+    await flush()
+    expect(unrevoked()).toHaveLength(0)
+    expect(previewUrlOf(first.id)).toBeUndefined()
+  })
+
+  it("bounds unreferenced metadata entries while keeping referenced and live-preview entries", async () => {
+    mockUploads()
+    const store = createFormStore("uploads-meta-cap", { persistDrafts: false })
+
+    // Keep one form-referenced metadata-only entry and one live preview entry.
+    describeFile("ref-meta", { width: 512, height: 512 })
+    store.setState({ values: { core: { img: "ref-meta" } } })
+    const live = await uploadFile(image())
+    store.setState({ values: { core: { img: "ref-meta", live: live.id } } })
+
+    // Flood metadata writers beyond MAX_METADATA_ENTRIES.
+    for (let i = 0; i < MAX_METADATA_ENTRIES + 40; i++) {
+      describeFile(`desc-${i}`, { width: 640, height: 480 })
+      rememberImageSize(`size-${i}`, { width: 320, height: 240 })
+      markUploadAlpha(`alpha-${i}`, true)
+    }
+    expect(uploadCacheSize()).toBeLessThanOrEqual(MAX_METADATA_ENTRIES)
+    expect(hasUploadEntry("ref-meta")).toBe(true)
+    expect(hasUploadEntry(live.id)).toBe(true)
+    expect(previewUrlOf(live.id)).toBe(live.url)
+    expect(hasUploadEntry("desc-0")).toBe(false)
+
+    // Repeated uploadFile + releaseUpload cycles also stay bounded.
+    for (let i = 0; i < MAX_METADATA_ENTRIES + 20; i++) {
+      const uploaded = await uploadFile(image())
+      releaseUpload(uploaded.id)
+      await flush()
+    }
+    expect(uploadCacheSize()).toBeLessThanOrEqual(MAX_METADATA_ENTRIES)
+    expect(hasUploadEntry("ref-meta")).toBe(true)
+    expect(previewUrlOf(live.id)).toBe(live.url)
+
+    store.setState({ values: { core: { img: null, live: null } } })
+    releaseUpload(live.id)
+    await flush()
   })
 })
 

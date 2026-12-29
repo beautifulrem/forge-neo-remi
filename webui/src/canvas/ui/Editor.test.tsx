@@ -11,6 +11,7 @@ import type { ComponentProps } from "react"
 import { toast } from "sonner"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { activateLocale } from "@/i18n"
+import { previewUrlOf } from "@/ui/uploads"
 import { getDocument } from "../engine/registry"
 import type { ImageEditorProps } from "../types"
 import type { EditorBody } from "./EditorBody"
@@ -103,7 +104,9 @@ const stub = () => screen.getByTestId("body")
 
 afterEach(() => {
   loads.calls = []
+  loads.flaky = { failing: true, gate: Promise.resolve() }
   body.props = null
+  vi.restoreAllMocks()
 })
 
 describe("Editor binding", () => {
@@ -199,5 +202,55 @@ describe("Editor binding", () => {
     } finally {
       await act(() => activateLocale("en"))
     }
+  })
+
+  it("releases the uploaded background preview when decoding the uploaded image fails", async () => {
+    const revoked: string[] = []
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ id: "broken-bg-upload" }), { headers: { "Content-Type": "application/json" } }),
+    )
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:broken-bg-upload")
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => void revoked.push(url))
+    const failed = vi.spyOn(toast, "error").mockImplementation(() => "" as never)
+
+    const { onImageChange } = setup({ image: null })
+    const file = new File([new Uint8Array([1])], "broken.png", { type: "image/png" })
+    act(() => body.props!.onFiles([file]))
+
+    await waitFor(() => expect(revoked).toContain("blob:broken-bg-upload"))
+    expect(previewUrlOf("broken-bg-upload")).toBeUndefined()
+    expect(onImageChange).not.toHaveBeenCalled()
+    expect(failed).toHaveBeenCalled()
+  })
+
+  it("releases a superseded background upload when a newer upload replaces it", async () => {
+    const revoked: string[] = []
+    let uploadIdx = 0
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const id = ++uploadIdx === 1 ? "flaky-first" : "second-bg"
+      return new Response(JSON.stringify({ id }), { headers: { "Content-Type": "application/json" } })
+    })
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => (uploadIdx === 1 ? "blob:flaky-first" : "blob:second-bg"))
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => void revoked.push(url))
+
+    let releaseFirst = () => {}
+    loads.flaky = { failing: false, gate: new Promise<void>((resolve) => (releaseFirst = resolve)) }
+
+    const { doc, onImageChange } = setup({ image: null })
+    const fileA = new File([new Uint8Array([1])], "a.png", { type: "image/png" })
+    const fileB = new File([new Uint8Array([2])], "b.png", { type: "image/png" })
+
+    act(() => body.props!.onFiles([fileA]))
+    await waitFor(() => expect(loads.calls).toContain("blob:flaky-first"))
+
+    // Supersede the first upload before its image load finishes.
+    act(() => body.props!.onFiles([fileB]))
+    await waitFor(() => expect(doc.imageId).toBe("second-bg"))
+    expect(onImageChange).toHaveBeenCalledWith({ id: "second-bg", width: W, height: H })
+
+    await act(async () => releaseFirst())
+    await waitFor(() => expect(revoked).toContain("blob:flaky-first"))
+    expect(previewUrlOf("flaky-first")).toBeUndefined()
+    expect(previewUrlOf("second-bg")).toBe("blob:second-bg")
   })
 })
