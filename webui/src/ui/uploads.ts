@@ -92,12 +92,14 @@ export const MAX_METADATA_ENTRIES = 128
 const GRACE_MS = 10_000
 
 /** Each uploader keeps its completed IDs until the caller can commit the whole batch. */
-const pendingBatches = new Set<Set<string>>()
+// An explicit release during this interval remembers the exact upload to release afterwards.
+type PendingBatch = Map<string, UploadInfo | undefined>
+const pendingBatches = new Set<PendingBatch>()
 
 /** Collects IDs in pending uploads and string values across all form stores (values are JSON). */
 function referencedIds(): Set<string> {
   const refs = new Set<string>()
-  for (const batch of pendingBatches) for (const id of batch) refs.add(id)
+  for (const batch of pendingBatches) for (const id of batch.keys()) refs.add(id)
   const collect = (value: unknown): void => {
     if (typeof value === "string") {
       refs.add(value)
@@ -175,7 +177,10 @@ function sweep(ids?: readonly string[], keepId?: string) {
 export function releaseUpload(id: string, owner?: UploadInfo) {
   queueMicrotask(() => {
     // A delayed cleanup must leave a later upload of the same content alone.
-    if (!owner || useUploads.getState().byId[id] === owner) sweep([id])
+    const current = useUploads.getState().byId[id]
+    if (owner && current !== owner) return
+    for (const batch of pendingBatches) if (batch.has(id)) batch.set(id, current)
+    sweep([id])
   })
 }
 
@@ -183,12 +188,12 @@ export async function uploadFile(file: File, isCurrent?: () => boolean): Promise
   return uploadOne(file, isCurrent)
 }
 
-async function uploadOne(file: File, isCurrent?: () => boolean, batch?: Set<string>): Promise<UploadInfo> {
+async function uploadOne(file: File, isCurrent?: () => boolean, batch?: PendingBatch): Promise<UploadInfo> {
   const [result, hasAlpha] = await Promise.all([api.upload(file), detectFileAlpha(file)])
   if (isCurrent && !isCurrent()) return { id: result.id }
   const serverAlpha = (result as { has_alpha?: boolean; mode?: string }).has_alpha === true || (result as { mode?: string }).mode === "RGBA"
   const isImage = file.type.startsWith("image/")
-  batch?.add(result.id)
+  batch?.set(result.id, undefined)
   const existing = useUploads.getState().byId[result.id]
   const refs = referencedIds()
   // The server deduplicates by content. Another caller can still be decoding this URL before its form stores the ID.
@@ -253,7 +258,7 @@ export function useUploader() {
   const upload = async (files: readonly File[]): Promise<UploadInfo[]> => {
     if (files.length === 0) return []
     setBusy((n) => n + 1)
-    const batch = new Set<string>()
+    const batch: PendingBatch = new Map()
     pendingBatches.add(batch)
     try {
       const settled = await Promise.allSettled(files.map((file) => uploadOne(file, undefined, batch)))
@@ -268,7 +273,9 @@ export function useUploader() {
       // The awaiting widget writes IDs in a microtask. Release only this batch on the next turn.
       setTimeout(() => {
         pendingBatches.delete(batch)
-        sweep()
+        const { byId } = useUploads.getState()
+        const released = [...batch].flatMap(([id, owner]) => (owner && byId[id] === owner ? [id] : []))
+        sweep(released)
       }, 0)
     }
   }

@@ -168,6 +168,23 @@ describe("upload previews", () => {
     }
   })
 
+  it("releases a discarded replacement as soon as its upload batch settles", async () => {
+    const revoked = mockUploads()
+    const { result } = renderHook(() => useUploader())
+    let id = ""
+    let url: string | undefined
+    await act(async () => {
+      const [upload] = await result.current.upload([image()])
+      id = upload!.id
+      url = upload!.url
+      // The old entry disappeared while the replacement was uploading.
+      releaseUpload(id)
+    })
+    await flush()
+    expect(previewUrlOf(id)).toBeUndefined()
+    expect(revoked.filter((value) => value === url)).toHaveLength(1)
+  })
+
   it("keeps alpha and file names through the commit of a batch larger than the cache", async () => {
     mockUploads()
     let seq = 0
