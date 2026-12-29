@@ -20,8 +20,8 @@ checkpoint (``POST /api/v2/models/reload``, timed as ``reload_wall_s``), and dra
 that are not counted. A line per image goes to ``results.jsonl`` with the stages of
 ``serve_traced.py`` plus ``reload_wall_s`` and ``http_base64_delta``, run metadata goes to
 ``provenance.json``, and the picture to ``images/<variant>/<prompt>-<seed>.png`` (first round
-only). Set ``options.sd_model_checkpoint`` to a unique name if multiple checkpoints are
-installed. A run with an unverified server default cannot be resumed.
+only). For an implicit checkpoint the server confirms its selection before warmup. Use a
+unique ``options.sd_model_checkpoint`` name if this selection cannot be verified.
 """
 
 from __future__ import annotations
@@ -318,14 +318,8 @@ def _resolve_checkpoint_path(name: str, search_dirs: list[Path]) -> tuple[Path, 
         target_hash = None
     target_norm = target_name.replace("\\", "/")
 
-    direct = Path(target_name)
-    if direct.is_absolute() and direct.is_file():
-        resolved = direct.resolve()
-        if target_hash is None:
-            return resolved, _sha256_file(resolved)
-        matched_sha = _hash_matches(resolved, target_hash)
-        return (resolved, matched_sha) if matched_sha is not None else None
-
+    # The server looks up registered titles, not paths relative to the driver
+    # (nor arbitrary absolute paths that happen to exist on this machine).
     exact_rel: list[Path] = []
     by_basename: list[Path] = []
     for path, rel in _iter_checkpoint_files(search_dirs):
@@ -497,10 +491,18 @@ def _merge_or_validate_provenance(existing: dict[str, Any], current: dict[str, A
 
     old_ckpts = _checkpoints_by_variant(existing.get("checkpoints") or [])
     now_ckpts = _checkpoints_by_variant(current.get("checkpoints") or [])
-    if any(old_ckpts[name] != now_ckpts[name] for name in old_ckpts if name in now_ckpts):
-        mismatched.append("checkpoints")
-    if any(not old_ckpts[name][-1] for name in old_ckpts.keys() & now_ckpts.keys()):
-        mismatched.append("unverified checkpoints, set options.sd_model_checkpoint")
+    for name in sorted(old_ckpts.keys() & now_ckpts.keys()):
+        old, new = old_ckpts[name], now_ckpts[name]
+        if not old[-1] and any(row["variant"] == name for row in read_rows(out)):
+            mismatched.append("unverified checkpoints, set options.sd_model_checkpoint")
+            break
+        # Multiple files can be installed. Confirm the actual selection from the running
+        # server before adding any measurements to a group with an implicit checkpoint.
+        if old[0] == new[0] == "server default" and not new[-1]:
+            continue
+        if old != new:
+            mismatched.append("checkpoints")
+            break
 
     old_envs = _environments_by_variant(existing)
     now_envs = _environments_by_variant(current)
@@ -654,6 +656,27 @@ class Bench:
                 extra += 1
         return drawn
 
+    def _confirm_default(self, server, names: list[str], variant: dict) -> None:
+        """Resolve the server's selection after applying options, outside the timed reload."""
+        path = self.out / "provenance.json"
+        provenance = json.loads(path.read_text(encoding="utf-8"))
+        defaults = [entry for entry in provenance["checkpoints"] if entry["name"] == "server default" and set(names).intersection(entry["group"])]
+        if not defaults:
+            return
+        selected = server.request("GET", "/api/v2/app", timeout=30)["models"]["checkpoint"]
+        resolved = _resolve_checkpoint_path(selected, _checkpoint_search_dirs_for_variant(variant)) if selected else None
+        if resolved is None:
+            raise SystemExit(f"Cannot verify the server's default checkpoint {selected!r}. Set options.sd_model_checkpoint to a unique file.")
+        model, digest = resolved
+        actual = {"path": str(model), "size_bytes": model.stat().st_size, "sha256": digest}
+        for entry in defaults:
+            if entry.get("sha256") and any(entry[key] != value for key, value in actual.items()):
+                raise SystemExit(f"{self.out} holds results from another checkpoint: use a new folder")
+        if any(not entry.get("sha256") for entry in defaults):
+            for entry in defaults:
+                entry.update(actual)
+            path.write_text(json.dumps(provenance, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
     def run_group(self, names: list[str], round_no: int) -> None:
         todo = schedule(self.plan, names, round_no, {(r["variant"], r["prompt"], r["seed"], r["round"]) for r in read_rows(self.out)})
         if not todo:
@@ -667,6 +690,7 @@ class Bench:
             if not server.wait_ready(900):
                 raise RuntimeError(f"the server did not start: {server.log_path}")
             server.request("PATCH", "/api/v2/options", {"live_previews_enable": False, **self.plan["options"], **variant.get("options", {})}, timeout=1800)
+            self._confirm_default(server, names, variant)
             reload_start = time.perf_counter()
             server.request("POST", "/api/v2/models/reload", {"force": False}, timeout=1800)
             reload_wall_s = round(time.perf_counter() - reload_start, 4)
