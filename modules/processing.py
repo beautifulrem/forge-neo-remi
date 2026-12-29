@@ -36,6 +36,7 @@ from modules.shared import cmd_opts, opts, state
 from modules.sysinfo import set_config
 from modules_forge import main_entry
 from modules_forge.utils import apply_circular_forge
+from remi.core.job import consume_worker_skip
 
 logger = logging.getLogger("processing")
 setup_logger(logger)
@@ -1176,6 +1177,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
             devices.test_for_nans(x_samples_ddim)
             devices.torch_gc()
 
+            consume_worker_skip(state)  # a request during decode still belongs to this image
             state.nextjob()
 
             if p.scripts is not None:

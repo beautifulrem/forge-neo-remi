@@ -8,6 +8,8 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 
 ### Added
 
+- Forge child workers now support skipping one batch item and stopping after the current item. Interrupt again to stop immediately.
+
 - **Spark-Attn** in Sparse Attention: a fixed share of key blocks stays exact. It needs the fused kernels (NVIDIA RTX 30 series and later, or AMD with matrix cores). Sparse Attention now also runs on models with 64, 96 or 256 channels per head.
 - Live previews can follow a percentage of the steps instead of a step count.
 - `--fast-fp16-excl-bf16`: `--fast-fp16` without converting bf16 models. `[model_architecture]` in file name patterns. 3-bit and 5-bit INT8-family checkpoints (`w3a8_int8`, `w5a8_int8`).

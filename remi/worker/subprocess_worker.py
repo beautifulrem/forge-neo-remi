@@ -579,38 +579,12 @@ def _interrupt_shared_state() -> None:
             state.interrupt()
 
 
-def _skip_shared_state() -> None:
-    shared = sys.modules.get("modules.shared")
-    state = getattr(shared, "state", None) if shared is not None else None
-    if state is not None and hasattr(state, "skip"):
-        with contextlib.suppress(Exception):
-            state.skip()
-
-
 def _stop_generating_shared_state() -> None:
     shared = sys.modules.get("modules.shared")
     state = getattr(shared, "state", None) if shared is not None else None
     if state is not None and hasattr(state, "stop_generating"):
         with contextlib.suppress(Exception):
             state.stop_generating()
-
-
-def _state_in_live_iteration(state: Any) -> bool:
-    """Whether ``shared.state`` is inside a live, unskipped iteration that will
-    consume ``state.skipped`` (after ``modules/processing.py``'s per-iteration
-    ``if state.skipped: state.skipped = False`` reset and, for sampling jobs,
-    after a usable ``current_latent`` exists so ``launch_sampling()`` does not
-    return ``None``)."""
-
-    if state is None or bool(getattr(state, "skipped", False)):
-        return False
-    sampling_steps = getattr(state, "sampling_steps", 0)
-    if isinstance(sampling_steps, int) and sampling_steps > 0:
-        if hasattr(state, "current_latent"):
-            return state.current_latent is not None
-        return True
-    job_no = getattr(state, "job_no", 0)
-    return isinstance(job_no, int) and job_no > 0
 
 
 def _apply_job_settings(envelope: JobEnvelope) -> dict[str, Any] | None:
@@ -700,6 +674,7 @@ def default_forge_handler(
     """Default production handler executing a :class:`JobEnvelope` via ``remi.jobs.runner``."""
 
     from remi.core import JobContext
+    from remi.core.job import worker_skips
     from remi.files import FileStore
     from remi.jobs.queue import MAX_WARNINGS, script_errors
     from remi.jobs.runner import register_result_outputs, run_job
@@ -755,7 +730,6 @@ def default_forge_handler(
 
     skip_event: threading.Event | None = getattr(cancel_event, "skip_event", None)
     stop_generating_event: threading.Event | None = getattr(cancel_event, "stop_generating_event", None)
-    begun_event = threading.Event()
 
     def _on_begin() -> None:
         nonlocal monitor, encoder
@@ -763,10 +737,6 @@ def default_forge_handler(
             _interrupt_shared_state()
         elif stop_generating_event is not None and stop_generating_event.is_set():
             _stop_generating_shared_state()
-        # Leave skip_event pending here: modules/processing.py clears
-        # state.skipped at the start of each iteration before sampling, so
-        # _watch_signals delivers it once a live iteration is active.
-        begun_event.set()
         shared = sys.modules.get("modules.shared")
         if shared is not None and getattr(shared, "state", None) is not None and getattr(shared, "opts", None) is not None:
             monitor = ProgressMonitor(bus, lambda: ref, state=_get_state)
@@ -777,35 +747,13 @@ def default_forge_handler(
     def _watch_signals() -> None:
         cancelled_applied = False
         stop_applied = False
-        delivered_skip_job_no: int | None = None
         while not done_event.is_set():
             if not cancelled_applied and cancel_event.is_set():
                 _interrupt_shared_state()
                 cancelled_applied = True
-                delivered_skip_job_no = None
             if not stop_applied and stop_generating_event is not None and stop_generating_event.is_set():
                 _stop_generating_shared_state()
                 stop_applied = True
-            if begun_event.is_set() and not cancelled_applied:
-                state = _get_state()
-                if delivered_skip_job_no is not None and state is not None:
-                    current_job_no = getattr(state, "job_no", None)
-                    if current_job_no != delivered_skip_job_no:
-                        delivered_skip_job_no = None
-                    elif not bool(getattr(state, "skipped", False)) and not bool(getattr(state, "interrupted", False)):
-                        # A per-image/per-iteration reset (e.g. modules/postprocessing.py
-                        # clearing shared.state.skipped right after nextjob()) erased the
-                        # flag before this iteration advanced; re-deliver it.
-                        if _state_in_live_iteration(state):
-                            _skip_shared_state()
-                        elif skip_event is not None:
-                            delivered_skip_job_no = None
-                            skip_event.set()
-                if skip_event is not None and skip_event.is_set() and _state_in_live_iteration(state):
-                    current_job_no = getattr(state, "job_no", None)
-                    skip_event.clear()
-                    _skip_shared_state()
-                    delivered_skip_job_no = current_job_no if isinstance(current_job_no, int) else None
             done_event.wait(0.01)
 
     watcher = threading.Thread(target=_watch_signals, name=f"worker-signals-{envelope.job_id}", daemon=True)
@@ -824,7 +772,9 @@ def default_forge_handler(
         ctx = JobContext(id_task=job.id_task, user=envelope.user, resolve_upload=files.resolve_upload, on_begin=_on_begin)
         collected: list[dict[str, Any]] = []
         try:
-            with script_errors(collected):  # a script hook that raised reports as a warning, like the queue's
+            # Only the processing thread knows when a new sample has a usable latent.
+            # Polling job_no and reapplying skipped can skip the following image as well.
+            with worker_skips(skip_event), script_errors(collected):
                 result = run_job(job, ctx)
         except ValidationError as error:
             return WorkerResult(job_id=envelope.job_id, status="failed", error=str(error), errors=error.to_json()["errors"])

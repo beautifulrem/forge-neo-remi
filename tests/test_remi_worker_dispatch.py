@@ -1501,6 +1501,34 @@ def test_pre_dispatch_cancel_while_worker_starts_records_no_error(tmp_path):
         services.close()
 
 
+def test_worker_skip_is_consumed_once_on_the_processing_thread_and_scoped_to_one_job():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from remi.core.job import consume_worker_skip, worker_skips
+    from remi.server.testing import FakeState
+
+    state = FakeState()
+    event = threading.Event()
+    event.set()
+    with worker_skips(event):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            assert not pool.submit(consume_worker_skip, state).result(timeout=5)
+        assert event.is_set()
+        assert consume_worker_skip(state)
+        state.job_no += 1
+        state.skipped = False
+        assert not consume_worker_skip(state)
+        assert not state.skipped
+        state.interrupted = True
+        event.set()
+        assert not consume_worker_skip(state)
+        assert not event.is_set()
+    state.begin()
+    event.set()
+    assert not consume_worker_skip(state)
+    assert not state.skipped
+
+
 def test_default_forge_handler_applies_skip_and_stop_generating_before_and_during_run(tmp_path, monkeypatch):
     from PIL import Image
 
@@ -1511,7 +1539,7 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
     files = FileStore(tmp_path / "files")
     try:
         with webui_state():
-            from modules import shared
+            from modules import postprocessing, sd_samplers_common, shared
 
             def _run_processing_sequence(n_iter: int, *, on_step=None, after_begin=None, pre_latent_pause: float = 0.0):
                 """Mirrors modules/processing.py + launch_sampling() + CFGDenoiser.forward():
@@ -1524,6 +1552,7 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
                 def _fake_run_job(job, ctx):
                     shared.state.begin()
                     shared.state.current_latent = None
+                    monkeypatch.setattr(sd_samplers_common, "state", shared.state)
                     ctx.on_begin()
                     if after_begin is not None:
                         after_begin()
@@ -1548,7 +1577,7 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
                             if shared.state.interrupted or shared.state.skipped:
                                 samples_ddim = shared.state.current_latent
                                 break
-                            shared.state.current_latent = [f"latent-{n}-{step}"]
+                            sd_samplers_common.store_latent([f"latent-{n}-{step}"])
                             samples_ddim = shared.state.current_latent
                             time.sleep(0.015)
                         # Mirrors modules/processing.py:1151 (`for x_sample in samples_ddim:`):
@@ -1587,6 +1616,29 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
             assert res1.status == "completed"
             assert res1.error is None
             assert [out["infotext"] for out in res1.outputs] == ["iter:1", "iter:2"]
+
+            # During iteration 1 the previous latent is still set. A skip must not
+            # return it as the current sample or be re-applied to iteration 2.
+            monkeypatch.setattr(shared, "state", FakeState())
+            late = _JobCancelEvent()
+
+            def _before_second_sample(n: int, step: int) -> None:
+                if n == 1 and step == 0:
+                    assert shared.state.current_latent == ["latent-0-3"]
+                    late.skip_event.set()
+                    time.sleep(0.06)  # leave the watcher several ticks before the first new latent
+                    assert not shared.state.skipped
+                    assert late.skip_event.is_set()
+                if n == 1 and step == 1:
+                    assert shared.state.skipped
+                    assert shared.state.current_latent == ["latent-1-0"]
+                    assert not late.skip_event.is_set()
+
+            monkeypatch.setattr("remi.jobs.runner.run_job", _run_processing_sequence(3, on_step=_before_second_sample))
+            late_env = JobEnvelope(job_id="j-forge-late", seq=5, tab="txt2img", core={"prompt": "x", "batch_count": 3}, file_store_root=str(files.root))
+            late_result = default_forge_handler(late_env, lambda _p: None, lambda _c: None, late)
+            assert late_result.status == "completed"
+            assert [out["infotext"] for out in late_result.outputs] == ["iter:0", "iter:2"]
 
             # Case 2: stop_generating during iteration 0 finishes iteration 0 and retains its output
             monkeypatch.setattr(shared, "state", FakeState())
@@ -1629,47 +1681,36 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
             assert res3.error is None
             assert [out["infotext"] for out in res3.outputs] == ["iter:0"]
 
-            # Case 4: extras job where the watcher delivers skip between nextjob() and
-            # modules/postprocessing.py's `shared.state.skipped = False` reset; the
-            # watcher must re-deliver skip for the same job_no without leaking to image 1.
+            # Case 4: use the actual Extras loop. One skip arrives during nextjob(),
+            # immediately before the reset, and one during processing of image 2.
             monkeypatch.setattr(shared, "state", FakeState())
             cancel_ev4 = _JobCancelEvent()
-            cancel_ev4.skip_event.set()
+
+            def next_image():
+                shared.state.job_no += 1
+                if shared.state.job_no == 1:
+                    cancel_ev4.skip_event.set()
+
+            def process_image(_pp, _args):
+                if shared.state.job_no == 3:
+                    cancel_ev4.skip_event.set()
 
             def _fake_extras_run_job(job, ctx):
                 shared.state.begin()
                 ctx.on_begin()
-                shared.state.job_count = 3
-                images = []
-                infotexts = []
-                for n in range(3):
-                    shared.state.job_no += 1
-                    if n == 0:
-                        # Wait for the watcher to consume skip_event between nextjob()
-                        # and the per-image reset, then erase shared.state.skipped.
-                        deadline = time.monotonic() + 2.0
-                        while not shared.state.skipped and time.monotonic() < deadline:
-                            time.sleep(0.005)
-                        assert shared.state.skipped is True
-                        assert not cancel_ev4.skip_event.is_set()
-                    shared.state.skipped = False
-                    # Simulate scripts_postproc.run() running long enough for re-delivery.
-                    deadline = time.monotonic() + (0.5 if n == 0 else 0.03)
-                    while not shared.state.skipped and time.monotonic() < deadline:
-                        time.sleep(0.005)
-                    if shared.state.skipped:
-                        continue
-                    images.append(Image.new("RGB", (8, 8), (n * 40, 20, 30)))
-                    infotexts.append(f"extras:{n}")
-                ctx.interrupted = bool(shared.state.interrupted)
-                return JobResult(images=images, infotexts=infotexts, info=infotexts[0] if infotexts else "")
+                images = [Image.new("RGB", (8, 8), (i, 0, 0)) for i in range(4)]
+                kept, _ = postprocessing.run_postprocessing(1, None, images, "", "", True, None, manage_state=False, save_output=False)
+                return JobResult(images=kept, infotexts=[f"extras:{image.getpixel((0, 0))[0]}" for image in kept])
 
+            monkeypatch.setattr(shared.state, "nextjob", next_image, raising=False)
+            monkeypatch.setattr(postprocessing.scripts.scripts_postproc, "run", process_image)
             monkeypatch.setattr("remi.jobs.runner.run_job", _fake_extras_run_job)
             env4 = JobEnvelope(job_id="j-forge-extras-skip", seq=4, tab="extras", core={}, file_store_root=str(files.root))
             res4 = default_forge_handler(env4, lambda _p: None, lambda _c: None, cancel_ev4)
             assert res4.status == "completed"
             assert res4.error is None
-            assert [out["infotext"] for out in res4.outputs] == ["extras:1", "extras:2"]
+            assert not cancel_ev4.skip_event.is_set()
+            assert [out["infotext"] for out in res4.outputs] == ["extras:1", "extras:3"]
     finally:
         files.close()
 

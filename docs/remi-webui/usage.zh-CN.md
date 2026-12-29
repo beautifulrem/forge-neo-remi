@@ -165,7 +165,7 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 | `--disable-extra-extensions` / `--disable-all-extensions` | 禁用用户扩展或全部扩展 |
 | `--disable-preset sd xl …` / `--sort-preset` | 隐藏指定界面预设 / 按字母排序预设 |
 | `--force-w4a8` / `--use-ck-attention` / `--enable-triton-backend` / `--pynvml` | `convrot_w4a4` 按 `w4a8` 加载 / Comfy-Kitchen attention / Triton 内核 / NVML 显存读取 |
-| `--worker-process` | 在独立的 Forge Worker 子进程（`SubprocessWorker`）中执行队列任务：子进程在首个任务时才启动，生成中崩溃不会拖垮服务器 |
+| `--worker-process` | 在独立的 Forge Worker 子进程（`SubprocessWorker`）中执行队列任务：子进程在首个任务时才启动，生成中崩溃不会拖垮服务器。点击跳过可继续处理下一批。启用 `interrupt_after_current` 时，首次中断会等当前批次完成，再次中断会立即停止。`--worker-gpus` 也支持这两项操作 |
 | `--worker-gpus 0,1` | 在 `WorkerPool` 中按 GPU 索引各启动一个 Forge Worker 子进程并执行任务；空条目（`0,,1`、`,0`）与非法标识会在启动时拒绝，重复的数字索引会去重（`0,00` 只算一个 Worker），不可用的设备会使该 Worker 子进程启动失败——这是启动期检查，并非对硬件实测的保证 |
 | `--worker-mlx` | 启用可选 Apple Silicon MLX / `mflux` Sidecar Worker（需要 `mflux-generate` 命令在 PATH 上——仅安装 Python 包不够，`GET /api/v2/workers` 会如实报告不可用）；任务通过 `POST /api/v2/jobs` 的 `"mlx_model": "schnell"` 或 `"dev"` 显式选择（仅支持基础 txt2img 字段，绝不会自动改路由），Sidecar 不可用时返回 409，已入队的 `mlx_model` 任务在其消失时失败而非回落到 Forge |
 
