@@ -170,7 +170,7 @@ def list_models():
 
 
 def _list_models():
-    from backend.nn.dit_registry import diffusers_checkpoint_info
+    from backend.nn.dit_registry import diffusers_checkpoint_info, is_rejected_diffusers_dir
 
     model_list: set[str] = set()
     diffusers_info: dict[str, tuple[str | None, str | None]] = {}
@@ -201,6 +201,9 @@ def _list_models():
                     abs_current = os.path.abspath(current)
                     diffusers_info[abs_current] = (arch, primary)
                     model_list.add(abs_current)
+                    dirs[:] = []
+                    continue
+                if is_rejected_diffusers_dir(current):
                     dirs[:] = []
                     continue
 

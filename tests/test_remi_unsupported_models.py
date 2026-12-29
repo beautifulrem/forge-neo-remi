@@ -344,13 +344,19 @@ def test_a_key_is_matched_as_a_whole_path():
     loader.refuse_unsupported_layouts(dict.fromkeys(("cap_embedder.pooled_embedder.linear_1.weight", "audio_caption_norm.weight")), "x.safetensors")
 
 
-def _write_sharded_dir(root, weights, *, config=None):
+def _write_sharded_dir(root, weights, *, config=None, shards=1):
     root.mkdir(parents=True, exist_ok=True)
     if config is not None:
         (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
-    shard = "diffusion_pytorch_model-00001-of-00001.safetensors"
-    safetensors.torch.save_file(weights, str(root / shard))
-    index = {"metadata": {}, "weight_map": dict.fromkeys(weights, shard)}
+    items = list(weights.items())
+    weight_map: dict[str, str] = {}
+    for idx in range(shards):
+        shard = f"diffusion_pytorch_model-{idx + 1:05d}-of-{shards:05d}.safetensors"
+        chunk = dict(items[idx::shards]) or dict(items[:1])
+        safetensors.torch.save_file(chunk, str(root / shard))
+        for k in chunk:
+            weight_map[k] = shard
+    index = {"metadata": {}, "weight_map": weight_map}
     (root / "diffusion_pytorch_model.safetensors.index.json").write_text(json.dumps(index), encoding="utf-8")
     return root
 
@@ -359,20 +365,30 @@ def test_zimage_discovery_rejects_ming_image_and_newbie_folders(tmp_path):
     from backend.nn import zimage_diffusers as zd
 
     ming_root = _ming_folder(tmp_path / "Ming-Image-0.2-Design")
+    assert zd.is_zimage_diffusers_dir(ming_root) is False
     assert zd.is_zimage_checkpoint_dir(ming_root) is False
     assert zd.is_zimage_checkpoint_dir(ming_root / "transformer") is False
     assert zd.is_sharded_zimage_transformer_dir(ming_root / "transformer") is False
 
+    # Pipeline root declaring ZImagePipeline whose transformer/config.json has alignment_padding_mode
+    ming_pipe = tmp_path / "Ming-ZImagePipeline"
+    (ming_pipe / "transformer").mkdir(parents=True)
+    (ming_pipe / "model_index.json").write_text(json.dumps({"_class_name": "ZImagePipeline", "transformer": ["diffusers", zd.DIFFUSERS_CLASS]}), encoding="utf-8")
+    (ming_pipe / "transformer" / "config.json").write_text(json.dumps({"_class_name": zd.DIFFUSERS_CLASS, "alignment_padding_mode": "zero_masked"}), encoding="utf-8")
+    safetensors.torch.save_file({"cap_pad_token": torch.zeros(1, 3840)}, str(ming_pipe / "transformer" / "diffusion_pytorch_model.safetensors"))
+    assert zd.is_zimage_diffusers_dir(ming_pipe) is False
+    assert zd.is_zimage_checkpoint_dir(ming_pipe) is False
+    with pytest.raises(loader.UnsupportedModelError, match=r"Ming-ZImagePipeline: Ming-Image checkpoints are not supported yet"):
+        loader.split_state_dict(str(ming_pipe))
+
     # Even without config.json, a pad-tokenless Ming-Image Design shard index is rejected
-    no_cfg = _write_sharded_dir(
-        tmp_path / "ming_no_cfg",
-        {"all_x_embedder.2-1.weight": torch.zeros(1), "cap_embedder.1.weight": torch.zeros(3840, 2560), "layers.0.adaLN_modulation.0.weight": torch.zeros(1)},
-    )
+    ming_weights = {"all_x_embedder.2-1.weight": torch.zeros(1), "cap_embedder.1.weight": torch.zeros(3840, 2560), "layers.0.adaLN_modulation.0.weight": torch.zeros(1)}
+    no_cfg = _write_sharded_dir(tmp_path / "ming_no_cfg", ming_weights)
     assert zd.is_sharded_zimage_transformer_dir(no_cfg) is False
     assert zd.is_zimage_checkpoint_dir(no_cfg) is False
 
     # Config with alignment_padding_mode or non-Z-Image _class_name is rejected even if pad tokens exist
-    z_weights = {"all_x_embedder.2-1.weight": torch.zeros(1), "cap_embedder.1.weight": torch.zeros(3840, 2560), "layers.0.adaLN_modulation.0.weight": torch.zeros(1), "cap_pad_token": torch.zeros(1, 3840), "x_pad_token": torch.zeros(1, 3840)}
+    z_weights = ming_weights | {"cap_pad_token": torch.zeros(1, 3840), "x_pad_token": torch.zeros(1, 3840)}
     with_pad_mode = _write_sharded_dir(tmp_path / "ming_pad_mode", z_weights, config={"_class_name": zd.DIFFUSERS_CLASS, "alignment_padding_mode": "zero_masked"})
     assert zd.is_sharded_zimage_transformer_dir(with_pad_mode) is False
     assert zd.is_zimage_checkpoint_dir(with_pad_mode) is False
@@ -381,28 +397,61 @@ def test_zimage_discovery_rejects_ming_image_and_newbie_folders(tmp_path):
     assert zd.is_sharded_zimage_transformer_dir(with_other_cls) is False
     assert zd.is_zimage_checkpoint_dir(with_other_cls) is False
 
-    # Sharded folder with clip_text_pooled_proj (NewBie-Image) is rejected
-    newbie_dir = _write_sharded_dir(tmp_path / "newbie_sharded", z_weights | {"clip_text_pooled_proj.0.weight": torch.zeros(1)})
+    # Matching ZImageTransformer2DModel config still rejects Ming (no pad tokens) and NewBie (clip_text_pooled_proj.) indexes
+    z_cfg = {"_class_name": zd.DIFFUSERS_CLASS}
+    ming_with_z_cfg = _write_sharded_dir(tmp_path / "ming_with_z_cfg", ming_weights, config=z_cfg)
+    assert zd.is_sharded_zimage_transformer_dir(ming_with_z_cfg) is False
+    assert zd.is_zimage_checkpoint_dir(ming_with_z_cfg) is False
+
+    newbie_weights = z_weights | {"clip_text_pooled_proj.0.weight": torch.zeros(1)}
+    newbie_dir = _write_sharded_dir(tmp_path / "newbie_sharded", newbie_weights)
     assert zd.is_sharded_zimage_transformer_dir(newbie_dir) is False
     assert zd.is_zimage_checkpoint_dir(newbie_dir) is False
 
+    newbie_with_z_cfg = _write_sharded_dir(tmp_path / "newbie_with_z_cfg", newbie_weights, config=z_cfg)
+    assert zd.is_sharded_zimage_transformer_dir(newbie_with_z_cfg) is False
+    assert zd.is_zimage_checkpoint_dir(newbie_with_z_cfg) is False
 
-@pytest.mark.parametrize("prefix", ["", "transformer.", "model.diffusion_model."])
-def test_zimage_discovery_accepts_valid_base_turbo_omni_and_prefixed_sharded_dirs(tmp_path, prefix):
+    # Pipeline root with sharded Ming / NewBie transformer index is also rejected
+    for label, weights in (("ming_pipe_sharded", ming_weights), ("newbie_pipe_sharded", newbie_weights)):
+        pipe = tmp_path / label
+        _write_sharded_dir(pipe / "transformer", weights, config=z_cfg)
+        (pipe / "model_index.json").write_text(json.dumps({"_class_name": "ZImagePipeline", "transformer": ["diffusers", zd.DIFFUSERS_CLASS]}), encoding="utf-8")
+        assert zd.is_zimage_diffusers_dir(pipe) is False
+        assert zd.is_zimage_checkpoint_dir(pipe) is False
+
+
+@pytest.mark.parametrize("prefix", ["", "transformer.", "diffusion_model.", "model.diffusion_model."])
+def test_zimage_discovery_and_load_normalize_native_prefixes(tmp_path, prefix):
     from backend.nn import zimage_diffusers as zd
 
-    # Standalone sharded Z-Image directory (including wrapped prefixes in weight_map)
+    # Standalone native QKV sharded Z-Image directory (including wrapped prefixes in weight_map)
     sharded = _write_sharded_dir(
-        tmp_path / f"zimage_sharded_{prefix or 'bare'}",
+        tmp_path / f"zimage_native_{prefix or 'bare'}",
         {
-            f"{prefix}all_x_embedder.2-1.weight": torch.zeros(1),
             f"{prefix}cap_embedder.1.weight": torch.zeros(3840, 2560),
+            f"{prefix}layers.0.attention.qkv.weight": torch.zeros(12, 4),
             f"{prefix}layers.0.adaLN_modulation.0.weight": torch.zeros(1),
             f"{prefix}cap_pad_token": torch.zeros(1, 3840),
         },
     )
     assert zd.is_sharded_zimage_transformer_dir(sharded) is True
     assert zd.is_zimage_checkpoint_dir(sharded) is True
+    loaded_sd, _ = zd.load_zimage_diffusers_dir(sharded)
+    assert set(loaded_sd) == {
+        "model.diffusion_model.cap_embedder.1.weight",
+        "model.diffusion_model.layers.0.attention.qkv.weight",
+        "model.diffusion_model.layers.0.adaLN_modulation.0.weight",
+        "model.diffusion_model.cap_pad_token",
+    }
+
+    # Standalone single-file Z-Image transformer directory with matching config.json (no shard index)
+    single_dir = tmp_path / f"zimage_single_{prefix or 'bare'}"
+    single_dir.mkdir()
+    (single_dir / "config.json").write_text(json.dumps({"_class_name": zd.DIFFUSERS_CLASS}), encoding="utf-8")
+    safetensors.torch.save_file({f"{prefix}cap_pad_token": torch.zeros(1, 3840)}, str(single_dir / "diffusion_pytorch_model.safetensors"))
+    assert zd.is_sharded_zimage_transformer_dir(single_dir) is True
+    assert zd.is_zimage_checkpoint_dir(single_dir) is True
 
     # Full Diffusers pipeline folders for Base, Turbo, and Omni
     for name, pipeline_cls in (("Z-Image", "ZImagePipeline"), ("Z-Image-Turbo", "ZImageTurboPipeline"), ("Z-Image-Omni", "ZImageOmniPipeline")):
@@ -410,7 +459,90 @@ def test_zimage_discovery_accepts_valid_base_turbo_omni_and_prefixed_sharded_dir
         (pipe / "transformer").mkdir(parents=True)
         (pipe / "model_index.json").write_text(json.dumps({"_class_name": pipeline_cls, "transformer": ["diffusers", zd.DIFFUSERS_CLASS]}), encoding="utf-8")
         safetensors.torch.save_file({"cap_pad_token": torch.zeros(1, 3840)}, str(pipe / "transformer" / "diffusion_pytorch_model.safetensors"))
+        assert zd.is_zimage_diffusers_dir(pipe) is True
         assert zd.is_zimage_checkpoint_dir(pipe) is True
+
+
+def test_model_scanner_prunes_rejected_ming_and_newbie_folders_and_shards(tmp_path, monkeypatch):
+    from backend.nn import zimage_diffusers as zd
+    from remi.testing import webui_state
+
+    ckpt_root = tmp_path / "Stable-diffusion"
+    ckpt_root.mkdir()
+
+    # 1. Ming-Image-0.2-Design root (2 shards in transformer/)
+    ming_root = ckpt_root / "Ming-Image-0.2-Design"
+    ming_weights = {
+        "cap_embedder.1.weight": torch.zeros(4, 4),
+        "layers.0.adaLN_modulation.0.weight": torch.zeros(1),
+        "all_x_embedder.2-1.weight": torch.zeros(1),
+    }
+    _write_sharded_dir(
+        ming_root / "transformer",
+        ming_weights,
+        config={"_class_name": "DiffusionTransformer", "alignment_padding_mode": "zero_masked"},
+        shards=2,
+    )
+    (ming_root / "config.json").write_text(json.dumps({"architectures": ["BailingMM2NativeForConditionalGeneration"]}), encoding="utf-8")
+
+    # 2. Standalone Ming transformer directory (2 shards)
+    _write_sharded_dir(
+        ckpt_root / "ming_standalone_transformer",
+        ming_weights,
+        config={"_class_name": "DiffusionTransformer", "alignment_padding_mode": "zero_masked"},
+        shards=2,
+    )
+
+    # 3. Pipeline declaring ZImagePipeline with alignment_padding_mode (2 shards)
+    ming_pipe = ckpt_root / "ming_zimage_pipeline"
+    _write_sharded_dir(
+        ming_pipe / "transformer",
+        ming_weights | {"cap_pad_token": torch.zeros(1, 4)},
+        config={"_class_name": zd.DIFFUSERS_CLASS, "alignment_padding_mode": "zero_masked"},
+        shards=2,
+    )
+    (ming_pipe / "model_index.json").write_text(json.dumps({"_class_name": "ZImagePipeline", "transformer": ["diffusers", zd.DIFFUSERS_CLASS]}), encoding="utf-8")
+
+    # 4. Configless pad-tokenless Ming-Image Design sharded directory (2 shards)
+    _write_sharded_dir(ckpt_root / "ming_no_cfg", ming_weights, shards=2)
+
+    # 5. Sharded directory with DiffusionTransformer _class_name (2 shards)
+    _write_sharded_dir(
+        ckpt_root / "ming_diff_transformer",
+        ming_weights | {"cap_pad_token": torch.zeros(1, 4)},
+        config={"_class_name": "DiffusionTransformer"},
+        shards=2,
+    )
+
+    # 6. NewBie-Image sharded directory with matching ZImageTransformer2DModel config (2 shards)
+    _write_sharded_dir(
+        ckpt_root / "newbie_sharded",
+        ming_weights | {"cap_pad_token": torch.zeros(1, 4), "clip_text_pooled_proj.0.weight": torch.zeros(1)},
+        config={"_class_name": zd.DIFFUSERS_CLASS},
+        shards=2,
+    )
+
+    # 7. Valid Z-Image pipeline and an ordinary single-file checkpoint must still be listed
+    valid_pipe = ckpt_root / "Z-Image-Valid"
+    (valid_pipe / "transformer").mkdir(parents=True)
+    (valid_pipe / "model_index.json").write_text(json.dumps({"_class_name": "ZImagePipeline", "transformer": ["diffusers", zd.DIFFUSERS_CLASS]}), encoding="utf-8")
+    safetensors.torch.save_file({"cap_pad_token": torch.zeros(1, 4)}, str(valid_pipe / "transformer" / "diffusion_pytorch_model.safetensors"))
+    safetensors.torch.save_file({"weight": torch.zeros(2)}, str(ckpt_root / "plain_model.safetensors"))
+
+    with webui_state():
+        from modules import sd_models
+        from modules.shared import cmd_opts
+
+        monkeypatch.setattr(sd_models, "model_path", str(ckpt_root))
+        monkeypatch.setattr(cmd_opts, "ckpt_dirs", [], raising=False)
+        monkeypatch.setattr(sd_models, "checkpoints_list", sd_models.OrderedDict())
+        monkeypatch.setattr(sd_models, "checkpoint_aliases", sd_models.OrderedDict())
+        monkeypatch.setattr(sd_models.cache, "cached_data_for_file", lambda _sub, _title, _file, fn: fn())
+        monkeypatch.setattr(sd_models.hashes, "sha256_from_cache", lambda *_a, **_kw: None)
+
+        sd_models.list_models()
+        listed = {info.name for info in sd_models.checkpoints_list.values()}
+        assert listed == {"Z-Image-Valid", "plain_model.safetensors"}
 
 
 @pytest.mark.parametrize("prefix", ["", "transformer.", "model.diffusion_model."])

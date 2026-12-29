@@ -22,6 +22,7 @@ from collections.abc import Mapping, Sequence
 import torch
 
 from backend.nn.anima_diffusers import (
+    _SHARD_INDEX_FILES,
     DiffusersDirSpec,
     _read_json,
     diffusers_primary_file,
@@ -154,21 +155,37 @@ def _zimage_post_pipeline(root: str, _sd: dict[str, torch.Tensor], metadata: dic
         metadata["zimage_siglip_dir"], metadata["zimage_siglip_processor_dir"] = dirs
 
 
+def _has_zimage_weight_map_keys(keys: set[str]) -> bool:
+    return "all_x_embedder.2-1.weight" in keys or ("cap_embedder.1.weight" in keys and "layers.0.adaLN_modulation.0.weight" in keys)
+
+
 def _is_zimage_weight_map(weight_map: Mapping[str, object]) -> bool:
     keys = {_strip_prefix(k) for k in weight_map}
     if any(k.startswith("clip_text_pooled_proj.") for k in keys):
         return False
     if "cap_pad_token" not in keys and "x_pad_token" not in keys:
         return False
-    return "all_x_embedder.2-1.weight" in keys or ("cap_embedder.1.weight" in keys and "layers.0.adaLN_modulation.0.weight" in keys)
+    return _has_zimage_weight_map_keys(keys)
 
 
-def _has_rejected_zimage_config(path: os.PathLike | str) -> bool:
+def _read_shard_weight_map(directory: os.PathLike | str) -> dict | None:
+    root = os.fspath(directory)
+    for name in _SHARD_INDEX_FILES:
+        index = _read_json(os.path.join(root, name))
+        weight_map = index.get("weight_map") if index else None
+        if isinstance(weight_map, dict):
+            return weight_map
+    return None
+
+
+def _has_rejected_zimage_config(path: os.PathLike | str, *, check_class: bool = True) -> bool:
     cfg = _read_json(os.path.join(os.fspath(path), "config.json"))
     if not cfg:
         return False
     if "alignment_padding_mode" in cfg:
         return True
+    if not check_class:
+        return False
     cls_name = cfg.get("_class_name")
     return bool(cls_name) and cls_name != DIFFUSERS_CLASS
 
@@ -179,18 +196,30 @@ _DIR_SPEC = DiffusersDirSpec(
     transformer_classes=(DIFFUSERS_CLASS,),
     weight_map_pred=_is_zimage_weight_map,
     convert_transformer=lambda raw: convert_diffusers_zimage_transformer(raw) if is_diffusers_zimage_transformer(raw) else raw,
+    strip_prefix=True,
     components=(("text_encoder", "text_encoders.qwen3_4b.transformer.", lambda k: k if k.startswith("model.") else f"model.{k}"),),
     vae_kwargs={"convert_sd_vae": True},
     post_pipeline=_zimage_post_pipeline,
 )
 
-is_zimage_diffusers_dir = _DIR_SPEC.is_pipeline
+
+def is_zimage_diffusers_dir(path: os.PathLike | str) -> bool:
+    """True when ``path`` is a Z-Image Diffusers pipeline directory."""
+
+    transformer_dir = os.path.join(os.fspath(path), "transformer")
+    if _has_rejected_zimage_config(transformer_dir, check_class=False):
+        return False
+    if (weight_map := _read_shard_weight_map(transformer_dir)) is not None and not _is_zimage_weight_map(weight_map):
+        return False
+    return _DIR_SPEC.is_pipeline(path)
 
 
 def is_sharded_zimage_transformer_dir(path: os.PathLike | str) -> bool:
     """True when ``path`` is a standalone sharded Z-Image transformer directory."""
 
     if _has_rejected_zimage_config(path):
+        return False
+    if (weight_map := _read_shard_weight_map(path)) is not None and not _is_zimage_weight_map(weight_map):
         return False
     return _DIR_SPEC.is_sharded(path)
 
@@ -199,6 +228,39 @@ def is_zimage_checkpoint_dir(path: os.PathLike | str) -> bool:
     """True when ``path`` is a Z-Image Diffusers pipeline or sharded transformer directory."""
 
     return is_zimage_diffusers_dir(path) or is_sharded_zimage_transformer_dir(path)
+
+
+def is_rejected_zimage_dir(path: os.PathLike | str) -> bool:
+    """True when ``path`` is an unsupported Ming-Image or NewBie-Image folder
+    that checkpoint scanning should prune instead of listing individual shards."""
+
+    root = os.fspath(path)
+    if not os.path.isdir(root):
+        return False
+    transformer_dir = os.path.join(root, "transformer")
+    if os.path.isdir(transformer_dir):
+        if _has_rejected_zimage_config(transformer_dir, check_class=False):
+            return True
+        weight_map = _read_shard_weight_map(transformer_dir)
+        if weight_map is not None and not _is_zimage_weight_map(weight_map):
+            keys = {_strip_prefix(k) for k in weight_map}
+            if any(k.startswith("clip_text_pooled_proj.") for k in keys) or _has_zimage_weight_map_keys(keys) or _DIR_SPEC.is_pipeline(root):
+                return True
+        return False
+    cfg = _read_json(os.path.join(root, "config.json"))
+    if cfg and "alignment_padding_mode" in cfg:
+        return True
+    weight_map = _read_shard_weight_map(root)
+    if weight_map is not None:
+        keys = {_strip_prefix(k) for k in weight_map}
+        if not _is_zimage_weight_map(weight_map):
+            if any(k.startswith("clip_text_pooled_proj.") for k in keys) or _has_zimage_weight_map_keys(keys):
+                return True
+            if cfg and cfg.get("_class_name") == DIFFUSERS_CLASS:
+                return True
+        elif _has_rejected_zimage_config(root) and _has_zimage_weight_map_keys(keys):
+            return True
+    return False
 
 
 load_zimage_diffusers_dir = _DIR_SPEC.load
