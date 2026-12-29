@@ -438,12 +438,12 @@ def _fake_mlx_runner(envelope: JobEnvelope, output_path: Path, on_progress, canc
     return {"infotext": f"Backend: MLX Sidecar, Model: {envelope.model_checkpoint}", "model": envelope.model_checkpoint}
 
 
-def _mlx_services(tmp_path: Path, *, mlx_worker: MlxSidecarWorker | None) -> Services:
+def _mlx_services(tmp_path: Path, *, mlx_worker: MlxSidecarWorker | None, **kwargs) -> Services:
     workers: list = [InProcessWorker(worker_id="worker-inprocess")]
     if mlx_worker is not None:
         workers.append(mlx_worker)
     pool = WorkerPool(workers, mode="inprocess", dispatch_active=True)
-    return _dispatch_services(tmp_path, pool)
+    return _dispatch_services(tmp_path, pool, **kwargs)
 
 
 def test_mlx_jobs_run_on_the_sidecar_and_preserve_their_route(tmp_path):
@@ -1254,23 +1254,46 @@ def test_mlx_sidecar_skip_still_returns_409_and_stop_generating_falls_back_to_ca
         while not cancel_event.is_set() and not release.is_set() and time.monotonic() < deadline:
             time.sleep(0.02)
         if cancel_event.is_set():
-            raise RuntimeError("cancelled")
+            raise InterruptedError("cancelled")
         return _fake_mlx_runner(envelope, output_path, on_progress, cancel_event)
 
     sidecar = MlxSidecarWorker(env_probe=lambda: _mlx_env(True), runner=slow_mlx_runner)
-    services = _mlx_services(tmp_path, mlx_worker=sidecar)
+    services = _mlx_services(
+        tmp_path,
+        mlx_worker=sidecar,
+        option=lambda name, default: True if name == "interrupt_after_current" else default,
+    )
     try:
         services.start()
-        job = services.queue.submit(
+        # 1) Through the queue API: skip raises 409; interrupt with interrupt_after_current falls back cleanly -> INTERRUPTED
+        job1 = services.queue.submit(
             Submission("txt2img", {"prompt": "mlx", "width": 64, "height": 64}, {"sampler": {"steps": 4}}, meta={"mlx_model": "schnell"})
         )[0]
         assert started.wait(10)
         with pytest.raises(JobError) as raised:
-            services.queue.skip(job.id)
+            services.queue.skip(job1.id)
         assert raised.value.status == 409
-        # stop_generating falls back to cancel for workers without stop_generating
-        assert services.queue.workers.stop_generating(job.id) is True
-        assert _wait_status(services, job.id) in (INTERRUPTED, CANCELLED, FAILED)
+        services.queue.interrupt(job1.id)
+        assert _wait_status(services, job1.id) == INTERRUPTED
+        assert services.queue.wait_idle(10)
+        stored1 = services.store.get(job1.id)
+        assert stored1 is not None
+        assert stored1.status == INTERRUPTED
+        assert stored1.outputs == []
+
+        # 2) Direct dispatch stop_generating fallback cancels cleanly -> CANCELLED (never FAILED)
+        started.clear()
+        job2 = services.queue.submit(
+            Submission("txt2img", {"prompt": "mlx2", "width": 64, "height": 64}, {"sampler": {"steps": 4}}, meta={"mlx_model": "schnell"})
+        )[0]
+        assert started.wait(10)
+        assert services.queue.workers.stop_generating(job2.id) is True
+        assert _wait_status(services, job2.id) == CANCELLED
+        assert services.queue.wait_idle(10)
+        stored2 = services.store.get(job2.id)
+        assert stored2 is not None
+        assert stored2.status == CANCELLED
+        assert stored2.outputs == []
     finally:
         release.set()
         services.close()
@@ -1340,8 +1363,80 @@ def test_worker_interrupt_after_current_sends_stop_generating_then_escalates_to_
         assert types2[:2] == ["job.queued", "job.started"]
         assert types2[-1] == "job.completed"
         assert "job.failed" not in types2
+
+        # 3) Hard interrupt after stop-after-current during iteration 1 retains iteration 0 output
+        job3 = services.queue.submit(Submission("txt2img", {"prompt": "escalate keep iter0", "batch_count": 3}, {}))[0]
+        _wait_file(markers / f"iter-{job3.id}-0")
+        (markers / f"release-{job3.id}-0").write_text("1", encoding="utf-8")
+        _wait_file(markers / f"iter-{job3.id}-1")
+        services.queue.interrupt(job3.id)
+        _wait_file(markers / f"stopped-{job3.id}")
+        services.queue.interrupt(job3.id)
+        assert _wait_status(services, job3.id) == INTERRUPTED
+        assert services.queue.wait_idle(10)
+
+        stored3 = services.store.get(job3.id)
+        assert stored3 is not None and stored3.status == INTERRUPTED and stored3.error is None
+        assert [out["infotext"] for out in stored3.outputs] == ["iter:0"]
+        summary3 = _marker(markers, f"batch-{job3.id}")
+        assert summary3["signals"] == ["stop_generating", "cancel"]
+        assert summary3["completed_iters"] == [0]
     finally:
         unsubscribe()
+        services.close()
+
+
+def test_delayed_worker_keeps_pending_skip_until_delivery_and_refuses_cancelled_skip(tmp_path):
+    markers = _marker_dir(tmp_path)
+    worker = _batch_worker(tmp_path, markers, "worker-delayed-0")
+    original_start = worker.start
+    start_entered = threading.Event()
+    allow_start = threading.Event()
+
+    def delayed_start() -> None:
+        start_entered.set()
+        allow_start.wait(10.0)
+        original_start()
+
+    worker.start = delayed_start  # type: ignore[method-assign]
+    pool = WorkerPool([worker], mode="subprocess", dispatch_active=True)
+    services = _dispatch_services(tmp_path, pool)
+    try:
+        services.start()
+        job = services.queue.submit(Submission("txt2img", {"prompt": "delayed skip", "batch_count": 3}, {}))[0]
+        assert start_entered.wait(10.0)
+        # Worker has not started or been acquired yet: skip must remain durably pending
+        services.queue.skip(job.id)
+        with services.queue.workers._lock:
+            state = services.queue.workers._states.get(job.id)
+            assert state is not None
+            assert state.worker is None
+            assert state.skip_requested.is_set()
+        time.sleep(0.15)
+        allow_start.set()
+        _wait_file(markers / f"iter-{job.id}-1")
+        (markers / f"release-{job.id}-all").write_text("1", encoding="utf-8")
+        assert _wait_status(services, job.id) == COMPLETED
+        assert services.queue.wait_idle(10)
+
+        stored = services.store.get(job.id)
+        assert stored is not None and stored.status == COMPLETED and stored.error is None
+        assert [out["infotext"] for out in stored.outputs] == ["iter:1", "iter:2"]
+        summary = _marker(markers, f"batch-{job.id}")
+        assert summary["signals"] == ["skip"]
+        assert summary["skipped_iters"] == [0]
+        assert summary["completed_iters"] == [1, 2]
+
+        # Refusal when a job is already cancelled (no skippable iteration)
+        job2 = services.queue.submit(Submission("txt2img", {"prompt": "cancelled skip", "batch_count": 3}, {}))[0]
+        _wait_file(markers / f"iter-{job2.id}-0")
+        services.queue.delete(job2.id)
+        with pytest.raises(JobError) as raised:
+            services.queue.skip(job2.id)
+        assert raised.value.status == 409
+        assert _wait_status(services, job2.id) == CANCELLED
+    finally:
+        allow_start.set()
         services.close()
 
 
@@ -1375,6 +1470,8 @@ def test_pre_dispatch_cancel_while_worker_starts_records_no_error(tmp_path):
 
 
 def test_default_forge_handler_applies_skip_and_stop_generating_before_and_during_run(tmp_path, monkeypatch):
+    from PIL import Image
+
     from remi.files import FileStore
     from remi.server.testing import FakeState
     from remi.worker.subprocess_worker import _JobCancelEvent, default_forge_handler
@@ -1384,36 +1481,101 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
         with webui_state():
             from modules import shared
 
+            def _run_processing_sequence(n_iter: int, *, on_step=None, after_begin=None):
+                """Mirrors modules/processing.py: begin() -> on_begin() -> per-iteration
+                `if state.skipped: state.skipped = False` -> sampling_steps > 0 -> nextjob()."""
+
+                def _fake_run_job(job, ctx):
+                    shared.state.begin()
+                    ctx.on_begin()
+                    if after_begin is not None:
+                        after_begin()
+                    if shared.state.job_count == -1:
+                        shared.state.job_count = n_iter
+                    images = []
+                    infotexts = []
+                    for n in range(n_iter):
+                        if shared.state.skipped:
+                            shared.state.skipped = False
+                        if shared.state.interrupted or shared.state.stopping_generation:
+                            break
+                        shared.state.sampling_steps = 4
+                        shared.state.sampling_step = 0
+                        for step in range(4):
+                            shared.state.sampling_step = step
+                            if on_step is not None:
+                                on_step(n, step)
+                            if shared.state.interrupted or shared.state.skipped:
+                                break
+                            time.sleep(0.015)
+                        shared.state.job_no += 1
+                        shared.state.sampling_step = 0
+                        if not shared.state.skipped and not shared.state.interrupted:
+                            images.append(Image.new("RGB", (8, 8), (n * 40, 20, 30)))
+                            infotexts.append(f"iter:{n}")
+                    ctx.interrupted = bool(shared.state.interrupted)
+                    return JobResult(images=images, infotexts=infotexts, info=infotexts[0] if infotexts else "")
+
+                return _fake_run_job
+
+            # Case 1: skip arrives before begin(); must survive _on_begin() and the
+            # iteration-0 `if state.skipped: state.skipped = False` reset, then be consumed
+            # by live iteration 0 exactly once so iterations 1 and 2 complete normally.
             shared.state = FakeState()
-            # Case 1: skip arrives before begin(), then stop_generating arrives while running
             cancel_ev = _JobCancelEvent()
             cancel_ev.skip_event.set()
-            seen_after_begin: dict[str, bool] = {}
+            skipped_right_after_begin: list[bool] = []
+            monkeypatch.setattr(
+                "remi.jobs.runner.run_job",
+                _run_processing_sequence(3, after_begin=lambda: skipped_right_after_begin.append(bool(shared.state.skipped))),
+            )
+            env1 = JobEnvelope(job_id="j-forge-pre-skip", seq=1, tab="txt2img", core={"prompt": "x", "batch_count": 3}, file_store_root=str(files.root))
+            res1 = default_forge_handler(env1, lambda _p: None, lambda _c: None, cancel_ev)
+            assert skipped_right_after_begin == [False]
+            assert res1.status == "completed"
+            assert res1.error is None
+            assert [out["infotext"] for out in res1.outputs] == ["iter:1", "iter:2"]
 
-            def fake_run_job(job, ctx):
-                shared.state.begin()
-                ctx.on_begin()
-                seen_after_begin["skipped"] = bool(shared.state.skipped)
-                shared.state.skipped = False
-                cancel_ev.stop_generating_event.set()
-                deadline = time.monotonic() + 5.0
-                while not shared.state.stopping_generation and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                seen_after_begin["stopping_generation"] = bool(shared.state.stopping_generation)
-                # Also verify a second skip arrives while active
-                cancel_ev.skip_event.set()
-                deadline = time.monotonic() + 5.0
-                while not shared.state.skipped and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                seen_after_begin["skipped_again"] = bool(shared.state.skipped)
-                return JobResult()
+            # Case 2: stop_generating during iteration 0 finishes iteration 0 and retains its output
+            shared.state = FakeState()
+            cancel_ev2 = _JobCancelEvent()
 
-            monkeypatch.setattr("remi.jobs.runner.run_job", fake_run_job)
-            env = JobEnvelope(job_id="j-forge-sig", seq=1, tab="txt2img", core={"prompt": "x"}, file_store_root=str(files.root))
-            res = default_forge_handler(env, lambda _p: None, lambda _c: None, cancel_ev)
-            assert seen_after_begin == {"skipped": True, "stopping_generation": True, "skipped_again": True}
-            assert res.status == "interrupted"
-            assert res.error is None
+            def _stop_on_iter0(n: int, step: int) -> None:
+                if n == 0 and step == 1:
+                    cancel_ev2.stop_generating_event.set()
+                    deadline = time.monotonic() + 2.0
+                    while not shared.state.stopping_generation and time.monotonic() < deadline:
+                        time.sleep(0.005)
+
+            monkeypatch.setattr("remi.jobs.runner.run_job", _run_processing_sequence(3, on_step=_stop_on_iter0))
+            env2 = JobEnvelope(job_id="j-forge-stop", seq=2, tab="txt2img", core={"prompt": "x", "batch_count": 3}, file_store_root=str(files.root))
+            res2 = default_forge_handler(env2, lambda _p: None, lambda _c: None, cancel_ev2)
+            assert res2.status == "interrupted"
+            assert res2.error is None
+            assert [out["infotext"] for out in res2.outputs] == ["iter:0"]
+
+            # Case 3: stop_generating then subsequent hard cancel during iteration 1 retains iteration 0 output
+            shared.state = FakeState()
+            cancel_ev3 = _JobCancelEvent()
+
+            def _escalate_on_iter1(n: int, step: int) -> None:
+                if n == 1 and step == 0:
+                    cancel_ev3.stop_generating_event.set()
+                    deadline = time.monotonic() + 2.0
+                    while not shared.state.stopping_generation and time.monotonic() < deadline:
+                        time.sleep(0.005)
+                elif n == 1 and step == 1:
+                    cancel_ev3.set()
+                    deadline = time.monotonic() + 2.0
+                    while not shared.state.interrupted and time.monotonic() < deadline:
+                        time.sleep(0.005)
+
+            monkeypatch.setattr("remi.jobs.runner.run_job", _run_processing_sequence(3, on_step=_escalate_on_iter1))
+            env3 = JobEnvelope(job_id="j-forge-escalate", seq=3, tab="txt2img", core={"prompt": "x", "batch_count": 3}, file_store_root=str(files.root))
+            res3 = default_forge_handler(env3, lambda _p: None, lambda _c: None, cancel_ev3)
+            assert res3.status == "cancelled"
+            assert res3.error is None
+            assert [out["infotext"] for out in res3.outputs] == ["iter:0"]
     finally:
         files.close()
 

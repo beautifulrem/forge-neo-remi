@@ -901,6 +901,8 @@ class JobQueue:
                 return False
             workers = self.workers
             if bucket is self._skips:
+                if job_id in self._cancelled:
+                    raise JobError(Sentence("a job on a worker cannot be skipped"), status=409)
                 action = "skip"
             else:
                 bucket.add(job_id)

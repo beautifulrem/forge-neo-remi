@@ -595,6 +595,20 @@ def _stop_generating_shared_state() -> None:
             state.stop_generating()
 
 
+def _state_in_live_iteration(state: Any) -> bool:
+    """Whether ``shared.state`` is inside a live, unskipped iteration that will
+    consume ``state.skipped`` (after ``modules/processing.py``'s per-iteration
+    ``if state.skipped: state.skipped = False`` reset)."""
+
+    if state is None or bool(getattr(state, "skipped", False)):
+        return False
+    sampling_steps = getattr(state, "sampling_steps", 0)
+    if isinstance(sampling_steps, int) and sampling_steps > 0:
+        return True
+    job_no = getattr(state, "job_no", 0)
+    return isinstance(job_no, int) and job_no > 0
+
+
 def _apply_job_settings(envelope: JobEnvelope) -> dict[str, Any] | None:
     """Set the child's ``shared.opts.data`` to clean defaults + the job's
     snapshot, and prepend the job id to the samples filename pattern so two
@@ -745,9 +759,9 @@ def default_forge_handler(
             _interrupt_shared_state()
         elif stop_generating_event is not None and stop_generating_event.is_set():
             _stop_generating_shared_state()
-        if skip_event is not None and skip_event.is_set():
-            skip_event.clear()
-            _skip_shared_state()
+        # Leave skip_event pending here: modules/processing.py clears
+        # state.skipped at the start of each iteration before sampling, so
+        # _watch_signals delivers it once a live iteration is active.
         begun_event.set()
         shared = sys.modules.get("modules.shared")
         if shared is not None and getattr(shared, "state", None) is not None and getattr(shared, "opts", None) is not None:
@@ -766,10 +780,10 @@ def default_forge_handler(
             if not stop_applied and stop_generating_event is not None and stop_generating_event.is_set():
                 _stop_generating_shared_state()
                 stop_applied = True
-            if begun_event.is_set() and skip_event is not None and skip_event.is_set():
+            if begun_event.is_set() and skip_event is not None and skip_event.is_set() and _state_in_live_iteration(_get_state()):
                 skip_event.clear()
                 _skip_shared_state()
-            done_event.wait(0.02)
+            done_event.wait(0.01)
 
     watcher = threading.Thread(target=_watch_signals, name=f"worker-signals-{envelope.job_id}", daemon=True)
     watcher.start()

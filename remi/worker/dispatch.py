@@ -17,7 +17,6 @@ import json
 import logging
 import os
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -86,7 +85,10 @@ class _JobState:
     worker: Any = None
     progress: WorkerProgress | None = None
     cancel_requested: threading.Event = field(default_factory=threading.Event)
+    stop_generating_requested: threading.Event = field(default_factory=threading.Event)
+    skip_requested: threading.Event = field(default_factory=threading.Event)
     done: threading.Event = field(default_factory=threading.Event)
+    delivering: bool = False
 
 
 class QueueDispatch:
@@ -94,8 +96,6 @@ class QueueDispatch:
 
     ACQUIRE_TIMEOUT = 30.0
     """How long a claimed job waits for a busy worker before it fails."""
-    CANCEL_DELIVERY = 10.0
-    """How long :meth:`cancel` retries a worker that has not taken the job yet."""
 
     def __init__(self, pool: WorkerPool, files: FileStore, bus: EventBus) -> None:
         self.pool = pool
@@ -267,6 +267,53 @@ class QueueDispatch:
             if isinstance(worker, MlxSidecarWorker) and worker.status().state == "stopped":
                 worker.start()
 
+    def _ensure_delivery_thread(self, state: _JobState) -> None:
+        """Start at most one daemon delivery thread per job to flush pending
+        ``cancel``, ``stop_generating``, and ``skip`` flags once the worker has
+        taken the job — never expires during lazy startup or acquisition."""
+
+        with self._lock:
+            if state.delivering or state.done.is_set():
+                return
+            state.delivering = True
+
+        def deliver() -> None:
+            try:
+                while not state.done.is_set():
+                    w = state.worker
+                    if state.cancel_requested.is_set():
+                        state.stop_generating_requested.clear()
+                        state.skip_requested.clear()
+                        if w is not None and w.cancel(state.job_id):
+                            return
+                    else:
+                        if state.stop_generating_requested.is_set() and w is not None:
+                            fn = getattr(w, "stop_generating", None)
+                            if not callable(fn):
+                                state.stop_generating_requested.clear()
+                                state.cancel_requested.set()
+                                continue
+                            if fn(state.job_id):
+                                state.stop_generating_requested.clear()
+                        if state.skip_requested.is_set() and w is not None:
+                            fn = getattr(w, "skip", None)
+                            if not callable(fn) or fn(state.job_id):
+                                state.skip_requested.clear()
+                    with self._lock:
+                        if (
+                            not state.cancel_requested.is_set()
+                            and not state.stop_generating_requested.is_set()
+                            and not state.skip_requested.is_set()
+                        ):
+                            state.delivering = False
+                            return
+                    state.done.wait(0.02)
+            finally:
+                with self._lock:
+                    state.delivering = False
+
+        threading.Thread(target=deliver, name=f"dispatch-signals-{state.job_id}", daemon=True).start()
+
     def _deliver_signal(
         self,
         job_id: str,
@@ -277,10 +324,14 @@ class QueueDispatch:
     ) -> bool:
         with self._lock:
             state = self._states.get(job_id)
-        if state is None:
+        if state is None or state.done.is_set():
             return False
         if mark_cancel:
             state.cancel_requested.set()
+            state.stop_generating_requested.clear()
+            state.skip_requested.clear()
+        elif state.cancel_requested.is_set():
+            return fallback_cancel  # cancel supersedes stop_generating; a cancelled job cannot be skipped
         worker = state.worker
         if worker is not None:
             fn = getattr(worker, method, None)
@@ -293,21 +344,11 @@ class QueueDispatch:
         elif not any(callable(getattr(w, method, None)) for w in self.pool.workers() if w.capabilities().backend == state.backend):
             return self.cancel(job_id) if fallback_cancel else False
 
-        def deliver() -> None:
-            deadline = time.monotonic() + self.CANCEL_DELIVERY
-            while not state.done.is_set() and (mark_cancel or not state.cancel_requested.is_set()) and time.monotonic() < deadline:
-                w = state.worker
-                if w is not None:
-                    fn = getattr(w, method, None)
-                    if not callable(fn):
-                        if fallback_cancel:
-                            self.cancel(job_id)
-                        return
-                    if fn(job_id):
-                        return
-                time.sleep(0.02)
-
-        threading.Thread(target=deliver, name=f"dispatch-{method}-{job_id}", daemon=True).start()
+        if method == "stop_generating":
+            state.stop_generating_requested.set()
+        elif method == "skip":
+            state.skip_requested.set()
+        self._ensure_delivery_thread(state)
         return True
 
     def cancel(self, job_id: str) -> bool:
