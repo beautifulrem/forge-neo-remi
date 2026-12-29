@@ -187,9 +187,9 @@ function interrupt(s: RunState): Result {
   const effects: RunEffect[] = []
   const sendInterrupt = Boolean(s.running) && !s.interrupting
   const interruptAttempt = sendInterrupt ? s.interruptAttempt + 1 : s.interruptAttempt
-  if (sendInterrupt) effects.push({ type: "interrupt", jobId: s.running!, attempt: interruptAttempt })
   const queued = s.jobs.filter((id) => id !== s.running)
   for (const jobId of queued) effects.push({ type: "cancel", jobId })
+  if (sendInterrupt) effects.push({ type: "interrupt", jobId: s.running!, attempt: interruptAttempt })
   const addedCancelling = queued.filter((id) => !s.cancelling.includes(id))
   const cancelling = addedCancelling.length > 0 ? [...s.cancelling, ...addedCancelling] : s.cancelling
   const addedOrder = queued.filter((id) => !s.cancelOrder.includes(id))
@@ -212,12 +212,11 @@ function interrupt(s: RunState): Result {
 }
 
 /** What follows when this form has nothing queued any more. */
-function settle(s: RunState, outcome: JobOutcome, effects: RunEffect[] = []): Result {
+function settle(s: RunState, effects: RunEffect[] = []): Result {
   if (s.jobs.length > 0 || s.pending > 0) return [s, effects]
   const next = { ...s, interrupting: false }
   const then = ([state, more]: Result): Result => [state, [...effects, ...more]]
   if (next.restart) return then(submit({ ...next, restart: false }))
-  if (outcome !== "completed") return [{ ...next, forever: false, repeatLeft: 0 }, effects]
   if (next.forever) return then(submit(next))
   if (next.repeatLeft > 0) return then(submit({ ...next, repeatLeft: next.repeatLeft - 1 }))
   return [next, effects]
@@ -246,7 +245,7 @@ export function reduce(s: RunState, event: RunEvent, options: RunOptions): Resul
         const cancelling = addedCancelling.length > 0 ? [...s.cancelling, ...addedCancelling] : s.cancelling
         const addedOrder = event.jobIds.filter((id) => !s.cancelOrder.includes(id))
         const cancelOrder = addedOrder.length > 0 ? [...s.cancelOrder, ...addedOrder] : s.cancelOrder
-        return settle({ ...s, pending, presses, dropPending: s.dropPending - 1, cancelling, cancelOrder }, "interrupted", effects)
+        return settle({ ...s, pending, presses, dropPending: s.dropPending - 1, cancelling, cancelOrder }, effects)
       }
       const added = event.jobIds.filter((id) => !s.jobs.includes(id))
       return [{ ...s, pending, presses, jobs: added.length > 0 ? [...s.jobs, ...added] : s.jobs }, []]
@@ -256,6 +255,7 @@ export function reduce(s: RunState, event: RunEvent, options: RunOptions): Resul
       // the press's other request may still queue its job
       if (!first) return [{ ...s, presses }, []]
       const next = { ...s, presses, pending: Math.max(0, s.pending - 1), dropPending: Math.max(0, s.dropPending - 1) }
+      if (s.dropPending > 0) return settle(next)
       return [{ ...next, forever: false, repeatLeft: 0, restart: false }, []]
     }
     case "started":
@@ -273,7 +273,10 @@ export function reduce(s: RunState, event: RunEvent, options: RunOptions): Resul
         running: wasRunning ? null : s.running,
         interrupting: wasRunning ? false : s.interrupting,
       }
-      return settle(next, event.outcome)
+      // A local interrupt already cleared the old loop. Keep any loop the user enabled since.
+      const localInterrupt = s.interrupting && wasRunning
+      const stop = event.outcome === "failed" || (event.outcome === "interrupted" && !localInterrupt)
+      return settle(stop ? { ...next, forever: false, repeatLeft: 0 } : next)
     }
     case "interrupt":
       return interrupt(s)

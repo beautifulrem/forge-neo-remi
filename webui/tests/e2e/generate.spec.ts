@@ -219,6 +219,50 @@ test.describe("generate", () => {
     await expect(page.getByRole("listbox", { name: "History" }).getByRole("option")).toHaveCount(3)
   })
 
+  test("returns GenerateBar to idle after cancelling a queued job from the Queue page", async ({ page }) => {
+    await open(page)
+    await setNumber(page, "Sampling steps", 60)
+    await idleGenerate(page).click()
+    const queueAnother = page.getByRole("button", { name: /^Queue another/ })
+    await expect(queueAnother).toBeVisible()
+    await queueAnother.click()
+
+    await page.evaluate(() => (location.hash = "#/queue"))
+    const queued = page.getByRole("list", { name: "Queued jobs" }).getByRole("listitem")
+    await expect(queued).toHaveCount(1)
+    await queued.first().getByRole("button", { name: /^More actions for job/ }).click()
+    await page.getByRole("menuitem", { name: "Cancel job" }).click()
+    await expect(queued).toHaveCount(0)
+
+    await page.evaluate(() => (location.hash = "#/txt2img"))
+    await expect(idleGenerate(page)).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole("button", { name: "Interrupt" })).toBeHidden()
+    expect(await page.evaluate(() => sessionStorage.getItem("remi-run:txt2img"))).toBeNull()
+  })
+
+  test("interrupting a Generate several times run from the Queue page stops the remaining runs", async ({ page }) => {
+    await open(page)
+    await setNumber(page, "Sampling steps", 25)
+    await page.getByRole("button", { name: "Generate several times" }).click()
+    const runs = page.getByRole("spinbutton", { name: "Generate several times" }).or(page.getByRole("textbox", { name: "Generate several times" }))
+    await runs.fill("3")
+    await page.getByRole("button", { name: "Start" }).click()
+    await expect(page.getByText(/2 more runs/)).toBeVisible()
+
+    await page.getByRole("link", { name: /Queue/ }).first().click()
+    await expect(page).toHaveURL(/#\/queue$/)
+    const runningCard = page.getByRole("region", { name: "Now running" })
+    await runningCard.getByRole("button", { name: "Interrupt" }).click()
+    await expect(runningCard.getByText("Nothing is running")).toBeVisible({ timeout: 5_000 })
+    await page.waitForTimeout(1_000)
+    await expect(runningCard.getByText("Nothing is running")).toBeVisible()
+
+    await page.getByRole("link", { name: /Generate|txt2img/ }).first().click()
+    await expect(page).toHaveURL(/#\/txt2img$/)
+    await expect(page.getByText(/more run/)).toBeHidden()
+    await expect(idleGenerate(page)).toBeVisible()
+  })
+
   test("phone layout stacks the panes with the run controls at the bottom @phone", async ({ page }) => {
     await open(page)
     const bar = page.getByRole("button", { name: /^Generate/ }).first()

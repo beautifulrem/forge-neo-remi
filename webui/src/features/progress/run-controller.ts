@@ -105,30 +105,42 @@ export function dispatchRun(tab: GenerateTab, event: RunEvent) {
   } else {
     reportCancel = newCancelBudget()
   }
-  for (const effect of effects) perform(tab, effect, reportCancel)
+  // Cancel queued jobs before interrupting the worker, so it cannot pick them up in between.
+  const cancels = effects.filter((effect) => effect.type === "cancel").map((effect) => perform(tab, effect, reportCancel))
+  for (const effect of effects) {
+    if (effect.type === "cancel") continue
+    if (effect.type === "interrupt" && cancels.length > 0) {
+      void Promise.all(cancels).then(() => perform(tab, effect, reportCancel))
+    } else void perform(tab, effect, reportCancel)
+  }
 }
 
-function perform(tab: GenerateTab, effect: RunEffect, reportCancel: () => boolean) {
+async function perform(tab: GenerateTab, effect: RunEffect, reportCancel: () => boolean): Promise<void> {
   switch (effect.type) {
     case "submit":
-      void submit(tab, effect.key ?? idempotencyKey(), effect.upscale)
-      return
+      return submit(tab, effect.key ?? idempotencyKey(), effect.upscale)
     case "interrupt":
-      void runJobControl(() => api.jobs.interrupt(effect.jobId), t("Could not interrupt"), {
+      await runJobControl(() => api.jobs.interrupt(effect.jobId), t("Could not interrupt"), {
         onError: () => dispatchRun(tab, { type: "interrupt-failed", jobId: effect.jobId, attempt: effect.attempt }),
       })
       return
     case "skip":
-      void runJobControl(() => api.jobs.skip(effect.jobId), t("Could not skip"))
+      await runJobControl(() => api.jobs.skip(effect.jobId), t("Could not skip"))
       return
-    case "cancel":
-      void runJobControl(() => api.jobs.remove(effect.jobId), t("Could not cancel the job"), {
-        onError: () => dispatchRun(tab, { type: "cancel-failed", jobId: effect.jobId }),
-        shouldToast: reportCancel,
-      }).then((ok) => {
-        if (ok) dispatchRun(tab, { type: "cancel-settled", jobId: effect.jobId })
+    case "cancel": {
+      let restored = false
+      const ok = await runJobControl(() => api.jobs.remove(effect.jobId), t("Could not cancel the job"), {
+        onError: () => {
+          // A terminal event may have settled this job while DELETE was in flight.
+          if (!useRuns.getState().runs[tab].cancelling.includes(effect.jobId)) return
+          restored = true
+          dispatchRun(tab, { type: "cancel-failed", jobId: effect.jobId })
+        },
+        shouldToast: () => restored && reportCancel(),
       })
+      if (ok) dispatchRun(tab, { type: "cancel-settled", jobId: effect.jobId })
       return
+    }
   }
 }
 
@@ -174,7 +186,9 @@ function replayEarly(tab: GenerateTab, jobId: string) {
   if (!seen) return
   early.delete(jobId)
   if (seen.started) dispatchRun(tab, { type: "started", jobId })
-  if (seen.outcome) dispatchRun(tab, { type: "finished", jobId, outcome: seen.outcome })
+  if (seen.outcome) {
+    dispatchRun(tab, { type: "finished", jobId, outcome: seen.outcome })
+  }
 }
 
 /** The form whose controller owns `jobId`, if any (including jobs whose cancel is in flight). */

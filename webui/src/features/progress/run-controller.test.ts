@@ -346,4 +346,89 @@ describe("run controller", () => {
     await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["d1", "d2"]))
     expect(errorToast).toHaveBeenCalledTimes(1)
   })
+
+  it("awaits queued job cancellations (resolved or rejected) before interrupting the running job", async () => {
+    const send = await socket()
+    dispatchRun("txt2img", { type: "submitted", jobIds: ["r1", "q1", "q2"] })
+    send({ type: "job.started", job_id: "r1", seq: 1 })
+
+    const deferred = new Map<string, { resolve: () => void; reject: (err: Error) => void }>()
+    const remove = vi.spyOn(api.jobs, "remove").mockImplementation(
+      (id) =>
+        new Promise<undefined>((resolve, reject) => {
+          deferred.set(id, { resolve: () => resolve(undefined), reject })
+        }),
+    )
+    const interrupt = vi.spyOn(api.jobs, "interrupt").mockResolvedValue(jobOf("r1", "interrupted"))
+    const errorToast = vi.spyOn(toast, "error")
+
+    dispatchRun("txt2img", { type: "interrupt" })
+
+    expect(remove.mock.calls.map(([id]) => id)).toEqual(["q1", "q2"])
+    expect(interrupt).not.toHaveBeenCalled()
+
+    // First cancel resolves; interrupt must still wait for the second cancel.
+    deferred.get("q1")!.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(interrupt).not.toHaveBeenCalled()
+
+    // Second cancel rejects with HTTP 404 (benign); interrupt runs once all cancels settle without toast or rollback.
+    deferred.get("q2")!.reject(new ApiError(404, "not found"))
+    await vi.waitFor(() => expect(interrupt).toHaveBeenCalledWith("r1"))
+    expect(errorToast).not.toHaveBeenCalled()
+    expect(useRuns.getState().runs.txt2img.jobs).toEqual(["r1"])
+  })
+
+  it("does not resurrect a queued job that finishes before its cancellation fails", async () => {
+    const send = await socket()
+    dispatchRun("txt2img", { type: "submitted", jobIds: ["r", "q"] })
+    send({ type: "job.started", job_id: "r", seq: 1 })
+    let reject!: (err: Error) => void
+    vi.spyOn(api.jobs, "remove").mockReturnValue(new Promise<undefined>((_, fail) => (reject = fail)))
+    const interrupt = vi.spyOn(api.jobs, "interrupt").mockResolvedValue(jobOf("r", "completed"))
+    const errorToast = vi.spyOn(toast, "error")
+    dispatchRun("txt2img", { type: "interrupt" })
+    send({ type: "job.completed", job_id: "r", seq: 1, status: "completed", outputs: [] })
+    send({ type: "job.started", job_id: "q", seq: 2 })
+    send({ type: "job.completed", job_id: "q", seq: 2, status: "completed", outputs: [] })
+    reject(new ApiError(500, "late response"))
+    await vi.waitFor(() => expect(interrupt).toHaveBeenCalledWith("r"))
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("idle")
+    expect(sessionStorage.getItem(persistKey("txt2img"))).toBeNull()
+    expect(errorToast).not.toHaveBeenCalled()
+  })
+
+  it("restores failed queued cancels in state and sessionStorage with a deduplicated toast instead of detaching them", async () => {
+    const send = await socket()
+    dispatchRun("txt2img", { type: "submitted", jobIds: ["r1", "q1", "q2"] })
+    send({ type: "job.started", job_id: "r1", seq: 1 })
+
+    const deferred = new Map<string, { reject: (err: Error) => void }>()
+    vi.spyOn(api.jobs, "remove").mockImplementation(
+      (id) =>
+        new Promise<undefined>((_, reject) => {
+          deferred.set(id, { reject })
+        }),
+    )
+    const interrupt = vi.spyOn(api.jobs, "interrupt").mockResolvedValue(jobOf("r1", "interrupted"))
+    const errorToast = vi.spyOn(toast, "error")
+
+    dispatchRun("txt2img", { type: "interrupt" })
+    expect(interrupt).not.toHaveBeenCalled()
+
+    deferred.get("q1")!.reject(new ApiError(500, "boom"))
+    deferred.get("q2")!.reject(new ApiError(500, "boom"))
+
+    await vi.waitFor(() => expect(interrupt).toHaveBeenCalledWith("r1"))
+    expect(useRuns.getState().runs.txt2img.jobs).toEqual(["r1", "q1", "q2"])
+    expect(JSON.parse(sessionStorage.getItem(persistKey("txt2img"))!)).toMatchObject({ jobs: ["r1", "q1", "q2"] })
+    expect(errorToast).toHaveBeenCalledTimes(1)
+    expect(errorToast).toHaveBeenCalledWith("Could not cancel the job", { description: "The server ran into an error (500)." })
+
+    // When r1 finishes, interrupting clears and q1/q2 remain tracked so they are not silently detached.
+    send({ type: "job.completed", job_id: "r1", seq: 1, status: "interrupted", outputs: [] })
+    expect(useRuns.getState().runs.txt2img).toMatchObject({ jobs: ["q1", "q2"], interrupting: false })
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("queued")
+  })
 })

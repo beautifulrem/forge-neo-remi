@@ -210,8 +210,8 @@ describe("run machine", () => {
         { type: "interrupt" },
       ])
       expect(effects.slice(-2)).toEqual([
-        { type: "interrupt", jobId: "a", attempt: 1 },
         { type: "cancel", jobId: "b" },
+        { type: "interrupt", jobId: "a", attempt: 1 },
       ])
       expect(state.jobs).toEqual(["a"])
       expect(phaseOf(state)).toBe("interrupting")
@@ -425,6 +425,32 @@ describe("run machine", () => {
       expect(started.state.repeatLeft).toBe(2)
       const stopped = run([{ type: "stop-repeats" }, { type: "finished", jobId: "a", outcome: "completed" }], restart, started.state)
       expect(submits(stopped.effects)).toBe(0)
+    })
+
+    it.each(["submitted", "rejected", "running"] as const)("keeps a new forever loop when a local interrupt settles (%s)", (response) => {
+      const job = { type: "submitted", jobIds: ["old"] } as const
+      const before: RunEvent[] = [{ type: "generate" }]
+      if (response === "running") before.push(job, { type: "started", jobId: "old" })
+      const done = run([
+        ...before,
+        { type: "interrupt" },
+        { type: "forever", on: true },
+        response === "running" ? { type: "finished", jobId: "old", outcome: "interrupted" } : response === "rejected" ? { type: "rejected" } : job,
+      ])
+      expect(done.state).toMatchObject({ forever: true, pending: 1, dropPending: 0, jobs: [] })
+      expect(submits(done.effects)).toBe(2)
+      if (response === "submitted") expect(done.effects.at(-2)).toEqual({ type: "cancel", jobId: "old" })
+    })
+
+    it("stops repeats on an external interruption even if another tracked job finishes later", () => {
+      const { state, effects } = run([
+        { type: "generate", runs: 3 },
+        { type: "submitted", jobIds: ["a", "b"] },
+        { type: "finished", jobId: "a", outcome: "interrupted" },
+        { type: "finished", jobId: "b", outcome: "completed" },
+      ])
+      expect(state.repeatLeft).toBe(0)
+      expect(submits(effects)).toBe(1)
     })
 
     it("external interrupts stop forever and repeat loops without submitting again", () => {
