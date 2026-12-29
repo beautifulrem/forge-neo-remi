@@ -39,16 +39,19 @@ Copy the applicable section(s) into the PR description and attach real-checkpoin
 Required for every optimization PR: with the new option left at its default (off), output must be bitwise identical to the pre-change baseline.
 
 ```bash
-# Run this once on the previous revision, then on the candidate with the option disabled.
-# Use the same baseline plan, checkpoint, device, prompts, seeds and sampler settings.
-# Previous revision
-python tools/perf/bench_models.py parity-plan.json /tmp/parity-before
-# Candidate revision
-python tools/perf/bench_models.py parity-plan.json /tmp/parity-after
-python tools/perf/score_images.py same /tmp/parity-after --reference-out /tmp/parity-before --reference baseline --variants baseline
+# Use a fresh pair of folders for each GPU and revision pair. Keep the same shell open.
+parity_dir=$(mktemp -d) || exit 1
+# Omit the feature from request, options, arguments and variant environment in parity-plan.json.
+# Clear inherited overrides on both runs. For the adaptive CFG cache, use the following command.
+unset REMI_ADAPTIVE_CFG_CACHE
+# Run from the previous checkout.
+python tools/perf/bench_models.py parity-plan.json "$parity_dir/before"
+# Switch to the candidate checkout. Use the same plan, model, prompts, seeds and device.
+python tools/perf/bench_models.py parity-plan.json "$parity_dir/after"
+python tools/perf/score_images.py same "$parity_dir/after" --reference-out "$parity_dir/before" --reference baseline --variants baseline
 ```
 
-Use a variant named `baseline` in both plans. Verify that the prompt IDs and seeds cover the full plan in both output folders. The scorer requires matching, nonempty sets of filenames and records cross-run scores separately from within-run comparisons.
+Use `"variants": {"baseline": {}}` in the parity plan. An explicit off value would hide a change to the default. Reusing old result folders can skip generation entirely. Verify that the prompt IDs and seeds cover the full plan in both output folders. The scorer requires matching, nonempty sets of filenames and records cross-run scores separately from within-run comparisons.
 
 - [ ] Feature is **default-off** (disabled unless explicitly enabled by user setting, request parameter, or environment variable).
 - [ ] `max_abs_diff == 0` (worst across all pairs in `scores-same-cross-run.json`): `___`
@@ -169,7 +172,7 @@ Covers Roadmap P1 validation and the hires-fix CPU/PIL round-trip path in [`modu
 
 Covers [`backend/sampling/adaptive_cfg.py`](../backend/sampling/adaptive_cfg.py) (lines 1–40) on real CFG-guided checkpoints (`cfg_scale > 1`, e.g., Anima, SDXL, or Qwen-Image).
 
-1. Create a plan JSON. Each distinct environment starts a separate server group. Set the cache flag explicitly in both groups, including the baseline:
+1. For Section 1, copy the options, request, seeds and rounds below into `parity-plan.json` and use only `"variants": {"baseline": {}}`. For Section 2, use the following `adaptive-cfg-plan.json` with explicit off and on groups. Each distinct environment starts a separate server.
 
    ```json
    {
