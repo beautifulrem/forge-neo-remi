@@ -391,7 +391,7 @@ def test_bench_models_writes_and_reports_fp8_and_int8_telemetry(monkeypatch, tmp
             return True
 
         def request(self, method, path, body, timeout):
-            if path.endswith("options"):
+            if path.endswith(("options", "models/reload")):
                 return None
             time.sleep(0.001)
             fp8_mode = "dequant_bf16" if self.variant == "fp8_plain_off" else None
@@ -542,3 +542,20 @@ def test_checked_in_fp8_ab_plans_validate_and_separate_fast_fp8_server_groups(mo
     groups = bench.server_groups(plan)
     assert len(groups) == 6
     assert groups == [[name] for name in expected_variants]
+
+
+@pytest.mark.parametrize("reference", [True, False])
+@pytest.mark.parametrize("backend", ["unsupported", None])
+def test_int8_without_a_verified_backend_is_excluded_from_speedups(monkeypatch, tmp_path, reference, backend):
+    bench = _load_perf_module("bench_models", monkeypatch, tmp_path)
+    names = ["int8", "plain"] if reference else ["plain", "int8"]
+    plan = {"variants": {name: {"options": {"forge_unet_storage_dtype": "int8 (ConvRot)"}} if name == "int8" else {} for name in names}}
+    row = {"round": 0, "wall": 1.0, "stages": {}, "dit_steps": [0.2], "peak_mb": 42}
+    low_bit = dict(row, variant="int8")
+    if backend is not None:
+        low_bit["int8_backend"] = backend
+    report = bench.report(plan, [low_bit, dict(row, variant="plain")])
+    for line in report.splitlines():
+        if line.startswith("| int8 |") or (reference and line.startswith("| plain |")):
+            assert line.split("|")[4].strip() == "-"
+    assert "int8:unsupported" in report or "int8:unverified" in report
