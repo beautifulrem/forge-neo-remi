@@ -5,13 +5,16 @@
  * with "Generate forever" and the runs left of "Generate several times", so
  * a reload picks them up again and goes on (`restoreRuns`).
  */
+import { toast } from "sonner"
 import { create } from "zustand"
 import { clientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
-import { idempotencyKey } from "@/api/http"
+import { alreadyGone, idempotencyKey } from "@/api/http"
 import { keys, queryClient } from "@/api/queries"
 import type { FormTab, TabSchema } from "@/api/types"
 import { onWsEvent } from "@/api/ws"
+import { errorText } from "@/features/errors/error-text"
+import { t } from "@/i18n"
 import { notifyResults } from "./effects"
 import { answerLoopQueries } from "./loop-owner"
 import { noteUpscale } from "@/features/gallery/session-store"
@@ -83,23 +86,67 @@ export function dispatchRun(tab: GenerateTab, event: RunEvent) {
     useRuns.setState((s) => ({ runs: { ...s.runs, [tab]: after } }))
     if (after.jobs !== before.jobs || after.forever !== before.forever || after.repeatLeft !== before.repeatLeft) persist(tab, after)
   }
-  for (const effect of effects) perform(tab, effect)
+  performEffects(tab, effects)
 }
 
-function perform(tab: GenerateTab, effect: RunEffect) {
+function performEffects(tab: GenerateTab, effects: readonly RunEffect[]) {
+  let cancelReported = false
+  const reportCancel = () => {
+    if (cancelReported) return false
+    cancelReported = true
+    return true
+  }
+  const cancels = effects.filter((e): e is Extract<RunEffect, { type: "cancel" }> => e.type === "cancel")
+  const interrupts = effects.filter((e): e is Extract<RunEffect, { type: "interrupt" }> => e.type === "interrupt")
+  for (const effect of effects) {
+    if (effect.type !== "cancel" && effect.type !== "interrupt") void perform(tab, effect, reportCancel)
+  }
+  if (cancels.length > 0 && interrupts.length > 0) {
+    void Promise.all(cancels.map((effect) => perform(tab, effect, reportCancel))).then(() => {
+      for (const effect of interrupts) void perform(tab, effect, reportCancel)
+    })
+    return
+  }
+  for (const effect of cancels) void perform(tab, effect, reportCancel)
+  for (const effect of interrupts) void perform(tab, effect, reportCancel)
+}
+
+/** Optimistically removed jobs can finish before their DELETE answers. */
+const cancelling = new Set<string>()
+
+async function cancelJob(tab: GenerateTab, jobId: string, reportCancel: () => boolean): Promise<void> {
+  cancelling.add(jobId)
+  try {
+    await api.jobs.remove(jobId).catch(alreadyGone)
+  } catch (error) {
+    if (!cancelling.has(jobId)) return
+    dispatchRun(tab, { type: "cancel-failed", jobId })
+    if (reportCancel()) {
+      toast.error(t("Could not cancel the job"), {
+        description: errorText(error, { 409: t("The job changed meanwhile (it started or finished).") }),
+      })
+    }
+  } finally {
+    cancelling.delete(jobId)
+  }
+}
+
+function perform(tab: GenerateTab, effect: RunEffect, reportCancel: () => boolean): Promise<void> {
   switch (effect.type) {
     case "submit":
-      void submit(tab, effect.key ?? idempotencyKey(), effect.upscale)
-      return
+      return submit(tab, effect.key ?? idempotencyKey(), effect.upscale)
     case "interrupt":
-      void api.jobs.interrupt(effect.jobId).catch(() => {})
-      return
+      return api.jobs.interrupt(effect.jobId).then(
+        () => {},
+        () => {},
+      )
     case "skip":
-      void api.jobs.skip(effect.jobId).catch(() => {})
-      return
+      return api.jobs.skip(effect.jobId).then(
+        () => {},
+        () => {},
+      )
     case "cancel":
-      void api.jobs.remove(effect.jobId).catch(() => {})
-      return
+      return cancelJob(tab, effect.jobId, reportCancel)
   }
 }
 
@@ -145,7 +192,10 @@ function replayEarly(tab: GenerateTab, jobId: string) {
   if (!seen) return
   early.delete(jobId)
   if (seen.started) dispatchRun(tab, { type: "started", jobId })
-  if (seen.outcome) dispatchRun(tab, { type: "finished", jobId, outcome: seen.outcome })
+  if (seen.outcome) {
+    cancelling.delete(jobId)
+    dispatchRun(tab, { type: "finished", jobId, outcome: seen.outcome })
+  }
 }
 
 /** The form whose controller owns `jobId`, if any. */
@@ -166,6 +216,7 @@ const loopFinished = new Map<GenerateTab, string[]>()
 const LOOP_FINISHED_KEPT = 8
 
 function finished(jobId: string, outcome: (tab: GenerateTab | null) => JobOutcome) {
+  cancelling.delete(jobId)
   const tab = ownerOf(jobId)
   if (tab) {
     const run = useRuns.getState().runs[tab]
@@ -219,6 +270,7 @@ export function hasActiveRuns(): boolean {
 
 /** Tests: back to idle, nothing persisted. */
 export function resetRunControllers() {
+  cancelling.clear()
   early.clear()
   loopFinished.clear()
   useRuns.setState({ runs: { txt2img: IDLE, img2img: IDLE } })
