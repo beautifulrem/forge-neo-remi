@@ -218,8 +218,9 @@ def set_config(req: dict[str, Any], is_api=False, run_callbacks=True, save_confi
     from modules_forge import main_entry
 
     should_refresh_model_loading_params = False
+    rejected_keys = []
 
-    for k, v in req.items():
+    for k, v in list(req.items()):
         # ignore unchanged options
         if v == shared.opts.data.get(k):
             continue
@@ -239,7 +240,13 @@ def set_config(req: dict[str, Any], is_api=False, run_callbacks=True, save_confi
 
         # set all other options
         else:
-            shared.opts.set(k, v, is_api=is_api, run_callbacks=run_callbacks)
+            applied = shared.opts.set(k, v, is_api=is_api, run_callbacks=run_callbacks)
+            if not applied and shared.opts.data.get(k, shared.opts.get_default(k)) != v:
+                rejected_keys.append(k)
+
+    if isinstance(req, dict):
+        for k in rejected_keys:
+            req.pop(k, None)
 
     if should_refresh_model_loading_params:
         main_entry.refresh_model_loading_parameters(disable_log=disable_log)

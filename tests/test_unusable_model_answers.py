@@ -97,3 +97,170 @@ def test_v2_model_reload_answers_the_same_sentence(webui, tmp_path, monkeypatch)
     with server_app(tmp_path) as server:
         response = server.client.post("/api/v2/models/reload", json={"force": True})
     assert response.status_code == 422 and response.json()["detail"] == f"the model was not loaded: {REASON}"
+
+
+def _svdq_refusal(monkeypatch, kind: str):
+    import json
+    import sys
+    import types
+
+    import torch
+
+    from backend.loader import UnsupportedModelError, refuse_unusable_svdq
+
+    int4 = {"quantization_config": json.dumps({"method": "svdquant", "weight": {"dtype": "int4", "group_size": 64}})}
+    fp4 = {"quantization_config": json.dumps({"method": "svdquant", "weight": {"dtype": "fp4_e2m1_all", "group_size": 16}})}
+
+    if kind == "svdq-no-package":
+        import modules.launch_utils as launch_utils
+
+        monkeypatch.setattr(launch_utils, "_torch_version", lambda: ("2.14.0", "cu130"))
+        monkeypatch.setitem(sys.modules, "nunchaku", None)
+        monkeypatch.setitem(sys.modules, "nunchaku.utils", None)
+        with pytest.raises(UnsupportedModelError) as exc:
+            refuse_unusable_svdq("/models/svdq-int4_r32-z-image-turbo.safetensors", int4)
+        return exc.value
+
+    utils = types.ModuleType("nunchaku.utils")
+    utils.get_precision = lambda *a, **k: "fp4" if kind == "svdq-int4-flux-on-fp4" else "int4"
+    package = types.ModuleType("nunchaku")
+    package.utils = utils
+    monkeypatch.setitem(sys.modules, "nunchaku", package)
+    monkeypatch.setitem(sys.modules, "nunchaku.utils", utils)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: kind != "svdq-no-gpu")
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda *a: "RTX 5090" if kind == "svdq-int4-flux-on-fp4" else "NVIDIA L4")
+
+    if kind == "svdq-no-gpu":
+        with pytest.raises(UnsupportedModelError) as exc:
+            refuse_unusable_svdq("/models/svdq-int4_r32-z-image-turbo.safetensors", int4)
+        return exc.value
+    if kind == "svdq-fp4-gpu":
+        with pytest.raises(UnsupportedModelError) as exc:
+            refuse_unusable_svdq("/models/svdq-fp4_r32-z-image-turbo.safetensors", fp4)
+        return exc.value
+    with pytest.raises(UnsupportedModelError) as exc:
+        refuse_unusable_svdq("/models/svdq-int4_r32-flux.1-dev.safetensors", int4, flux_engine=True)
+    return exc.value
+
+
+def _loader_refusal(monkeypatch, tmp_path, kind: str):
+    import json
+
+    import torch
+
+    from backend import loader
+
+    if kind == "ming-image":
+        metadata = {"config": json.dumps({"transformer": {"image_model": "ming_image"}})}
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader.refuse_unsupported_layouts({"cap_embedder.1.weight": None}, "ming_image_0.2_design_bf16.safetensors", metadata)
+        return exc.value
+    if kind == "ming-image-dir":
+        root = tmp_path / "Ming-Image-0.2-Design"
+        (root / "transformer").mkdir(parents=True)
+        (root / "transformer" / "config.json").write_text(json.dumps({"alignment_padding_mode": "zero_masked"}), encoding="utf-8")
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader.refuse_unsupported_diffusers_dir(str(root))
+        return exc.value
+    if kind == "newbie-image":
+        sd = {
+            "model.diffusion_model.cap_embedder.0.weight": torch.empty(1, device="meta"),
+            "model.diffusion_model.noise_refiner.0.attention.k_norm.weight": torch.empty(1, device="meta"),
+            "model.diffusion_model.layers.0.attention.qkv.weight": torch.empty(1, device="meta"),
+            "model.diffusion_model.clip_text_pooled_proj.0.weight": torch.empty(1, device="meta"),
+            "model.diffusion_model.time_text_embed.1.weight": torch.empty(1, device="meta"),
+            "model.diffusion_model.cap_embedder.1.weight": torch.empty(2304, 2560, device="meta"),
+        }
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader.refuse_unsupported_layouts(sd, "newbie.safetensors")
+        return exc.value
+    if kind == "diffusers-pipeline":
+        folder = tmp_path / "Some-Model"
+        folder.mkdir(parents=True)
+        (folder / "model_index.json").write_text(json.dumps({"_class_name": "SomeUnknownPipeline"}), encoding="utf-8")
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader.refuse_unsupported_diffusers_dir(str(folder))
+        return exc.value
+    return _svdq_refusal(monkeypatch, kind)
+
+
+def test_unusable_model_preserves_sentence_and_defaults_for_plain_str():
+    from backend.loader import UnsupportedModelError
+    from remi.ui.errors import UnusableModel
+    from remi.ui.sentence import Sentence, error_fields
+
+    plain = UnusableModel("plain refusal")
+    assert plain.message == "plain refusal"
+    assert str(plain) == "plain refusal"
+    assert error_fields(plain.message) == {}
+
+    sent = Sentence("{{name}}: {{model}} checkpoints are not supported yet (see ROADMAP.md)", name="ming.safetensors", model="Ming-Image")
+    structured = UnsupportedModelError(sent)
+    assert structured.message is sent
+    assert str(structured) == "ming.safetensors: Ming-Image checkpoints are not supported yet (see ROADMAP.md)"
+    assert error_fields(structured.message) == {
+        "template": "{{name}}: {{model}} checkpoints are not supported yet (see ROADMAP.md)",
+        "params": {"name": "ming.safetensors", "model": "Ming-Image"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected_params"),
+    [
+        ("ming-image", {"name": "ming_image_0.2_design_bf16.safetensors", "model": "Ming-Image"}),
+        ("ming-image-dir", {"name": "Ming-Image-0.2-Design", "model": "Ming-Image"}),
+        ("newbie-image", {"name": "newbie.safetensors", "model": "NewBie-Image"}),
+        ("svdq-no-package", {"name": "svdq-int4_r32-z-image-turbo.safetensors", "hint": "relaunch with --nunchaku"}),
+        ("svdq-no-gpu", {"name": "svdq-int4_r32-z-image-turbo.safetensors"}),
+        ("svdq-fp4-gpu", {"name": "svdq-fp4_r32-z-image-turbo.safetensors", "gpu": "NVIDIA L4"}),
+        ("svdq-int4-flux-on-fp4", {"name": "svdq-int4_r32-flux.1-dev.safetensors", "gpu": "RTX 5090"}),
+        ("diffusers-pipeline", {"name": "Some-Model", "pipeline": "SomeUnknownPipeline"}),
+    ],
+)
+def test_422_model_load_refusals_emit_localized_error_fields(sdapi_client, webui, tmp_path, monkeypatch, kind, expected_params):
+    import json
+    import re
+    from pathlib import Path
+
+    from modules import sd_models
+    from modules.api import api
+
+    error = _loader_refusal(monkeypatch, tmp_path / kind, kind)
+    catalog = json.loads((Path(__file__).resolve().parents[1] / "localizations" / "zh_CN.json").read_text(encoding="utf-8"))
+
+    def raise_refusal(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(api, "process_images", raise_refusal)
+    sdapi_response = sdapi_client.post("/sdapi/v1/txt2img", json={"prompt": "a cat", "steps": 1, "width": 64, "height": 64})
+    assert sdapi_response.status_code == 422, sdapi_response.text
+
+    monkeypatch.setattr(sd_models, "forge_model_reload", raise_refusal)
+    with server_app(tmp_path / f"reload-{kind}") as server:
+        reload_response = server.client.post("/api/v2/models/reload", json={"force": True})
+    assert reload_response.status_code == 422, reload_response.text
+
+    for response in (sdapi_response, reload_response):
+        body = response.json()
+        assert body["detail"] == f"the model was not loaded: {error}"
+        assert isinstance(body.get("template"), str) and body["template"]
+        assert isinstance(body.get("params"), dict)
+        for key, value in expected_params.items():
+            assert body["params"][key] == value
+        translated = catalog.get(body["template"])
+        assert translated and translated.strip(), f"missing zh_CN.json key: {body['template']!r}"
+        assert sorted(re.findall(r"\{\{(\w+)\}\}", translated)) == sorted(re.findall(r"\{\{(\w+)\}\}", body["template"]))
+
+
+def test_obsolete_zimage_advice_keys_removed_from_zh_cn():
+    import json
+    from pathlib import Path
+
+    catalog = json.loads((Path(__file__).resolve().parents[1] / "localizations" / "zh_CN.json").read_text(encoding="utf-8"))
+    obsolete = (
+        "Z-Image Base detected with steps={{steps}}, cfg={{cfg}}: undistilled Z-Image Base typically needs ~25-40 steps and CFG 3.5-5.0 (or use Z-Image-Turbo for 8-step CFG 1.0).",
+        "Z-Image-Turbo detected with steps={{steps}}, cfg={{cfg}}: the 8-step distilled Turbo variant works best at ~8 steps with CFG 1.0.",
+        "Z-Image: reference images are attached while Z-Image Omni/Edit reference mode is disabled.",
+    )
+    for key in obsolete:
+        assert key not in catalog

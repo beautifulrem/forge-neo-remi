@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -77,6 +79,14 @@ def _pinned_versions() -> dict[str, str]:
     return pins
 
 
+def _load_webui_python_pins_module():
+    spec = importlib.util.spec_from_file_location("webui_python_pins", ROOT / "tools" / "webui_python_pins.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _read_upstream_crlf_manifest() -> list[str]:
     spec = importlib.util.spec_from_file_location("check_line_endings", ROOT / "tools" / "check_line_endings.py")
     assert spec is not None and spec.loader is not None
@@ -124,7 +134,7 @@ def test_changes_job_handles_push_pull_request_and_workflow_dispatch():
     base_expr = str(filter_step["with"].get("base", ""))
     assert "github.event_name == 'push'" in base_expr and "github.ref" in base_expr
 
-    for job_name in ("python", "webui"):
+    for job_name, output_name in (("python", "python"), ("webui", "webui"), ("webui-e2e", "webui")):
         job = jobs[job_name]
         needs = job["needs"]
         assert needs == "changes" or (isinstance(needs, list) and "changes" in needs)
@@ -133,33 +143,148 @@ def test_changes_job_handles_push_pull_request_and_workflow_dispatch():
         assert "!cancelled()" in condition
         assert "github.event_name == 'workflow_dispatch'" in condition
         assert "needs.changes.result == 'success'" in condition
-        assert f"needs.changes.outputs.{job_name} == 'true'" in condition
+        assert f"needs.changes.outputs.{output_name} == 'true'" in condition
 
 
 def test_webui_job_does_not_install_torch_or_full_backend_requirements():
     workflow = _load_workflow()
-    webui_steps = workflow["jobs"]["webui"]["steps"]
+    webui_job = workflow["jobs"]["webui"]
+    assert webui_job["runs-on"] == "ubuntu-latest"
+    webui_steps = webui_job["steps"]
 
     for step in webui_steps:
         run_cmd = str(step.get("run", ""))
         assert "torch" not in run_cmd, run_cmd
         assert "requirements.txt" not in run_cmd, run_cmd
         assert "requirements-dev.txt" not in run_cmd, run_cmd
-        if str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
+        assert "playwright" not in run_cmd, run_cmd
+        uses = str(step.get("uses", ""))
+        assert not uses.startswith("actions/cache@"), step
+        if uses.startswith("astral-sh/setup-uv@"):
             cache_glob = str(step.get("with", {}).get("cache-dependency-glob", ""))
-            assert "requirements.txt" not in cache_glob
-            assert "requirements-dev.txt" not in cache_glob
+            assert "requirements.txt" in cache_glob.splitlines()
+            assert "requirements-dev.txt" in cache_glob.splitlines()
 
     install_step = next(step for step in webui_steps if "uv pip install" in str(step.get("run", "")))
     install_cmd = str(install_step["run"])
+    assert "tools/webui_python_pins.py" in install_cmd, install_cmd
+    assert "-r " in install_cmd, install_cmd
+
+    helper = _load_webui_python_pins_module()
+    assert tuple(helper.MINIMAL_WEBUI_PACKAGES) == MINIMAL_WEBUI_PACKAGES
     pins = _pinned_versions()
-    for pkg in MINIMAL_WEBUI_PACKAGES:
-        expected = f"{pkg}=={pins[pkg.lower()]}"
-        assert expected in install_cmd, f"missing {expected!r} in {install_cmd!r}"
+    expected_pins = [f"{pkg}=={pins[pkg.lower()]}" for pkg in MINIMAL_WEBUI_PACKAGES]
+    resolved = helper.resolve_pins()
+    assert resolved == expected_pins
+    assert all("torch" not in pin.lower() for pin in resolved)
 
     checks_step = next(step for step in webui_steps if "tools/check.sh" in str(step.get("run", "")))
-    assert "tools/check.sh --only pnpm,i18n:spa,api-docs,perf,e2e" in str(checks_step["run"])
+    assert str(checks_step["run"]).strip() == "tools/check.sh --only pnpm,i18n:spa,api-docs,perf"
     assert checks_step["env"]["PYTHON"] == ".venv/bin/python"
+
+    upload_step = next(step for step in webui_steps if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
+    assert upload_step["if"] == "failure()"
+    assert upload_step["with"]["name"] == "webui-check-logs"
+
+
+def test_webui_e2e_job_shards_playwright_without_python_or_torch():
+    workflow = _load_workflow()
+    e2e_job = workflow["jobs"]["webui-e2e"]
+
+    assert e2e_job["runs-on"] == "ubuntu-latest"
+    strategy = e2e_job["strategy"]
+    assert strategy["fail-fast"] is False
+    assert strategy["matrix"]["shard"] == [1, 2, 3]
+
+    e2e_steps = e2e_job["steps"]
+    for step in e2e_steps:
+        run_cmd = str(step.get("run", ""))
+        uses = str(step.get("uses", ""))
+        assert "torch" not in run_cmd, run_cmd
+        assert "requirements.txt" not in run_cmd, run_cmd
+        assert "requirements-dev.txt" not in run_cmd, run_cmd
+        assert "uv venv" not in run_cmd, run_cmd
+        assert "uv pip install" not in run_cmd, run_cmd
+        assert not uses.startswith("astral-sh/setup-uv@"), step
+
+    node_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/setup-node@"))
+    assert node_step["with"]["cache"] == "pnpm"
+
+    cache_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/cache@"))
+    assert cache_step["with"]["path"] == "~/.cache/ms-playwright"
+
+    checks_step = next(step for step in e2e_steps if "tools/check.sh" in str(step.get("run", "")))
+    assert str(checks_step["run"]).strip() == "tools/check.sh --only e2e --e2e-shard ${{ matrix.shard }}/3"
+    assert checks_step["env"]["CI"] == "1"
+    assert "PYTHON" not in checks_step["env"]
+
+    upload_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
+    assert upload_step["if"] == "failure()"
+    assert upload_step["with"]["name"] == "webui-e2e-logs-shard-${{ matrix.shard }}"
+    assert upload_step["with"]["include-hidden-files"] is True
+    upload_path = str(upload_step["with"]["path"])
+    assert "remi-check" in upload_path
+    assert "webui/node_modules/.e2e-results" in upload_path
+    assert "webui/node_modules/.e2e-report" in upload_path
+
+
+def test_webui_python_pins_helper_cli_and_edge_cases(tmp_path: Path):
+    helper = _load_webui_python_pins_module()
+    pins = _pinned_versions()
+    expected_pins = [f"{pkg}=={pins[pkg.lower()]}" for pkg in MINIMAL_WEBUI_PACKAGES]
+
+    out_file = tmp_path / "webui-python-pins.txt"
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "webui_python_pins.py"), "--output", str(out_file)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert out_file.read_text(encoding="utf-8").splitlines() == expected_pins
+
+    # Updated requirements (e.g. Dependabot bumping starlette) are reflected automatically
+    req_main = tmp_path / "requirements.txt"
+    req_dev = tmp_path / "requirements-dev.txt"
+    req_main.write_text(
+        "Pillow==13.0.0\nfastapi==0.136.3\nstarlette==1.11.2\npydantic==2.10.6\npydantic-core==2.27.2\ntorch\n",
+        encoding="utf-8",
+    )
+    req_dev.write_text("httpx==0.28.1\npytest==9.1.1\nruff==0.17.0\n", encoding="utf-8")
+    updated = helper.resolve_pins(requirement_files=(req_main, req_dev))
+    assert "starlette==1.11.2" in updated
+    assert len(updated) == len(MINIMAL_WEBUI_PACKAGES)
+    assert all("torch" not in pin.lower() and "ruff" not in pin.lower() for pin in updated)
+
+    # Missing exact == pin (including non-== specifiers) fails fast
+    req_missing = tmp_path / "requirements-missing.txt"
+    req_missing.write_text(
+        "Pillow==13.0.0\nfastapi==0.136.3\nstarlette>=1.11.2\npydantic==2.10.6\npydantic-core==2.27.2\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="starlette"):
+        helper.resolve_pins(requirement_files=(req_missing, req_dev))
+
+    fail_proc = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "webui_python_pins.py"), "--requirements", str(req_missing), str(req_dev)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert fail_proc.returncode != 0
+    assert "starlette" in fail_proc.stderr
+
+    # A range or an environment-dependent pin is not an unconditional exact version.
+    for requirement in ("starlette==1.*", 'starlette==1.11.2; python_version < "3.10"', "starlette==1.11.2,!=1.11.2"):
+        req_missing.write_text(req_main.read_text(encoding="utf-8").replace("starlette==1.11.2", requirement), encoding="utf-8")
+        with pytest.raises(ValueError, match="starlette"):
+            helper.resolve_pins(requirement_files=(req_missing, req_dev))
+
+    # Conflicting exact == pins across files fail fast
+    req_conflict = tmp_path / "requirements-conflict.txt"
+    req_conflict.write_text("httpx==0.28.1\npytest==9.1.1\nstarlette==1.10.0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="conflicting"):
+        helper.resolve_pins(requirement_files=(req_main, req_conflict))
 
 
 @pytest.mark.parametrize(
@@ -187,7 +312,6 @@ def test_webui_job_does_not_install_torch_or_full_backend_requirements():
         ("docs/remi-webui/api.md", True, False),
         ("docker/Dockerfile", True, False),
         ("README.md", True, False),
-        ("requirements.txt", True, False),
         ("webui.sh", True, False),
         ("webui-user.sh", True, False),
         ("webui.bat", True, False),
@@ -218,6 +342,9 @@ def test_webui_job_does_not_install_torch_or_full_backend_requirements():
         ("webui/tools/shadcn-ui.LICENSE.txt", True, True),
         ("docs/remi-webui/frontend.md", True, True),
         ("tools/check.sh", True, True),
+        ("tools/webui_python_pins.py", True, True),
+        ("requirements.txt", True, True),
+        ("requirements-dev.txt", True, True),
         (".github/workflows/check.yml", True, True),
     ],
 )

@@ -6,7 +6,9 @@ test_remi_server_runtime.py."""
 
 from __future__ import annotations
 
+import errno
 import os
+import ssl
 import sys
 import types
 from types import SimpleNamespace
@@ -431,6 +433,289 @@ def test_start_server_gives_up_after_the_attempts(fake_servers, monkeypatch):
     with pytest.raises(RuntimeError):
         launch._start_server("app", "127.0.0.1", 7860, opts_for_start(), attempts=3)
     assert len(fake_servers.instances) == 3
+
+
+def test_validate_tls_options_skips_when_neither_flag_is_set(webui, monkeypatch, capsys):
+    from modules import initialize_util
+    from modules.shared_cmd_options import cmd_opts
+
+    monkeypatch.setattr(cmd_opts, "tls_keyfile", None, raising=False)
+    monkeypatch.setattr(cmd_opts, "tls_certfile", None, raising=False)
+    initialize_util.validate_tls_options()
+    assert "Running with TLS" not in capsys.readouterr().out
+
+
+def test_validate_tls_options_accepts_readable_files_and_symlinks(webui, tmp_path, monkeypatch, capsys):
+    from modules import initialize_util
+    from modules.shared_cmd_options import cmd_opts
+
+    key = tmp_path / "key.pem"
+    cert = tmp_path / "cert.pem"
+    key.write_text("key", encoding="utf-8")
+    cert.write_text("cert", encoding="utf-8")
+
+    monkeypatch.setattr(cmd_opts, "tls_keyfile", str(key), raising=False)
+    monkeypatch.setattr(cmd_opts, "tls_certfile", str(cert), raising=False)
+    initialize_util.validate_tls_options()
+    assert "Running with TLS" in capsys.readouterr().out
+
+    key_link = tmp_path / "key-link.pem"
+    cert_link = tmp_path / "cert-link.pem"
+    key_link.symlink_to(key)
+    cert_link.symlink_to(cert)
+    monkeypatch.setattr(cmd_opts, "tls_keyfile", str(key_link), raising=False)
+    monkeypatch.setattr(cmd_opts, "tls_certfile", str(cert_link), raising=False)
+    initialize_util.validate_tls_options()
+    assert "Running with TLS" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("keyfile_set", "certfile_set", "missing_flag"),
+    [(True, False, "--tls-certfile"), (False, True, "--tls-keyfile")],
+)
+def test_validate_tls_options_rejects_half_specified_flags(webui, tmp_path, monkeypatch, capsys, keyfile_set, certfile_set, missing_flag):
+    from modules import initialize_util
+    from modules.shared_cmd_options import cmd_opts
+
+    key = tmp_path / "key.pem"
+    cert = tmp_path / "cert.pem"
+    key.write_text("key", encoding="utf-8")
+    cert.write_text("cert", encoding="utf-8")
+
+    monkeypatch.setattr(cmd_opts, "tls_keyfile", str(key) if keyfile_set else None, raising=False)
+    monkeypatch.setattr(cmd_opts, "tls_certfile", str(cert) if certfile_set else None, raising=False)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        initialize_util.validate_tls_options()
+
+    message = str(exc_info.value)
+    assert "TLS startup validation" in message
+    assert missing_flag in message
+    assert "--tls-keyfile" in message and "--tls-certfile" in message
+    assert "plain HTTP" in message
+    assert "Running with TLS" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failing_flag", ["--tls-keyfile", "--tls-certfile"])
+def test_validate_tls_options_rejects_missing_paths(webui, tmp_path, monkeypatch, capsys, failing_flag):
+    from modules import initialize_util
+    from modules.shared_cmd_options import cmd_opts
+
+    valid = tmp_path / "valid.pem"
+    valid.write_text("pem", encoding="utf-8")
+    missing = tmp_path / "missing.pem"
+
+    monkeypatch.setattr(cmd_opts, "tls_keyfile", str(missing if failing_flag == "--tls-keyfile" else valid), raising=False)
+    monkeypatch.setattr(cmd_opts, "tls_certfile", str(missing if failing_flag == "--tls-certfile" else valid), raising=False)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        initialize_util.validate_tls_options()
+
+    message = str(exc_info.value)
+    assert "TLS startup validation" in message
+    assert failing_flag in message
+    assert "does not exist" in message
+    assert "plain HTTP" in message
+    assert "Running with TLS" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failing_flag", ["--tls-keyfile", "--tls-certfile"])
+def test_validate_tls_options_rejects_directory_paths(webui, tmp_path, monkeypatch, capsys, failing_flag):
+    from modules import initialize_util
+    from modules.shared_cmd_options import cmd_opts
+
+    valid = tmp_path / "valid.pem"
+    valid.write_text("pem", encoding="utf-8")
+    directory = tmp_path / "tls_dir"
+    directory.mkdir()
+
+    monkeypatch.setattr(cmd_opts, "tls_keyfile", str(directory if failing_flag == "--tls-keyfile" else valid), raising=False)
+    monkeypatch.setattr(cmd_opts, "tls_certfile", str(directory if failing_flag == "--tls-certfile" else valid), raising=False)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        initialize_util.validate_tls_options()
+
+    message = str(exc_info.value)
+    assert "TLS startup validation" in message
+    assert failing_flag in message
+    assert "directory" in message
+    assert "plain HTTP" in message
+    assert "Running with TLS" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failing_flag", ["--tls-keyfile", "--tls-certfile"])
+def test_validate_tls_options_rejects_unreadable_files(webui, tmp_path, monkeypatch, capsys, failing_flag):
+    from modules import initialize_util
+    from modules.shared_cmd_options import cmd_opts
+
+    key = tmp_path / "key.pem"
+    cert = tmp_path / "cert.pem"
+    key.write_text("key", encoding="utf-8")
+    cert.write_text("cert", encoding="utf-8")
+    unreadable = str(key if failing_flag == "--tls-keyfile" else cert)
+
+    real_access = os.access
+    monkeypatch.setattr(initialize_util.os, "access", lambda path, mode: False if str(path) == unreadable else real_access(path, mode))
+    monkeypatch.setattr(cmd_opts, "tls_keyfile", str(key), raising=False)
+    monkeypatch.setattr(cmd_opts, "tls_certfile", str(cert), raising=False)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        initialize_util.validate_tls_options()
+
+    message = str(exc_info.value)
+    assert "TLS startup validation" in message
+    assert failing_flag in message
+    assert "not readable" in message
+    assert "plain HTTP" in message
+    assert "Running with TLS" not in capsys.readouterr().out
+
+
+def test_server_thread_captures_and_propagates_startup_exception(monkeypatch):
+    root_cause = ssl.SSLError("PEM lib")
+
+    class FailingUvicornServer:
+        def __init__(self, config):
+            self.config = config
+            self.started = False
+            self.should_exit = False
+            self.force_exit = False
+
+        def run(self):
+            raise root_cause
+
+    fake_uvicorn = SimpleNamespace(Config=lambda *a, **kw: SimpleNamespace(), Server=FailingUvicornServer)
+    monkeypatch.setitem(sys.modules, "uvicorn", fake_uvicorn)
+
+    thread = launch.ServerThread("app", host="127.0.0.1", port=7860, ssl_keyfile="k.pem", ssl_certfile="c.pem")
+    with pytest.raises(RuntimeError, match=r"Failed to start server \(SSLError: .*PEM lib.*\)") as exc_info:
+        thread.start(timeout=2)
+    assert exc_info.value.__cause__ is root_cause
+
+
+def test_server_thread_exiting_without_exception_raises_generic_runtime_error(monkeypatch):
+    class SilentExitUvicornServer:
+        def __init__(self, config):
+            self.config = config
+            self.started = False
+            self.should_exit = False
+            self.force_exit = False
+
+        def run(self):
+            return
+
+    fake_uvicorn = SimpleNamespace(Config=lambda *a, **kw: SimpleNamespace(), Server=SilentExitUvicornServer)
+    monkeypatch.setitem(sys.modules, "uvicorn", fake_uvicorn)
+
+    thread = launch.ServerThread("app", host="127.0.0.1", port=7860)
+    with pytest.raises(RuntimeError, match="the server failed to start"):
+        thread.start(timeout=2)
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        FileNotFoundError("missing.pem"),
+        IsADirectoryError("/tmp/tls_dir"),
+        PermissionError("permission denied"),
+        ssl.SSLError("PEM lib"),
+        AssertionError("invalid config"),
+        ValueError("invalid value"),
+    ],
+)
+def test_start_server_fails_immediately_on_deterministic_errors(monkeypatch, cause):
+    instances = []
+    sleeps = []
+
+    class DeterministicFailServerThread:
+        def __init__(self, app, **kwargs):
+            self.stops = []
+            instances.append(self)
+
+        def start(self, timeout=60):
+            raise RuntimeError(f"Failed to start server ({type(cause).__name__}: {cause})") from cause
+
+        def stop(self, timeout=None):
+            self.stops.append(timeout)
+            return True
+
+    monkeypatch.setattr(launch, "ServerThread", DeterministicFailServerThread)
+    monkeypatch.setattr(launch, "wait_port_free", lambda host, port: True)
+    monkeypatch.setattr(launch.time, "sleep", sleeps.append)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        launch._start_server("app", "127.0.0.1", 7860, opts_for_start(), attempts=3)
+    assert exc_info.value.__cause__ is cause
+    assert len(instances) == 1
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(
+    "failure_factory",
+    [
+        lambda: TimeoutError("the server did not start in time"),
+        lambda: RuntimeError("Failed to start server (OSError: in use)").__class__("Failed to start server (OSError: in use)"),
+    ],
+)
+def test_start_server_retries_on_transient_errors(monkeypatch, failure_factory):
+    instances = []
+    sleeps = []
+
+    class TransientFailServerThread:
+        def __init__(self, app, **kwargs):
+            self.stops = []
+            self.started = False
+            instances.append(self)
+
+        def start(self, timeout=60):
+            if len(instances) == 1:
+                exc = failure_factory()
+                if isinstance(exc, RuntimeError):
+                    raise exc from OSError(errno.EADDRINUSE, "Address already in use")
+                raise exc
+            self.started = True
+
+        def stop(self, timeout=None):
+            self.stops.append(timeout)
+            return True
+
+    monkeypatch.setattr(launch, "ServerThread", TransientFailServerThread)
+    monkeypatch.setattr(launch, "wait_port_free", lambda host, port: True)
+    monkeypatch.setattr(launch.time, "sleep", sleeps.append)
+
+    server = launch._start_server("app", "127.0.0.1", 7860, opts_for_start(), attempts=3)
+    assert server is instances[1] and server.started
+    assert len(instances) == 2
+    assert instances[0].stops == [5]
+    assert sleeps == [2]
+
+
+def test_start_server_retries_on_windows_eaddrinuse(monkeypatch):
+    instances = []
+    sleeps = []
+
+    class WinBusyServerThread:
+        def __init__(self, app, **kwargs):
+            self.stops = []
+            self.started = False
+            instances.append(self)
+
+        def start(self, timeout=60):
+            if len(instances) == 1:
+                raise RuntimeError("Failed to start server (OSError: in use)") from OSError(10048, "WSAEADDRINUSE")
+            self.started = True
+
+        def stop(self, timeout=None):
+            self.stops.append(timeout)
+            return True
+
+    monkeypatch.setattr(launch, "ServerThread", WinBusyServerThread)
+    monkeypatch.setattr(launch, "wait_port_free", lambda host, port: True)
+    monkeypatch.setattr(launch.time, "sleep", sleeps.append)
+
+    server = launch._start_server("app", "127.0.0.1", 7860, opts_for_start(), attempts=3)
+    assert server is instances[1] and server.started
+    assert len(instances) == 2
+    assert sleeps == [2]
 
 
 # endregion

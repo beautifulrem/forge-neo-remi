@@ -134,6 +134,116 @@ describe("Checkbox, Switch, and RadioGroup", () => {
     expect(onSwitch).toHaveBeenCalledTimes(1)
   })
 
+  it("manages controlled and uncontrolled toggle state with data-checked and data-unchecked on Checkbox and Switch", () => {
+    const onCheckChange = vi.fn()
+    const onSwitchChange = vi.fn()
+    const { rerender } = render(
+      <>
+        <Checkbox aria-label="Uncontrolled Box" />
+        <Switch aria-label="Uncontrolled Switch" defaultChecked />
+        <Checkbox aria-label="Controlled Box" checked={false} onCheckedChange={onCheckChange} />
+        <Switch aria-label="Controlled Switch" checked={true} onCheckedChange={onSwitchChange} />
+      </>,
+    )
+
+    const uncontrolledBox = screen.getByRole("checkbox", { name: "Uncontrolled Box" })
+    expect(uncontrolledBox).toHaveAttribute("data-unchecked", "")
+    expect(uncontrolledBox).not.toHaveAttribute("data-checked")
+    fireEvent.click(uncontrolledBox)
+    expect(uncontrolledBox).toBeChecked()
+    expect(uncontrolledBox).toHaveAttribute("data-checked", "")
+    expect(uncontrolledBox).not.toHaveAttribute("data-unchecked")
+
+    const uncontrolledSwitch = screen.getByRole("switch", { name: "Uncontrolled Switch" })
+    expect(uncontrolledSwitch).toHaveAttribute("data-checked", "")
+    expect(uncontrolledSwitch).not.toHaveAttribute("data-unchecked")
+    fireEvent.click(uncontrolledSwitch)
+    expect(uncontrolledSwitch).not.toBeChecked()
+    expect(uncontrolledSwitch).toHaveAttribute("data-unchecked", "")
+    expect(uncontrolledSwitch).not.toHaveAttribute("data-checked")
+
+    const controlledBox = screen.getByRole("checkbox", { name: "Controlled Box" })
+    expect(controlledBox).toHaveAttribute("data-unchecked", "")
+    expect(controlledBox).not.toHaveAttribute("data-checked")
+    fireEvent.click(controlledBox)
+    expect(onCheckChange).toHaveBeenCalledWith(true)
+    expect(controlledBox).not.toBeChecked()
+    expect(controlledBox).toHaveAttribute("data-unchecked", "")
+
+    const controlledSwitch = screen.getByRole("switch", { name: "Controlled Switch" })
+    expect(controlledSwitch).toHaveAttribute("data-checked", "")
+    expect(controlledSwitch).not.toHaveAttribute("data-unchecked")
+    fireEvent.click(controlledSwitch)
+    expect(onSwitchChange).toHaveBeenCalledWith(false)
+    expect(controlledSwitch).toBeChecked()
+    expect(controlledSwitch).toHaveAttribute("data-checked", "")
+
+    rerender(
+      <>
+        <Checkbox aria-label="Uncontrolled Box" />
+        <Switch aria-label="Uncontrolled Switch" defaultChecked />
+        <Checkbox aria-label="Controlled Box" checked={true} onCheckedChange={onCheckChange} />
+        <Switch aria-label="Controlled Switch" checked={false} onCheckedChange={onSwitchChange} />
+      </>,
+    )
+    expect(controlledBox).toBeChecked()
+    expect(controlledBox).toHaveAttribute("data-checked", "")
+    expect(controlledBox).not.toHaveAttribute("data-unchecked")
+    expect(controlledSwitch).not.toBeChecked()
+    expect(controlledSwitch).toHaveAttribute("data-unchecked", "")
+    expect(controlledSwitch).not.toHaveAttribute("data-checked")
+  })
+
+  it("runs caller onClick before toggling, cancels on preventDefault(), and guards disabled on Checkbox and Switch", () => {
+    const onBoxChange = vi.fn()
+    const onSwitchChange = vi.fn()
+    const onBoxPreventedClick = vi.fn((event: React.MouseEvent<HTMLButtonElement>) => event.preventDefault())
+    const onSwitchPreventedClick = vi.fn((event: React.MouseEvent<HTMLButtonElement>) => event.preventDefault())
+    const onDisabledBoxChange = vi.fn()
+    const onDisabledSwitchChange = vi.fn()
+
+    render(
+      <>
+        <Checkbox aria-label="Guarded Box" onClick={onBoxPreventedClick} onCheckedChange={onBoxChange} />
+        <Switch aria-label="Guarded Switch" defaultChecked onClick={onSwitchPreventedClick} onCheckedChange={onSwitchChange} />
+        <Checkbox aria-label="Disabled Box" disabled onCheckedChange={onDisabledBoxChange} />
+        <Switch aria-label="Disabled Switch" disabled defaultChecked onCheckedChange={onDisabledSwitchChange} />
+      </>,
+    )
+
+    const guardedBox = screen.getByRole("checkbox", { name: "Guarded Box" })
+    fireEvent.click(guardedBox)
+    expect(onBoxPreventedClick).toHaveBeenCalledTimes(1)
+    expect(onBoxChange).not.toHaveBeenCalled()
+    expect(guardedBox).not.toBeChecked()
+    expect(guardedBox).toHaveAttribute("data-unchecked", "")
+
+    const guardedSwitch = screen.getByRole("switch", { name: "Guarded Switch" })
+    fireEvent.click(guardedSwitch)
+    expect(onSwitchPreventedClick).toHaveBeenCalledTimes(1)
+    expect(onSwitchChange).not.toHaveBeenCalled()
+    expect(guardedSwitch).toBeChecked()
+    expect(guardedSwitch).toHaveAttribute("data-checked", "")
+
+    const disabledBox = screen.getByRole("checkbox", { name: "Disabled Box" })
+    expect(disabledBox).toBeDisabled()
+    expect(disabledBox).toHaveAttribute("aria-disabled", "true")
+    expect(disabledBox).toHaveAttribute("data-disabled", "")
+    expect(disabledBox).toHaveAttribute("data-unchecked", "")
+    fireEvent.click(disabledBox)
+    expect(onDisabledBoxChange).not.toHaveBeenCalled()
+    expect(disabledBox).not.toBeChecked()
+
+    const disabledSwitch = screen.getByRole("switch", { name: "Disabled Switch" })
+    expect(disabledSwitch).toBeDisabled()
+    expect(disabledSwitch).toHaveAttribute("aria-disabled", "true")
+    expect(disabledSwitch).toHaveAttribute("data-disabled", "")
+    expect(disabledSwitch).toHaveAttribute("data-checked", "")
+    fireEvent.click(disabledSwitch)
+    expect(onDisabledSwitchChange).not.toHaveBeenCalled()
+    expect(disabledSwitch).toBeChecked()
+  })
+
   it("keeps the first enabled radio tabbable when unselected or unmatched", () => {
     const onChange = vi.fn()
     const { rerender } = render(

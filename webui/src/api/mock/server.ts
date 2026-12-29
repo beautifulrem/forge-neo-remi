@@ -24,7 +24,7 @@ type Values = Record<string, unknown>
 const jobs: Job[] = []
 let seq = 0
 let uploadSeq = 0
-let running: { id: string; cancel: () => void; skip: () => void } | null = null
+let running: { id: string; cancel: (status?: "interrupted" | "cancelled") => void; skip: () => void } | null = null
 const queue: { job: Job; request: JobRequest }[] = []
 const requests = new Map<string, JobRequest>()
 const keyedAnswers = new Map<string, ReturnType<typeof enqueueAll>>()
@@ -264,10 +264,37 @@ const requireJobRequest = (id: string | undefined) => {
   return r
 }
 
+function buildOutputs(job: Job, request: JobRequest, made: number, count: number, hue: number) {
+  const sv = Number(request.scripts.seed?.seed ?? -1)
+  const s = sv === -1 ? Math.floor(Math.random() * 2 ** 32) : sv
+  const outputs: JobOutput[] = Array.from({ length: made * count }, (_, i) => ({
+    id: `mock-${job.seq}-${i}-${(hue + i * 40) % 360}`,
+    kind: "image",
+    ...outputSize(request),
+    infotext: request.tab === "extras" ? extrasInfotext(request) : infotext(request, s + i),
+  }))
+  const text = outputs[0]?.infotext ?? null
+  for (const o of outputs) imageSizes.set(o.id, { width: o.width ?? 0, height: o.height ?? 0 })
+  if (outputs.length) addLibraryOutputs(outputs, job)
+  return { outputs, text }
+}
+
+function cancelQueuedJob(job: Job) {
+  job.status = "cancelled"
+  job.finished_at = new Date().toISOString()
+  broadcast({ type: "job.failed", job_id: job.id, seq: job.seq, tab: job.tab, status: "cancelled", error: "Cancelled" })
+}
+
 async function runJob(job: Job, request: JobRequest) {
-  let cancelled = false
+  let stopStatus: "interrupted" | "cancelled" | null = null
   let skipped = false
-  running = { id: job.id, cancel: () => (cancelled = true), skip: () => (skipped = true) }
+  running = {
+    id: job.id,
+    cancel: (status = "interrupted") => {
+      if (stopStatus !== "cancelled") stopStatus = status
+    },
+    skip: () => { skipped = true },
+  }
   job.status = "running"
   job.started_at = new Date().toISOString()
   const steps = request.tab === "extras" ? 5 : Math.min(Number(request.scripts.sampler?.steps ?? 20), 60)
@@ -279,41 +306,36 @@ async function runJob(job: Job, request: JobRequest) {
   await loadPendingModel()
 
   let made = 0
-  // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- interrupt handler sets `cancelled`
-  for (let batch = 0; batch < batches && !cancelled; batch++) {
+  // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- interrupt/cancel handler sets `stopStatus`
+  for (let batch = 0; batch < batches && !stopStatus; batch++) {
     skipped = false
-    // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- skip/interrupt handlers flip flags
-    for (let step = 1; step <= steps && !cancelled && !skipped; step++) {
+    // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- skip/interrupt/cancel handlers flip flags
+    for (let step = 1; step <= steps && !stopStatus && !skipped; step++) {
       await delay(90)
+      if (stopStatus || skipped) break
       const eta = ((steps - step) * 90 + (batches - batch - 1) * steps * 90) / 1000
       job.progress = { step, steps, eta, job_no: batch, job_count: batches }
       broadcast({ type: "job.progress", job_id: job.id, seq: job.seq, step, steps, eta, job_no: batch, job_count: batches })
       if (step % 3 === 0 || step === steps) {
         const frame = await previewFrame(job.seq ?? 0, step, steps, hue)
+        if (stopStatus || skipped) break
         if (frame) broadcastBinary(frame)
       }
     }
-    if (!cancelled) made++
+    if (!stopStatus) made++
   }
 
   running = null
   job.finished_at = new Date().toISOString()
-  if (cancelled) {
-    job.status = "interrupted"
-    broadcast({ type: "job.completed", job_id: job.id, seq: job.seq, tab: job.tab, status: "interrupted", outputs: [] })
+  const { outputs, text } = made > 0 ? buildOutputs(job, request, made, count, hue) : { outputs: [] as JobOutput[], text: null }
+  if (request.tab !== "extras" && text) lastInfotext = text
+  job.outputs = outputs
+  if (text) job.infotext = text
+  if (stopStatus) {
+    job.status = stopStatus
+    broadcast({ type: "job.completed", job_id: job.id, seq: job.seq, tab: job.tab, status: stopStatus, outputs, ...(text ? { infotext: text } : {}) })
   } else {
-    const sv = Number(request.scripts.seed?.seed ?? -1)
-    const s = sv === -1 ? Math.floor(Math.random() * 2 ** 32) : sv
-    const outputs: JobOutput[] = Array.from({ length: made * count }, (_, i) => ({
-      id: `mock-${job.seq}-${i}-${(hue + i * 40) % 360}`, kind: "image", ...outputSize(request),
-      infotext: request.tab === "extras" ? extrasInfotext(request) : infotext(request, s + i),
-    }))
-    const text = outputs[0]?.infotext ?? (request.tab === "extras" ? extrasInfotext(request) : infotext(request, s))
-    for (const o of outputs) imageSizes.set(o.id, { width: o.width ?? 0, height: o.height ?? 0 })
-    addLibraryOutputs(outputs, job)
-    if (request.tab !== "extras") lastInfotext = text
     job.status = "completed"
-    job.outputs = outputs
     const missing = missingLoras(String(request.core.prompt ?? ""))
     job.warnings = missing.length ? [{ message: "{{note}}", values: { note: `LoRA not found or failed to load: ${missing.join(", ")}` } }] : []
     broadcast({ type: "job.completed", job_id: job.id, seq: job.seq, tab: job.tab, status: "completed", outputs, infotext: text, warnings: job.warnings })
@@ -414,6 +436,7 @@ const routes: MockRoute[] = [
   route("GET", /^\/schema\/(txt2img|img2img|extras)$/, ({ params: [t] }) => (t === "extras" ? extrasSchema : tabSchema(t as "txt2img" | "img2img"))),
   route("GET", "/pages/toolbox", () => toolboxPage),
   route("GET", "/models", () => models),
+  route("POST", "/models/refresh", () => ({ ok: true })),
   route("GET", /^\/i18n\/([\w-]+)$/, ({ params: [loc] }) => (loc === "zh_CN" ? serverCatalogZh : {})),
   route("POST", "/prompt/tokens", async ({ body }) => (await delay(60), countTokens(body as TokenCountRequest))),
   route("POST", "/infotext/parse", ({ body }) => parseInfotextMock(String((body as { text?: unknown }).text ?? ""), (body as { tab?: FormTab }).tab)),
@@ -471,11 +494,7 @@ const routes: MockRoute[] = [
   route("POST", "/interrupt", ({ body }) => {
     for (const j of jobs) j.forever = false
     if ((body as { clear_queue?: boolean } | undefined)?.clear_queue) {
-      for (const { job } of queue.splice(0)) {
-        job.status = "cancelled"
-        job.finished_at = new Date().toISOString()
-        broadcast({ type: "job.failed", job_id: job.id, seq: job.seq, tab: job.tab, status: "cancelled", error: "Cancelled" })
-      }
+      for (const { job } of queue.splice(0)) cancelQueuedJob(job)
     }
     running?.cancel()
     return broadcastQueue()
@@ -524,14 +543,34 @@ const routes: MockRoute[] = [
     return { ...job, core, scripts, layout_hash: "mock", schema_version: 1 }
   }),
   route("POST", "/outputs/save", ({ body }) => ({ saved: (body as { ids: string[] }).ids.map((id) => `${id}.png`), zip: null })),
-  route("POST", /^\/jobs\/([^/]+)\/(interrupt|skip)$/, ({ params: [id, act] }) => {
-    if (running && running.id === id) (act === "skip" ? running.skip : running.cancel)()
+  route("POST", "/jobs/:id/interrupt", ({ params: [id] }) => {
+    const job = requireJob(id)
+    if (running?.id === job.id) {
+      running.cancel("interrupted")
+    } else if (job.status === "queued") {
+      const q = queue.findIndex((e) => e.job.id === job.id)
+      if (q >= 0) queue.splice(q, 1)
+      cancelQueuedJob(job)
+      broadcastQueue()
+    }
+    return job
+  }),
+  route("POST", "/jobs/:id/skip", ({ params: [id] }) => {
+    const job = requireJob(id)
+    if (running?.id !== job.id) throw refused(409, "the job is not running")
+    running.skip()
     return undefined
   }),
   route("DELETE", "/jobs/:id", ({ params: [id] }) => {
-    const idx = jobs.findIndex((j) => j.id === id)
-    if (idx >= 0 && jobs[idx]?.status !== "running") jobs.splice(idx, 1)
-    const q = queue.findIndex((e) => e.job.id === id)
+    const job = requireJob(id)
+    if (running?.id === job.id) {
+      running.cancel("cancelled")
+      return undefined
+    }
+    const idx = jobs.findIndex((j) => j.id === job.id)
+    if (idx >= 0) jobs.splice(idx, 1)
+    requests.delete(job.id)
+    const q = queue.findIndex((e) => e.job.id === job.id)
     if (q >= 0) queue.splice(q, 1)
     broadcastQueue()
     return undefined

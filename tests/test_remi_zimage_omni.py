@@ -593,7 +593,11 @@ def test_siglip_features_match_zimage_omni_pipeline(tmp_path, monkeypatch):
 
 def test_the_reference_option_keys_the_conditioning_cache(monkeypatch):
     """An override that skips the onchange (API ``override_settings``, X/Y/Z) still re-encodes an Omni prompt."""
+    from backend.nn.model_capabilities import CONDITIONING_SETTINGS, conditioning_settings
     from remi.testing import webui_state
+
+    assert CONDITIONING_SETTINGS["zit"] == ("zimage_do_reference",)
+    assert conditioning_settings("z-image", lambda k: f"v:{k}") == (("zimage_do_reference", "v:zimage_do_reference"),)
 
     with webui_state() as state:
         from modules import processing
