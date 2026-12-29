@@ -64,8 +64,9 @@ export function RecipeManager() {
   const [deleting, setDeleting] = useState<Recipe | null>(null)
 
   const isCapture = dialog?.kind === "capture"
-  const draft = isCapture ? captureDraft : editDraft
-  const patchDraft = (patch: Partial<RecipeDraft>) => (isCapture ? setCaptureDraft : setEditDraft)((prev) => ({ ...prev, ...patch }))
+  // An untouched capture follows the active preset. The first edit freezes its defaults.
+  const draft = isCapture ? (captureDraft === EMPTY_DRAFT ? { ...EMPTY_DRAFT, modelFamily: defaultCaptureFamily } : captureDraft) : editDraft
+  const patchDraft = (patch: Partial<RecipeDraft>) => (isCapture ? setCaptureDraft : setEditDraft)({ ...draft, ...patch })
 
   const q = useDeferredValue(search.trim())
   const filtered = q !== "" || family !== ""
@@ -174,7 +175,6 @@ export function RecipeManager() {
             variant="secondary"
             className="h-7 gap-1.5 px-3 text-xs font-medium"
             onClick={() => {
-              setCaptureDraft((prev) => (prev === EMPTY_DRAFT ? { ...EMPTY_DRAFT, modelFamily: defaultCaptureFamily } : prev))
               setDialog({ kind: "capture" })
               readForm(captureTab)
             }}

@@ -603,6 +603,7 @@ describe("Recipes capture and manager UI", () => {
       { ...SAMPLE_RECIPE, id: "r-zit", name: "Z-Image Fast", model_family: "zit" },
       { ...SAMPLE_RECIPE, id: "r-qwen", name: "Qwen Setup", model_family: "qwen21" },
       { ...SAMPLE_RECIPE, id: "r-custom", name: "Custom Arch", model_family: "custom-dit" },
+      { ...SAMPLE_RECIPE, id: "r-inherited", name: "Legacy Arch", model_family: "constructor" },
     ]
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ items, total: items.length }))
 
@@ -622,6 +623,31 @@ describe("Recipes capture and manager UI", () => {
     expect(rowFor("Qwen Setup")).toHaveTextContent("Qwen-Image 2.1")
     expect(rowFor("Qwen Setup")).not.toHaveTextContent("qwen21")
     expect(rowFor("Custom Arch")).toHaveTextContent("custom-dit")
+    expect(rowFor("Legacy Arch")).toHaveTextContent("constructor")
+  })
+
+  it("updates the default for an untouched capture and keeps a draft once edited", async () => {
+    const user = userEvent.setup()
+    const preset = (forge_preset: string) => queryClient.setQueryData(keys.app, { options: { forge_preset } })
+    preset("xl")
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ items: [], total: 0 }))
+    render(<QueryClientProvider client={queryClient}><RecipeManager /></QueryClientProvider>)
+    const open = async () => {
+      await user.click(await screen.findByRole("button", { name: "Capture from form" }))
+      return within(await screen.findByRole("dialog", { name: "Capture recipe" }))
+    }
+    const first = await open()
+    expect(first.getByRole("combobox", { name: "Model family" })).toHaveTextContent("SDXL")
+    await user.click(first.getByRole("button", { name: "Cancel" }))
+    act(() => { preset("klein") })
+    const second = await open()
+    expect(second.getByRole("combobox", { name: "Model family" })).toHaveTextContent("Flux.2")
+    fireEvent.change(second.getByRole("textbox", { name: "Recipe name" }), { target: { value: "My draft" } })
+    await user.click(second.getByRole("button", { name: "Cancel" }))
+    act(() => { preset("xl") })
+    const third = await open()
+    expect(third.getByRole("textbox", { name: "Recipe name" })).toHaveValue("My draft")
+    expect(third.getByRole("combobox", { name: "Model family" })).toHaveTextContent("Flux.2")
   })
 
   it("prefills Capture with the active forge_preset and sends null when switched to Any family", async () => {
