@@ -232,11 +232,16 @@ def _official(variant: str, dtype=torch.bfloat16, noise=0.0) -> torch.Tensor:
         ({"sd": _sd(), "path": "z_image_turbo_bf16.safetensors"}, "turbo"),
         ({"sd": _sd(), "path": "moodyZIT_v3.safetensors"}, "turbo"),
         ({"sd": _sd(), "path": "zimage-base-finetune.safetensors"}, "base"),
-        ({"sd": _sd(), "path": "z-image-edit-preview.safetensors"}, "edit"),
+        ({"sd": _sd(), "path": "z-image-edit-preview.safetensors"}, zv.UNKNOWN),  # filename alone cannot claim edit without SigLIP or metadata
+        ({"sd": _sd(), "path": "z-image-omni-preview.safetensors"}, zv.UNKNOWN),
+        ({"sd": _sd(x_pad=_official("base")), "path": "z-image-edit-preview.safetensors"}, "base"),  # x_pad_token still identifies Base
+        ({"sd": _sd(), "path": "x.safetensors", "metadata": {"zimage_variant": "omni"}}, "omni"),  # explicit metadata allowed
+        ({"sd": _sd(), "path": "x.safetensors", "metadata": {"zimage_variant": "edit"}}, "edit"),
         ({"sd": _sd(x_pad=_official("base")), "path": "z_image_bf16.safetensors"}, "base"),  # Comfy-Org/Z-Image's name
         ({"sd": _sd(x_pad=_official("turbo", torch.float32, 0.002)), "path": "mymix_v2.safetensors"}, "turbo"),
-        ({"sd": _sd(x_pad=torch.randn(1, 3840)), "path": "mymix_v2.safetensors"}, zv.DEFAULT_VARIANT),
-        ({"sd": _sd(), "path": "mymix_v2.safetensors"}, zv.DEFAULT_VARIANT),
+        ({"sd": _sd(x_pad=torch.zeros(1, 3840, dtype=torch.int8)), "path": "mymix_v2.safetensors"}, zv.UNKNOWN),  # quantized/non-float x_pad_token
+        ({"sd": _sd(x_pad=torch.randn(1, 3840)), "path": "mymix_v2.safetensors"}, zv.UNKNOWN),
+        ({"sd": _sd(), "path": "mymix_v2.safetensors"}, zv.UNKNOWN),
     ],
 )
 def test_detect_variant_single_files(kwargs, expected):
@@ -348,9 +353,11 @@ class _Negative(list):
     is_negative_prompt = True
 
 
-@pytest.mark.parametrize("variant", ["turbo", "base"])
+@pytest.mark.parametrize("variant", ["turbo", "base", "unknown"])
 def test_turbo_and_base_never_take_references(variant, monkeypatch):
     eng, calls = _engine(variant, monkeypatch)
+    if variant == "unknown":
+        assert eng.zimage_variant == "unknown" and eng.is_zimage_turbo is False and eng.is_zimage_omni is False
     dynamic_args.zimage_omni = variant in zv.REFERENCE_VARIANTS
     assert dynamic_args.can_reference() is False  # Image Stitch attaches nothing
     image = torch.rand(1, 3, 64, 64) * 2 - 1
@@ -463,6 +470,8 @@ def test_advice_follows_the_detected_variant():
     assert any("Enable Reference is off" in n for n in zimage_workflow_advice(_p("edit", 50, 4.0, refs=1), opts=opts_off))
     assert any("SigLIP2" in n for n in zimage_workflow_advice(_p("omni", 50, 4.0, siglip=False), opts=SimpleNamespace(zimage_do_reference=True)))
     assert not any("reference" in n.lower() for n in zimage_workflow_advice(_p("base", 30, 4.0, refs=1), opts=opts_off))
+    assert zimage_workflow_advice(_p("unknown", 30, 4.0)) == []
+    assert zimage_workflow_advice(_p("unknown", 8, 1.0)) == []
 
 
 def test_structured_advice_patch_applies_variant_sampling():
