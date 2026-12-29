@@ -275,7 +275,9 @@ export function useUploader() {
         pendingBatches.delete(batch)
         const { byId } = useUploads.getState()
         const released = [...batch].flatMap(([id, owner]) => (owner && byId[id] === owner ? [id] : []))
-        sweep(released)
+        if (released.length > 0) sweep(released)
+        // A failed batch may have had no successful upload to sweep expired previews.
+        sweep()
       }, 0)
     }
   }

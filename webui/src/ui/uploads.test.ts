@@ -168,6 +168,21 @@ describe("upload previews", () => {
     }
   })
 
+  it("sweeps stale unreferenced previews after a failed batch", async () => {
+    const revoked = mockUploads()
+    const old = await uploadFile(image())
+    const { result } = renderHook(() => useUploader())
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11_000)
+    vi.spyOn(toasts, "showToast").mockImplementation(() => {})
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 413 }))
+    await act(async () => {
+      expect(await result.current.upload([image()])).toEqual([])
+    })
+    await flush()
+    expect(previewUrlOf(old.id)).toBeUndefined()
+    expect(revoked.filter((url) => url === old.url)).toHaveLength(1)
+  })
+
   it("releases a discarded replacement as soon as its upload batch settles", async () => {
     const revoked = mockUploads()
     const { result } = renderHook(() => useUploader())
