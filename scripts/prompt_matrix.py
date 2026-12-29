@@ -4,7 +4,7 @@ import math
 import modules.scripts as scripts
 from backend.logging import setup_logger
 from modules import images
-from modules.processing import fix_seed, process_images
+from modules.processing import OutputImageMeta, ensure_image_meta, fix_seed, process_images
 from modules.shared import opts
 from remi import ui
 
@@ -81,9 +81,26 @@ class PromptMatrix(scripts.Script):
         grid = images.image_grid(processed.images, p.batch_size, rows=1 << ((len(prompt_matrix_parts) - 1) // 2))
         grid = images.draw_prompt_matrix(grid, processed.images[0].width, processed.images[0].height, prompt_matrix_parts, margin_size)
 
+        processed.image_meta = ensure_image_meta(processed)
+        grid_group = processed.image_meta[0].grid_group
+        grid_text = processed.infotexts[0] if processed.infotexts else processed.info
+
         processed.images.insert(0, grid)
         processed.index_of_first_image = 1
-        processed.infotexts.insert(0, processed.infotexts[0])
+        processed.infotexts.insert(0, grid_text)
+        processed.image_meta.insert(
+            0,
+            OutputImageMeta(
+                kind="grid",
+                grid_group=grid_group,
+                sample_group=None,
+                complete=True,
+                batch_size=p.batch_size,
+                infotext=grid_text if isinstance(grid_text, str) else None,
+                image=grid,
+                rebuildable=False,
+            ),
+        )
 
         if opts.grid_save:
             images.save_image(processed.images[0], p.outpath_grids, "prompt_matrix", extension=opts.grid_format, prompt=original_prompt, seed=processed.seed, grid=True, p=p)

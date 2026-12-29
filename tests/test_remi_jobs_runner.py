@@ -632,10 +632,12 @@ def test_filter_incomplete_two_img2img_inputs_preserves_grid_boundaries(webui, m
     inputs = [Image.new("RGB", (64, 64), (1, 1, 1)), Image.new("RGB", (64, 64), (2, 2, 2))]
     batch_res = img2img.process_batch(p1, inputs, "", "", ())
 
-    # Normal completion / save_incomplete_images=True keeps both inputs and marks both grids as "grid"
-    normal = runner._from_processed(batch_res, interrupted=False)
-    assert normal.images == [grid1, a1, b1, grid2, a2, b2]
-    assert normal.roles == ["grid", None, None, "grid", None, None]
+    # save_incomplete_images=True keeps both inputs and marks both grids as "grid"
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", True)
+    kept_all = runner._from_processed(batch_res, interrupted=True)
+    assert kept_all.images == [grid1, a1, b1, grid2, a2, b2]
+    assert kept_all.roles == ["grid", None, None, "grid", None, None]
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
 
     filtered = runner._from_processed(batch_res, interrupted=True)
     assert filtered.images == [grid1, a1, b1]
@@ -767,6 +769,444 @@ def test_ensure_image_meta_synthesizes_fallback_and_process_batch_respects_limit
     monkeypatch.setattr(img2img, "process_images", lambda _p: next(procs))
     res = img2img.process_batch(p, [Image.new("RGB", (64, 64)), Image.new("RGB", (64, 64))], "", "", ())
     assert len(res.images) == 2 and len(res.infotexts) == 2 and len(res.image_meta) == 2
+
+
+def test_prompt_matrix_ordinary_and_interrupted_runs_align_metadata_and_stored_outputs(webui, monkeypatch, tmp_path):
+    """Prompt Matrix prepends an annotated grid after process_images returns:
+    - Ordinary run preserves [grid, A, B] with roles ['grid', None, None],
+      exact infotexts [A, A, B], exact image identity, and matching stored outputs.
+    - Interrupted run with B incomplete omits the stale annotated matrix grid
+      and drops B, keeping only A (both with interrupted=True and after flags clear).
+    - Interrupted 4-combination run with [grid, A, B, C_incomplete] omits the
+      annotated matrix grid rather than replacing it with an unannotated grid.
+    """
+    import importlib
+
+    import modules.processing as processing
+    import modules.shared as shared
+    from modules.processing import OutputImageMeta, Processed
+    from remi.files import FileStore
+    from remi.server.testing import FakeState
+
+    pm_module = importlib.import_module("scripts.prompt_matrix")
+    script = pm_module.PromptMatrix()
+
+    state = FakeState()
+    state.job_timestamp = "20261229000000"
+    monkeypatch.setattr(shared, "state", state)
+    monkeypatch.setattr(processing, "state", state)
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "grid_save", False)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+
+    def _make_p(prompt: str):
+        return SimpleNamespace(
+            prompt=prompt,
+            negative_prompt="",
+            seed=100,
+            subseed=0,
+            subseed_strength=0.0,
+            batch_size=1,
+            n_iter=1,
+            do_not_save_grid=False,
+            prompt_for_display=prompt,
+            outpath_grids=str(tmp_path / "grids"),
+            comments=[],
+            width=8,
+            height=8,
+            sampler_name="Euler",
+            cfg_scale=7.0,
+            steps=20,
+            restore_faces=False,
+            sd_model_name="m",
+            sd_model_hash="h",
+            sd_vae_name="v",
+            sd_vae_hash="vh",
+            seed_resize_from_w=0,
+            seed_resize_from_h=0,
+            extra_generation_params={},
+            styles=[],
+            token_merging_ratio=0.0,
+            token_merging_ratio_hr=0.0,
+            eta=0.0,
+            ddim_discretize="uniform",
+            s_churn=0.0,
+            s_tmin=0.0,
+            s_tmax=0.0,
+            s_noise=1.0,
+            s_min_uncond=0.0,
+            sampler_noise_scheduler_override="",
+            is_using_inpainting_conditioning=False,
+            all_prompts=[prompt],
+            all_negative_prompts=[""],
+            all_seeds=[100],
+            all_subseeds=[0],
+        )
+
+    def _pm_img(text: str, color: tuple[int, int, int]) -> Image.Image:
+        img = Image.new("RGB", (64, 64), color)
+        img.info["parameters"] = text
+        return img
+
+    # 1. Ordinary 2-combination Prompt Matrix run: [grid, A, B]
+    img_a = _pm_img("cat\nSeed: 100", (200, 10, 10))
+    img_b = _pm_img("cat, hat\nSeed: 100", (10, 200, 10))
+
+    def fake_process_ordinary(p):
+        return Processed(
+            p,
+            [img_a, img_b],
+            seed=100,
+            info="cat\nSeed: 100",
+            infotexts=["cat\nSeed: 100", "cat, hat\nSeed: 100"],
+            image_meta=[
+                OutputImageMeta("sample", 701, 7001, True, 1, "cat\nSeed: 100", image=img_a),
+                OutputImageMeta("sample", 701, 7002, True, 1, "cat, hat\nSeed: 100", image=img_b),
+            ],
+        )
+
+    monkeypatch.setattr(pm_module, "process_images", fake_process_ordinary)
+    processed_ok = script.run(_make_p("cat | hat"), False, False, "positive", "comma", 0)
+
+    assert len(processed_ok.images) == 3
+    assert len(processed_ok.image_meta) == 3
+    grid_ok = processed_ok.images[0]
+    assert processed_ok.image_meta[0].kind == "grid"
+    assert processed_ok.image_meta[0].rebuildable is False
+    assert processed_ok.image_meta[0].image is grid_ok
+    assert processed_ok.image_meta[1].image is img_a
+    assert processed_ok.image_meta[2].image is img_b
+
+    res_ok = runner._from_processed(processed_ok)
+    assert res_ok.roles == ["grid", None, None]
+    assert res_ok.infotexts == ["cat\nSeed: 100", "cat\nSeed: 100", "cat, hat\nSeed: 100"]
+    assert res_ok.info == "cat\nSeed: 100"
+    assert len(res_ok.images) == 3
+    assert res_ok.images[0] is grid_ok
+    assert res_ok.images[1] is img_a
+    assert res_ok.images[2] is img_b
+
+    store_ok = FileStore(tmp_path / "store_ok")
+    report_ok = runner.register_result_outputs(store_ok, "job-pm-ok", "txt2img", res_ok)
+    assert len(report_ok.outputs) == 3
+    assert [o.get("role") for o in report_ok.outputs] == ["grid", None, None]
+    assert [o["infotext"] for o in report_ok.outputs] == ["cat\nSeed: 100", "cat\nSeed: 100", "cat, hat\nSeed: 100"]
+    with Image.open(store_ok.get(report_ok.outputs[1]["id"]).path) as stored_a:
+        assert stored_a.getpixel((0, 0)) == (200, 10, 10)
+    with Image.open(store_ok.get(report_ok.outputs[2]["id"]).path) as stored_b:
+        assert stored_b.getpixel((0, 0)) == (10, 200, 10)
+
+    # 2. Interrupted 2-combination Prompt Matrix run: B incomplete -> omit grid, drop B, keep A
+    img_a2 = _pm_img("cat\nSeed: 100", (200, 10, 10))
+    img_b2 = _pm_img("cat, hat\nSeed: 100", (10, 10, 200))
+
+    def fake_process_interrupted_2(p):
+        return Processed(
+            p,
+            [img_a2, img_b2],
+            seed=100,
+            info="cat\nSeed: 100",
+            infotexts=["cat\nSeed: 100", "cat, hat\nSeed: 100"],
+            image_meta=[
+                OutputImageMeta("sample", 702, 7003, True, 1, "cat\nSeed: 100", image=img_a2),
+                OutputImageMeta("sample", 702, 7004, False, 1, "cat, hat\nSeed: 100", image=img_b2),
+            ],
+        )
+
+    monkeypatch.setattr(pm_module, "process_images", fake_process_interrupted_2)
+    processed_int2 = script.run(_make_p("cat | hat"), False, False, "positive", "comma", 0)
+
+    # Verify both with interrupted=True and with flags cleared (interrupted=False, skipped=False)
+    for flags in ({"interrupted": True, "skipped": False}, {"interrupted": False, "skipped": False}):
+        res_int2 = runner._from_processed(processed_int2, **flags)
+        assert res_int2.roles == [None]
+        assert res_int2.infotexts == ["cat\nSeed: 100"]
+        assert res_int2.info == "cat\nSeed: 100"
+        assert len(res_int2.images) == 1
+        assert res_int2.images[0] is img_a2
+
+    store_int2 = FileStore(tmp_path / "store_int2")
+    report_int2 = runner.register_result_outputs(store_int2, "job-pm-int2", "txt2img", res_int2)
+    assert len(report_int2.outputs) == 1
+    assert report_int2.outputs[0].get("role") is None
+    assert report_int2.outputs[0]["infotext"] == "cat\nSeed: 100"
+    with Image.open(store_int2.get(report_int2.outputs[0]["id"]).path) as stored_only_a:
+        assert stored_only_a.getpixel((0, 0)) == (200, 10, 10)
+
+    # 3. Interrupted 4-combination Prompt Matrix run: A & B complete, C incomplete ->
+    #    annotated matrix grid cannot represent 2 of 4 cells, so grid is omitted (not rebuilt as plain grid)
+    img_c1 = _pm_img("cat\nSeed: 100", (210, 0, 0))
+    img_c2 = _pm_img("cat, hat\nSeed: 100", (0, 210, 0))
+    img_c3 = _pm_img("cat, scarf\nSeed: 100", (0, 0, 210))
+
+    def fake_process_interrupted_4(p):
+        return Processed(
+            p,
+            [img_c1, img_c2, img_c3],
+            seed=100,
+            info="cat\nSeed: 100",
+            infotexts=["cat\nSeed: 100", "cat, hat\nSeed: 100", "cat, scarf\nSeed: 100"],
+            image_meta=[
+                OutputImageMeta("sample", 703, 7005, True, 1, "cat\nSeed: 100", image=img_c1),
+                OutputImageMeta("sample", 703, 7006, True, 1, "cat, hat\nSeed: 100", image=img_c2),
+                OutputImageMeta("sample", 703, 7007, False, 1, "cat, scarf\nSeed: 100", image=img_c3),
+            ],
+        )
+
+    monkeypatch.setattr(pm_module, "process_images", fake_process_interrupted_4)
+    processed_int4 = script.run(_make_p("cat | hat | scarf"), False, False, "positive", "comma", 0)
+    res_int4 = runner._from_processed(processed_int4, interrupted=True)
+    assert res_int4.roles == [None, None]
+    assert res_int4.infotexts == ["cat\nSeed: 100", "cat, hat\nSeed: 100"]
+    assert res_int4.info == "cat\nSeed: 100"
+    assert len(res_int4.images) == 2
+    assert res_int4.images[0] is img_c1
+    assert res_int4.images[1] is img_c2
+
+    # 4. With save_incomplete_images=True, the grid and incomplete sample are kept with aligned roles/texts
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", True)
+    res_keep = runner._from_processed(processed_int2, interrupted=True)
+    assert res_keep.roles == ["grid", None, None]
+    assert res_keep.infotexts == ["cat\nSeed: 100", "cat\nSeed: 100", "cat, hat\nSeed: 100"]
+    assert res_keep.images[1] is img_a2 and res_keep.images[2] is img_b2
+
+
+def test_prompt_matrix_before_img2img_batch_aggregation(webui, monkeypatch, tmp_path):
+    """Prompt Matrix running inside img2img.process_batch aligns metadata before
+    multi-input aggregation: input 1's Prompt Matrix grid + samples stay intact
+    when input 2 is interrupted, while input 2 drops its incomplete sample and
+    omits its stale Prompt Matrix grid."""
+    import importlib
+
+    import modules.img2img as img2img
+    import modules.processing as processing
+    import modules.scripts as scripts_mod
+    import modules.shared as shared
+    from modules.processing import OutputImageMeta, Processed
+    from remi.server.testing import FakeState
+
+    pm_module = importlib.import_module("scripts.prompt_matrix")
+    script = pm_module.PromptMatrix()
+
+    state = FakeState()
+    state.job_timestamp = "20261229000000"
+    monkeypatch.setattr(shared, "state", state)
+    monkeypatch.setattr(img2img, "state", state)
+    monkeypatch.setattr(processing, "state", state)
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "grid_save", False)
+    monkeypatch.setitem(shared.opts.data, "img2img_batch_use_original_name", False)
+    monkeypatch.setitem(shared.opts.data, "img2img_batch_show_results_limit", -1)
+
+    def _pm_img(text: str, color: tuple[int, int, int]) -> Image.Image:
+        img = Image.new("RGB", (64, 64), color)
+        img.info["parameters"] = text
+        return img
+
+    a1, b1 = _pm_img("in1_a", (255, 0, 0)), _pm_img("in1_b", (0, 255, 0))
+    a2, b2 = _pm_img("in2_a", (0, 0, 255)), _pm_img("in2_b", (255, 255, 0))
+    batches = iter(
+        [
+            (
+                [a1, b1],
+                ["in1_a", "in1_b"],
+                [
+                    OutputImageMeta("sample", 801, 8001, True, 1, "in1_a", image=a1),
+                    OutputImageMeta("sample", 801, 8002, True, 1, "in1_b", image=b1),
+                ],
+            ),
+            (
+                [a2, b2],
+                ["in2_a", "in2_b"],
+                [
+                    OutputImageMeta("sample", 802, 8003, True, 1, "in2_a", image=a2),
+                    OutputImageMeta("sample", 802, 8004, False, 1, "in2_b", image=b2),
+                ],
+            ),
+        ]
+    )
+
+    def fake_pm_process_images(p):
+        imgs, texts, meta = next(batches)
+        return Processed(p, imgs, seed=100, info=texts[0], infotexts=list(texts), image_meta=list(meta))
+
+    from copy import copy
+
+    monkeypatch.setattr(pm_module, "process_images", fake_pm_process_images)
+    monkeypatch.setattr(
+        scripts_mod.scripts_img2img,
+        "run",
+        lambda p, *_args: script.run(copy(p), False, False, "positive", "comma", 0),
+    )
+
+    p = SimpleNamespace(
+        prompt="cat | hat",
+        negative_prompt="",
+        seed=100,
+        subseed=0,
+        subseed_strength=0.0,
+        cfg_scale=7.0,
+        sampler_name="Euler",
+        steps=20,
+        batch_size=1,
+        n_iter=1,
+        do_not_save_grid=False,
+        outpath_grids=str(tmp_path / "grids"),
+        override_settings={},
+        comments=[],
+        width=64,
+        height=64,
+        resize_mode=0,
+        restore_faces=False,
+        sd_model_name="m",
+        sd_model_hash="h",
+        sd_vae_name="v",
+        sd_vae_hash="vh",
+        seed_resize_from_w=0,
+        seed_resize_from_h=0,
+        extra_generation_params={},
+        styles=[],
+        token_merging_ratio=0.0,
+        token_merging_ratio_hr=0.0,
+        eta=0.0,
+        ddim_discretize="uniform",
+        s_churn=0.0,
+        s_tmin=0.0,
+        s_tmax=0.0,
+        s_noise=1.0,
+        s_min_uncond=0.0,
+        sampler_noise_scheduler_override="",
+        is_using_inpainting_conditioning=False,
+        all_prompts=["cat | hat"],
+        all_negative_prompts=[""],
+        all_seeds=[100],
+        all_subseeds=[0],
+        init_images=[],
+    )
+
+    aggregated = img2img.process_batch(p, [Image.new("RGB", (64, 64)), Image.new("RGB", (64, 64))], "", "", ())
+    assert len(aggregated.images) == 6
+    assert len(aggregated.image_meta) == 6
+    grid1 = aggregated.images[0]
+
+    res = runner._from_processed(aggregated, interrupted=True)
+    assert res.roles == ["grid", None, None, None]
+    assert res.infotexts == ["in1_a", "in1_a", "in1_b", "in2_a"]
+    assert res.info == "in1_a"
+    assert len(res.images) == 4
+    assert res.images[0] is grid1
+    assert res.images[1] is a1
+    assert res.images[2] is b1
+    assert res.images[3] is a2
+
+
+def test_stale_positional_image_meta_after_script_mutation_is_not_trusted(webui, monkeypatch):
+    """If a script prepends a grid to processed.images without updating
+    image_meta, neither ensure_image_meta nor _from_processed trusts stale
+    positional indices."""
+    import modules.shared as shared
+    from modules.processing import OutputImageMeta, ensure_image_meta
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+
+    grid = image_with_infotext("A", (128, 128, 128))
+    img_a = image_with_infotext("A", (255, 0, 0))
+    img_b = image_with_infotext("B", (0, 255, 0))
+
+    # Case 1: Producer attached image identity; script prepended grid without updating image_meta.
+    # Uninterrupted -> roles ['grid', None, None], texts ['A', 'A', 'B']
+    unaligned_ok = SimpleNamespace(
+        images=[grid, img_a, img_b],
+        infotexts=["A", "A", "B"],
+        info="A",
+        index_of_first_image=1,
+        batch_size=1,
+        image_meta=[
+            OutputImageMeta("sample", 901, 9001, True, 1, "A", image=img_a),
+            OutputImageMeta("sample", 901, 9002, True, 1, "B", image=img_b),
+        ],
+    )
+    ensured_ok = ensure_image_meta(unaligned_ok)
+    assert [m.kind for m in ensured_ok] == ["grid", "sample", "sample"]
+    assert ensured_ok[0].rebuildable is False and ensured_ok[0].grid_group == 901
+    assert [m.infotext for m in ensured_ok] == ["A", "A", "B"]
+
+    res_ok = runner._from_processed(unaligned_ok)
+    assert res_ok.roles == ["grid", None, None]
+    assert res_ok.infotexts == ["A", "A", "B"]
+    assert res_ok.images == [grid, img_a, img_b]
+
+    # Case 2: Same unaligned mutation with B incomplete -> drops B and omits stale grid, keeps A
+    unaligned_inc = SimpleNamespace(
+        images=[grid, img_a, img_b],
+        infotexts=["A", "A", "B"],
+        info="A",
+        index_of_first_image=1,
+        batch_size=1,
+        image_meta=[
+            OutputImageMeta("sample", 902, 9003, True, 1, "A", image=img_a),
+            OutputImageMeta("sample", 902, 9004, False, 1, "B", image=img_b),
+        ],
+    )
+    res_inc = runner._from_processed(unaligned_inc)
+    assert res_inc.roles == [None]
+    assert res_inc.infotexts == ["A"]
+    assert len(res_inc.images) == 1 and res_inc.images[0] is img_a
+
+    # Case 3: Stale length mismatch without image refs -> never bind meta[0] to grid or meta[1] to A
+    unaligned_no_ref = SimpleNamespace(
+        images=[grid, img_a, img_b],
+        infotexts=["A", "A", "B"],
+        info="A",
+        index_of_first_image=1,
+        batch_size=1,
+        image_meta=[
+            OutputImageMeta("sample", 903, 9005, True, 1, "A"),
+            OutputImageMeta("sample", 903, 9006, True, 1, "B"),
+        ],
+    )
+    res_no_ref = runner._from_processed(unaligned_no_ref)
+    assert res_no_ref.roles == ["grid", None, None]
+    assert res_no_ref.infotexts == ["A", "A", "B"]
+    assert res_no_ref.images == [grid, img_a, img_b]
+
+
+def test_filter_incomplete_drops_incomplete_entry_after_transient_skip_flag_cleared(webui, monkeypatch):
+    """Since the producer records completion on OutputImageMeta, an incomplete
+    entry is still filtered when save_incomplete_images is False even if the
+    transient interrupted/skipped flags have already cleared."""
+    import modules.shared as shared
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+
+    grid = image_with_infotext("grid", (128, 128, 128))
+    good = image_with_infotext("good\nSeed: 1", (0, 255, 0))
+    skipped = image_with_infotext("skipped\nSeed: 2", (255, 0, 0))
+
+    processed = _build_processed(
+        [
+            (good, "sample", "good\nSeed: 1", True, 101),
+            (skipped, "sample", "skipped\nSeed: 2", False, 102),
+        ],
+        grid=(grid, "grid"),
+        batch_size=1,
+        grid_group=950,
+    )
+
+    # Both interrupted and skipped are False (transient skip flag cleared)
+    res = runner._from_processed(processed, interrupted=False, skipped=False)
+    assert res.roles == [None]
+    assert res.infotexts == ["good\nSeed: 1"]
+    assert res.info == "good\nSeed: 1"
+    assert len(res.images) == 1 and res.images[0] is good
+
+    # Respects save_incomplete_images=True
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", True)
+    res_keep = runner._from_processed(processed, interrupted=False, skipped=False)
+    assert res_keep.roles == ["grid", None, None]
+    assert res_keep.infotexts == ["grid", "good\nSeed: 1", "skipped\nSeed: 2"]
+    assert len(res_keep.images) == 3
 
 
 # endregion

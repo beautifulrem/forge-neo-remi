@@ -8,7 +8,7 @@ import math
 import os
 import random
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
@@ -587,7 +587,11 @@ class OutputImageMeta:
     (preserved across ``img2img.process_batch`` aggregation); ``sample_group``
     ties a generated sample to its returned masks so filtering drops or keeps
     the whole sample group together; ``complete`` records whether the iteration
-    finished without being interrupted or skipped.
+    finished without being interrupted or skipped; ``rebuildable`` indicates
+    whether a stale grid can be rebuilt with :func:`images.image_grid` when
+    samples are removed (``False`` for annotated grids like Prompt Matrix);
+    ``image`` binds metadata to the exact image object so positional shifts
+    from script mutations are never trusted blindly.
     """
 
     kind: str
@@ -596,43 +600,73 @@ class OutputImageMeta:
     complete: bool = True
     batch_size: int = 1
     infotext: str | None = None
+    image: Any = field(default=None, repr=False, compare=False)
+    rebuildable: bool = True
 
 
 def ensure_image_meta(processed: Any) -> list[OutputImageMeta]:
     """Return a list of :class:`OutputImageMeta` aligned with ``processed.images``.
 
-    Preserves producer metadata when present and synthesizes fallback entries
-    (marked complete, with leading grid detection from ``index_of_first_image``)
-    for scripts or legacy ``Processed`` objects that did not populate it.
+    Preserves producer metadata when positionally aligned or matchable by image
+    identity, refuses to trust stale positions after script mutations, and
+    synthesizes fallback entries (marked complete, with leading grid detection
+    from ``index_of_first_image``) for images without producer metadata.
     """
 
     images_list = list(getattr(processed, "images", None) or [])
-    existing = list(getattr(processed, "image_meta", None) or [])
-    if len(existing) >= len(images_list):
-        return existing[: len(images_list)]
+    if not images_list:
+        return []
 
+    existing = list(getattr(processed, "image_meta", None) or [])
     infotexts = list(getattr(processed, "infotexts", None) or [])
     raw_first = getattr(processed, "index_of_first_image", 0)
     first = raw_first if isinstance(raw_first, int) else 0
     raw_batch = getattr(processed, "batch_size", 1)
     batch_size = raw_batch if isinstance(raw_batch, int) and raw_batch > 0 else 1
-    group_id = existing[-1].grid_group if existing else next(_OUTPUT_GROUP_IDS)
-    had_existing = bool(existing)
 
-    for index in range(len(existing), len(images_list)):
-        is_grid = (not had_existing) and index < first
+    if len(existing) == len(images_list) and all(
+        getattr(meta, "image", None) is None or getattr(meta, "image", None) is img
+        for meta, img in zip(existing, images_list, strict=True)
+    ):
+        return [
+            meta if getattr(meta, "image", None) is img else replace(meta, image=img)
+            for meta, img in zip(existing, images_list, strict=True)
+        ]
+
+    by_identity: dict[int, list[OutputImageMeta]] = {}
+    for meta in existing:
+        img_ref = getattr(meta, "image", None)
+        if img_ref is not None:
+            by_identity.setdefault(id(img_ref), []).append(meta)
+
+    matched: list[OutputImageMeta | None] = []
+    for img in images_list:
+        bucket = by_identity.get(id(img)) if img is not None else None
+        matched.append(bucket.pop(0) if bucket else None)
+
+    matched_groups = {meta.grid_group for meta in matched if meta is not None}
+    fallback_group = next(iter(matched_groups)) if len(matched_groups) == 1 else next(_OUTPUT_GROUP_IDS)
+
+    resolved: list[OutputImageMeta] = []
+    for index, (img, meta) in enumerate(zip(images_list, matched)):
+        if meta is not None:
+            resolved.append(meta)
+            continue
+        is_grid = index < first
         text = infotexts[index] if index < len(infotexts) and isinstance(infotexts[index], str) else None
-        existing.append(
+        resolved.append(
             OutputImageMeta(
                 kind="grid" if is_grid else "sample",
-                grid_group=group_id,
+                grid_group=fallback_group,
                 sample_group=None if is_grid else next(_OUTPUT_GROUP_IDS),
                 complete=True,
                 batch_size=batch_size,
                 infotext=text,
+                image=img,
+                rebuildable=not is_grid,
             )
         )
-    return existing
+    return resolved
 
 
 class Processed:
@@ -1337,6 +1371,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                         complete=iteration_complete,
                         batch_size=p.batch_size,
                         infotext=text,
+                        image=image,
                     )
                 )
 
@@ -1355,6 +1390,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                                     complete=iteration_complete,
                                     batch_size=p.batch_size,
                                     infotext=text,
+                                    image=image_mask,
                                 )
                             )
 
@@ -1372,6 +1408,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                                     complete=iteration_complete,
                                     batch_size=p.batch_size,
                                     infotext=text,
+                                    image=image_mask_composite,
                                 )
                             )
 
@@ -1413,6 +1450,8 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                         complete=True,
                         batch_size=p.batch_size,
                         infotext=grid_text,
+                        image=grid,
+                        rebuildable=True,
                     ),
                 )
                 index_of_first_image = 1

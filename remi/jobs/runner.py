@@ -164,6 +164,39 @@ class _ResultItem:
     meta: Any = None
 
 
+def _align_image_meta(main: list[Any], raw_meta: list[Any]) -> list[Any | None]:
+    """Align ``processed.image_meta`` entries with ``processed.images``.
+
+    Uses positional matching only when lengths match and every metadata entry
+    that carries an image reference still refers to the same image object at
+    that index. Otherwise (e.g. after a script prepends a grid or mutates
+    ``processed.images`` without updating ``image_meta``), matches strictly by
+    image object identity and returns ``None`` for unmatched images rather than
+    trusting stale positions.
+    """
+
+    if not raw_meta:
+        return [None] * len(main)
+
+    if len(raw_meta) == len(main) and all(
+        getattr(meta, "image", None) is None or getattr(meta, "image", None) is img
+        for meta, img in zip(raw_meta, main, strict=True)
+    ):
+        return list(raw_meta)
+
+    by_identity: dict[int, list[Any]] = {}
+    for meta in raw_meta:
+        img_ref = getattr(meta, "image", None)
+        if img_ref is not None:
+            by_identity.setdefault(id(img_ref), []).append(meta)
+
+    aligned: list[Any | None] = []
+    for img in main:
+        bucket = by_identity.get(id(img)) if img is not None else None
+        aligned.append(bucket.pop(0) if bucket else None)
+    return aligned
+
+
 def _filter_incomplete(
     processed: Any,
     items: list[_ResultItem],
@@ -174,14 +207,6 @@ def _filter_incomplete(
 ) -> tuple[list[_ResultItem], str | None]:
     """Drop unfinished sample groups when ``save_incomplete_images`` is false,
     and rebuild or omit any stale upstream grid whose group lost samples."""
-
-    if not (interrupted or skipped):
-        return items, info
-
-    from remi.setting_values import setting
-
-    if setting("save_incomplete_images", False):
-        return items, info
 
     unfinished_groups = {
         item.meta.sample_group
@@ -197,9 +222,15 @@ def _filter_incomplete(
             return True
         return meta.sample_group is not None and meta.sample_group in unfinished_groups
 
-    affected_grid_groups = {item.meta.grid_group for item in items if _is_unfinished(item) and item.meta is not None}
-    if not affected_grid_groups:
+    if not any(_is_unfinished(item) for item in items):
         return items, info
+
+    from remi.setting_values import setting
+
+    if setting("save_incomplete_images", False):
+        return items, info
+
+    affected_grid_groups = {item.meta.grid_group for item in items if _is_unfinished(item) and item.meta is not None}
 
     grid_only_if_multiple = bool(setting("grid_only_if_multiple", True))
     enable_pnginfo = bool(setting("enable_pnginfo", True))
@@ -214,22 +245,27 @@ def _filter_incomplete(
         if _is_unfinished(item):
             continue
         meta = item.meta
-        if meta is not None and meta.kind == "grid" and meta.grid_group in affected_grid_groups:
-            if meta.grid_group in rebuilt_groups:
+        if item.role == "grid":
+            if meta is None:
                 continue
-            rebuilt_groups.add(meta.grid_group)
-            retained = retained_by_group[meta.grid_group]
-            if len(retained) >= 2 or (not grid_only_if_multiple and len(retained) == 1):
-                from modules.images import image_grid
+            if meta.grid_group in affected_grid_groups:
+                if meta.grid_group in rebuilt_groups:
+                    continue
+                rebuilt_groups.add(meta.grid_group)
+                if not getattr(meta, "rebuildable", True):
+                    continue
+                retained = retained_by_group[meta.grid_group]
+                if len(retained) >= 2 or (not grid_only_if_multiple and len(retained) == 1):
+                    from modules.images import image_grid
 
-                raw_batch_size = getattr(meta, "batch_size", None) or getattr(processed, "batch_size", 1)
-                batch_size = raw_batch_size if isinstance(raw_batch_size, int) and raw_batch_size > 0 else 1
-                grid = image_grid([entry.image for entry in retained], batch_size)
-                grid_text = retained[0].text or item.text or info or ""
-                if enable_pnginfo and grid_text:
-                    grid.info["parameters"] = grid_text
-                surviving.append(_ResultItem(grid, "grid", grid_text, meta))
-            continue
+                    raw_batch_size = getattr(meta, "batch_size", None) or getattr(processed, "batch_size", 1)
+                    batch_size = raw_batch_size if isinstance(raw_batch_size, int) and raw_batch_size > 0 else 1
+                    grid = image_grid([entry.image for entry in retained], batch_size)
+                    grid_text = retained[0].text or item.text or info or ""
+                    if enable_pnginfo and grid_text:
+                        grid.info["parameters"] = grid_text
+                    surviving.append(_ResultItem(grid, "grid", grid_text, meta))
+                continue
         surviving.append(item)
 
     surviving_info = surviving[0].text if surviving and surviving[0].text else info
@@ -245,9 +281,11 @@ def _from_processed(
 ) -> JobResult:
     main = list(getattr(processed, "images", None) or [])
     raw_meta = list(getattr(processed, "image_meta", None) or [])
+    aligned_meta = _align_image_meta(main, raw_meta)
     first = getattr(processed, "index_of_first_image", 0)
     first = first if isinstance(first, int) else 0
-    infotexts = [text for text in getattr(processed, "infotexts", None) or [] if isinstance(text, str)]
+    raw_infotexts = list(getattr(processed, "infotexts", None) or [])
+    infotexts = [text for text in raw_infotexts if isinstance(text, str)]
     raw_info = infotexts[0] if infotexts else getattr(processed, "info", None)
     info = raw_info if isinstance(raw_info, str) else None
 
@@ -256,12 +294,12 @@ def _from_processed(
         if image is None:
             continue
         converted = _as_image(image)
-        meta = raw_meta[index] if index < len(raw_meta) else None
+        meta = aligned_meta[index]
         role = "grid" if (meta.kind == "grid" if meta is not None else index < first) else None
         if meta is not None and isinstance(meta.infotext, str):
             text = meta.infotext
-        elif index < len(infotexts):
-            text = infotexts[index]
+        elif index < len(raw_infotexts) and isinstance(raw_infotexts[index], str):
+            text = raw_infotexts[index]
         else:
             text = _image_infotext(converted) or info or ""
         items.append(_ResultItem(converted, role, text, meta))
