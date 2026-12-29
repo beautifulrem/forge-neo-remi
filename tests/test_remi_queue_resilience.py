@@ -689,6 +689,12 @@ def test_remote_failure_after_interrupt_or_cancel_settles_cleanly(tmp_path, trig
     release = threading.Event()
 
     class FakeWorkers:
+        def claim(self, job: Job) -> None:
+            pass
+
+        def release(self, job_id: str) -> None:
+            pass
+
         def external(self, job: Job) -> bool:
             return True
 

@@ -36,6 +36,13 @@ def traced(monkeypatch, tmp_path):
 
 def plan_file(tmp_path, **changes):
     plan = {"prompts": ["anime", "counting"], "seeds": [1, 2], "rounds": 2, "variants": {"base": {}, "fast": {"request": {"steps": 4}}, "int8": {"options": {"forge_unet_storage_dtype": "x"}}}, **changes}
+    if "options" not in changes:
+        # Timing-only servers have no library. Supply a checkpoint and its model root.
+        model = tmp_path / "fixture.ckpt"
+        model.write_bytes(b"weights")
+        plan["options"] = {"sd_model_checkpoint": model.name}
+        for variant in plan["variants"].values():
+            variant["args"] = [*variant.get("args", []), "--ckpt-dirs", str(tmp_path)]
     path = tmp_path / "plan.json"
     path.write_text(json.dumps(plan))
     return path
@@ -70,8 +77,8 @@ def test_a_run_discards_the_warm_up_and_goes_on(bench, tmp_path, monkeypatch):
             return True
 
         def request(self, method, path, body, timeout):
-            if path.endswith("options"):
-                return None
+            if path.endswith(("options", "models/reload")):
+                return {"ok": True, "message": "fixture.ckpt"}
             seconds = 2.0 if body.get("steps") else 8.0
             time.sleep(0.001)
             self.trace.write_text(json.dumps({"e": "stages", "total": seconds, "stages": {"dit": seconds}, "dit_steps": [seconds / 4], "peak_mb": 100}) + "\n")
@@ -84,12 +91,613 @@ def test_a_run_discards_the_warm_up_and_goes_on(bench, tmp_path, monkeypatch):
     out = tmp_path / "out"
     assert bench.main([str(path), str(out)]) == 0
     rows = bench.read_rows(out)
-    assert [(row["variant"], row["round"]) for row in rows] == [("base", 0), ("fast", 0), ("int8", 0), ("fast", 1), ("base", 1), ("int8", 1)]
-    assert started == [("1", "serve_traced.py", group) for group in ("base", "int8")] * 2 and (out / "images" / "fast" / "anime-1.png").is_file()
+    assert [(row["variant"], row["round"]) for row in rows] == [("base", 0), ("fast", 0), ("int8", 0), ("int8", 1), ("fast", 1), ("base", 1)]
+    assert started == [("1", "serve_traced.py", group) for group in ("base", "int8", "int8", "base")] and (out / "images" / "fast" / "anime-1.png").is_file()
+    assert (out / "provenance.json").is_file()
+    assert all("reload_wall_s" in row and "http_base64_delta" in row for row in rows)
     assert bench.main([str(path), str(out)]) == 0 and len(started) == 4  # nothing left to draw
     path = plan_file(tmp_path, prompts=["anime"], seeds=[1], variants={"base": {}, "fast": {"request": {"steps": 6}}})
     with pytest.raises(SystemExit, match="variant fast"):
         bench.main([str(path), str(out)])
+
+
+def test_reload_wall_s_times_models_reload_independently_of_patch_options(bench, tmp_path, monkeypatch):
+    path = plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=1, variants={"base": {}})
+    now = {"t": 10.0}
+    calls: list[tuple[str, str]] = []
+
+    def fake_clock():
+        return now["t"]
+
+    monkeypatch.setattr(bench.time, "perf_counter", fake_clock)
+
+    class Server:
+        def __init__(self, python, port, data_dir, *args, env, launcher):
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, req_path, body, timeout):
+            calls.append((method, req_path))
+            if req_path == "/api/v2/options":
+                now["t"] += 0.15  # settings PATCH latency must not be counted as reload_wall_s
+                return None
+            if req_path == "/api/v2/models/reload":
+                assert body == {"force": False}
+                now["t"] += 4.25  # delayed model load independent of PATCH
+                return {"ok": True, "message": "fixture.ckpt"}
+            now["t"] += 5.25
+            self.trace.write_text(json.dumps({"e": "stages", "total": 5.0, "stages": {"dit": 4.8, "other": 0.2}, "dit_steps": [0.5], "peak_mb": 512}) + "\n")
+            return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", Server)
+    out = tmp_path / "out"
+    out.mkdir()
+    runner = bench.Bench(bench.load_plan(path), out, sys.executable, 7893, warmup_images=0)
+    runner.run()
+    rows = bench.read_rows(out)
+    assert calls == [("PATCH", "/api/v2/options"), ("POST", "/api/v2/models/reload"), ("POST", "/sdapi/v1/txt2img")]
+    assert len(rows) == 1
+    assert rows[0]["reload_wall_s"] == 4.25
+    assert rows[0]["wall"] == 5.25
+    assert rows[0]["total"] == 5.0
+    assert rows[0]["http_base64_delta"] == 0.25
+    assert runner.group_metadata == [{"round": 0, "group": ["base"], "reload_wall_s": 4.25}]
+
+
+def test_warmup_images_and_warmup_seconds(bench, tmp_path, monkeypatch):
+    path = plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=1, variants={"base": {}, "fast": {"request": {"steps": 4}}})
+    draws: list[str] = []
+
+    class Server:
+        def __init__(self, python, port, data_dir, *args, env, launcher):
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, req_path, body, timeout):
+            if req_path.endswith(("options", "models/reload")):
+                return {"ok": True, "message": "fixture.ckpt"}
+            draws.append(body["prompt"])
+            self.trace.write_text(json.dumps({"e": "stages", "total": 1.0, "stages": {"dit": 1.0}, "dit_steps": [0.25], "peak_mb": 64}) + "\n")
+            return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", Server)
+    # Default --warmup-images is 3 per variant -> 6 warmup draws + 2 timed draws = 8 total
+    out_default = tmp_path / "out-default"
+    assert bench.main([str(path), str(out_default)]) == 0
+    assert draws.count("a grey stone on a table") == 6
+    assert len(bench.read_rows(out_default)) == 2
+
+    # --warmup-images 0 with --warmup-seconds 5.0 using fake clock advancing 2.0s per draw
+    draws.clear()
+    now = {"t": 0.0}
+
+    def fake_clock():
+        return now["t"]
+
+    class TimedServer(Server):
+        def request(self, method, req_path, body, timeout):
+            if not req_path.endswith(("options", "models/reload")):
+                now["t"] += 2.0
+            return super().request(method, req_path, body, timeout)
+
+    monkeypatch.setattr(bench.smoke_real, "Server", TimedServer)
+    monkeypatch.setattr(bench.time, "perf_counter", fake_clock)
+    out_sec = tmp_path / "out-sec"
+    assert bench.main([str(path), str(out_sec), "--warmup-images", "0", "--warmup-seconds", "5.0"]) == 0
+    # 3 warmup draws reach 6.0s >= 5.0s, then 2 timed draws
+    assert draws.count("a grey stone on a table") == 3
+    assert len(bench.read_rows(out_sec)) == 2
+
+    with pytest.raises(SystemExit):
+        bench.main([str(path), str(tmp_path / "bad-img"), "--warmup-images", "-1"])
+    for bad in ("-0.5", "inf", "-inf", "nan"):
+        with pytest.raises(SystemExit):
+            bench.main([str(path), str(tmp_path / f"bad-sec-{bad}"), "--warmup-seconds", bad])
+    plan = bench.load_plan(path)
+    for bad_float in (float("inf"), float("-inf"), float("nan"), -1.0):
+        with pytest.raises(ValueError, match="warmup_seconds"):
+            bench.Bench(plan, tmp_path / "bad-direct", sys.executable, 7893, warmup_seconds=bad_float)
+
+
+def test_alternate_groups_flag_controls_odd_round_order(bench, tmp_path, monkeypatch):
+    path = plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=2, variants={"a": {"options": {"k": 1}}, "b": {"options": {"k": 2}}})
+    started: list[str] = []
+
+    class Server:
+        def __init__(self, python, port, data_dir, *args, env, launcher):
+            started.append(data_dir.name)
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, req_path, body, timeout):
+            if req_path.endswith(("options", "models/reload")):
+                return {"ok": True, "message": "fixture.ckpt"}
+            self.trace.write_text(json.dumps({"e": "stages", "total": 1.0, "stages": {"dit": 1.0}, "dit_steps": [0.5], "peak_mb": 64}) + "\n")
+            return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", Server)
+    # Default: alternating enabled -> a, b then b, a
+    assert bench.main([str(path), str(tmp_path / "alt"), "--warmup-images", "0"]) == 0
+    assert started == ["a", "b", "b", "a"]
+
+    # Explicit --no-alternate-groups -> fixed order a, b then a, b
+    started.clear()
+    assert bench.main([str(path), str(tmp_path / "fixed"), "--warmup-images", "0", "--no-alternate-groups"]) == 0
+    assert started == ["a", "b", "a", "b"]
+
+
+def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_per_group_checkpoints(bench, tmp_path, monkeypatch):
+    import hashlib
+    import platform
+
+    # Cross-platform fake torch packages loaded only by the child Python subprocess via PYTHONPATH.
+    fake_cuda_site = tmp_path / "fake_cuda_site"
+    fake_cuda_site.mkdir()
+    (fake_cuda_site / "torch.py").write_text(
+        "\n".join(
+            [
+                "import os",
+                "from types import SimpleNamespace",
+                "__version__ = '2.99.0+cu128'",
+                "version = SimpleNamespace(cuda='12.8')",
+                "class _Cuda:",
+                "    @staticmethod",
+                "    def is_available():",
+                "        return True",
+                "    @staticmethod",
+                "    def current_device():",
+                "        return 0",
+                "    @staticmethod",
+                "    def get_device_name(idx):",
+                "        assert idx == 0",
+                "        return {'0': 'NVIDIA L4', '1': 'NVIDIA A100', '2': 'NVIDIA H100'}[os.environ['CUDA_VISIBLE_DEVICES']]",
+                "cuda = _Cuda()",
+                "backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    # Plant a poisonous torch in the driver process to prove the driver never imports/queries CUDA in-process.
+    def _must_not_touch_driver_cuda(*_args, **_kwargs):
+        raise AssertionError("driver process must not query torch.cuda")
+
+    poison_torch = SimpleNamespace(
+        __version__="0.0.0-driver",
+        version=SimpleNamespace(cuda=None),
+        cuda=SimpleNamespace(is_available=_must_not_touch_driver_cuda, current_device=_must_not_touch_driver_cuda, get_device_name=_must_not_touch_driver_cuda),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=_must_not_touch_driver_cuda)),
+    )
+    monkeypatch.setitem(sys.modules, "torch", poison_torch)
+
+    # Two server groups pointing at different --ckpt-dirs with same filename model.ckpt + subdirectory hash-qualified title + unresolved hash mismatch.
+    dir_a = tmp_path / "ckpts_a"
+    dir_b = tmp_path / "ckpts_b"
+    (dir_a / "sub_a").mkdir(parents=True)
+    (dir_a / "sub_b").mkdir(parents=True)
+    dir_b.mkdir(parents=True)
+
+    bytes_a_root = b"group-a-root-weights"
+    bytes_b_root = b"group-b-root-weights-different"
+    bytes_sub_a = b"subdir-a-weights"
+    bytes_sub_b = b"subdir-b-weights-target"
+
+    ckpt_a = dir_a / "model.ckpt"
+    ckpt_b = dir_b / "model.ckpt"
+    sub_a = dir_a / "sub_a" / "nested.safetensors"
+    sub_b = dir_a / "sub_b" / "nested.safetensors"
+    ckpt_a.write_bytes(bytes_a_root)
+    ckpt_b.write_bytes(bytes_b_root)
+    sub_a.write_bytes(bytes_sub_a)
+    sub_b.write_bytes(bytes_sub_b)
+
+    sha_a = hashlib.sha256(bytes_a_root).hexdigest()
+    sha_b = hashlib.sha256(bytes_b_root).hexdigest()
+    sha_sub_b = hashlib.sha256(bytes_sub_b).hexdigest()
+
+    cuda_env = {"PYTHONPATH": str(fake_cuda_site)}
+    path = plan_file(
+        tmp_path,
+        prompts=["anime"],
+        seeds=[1],
+        rounds=1,
+        options={"sd_model_checkpoint": "model.ckpt"},
+        variants={
+            "grp_a": {"args": ["--ckpt-dirs", str(dir_a), "--fp16"], "env": {**cuda_env, "CUDA_VISIBLE_DEVICES": "0"}},
+            "grp_b": {"args": ["--ckpt-dirs", str(dir_b)], "env": {**cuda_env, "CUDA_VISIBLE_DEVICES": "1"}},
+            "grp_gpu2": {"args": ["--ckpt-dirs", str(dir_a), "--gpu-device-id", "2"], "env": cuda_env},
+            "grp_cpu": {"args": ["--ckpt-dirs", str(dir_a), "--cpu"], "env": cuda_env},
+            "grp_sub": {"args": ["--ckpt-dirs", str(dir_a)], "env": cuda_env, "options": {"sd_model_checkpoint": f"nested.safetensors [{sha_sub_b[:10]}]"}},
+        },
+    )
+
+    provenance_existed_before_server: list[bool] = []
+    out = tmp_path / "out"
+
+    class Server:
+        def __init__(self, python, port, data_dir, *args, env, launcher):
+            self.loaded = f"sub_b/nested.safetensors [{sha_sub_b[:10]}]" if data_dir.name == "grp_sub" else "model.ckpt"
+            provenance_existed_before_server.append((out / "provenance.json").is_file())
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, req_path, body, timeout):
+            if req_path.endswith(("options", "models/reload")):
+                return {"ok": True, "message": self.loaded}
+            self.trace.write_text(json.dumps({"e": "stages", "total": 1.0, "stages": {"dit": 1.0}, "dit_steps": [0.5], "peak_mb": 64}) + "\n")
+            return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", Server)
+    monkeypatch.setattr(bench, "_driver_version", lambda: "550.54.15")
+
+    argv = [str(path), str(out), "--python", sys.executable, "--warmup-images", "0", "--warmup-seconds", "0"]
+    assert bench.main(argv) == 0
+    assert provenance_existed_before_server and all(provenance_existed_before_server)
+
+    prov = json.loads((out / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["git_sha"] and len(prov["git_sha"]) == 40
+    assert prov["python_version"] == platform.python_version()
+    assert prov["python_executable"] == sys.executable
+    assert prov["torch_version"] == "2.99.0+cu128"
+    assert prov["cuda_version"] == "12.8"
+    assert prov["device"] == "cuda:0 (NVIDIA L4)"
+    assert prov["driver_version"] == "550.54.15"
+    assert prov["launch_args"]["cli"] == argv
+    assert prov["launch_args"]["warmup_images"] == 0
+    assert prov["launch_args"]["alternate_groups"] is True
+    assert prov["launch_args"]["server_args"]["grp_a"] == ["--ckpt-dirs", str(dir_a), "--fp16"]
+    # Per-group env probing captured CUDA_VISIBLE_DEVICES=1, --gpu-device-id=2, and --cpu independently
+    group_envs = {tuple(entry["group"]): entry for entry in prov["group_environments"]}
+    assert group_envs[("grp_a",)]["device"] == "cuda:0 (NVIDIA L4)"
+    assert group_envs[("grp_b",)]["device"] == "cuda:0 (NVIDIA A100)"
+    assert group_envs[("grp_gpu2",)]["device"] == "cuda:0 (NVIDIA H100)"
+    assert group_envs[("grp_cpu",)]["device"] == "cpu"
+    assert group_envs[("grp_cpu",)]["torch_version"] == "2.99.0+cu128"
+
+    # Per-group checkpoint resolution: grp_a and grp_b get distinct digests, grp_sub resolves subdirectory by hash, an incorrect hash stays unresolved
+    by_group = {tuple(entry["group"]): entry for entry in prov["checkpoints"]}
+    assert by_group[("grp_a",)] == {"group": ["grp_a"], "name": "model.ckpt", "path": str(ckpt_a.resolve()), "size_bytes": len(bytes_a_root), "sha256": sha_a}
+    assert by_group[("grp_b",)] == {"group": ["grp_b"], "name": "model.ckpt", "path": str(ckpt_b.resolve()), "size_bytes": len(bytes_b_root), "sha256": sha_b}
+    assert by_group[("grp_sub",)] == {"group": ["grp_sub"], "name": f"nested.safetensors [{sha_sub_b[:10]}]", "path": str(sub_b.resolve()), "size_bytes": len(bytes_sub_b), "sha256": sha_sub_b}
+    assert bench._resolve_checkpoint_path("model.ckpt [0000000000]", [dir_a]) is None
+
+    # Ambiguous bare basename across two subdirectories without hash must stay unresolved instead of guessing
+    assert bench._resolve_checkpoint_path("nested.safetensors", [dir_a]) is None
+
+    # MPS backend provenance check via cross-platform child Python process
+    fake_mps_site = tmp_path / "fake_mps_site"
+    fake_mps_site.mkdir()
+    (fake_mps_site / "torch.py").write_text(
+        "\n".join(
+            [
+                "from types import SimpleNamespace",
+                "__version__ = '2.99.0'",
+                "version = SimpleNamespace(cuda=None)",
+                "cuda = SimpleNamespace(is_available=lambda: False)",
+                "backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True))",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    mps_plan = bench.load_plan(plan_file(tmp_path, options={}, prompts=["anime"], seeds=[1], rounds=1, variants={"mps": {"env": {"PYTHONPATH": str(fake_mps_site)}}}))
+    mps_prov = bench.collect_provenance(mps_plan, python=sys.executable, repo_root=tmp_path / "empty")
+    assert mps_prov["python_version"] == platform.python_version()
+    assert mps_prov["torch_version"] == "2.99.0"
+    assert mps_prov["cuda_version"] is None
+    assert mps_prov["device"].startswith("mps (")
+    # Implicit checkpoint selection (no sd_model_checkpoint in plan or variant) records a server default marker
+    assert mps_prov["checkpoints"] == [{"group": ["mps"], "name": "server default", "path": None, "size_bytes": None, "sha256": None}]
+
+    # Verify distinct --python interpreter metadata comes from child subprocess output, not the driver interpreter
+    monkeypatch.setattr(bench.shutil, "which", lambda cmd: "/custom/venv/bin/python" if cmd == "custom-python" else None)
+    monkeypatch.setattr(
+        bench.subprocess,
+        "check_output",
+        lambda cmd, **kwargs: json.dumps({"python_version": "3.13.99", "torch_version": "2.99.1", "cuda_version": None, "device": "cpu"}) + "\n",
+    )
+    custom_prov = bench.collect_provenance(mps_plan, python="custom-python")
+    assert custom_prov["python_version"] == "3.13.99"
+    assert custom_prov["python_executable"] == "custom-python"
+
+
+def test_checkpoint_roots_resolve_relative_to_repo_root_and_respect_model_ref(bench, tmp_path, monkeypatch):
+    import hashlib
+
+    repo_root = tmp_path / "repo"
+    caller_cwd = tmp_path / "caller"
+    (repo_root / "weights").mkdir(parents=True)
+    (caller_cwd / "weights").mkdir(parents=True)
+    (repo_root / "models" / "Stable-diffusion").mkdir(parents=True)
+    (repo_root / "models" / "checkpoints").mkdir(parents=True)
+    (repo_root / "alt_models" / "Stable-diffusion").mkdir(parents=True)
+
+    repo_weights = b"repo-relative-weights"
+    caller_weights = b"caller-cwd-weights-must-not-match"
+    alt_weights = b"alt-model-ref-weights"
+    default_weights = b"default-models-weights"
+    extra_subdir_weights = b"extra-comfy-subdir-must-not-match"
+
+    (repo_root / "weights" / "unique.ckpt").write_bytes(repo_weights)
+    (caller_cwd / "weights" / "unique.ckpt").write_bytes(caller_weights)
+    (repo_root / "alt_models" / "Stable-diffusion" / "shared.ckpt").write_bytes(alt_weights)
+    (repo_root / "models" / "Stable-diffusion" / "shared.ckpt").write_bytes(default_weights)
+    (repo_root / "models" / "checkpoints" / "only_in_checkpoints.ckpt").write_bytes(extra_subdir_weights)
+
+    monkeypatch.chdir(caller_cwd)
+    plan = {
+        "options": {},
+        "variants": {
+            "rel_ckpt_dir": {"args": ["--ckpt-dirs", "weights"], "options": {"sd_model_checkpoint": "unique.ckpt"}},
+            "rel_model_ref": {"args": ["--model-ref", "models", "--model-ref=alt_models"], "options": {"sd_model_checkpoint": "shared.ckpt"}},
+            "default_no_extra": {"args": [], "options": {"sd_model_checkpoint": "only_in_checkpoints.ckpt"}},
+        },
+    }
+    by_group = {tuple(entry["group"]): entry for entry in bench._collect_checkpoints(plan, repo_root=repo_root)}
+    assert by_group[("rel_ckpt_dir",)]["path"] == str((repo_root / "weights" / "unique.ckpt").resolve())
+    assert by_group[("rel_ckpt_dir",)]["sha256"] == hashlib.sha256(repo_weights).hexdigest()
+    # Last --model-ref replaces default repo_root/models so shared.ckpt resolves unambiguously to alt_models/Stable-diffusion
+    assert by_group[("rel_model_ref",)]["path"] == str((repo_root / "alt_models" / "Stable-diffusion" / "shared.ckpt").resolve())
+    assert by_group[("rel_model_ref",)]["sha256"] == hashlib.sha256(alt_weights).hexdigest()
+    # Non-Stable-diffusion subdirectories like models/checkpoints are not searched by default
+    assert by_group[("default_no_extra",)]["path"] is None
+
+
+def test_benchmark_titles_never_use_the_callers_directory(bench, tmp_path, monkeypatch):
+    folder = tmp_path / "weights"
+    folder.mkdir()
+    target = folder / "model.ckpt"
+    target.write_bytes(b"server")
+    (tmp_path / "model.ckpt").write_bytes(b"unrelated")
+    monkeypatch.chdir(tmp_path)
+    assert bench._resolve_checkpoint_path("model.ckpt", [folder]) == (target, bench._sha256_file(target))
+    assert bench._resolve_checkpoint_path(str(tmp_path / "model.ckpt"), [folder]) is None
+
+
+def test_benchmark_env_args_follow_server_order_and_quoting(bench, tmp_path, monkeypatch):
+    monkeypatch.setenv("COMMANDLINE_ARGS", '--cpu --model-ref "shared models"')
+    variant = {"args": ["--model-ref", "first", "--gpu-device-id=1"]}
+    assert bench._device_args_from_variant(variant) == (True, "1")
+    assert bench._checkpoint_search_dirs_for_variant(variant, tmp_path) == [tmp_path / "shared models" / "Stable-diffusion"]
+    variant["env"] = {"COMMANDLINE_ARGS": '--gpu-device-id 3 --ckpt-dirs="extra weights"'}
+    assert bench._device_args_from_variant(variant) == (False, "3")
+    assert bench._checkpoint_search_dirs_for_variant(variant, tmp_path) == [tmp_path / "extra weights", tmp_path / "first" / "Stable-diffusion"]
+
+
+def test_benchmark_resume_detects_changed_default_weights(bench, tmp_path, monkeypatch):
+    monkeypatch.delenv("COMMANDLINE_ARGS", raising=False)
+    folder = tmp_path / "models" / "Stable-diffusion"
+    folder.mkdir(parents=True)
+    model = folder / "one.ckpt"
+    model.write_bytes(b"first")
+    plan = {"variants": {"base": {}}}
+    before = bench._collect_checkpoints(plan, tmp_path)
+    assert before[0]["sha256"] == bench._sha256_file(model)
+    model.write_bytes(b"other")
+    after = bench._collect_checkpoints(plan, tmp_path)
+    updated, changed = bench._merge_or_validate_provenance({"checkpoints": before}, {"checkpoints": after}, tmp_path)
+    assert changed and updated["checkpoints"] == after
+    (tmp_path / "results.jsonl").write_text(json.dumps({"variant": "base"}) + "\n")
+    with pytest.raises(SystemExit, match="checkpoints"):
+        bench._merge_or_validate_provenance({"checkpoints": before}, {"checkpoints": after}, tmp_path)
+
+
+def test_checkpoint_override_is_applied_to_the_timed_load_and_to_provenance(bench, tmp_path):
+    weights = tmp_path / "models" / "Stable-diffusion"
+    weights.mkdir(parents=True)
+    for name in ("default.ckpt", "shared.ckpt", "other.ckpt"):
+        (weights / name).write_bytes(name.encode())
+    plan = bench.load_plan(plan_file(tmp_path, options={"sd_model_checkpoint": "default.ckpt"}, request={"override_settings": {"sd_model_checkpoint": "shared.ckpt", "eta_noise_seed_delta": 1}}, variants={"base": {}, "other": {"request": {"override_settings": {"sd_model_checkpoint": "other.ckpt"}}}, "reset": {"request": {"override_settings": {}}}}))
+    assert bench.server_groups(plan) == [["base"], ["other"], ["reset"]]
+    assert {e["group"][0]: e["path"] for e in bench._collect_checkpoints(plan, tmp_path)} == {name: str((weights / file).resolve()) for name, file in [("base", "shared.ckpt"), ("other", "other.ckpt"), ("reset", "default.ckpt")]}
+    assert plan["request"]["override_settings"] == {"eta_noise_seed_delta": 1}
+    assert plan["variants"]["other"]["request"]["override_settings"] == {}
+
+
+def test_diffusers_title_pins_every_shard_and_config_even_when_primary_is_unchanged(bench, tmp_path):
+    folder = tmp_path / "sub" / "Qwen-Image-Edit-2511"
+    folder.mkdir(parents=True)
+    primary = folder / "part-1.safetensors"
+    secondary = folder / "part-2.safetensors"
+    primary.write_bytes(b"main")
+    secondary.write_bytes(b"more")
+    config = folder / "config.json"
+    config.write_bytes(b"{}")
+    title = f"sub/Qwen-Image-Edit-2511 [{bench._sha256_file(primary)[:10]}]"
+    plan = {"variants": {"base": {"args": ["--ckpt-dirs", str(tmp_path)], "options": {"sd_model_checkpoint": title}}}}
+    first = bench._collect_checkpoints(plan, tmp_path)[0]
+    assert first["path"] == str(folder.resolve()) and first["size_bytes"] == 10 and first["sha256"]
+    assert bench._resolve_checkpoint_path(title.split(" [")[0] + " [0000000000]", [tmp_path]) is None
+    secondary.write_bytes(b"diff")
+    second = bench._collect_checkpoints(plan, tmp_path)[0]
+    assert second["sha256"] != first["sha256"]
+    config.write_bytes(b"[]")
+    assert bench._collect_checkpoints(plan, tmp_path)[0]["sha256"] != second["sha256"]
+    assert bench._resolve_checkpoint_path("../" + folder.name, [folder]) is None
+
+
+def test_explicit_checkpoint_rejects_a_fallback_and_an_unmeasured_group_can_retry(bench, tmp_path):
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    first = weights / "a.ckpt"
+    second = weights / "b.ckpt"
+    first.write_bytes(b"a")
+    variant = {"args": ["--ckpt-dirs", str(weights)], "options": {"sd_model_checkpoint": "b.ckpt"}}
+    plan = {"variants": {"measured": {}, "waiting": variant}}
+    before = {"checkpoints": bench._collect_checkpoints(plan, tmp_path)}
+    assert not before["checkpoints"][1]["sha256"]
+    second.write_bytes(b"b")
+    now = {"checkpoints": bench._collect_checkpoints(plan, tmp_path)}
+    before["checkpoints"][0].update(path=str(first), size_bytes=1, sha256=bench._sha256_file(first))
+    (tmp_path / "results.jsonl").write_text(json.dumps({"variant": "measured"}) + "\n")
+    updated, changed = bench._merge_or_validate_provenance(before, now, tmp_path)
+    assert changed and updated["checkpoints"] == [before["checkpoints"][0], now["checkpoints"][1]]
+    path = tmp_path / "provenance.json"
+    path.write_text(json.dumps(updated))
+    runner = bench.Bench(plan, tmp_path, sys.executable, 7893)
+    with pytest.raises(SystemExit, match="does not match"):
+        runner._confirm_checkpoint("a.ckpt", ["waiting"], variant)
+    runner._confirm_checkpoint("b.ckpt", ["waiting"], variant)
+    assert json.loads(path.read_text()) == updated
+
+
+def test_benchmark_resume_refuses_unverified_default_weights(bench, tmp_path):
+    (tmp_path / "results.jsonl").write_text(json.dumps({"variant": "base"}) + "\n")
+    unknown = {"checkpoints": [{"name": "server default", "group": ["base"], "sha256": None}]}
+    with pytest.raises(SystemExit, match="sd_model_checkpoint"):
+        bench._merge_or_validate_provenance(unknown, unknown, tmp_path)
+
+
+def test_benchmark_confirms_the_servers_actual_default_before_drawing(bench, tmp_path, monkeypatch):
+    folder = tmp_path / "weights"
+    folder.mkdir()
+    (folder / "a.ckpt").write_bytes(b"first")
+    chosen = folder / "b.ckpt"
+    chosen.write_bytes(b"selected")
+    draws = []
+    selected = {"value": "b.ckpt"}
+
+    class Server:
+        def __init__(self, *args, env, **kwargs):
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, path, body=None, timeout=30):
+            if path == "/api/v2/app":
+                return {"models": {"checkpoint": "a.ckpt"}}  # stale setting, not the loaded title
+            if path.endswith(("options", "models/reload")):
+                return {"ok": True, "message": selected["value"]}
+            assert path == "/sdapi/v1/txt2img"
+            draws.append(body["seed"])
+            self.trace.write_text(json.dumps({"e": "stages", "total": 1, "stages": {}, "dit_steps": [], "peak_mb": 0}) + "\n")
+            return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", Server)
+    monkeypatch.setattr(bench, "_probe_server_env", lambda *a, **kw: dict.fromkeys(["python_version", "torch_version", "cuda_version", "device"]))
+    plan = bench.load_plan(plan_file(tmp_path, options={}, prompts=["anime"], seeds=[1], rounds=1, variants={"base": {"args": ["--ckpt-dirs", str(folder)]}}))
+    runner = bench.Bench(plan, tmp_path, sys.executable, 7893, warmup_images=0)
+    # A failed first reload leaves no rows and must not pin its selection.
+    selected["value"] = None
+    with pytest.raises(SystemExit, match="checkpoint"):
+        runner.run()
+    assert draws == []
+    selected["value"] = "b.ckpt"
+    runner.run()
+    first = (tmp_path / "provenance.json").read_text()
+    assert json.loads(first)["checkpoints"][0]["sha256"] == bench._sha256_file(chosen)
+    plan["seeds"].append(2)
+    selected["value"] = "a.ckpt"
+    with pytest.raises(SystemExit, match="checkpoint"):
+        runner.run()
+    assert draws == [1]
+    assert (tmp_path / "provenance.json").read_text() == first
+    selected["value"] = "b.ckpt"
+    runner.run()
+    assert draws == [1, 2]
+
+
+def test_resume_preserves_provenance_on_noop_and_rejects_incompatible_resume(bench, tmp_path, monkeypatch):
+    monkeypatch.delenv("COMMANDLINE_ARGS", raising=False)
+    path = plan_file(tmp_path, prompts=["anime"], seeds=[1, 2], rounds=1, variants={"base": {}})
+    started: list[str] = []
+    current_sha = {"value": "a" * 40}
+    current_driver = {"value": "550.54.15"}
+
+    class Server:
+        def __init__(self, python, port, data_dir, *args, env, launcher):
+            started.append(data_dir.name)
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, req_path, body, timeout):
+            if req_path.endswith(("options", "models/reload")):
+                return {"ok": True, "message": "fixture.ckpt"}
+            self.trace.write_text(json.dumps({"e": "stages", "total": 1.0, "stages": {"dit": 1.0}, "dit_steps": [0.5], "peak_mb": 64}) + "\n")
+            return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", Server)
+    monkeypatch.setattr(bench, "_git_sha", lambda _root=None: current_sha["value"])
+    monkeypatch.setattr(bench, "_driver_version", lambda: current_driver["value"])
+    monkeypatch.setattr(bench, "_probe_server_env", lambda _py=None, env=None, **_kw: {"python_version": "3.13.0", "torch_version": "2.9.0", "cuda_version": None, "device": "cpu"})
+
+    out = tmp_path / "out"
+    assert bench.main([str(path), str(out), "--warmup-images", "2"]) == 0
+    assert len(started) == 1
+    original_prov_text = (out / "provenance.json").read_text(encoding="utf-8")
+    original_prov = json.loads(original_prov_text)
+    assert original_prov["git_sha"] == "a" * 40
+
+    # No-op resume on a different revision and different warmup setting must not rewrite provenance or start a server.
+    current_sha["value"] = "b" * 40
+    assert bench.main([str(path), str(out), "--warmup-images", "0"]) == 0
+    assert len(started) == 1
+    assert (out / "provenance.json").read_text(encoding="utf-8") == original_prov_text
+
+    # Simulate an incomplete run by dropping the second row; incompatible resume (different git_sha or driver_version) must be rejected.
+    rows = bench.read_rows(out)
+    assert len(rows) == 2
+    (out / "results.jsonl").write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="git_sha"):
+        bench.main([str(path), str(out), "--warmup-images", "2"])
+    current_sha["value"] = "a" * 40
+    current_driver["value"] = "560.35.03"
+    with pytest.raises(SystemExit, match="driver_version"):
+        bench.main([str(path), str(out), "--warmup-images", "2"])
+    assert len(started) == 1
+    assert (out / "provenance.json").read_text(encoding="utf-8") == original_prov_text
+
+    # Compatible resume (matching revision, driver, and warmup settings) finishes pending work while preserving original provenance.
+    current_driver["value"] = "550.54.15"
+    with monkeypatch.context() as changed:
+        changed.setenv("COMMANDLINE_ARGS", "--cpu")
+        with pytest.raises(SystemExit, match="COMMANDLINE_ARGS"):
+            bench.main([str(path), str(out), "--warmup-images", "2"])
+    assert len(started) == 1
+    assert bench.main([str(path), str(out), "--warmup-images", "2"]) == 0
+    assert len(started) == 2
+    assert len(bench.read_rows(out)) == 2
+    assert (out / "provenance.json").read_text(encoding="utf-8") == original_prov_text
+
+    # Adding a new variant to a completed run is allowed and extends provenance without replacing the original variant's metadata.
+    extended_plan = plan_file(tmp_path, prompts=["anime"], seeds=[1, 2], rounds=1, variants={"base": {}, "extra": {"args": ["--fp16"]}})
+    assert bench.main([str(extended_plan), str(out), "--warmup-images", "2"]) == 0
+    assert len(started) == 3
+    assert len(bench.read_rows(out)) == 4
+    extended_prov = json.loads((out / "provenance.json").read_text(encoding="utf-8"))
+    assert extended_prov["timestamp"] == original_prov["timestamp"]
+    assert extended_prov["launch_args"]["server_args"] == {"base": ["--ckpt-dirs", str(tmp_path)], "extra": ["--fp16", "--ckpt-dirs", str(tmp_path)]}
+    assert [tuple(entry["group"]) for entry in extended_prov["checkpoints"]] == [("base",), ("extra",)]
 
 
 def test_report_compares_medians_with_the_first_variant(bench):
@@ -99,6 +707,44 @@ def test_report_compares_medians_with_the_first_variant(bench):
     rows = [row("base", 0, 10.0), row("base", 1, 10.2), row("fast", 0, 5.0), row("fast", 1, 5.1)]
     lines = bench.report({"variants": {"base": {}, "fast": {}, "missing": {}}}, rows).splitlines()
     assert len(lines) == 4 and "| 10.10 | 1.00x | 2.0% |" in lines[2] and "| 5.05 | 2.00x | 2.0% |" in lines[3] and "| 500 | 2048 |" in lines[3]
+    assert "| reload_wall_s | http_base64_delta |" in lines[0]
+    assert lines[2].endswith("| 2048 | - | - |")
+
+
+def test_report_cli_renders_new_and_legacy_results_jsonl(bench, tmp_path, capsys):
+    path = plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=1, variants={"base": {}, "fast": {}})
+    # New schema rows
+    out_new = tmp_path / "new"
+    out_new.mkdir()
+    new_rows = [
+        {"variant": "base", "prompt": "anime", "seed": 1, "round": 0, "wall": 10.5, "total": 10.2, "reload_wall_s": 3.4, "http_base64_delta": 0.3, "stages": {"dit": 10.0}, "dit_steps": [0.5], "peak_mb": 1024},
+        {"variant": "fast", "prompt": "anime", "seed": 1, "round": 0, "wall": 5.25, "total": 5.0, "reload_wall_s": 1.2, "http_base64_delta": 0.25, "stages": {"dit": 4.9}, "dit_steps": [0.25], "peak_mb": 512},
+    ]
+    (out_new / "results.jsonl").write_text("\n".join(json.dumps(r) for r in new_rows) + "\n", encoding="utf-8")
+    assert bench.main([str(path), str(out_new), "--report"]) == 0
+    assert not (out_new / "provenance.json").exists()
+    out_text = capsys.readouterr().out
+    assert "| reload_wall_s | http_base64_delta |" in out_text
+    assert "| 1024 | 3.40 | 0.30 |" in out_text
+    assert "| 512 | 1.20 | 0.25 |" in out_text
+
+    # Legacy schema rows (no reload_wall_s or http_base64_delta, but has total)
+    out_legacy = tmp_path / "legacy"
+    out_legacy.mkdir()
+    legacy_rows = [
+        {"variant": "base", "prompt": "anime", "seed": 1, "round": 0, "wall": 10.5, "total": 10.1, "stages": {"dit": 10.0}, "dit_steps": [0.5], "peak_mb": 1024},
+    ]
+    (out_legacy / "results.jsonl").write_text("\n".join(json.dumps(r) for r in legacy_rows) + "\n", encoding="utf-8")
+    assert bench.main([str(path), str(out_legacy), "--report"]) == 0
+    legacy_text = capsys.readouterr().out
+    assert "| 1024 | - | 0.40 |" in legacy_text
+
+    # Per-event reload median: 4 rows from a 10s reload + 1 row from a 2s reload in the same round -> median is 6.00, not 10.00
+    partial_resume_rows = [{"variant": "base", "prompt": "anime", "seed": seed, "round": 0, "reload_id": "ev1", "reload_wall_s": 10.0, "wall": 5.2, "total": 5.0, "http_base64_delta": 0.2, "stages": {"dit": 5.0}, "dit_steps": [0.5], "peak_mb": 512} for seed in (1, 2, 3, 4)] + [
+        {"variant": "base", "prompt": "anime", "seed": 5, "round": 0, "reload_id": "ev2", "reload_wall_s": 2.0, "wall": 5.2, "total": 5.0, "http_base64_delta": 0.2, "stages": {"dit": 5.0}, "dit_steps": [0.5], "peak_mb": 512},
+    ]
+    partial_table = bench.report({"variants": {"base": {}}}, partial_resume_rows)
+    assert "| 512 | 6.00 | 0.20 |" in partial_table
 
 
 def test_stages_leave_out_what_is_nested_in_them(traced, monkeypatch, tmp_path):
@@ -431,3 +1077,81 @@ def test_the_prompt_score_is_the_mean_over_its_questions(monkeypatch, tmp_path):
     judge = SimpleNamespace(probability=lambda path, question, answer: 1.0 if answer == "Yes" else 0.5)
     scores = score.prompt_scores(judge, {"counting-1": tmp_path}, {"counting": [["Red?", "Yes"], ["How many?", "three"]]})
     assert scores == {"counting-1": {"prompt": 0.75}} and score.summary(scores).startswith("prompt median 0.750")
+
+
+def test_report_checks_the_original_plan_before_normalizing_checkpoint_overrides(bench, tmp_path, monkeypatch):
+    request = {"override_settings": {"sd_model_checkpoint": "model.ckpt", "eta_noise_seed_delta": 1}}
+    path = plan_file(tmp_path, options={}, request=request, prompts=["anime"], variants={"base": {}})
+    original = json.loads(path.read_text())
+    original["prompts"] = bench.load_plan(path)["prompts"]
+    out = tmp_path / "saved"
+    out.mkdir()
+    bench.check_plan(original, out)
+    sidecar = out / "plan.json"
+    saved = sidecar.read_bytes()
+    monkeypatch.setattr(bench, "report", lambda plan, rows: "existing report")
+    assert bench.main([str(path), str(out), "--report"]) == 0
+    assert sidecar.read_bytes() == saved
+    original = json.loads(path.read_text())
+    original["request"]["override_settings"]["sd_model_checkpoint"] = "other.ckpt"
+    path.write_text(json.dumps(original))
+    with pytest.raises(SystemExit, match="another plan"):
+        bench.main([str(path), str(out), "--report"])
+
+
+@pytest.mark.parametrize("alias_length", [8, 10, 64])
+def test_checkpoint_alias_requires_an_unambiguous_identity(bench, tmp_path, alias_length):
+    model = tmp_path / "b.ckpt"
+    model.write_bytes(b"selected model")
+    full = bench._sha256_file(model)
+    alias = bench._model_hash(model) if alias_length == 8 else full[:alias_length]
+    if alias_length != 8:
+        (tmp_path / "unrelated-00001-of-00002.safetensors").write_bytes(b"other")
+        (tmp_path / "unrelated.safetensors.index.json").write_text("invalid")
+    assert bench._resolve_checkpoint_path(alias, [tmp_path]) == (model.resolve(), full)
+    (tmp_path / "second.ckpt").write_bytes(model.read_bytes())
+    assert bench._resolve_checkpoint_path(alias, [tmp_path]) is None
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_shard_identity_includes_index_and_every_part(bench, tmp_path, linked):
+    root = tmp_path / "weights"
+    folder = root / "diffusers"
+    folder.mkdir(parents=True)
+    primary = folder / "model-00001-of-00002.safetensors"
+    primary.write_bytes(b"first")
+    other = folder / "parts"
+    if linked:
+        target = tmp_path / "linked"
+        target.mkdir()
+        try:
+            other.symlink_to(target, target_is_directory=True)
+        except OSError:
+            pytest.skip("directory links unavailable")
+    else:
+        other.mkdir()
+    secondary = other / "model-00002-of-00002.safetensors"
+    secondary.write_bytes(b"second")
+    index = folder / "model.safetensors.index.json"
+    index.write_text(json.dumps({"weight_map": {"u": primary.name, "v": "parts/" + secondary.name}}))
+    prefix = bench._sha256_file(primary)[:10]
+
+    def snapshot():
+        entries = []
+        for title in ("diffusers", "diffusers/" + primary.name):
+            variant = {"args": ["--ckpt-dirs", str(root)], "options": {"sd_model_checkpoint": f"{title} [{prefix}]"}}
+            entries.extend(bench._collect_checkpoints({"variants": {title: variant}}, tmp_path))
+        return entries
+
+    before = snapshot()
+    secondary.write_bytes(b"mutate")
+    after = snapshot()
+    expected = sum(f.stat().st_size for f in (primary, secondary, index))
+    for prior, current in zip(before, after, strict=True):
+        assert prior["size_bytes"] == current["size_bytes"] == expected
+        assert prior["sha256"] and current["sha256"] and prior["sha256"] != current["sha256"]
+        (tmp_path / "results.jsonl").write_text(json.dumps({"variant": prior["group"][0]}) + "\n")
+        with pytest.raises(SystemExit, match="checkpoints"):
+            bench._merge_or_validate_provenance({"checkpoints": [prior]}, {"checkpoints": [current]}, tmp_path)
+    index.write_text(index.read_text() + " ")
+    assert all(old["sha256"] != new["sha256"] for old, new in zip(after, snapshot(), strict=True))

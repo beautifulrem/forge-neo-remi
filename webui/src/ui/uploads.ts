@@ -5,7 +5,7 @@
  *
  * Object URLs pin the file's bytes in memory, so they are revoked when no
  * form references the id any more (checked when an input drops an id and
- * before every new upload), and at most `MAX_PREVIEWS` are kept.
+ * after every new upload), and at most `MAX_PREVIEWS` are kept.
  */
 import { useEffect, useState } from "react"
 import { create } from "zustand"
@@ -86,61 +86,131 @@ const useUploads = create<UploadState>()(() => ({ byId: {} }))
 
 /** Local previews kept at most; older ones fall back to the server URL. */
 export const MAX_PREVIEWS = 24
+/** Metadata entries kept at most; oldest unreferenced entries without a live preview are evicted. */
+export const MAX_METADATA_ENTRIES = 128
 /** A fresh upload is not yet in a form (its input stores the id after the whole batch). */
 const GRACE_MS = 10_000
 
-/** Whether any value of any form store contains the upload id (values are JSON). */
-function referenced(id: string): boolean {
-  const contains = (value: unknown): boolean =>
-    value === id ||
-    (Array.isArray(value) ? value.some(contains) : value !== null && typeof value === "object" && Object.values(value).some(contains))
-  for (const store of allFormStores()) {
-    if (Object.values(store.getState().values).some((owner) => Object.values(owner).some(contains))) return true
+/** Each uploader keeps its completed IDs until the caller can commit the whole batch. */
+// An explicit release during this interval remembers the exact upload to release afterwards.
+type PendingBatch = Map<string, UploadInfo | undefined>
+const pendingBatches = new Set<PendingBatch>()
+
+/** Collects IDs in pending uploads and string values across all form stores (values are JSON). */
+function referencedIds(): Set<string> {
+  const refs = new Set<string>()
+  for (const batch of pendingBatches) for (const id of batch.keys()) refs.add(id)
+  const collect = (value: unknown): void => {
+    if (typeof value === "string") {
+      refs.add(value)
+    } else if (Array.isArray(value)) {
+      for (const item of value) collect(item)
+    } else if (value !== null && typeof value === "object") {
+      for (const item of Object.values(value)) collect(item)
+    }
   }
-  return false
+  for (const store of allFormStores()) {
+    for (const owner of Object.values(store.getState().values)) {
+      for (const value of Object.values(owner)) collect(value)
+    }
+  }
+  return refs
+}
+
+/**
+ * Evicts the oldest unreferenced metadata-only entries (those without a live preview `url`)
+ * when `byId` exceeds `MAX_METADATA_ENTRIES`. Form-referenced entries and entries with live
+ * preview URLs are never evicted.
+ */
+function pruneMetadata(
+  byId: Record<string, UploadInfo>,
+  refs?: ReadonlySet<string>,
+  keepId?: string,
+): Record<string, UploadInfo> {
+  const keys = Object.keys(byId)
+  let excess = keys.length - MAX_METADATA_ENTRIES
+  if (excess <= 0) return byId
+  const active = refs ?? referencedIds()
+  let next: Record<string, UploadInfo> | null = null
+  for (const id of keys) {
+    if (excess <= 0) break
+    if (id === keepId) continue
+    const info = byId[id]
+    if (info?.url || active.has(id)) continue
+    next ??= { ...byId }
+    delete next[id]
+    excess--
+  }
+  return next ?? byId
 }
 
 /**
  * Revokes the previews of `ids` that no form references (all previews older
- * than the grace period when omitted), then caps the rest.
+ * than the grace period when omitted), caps the rest, and prunes excess
+ * unreferenced metadata entries.
  */
-function sweep(ids?: readonly string[]) {
+function sweep(ids?: readonly string[], keepId?: string) {
   const byId = useUploads.getState().byId
   const now = Date.now()
   const candidates = ids ?? Object.keys(byId).filter((id) => now - (byId[id]?.at ?? 0) > GRACE_MS)
-  const revoked = new Set(candidates.filter((id) => byId[id]?.url && !referenced(id)))
+  const refs = referencedIds()
+  const revoked = new Set(candidates.filter((id) => byId[id]?.url && !refs.has(id)))
   // Insertion order is upload order: the oldest previews go first.
   const live = Object.keys(byId).filter((id) => byId[id]?.url && !revoked.has(id))
   for (const id of live.slice(0, Math.max(0, live.length - MAX_PREVIEWS))) revoked.add(id)
-  if (revoked.size === 0) return
-  const next = { ...byId }
-  for (const id of revoked) {
-    const info = next[id]
-    if (!info?.url) continue
-    URL.revokeObjectURL(info.url)
-    // Keep the metadata (file name); the preview falls back to /files/{id}.
-    next[id] = { ...info, url: undefined }
+  let next = byId
+  if (revoked.size > 0) {
+    next = { ...byId }
+    for (const id of revoked) {
+      const info = next[id]
+      if (!info?.url) continue
+      URL.revokeObjectURL(info.url)
+      // Keep the metadata (file name); the preview falls back to /files/{id}.
+      next[id] = { ...info, url: undefined }
+    }
   }
-  useUploads.setState({ byId: next })
+  const pruned = pruneMetadata(next, refs, keepId)
+  if (pruned !== byId) useUploads.setState({ byId: pruned })
 }
 
 /** Drops the local preview of an upload once no form uses it (after the caller's state update). */
-export function releaseUpload(id: string) {
-  queueMicrotask(() => sweep([id]))
+export function releaseUpload(id: string, owner?: UploadInfo) {
+  queueMicrotask(() => {
+    // A delayed cleanup must leave a later upload of the same content alone.
+    const current = useUploads.getState().byId[id]
+    if (owner && current !== owner) return
+    for (const batch of pendingBatches) if (batch.has(id)) batch.set(id, current)
+    sweep([id])
+  })
 }
 
-export async function uploadFile(file: File): Promise<UploadInfo> {
+export async function uploadFile(file: File, isCurrent?: () => boolean): Promise<UploadInfo> {
+  return uploadOne(file, isCurrent)
+}
+
+async function uploadOne(file: File, isCurrent?: () => boolean, batch?: PendingBatch): Promise<UploadInfo> {
   const [result, hasAlpha] = await Promise.all([api.upload(file), detectFileAlpha(file)])
-  sweep()
+  if (isCurrent && !isCurrent()) return { id: result.id }
   const serverAlpha = (result as { has_alpha?: boolean; mode?: string }).has_alpha === true || (result as { mode?: string }).mode === "RGBA"
+  const isImage = file.type.startsWith("image/")
+  batch?.set(result.id, undefined)
+  const existing = useUploads.getState().byId[result.id]
+  const refs = referencedIds()
+  // The server deduplicates by content. Another caller can still be decoding this URL before its form stores the ID.
   const info: UploadInfo = {
     ...result,
     name: result.name ?? file.name,
-    url: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
+    url: existing?.url ?? (isImage ? URL.createObjectURL(file) : undefined),
     hasAlpha: hasAlpha || serverAlpha || undefined,
     at: Date.now(),
   }
-  useUploads.setState((s) => ({ byId: { ...s.byId, [info.id]: info } }))
+  useUploads.setState((s) => {
+    const next = { ...s.byId }
+    delete next[info.id]
+    next[info.id] = info
+    return { byId: pruneMetadata(next, refs, info.id) }
+  })
+  sweep(undefined, info.id)
   return info
 }
 
@@ -148,7 +218,10 @@ export async function uploadFile(file: File): Promise<UploadInfo> {
 export function markUploadAlpha(id: string, hasAlpha: boolean) {
   const current = useUploads.getState().byId[id]
   if (current?.hasAlpha === hasAlpha) return
-  useUploads.setState((s) => ({ byId: { ...s.byId, [id]: { ...s.byId[id], id, hasAlpha } } }))
+  useUploads.setState((s) => {
+    const next = { ...s.byId, [id]: { ...s.byId[id], id, hasAlpha } }
+    return { byId: pruneMetadata(next, undefined, id) }
+  })
 }
 
 /**
@@ -163,7 +236,10 @@ export function describeFile(id: string, size: { width?: number | null; height?:
   if (!(width > 0 && height > 0)) return
   const current = useUploads.getState().byId[id]
   if (current?.width === width && current.height === height) return
-  useUploads.setState((s) => ({ byId: { ...s.byId, [id]: { ...s.byId[id], id, width, height } } }))
+  useUploads.setState((s) => {
+    const next = { ...s.byId, [id]: { ...s.byId[id], id, width, height } }
+    return { byId: pruneMetadata(next, undefined, id) }
+  })
 }
 
 export function useUploadInfo(id: string | null | undefined): UploadInfo | null {
@@ -182,8 +258,10 @@ export function useUploader() {
   const upload = async (files: readonly File[]): Promise<UploadInfo[]> => {
     if (files.length === 0) return []
     setBusy((n) => n + 1)
+    const batch: PendingBatch = new Map()
+    pendingBatches.add(batch)
     try {
-      const settled = await Promise.allSettled(files.map(uploadFile))
+      const settled = await Promise.allSettled(files.map((file) => uploadOne(file, undefined, batch)))
       const failed = settled.filter((r) => r.status === "rejected")
       if (failed.length > 0) {
         const reason = (failed[0] as PromiseRejectedResult).reason
@@ -192,6 +270,15 @@ export function useUploader() {
       return settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []))
     } finally {
       setBusy((n) => n - 1)
+      // The awaiting widget writes IDs in a microtask. Release only this batch on the next turn.
+      setTimeout(() => {
+        pendingBatches.delete(batch)
+        const { byId } = useUploads.getState()
+        const released = [...batch].flatMap(([id, owner]) => (owner && byId[id] === owner ? [id] : []))
+        if (released.length > 0) sweep(released)
+        // A failed batch may have had no successful upload to sweep expired previews.
+        sweep()
+      }, 0)
     }
   }
   return { upload, busy: busy > 0 }
@@ -211,7 +298,7 @@ export function rememberImageSize(id: string, size: { width: number; height: num
     const next = { ...s.byId }
     if (size) next[id] = { ...existing, id, width: size.width, height: size.height }
     else if (existing) next[id] = { ...existing, width: undefined, height: undefined }
-    return { byId: next }
+    return { byId: pruneMetadata(next, undefined, id) }
   })
 }
 
@@ -240,3 +327,7 @@ export function useImageSize(id: string | null): { width: number; height: number
 
 /** Test hook: the preview URL currently held for an id. */
 export const previewUrlOf = (id: string) => useUploads.getState().byId[id]?.url
+/** Test hook: number of upload metadata entries currently cached. */
+export const uploadCacheSize = () => Object.keys(useUploads.getState().byId).length
+/** Test hook: whether an upload id currently has a metadata entry in the cache. */
+export const hasUploadEntry = (id: string) => id in useUploads.getState().byId

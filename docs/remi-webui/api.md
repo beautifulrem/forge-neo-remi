@@ -84,7 +84,7 @@ Paths relative to `/api/v2` (details in [architecture.md](architecture.md#http-a
 - Extension admin writes return `403` on exposed servers unless `--enable-insecure-extension-access` is set.
 - `GET /queue` answers exactly `{"size", "paused", "running"}` — `running` is a representative running job's id (a worker pool can run several at once). `storage_pending` is never part of this response: `GET /queue/storage` is the dedicated list of job ids retrying their terminal database write after a store failure, and the `queue.changed` WebSocket event carries `storage_pending` when non-empty.
 - `POST /chains/preview` accepts `from_stage` (0-based): each enabled stage at or after that index bypasses cache; disabled stages still pass through — the same suffix `POST /chains/{id}/rerun` `{"from_stage": n}` runs. Remote (worker) stages never consult the stage cache. A fresh preview with no `chain_id` reports random-seed stages as misses; pass the selected run's id to plan against its seeded cache.
-- `POST /jobs/{id}/skip` answers `409` for a job on a worker (there is no shared state to skip); interrupt/cancel reach it.
+- `POST /jobs/{id}/skip` returns `204` for an accepted skip, including on Forge child workers. It returns `409` if the job is no longer running or the backend lacks skip support (MLX). For multi-image Forge jobs with `interrupt_after_current`, interrupt once to finish the current batch or twice to stop immediately.
 - `/internal/ping` returns `{"instance"}` (changes on every reload/restart); `/internal/progress` reports Remi jobs as `task(remi-<job_id>)`.
 
 ## WebSocket `/api/v2/ws`

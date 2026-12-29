@@ -55,20 +55,35 @@ def run_job(job: Job, ctx: JobContext) -> JobResult:
                 image = upscale_source(inner, source)
                 from modules.txt2img import run_txt2img_upscale
 
-                return _from_processed(run_txt2img_upscale(job.core, job.scripts, inner, image, _source_infotext(image)), said)
-            from modules.txt2img import run_txt2img
+                processed = run_txt2img_upscale(job.core, job.scripts, inner, image, _source_infotext(image))
+            else:
+                from modules.txt2img import run_txt2img
 
-            return _from_processed(run_txt2img(job.core, job.scripts, inner), said)
+                processed = run_txt2img(job.core, job.scripts, inner)
+            return _from_processed(
+                processed,
+                said,
+                interrupted=ctx.interrupted or inner.interrupted,
+                skipped=ctx.skipped or inner.skipped,
+            )
         finally:
             ctx.interrupted = ctx.interrupted or inner.interrupted
+            ctx.skipped = ctx.skipped or inner.skipped
     if job.tab == "img2img":
         from modules.img2img import run_img2img
 
         inner, said = collect_comments(ctx)
         try:
-            return _from_processed(run_img2img(job.core, job.scripts, inner), said)
+            processed = run_img2img(job.core, job.scripts, inner)
+            return _from_processed(
+                processed,
+                said,
+                interrupted=ctx.interrupted or inner.interrupted,
+                skipped=ctx.skipped or inner.skipped,
+            )
         finally:
             ctx.interrupted = ctx.interrupted or inner.interrupted
+            ctx.skipped = ctx.skipped or inner.skipped
     if job.tab == "extras":
         from modules.postprocessing import run_extras_named
 
@@ -142,21 +157,167 @@ def collect_comments(ctx: JobContext) -> tuple[JobContext, dict[Any, int]]:
     return replace(ctx, extra={**ctx.extra, "comments": said}), said
 
 
-def _from_processed(processed: Any, said: Iterable[Any] = ()) -> JobResult:
+@dataclass(frozen=True)
+class _ResultItem:
+    image: Any
+    role: str | None
+    text: str
+    meta: Any = None
+
+
+def _align_image_meta(main: list[Any], raw_meta: list[Any]) -> list[Any | None]:
+    """Align ``processed.image_meta`` entries with ``processed.images``.
+
+    Uses positional matching only when lengths match and every metadata entry
+    that carries an image reference still refers to the same image object at
+    that index. Otherwise (e.g. after a script prepends a grid or mutates
+    ``processed.images`` without updating ``image_meta``), matches strictly by
+    image object identity and returns ``None`` for unmatched images rather than
+    trusting stale positions.
+    """
+
+    if not raw_meta:
+        return [None] * len(main)
+
+    if len(raw_meta) == len(main) and all(getattr(meta, "image", None) is None or getattr(meta, "image", None) is img for meta, img in zip(raw_meta, main, strict=True)):
+        return list(raw_meta)
+
+    by_identity: dict[int, list[Any]] = {}
+    for meta in raw_meta:
+        img_ref = getattr(meta, "image", None)
+        if img_ref is not None:
+            by_identity.setdefault(id(img_ref), []).append(meta)
+
+    aligned: list[Any | None] = []
+    for img in main:
+        bucket = by_identity.get(id(img)) if img is not None else None
+        aligned.append(bucket.pop(0) if bucket else None)
+    return aligned
+
+
+def _filter_incomplete(
+    processed: Any,
+    items: list[_ResultItem],
+    info: str | None,
+    *,
+    interrupted: bool,
+    skipped: bool,
+) -> tuple[list[_ResultItem], str | None]:
+    """Drop unfinished sample groups when ``save_incomplete_images`` is false,
+    and rebuild or omit any stale upstream grid whose group lost samples."""
+
+    unfinished_groups = {item.meta.sample_group for item in items if item.meta is not None and item.meta.kind != "grid" and item.meta.sample_group is not None and not item.meta.complete}
+
+    def _is_unfinished(item: _ResultItem) -> bool:
+        meta = item.meta
+        if meta is None or meta.kind == "grid":
+            return False
+        if not meta.complete:
+            return True
+        return meta.sample_group is not None and meta.sample_group in unfinished_groups
+
+    if not any(item.meta is not None and not item.meta.complete for item in items):
+        return items, info
+
+    from remi.setting_values import setting
+
+    if setting("save_incomplete_images", False):
+        return items, info
+
+    affected_grid_groups = {item.meta.grid_group for item in items if item.meta is not None and not item.meta.complete}
+
+    grid_only_if_multiple = bool(setting("grid_only_if_multiple", True))
+    enable_pnginfo = bool(setting("enable_pnginfo", True))
+    retained_by_group: dict[Any, list[_ResultItem]] = {group: [] for group in affected_grid_groups}
+    for item in items:
+        if item.meta is not None and item.meta.grid_group in affected_grid_groups and item.meta.kind != "grid" and not _is_unfinished(item):
+            retained_by_group[item.meta.grid_group].append(item)
+
+    rebuilt_groups: set[Any] = set()
+    surviving: list[_ResultItem] = []
+    for item in items:
+        if _is_unfinished(item):
+            continue
+        meta = item.meta
+        if item.role == "grid":
+            if meta is None:
+                continue
+            if meta.grid_group in affected_grid_groups:
+                if meta.grid_group in rebuilt_groups:
+                    continue
+                rebuilt_groups.add(meta.grid_group)
+                if not getattr(meta, "rebuildable", True):
+                    continue
+                retained = retained_by_group[meta.grid_group]
+                if len(retained) >= 2 or (not grid_only_if_multiple and len(retained) == 1):
+                    from modules.images import image_grid
+
+                    raw_batch_size = getattr(meta, "batch_size", None) or getattr(processed, "batch_size", 1)
+                    batch_size = raw_batch_size if isinstance(raw_batch_size, int) and raw_batch_size > 0 else 1
+                    grid = image_grid([entry.image for entry in retained], batch_size)
+                    grid_text = retained[0].text or item.text or info or ""
+                    if enable_pnginfo and grid_text:
+                        grid.info["parameters"] = grid_text
+                    surviving.append(_ResultItem(grid, "grid", grid_text, meta))
+                continue
+        surviving.append(item)
+
+    surviving_info = surviving[0].text if surviving and surviving[0].text else info
+    return surviving, surviving_info
+
+
+def _from_processed(
+    processed: Any,
+    said: Iterable[Any] = (),
+    *,
+    interrupted: bool = False,
+    skipped: bool = False,
+) -> JobResult:
     main = list(getattr(processed, "images", None) or [])
+    raw_meta = list(getattr(processed, "image_meta", None) or [])
+    aligned_meta = _align_image_meta(main, raw_meta)
     first = getattr(processed, "index_of_first_image", 0)
     first = first if isinstance(first, int) else 0
-    pairs = [(image, "grid" if index < first else None) for index, image in enumerate(main)]
-    pairs += [(image, "extra") for image in getattr(processed, "extra_images", None) or []]
-    pairs = [(_as_image(image), role) for image, role in pairs if image is not None]
-    images = [image for image, _ in pairs]
-    infotexts = [text for text in getattr(processed, "infotexts", None) or [] if isinstance(text, str)]
+    raw_infotexts = list(getattr(processed, "infotexts", None) or [])
+    infotexts = [text for text in raw_infotexts if isinstance(text, str)]
     raw_info = infotexts[0] if infotexts else getattr(processed, "info", None)
     info = raw_info if isinstance(raw_info, str) else None
-    texts = [infotexts[index] if index < len(infotexts) else (_image_infotext(image) or info or "") for index, image in enumerate(images)]
+
+    items: list[_ResultItem] = []
+    for index, image in enumerate(main):
+        if image is None:
+            continue
+        converted = _as_image(image)
+        meta = aligned_meta[index]
+        role = "grid" if (meta.kind == "grid" if meta is not None else index < first) else None
+        if meta is not None and isinstance(meta.infotext, str):
+            text = meta.infotext
+        elif index < len(raw_infotexts) and isinstance(raw_infotexts[index], str):
+            text = raw_infotexts[index]
+        else:
+            text = _image_infotext(converted) or info or ""
+        items.append(_ResultItem(converted, role, text, meta))
+
+    extra_offset = len(items)
+    for extra_index, image in enumerate(getattr(processed, "extra_images", None) or []):
+        if image is None:
+            continue
+        converted = _as_image(image)
+        text_index = extra_offset + extra_index
+        text = infotexts[text_index] if text_index < len(infotexts) else (_image_infotext(converted) or info or "")
+        items.append(_ResultItem(converted, "extra", text, None))
+
+    items, info = _filter_incomplete(processed, items, info, interrupted=interrupted, skipped=skipped)
     video = getattr(processed, "video_path", None)
     files = [video] if isinstance(video, str) and video else []
-    return JobResult(images=images, infotexts=texts, info=info, files=files, roles=[role for _, role in pairs], warnings=comment_notes([*said, *_lines(getattr(processed, "comments", None))]))
+    return JobResult(
+        images=[item.image for item in items],
+        infotexts=[item.text for item in items],
+        info=info,
+        files=files,
+        roles=[item.role for item in items],
+        warnings=comment_notes([*said, *_lines(getattr(processed, "comments", None))]),
+    )
 
 
 def _lines(comments: Any) -> list[Any]:

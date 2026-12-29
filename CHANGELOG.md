@@ -8,6 +8,8 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 
 ### Added
 
+- Forge child workers now support skipping one batch item and stopping after the current item. Interrupt again to stop immediately.
+
 - **Spark-Attn** in Sparse Attention: a fixed share of key blocks stays exact. It needs the fused kernels (NVIDIA RTX 30 series and later, or AMD with matrix cores). Sparse Attention now also runs on models with 64, 96 or 256 channels per head.
 - Live previews can follow a percentage of the steps instead of a step count.
 - `--fast-fp16-excl-bf16`: `--fast-fp16` without converting bf16 models. `[model_architecture]` in file name patterns. 3-bit and 5-bit INT8-family checkpoints (`w3a8_int8`, `w5a8_int8`).
@@ -23,6 +25,10 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 - **More models work with Spectrum and Sparse Attention:** FLUX.1 / FLUX.2 and Qwen-Image expose the point Spectrum forecasts from, and FLUX.3, Qwen-Image and SDXL now pass each block's options to Sparse and Radial Attention. FLUX, Qwen-Image and SDXL also reuse their position, text and cross-attention tables between steps; images stay the same. MOSS-Image runs its FFN activation in one Triton kernel on NVIDIA GPUs (`REMI_CUDA_FUSED_OPS=0` turns it off).
 - **Inference performance (Apple Silicon MPS & NVIDIA CUDA).** Reduced steady-state end-to-end generation latency by over 10% on both MPS and CUDA (MPS output is pixel-identical; CUDA BF16 output differs by rounding only, PSNR above 66 dB): added a fast lossless Sub-filter + Huffman PNG encoder with `export_for_4chan` size bounds (PNG files of flat images such as screenshots get larger, about 1.3-2x; `REMI_FAST_PNG=0` keeps the smaller files), eliminated the VAE decode GPU→CPU→GPU→CPU round-trip and single-chunk staging copy, added a resident unpatched fast path in `ForgeOperations`, added direct eager CUDA `comfy-kitchen` dispatch and a bounded zero-sync cross-attention K/V cache for Anima, added bitwise-exact MPS Metal kernels (Anima RMSNorm+RoPE, in-place attention scale+softmax, resident BF16 column-major Linear layout, and WanVAE `RMS_norm`), and added a CUDA Triton `Decoder3d` `channels_last_3d` + fused `RMS_norm+SiLU` path for WanVAE. Each fast path can be disabled individually via `REMI_*=0` environment variables.
 - **Hires. fix encodes an unchanged prompt once:** the second pass reuses the first pass's text encoding unless it has its own prompt or settings, the prompt changes over the steps, or the model is SDXL or edits a reference image. Images are identical. FLUX.2 klein on an L4, 768 to 1152 pixels, took 35.2 instead of 35.6 s; the slower the text encoder, the larger the gain.
+
+### Fixed
+
+- Interrupted and skipped batches respect **Save Interrupted Images** in job results and saved grids. Completed images keep their masks and generation details.
 
 ## 0.1.0 (alpha) - 2026-12-13
 

@@ -3,7 +3,7 @@ import shlex
 
 import modules.scripts as scripts
 from modules import errors, sd_models, sd_samplers, shared
-from modules.processing import Processed, fix_seed, process_images
+from modules.processing import Processed, ensure_image_meta, fix_seed, process_images
 from modules.shared import state
 from remi import ui
 
@@ -208,6 +208,7 @@ class PromptsFromTexts(scripts.Script):
         state.job_count = job_count
 
         images = []
+        image_meta = []
         all_prompts = []
         all_negative_prompts = []
         all_seeds = []
@@ -244,6 +245,7 @@ class PromptsFromTexts(scripts.Script):
 
             proc = process_images(copy_p)
             images += proc.images
+            image_meta.extend(ensure_image_meta(proc))
 
             if checkbox_iterate:
                 p.seed = p.seed + (p.batch_size * p.n_iter)
@@ -258,4 +260,4 @@ class PromptsFromTexts(scripts.Script):
         seed = all_seeds[0] if all_seeds else p.seed
         subseed = all_subseeds[0] if all_subseeds else p.subseed
 
-        return Processed(p, images, seed, info, subseed=subseed, all_prompts=all_prompts, all_negative_prompts=all_negative_prompts, all_seeds=all_seeds, all_subseeds=all_subseeds, infotexts=infotexts)
+        return Processed(p, images, seed, info, subseed=subseed, all_prompts=all_prompts, all_negative_prompts=all_negative_prompts, all_seeds=all_seeds, all_subseeds=all_subseeds, infotexts=infotexts, image_meta=image_meta)

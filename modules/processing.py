@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import math
 import os
 import random
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
@@ -36,6 +37,7 @@ from modules.shared import cmd_opts, opts, state
 from modules.sysinfo import set_config
 from modules_forge import main_entry
 from modules_forge.utils import apply_circular_forge
+from remi.core.job import consume_worker_skip
 
 logger = logging.getLogger("processing")
 setup_logger(logger)
@@ -574,10 +576,111 @@ class StableDiffusionProcessing:
         return opts.samples_save and (not self.do_not_save_samples) and (opts.save_incomplete_images or not state.interrupted and not state.skipped) and not (is_video and not opts.video_save_frames)
 
 
+_OUTPUT_GROUP_IDS = itertools.count(1)
+
+
+@dataclass(frozen=True)
+class OutputImageMeta:
+    """Provenance of one entry in ``Processed.images``.
+
+    ``kind`` is ``"grid"``, ``"sample"``, or ``"mask"``; ``grid_group`` ties a
+    grid to the outputs produced by the same ``process_images_inner`` call
+    (preserved across ``img2img.process_batch`` aggregation); ``sample_group``
+    ties a generated sample to its returned masks so filtering drops or keeps
+    the whole sample group together; ``complete`` records whether the iteration
+    finished without being interrupted or skipped; ``rebuildable`` indicates
+    whether a stale grid can be rebuilt with :func:`images.image_grid` when
+    samples are removed (``False`` for annotated grids like Prompt Matrix);
+    ``image`` binds metadata to the exact image object so positional shifts
+    from script mutations are never trusted blindly.
+    """
+
+    kind: str
+    grid_group: int
+    sample_group: int | None = None
+    complete: bool = True
+    batch_size: int = 1
+    infotext: str | None = None
+    image: Any = field(default=None, repr=False, compare=False)
+    rebuildable: bool = True
+
+    @classmethod
+    def composite(cls, image, members, *, kind="grid", infotext=None, batch_size=1):
+        """An annotated grid or XYZ cell can only be kept intact or omitted."""
+        complete = bool(members) and all(meta.complete for meta in members)
+        return cls(kind, next(_OUTPUT_GROUP_IDS), complete=complete, batch_size=batch_size, infotext=infotext, image=image, rebuildable=False)
+
+
+def ensure_image_meta(processed: Any) -> list[OutputImageMeta]:
+    """Return a list of :class:`OutputImageMeta` aligned with ``processed.images``.
+
+    Preserves producer metadata when positionally aligned or matchable by image
+    identity, refuses to trust stale positions after script mutations, and
+    synthesizes fallback entries (marked complete, with leading grid detection
+    from ``index_of_first_image``) for images without producer metadata.
+    """
+
+    images_list = list(getattr(processed, "images", None) or [])
+    if not images_list:
+        return []
+
+    existing = list(getattr(processed, "image_meta", None) or [])
+    infotexts = list(getattr(processed, "infotexts", None) or [])
+    raw_first = getattr(processed, "index_of_first_image", 0)
+    first = raw_first if isinstance(raw_first, int) else 0
+    raw_batch = getattr(processed, "batch_size", 1)
+    batch_size = raw_batch if isinstance(raw_batch, int) and raw_batch > 0 else 1
+
+    if len(existing) == len(images_list) and all(
+        getattr(meta, "image", None) is None or getattr(meta, "image", None) is img
+        for meta, img in zip(existing, images_list, strict=True)
+    ):
+        return [
+            meta if getattr(meta, "image", None) is img else replace(meta, image=img)
+            for meta, img in zip(existing, images_list, strict=True)
+        ]
+
+    by_identity: dict[int, list[OutputImageMeta]] = {}
+    for meta in existing:
+        img_ref = getattr(meta, "image", None)
+        if img_ref is not None:
+            by_identity.setdefault(id(img_ref), []).append(meta)
+
+    matched: list[OutputImageMeta | None] = []
+    for img in images_list:
+        bucket = by_identity.get(id(img)) if img is not None else None
+        matched.append(bucket.pop(0) if bucket else None)
+
+    matched_groups = {meta.grid_group for meta in matched if meta is not None}
+    fallback_group = next(iter(matched_groups)) if len(matched_groups) == 1 else next(_OUTPUT_GROUP_IDS)
+
+    resolved: list[OutputImageMeta] = []
+    for index, (img, meta) in enumerate(zip(images_list, matched)):
+        if meta is not None:
+            resolved.append(meta)
+            continue
+        is_grid = index < first
+        text = infotexts[index] if index < len(infotexts) and isinstance(infotexts[index], str) else None
+        resolved.append(
+            OutputImageMeta(
+                kind="grid" if is_grid else "sample",
+                grid_group=fallback_group,
+                sample_group=None if is_grid else next(_OUTPUT_GROUP_IDS),
+                complete=True,
+                batch_size=batch_size,
+                infotext=text,
+                image=img,
+                rebuildable=not is_grid,
+            )
+        )
+    return resolved
+
+
 class Processed:
-    def __init__(self, p: StableDiffusionProcessing, images_list, seed=-1, info="", subseed=None, all_prompts=None, all_negative_prompts=None, all_seeds=None, all_subseeds=None, index_of_first_image=0, infotexts=None, comments="", extra_images_list=None):
+    def __init__(self, p: StableDiffusionProcessing, images_list, seed=-1, info="", subseed=None, all_prompts=None, all_negative_prompts=None, all_seeds=None, all_subseeds=None, index_of_first_image=0, infotexts=None, comments="", extra_images_list=None, image_meta=None):
         self.images = images_list
         self.extra_images = [] if extra_images_list is None else extra_images_list
+        self.image_meta = [] if image_meta is None else list(image_meta)
         self.prompt = p.prompt
         self.negative_prompt = p.negative_prompt
         self.seed = seed
@@ -987,6 +1090,41 @@ def process_images(p: StableDiffusionProcessing) -> Processed:
     return res
 
 
+def _add_output_grid(p, output_images, output_image_meta, infotexts, grid_text: str) -> int:
+    """Build the grid once, before closing p, so display and normal grid saving agree."""
+    members = output_images
+    grid_group = output_image_meta[0].grid_group
+    complete = all(meta.complete for meta in output_image_meta)
+    first = 0
+    if not complete and not opts.save_incomplete_images:
+        members = [image for image, meta in zip(output_images, output_image_meta, strict=True) if meta.complete]
+        if not members:
+            return 0
+        start = next(i for i, meta in enumerate(output_image_meta) if meta.complete)
+        first = sum(meta.kind == "sample" for meta in output_image_meta[:start])
+        grid_text = output_image_meta[start].infotext or grid_text
+        # This grid already excludes the unfinished groups. The runner must keep
+        # its saved file and must not rebuild it again from a truncated display list.
+        grid_group = next(_OUTPUT_GROUP_IDS)
+        complete = True
+
+    if len(members) < 2 and opts.grid_only_if_multiple:
+        return 0
+    grid = images.image_grid(members, p.batch_size)
+    if opts.return_grid:
+        infotexts.insert(0, grid_text)
+        if opts.enable_pnginfo:
+            grid.info["parameters"] = grid_text
+        output_images.insert(0, grid)
+        output_image_meta.insert(
+            0,
+            OutputImageMeta(kind="grid", grid_group=grid_group, complete=complete, batch_size=p.batch_size, infotext=grid_text, image=grid),
+        )
+    if opts.grid_save:
+        images.save_image(grid, p.outpath_grids, "grid", p.all_seeds[first], p.all_prompts[first], opts.grid_format, info=grid_text, short_filename=not opts.grid_extended_filename, p=p, grid=True)
+    return int(bool(opts.return_grid))
+
+
 def process_images_inner(p: StableDiffusionProcessing) -> Processed:
     """this is the main loop that both txt2img and img2img use; it calls func_init once inside all the scopes and func_sample once per batch"""
 
@@ -1060,6 +1198,8 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
 
     infotexts = []
     output_images = []
+    output_image_meta: list[OutputImageMeta] = []
+    grid_group = next(_OUTPUT_GROUP_IDS)
     # Edit models: the input-image reference is this generation's, set by init(); one an earlier
     # img2img left unconsumed (a cached conditioning skips the encode that consumes it) must not
     # become the reference of this one
@@ -1176,6 +1316,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
             devices.test_for_nans(x_samples_ddim)
             devices.torch_gc()
 
+            consume_worker_skip(state)  # a request during decode still belongs to this image
             state.nextjob()
 
             if p.scripts is not None:
@@ -1197,6 +1338,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                 return create_infotext(p, p.prompts, p.seeds, p.subseeds, use_main_prompt=use_main_prompt, index=index, all_negative_prompts=p.negative_prompts)
 
             save_samples = p.save_samples(is_video=_is_video)
+            iteration_complete = not state.interrupted and not state.skipped
             if _is_video:
                 frames = []
 
@@ -1255,6 +1397,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                     p.scripts.postprocess_image_after_composite(p, pp)
                     image = pp.image
 
+                sample_group = next(_OUTPUT_GROUP_IDS)
                 text = infotext(i)
                 if save_samples:
                     images.save_image(image, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=text, p=p)
@@ -1263,6 +1406,17 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                 if opts.enable_pnginfo:
                     image.info["parameters"] = text
                 output_images.append(image)
+                output_image_meta.append(
+                    OutputImageMeta(
+                        kind="sample",
+                        grid_group=grid_group,
+                        sample_group=sample_group,
+                        complete=iteration_complete,
+                        batch_size=p.batch_size,
+                        infotext=text,
+                        image=image,
+                    )
+                )
 
                 if mask_for_overlay is not None:
                     if opts.return_mask or opts.save_mask:
@@ -1271,6 +1425,17 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                             images.save_image(image_mask, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=text, p=p, suffix="-mask")
                         if opts.return_mask:
                             output_images.append(image_mask)
+                            output_image_meta.append(
+                                OutputImageMeta(
+                                    kind="mask",
+                                    grid_group=grid_group,
+                                    sample_group=sample_group,
+                                    complete=iteration_complete,
+                                    batch_size=p.batch_size,
+                                    infotext=text,
+                                    image=image_mask,
+                                )
+                            )
 
                     if opts.return_mask_composite or opts.save_mask_composite:
                         image_mask_composite = Image.composite(original_denoised_image.convert("RGBA").convert("RGBa"), Image.new("RGBa", image.size), images.resize_image(2, mask_for_overlay, image.width, image.height).convert("L")).convert("RGBA")
@@ -1278,6 +1443,17 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                             images.save_image(image_mask_composite, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=text, p=p, suffix="-mask-composite")
                         if opts.return_mask_composite:
                             output_images.append(image_mask_composite)
+                            output_image_meta.append(
+                                OutputImageMeta(
+                                    kind="mask",
+                                    grid_group=grid_group,
+                                    sample_group=sample_group,
+                                    complete=iteration_complete,
+                                    batch_size=p.batch_size,
+                                    infotext=text,
+                                    image=image_mask_composite,
+                                )
+                            )
 
             if _is_video:
                 video_path = images.save_video(p, frames, info=infotext(use_main_prompt=True))
@@ -1298,19 +1474,8 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
         p.color_corrections = None
 
         index_of_first_image = 0
-        unwanted_grid_because_of_img_count = len(output_images) < 2 and opts.grid_only_if_multiple
-        if (opts.return_grid or opts.grid_save) and not p.do_not_save_grid and not unwanted_grid_because_of_img_count:
-            grid = images.image_grid(output_images, p.batch_size)
-            grid_text = infotext(use_main_prompt=True)
-
-            if opts.return_grid:
-                infotexts.insert(0, grid_text)
-                if opts.enable_pnginfo:
-                    grid.info["parameters"] = grid_text
-                output_images.insert(0, grid)
-                index_of_first_image = 1
-            if opts.grid_save:
-                images.save_image(grid, p.outpath_grids, "grid", p.all_seeds[0], p.all_prompts[0], opts.grid_format, info=grid_text, short_filename=not opts.grid_extended_filename, p=p, grid=True)
+        if output_images and (opts.return_grid or opts.grid_save) and not p.do_not_save_grid:
+            index_of_first_image = _add_output_grid(p, output_images, output_image_meta, infotexts, infotext(use_main_prompt=True))
 
     if not p.disable_extra_networks and p.extra_network_data:
         extra_networks.deactivate(p, p.extra_network_data)
@@ -1326,6 +1491,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
         index_of_first_image=index_of_first_image,
         infotexts=infotexts,
         extra_images_list=p.extra_result_images,
+        image_meta=output_image_meta,
     )
 
     res.video_path = video_path

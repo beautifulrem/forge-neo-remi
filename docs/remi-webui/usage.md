@@ -23,6 +23,8 @@ The React SPA (`webui/`) communicates solely over [`/api/v2`](api.md) and WebSoc
 | **Tool Pages** | Core **Checkpoint Merger** page, plus extension pages **JoyCaption** (single/folder captioning), **Prompt Workshop**, and **JSON Builder** (canvas box editor for **MOSS-Image Layout**, **FLUX.3 BBox**, and **Bria Fibo 2.0 VGL 2.0** with CC BY-NC 4.0 notice, field editor, reference guide image, and bidirectional txt2img/img2img sync). |
 | **Prompt Tools** | Under every prompt: reorderable tag chips, quick tag groups, history, favorites, optional translation provider, and LLM "Write a prompt" (OpenAI-compatible). Nothing is sent externally until you configure a provider. |
 
+**Interrupted batches.** With **Save Interrupted Images** (`save_incomplete_images`) off, the gallery keeps completed samples with their masks and generation details. Ordinary grids use the retained images. If **Automatically save every generated image grid** is on, the same grid goes to the configured grid folder. Prompt Matrix normally omits the annotated grid if any combination is missing. Enabling **Save Interrupted Images** keeps a partial grid when the labels still fit. For example, three of four combinations fit a 2×2 grid with one empty cell.
+
 ## Anima Integration
 
 | Area | Capabilities |
@@ -165,7 +167,7 @@ Pass flags in `COMMANDLINE_ARGS` or directly to `python launch.py`. Run `python 
 | `--disable-extra-extensions` / `--disable-all-extensions` | Disable user extensions or all extensions |
 | `--disable-preset sd xl …` / `--sort-preset` | Hide specific UI presets / sort presets alphabetically |
 | `--force-w4a8` / `--use-ck-attention` / `--enable-triton-backend` / `--pynvml` | Load `convrot_w4a4` as `w4a8` / Comfy-Kitchen attention / Triton kernels / NVML free VRAM |
-| `--worker-process` | Run queued generations in an isolated Forge worker subprocess (`SubprocessWorker`): the child boots lazily on the first job, so a crash during generation cannot take the server down |
+| `--worker-process` | Run queued generations in an isolated Forge worker subprocess (`SubprocessWorker`): the child boots lazily on the first job, so a crash during generation cannot take the server down. Skip advances to the next batch item. With `interrupt_after_current` enabled, the first interrupt lets the current item finish and the second stops immediately. Both controls also work with `--worker-gpus` |
 | `--worker-gpus 0,1` | Run queued generations on one Forge worker subprocess per listed GPU index (`WorkerPool`); empty entries (`0,,1`, `,0`) and invalid identifiers refuse startup, duplicate numeric ids dedupe (`0,00` is one worker), and an unavailable device fails that worker's boot — a launch check, not a guarantee the hardware is exercised |
 | `--worker-mlx` | Enable the optional Apple Silicon MLX / `mflux` sidecar worker (needs the `mflux-generate` command on PATH — the Python package alone is not enough, and `GET /api/v2/workers` says so honestly); jobs opt in with `"mlx_model": "schnell"` or `"dev"` on `POST /api/v2/jobs` (basic txt2img fields only, never an automatic route), 409 when the sidecar is unavailable, and a queued `mlx_model` job fails rather than falling back to Forge when it is gone |
 

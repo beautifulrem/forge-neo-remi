@@ -601,6 +601,26 @@ def test_interrupt_after_current_lets_the_current_image_finish_first(webui, tmp_
         assert server.services.queue.wait_idle()
 
 
+def test_interrupt_after_current_uses_requested_batch_count_when_job_count_is_uninitialized(webui, tmp_path, monkeypatch):
+    # shared.state.begin() initializes job_count = -1 before process_images_inner()
+    # sets state.job_count = p.n_iter; an early interrupt on a multi-image job must
+    # still call state.stop_generating() instead of state.interrupt().
+    from modules import shared
+
+    monkeypatch.setitem(shared.opts.data, "interrupt_after_current", True)
+    with blocked_server(tmp_path) as server:
+        response = server.client.post("/api/v2/jobs", json={"tab": "txt2img", "core": {"prompt": "batch", "batch_count": 3}, "scripts": {}})
+        assert response.status_code == 201, response.text
+        job_id = response.json()["job_id"]
+        assert server.executor.started.wait(5)
+        server.state.job_count = -1
+        assert server.client.post(f"/api/v2/jobs/{job_id}/interrupt").status_code == 200
+        assert server.state.stopping_generation and not server.state.interrupted
+        server.executor.gate.set()
+        assert server.services.queue.wait_idle()
+        assert server.client.get(f"/api/v2/jobs/{job_id}").json()["status"] == INTERRUPTED
+
+
 def test_skip_flips_the_skip_flag_of_the_running_job_only(webui, tmp_path):
     with blocked_server(tmp_path) as server:
         job_id = submit(server)["job_id"]
@@ -1621,6 +1641,362 @@ def test_storage_pending_jobs_are_listed_until_the_terminal_write_lands(server, 
     assert queue.wait_idle()
     assert server.client.get("/api/v2/queue/storage").json() == []
     assert store.get(job_id).status == COMPLETED
+
+
+# endregion
+
+# region Incomplete and skipped batch image filtering
+
+
+def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str], pause_at: tuple[str, int, int] | None = None, reached: threading.Event | None = None, resume: threading.Event | None = None):
+    """Install a ``modules.txt2img.run_txt2img`` stand-in that mirrors
+    ``modules/processing.py``'s save/skip/interrupt/grid lifecycle inside
+    ``remi.core.job.job_state`` so ``remi.jobs.runner.run_job`` and ``JobQueue``
+    run end-to-end without loading a diffusion model."""
+
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from modules import images as mod_images
+    from modules import shared, txt2img
+    from modules.processing import OutputImageMeta
+    from remi.core.job import job_state
+    from remi.setting_values import setting
+
+    state = FakeState()
+    monkeypatch.setattr(shared, "state", state)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    counter = [0]
+    group_counter = [0]
+
+    def _run_txt2img(core, scripts, ctx):
+        prompt = str(core.get("prompt", ""))
+        n_iter = int(core.get("batch_count", 1))
+        batch_size = int(core.get("batch_size", 1))
+        steps = int((scripts.get("sampler") or {}).get("steps", 1))
+
+        with job_state(ctx):
+            state = shared.state
+            state.job_count = n_iter
+            state.job_no = 0
+            state.sampling_steps = steps
+            started_order.append(ctx.id_task)
+
+            output_images: list[Image.Image] = []
+            infotexts: list[str] = []
+            image_meta: list[OutputImageMeta] = []
+            group_counter[0] += 1
+            grid_group = group_counter[0]
+
+            for n in range(n_iter):
+                if state.skipped:
+                    state.skipped = False
+                if state.interrupted or state.stopping_generation:
+                    break
+                state.job_no = n
+                state.sampling_step = 0
+                for step in range(steps):
+                    if pause_at is not None and (prompt, n, step) == pause_at:
+                        if reached is not None:
+                            reached.set()
+                        if resume is not None:
+                            resume.wait(5)
+                    if state.interrupted or state.skipped:
+                        break
+                    state.sampling_step = step + 1
+
+                # Mirror modules/processing.py:save_samples() and iteration_complete
+                iteration_complete = not state.interrupted and not state.skipped
+                save_samples = bool(setting("samples_save", True)) and (bool(setting("save_incomplete_images", False)) or iteration_complete)
+                for b in range(batch_size):
+                    idx = n * batch_size + b
+                    group_counter[0] += 1
+                    sample_group = group_counter[0]
+                    img = Image.new("RGB", (16, 16), ((idx * 40) % 256, 100, 150))
+                    text = f"{prompt}\nSteps: {steps}, Seed: {idx}"
+                    img.info["parameters"] = text
+                    if save_samples:
+                        counter[0] += 1
+                        path = str(out_dir / f"sample-{counter[0]}.png")
+                        img.save(path)
+                        img.already_saved_as = path
+                    output_images.append(img)
+                    infotexts.append(text)
+                    image_meta.append(OutputImageMeta(kind="sample", grid_group=grid_group, sample_group=sample_group, complete=iteration_complete, batch_size=batch_size, infotext=text))
+
+            index_of_first_image = 0
+            grid_only_if_multiple = bool(setting("grid_only_if_multiple", True))
+            unwanted = len(output_images) < 2 and grid_only_if_multiple
+            if output_images and not unwanted:
+                grid = mod_images.image_grid(output_images, batch_size)
+                grid_text = infotexts[0]
+                grid.info["parameters"] = grid_text
+                output_images.insert(0, grid)
+                infotexts.insert(0, grid_text)
+                image_meta.insert(
+                    0,
+                    OutputImageMeta(kind="grid", grid_group=grid_group, sample_group=None, complete=True, batch_size=batch_size, infotext=grid_text),
+                )
+                index_of_first_image = 1
+
+            return SimpleNamespace(
+                images=output_images,
+                infotexts=infotexts,
+                info=infotexts[0] if infotexts else f"{prompt}\nSteps: {steps}",
+                index_of_first_image=index_of_first_image,
+                batch_size=batch_size,
+                extra_images=[],
+                comments="",
+                image_meta=image_meta,
+            )
+
+    monkeypatch.setattr(txt2img, "run_txt2img", _run_txt2img)
+
+
+def _submit_batch(server, prompt: str, *, batch_count: int = 1, steps: int = 1) -> str:
+    response = server.client.post("/api/v2/jobs", json={"tab": "txt2img", "core": {"prompt": prompt, "batch_count": batch_count}, "scripts": {"sampler": {"steps": steps}}})
+    assert response.status_code == 201, response.text
+    return response.json()["job_id"]
+
+
+def test_interrupt_repro_filters_partial_images_and_preserves_queue_order(webui, tmp_path, monkeypatch):
+    """Shortest interrupt repro: pause queue, submit A (n_iter=3, steps=8), B, C, D,
+    delete C, resume, interrupt A at job_no=1, step=1/8. A keeps only its 1 completed
+    image without a stale grid; B and D complete in FIFO order with matching infotexts."""
+
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+    monkeypatch.setitem(shared.opts.data, "interrupt_after_current", False)
+
+    started_order: list[str] = []
+    reached, resume = threading.Event(), threading.Event()
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, pause_at=("prompt A", 1, 1), reached=reached, resume=resume)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        server.services.queue.set_paused(True)
+        a_id = _submit_batch(server, "prompt A", batch_count=3, steps=8)
+        b_id = _submit_batch(server, "prompt B", batch_count=1, steps=1)
+        c_id = _submit_batch(server, "prompt C", batch_count=1, steps=1)
+        d_id = _submit_batch(server, "prompt D", batch_count=1, steps=1)
+
+        assert server.client.delete(f"/api/v2/jobs/{c_id}").status_code == 204
+        server.services.queue.set_paused(False)
+
+        assert reached.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{a_id}/interrupt").status_code == 200
+        resume.set()
+        assert server.services.queue.wait_idle()
+
+        job_a = server.client.get(f"/api/v2/jobs/{a_id}").json()
+        assert job_a["status"] == INTERRUPTED
+        assert job_a["error"] is None
+        assert len(job_a["outputs"]) == 1
+        assert [output.get("role") for output in job_a["outputs"]] == [None]
+
+        assert started_order == [f"task(remi-{a_id})", f"task(remi-{b_id})", f"task(remi-{d_id})"]
+        assert server.client.get(f"/api/v2/jobs/{c_id}").status_code == 404
+
+        for job_id, expected_prompt in ((b_id, "prompt B"), (d_id, "prompt D")):
+            job = server.client.get(f"/api/v2/jobs/{job_id}").json()
+            assert job["status"] == COMPLETED
+            assert len(job["outputs"]) == 1
+            assert job["outputs"][0]["infotext"].startswith(expected_prompt)
+
+
+def test_skip_repro_filters_skipped_iteration_and_rebuilds_grid(webui, tmp_path, monkeypatch):
+    """Shortest skip repro: submit S (n_iter=3, steps=8) and skip at job_no=0, step=1/8.
+    S completes with 3 outputs (rebuilt grid + 2 completed images)."""
+
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+
+    started_order: list[str] = []
+    reached, resume = threading.Event(), threading.Event()
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, pause_at=("prompt S", 0, 1), reached=reached, resume=resume)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        s_id = _submit_batch(server, "prompt S", batch_count=3, steps=8)
+        assert reached.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{s_id}/skip").status_code == 204
+        resume.set()
+        assert server.services.queue.wait_idle()
+
+        job_s = server.client.get(f"/api/v2/jobs/{s_id}").json()
+        assert job_s["status"] == COMPLETED
+        assert len(job_s["outputs"]) == 3
+        assert [output.get("role") for output in job_s["outputs"]] == ["grid", None, None]
+        assert [output["infotext"] for output in job_s["outputs"][1:]] == ["prompt S\nSteps: 8, Seed: 1", "prompt S\nSteps: 8, Seed: 2"]
+
+
+def test_save_incomplete_images_true_keeps_partial_images_and_grid(webui, tmp_path, monkeypatch):
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", True)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+    monkeypatch.setitem(shared.opts.data, "interrupt_after_current", False)
+
+    started_order: list[str] = []
+    reached, resume = threading.Event(), threading.Event()
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, pause_at=("keep partial", 1, 1), reached=reached, resume=resume)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        job_id = _submit_batch(server, "keep partial", batch_count=3, steps=8)
+        assert reached.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{job_id}/interrupt").status_code == 200
+        resume.set()
+        assert server.services.queue.wait_idle()
+
+        job = server.client.get(f"/api/v2/jobs/{job_id}").json()
+        assert job["status"] == INTERRUPTED
+        assert len(job["outputs"]) == 3
+        assert [output.get("role") for output in job["outputs"]] == ["grid", None, None]
+
+
+def test_samples_save_false_preserves_completed_iterations_on_interrupt(webui, tmp_path, monkeypatch):
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", False)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+    monkeypatch.setitem(shared.opts.data, "interrupt_after_current", False)
+
+    started_order: list[str] = []
+    reached, resume = threading.Event(), threading.Event()
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, pause_at=("no samples save", 1, 1), reached=reached, resume=resume)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        job_id = _submit_batch(server, "no samples save", batch_count=3, steps=8)
+        assert reached.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{job_id}/interrupt").status_code == 200
+        resume.set()
+        assert server.services.queue.wait_idle()
+
+        job = server.client.get(f"/api/v2/jobs/{job_id}").json()
+        assert job["status"] == INTERRUPTED
+        assert len(job["outputs"]) == 1
+        assert [output.get("role") for output in job["outputs"]] == [None]
+        assert job["outputs"][0]["infotext"] == "no samples save\nSteps: 8, Seed: 0"
+
+
+def test_deleting_running_job_cancels_without_saving_partial_images(webui, tmp_path, monkeypatch):
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+
+    started_order: list[str] = []
+    reached, resume = threading.Event(), threading.Event()
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, pause_at=("cancel me", 1, 1), reached=reached, resume=resume)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        job_id = _submit_batch(server, "cancel me", batch_count=3, steps=8)
+        assert reached.wait(5)
+        assert server.client.delete(f"/api/v2/jobs/{job_id}").status_code == 204
+        resume.set()
+        assert server.services.queue.wait_idle()
+
+        job = server.client.get(f"/api/v2/jobs/{job_id}").json()
+        assert job["status"] == CANCELLED
+        assert len(job["outputs"]) == 1
+        assert [output.get("role") for output in job["outputs"]] == [None]
+
+
+def test_early_interrupt_before_first_iteration_finishes_has_no_outputs_or_error(webui, tmp_path, monkeypatch):
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "interrupt_after_current", False)
+
+    started_order: list[str] = []
+    reached, resume = threading.Event(), threading.Event()
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, pause_at=("early stop", 0, 0), reached=reached, resume=resume)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        job_id = _submit_batch(server, "early stop", batch_count=3, steps=8)
+        assert reached.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{job_id}/interrupt").status_code == 200
+        resume.set()
+        assert server.services.queue.wait_idle()
+
+        job = server.client.get(f"/api/v2/jobs/{job_id}").json()
+        assert job["status"] == INTERRUPTED
+        assert job["outputs"] == []
+        assert job["error"] is None
+
+
+def test_interrupt_after_current_preserves_completed_iteration(webui, tmp_path, monkeypatch):
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "interrupt_after_current", True)
+
+    started_order: list[str] = []
+    reached, resume = threading.Event(), threading.Event()
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, pause_at=("finish current", 0, 1), reached=reached, resume=resume)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        job_id = _submit_batch(server, "finish current", batch_count=3, steps=8)
+        assert reached.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{job_id}/interrupt").status_code == 200
+        resume.set()
+        assert server.services.queue.wait_idle()
+
+        job = server.client.get(f"/api/v2/jobs/{job_id}").json()
+        assert job["status"] == INTERRUPTED
+        assert len(job["outputs"]) == 1
+        assert [output.get("role") for output in job["outputs"]] == [None]
+        assert job["outputs"][0]["infotext"] == "finish current\nSteps: 8, Seed: 0"
+
+
+def test_skip_only_with_samples_save_false_filters_skipped_iteration(webui, tmp_path, monkeypatch):
+    """Skip-only with samples_save=False drops the skipped iteration, rebuilds the
+    grid from the completed iterations, and preserves their exact infotexts."""
+
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", False)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+
+    started_order: list[str] = []
+    reached, resume = threading.Event(), threading.Event()
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, pause_at=("skip unsaved", 0, 1), reached=reached, resume=resume)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        s_id = _submit_batch(server, "skip unsaved", batch_count=3, steps=8)
+        assert reached.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{s_id}/skip").status_code == 204
+        resume.set()
+        assert server.services.queue.wait_idle()
+
+        job_s = server.client.get(f"/api/v2/jobs/{s_id}").json()
+        assert job_s["status"] == COMPLETED
+        assert len(job_s["outputs"]) == 3
+        assert [output.get("role") for output in job_s["outputs"]] == ["grid", None, None]
+        assert [output["infotext"] for output in job_s["outputs"]] == [
+            "skip unsaved\nSteps: 8, Seed: 1",
+            "skip unsaved\nSteps: 8, Seed: 1",
+            "skip unsaved\nSteps: 8, Seed: 2",
+        ]
 
 
 # endregion

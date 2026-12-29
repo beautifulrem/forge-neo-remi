@@ -108,10 +108,77 @@ def _import_attr(module_path: str, attr: str):
     return getattr(importlib.import_module(module_path), attr)
 
 
-def _instantiate_with_ops(factory: Callable[[], torch.nn.Module], *, device, dtype, manual_cast_enabled: bool = False, sd_dtype=None, extra_dtype=None) -> torch.nn.Module:
+def _instantiate_with_ops(
+    factory: Callable[[], torch.nn.Module],
+    *,
+    device,
+    dtype,
+    manual_cast_enabled: bool = False,
+    sd_dtype=None,
+    extra_dtype=None,
+    compute_dtype=None,
+    track_fp8_telemetry: bool = False,
+) -> torch.nn.Module:
     with no_init_weights():
-        with using_forge_operations(device=device, dtype=dtype, manual_cast_enabled=manual_cast_enabled, sd_dtype=sd_dtype, extra_dtype=extra_dtype):
+        with using_forge_operations(
+            device=device,
+            dtype=dtype,
+            manual_cast_enabled=manual_cast_enabled,
+            sd_dtype=sd_dtype,
+            extra_dtype=extra_dtype,
+            compute_dtype=compute_dtype,
+            track_fp8_telemetry=track_fp8_telemetry,
+        ):
             return factory()
+
+
+_FP8_COMFY_QUANT_FORMATS = frozenset({"float8_e4m3fn", "float8_e5m2", "float8_e4m3fn_rowwise", "float8_e5m2_rowwise"})
+
+
+def _record_prequantized_fp8_telemetry(state_dict: dict[str, torch.Tensor], load_device: torch.device) -> None:
+    """Record FP8 execution mode for pre-quantized mixed-precision DiT checkpoints."""
+    import json
+
+    from backend.operations import _get_disabled_quants
+    from backend.quant_ops import QUANT_ALGOS, dequant_fp8_mode, fp8_dtype_label, set_fp8_execution_mode
+
+    fp8_formats: set[str] = set()
+    has_native_fp8_layer = False
+    disabled = _get_disabled_quants(load_device)
+    is_mps = memory_management.is_device_mps(load_device)
+
+    for key, val in state_dict.items():
+        if not key.endswith(".comfy_quant"):
+            continue
+        conf = json.loads(val.numpy().tobytes())
+        fmt = conf.get("format")
+        if fmt not in _FP8_COMFY_QUANT_FORMATS:
+            continue
+        fp8_formats.add(fmt)
+        storage_t = QUANT_ALGOS[fmt]["storage_t"]
+        dequant_on_cpu = is_mps and not memory_management.supports_cast(load_device, storage_t)
+        if fmt not in disabled and not conf.get("full_precision_matrix_mult", False) and not dequant_on_cpu:
+            has_native_fp8_layer = True
+
+    if not fp8_formats:
+        return
+
+    if has_native_fp8_layer:
+        set_fp8_execution_mode("native_fp8")
+        return
+
+    effective_compute = torch.bfloat16 if memory_management.should_use_bf16(load_device) else torch.float32
+    if all(fmt in disabled for fmt in fp8_formats):
+        reason = "supports_fp8_compute is false"
+    elif is_mps:
+        reason = f"FP8 storage is not supported on {load_device}"
+    else:
+        reason = "full_precision_matrix_mult is enabled in checkpoint"
+    logger.warning(
+        f"Pre-quantized FP8 checkpoint ({', '.join(sorted(fp8_formats))}) running in VRAM-only dequantize-to-{fp8_dtype_label(effective_compute)} mode ({reason}); "
+        "compute will not speed up. Consider int8 (ConvRot) on SM 8.0+ GPUs."
+    )
+    set_fp8_execution_mode(dequant_fp8_mode(effective_compute))
 
 
 def _detect_component_dtype(key: str, storage_dtype: torch.dtype, state_dict, state_dict_dtype, quant_config: dict | None = None):
@@ -296,12 +363,16 @@ def _load_dit_component(guess, cls_name: str, state_dict: dict, state_dict_dtype
     override_dtype = backend.args.dynamic_args.forge_unet_storage_dtype
 
     from backend.nn.anima_quant import keep_sensitive_weights_precise, quantize_on_load, should_keep_sensitive_weights_precise, should_quantize_on_load
+    from backend.quant_ops import reset_fp8_telemetry
 
+    reset_fp8_telemetry(execution_mode=None)
+    did_quantize_on_load = False
     anima_quant = backend.args.dynamic_args.anima_quant
     if should_quantize_on_load(anima_quant, cls_name, quant_config, guess.nunchaku, state_dict_dtype):
         quantize_on_load(state_dict, anima_quant, load_device)
         quant_config = detect_quantization(state_dict, is_unet=True)
         state_dict_parameters = utils.calculate_parameters(state_dict)  # counted as for a pre-quantized checkpoint
+        did_quantize_on_load = True
 
     if guess.nunchaku:
         storage_dtype = torch.bfloat16
@@ -309,6 +380,8 @@ def _load_dit_component(guess, cls_name: str, state_dict: dict, state_dict_dtype
     elif quant_config is not None:
         storage_dtype = torch.bfloat16
         logger.info(f"Using {quant_config.pop('layout')} for Model")
+        if not did_quantize_on_load:
+            _record_prequantized_fp8_telemetry(state_dict, load_device)
     elif state_dict_dtype in (torch.float8_e4m3fn, torch.float8_e5m2, "gguf"):
         storage_dtype = _detect_component_dtype("Model", state_dict_dtype, state_dict, state_dict_dtype)
     else:
@@ -332,6 +405,8 @@ def _load_dit_component(guess, cls_name: str, state_dict: dict, state_dict_dtype
         manual_cast_enabled=False if is_gguf else (storage_dtype != computation_dtype),
         sd_dtype=None if is_gguf else state_dict_dtype,
         extra_dtype=storage_dtype if is_gguf else quant_config,
+        compute_dtype=computation_dtype,
+        track_fp8_telemetry=True,
     )
 
     model = pre_func(model)

@@ -30,6 +30,7 @@ from modules import (
 )
 from modules.shared import opts, state
 from modules_forge import main_entry
+from remi.core.job import consume_worker_skip
 
 SamplerDataTuple = namedtuple("SamplerData", ["name", "constructor", "aliases", "options"])
 
@@ -236,6 +237,8 @@ def images_tensor_to_samples(image, approximation=None, model=None):
 
 def store_latent(decoded):
     state.current_latent = decoded
+    if decoded is not None:
+        consume_worker_skip(state)  # never interrupt sampling with the previous image's latent
 
 
 def is_sampler_using_eta_noise_seed_delta(p):

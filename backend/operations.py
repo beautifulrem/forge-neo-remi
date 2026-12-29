@@ -699,6 +699,8 @@ def using_forge_operations(
     manual_cast_enabled: bool = False,
     sd_dtype: torch.dtype = None,
     extra_dtype: str | dict = None,
+    compute_dtype: torch.dtype = None,
+    track_fp8_telemetry: bool = False,
 ):
 
     if extra_dtype is None and dtype == sd_dtype and memory_management.is_device_cpu(device):
@@ -725,8 +727,34 @@ def using_forge_operations(
         elif extra_dtype in ["vae"] and args.tiled_conv2d:
             memory_management.logger.info(f"Using TiledOperations ({args.tiled_conv2d}) for VAE")
             operations = TiledOperations
-        elif dtype is torch.float8_e4m3fn and args.fast_fp8 and memory_management.supports_fp8_compute(memory_management.get_torch_device()):
-            operations = ForgeOperationsFP8
+        elif dtype in (torch.float8_e4m3fn, torch.float8_e5m2):
+            _device = memory_management.get_torch_device()
+            can_native_fp8 = dtype is torch.float8_e4m3fn and args.fast_fp8 and memory_management.supports_fp8_compute(_device)
+            if can_native_fp8:
+                operations = ForgeOperationsFP8
+            else:
+                operations = ForgeOperations
+
+            if track_fp8_telemetry:
+                from backend.quant_ops import dequant_fp8_mode, fp8_dtype_label, reset_fp8_telemetry
+
+                if can_native_fp8:
+                    reset_fp8_telemetry(execution_mode="native_fp8")
+                else:
+                    if not args.fast_fp8:
+                        reason = "--fast-fp8 is disabled"
+                    elif not memory_management.supports_fp8_compute(_device):
+                        reason = "supports_fp8_compute is false"
+                    else:
+                        reason = f"{dtype} is not supported by native FP8 matmul"
+                    effective_compute = compute_dtype
+                    if effective_compute is None:
+                        effective_compute = torch.bfloat16 if memory_management.should_use_bf16(_device) else torch.float32
+                    memory_management.logger.warning(
+                        f"FP8 weights ({dtype}) running in VRAM-only dequantize-to-{fp8_dtype_label(effective_compute)} mode ({reason}); "
+                        "compute will not speed up. Consider int8 (ConvRot) on SM 8.0+ GPUs or pass --fast-fp8 on Ada/Hopper (SM 8.9+) GPUs."
+                    )
+                    reset_fp8_telemetry(execution_mode=dequant_fp8_mode(effective_compute))
         else:
             operations = ForgeOperations
 

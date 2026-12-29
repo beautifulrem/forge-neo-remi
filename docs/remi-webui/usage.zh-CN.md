@@ -23,6 +23,8 @@ React 单页应用（`webui/`）仅通过 [`/api/v2`](api.md) 和 WebSocket（�
 | **工具页面** | 核心页面 **模型融合（Checkpoint Merger）**，以及扩展页面 **JoyCaption**（单图/目录反推）、**Prompt Workshop** 与 **JSON Builder**（画布排布 **MOSS-Image Layout**、**FLUX.3 BBox** 与 **Bria Fibo 2.0 VGL 2.0**（含 CC BY-NC 4.0 提示），支持字段编辑器、底图参考与文生图/图生图双向同步）。 |
 | **提示词工具** | 位于每个提示词下方：可拖拽/调权标签块、快捷标签组、历史、收藏夹、可选翻译服务与 OpenAI 兼容“AI 撰写提示词”。未配置服务前不对外发送任何数据。 |
 
+**批量生成中断后**，若未开启**保存被中断的图像**（`save_incomplete_images`），图库只保留已完成的图片、对应蒙版和生成参数。普通网格由保留的图片组成。启用网格自动保存后，同一张网格也会写入设置中指定的目录。提示词矩阵缺少组合时，默认会省略带标注的网格。开启**保存被中断的图像**后，若剩余图片仍能匹配行列标注，就会保留网格。例如，四种组合生成了三张时，2×2 网格会留出一个空位。
+
 ## Anima 集成
 
 | 领域 | 内置能力 |
@@ -165,7 +167,7 @@ docker run --device /dev/kfd --device /dev/dri --group-add video -p 127.0.0.1:78
 | `--disable-extra-extensions` / `--disable-all-extensions` | 禁用用户扩展或全部扩展 |
 | `--disable-preset sd xl …` / `--sort-preset` | 隐藏指定界面预设 / 按字母排序预设 |
 | `--force-w4a8` / `--use-ck-attention` / `--enable-triton-backend` / `--pynvml` | `convrot_w4a4` 按 `w4a8` 加载 / Comfy-Kitchen attention / Triton 内核 / NVML 显存读取 |
-| `--worker-process` | 在独立的 Forge Worker 子进程（`SubprocessWorker`）中执行队列任务：子进程在首个任务时才启动，生成中崩溃不会拖垮服务器 |
+| `--worker-process` | 在独立的 Forge Worker 子进程（`SubprocessWorker`）中执行队列任务：子进程在首个任务时才启动，生成中崩溃不会拖垮服务器。点击跳过可继续处理下一批。启用 `interrupt_after_current` 时，首次中断会等当前批次完成，再次中断会立即停止。`--worker-gpus` 也支持这两项操作 |
 | `--worker-gpus 0,1` | 在 `WorkerPool` 中按 GPU 索引各启动一个 Forge Worker 子进程并执行任务；空条目（`0,,1`、`,0`）与非法标识会在启动时拒绝，重复的数字索引会去重（`0,00` 只算一个 Worker），不可用的设备会使该 Worker 子进程启动失败——这是启动期检查，并非对硬件实测的保证 |
 | `--worker-mlx` | 启用可选 Apple Silicon MLX / `mflux` Sidecar Worker（需要 `mflux-generate` 命令在 PATH 上——仅安装 Python 包不够，`GET /api/v2/workers` 会如实报告不可用）；任务通过 `POST /api/v2/jobs` 的 `"mlx_model": "schnell"` 或 `"dev"` 显式选择（仅支持基础 txt2img 字段，绝不会自动改路由），Sidecar 不可用时返回 409，已入队的 `mlx_model` 任务在其消失时失败而非回落到 Forge |
 
