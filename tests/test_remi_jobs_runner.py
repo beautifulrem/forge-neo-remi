@@ -906,7 +906,7 @@ def test_prompt_matrix_ordinary_and_interrupted_runs_align_metadata_and_stored_o
     img_c2 = _pm_img("cat, hat\nSeed: 100", (0, 210, 0))
     img_c3 = _pm_img("cat, scarf\nSeed: 100", (0, 0, 210))
 
-    def fake_process_interrupted_4(p):
+    def fake_process_interrupted_4(p, *, third_complete=False):
         return Processed(
             p,
             [img_c1, img_c2, img_c3],
@@ -916,7 +916,7 @@ def test_prompt_matrix_ordinary_and_interrupted_runs_align_metadata_and_stored_o
             image_meta=[
                 OutputImageMeta("sample", 703, 7005, True, 1, "cat\nSeed: 100", image=img_c1),
                 OutputImageMeta("sample", 703, 7006, True, 1, "cat, hat\nSeed: 100", image=img_c2),
-                OutputImageMeta("sample", 703, 7007, False, 1, "cat, scarf\nSeed: 100", image=img_c3),
+                OutputImageMeta("sample", 703, 7007, third_complete, 1, "cat, scarf\nSeed: 100", image=img_c3),
             ],
         )
 
@@ -949,10 +949,13 @@ def test_prompt_matrix_ordinary_and_interrupted_runs_align_metadata_and_stored_o
     # 5. With save_incomplete_images=True, a safely annotatable partial 2x2 matrix (3 of 4 cells)
     #    still builds and saves the annotated grid, while an unannotatable 2-of-4 layout is omitted.
     saved.clear()
-    monkeypatch.setattr(pm_module, "process_images", fake_process_interrupted_4)
+    # The interrupt occurs between batches. All three returned samples are
+    # complete, so only the missing combination makes the matrix incomplete.
+    monkeypatch.setattr(pm_module, "process_images", lambda p: fake_process_interrupted_4(p, third_complete=True))
     partial_keep3 = script.run(_make_p("cat | hat | scarf"), False, False, "positive", "comma", 0)
     assert len(saved) == 1
     assert partial_keep3.index_of_first_image == 1
+    assert all(meta.complete for meta in partial_keep3.image_meta[1:])
     assert partial_keep3.image_meta[0].kind == "grid" and not partial_keep3.image_meta[0].complete
     res_keep3 = runner._from_processed(partial_keep3, interrupted=True)
     assert res_keep3.roles == ["grid", None, None, None]

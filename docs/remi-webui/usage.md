@@ -23,7 +23,7 @@ The React SPA (`webui/`) communicates solely over [`/api/v2`](api.md) and WebSoc
 | **Tool Pages** | Core **Checkpoint Merger** page, plus extension pages **JoyCaption** (single/folder captioning), **Prompt Workshop**, and **JSON Builder** (canvas box editor for **MOSS-Image Layout**, **FLUX.3 BBox**, and **Bria Fibo 2.0 VGL 2.0** with CC BY-NC 4.0 notice, field editor, reference guide image, and bidirectional txt2img/img2img sync). |
 | **Prompt Tools** | Under every prompt: reorderable tag chips, quick tag groups, history, favorites, optional translation provider, and LLM "Write a prompt" (OpenAI-compatible). Nothing is sent externally until you configure a provider. |
 
-**Interrupted batches.** With **Save Interrupted Images** (`save_incomplete_images`) off, the gallery keeps completed samples with their masks and generation details. Ordinary grids use the retained images. If **Automatically save every generated image grid** is on, the same grid goes to the configured grid folder. Prompt Matrix omits its annotated grid when any requested combination is missing.
+**Interrupted batches.** With **Save Interrupted Images** (`save_incomplete_images`) off, the gallery keeps completed samples with their masks and generation details. Ordinary grids use the retained images. If **Automatically save every generated image grid** is on, the same grid goes to the configured grid folder. Prompt Matrix normally omits the annotated grid if any combination is missing. Enabling **Save Interrupted Images** keeps a partial grid when the labels still fit. For example, three of four combinations fit a 2×2 grid with one empty cell.
 
 ## Anima Integration
 
