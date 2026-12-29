@@ -412,10 +412,8 @@ def draw_xyz_grid(p, xs, ys, zs, x_labels, y_labels, z_labels, cell, draw_legend
                 # This corrects size in case of batches:
                 cell_size = processed_result.images[0].size
             processed_result.images[idx] = Image.new(cell_mode, cell_size)
-        members = processing.ensure_image_meta(processed)
-        # A cell may itself be a batch grid. Only the displayed image contributes.
-        if members and members[0].kind != "grid":
-            members = members[:1]
+        # The first entry is the displayed image (a grid or a sample), so only it contributes.
+        members = processing.ensure_image_meta(processed)[:1]
         processed_result.image_meta[idx] = OutputImageMeta.composite(processed_result.images[idx], members, kind="sample", infotext=processed_result.infotexts[idx])
 
     axis_lists = {"x": xs, "y": ys, "z": zs}

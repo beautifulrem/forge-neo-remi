@@ -946,6 +946,25 @@ def test_prompt_matrix_ordinary_and_interrupted_runs_align_metadata_and_stored_o
     assert res_keep.infotexts == ["cat\nSeed: 100", "cat\nSeed: 100", "cat, hat\nSeed: 100"]
     assert res_keep.images[1] is img_a2 and res_keep.images[2] is img_b2
 
+    # 5. With save_incomplete_images=True, a safely annotatable partial 2x2 matrix (3 of 4 cells)
+    #    still builds and saves the annotated grid, while an unannotatable 2-of-4 layout is omitted.
+    saved.clear()
+    monkeypatch.setattr(pm_module, "process_images", fake_process_interrupted_4)
+    partial_keep3 = script.run(_make_p("cat | hat | scarf"), False, False, "positive", "comma", 0)
+    assert len(saved) == 1
+    assert partial_keep3.index_of_first_image == 1
+    assert partial_keep3.image_meta[0].kind == "grid" and not partial_keep3.image_meta[0].complete
+    res_keep3 = runner._from_processed(partial_keep3, interrupted=True)
+    assert res_keep3.roles == ["grid", None, None, None]
+    assert res_keep3.images[1:] == [img_c1, img_c2, img_c3]
+
+    saved.clear()
+    monkeypatch.setattr(pm_module, "process_images", fake_process_ordinary)
+    partial_keep2 = script.run(_make_p("cat | hat | scarf"), False, False, "positive", "comma", 0)
+    assert saved == []
+    assert partial_keep2.index_of_first_image == 0
+    assert runner._from_processed(partial_keep2).images == [img_a, img_b]
+
 
 def test_prompt_matrix_before_img2img_batch_aggregation(webui, monkeypatch, tmp_path):
     """Prompt Matrix running inside img2img.process_batch aligns metadata before
@@ -1282,3 +1301,46 @@ def test_xyz_omits_annotated_grids_using_an_interrupted_cell(webui, monkeypatch)
     kept = runner._from_processed(result)
     assert kept.roles == ["grid", "grid", None, None]
     assert kept.images[2:] == [a, b]
+
+
+def test_xyz_cell_derives_completion_from_displayed_grid(webui, monkeypatch):
+    import scripts.xyz_grid as xyz
+    from modules import processing, shared
+    from modules.processing import OutputImageMeta, Processed
+    from remi.server.testing import FakeState
+
+    state = FakeState()
+    state.job_timestamp = "20261229000000"
+    for module in (shared, processing):
+        monkeypatch.setattr(module, "state", state)
+    for key, value in {"save_incomplete_images": False, "return_grid": True, "grid_save": False, "grid_only_if_multiple": True}.items():
+        monkeypatch.setitem(shared.opts.data, key, value)
+
+    p = _fake_p(batch_size=1)
+    p.all_seeds = [1, 2, 3]
+    p.all_prompts = ["s1", "s2", "s3"]
+    s1 = image_with_infotext("s1", (200, 10, 10))
+    s2 = image_with_infotext("s2", (10, 200, 10))
+    s3 = image_with_infotext("s3", (10, 10, 200))
+    other = image_with_infotext("other", (150, 150, 10))
+
+    # Cell 0 had 2 completed samples + 1 skipped sample, so _add_output_grid built a completed
+    # grid from [s1, s2] and marked the grid complete=True while s3 stays complete=False.
+    cell0_images = [s1, s2, s3]
+    cell0_texts = ["s1", "s2", "s3"]
+    cell0_meta = [
+        OutputImageMeta("sample", 950, 9501, True, 1, "s1", image=s1),
+        OutputImageMeta("sample", 950, 9502, True, 1, "s2", image=s2),
+        OutputImageMeta("sample", 950, 9503, False, 1, "s3", image=s3),
+    ]
+    offset = processing._add_output_grid(p, cell0_images, cell0_meta, cell0_texts, "s1")
+    assert offset == 1 and cell0_meta[0].kind == "grid" and cell0_meta[0].complete
+
+    cell0 = Processed(p, cell0_images, infotexts=cell0_texts, index_of_first_image=offset, image_meta=cell0_meta)
+    cell1 = Processed(p, [other], infotexts=["other"], image_meta=[OutputImageMeta("sample", 951, 9504, True, 1, "other", image=other)])
+
+    result = xyz.draw_xyz_grid(p, [0, 1], [0], [0], ["cell0", "cell1"], [""], [""], lambda x, *_: [cell0, cell1][x], False, True, True, "x", "y", 0)
+    filtered = runner._from_processed(result)
+    assert filtered.roles == ["grid", "grid", None, None]
+    assert filtered.images[2:] == [cell0_images[0], other]
+    assert filtered.infotexts[2:] == ["s1", "other"]
