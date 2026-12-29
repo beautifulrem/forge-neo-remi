@@ -1,6 +1,7 @@
 """Score the pictures of ``bench_models.py`` against its reference variant.
 
     python tools/perf/score_images.py same /tmp/bench            # the same picture? PSNR, SSIM, LPIPS, pixel diff
+    python tools/perf/score_images.py same /tmp/after --reference-out /tmp/before --reference baseline --variants baseline
     python tools/perf/score_images.py prompt /tmp/bench          # what the prompt asks for? 0 to 1
     python tools/perf/score_images.py sheet /tmp/bench --sheets /tmp/review          # side by side
     python tools/perf/score_images.py sheet /tmp/bench --sheets /tmp/review --blind  # A / B, order hidden
@@ -65,8 +66,10 @@ def pictures(out: Path, variant: str) -> dict[str, Path]:
     return {path.stem: path for path in sorted((out / "images" / variant).glob("*.png"))}
 
 
-def pairs(out: Path, reference: str, variant: str) -> list[tuple[str, Path, Path]]:
-    left, right = pictures(out, reference), pictures(out, variant)
+def pairs(out: Path, reference: str, variant: str, *, reference_out: Path | None = None) -> list[tuple[str, Path, Path]]:
+    left, right = pictures(reference_out or out, reference), pictures(out, variant)
+    if reference_out is not None and (not left or left.keys() != right.keys()):
+        raise SystemExit(f"{reference} and {variant} require matching, nonempty prompt/seed sets for cross-run scoring")
     return [(name, left[name], right[name]) for name in left if name in right]
 
 
@@ -106,6 +109,8 @@ def same_scores(found: list[tuple[str, Path, Path]], device: str = "auto") -> di
     scores = {}
     for name, left, right in found:
         a, b = pixels(left), pixels(right)
+        if a.shape != b.shape:
+            raise ValueError(f"{name} has different image dimensions ({a.shape} and {b.shape})")
         tensors = [torch.from_numpy(x.copy()).permute(2, 0, 1)[None].to(resolved).float() / 127.5 - 1 for x in (a, b)]
         with torch.inference_mode():
             distance = float(network(*tensors))
@@ -203,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("what", choices=("same", "prompt", "sheet"))
     parser.add_argument("out", type=Path, help="bench_models.py's folder")
+    parser.add_argument("--reference-out", type=Path, help="compare against a second benchmark folder (same only, requires --reference)")
     parser.add_argument("--reference", help="the variant to compare with (default: the results' first one)")
     parser.add_argument("--variants", nargs="*", help="default: every other one")
     parser.add_argument("--prompts", type=Path, default=HERE / "prompts.json")
@@ -211,21 +217,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, help="RNG seed for --blind A/B ordering (default: random from OS entropy)")
     parser.add_argument("--device", choices=DEVICES, default="auto", help="compute device for scoring models (default: auto)")
     options = parser.parse_args(argv)
+    if options.reference_out is not None and (options.what != "same" or not options.reference):
+        parser.error("--reference-out requires same and an explicit --reference variant")
     rows = [json.loads(line) for line in (options.out / "results.jsonl").read_text(encoding="utf-8").splitlines()]
     names = list(dict.fromkeys(row["variant"] for row in rows))
+    if not names:
+        parser.error("the benchmark has no results")
     reference = options.reference or names[0]
-    variants = options.variants or [name for name in names if name != reference]
+    variants = options.variants or [name for name in names if name != reference or options.reference_out is not None]
     if options.what == "sheet":
         target = options.sheets or options.out / "sheets"
         print(f"{write_sheets(options.out, reference, variants, target, options.blind, seed=options.seed)} sheets in {target}")
         return 0
     if options.what == "same":
-        scores = {variant: same_scores(pairs(options.out, reference, variant), device=options.device) for variant in variants}
+        scores = {variant: same_scores(pairs(options.out, reference, variant, reference_out=options.reference_out), device=options.device) for variant in variants}
     else:
         questions = {entry["id"]: entry["questions"] for entry in json.loads(options.prompts.read_text(encoding="utf-8"))}
         judge = Judge(device=options.device)
         scores = {variant: prompt_scores(judge, pictures(options.out, variant), questions) for variant in [reference, *variants]}
-    (options.out / f"scores-{options.what}.json").write_text(json.dumps(scores, indent=1), encoding="utf-8")
+    report = "scores-same-cross-run.json" if options.reference_out is not None else f"scores-{options.what}.json"
+    (options.out / report).write_text(json.dumps(scores, indent=1), encoding="utf-8")
     for variant, found in scores.items():
         print(f"{variant} ({len(found)}): {summary(found)}")
     return 0

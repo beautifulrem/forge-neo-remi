@@ -39,11 +39,19 @@ Copy the applicable section(s) into the PR description and attach real-checkpoin
 Required for every optimization PR: with the new option left at its default (off), output must be bitwise identical to the pre-change baseline.
 
 ```bash
-python tools/perf/score_images.py same <out_dir>
+# Run this once on the previous revision, then on the candidate with the option disabled.
+# Use the same baseline plan, checkpoint, device, prompts, seeds and sampler settings.
+# Previous revision
+python tools/perf/bench_models.py parity-plan.json /tmp/parity-before
+# Candidate revision
+python tools/perf/bench_models.py parity-plan.json /tmp/parity-after
+python tools/perf/score_images.py same /tmp/parity-after --reference-out /tmp/parity-before --reference baseline --variants baseline
 ```
 
+Use a variant named `baseline` in both plans. Verify that the prompt IDs and seeds cover the full plan in both output folders. The scorer requires matching, nonempty sets of filenames and records cross-run scores separately from within-run comparisons.
+
 - [ ] Feature is **default-off** (disabled unless explicitly enabled by user setting, request parameter, or environment variable).
-- [ ] `max_abs_diff == 0` (worst across all pairs in `scores-same.json`): `___`
+- [ ] `max_abs_diff == 0` (worst across all pairs in `scores-same-cross-run.json`): `___`
 - [ ] `mean_abs_diff == 0` (worst across all pairs): `___`
 - [ ] `exact_match_ratio == 1.0` (worst across all pairs): `___`
 - [ ] Reference check: `psnr == 99.000` dB, `ssim == 1.000`, `lpips == 0.000`.
@@ -161,7 +169,7 @@ Covers Roadmap P1 validation and the hires-fix CPU/PIL round-trip path in [`modu
 
 Covers [`backend/sampling/adaptive_cfg.py`](../backend/sampling/adaptive_cfg.py) (lines 1–40) on real CFG-guided checkpoints (`cfg_scale > 1`, e.g., Anima, SDXL, or Qwen-Image).
 
-1. Create a plan JSON (`bench_models.py` automatically isolates `env` variants in separate server groups and alternates them by round):
+1. Create a plan JSON. Each distinct environment starts a separate server group. Set the cache flag explicitly in both groups, including the baseline:
 
    ```json
    {
@@ -175,7 +183,11 @@ Covers [`backend/sampling/adaptive_cfg.py`](../backend/sampling/adaptive_cfg.py)
        "cfg_scale": 5.0
      },
      "variants": {
-       "baseline": {},
+       "baseline": {
+         "env": {
+           "REMI_ADAPTIVE_CFG_CACHE": "0"
+         }
+       },
        "adaptive_cfg_cache": {
          "env": {
            "REMI_ADAPTIVE_CFG_CACHE": "1"
@@ -187,7 +199,7 @@ Covers [`backend/sampling/adaptive_cfg.py`](../backend/sampling/adaptive_cfg.py)
    }
    ```
 
-2. Run interleaved timing on L4 (after warmup) and on T4 or A100:
+2. Run the comparison on each GPU after warmup. Check the server order in the log for each round. If this version of the harness always uses plan order across groups, repeat with the two entries in `variants` reversed and a fresh output folder. Keep `baseline` as the explicit reference for scoring and compare the raw median times for each order.
 
    ```bash
    python tools/perf/bench_models.py adaptive-cfg-plan.json /tmp/bench-acfg-l4
@@ -197,7 +209,7 @@ Covers [`backend/sampling/adaptive_cfg.py`](../backend/sampling/adaptive_cfg.py)
 3. Score image equivalence and pixel parity:
 
    ```bash
-   python tools/perf/score_images.py same /tmp/bench-acfg-l4 --device auto
+   python tools/perf/score_images.py same /tmp/bench-acfg-l4 --reference baseline --variants adaptive_cfg_cache --device auto
    ```
 
 4. Complete Section 1 (`default_off`, verifying `REMI_ADAPTIVE_CFG_CACHE` unset produces `max_abs_diff == 0` and `exact_match_ratio == 1.0`) and Section 2 (`equivalence`), verifying round spread `<= 3%`, speedup `>= 10%`, and PSNR/SSIM/LPIPS parity on both GPUs.

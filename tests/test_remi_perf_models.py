@@ -145,6 +145,34 @@ def test_every_timed_function_exists(traced):
             assert path.rsplit(".", 1)[-1] in source, f"{module_name}.{path}"
 
 
+def test_default_off_parity_uses_the_other_revision_and_requires_complete_pairs(tmp_path, monkeypatch):
+    score = load("score_images", monkeypatch, tmp_path)
+    before, after = tmp_path / "before", tmp_path / "after"
+    for root in (before, after):
+        folder = root / "images" / "baseline"
+        folder.mkdir(parents=True)
+        (folder / "anime-1.png").touch()
+        (root / "results.jsonl").write_text(json.dumps({"variant": "baseline"}))
+
+    def compare(found, *, device):
+        assert device == "cpu"
+        assert found == [("anime-1", before / "images/baseline/anime-1.png", after / "images/baseline/anime-1.png")]
+        return {"anime-1": {"max_abs_diff": 0.0}}
+
+    monkeypatch.setattr(score, "same_scores", compare)
+    args = ["same", str(after), "--reference-out", str(before), "--reference", "baseline", "--device", "cpu"]
+    assert score.main(args) == 0
+    assert json.loads((after / "scores-same-cross-run.json").read_text())["baseline"]["anime-1"]["max_abs_diff"] == 0
+    assert not (after / "scores-same.json").exists()
+    (before / "images/baseline/anime-2.png").touch()
+    with pytest.raises(SystemExit, match="matching, nonempty"):
+        score.main(args)
+    with pytest.raises(SystemExit, match="matching, nonempty"):
+        score.main([*args, "--variants", "missing"])
+    with pytest.raises(SystemExit):
+        score.main(["prompt", *args[1:]])
+
+
 def test_sheets_hide_the_order_when_blind(monkeypatch, tmp_path):
     score = load("score_images", monkeypatch, tmp_path)
     for variant, colour in (("base", "red"), ("fast", "blue")):
