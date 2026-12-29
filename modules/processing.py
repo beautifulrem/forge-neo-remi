@@ -460,10 +460,15 @@ class StableDiffusionProcessing:
     def cached_params(self, required_prompts: list[str], steps: int, extra_network_data: dict, hires_steps: int | None):
         """Returns parameters that invalidate the cond cache if changed"""
 
+        # Remi: Hires. fix encoded every prompt a second time. The step counts only matter to a scheduled
+        # prompt ("[a:b:0.5]"); SDXL's conds hold the pass's size, an edit model's its fitted references
+        model = getattr(self, "sd_model", None)
+        per_pass = any("[" in prompt for prompt in required_prompts) or getattr(model, "is_sdxl", False) or bool(getattr(model, "ref_latents", None)) or bool(args.dynamic_args.ref_latents)
+
         return (
             required_prompts,
-            steps,
-            hires_steps,
+            (steps, hires_steps) if per_pass else None,
+            getattr(required_prompts, "distilled_cfg_scale", None),
             extra_network_data,
             self.width,
             self.height,
@@ -480,7 +485,7 @@ class StableDiffusionProcessing:
             hash_tensor(self.init_latent) if isinstance(self, StableDiffusionProcessingImg2Img) else None,
             krea2_edit.cache_token(),  # the reference fit / grounding size it encodes, and its infotext
             getattr(opts, "fibo_do_reference", None) if args.dynamic_args.fibo else None,  # Fibo 2.0 encodes the images to edit in the prompt
-            getattr(opts, "zimage_do_reference", None) if getattr(args.dynamic_args, "zimage_omni", False) else None,  # Z-Image-Omni / Edit: the prompt layout around the references
+            conditioning_settings("zit", lambda key: getattr(opts, key, None)) if getattr(args.dynamic_args, "zimage_omni", False) else None,  # Z-Image-Omni / Edit: the prompt layout around the references
             conditioning_settings("qwen", lambda key: getattr(opts, key, None)) if args.dynamic_args.edit else None,  # Qwen-Image-Edit: the prompt layout around the references
             conditioning_settings("moss", lambda key: getattr(opts, key, None)) if args.dynamic_args.moss else None,
             # Qwen-Image-2.1 img2img: the image is encoded into the prompt as an edit reference or not (the option,

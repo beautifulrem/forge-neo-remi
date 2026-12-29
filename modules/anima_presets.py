@@ -10,8 +10,6 @@ without importing extension modules or coupling their runtimes together.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-
 SAFE_BASE_AESTHETIC_LABEL = "Official Base/Aesthetic — Safe (Recommended)"
 
 SAFE_BASE_AESTHETIC_PRESET: dict[str, object] = {
@@ -255,75 +253,14 @@ PRESET_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-def _iter_prompt_texts(prompts: Iterable[str] | str | None) -> list[str]:
-    if prompts is None:
-        return []
-    if isinstance(prompts, str):
-        return [prompts]
-    return [str(text) for text in prompts if text]
-
-
-def _active_lora_names(prompts: Iterable[str] | str | None) -> list[str]:
-    from backend.nn.dit_advice import _active_lora_names_from_prompts
-
-    return _active_lora_names_from_prompts(_iter_prompt_texts(prompts))
-
-
-def has_distilled_lora(prompts: Iterable[str] | str | None) -> bool:
-    """Whether any active LoRA tag in ``prompts`` names a step/CFG-distilled LoRA."""
-
-    from backend.nn.dit_advice import _ANIMA_DISTILLED_LORA_RE
-
-    return any(_ANIMA_DISTILLED_LORA_RE.search(name) for name in _active_lora_names(prompts))
-
-
-def _has_transparent_alpha(image: object) -> bool:
-    from backend.nn.dit_advice import _has_transparent_alpha_image
-
-    return _has_transparent_alpha_image(image)
-
-
-def _is_white_background(value: object) -> bool:
-    from backend.nn.dit_advice import _is_white_color
-
-    return _is_white_color(value)
-
-
-def turbo_settings_advice(
-    checkpoint: str,
-    cfg_scale: float,
-    steps: int,
-    *,
-    prompts: Iterable[str] | str | None = None,
-) -> str | None:
-    """A hint when the settings clearly do not match the Anima checkpoint
-    (distilled Turbo vs Base/Aesthetic), judged by its file name and active LoRAs.
-    Delegates to ``backend.nn.dit_advice._evaluate_anima_advice`` so thresholds
-    and translated sentences stay in one place."""
-
-    from backend.nn.dit_advice import _evaluate_anima_advice
-
-    items = _evaluate_anima_advice(
-        ckpt_name=str(checkpoint or ""),
-        lora_names=_active_lora_names(prompts),
-        prompt="",
-        steps=steps,
-        cfg=cfg_scale,
-        has_refs=False,
-        has_transparent_init=False,
-        opts=None,
-    )
-    return items[0].message if items else None
-
-
 def anima_workflow_advice(p, *, opts=None) -> list[str]:
     """Collect actionable setup hints for an Anima generation pass (Turbo/Base
     mismatch, Anima Edit without Reference enabled, RGBA 4ch VAE transparent
     img2img with a non-white fill background)."""
 
-    from backend.nn import dit_registry
+    from backend.nn import dit_advice
 
-    return dit_registry.anima_workflow_advice(p, opts=opts)
+    return dit_advice.anima_workflow_advice(p, opts=opts)
 
 
 def preset_value(label: str, name: str, registered: object) -> object:

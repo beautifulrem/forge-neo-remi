@@ -32,7 +32,7 @@ export function useLoadFailure(query: QueryState): LoadFailure | null {
   if (query.data !== undefined && !query.isPlaceholderData) return null
   if (query.isError) {
     if (seen?.at !== query.errorUpdatedAt || seen.error !== query.error) setSeen({ error: query.error, at: query.errorUpdatedAt })
-    return { error: query.error, retrying: false }
+    return { error: query.error, retrying: query.isFetching }
   }
   // the failure this view showed, while this query's retry runs (not another key's failure)
   if (query.isFetching && seen !== null && seen.at === query.errorUpdatedAt) return { error: seen.error, retrying: true }

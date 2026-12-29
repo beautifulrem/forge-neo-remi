@@ -8,6 +8,7 @@
 #   tools/check.sh --strict           # a skipped step (a missing optional interpreter) fails the run
 #   tools/check.sh --serial           # one step at a time, to rule out two steps getting in each other's way
 #   tools/check.sh --e2e-workers N    # override Playwright workers (sets REMI_E2E_WORKERS)
+#   tools/check.sh --e2e-shard I/N    # run Playwright E2E shard I of N (--shard=I/N)
 #
 # Steps: a Gradio-free Python - ruff (Remi code strict, test suites, the built-in extensions'
 # scripts and libraries, the upstream-origin runtime, the whole tree for syntax errors and
@@ -57,12 +58,15 @@ LIST=0
 STRICT=0
 SERIAL=0
 E2E_WORKERS=""
+E2E_SHARD=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --strict) STRICT=1; shift ;;
     --serial) SERIAL=1; shift ;;
     --e2e-workers) [ $# -ge 2 ] || { echo "--e2e-workers needs a value (see --help)" >&2; exit 2; }; E2E_WORKERS="$2"; shift 2 ;;
     --e2e-workers=*) E2E_WORKERS="${1#*=}"; shift ;;
+    --e2e-shard) [ $# -ge 2 ] || { echo "--e2e-shard needs a value (see --help)" >&2; exit 2; }; E2E_SHARD="$2"; shift 2 ;;
+    --e2e-shard=*) E2E_SHARD="${1#*=}"; shift ;;
     --only) [ $# -ge 2 ] || { echo "--only needs a value (see --help)" >&2; exit 2; }; ONLY="$2"; shift 2 ;;
     --only=*) ONLY="${1#*=}"; shift ;;
     --skip) [ $# -ge 2 ] || { echo "--skip needs a value (see --help)" >&2; exit 2; }; SKIP="$2"; shift 2 ;;
@@ -384,10 +388,11 @@ step pnpm:lint pnpm_in_webui lint
 step pnpm:vitest pnpm_in_webui exec vitest run --coverage
 # Locally the line reporter keeps the log short; in CI (playwright.config.ts: any non-empty CI)
 # the config's own reporters run, which also write the HTML report the workflow uploads.
-E2E_REPORTER=()
-[ -n "${CI:-}" ] || E2E_REPORTER=(--reporter=line)
+E2E_ARGS=()
+[ -n "${CI:-}" ] || E2E_ARGS+=(--reporter=line)
+[ -z "$E2E_SHARD" ] || E2E_ARGS+=("--shard=$E2E_SHARD")
 LANE=e2e
-step e2e pnpm_in_webui exec playwright test ${E2E_REPORTER[@]+"${E2E_REPORTER[@]}"}
+step e2e pnpm_in_webui exec playwright test ${E2E_ARGS[@]+"${E2E_ARGS[@]}"}
 
 # endregion
 
