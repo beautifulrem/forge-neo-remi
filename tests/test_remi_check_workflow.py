@@ -124,7 +124,7 @@ def test_changes_job_handles_push_pull_request_and_workflow_dispatch():
     base_expr = str(filter_step["with"].get("base", ""))
     assert "github.event_name == 'push'" in base_expr and "github.ref" in base_expr
 
-    for job_name in ("python", "webui"):
+    for job_name, output_name in (("python", "python"), ("webui", "webui"), ("webui-e2e", "webui")):
         job = jobs[job_name]
         needs = job["needs"]
         assert needs == "changes" or (isinstance(needs, list) and "changes" in needs)
@@ -133,19 +133,24 @@ def test_changes_job_handles_push_pull_request_and_workflow_dispatch():
         assert "!cancelled()" in condition
         assert "github.event_name == 'workflow_dispatch'" in condition
         assert "needs.changes.result == 'success'" in condition
-        assert f"needs.changes.outputs.{job_name} == 'true'" in condition
+        assert f"needs.changes.outputs.{output_name} == 'true'" in condition
 
 
 def test_webui_job_does_not_install_torch_or_full_backend_requirements():
     workflow = _load_workflow()
-    webui_steps = workflow["jobs"]["webui"]["steps"]
+    webui_job = workflow["jobs"]["webui"]
+    assert webui_job["runs-on"] == "ubuntu-latest"
+    webui_steps = webui_job["steps"]
 
     for step in webui_steps:
         run_cmd = str(step.get("run", ""))
         assert "torch" not in run_cmd, run_cmd
         assert "requirements.txt" not in run_cmd, run_cmd
         assert "requirements-dev.txt" not in run_cmd, run_cmd
-        if str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
+        assert "playwright" not in run_cmd, run_cmd
+        uses = str(step.get("uses", ""))
+        assert not uses.startswith("actions/cache@"), step
+        if uses.startswith("astral-sh/setup-uv@"):
             cache_glob = str(step.get("with", {}).get("cache-dependency-glob", ""))
             assert "requirements.txt" not in cache_glob
             assert "requirements-dev.txt" not in cache_glob
@@ -158,8 +163,53 @@ def test_webui_job_does_not_install_torch_or_full_backend_requirements():
         assert expected in install_cmd, f"missing {expected!r} in {install_cmd!r}"
 
     checks_step = next(step for step in webui_steps if "tools/check.sh" in str(step.get("run", "")))
-    assert "tools/check.sh --only pnpm,i18n:spa,api-docs,perf,e2e" in str(checks_step["run"])
+    assert str(checks_step["run"]).strip() == "tools/check.sh --only pnpm,i18n:spa,api-docs,perf"
     assert checks_step["env"]["PYTHON"] == ".venv/bin/python"
+
+    upload_step = next(step for step in webui_steps if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
+    assert upload_step["if"] == "failure()"
+    assert upload_step["with"]["name"] == "webui-check-logs"
+
+
+def test_webui_e2e_job_shards_playwright_without_python_or_torch():
+    workflow = _load_workflow()
+    e2e_job = workflow["jobs"]["webui-e2e"]
+
+    assert e2e_job["runs-on"] == "ubuntu-latest"
+    strategy = e2e_job["strategy"]
+    assert strategy["fail-fast"] is False
+    assert strategy["matrix"]["shard"] == [1, 2, 3]
+
+    e2e_steps = e2e_job["steps"]
+    for step in e2e_steps:
+        run_cmd = str(step.get("run", ""))
+        uses = str(step.get("uses", ""))
+        assert "torch" not in run_cmd, run_cmd
+        assert "requirements.txt" not in run_cmd, run_cmd
+        assert "requirements-dev.txt" not in run_cmd, run_cmd
+        assert "uv venv" not in run_cmd, run_cmd
+        assert "uv pip install" not in run_cmd, run_cmd
+        assert not uses.startswith("astral-sh/setup-uv@"), step
+
+    node_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/setup-node@"))
+    assert node_step["with"]["cache"] == "pnpm"
+
+    cache_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/cache@"))
+    assert cache_step["with"]["path"] == "~/.cache/ms-playwright"
+
+    checks_step = next(step for step in e2e_steps if "tools/check.sh" in str(step.get("run", "")))
+    assert str(checks_step["run"]).strip() == "tools/check.sh --only e2e --e2e-shard ${{ matrix.shard }}/3"
+    assert checks_step["env"]["CI"] == "1"
+    assert "PYTHON" not in checks_step["env"]
+
+    upload_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
+    assert upload_step["if"] == "failure()"
+    assert upload_step["with"]["name"] == "webui-e2e-logs-shard-${{ matrix.shard }}"
+    assert upload_step["with"]["include-hidden-files"] is True
+    upload_path = str(upload_step["with"]["path"])
+    assert "remi-check" in upload_path
+    assert "webui/node_modules/.e2e-results" in upload_path
+    assert "webui/node_modules/.e2e-report" in upload_path
 
 
 @pytest.mark.parametrize(
