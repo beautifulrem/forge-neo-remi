@@ -38,7 +38,7 @@ python tools/perf/bench_models.py tools/perf/plans/fp8_ab_anima.json /tmp/fp8-ab
 python tools/perf/score_images.py same /tmp/fp8-ab-l4-anima
 ```
 
-Each `bench_models.py --report` output captures all eight stage timings (`text`, `load`, `dit`, `vae_encode`, `vae_decode`, `upscale`, `save`, `other`), median per-step DiT latency (`dit_steps`), `peak_mb`, `Quant mode` (`fp8_mode` such as `native_fp8` / `dequant_bf16` / `dequant_fp16` and `int8:<backend>` / `int8:unsupported`), and `rowwise_fallback_count`.
+Each `bench_models.py --report` output captures all eight stage timings (`text`, `load`, `dit`, `vae_encode`, `vae_decode`, `upscale`, `save`, `other`), median per-step DiT latency (`dit_steps`), `peak_mb`, `Quant mode` (`fp8_mode` — the load-time selected DiT FP8 operation class/mode such as `native_fp8` / `dequant_bf16` / `dequant_fp16`, and `int8:<backend>` / `int8:unsupported` / `int8:unverified`), and `rowwise_fallback_count`. Note that for plain FP8 (`ForgeOperationsFP8`), `fp8_mode="native_fp8"` reflects the selected operation class at DiT load time; individual layers with LoRA `weight_function`/`bias_function` patches or non-FP8 weights still execute via the dequantized path and do not increment `rowwise_fallback_count` (which tracks `_rowwise_fp8_linear` `scaled_mm` fallbacks).
 
 ## GPU-Specific Expectations
 

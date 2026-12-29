@@ -559,3 +559,84 @@ def test_int8_without_a_verified_backend_is_excluded_from_speedups(monkeypatch, 
         if line.startswith("| int8 |") or (reference and line.startswith("| plain |")):
             assert line.split("|")[4].strip() == "-"
     assert "int8:unsupported" in report or "int8:unverified" in report
+
+
+@pytest.mark.parametrize(("quantized_count", "expected_backend"), [(4, "mps_dequant"), (0, "unsupported")])
+def test_scaled_fp8_mps_int8_fallback_records_int8_backend(monkeypatch, quantized_count, expected_backend):
+    quant_ops.reset_fp8_telemetry()
+    monkeypatch.setattr(memory_management, "should_use_bf16", lambda _dev: True)
+    monkeypatch.setattr(memory_management, "is_device_mps", lambda _dev: True)
+    monkeypatch.setattr(memory_management, "supports_cast", lambda _dev, _dtype: False)
+    monkeypatch.setattr(anima_quant, "capability_for_state_dict", lambda _sd: SimpleNamespace(engine_label="Anima", int8_convrot_filter=object()))
+    monkeypatch.setattr(anima_quant, "quantize_int8_convrot_state_dict", lambda _sd, device: quantized_count)
+
+    anima_quant.quantize_on_load({}, anima_quant.ANIMA_QUANT_SCALED_FP8, torch.device("cpu"))
+    assert quant_ops.get_fp8_telemetry()["int8_backend"] == expected_backend
+
+
+def test_bench_models_draw_keeps_missing_int8_backend_distinct_from_unsupported(monkeypatch, tmp_path, capsys):
+    bench = _load_perf_module("bench_models", monkeypatch, tmp_path)
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(
+        json.dumps(
+            {
+                "prompts": ["anime"],
+                "seeds": [1001],
+                "rounds": 1,
+                "variants": {
+                    "bf16_ref": {"options": {"forge_unet_storage_dtype": "Automatic"}},
+                    "int8_legacy": {"options": {"forge_unet_storage_dtype": "int8 (ConvRot)"}},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class LegacyServer:
+        def __init__(self, python, port, data_dir, *args, env, launcher):
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, path, body, timeout):
+            if path.endswith(("options", "models/reload")):
+                return None
+            # Older trace record: has fp8_mode and rowwise_fallback_count, but omits int8_backend
+            self.trace.write_text(
+                json.dumps(
+                    {
+                        "e": "stages",
+                        "total": 2.0,
+                        "stages": {"dit": 1.5},
+                        "dit_steps": [0.25],
+                        "peak_mb": 4096,
+                        "fp8_mode": None,
+                        "rowwise_fallback_count": 0,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 8"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", LegacyServer)
+    out = tmp_path / "out"
+    assert bench.main([str(plan_path), str(out)]) == 0
+    captured = capsys.readouterr().out
+    assert "[UNVERIFIED: no INT8 backend recorded]" in captured
+    assert "UNSUPPORTED: INT8 fell back to full precision" not in captured
+
+    rows = bench.read_rows(out)
+    legacy_row = next(r for r in rows if r["variant"] == "int8_legacy")
+    assert "int8_backend" not in legacy_row
+    assert "quant_unsupported" not in legacy_row
+
+    table = bench.report(bench.load_plan(plan_path), rows)
+    assert "| int8:unverified | 0 |" in table
+    assert "int8:unsupported" not in table
+    assert "Warning: int8_legacy has no recorded INT8 backend." in table
+    assert "fell back to full precision" not in table

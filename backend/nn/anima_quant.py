@@ -206,8 +206,11 @@ def quantize_on_load(state_dict: dict[str, torch.Tensor], mode: str, load_device
     if mode == ANIMA_QUANT_SCALED_FP8:
         if not memory_management.supports_cast(load_device, torch.float8_e4m3fn):
             if is_mps and cap is not None and cap.int8_convrot_filter is not None:
+                from backend.quant_ops import set_int8_backend
+
                 logger.warning(f"{label}: scaled FP8 is not supported on {load_device}; falling back to INT8 (ConvRot)")
                 quantized = quantize_int8_convrot_state_dict(state_dict, device=memory_management.cpu)
+                set_int8_backend("mps_dequant" if quantized > 0 else "unsupported")
                 logger.info(f"{label}: stored {quantized} weights as INT8 (ConvRot, CPU-rotated fallback for MPS)")
             else:
                 logger.warning(f"{label}: scaled FP8 is not supported on {load_device}; loading at full precision")

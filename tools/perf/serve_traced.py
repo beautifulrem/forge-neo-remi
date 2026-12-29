@@ -34,7 +34,10 @@ serves another SPA build (to compare two frontends against the same server).
 
 ``REMI_PERF_STAGES=1`` also splits every ``process_images`` call into its stages (``STAGES``) and
 emits ``{"e": "stages", "t", "total", "stages", "dit_steps", "peak_mb", "fp8_mode", "int8_backend", "rowwise_fallback_count"}``,
-in seconds. A stage's time leaves out the stages inside it (the VAE's decode without the load it
+in seconds. ``fp8_mode`` records the load-time selected DiT FP8 execution mode / operation class
+(e.g. ``native_fp8`` or ``dequant_bf16``; plain-FP8 layers with LoRA ``weight_function`` /
+``bias_function`` patches still execute dequantized without incrementing ``rowwise_fallback_count``,
+which counts ``_rowwise_fp8_linear`` ``scaled_mm`` fallbacks). A stage's time leaves out the stages inside it (the VAE's decode without the load it
 waited for), and ``other`` is what no stage covers. The GPU is synchronized around every stage, so
 the queued work of one is not billed to the next. ``bench_models.py`` reads these records.
 """

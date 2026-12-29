@@ -478,8 +478,7 @@ class Bench:
             row["int8_backend"] = record["int8_backend"]
         if "rowwise_fallback_count" in record:
             row["rowwise_fallback_count"] = record["rowwise_fallback_count"]
-        if _variant_requests_int8(self.plan, name) and row.get("int8_backend") in (None, "unsupported"):
-            row["int8_backend"] = "unsupported"
+        if _variant_requests_int8(self.plan, name) and row.get("int8_backend") == "unsupported":
             row["quant_unsupported"] = True
         return row, answer["images"][0], json.loads(answer["info"])["infotexts"][0]
 
@@ -528,7 +527,12 @@ class Bench:
                         smoke_real.decode(image).save(target)
                     results.write(json.dumps({"variant": name, "prompt": prompt["id"], "seed": seed, "round": round_no, "reload_wall_s": reload_wall_s, **row, "infotext": infotext}, ensure_ascii=False) + "\n")
                     results.flush()
-                    suffix = " [UNSUPPORTED: INT8 fell back to full precision]" if row.get("quant_unsupported") else ""
+                    if row.get("quant_unsupported"):
+                        suffix = " [UNSUPPORTED: INT8 fell back to full precision]"
+                    elif _variant_requests_int8(self.plan, name) and not row.get("int8_backend"):
+                        suffix = " [UNVERIFIED: no INT8 backend recorded]"
+                    else:
+                        suffix = ""
                     print(f"round {round_no} {name} {prompt['id']}-{seed}: {row['wall']:.2f} s{suffix}", flush=True)
         finally:
             server.stop()

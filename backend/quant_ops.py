@@ -262,7 +262,13 @@ def reset_fp8_telemetry(*, execution_mode: str | None = None, int8_backend: str 
 
 
 def set_fp8_execution_mode(mode: str | None) -> None:
-    """Update the active FP8 execution mode without resetting counters."""
+    """Update the load-time selected FP8 execution mode without resetting counters.
+
+    Note: for plain FP8 (``ForgeOperationsFP8``), ``native_fp8`` records the selected
+    operation class at DiT load time; individual layers with LoRA ``weight_function`` /
+    ``bias_function`` patches or non-FP8 weights still execute the dequantized path
+    without incrementing ``rowwise_fallback_count``.
+    """
     global _fp8_execution_mode
     with _fp8_telemetry_lock:
         _fp8_execution_mode = mode
