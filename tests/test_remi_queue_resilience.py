@@ -576,6 +576,29 @@ def test_settle_a_committed_success_outranks_the_proposed_failure(tmp_path):
         assert r.jobs.count(QUEUED) == 0  # the proposed failure is not re-queued
 
 
+def test_an_oom_after_an_interrupt_still_unloads_the_model(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import modules
+
+    unload = Mock()
+    monkeypatch.setitem(sys.modules, "backend.memory_management", SimpleNamespace(is_oom=lambda exc: isinstance(exc, MemoryError)))
+    monkeypatch.setattr(modules, "sd_models", SimpleNamespace(unload_model_weights=unload), raising=False)
+
+    def executor(job, ctx):
+        ctx.interrupted = True
+        raise MemoryError()
+
+    with rig(tmp_path, executor=executor) as r:
+        [job] = r.queue.submit(Submission("txt2img", {}, {}))
+        assert r.queue.wait_idle(10)
+        finished = r.jobs.get(job.id)
+        assert finished.status == INTERRUPTED
+        assert finished.error is None
+        unload.assert_called_once_with()
+
+
 @pytest.mark.parametrize(
     ("trigger", "expected_status"),
     [("interrupt", INTERRUPTED), ("cancel", CANCELLED), ("external", INTERRUPTED)],
@@ -675,7 +698,7 @@ def test_remote_failure_after_interrupt_or_cancel_settles_cleanly(tmp_path, trig
         def execute(self, job: Job, env: Any, *, cancelled: Callable[[], bool] | None = None) -> WorkerResult:
             started.set()
             assert release.wait(10)
-            return WorkerResult(job_id=job.id, status=FAILED, error="TypeError: 'NoneType' object is not iterable")
+            return WorkerResult(job_id=job.id, status=FAILED, error="TypeError: 'NoneType' object is not iterable", outputs=[{"id": "saved"}], infotext="partial batch")
 
         def cancel(self, job_id: str) -> None:
             pass
@@ -695,6 +718,8 @@ def test_remote_failure_after_interrupt_or_cancel_settles_cleanly(tmp_path, trig
         assert finished is not None
         assert finished.status == expected_status
         assert finished.error is None
+        assert finished.outputs == [{"id": "saved"}]
+        assert finished.infotext == "partial batch"
         completed = [e for e in r.events if e["type"] == "job.completed" and e.get("job_id") == job.id]
         assert len(completed) == 1 and completed[0]["status"] == expected_status
         assert not [e for e in r.events if e["type"] == "job.failed"]
