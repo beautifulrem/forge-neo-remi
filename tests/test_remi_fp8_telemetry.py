@@ -393,10 +393,8 @@ def test_bench_models_writes_and_reports_fp8_and_int8_telemetry(monkeypatch, tmp
             return True
 
         def request(self, method, path, body=None, timeout=30):
-            if path == "/api/v2/app":
-                return {"models": {"checkpoint": "telemetry.ckpt"}}
             if path.endswith(("options", "models/reload")):
-                return None
+                return {"ok": True, "message": "telemetry.ckpt"}
             time.sleep(0.001)
             fp8_mode = "dequant_bf16" if self.variant == "fp8_plain_off" else None
             int8_backend = {"int8_ok": "triton", "int8_fallback": "unsupported"}.get(self.variant)
@@ -606,10 +604,8 @@ def test_bench_models_draw_keeps_missing_int8_backend_distinct_from_unsupported(
             return True
 
         def request(self, method, path, body=None, timeout=30):
-            if path == "/api/v2/app":
-                return {"models": {"checkpoint": "telemetry.ckpt"}}
             if path.endswith(("options", "models/reload")):
-                return None
+                return {"ok": True, "message": "telemetry.ckpt"}
             # Older trace record: has fp8_mode and rowwise_fallback_count, but omits int8_backend
             self.trace.write_text(
                 json.dumps(
