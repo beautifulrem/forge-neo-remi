@@ -11,8 +11,8 @@ What tells the releases apart (checked against the Hub, 2026-11):
 - Z-Image-Omni-Base and Z-Image-Edit are announced, not released. diffusers' ``ZImageOmniPipeline`` (the
   only published reference) adds a SigLIP2 branch to the transformer (``siglip_embedder``,
   ``siglip_refiner``, ``siglip_pad_token``; config ``siglip_feat_dim``) and a ``siglip`` pipeline
-  component, so those keys mark the Omni layout. Edit has no public spec: a checkpoint named "edit" is
-  run through the Omni path.
+  component, so those keys mark the Omni layout. Edit has no public spec. An Omni transformer named "edit" uses
+  the Edit label. A filename alone cannot enable reference conditioning.
 """
 
 from __future__ import annotations

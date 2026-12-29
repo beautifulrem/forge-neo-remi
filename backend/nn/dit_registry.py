@@ -679,7 +679,8 @@ for _cap in (
 def _zimage_variant_from_model(sd_model: Any) -> str | None:
     variant = getattr(sd_model, "zimage_variant", None)
     if isinstance(variant, str) and variant.strip():
-        return variant.strip().lower()
+        name = variant.strip().lower()
+        return name if name in _ZIMAGE_VARIANT_OVERRIDES else "unknown"
     if getattr(sd_model, "is_zimage_omni", False):
         return "omni"
     if getattr(sd_model, "is_zimage_turbo", False):

@@ -169,6 +169,7 @@ def detect_model_badges(
     supports_rgba: bool = False,
     supports_control_blocks: bool = False,
     is_distilled: bool = False,
+    infer_distilled: bool = True,
 ) -> tuple[str, ...]:
     """Derive compact Model Bar metadata badges from checkpoint, dtype, and capabilities."""
 
@@ -182,7 +183,7 @@ def detect_model_badges(
             if pattern.search(combined):
                 badges.append(label)
                 break
-    if is_distilled or (ckpt and _TURBO_RE.search(ckpt)):
+    if is_distilled or (infer_distilled and ckpt and _TURBO_RE.search(ckpt)):
         badges.append("Turbo")
     if supports_rgba:
         badges.append("RGBA")
@@ -305,6 +306,7 @@ def capability_summary_for_preset(
         supports_rgba=supports_rgba,
         supports_control_blocks=supports_control_blocks,
         is_distilled=is_distilled,
+        infer_distilled=override is None or "distilled_cfg1" not in override.remove_capabilities,
     )
     return ModelCapabilitySummary(
         preset=norm,

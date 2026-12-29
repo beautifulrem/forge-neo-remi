@@ -733,6 +733,7 @@ def test_conditioning_settings_contract_with_registered_options_and_processing(w
         (SimpleNamespace(is_zimage_turbo=True), False, True, 0),
         (SimpleNamespace(is_zimage_omni=True), True, False, 4),
         (SimpleNamespace(is_zimage_engine=True), False, False, 0),
+        (SimpleNamespace(is_zimage_engine=True, zimage_variant="future"), False, False, 0),
     ],
 )
 def test_zimage_variant_capability_overrides_resolve_via_dit_capability(sd_model, expect_multi_ref, expect_distilled, expect_max_refs):
@@ -749,6 +750,15 @@ def test_zimage_variant_capability_overrides_resolve_via_dit_capability(sd_model
     unrelated = capability_summary_for_preset("zit", sd_model=SimpleNamespace(is_sdxl_engine=True))
     assert static["max_references"] == 4 and "multi_reference" in static["capabilities"]
     assert unrelated["capabilities"] == static["capabilities"] and unrelated["max_references"] == static["max_references"]
+
+
+def test_confirmed_variant_takes_priority_over_turbo_in_the_filename():
+    model = SimpleNamespace(is_zimage_engine=True, zimage_variant="base")
+    checkpoint = "custom-turbo-fp8.safetensors"
+    assert "Turbo" in capability_summary_for_preset("zit", checkpoint=checkpoint)["badges"]
+    summary = capability_summary_for_preset("zit", sd_model=model, checkpoint=checkpoint)
+    assert "Turbo" not in summary["badges"] and "FP8" in summary["badges"]
+    assert "distilled_cfg1" not in summary["capabilities"]
 
 
 def test_declarative_variant_capability_override_for_synthetic_dit():
