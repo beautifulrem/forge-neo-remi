@@ -16,6 +16,7 @@ hide_dirs = shared.hide_dirs
 restricted_opts = {
     "clean_temp_dir_at_start",
     "directories_filename_pattern",
+    "grid_zip_filename_pattern",
     "outdir_extras_samples",
     "outdir_grids",
     "outdir_img2img_samples",
@@ -26,6 +27,8 @@ restricted_opts = {
     "outdir_txt2img_samples",
     "queue_completion_action",
     "samples_filename_pattern",
+    "save_images_add_number",
+    "save_images_replace_action",
     "temp_dir",
 }
 
