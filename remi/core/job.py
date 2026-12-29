@@ -4,10 +4,35 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from threading import Event
 from typing import Any
 
 from remi.ui.context import Context, UploadResolver
+
+_worker_skip: ContextVar[Event | None] = ContextVar("worker_skip", default=None)
+
+
+@contextmanager
+def worker_skips(event: Event | None) -> Generator[None, None, None]:
+    """Bind the worker's skip requests to the processing thread for this job only."""
+    token = _worker_skip.set(event)
+    try:
+        yield
+    finally:
+        _worker_skip.reset(token)
+
+
+def consume_worker_skip(state: Any) -> bool:
+    """Consume a pending request at a point where the current image can safely be skipped."""
+    event = _worker_skip.get()
+    if event is None or not event.is_set():
+        return False
+    event.clear()
+    if not state.interrupted and not state.skipped:
+        state.skip()
+    return state.skipped
 
 
 @dataclass
