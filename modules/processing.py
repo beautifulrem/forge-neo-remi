@@ -1089,6 +1089,41 @@ def process_images(p: StableDiffusionProcessing) -> Processed:
     return res
 
 
+def _add_output_grid(p, output_images, output_image_meta, infotexts, grid_text: str) -> int:
+    """Build the grid once, before closing p, so display and normal grid saving agree."""
+    members = output_images
+    grid_group = output_image_meta[0].grid_group
+    complete = all(meta.complete for meta in output_image_meta)
+    first = 0
+    if not complete and not opts.save_incomplete_images:
+        members = [image for image, meta in zip(output_images, output_image_meta, strict=True) if meta.complete]
+        if not members:
+            return 0
+        start = next(i for i, meta in enumerate(output_image_meta) if meta.complete)
+        first = sum(meta.kind == "sample" for meta in output_image_meta[:start])
+        grid_text = output_image_meta[start].infotext or grid_text
+        # This grid already excludes the unfinished groups. The runner must keep
+        # its saved file and must not rebuild it again from a truncated display list.
+        grid_group = next(_OUTPUT_GROUP_IDS)
+        complete = True
+
+    if len(members) < 2 and opts.grid_only_if_multiple:
+        return 0
+    grid = images.image_grid(members, p.batch_size)
+    if opts.return_grid:
+        infotexts.insert(0, grid_text)
+        if opts.enable_pnginfo:
+            grid.info["parameters"] = grid_text
+        output_images.insert(0, grid)
+        output_image_meta.insert(
+            0,
+            OutputImageMeta(kind="grid", grid_group=grid_group, complete=complete, batch_size=p.batch_size, infotext=grid_text, image=grid),
+        )
+    if opts.grid_save:
+        images.save_image(grid, p.outpath_grids, "grid", p.all_seeds[first], p.all_prompts[first], opts.grid_format, info=grid_text, short_filename=not opts.grid_extended_filename, p=p, grid=True)
+    return int(bool(opts.return_grid))
+
+
 def process_images_inner(p: StableDiffusionProcessing) -> Processed:
     """this is the main loop that both txt2img and img2img use; it calls func_init once inside all the scopes and func_sample once per batch"""
 
@@ -1437,33 +1472,8 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
         p.color_corrections = None
 
         index_of_first_image = 0
-        unwanted_grid_because_of_img_count = len(output_images) < 2 and opts.grid_only_if_multiple
-        if (opts.return_grid or opts.grid_save) and not p.do_not_save_grid and not unwanted_grid_because_of_img_count:
-            grid_complete = all(meta.complete for meta in output_image_meta)
-            grid = images.image_grid(output_images, p.batch_size)
-            grid_text = infotext(use_main_prompt=True)
-
-            if opts.return_grid:
-                infotexts.insert(0, grid_text)
-                if opts.enable_pnginfo:
-                    grid.info["parameters"] = grid_text
-                output_images.insert(0, grid)
-                output_image_meta.insert(
-                    0,
-                    OutputImageMeta(
-                        kind="grid",
-                        grid_group=grid_group,
-                        sample_group=None,
-                        complete=grid_complete,
-                        batch_size=p.batch_size,
-                        infotext=grid_text,
-                        image=grid,
-                        rebuildable=True,
-                    ),
-                )
-                index_of_first_image = 1
-            if opts.grid_save and (grid_complete or opts.save_incomplete_images):
-                images.save_image(grid, p.outpath_grids, "grid", p.all_seeds[0], p.all_prompts[0], opts.grid_format, info=grid_text, short_filename=not opts.grid_extended_filename, p=p, grid=True)
+        if output_images and (opts.return_grid or opts.grid_save) and not p.do_not_save_grid:
+            index_of_first_image = _add_output_grid(p, output_images, output_image_meta, infotexts, infotext(use_main_prompt=True))
 
     if not p.disable_extra_networks and p.extra_network_data:
         extra_networks.deactivate(p, p.extra_network_data)

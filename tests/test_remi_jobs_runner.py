@@ -729,6 +729,47 @@ def test_ensure_image_meta_synthesizes_fallback_and_process_batch_respects_limit
     assert len(res.images) == 2 and len(res.infotexts) == 2 and len(res.image_meta) == 2
 
 
+@pytest.mark.parametrize("return_grid", [True, False])
+def test_saved_grid_uses_finished_images_and_is_also_the_returned_grid(webui, monkeypatch, tmp_path, return_grid):
+    from modules import processing, shared
+    from modules.processing import OutputImageMeta
+    from remi.files import FileStore
+
+    for key, value in {"save_incomplete_images": False, "return_grid": return_grid, "grid_save": True, "grid_only_if_multiple": True, "grid_format": "png"}.items():
+        monkeypatch.setitem(shared.opts.data, key, value)
+    p = _fake_p(batch_size=1)
+    p.all_seeds = [11, 12, 13]
+    p.all_prompts = ["skip", "a", "b"]
+    p.outpath_grids = str(tmp_path / "grids")
+    dropped, a, b = [Image.new("RGB", (8, 8), color) for color in ("red", "green", "blue")]
+    outputs = [dropped, a, b]
+    texts = list(p.all_prompts)
+    meta = [OutputImageMeta("sample", 901, 910 + i, i != 0, 1, texts[i], image=im) for i, im in enumerate(outputs)]
+    saved = []
+    target = tmp_path / "grids" / "complete.png"
+
+    def save(image, directory, prefix, seed, prompt, extension, **kwargs):
+        assert (directory, prefix, seed, prompt, extension) == (p.outpath_grids, "grid", 12, "a", "png")
+        assert kwargs["info"] == "a" and kwargs["grid"]
+        target.parent.mkdir()
+        image.save(target)
+        image.already_saved_as = str(target)
+        saved.append(image)
+
+    monkeypatch.setattr(processing.images, "save_image", save)
+    offset = processing._add_output_grid(p, outputs, meta, texts, "stale")
+    result = runner._from_processed(SimpleNamespace(images=outputs, image_meta=meta, infotexts=texts, index_of_first_image=offset))
+    assert len(saved) == 1
+    assert saved[0].tobytes() == processing.images.image_grid([a, b], 1).tobytes()
+    assert result.images == ([saved[0], a, b] if return_grid else [a, b])
+    if return_grid:
+        assert result.images[0] is saved[0]
+        with FileStore(tmp_path / "store") as files:
+            report = runner.register_result_outputs(files, "job-grid", "txt2img", result)
+            assert report.outputs[0]["role"] == "grid"
+            assert str(files.get(report.outputs[0]["id"]).path) == str(target)
+
+
 def test_prompt_matrix_ordinary_and_interrupted_runs_align_metadata_and_stored_outputs(webui, monkeypatch, tmp_path):
     """Prompt Matrix prepends an annotated grid after process_images returns:
     - Ordinary run preserves [grid, A, B] with roles ['grid', None, None],
@@ -888,6 +929,15 @@ def test_prompt_matrix_ordinary_and_interrupted_runs_align_metadata_and_stored_o
     assert len(res_int4.images) == 2
     assert res_int4.images[0] is img_c1
     assert res_int4.images[1] is img_c2
+
+    # Between batches, all returned images can be complete but only two of the
+    # four requested combinations exist. Never label that matrix as complete.
+    monkeypatch.setattr(pm_module, "process_images", fake_process_ordinary)
+    partial = script.run(_make_p("cat | hat | scarf"), False, False, "positive", "comma", 0)
+    assert saved == []
+    assert partial.index_of_first_image == 0
+    assert [meta.kind for meta in partial.image_meta] == ["sample", "sample"]
+    assert runner._from_processed(partial).images == [img_a, img_b]
 
     # 4. With save_incomplete_images=True, the grid and incomplete sample are kept with aligned roles/texts
     monkeypatch.setitem(shared.opts.data, "save_incomplete_images", True)

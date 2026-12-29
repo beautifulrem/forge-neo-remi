@@ -75,13 +75,16 @@ class PromptMatrix(scripts.Script):
         p.seed = [p.seed + (i if different_seeds else 0) for i in range(len(all_prompts))]
 
         processed = process_images(p)
-        if not processed.images:
+        processed.image_meta = ensure_image_meta(processed)
+        cells = [image for image, meta in zip(processed.images, processed.image_meta, strict=True) if meta.kind == "sample"]
+        # An interrupt between batches can leave only finished samples. The
+        # annotations still require one cell per combination, with no masks.
+        if len(cells) != combination_count:
             return processed
 
-        grid = images.image_grid(processed.images, p.batch_size, rows=1 << ((len(prompt_matrix_parts) - 1) // 2))
-        grid = images.draw_prompt_matrix(grid, processed.images[0].width, processed.images[0].height, prompt_matrix_parts, margin_size)
+        grid = images.image_grid(cells, p.batch_size, rows=1 << ((len(prompt_matrix_parts) - 1) // 2))
+        grid = images.draw_prompt_matrix(grid, cells[0].width, cells[0].height, prompt_matrix_parts, margin_size)
 
-        processed.image_meta = ensure_image_meta(processed)
         grid_text = processed.infotexts[0] if processed.infotexts else processed.info
         grid_meta = OutputImageMeta.composite(grid, processed.image_meta, infotext=grid_text, batch_size=p.batch_size)
         processed.images.insert(0, grid)

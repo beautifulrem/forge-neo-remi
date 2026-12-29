@@ -24,6 +24,10 @@ Add user-visible changes under **Unreleased** as they land (Added, Changed, Fixe
 - **Inference performance (Apple Silicon MPS & NVIDIA CUDA).** Reduced steady-state end-to-end generation latency by over 10% on both MPS and CUDA (MPS output is pixel-identical; CUDA BF16 output differs by rounding only, PSNR above 66 dB): added a fast lossless Sub-filter + Huffman PNG encoder with `export_for_4chan` size bounds (PNG files of flat images such as screenshots get larger, about 1.3-2x; `REMI_FAST_PNG=0` keeps the smaller files), eliminated the VAE decode GPU→CPU→GPU→CPU round-trip and single-chunk staging copy, added a resident unpatched fast path in `ForgeOperations`, added direct eager CUDA `comfy-kitchen` dispatch and a bounded zero-sync cross-attention K/V cache for Anima, added bitwise-exact MPS Metal kernels (Anima RMSNorm+RoPE, in-place attention scale+softmax, resident BF16 column-major Linear layout, and WanVAE `RMS_norm`), and added a CUDA Triton `Decoder3d` `channels_last_3d` + fused `RMS_norm+SiLU` path for WanVAE. Each fast path can be disabled individually via `REMI_*=0` environment variables.
 - **Hires. fix encodes an unchanged prompt once:** the second pass reuses the first pass's text encoding unless it has its own prompt or settings, the prompt changes over the steps, or the model is SDXL or edits a reference image. Images are identical. FLUX.2 klein on an L4, 768 to 1152 pixels, took 35.2 instead of 35.6 s; the slower the text encoder, the larger the gain.
 
+### Fixed
+
+- Interrupted and skipped batches respect **Save Interrupted Images** in job results and saved grids. Completed images keep their masks and generation details.
+
 ## 0.1.0 (alpha) - 2026-12-13
 
 ### Highlights
