@@ -18,7 +18,7 @@ Variants per plan:
 | `fp8_plain_on` | `float8-e4m3fn` | `["--fast-fp8"]` | Plain FP8 with `--fast-fp8` on |
 | `fp8_scaled_off` | `float8-e4m3fn (scaled)` | none | Scaled FP8 with `--fast-fp8` off (dequant-to-BF16 guardrail) |
 | `fp8_scaled_on` | `float8-e4m3fn (scaled)` | `["--fast-fp8"]` | Scaled FP8 with `--fast-fp8` on |
-| `int8_convrot` | `int8 (ConvRot)` | none | Verified low-bit comparison baseline |
+| `int8_convrot` | `int8 (ConvRot)` | `["--enable-triton-backend"]` | Verified low-bit comparison baseline (CUDA 13 or Triton INT8 GEMM on SM 8.0+) |
 
 Adjust `options.sd_model_checkpoint` (and `options.forge_additional_modules` if your checkpoints store VAE/text encoders separately) to match the local checkpoint filenames on the target GPU host before running.
 
@@ -38,12 +38,13 @@ python tools/perf/bench_models.py tools/perf/plans/fp8_ab_anima.json /tmp/fp8-ab
 python tools/perf/score_images.py same /tmp/fp8-ab-l4-anima
 ```
 
-Each `bench_models.py --report` output captures all six stage timings (`load`, `text`, `dit`, `vae_decode`, `save`, `other`), median per-step DiT latency (`dit_steps`), `peak_mb`, `fp8_mode` (`native_fp8` vs `dequant_bf16`), and `rowwise_fallback_count`.
+Each `bench_models.py --report` output captures all six stage timings (`load`, `text`, `dit`, `vae_decode`, `save`, `other`), median per-step DiT latency (`dit_steps`), `peak_mb`, `Quant mode` (`fp8_mode` such as `native_fp8` / `dequant_bf16` / `dequant_fp16` and `int8:<backend>` / `int8:unsupported`), and `rowwise_fallback_count`.
 
 ## GPU-Specific Expectations
 
-- **L4 (Ada, SM 8.9):** `supports_fp8_compute` is `True`. `fp8_plain_on` and `fp8_scaled_on` should record `fp8_mode="native_fp8"`, while `fp8_plain_off` and `fp8_scaled_off` record `fp8_mode="dequant_bf16"` and log the load-time dequantization guardrail warning.
-- **A100 (Ampere, SM 8.0):** `supports_fp8_compute` in `backend/memory_management.py` returns `False` on SM 8.0. All FP8 variants (even with `--fast-fp8`) record `fp8_mode="dequant_bf16"` and log the `supports_fp8_compute is false` guardrail warning. A100 runs therefore validate fallback telemetry, VRAM savings (`peak_mb`), and `int8 (ConvRot)` contrast rather than native FP8 Tensor Core compute.
+- **L4 (Ada, SM 8.9):** `supports_fp8_compute` is `True`. `fp8_plain_on` and `fp8_scaled_on` should record `fp8_mode="native_fp8"`, while `fp8_plain_off` and `fp8_scaled_off` record `fp8_mode="dequant_bf16"` (or `dequant_fp16` if `--fast-fp16` is set) and log the `--fast-fp8 is disabled` guardrail warning.
+- **A100 (Ampere, SM 8.0):** `supports_fp8_compute` in `backend/memory_management.py` returns `False` on SM 8.0. All FP8 variants record `fp8_mode="dequant_bf16"` (or the active compute dtype's `dequant_*` mode): `fp8_plain_off` and `fp8_scaled_off` log the `--fast-fp8 is disabled` guardrail warning, while `fp8_plain_on` and `fp8_scaled_on` log the `supports_fp8_compute is false` guardrail warning. A100 runs therefore validate fallback telemetry, VRAM savings (`peak_mb`), and `int8 (ConvRot)` contrast rather than native FP8 Tensor Core compute.
+- **INT8 baseline verification (`int8_convrot`):** Confirm `Quant mode` reports an active backend (`int8:cuda` or `int8:triton`, enabled via `--enable-triton-backend` on CUDA 12). If the host lacks INT8 GEMM, `backend/nn/anima_quant.py` falls back to full precision and `bench_models.py` marks the rows `int8:unsupported` with a report warning; do not compare `int8:unsupported` results against FP8.
 
 ## Real-GPU Acceptance Gates
 

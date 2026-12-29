@@ -89,6 +89,20 @@ def read_rows(out: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
 
 
+def _variant_requests_int8(plan: dict, name: str) -> bool:
+    options = {**plan.get("options", {}), **plan.get("variants", {}).get(name, {}).get("options", {})}
+    storage = str(options.get("forge_unet_storage_dtype") or "").strip().lower()
+    return storage.startswith("int8")
+
+
+def _row_http_base64_delta(row: dict) -> float | None:
+    if row.get("http_base64_delta") is not None:
+        return float(row["http_base64_delta"])
+    if row.get("total") is not None and row.get("wall") is not None:
+        return round(float(row["wall"]) - float(row["total"]), 4)
+    return None
+
+
 class Bench:
     def __init__(self, plan: dict, out: Path, python: str, port: int) -> None:
         self.plan, self.out, self.python, self.port = plan, out, python, port
@@ -107,8 +121,13 @@ class Bench:
         row = {"wall": round(wall, 4), **{key: record[key] for key in ("total", "stages", "dit_steps", "peak_mb")}}
         if "fp8_mode" in record:
             row["fp8_mode"] = record["fp8_mode"]
+        if "int8_backend" in record:
+            row["int8_backend"] = record["int8_backend"]
         if "rowwise_fallback_count" in record:
             row["rowwise_fallback_count"] = record["rowwise_fallback_count"]
+        if _variant_requests_int8(self.plan, name) and row.get("int8_backend") in (None, "unsupported"):
+            row["int8_backend"] = "unsupported"
+            row["quant_unsupported"] = True
         return row, answer["images"][0], json.loads(answer["info"])["infotexts"][0]
 
     def run_group(self, names: list[str], round_no: int) -> None:
@@ -135,7 +154,8 @@ class Bench:
                         smoke_real.decode(image).save(target)
                     results.write(json.dumps({"variant": name, "prompt": prompt["id"], "seed": seed, "round": round_no, **row, "infotext": infotext}, ensure_ascii=False) + "\n")
                     results.flush()
-                    print(f"round {round_no} {name} {prompt['id']}-{seed}: {row['wall']:.2f} s", flush=True)
+                    suffix = " [UNSUPPORTED: INT8 fell back to full precision]" if row.get("quant_unsupported") else ""
+                    print(f"round {round_no} {name} {prompt['id']}-{seed}: {row['wall']:.2f} s{suffix}", flush=True)
         finally:
             server.stop()
 
@@ -158,25 +178,60 @@ def spread(rows: list[dict]) -> float:
 def report(plan: dict, rows: list[dict]) -> str:
     """Medians per variant: the request, its stages, a DiT step; the highest peak of the memory."""
 
-    has_fp8 = any("fp8_mode" in row or "rowwise_fallback_count" in row for row in rows)
-    extra_header = " | FP8 mode | Rowwise fallbacks" if has_fp8 else ""
-    extra_sep = "---:|" * 2 if has_fp8 else ""
-    lines = [f"| Variant | Images | Request (s) | Speed-up | Spread | {' | '.join(STAGES)} | DiT step (ms) | Peak (MiB){extra_header} |", "|---|" + "---:|" * (len(STAGES) + 6) + extra_sep]
+    has_timing = any("reload_wall_s" in row or "http_base64_delta" in row for row in rows)
+    has_quant = any(
+        "fp8_mode" in row or "int8_backend" in row or "rowwise_fallback_count" in row or "quant_unsupported" in row
+        for row in rows
+    )
+    extra_header = ""
+    extra_cols = 0
+    if has_timing:
+        extra_header += " | reload_wall_s | http_base64_delta"
+        extra_cols += 2
+    if has_quant:
+        extra_header += " | Quant mode | Rowwise fallbacks"
+        extra_cols += 2
+    lines = [
+        f"| Variant | Images | Request (s) | Speed-up | Spread | {' | '.join(STAGES)} | DiT step (ms) | Peak (MiB){extra_header} |",
+        "|---|" + "---:|" * (len(STAGES) + 6 + extra_cols),
+    ]
     found = {name: [row for row in rows if row["variant"] == name] for name in plan["variants"]}
     found = {name: mine for name, mine in found.items() if mine}
     walls = {name: statistics.median(row["wall"] for row in mine) for name, mine in found.items()}
+    unsupported_variants: list[str] = []
     for name, mine in found.items():
         speed_up = next(iter(walls.values())) / walls[name]
         stages = " | ".join(f"{statistics.median(row['stages'].get(stage, 0.0) for row in mine):.2f}" for stage in STAGES)
         step = statistics.median(seconds for row in mine for seconds in row["dit_steps"]) * 1000
         peak = max(row["peak_mb"] or 0 for row in mine)
         extra_cells = ""
-        if has_fp8:
-            modes = list(dict.fromkeys(row.get("fp8_mode") for row in mine if row.get("fp8_mode")))
+        if has_timing:
+            reloads = [float(row["reload_wall_s"]) for row in mine if row.get("reload_wall_s") is not None]
+            deltas = [delta for row in mine if (delta := _row_http_base64_delta(row)) is not None]
+            reload_str = f"{statistics.median(reloads):.2f}" if reloads else "-"
+            delta_str = f"{statistics.median(deltas):.2f}" if deltas else "-"
+            extra_cells += f" | {reload_str} | {delta_str}"
+        if has_quant:
+            labels: list[str] = []
+            for row in mine:
+                if row.get("fp8_mode"):
+                    labels.append(str(row["fp8_mode"]))
+                if row.get("quant_unsupported") or row.get("int8_backend") == "unsupported":
+                    labels.append("int8:unsupported")
+                elif row.get("int8_backend"):
+                    labels.append(f"int8:{row['int8_backend']}")
+                elif _variant_requests_int8(plan, name):
+                    labels.append("int8:unsupported")
+            modes = list(dict.fromkeys(labels))
+            if "int8:unsupported" in modes:
+                unsupported_variants.append(name)
             mode_str = ",".join(modes) if modes else "-"
             fallbacks = sum(int(row.get("rowwise_fallback_count") or 0) for row in mine)
-            extra_cells = f" | {mode_str} | {fallbacks}"
+            extra_cells += f" | {mode_str} | {fallbacks}"
         lines.append(f"| {name} | {len(mine)} | {walls[name]:.2f} | {speed_up:.2f}x | {spread(mine):.1f}% | {stages} | {step:.0f} | {peak}{extra_cells} |")
+    if unsupported_variants:
+        joined = ", ".join(unsupported_variants)
+        lines.append(f"\nWarning: {joined} fell back to full precision (no active INT8 GEMM backend); exclude from FP8 vs INT8 comparisons.")
     return "\n".join(lines)
 
 

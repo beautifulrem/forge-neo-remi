@@ -43,7 +43,8 @@
     "int8_convrot": {
       "options": {
         "forge_unet_storage_dtype": "int8 (ConvRot)"
-      }
+      },
+      "args": ["--enable-triton-backend"]
     }
   }
 }

@@ -223,15 +223,40 @@ logger = logging.getLogger("quant_ops")
 
 _fp8_telemetry_lock = threading.Lock()
 _fp8_execution_mode: str | None = None
+_int8_backend: str | None = None
 _rowwise_fp8_fallback_count: int = 0
+_rowwise_fp8_fallback_total: int = 0
 _rowwise_fp8_warned_signatures: set[tuple[str, tuple[int, int, int]]] = set()
 
 
-def reset_fp8_telemetry(*, execution_mode: str | None = None) -> None:
-    """Reset per-load FP8 fallback telemetry and record the active execution mode."""
-    global _fp8_execution_mode, _rowwise_fp8_fallback_count
+def fp8_dtype_label(dtype: torch.dtype | None) -> str:
+    """Return a concise human-readable label for a compute dtype."""
+    if dtype is torch.bfloat16:
+        return "BF16"
+    if dtype is torch.float16:
+        return "FP16"
+    if dtype is torch.float32:
+        return "FP32"
+    return str(dtype).removeprefix("torch.") if dtype is not None else "BF16"
+
+
+def dequant_fp8_mode(dtype: torch.dtype | None) -> str:
+    """Return the FP8 dequantization mode label matching the active compute dtype."""
+    if dtype is torch.float16:
+        return "dequant_fp16"
+    if dtype is torch.float32:
+        return "dequant_fp32"
+    if dtype is None or dtype is torch.bfloat16:
+        return "dequant_bf16"
+    return f"dequant_{str(dtype).removeprefix('torch.')}"
+
+
+def reset_fp8_telemetry(*, execution_mode: str | None = None, int8_backend: str | None = None) -> None:
+    """Reset per-load FP8/INT8 telemetry while preserving the monotonic fallback total."""
+    global _fp8_execution_mode, _int8_backend, _rowwise_fp8_fallback_count
     with _fp8_telemetry_lock:
         _fp8_execution_mode = execution_mode
+        _int8_backend = int8_backend
         _rowwise_fp8_fallback_count = 0
         _rowwise_fp8_warned_signatures.clear()
 
@@ -243,36 +268,52 @@ def set_fp8_execution_mode(mode: str | None) -> None:
         _fp8_execution_mode = mode
 
 
+def set_int8_backend(backend: str | None) -> None:
+    """Record the active INT8 GEMM backend (or 'unsupported') without resetting counters."""
+    global _int8_backend
+    with _fp8_telemetry_lock:
+        _int8_backend = backend
+
+
 def get_rowwise_fp8_fallback_count() -> int:
     with _fp8_telemetry_lock:
         return _rowwise_fp8_fallback_count
+
+
+def get_rowwise_fp8_fallback_total() -> int:
+    with _fp8_telemetry_lock:
+        return _rowwise_fp8_fallback_total
 
 
 def get_fp8_telemetry() -> dict[str, object]:
     with _fp8_telemetry_lock:
         return {
             "fp8_mode": _fp8_execution_mode,
+            "int8_backend": _int8_backend,
             "rowwise_fallback_count": _rowwise_fp8_fallback_count,
+            "rowwise_fallback_total": _rowwise_fp8_fallback_total,
         }
 
 
-def _record_rowwise_fp8_fallback(exc: Exception, m: int, k: int, n: int) -> None:
-    global _rowwise_fp8_fallback_count
+def _record_rowwise_fp8_fallback(exc: Exception, m: int, k: int, n: int, compute_dtype: torch.dtype | None = None) -> None:
+    global _rowwise_fp8_fallback_count, _rowwise_fp8_fallback_total
     signature = (type(exc).__name__, (m, k, n))
     with _fp8_telemetry_lock:
         _rowwise_fp8_fallback_count += 1
+        _rowwise_fp8_fallback_total += 1
         should_warn = signature not in _rowwise_fp8_warned_signatures
         if should_warn:
             _rowwise_fp8_warned_signatures.add(signature)
     if should_warn:
         logger.warning(
             "Rowwise FP8 scaled_mm failed (%s for shape m=%d, k=%d, n=%d): %s; "
-            "falling back to BF16 dequantization (further identical failures suppressed for this model load)",
+            "falling back to %s dequantization (further identical failures suppressed for this model load)",
             type(exc).__name__,
             m,
             k,
             n,
             exc,
+            fp8_dtype_label(compute_dtype),
         )
 
 
@@ -323,7 +364,7 @@ def _rowwise_fp8_linear(input_tensor: torch.Tensor, weight: QuantizedTensor, bia
                 )
                 return out.reshape((*orig_shape[:-1], n))
             except (RuntimeError, TypeError) as exc:
-                _record_rowwise_fp8_fallback(exc, m, k, n)
+                _record_rowwise_fp8_fallback(exc, m, k, n, compute_dtype=input_tensor.dtype)
 
     w_deq = (w_qdata.to(dtype=torch.float32) * w_scale.to(device=w_qdata.device, dtype=torch.float32)).to(dtype=input_tensor.dtype)
     return torch.nn.functional.linear(input_tensor, w_deq, bias)

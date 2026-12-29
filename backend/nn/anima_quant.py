@@ -197,6 +197,10 @@ def quantize_on_load(state_dict: dict[str, torch.Tensor], mode: str, load_device
     # The mixed-precision ops compute in bf16, or in fp32 where bf16 is unsupported
     if not memory_management.should_use_bf16(load_device):
         logger.warning(f"{label} {mode} needs a bf16-capable device ; loading without it")
+        if mode == ANIMA_QUANT_INT8_CONVROT:
+            from backend.quant_ops import set_int8_backend
+
+            set_int8_backend("unsupported")
         return
     is_mps = memory_management.is_device_mps(load_device)
     if mode == ANIMA_QUANT_SCALED_FP8:
@@ -223,34 +227,47 @@ def quantize_on_load(state_dict: dict[str, torch.Tensor], mode: str, load_device
             reset_fp8_telemetry(execution_mode="dequant_bf16")
         logger.info(f"{label}: stored {quantized} weights as scaled FP8" + (" (FP8 matmul)" if fp8_matmul else ""))
     elif mode == ANIMA_QUANT_INT8_CONVROT:
-        if not int8_matmul_available(load_device) and not is_mps:
+        from backend.quant_ops import set_int8_backend
+
+        backend = int8_matmul_backend(load_device)
+        if backend is None and not is_mps:
             logger.warning(f"{label} INT8 needs comfy-kitchen's INT8 GEMM (CUDA 13 build or --enable-triton-backend, SM 8.0+) ; loading at full precision")
+            set_int8_backend("unsupported")
             return
         # On MPS, CPU rotation is 3-40x faster and _MPSDequantCache handles dequantized matmul
         quant_device = memory_management.cpu if is_mps else load_device
         quantized = quantize_int8_convrot_state_dict(state_dict, device=quant_device)
+        set_int8_backend(("mps_dequant" if is_mps else backend) if quantized > 0 else "unsupported")
         logger.info(f"{label}: stored {quantized} weights as INT8 (ConvRot)" + (" (CPU-rotated for MPS)" if is_mps else ""))
     else:
         logger.warning(f"Unknown {label} quantization mode {mode!r}")
 
 
-def int8_matmul_available(device: torch.device) -> bool:
-    """Whether comfy-kitchen has a real INT8 GEMM (CUDA / Triton, SM 8.0+) for
-    ``device``; its eager fallback would make INT8 weights slower than bf16."""
+def int8_matmul_backend(device: torch.device) -> str | None:
+    """Return the active comfy-kitchen INT8 GEMM backend name (e.g. ``cuda`` or
+    ``triton``) for ``device``, or ``None`` if only eager fallback is available."""
 
     from backend.quant_ops import ck
 
     device = torch.device(device)
     if device.type != "cuda":
-        return False
+        return None
     try:
-        return ck.registry.get_capable_backend(
+        backend = ck.registry.get_capable_backend(
             "int8_linear",
             {
                 "x": torch.zeros(1, _INT8_CONVROT_GROUP, device=device, dtype=torch.bfloat16),
                 "weight": torch.zeros(1, _INT8_CONVROT_GROUP, device=device, dtype=torch.int8),
                 "weight_scale": torch.ones(1, 1, device=device),
             },
-        ) != "eager"
+        )
+        return backend if backend and backend != "eager" else None
     except Exception:
-        return False
+        return None
+
+
+def int8_matmul_available(device: torch.device) -> bool:
+    """Whether comfy-kitchen has a real INT8 GEMM (CUDA / Triton, SM 8.0+) for
+    ``device``; its eager fallback would make INT8 weights slower than bf16."""
+
+    return int8_matmul_backend(device) is not None

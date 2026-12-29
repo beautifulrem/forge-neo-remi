@@ -14,10 +14,11 @@ import pytest
 import torch
 from PIL import Image
 
-from backend import memory_management, operations, quant_ops
+from backend import loader, memory_management, operations, quant_ops
 from backend.args import args as backend_args
 from backend.args import dynamic_args
 from backend.nn import anima_quant
+from backend.state_dict import encode_comfy_quant
 
 REPO = Path(__file__).resolve().parents[1]
 PERF = REPO / "tools" / "perf"
@@ -38,27 +39,39 @@ def test_fast_fp8_defaults_to_false():
 
 
 @pytest.mark.parametrize(
-    ("fast_fp8", "supports_fp8", "expected_ops", "expected_mode", "expected_reason"),
+    ("weight_dtype", "fast_fp8", "supports_fp8", "expected_ops", "expected_mode", "expected_reason"),
     [
-        (False, True, "ForgeOperations", "dequant_bf16", "--fast-fp8 is disabled"),
-        (True, False, "ForgeOperations", "dequant_bf16", "supports_fp8_compute is false"),
-        (True, True, "ForgeOperationsFP8", "native_fp8", None),
+        (torch.float8_e4m3fn, False, True, "ForgeOperations", "dequant_bf16", "--fast-fp8 is disabled"),
+        (torch.float8_e4m3fn, True, False, "ForgeOperations", "dequant_bf16", "supports_fp8_compute is false"),
+        (torch.float8_e4m3fn, True, True, "ForgeOperationsFP8", "native_fp8", None),
+        (torch.float8_e5m2, False, True, "ForgeOperations", "dequant_bf16", "--fast-fp8 is disabled"),
+        (torch.float8_e5m2, True, False, "ForgeOperations", "dequant_bf16", "supports_fp8_compute is false"),
+        (torch.float8_e5m2, True, True, "ForgeOperations", "dequant_bf16", "is not supported by native FP8 matmul"),
     ],
 )
-def test_plain_fp8_load_guardrail_and_telemetry(monkeypatch, fast_fp8, supports_fp8, expected_ops, expected_mode, expected_reason):
+def test_plain_fp8_load_guardrail_and_telemetry(monkeypatch, weight_dtype, fast_fp8, supports_fp8, expected_ops, expected_mode, expected_reason):
     warnings: list[str] = []
     monkeypatch.setattr(backend_args, "fast_fp8", fast_fp8)
     monkeypatch.setattr(memory_management, "supports_fp8_compute", lambda _device=None: supports_fp8)
+    monkeypatch.setattr(memory_management, "should_use_bf16", lambda _device=None: True)
     monkeypatch.setattr(memory_management, "get_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(memory_management.logger, "warning", warnings.append)
     monkeypatch.setattr(dynamic_args, "ops", None)
     quant_ops.reset_fp8_telemetry(execution_mode=None)
 
-    with operations.using_forge_operations(device=torch.device("cpu"), dtype=torch.float8_e4m3fn, manual_cast_enabled=True):
+    with operations.using_forge_operations(
+        device=torch.device("cpu"),
+        dtype=weight_dtype,
+        manual_cast_enabled=True,
+        compute_dtype=torch.bfloat16,
+        track_fp8_telemetry=True,
+    ):
         pass
 
     assert dynamic_args.ops == expected_ops
-    assert quant_ops.get_fp8_telemetry() == {"fp8_mode": expected_mode, "rowwise_fallback_count": 0}
+    telemetry = quant_ops.get_fp8_telemetry()
+    assert telemetry["fp8_mode"] == expected_mode
+    assert telemetry["rowwise_fallback_count"] == 0
     if expected_reason is None:
         assert warnings == []
     else:
@@ -66,6 +79,91 @@ def test_plain_fp8_load_guardrail_and_telemetry(monkeypatch, fast_fp8, supports_
         assert expected_reason in warnings[0]
         assert "dequantize-to-BF16" in warnings[0]
         assert "int8 (ConvRot)" in warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("compute_dtype", "expected_label", "expected_mode"),
+    [
+        (torch.bfloat16, "BF16", "dequant_bf16"),
+        (torch.float16, "FP16", "dequant_fp16"),
+        (torch.float32, "FP32", "dequant_fp32"),
+    ],
+)
+def test_plain_fp8_warning_and_mode_reflect_actual_compute_dtype(monkeypatch, compute_dtype, expected_label, expected_mode):
+    warnings: list[str] = []
+    monkeypatch.setattr(backend_args, "fast_fp8", False)
+    monkeypatch.setattr(memory_management, "supports_fp8_compute", lambda _device=None: True)
+    monkeypatch.setattr(memory_management, "get_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(memory_management.logger, "warning", warnings.append)
+    monkeypatch.setattr(dynamic_args, "ops", None)
+    quant_ops.reset_fp8_telemetry(execution_mode=None)
+
+    with operations.using_forge_operations(
+        device=torch.device("cpu"),
+        dtype=torch.float8_e4m3fn,
+        manual_cast_enabled=True,
+        compute_dtype=compute_dtype,
+        track_fp8_telemetry=True,
+    ):
+        pass
+
+    assert quant_ops.get_fp8_telemetry()["fp8_mode"] == expected_mode
+    assert len(warnings) == 1
+    assert f"dequantize-to-{expected_label}" in warnings[0]
+
+
+def test_unrelated_component_does_not_overwrite_dit_fp8_mode(monkeypatch):
+    warnings: list[str] = []
+    monkeypatch.setattr(backend_args, "fast_fp8", False)
+    monkeypatch.setattr(memory_management, "supports_fp8_compute", lambda _device=None: True)
+    monkeypatch.setattr(memory_management, "get_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(memory_management.logger, "warning", warnings.append)
+    quant_ops.reset_fp8_telemetry(execution_mode="native_fp8")
+    quant_ops._record_rowwise_fp8_fallback(RuntimeError("dit fallback"), 16, 16, 16)
+
+    # Loading an FP8 text encoder or auxiliary component (track_fp8_telemetry defaults to False)
+    # must not overwrite the active DiT mode or reset its fallback counter.
+    with operations.using_forge_operations(device=torch.device("cpu"), dtype=torch.float8_e4m3fn, manual_cast_enabled=True):
+        pass
+
+    telemetry = quant_ops.get_fp8_telemetry()
+    assert telemetry["fp8_mode"] == "native_fp8"
+    assert telemetry["rowwise_fallback_count"] == 1
+    assert warnings == []
+
+
+@pytest.mark.parametrize(
+    ("conf", "supports_fp8", "use_bf16", "expected_mode", "expected_warn_substr"),
+    [
+        ({"format": "float8_e4m3fn_rowwise"}, True, True, "native_fp8", None),
+        ({"format": "float8_e4m3fn_rowwise"}, False, True, "dequant_bf16", "supports_fp8_compute is false"),
+        ({"format": "float8_e4m3fn", "full_precision_matrix_mult": True}, True, True, "dequant_bf16", "full_precision_matrix_mult is enabled"),
+        ({"format": "float8_e5m2"}, False, False, "dequant_fp32", "dequantize-to-FP32"),
+        ({"format": "int8_tensorwise"}, False, True, None, None),
+    ],
+)
+def test_prequantized_scaled_fp8_dit_sets_telemetry_mode(monkeypatch, caplog, conf, supports_fp8, use_bf16, expected_mode, expected_warn_substr):
+    monkeypatch.setattr(memory_management, "supports_fp8_compute", lambda _device=None: supports_fp8)
+    monkeypatch.setattr(memory_management, "supports_nvfp4_compute", lambda _device=None: False)
+    monkeypatch.setattr(memory_management, "supports_mxfp8_compute", lambda _device=None: False)
+    monkeypatch.setattr(memory_management, "supports_int8_compute", lambda _device=None: True)
+    monkeypatch.setattr(memory_management, "should_use_bf16", lambda _device=None: use_bf16)
+    monkeypatch.setattr(memory_management, "is_device_mps", lambda _device=None: False)
+    quant_ops.reset_fp8_telemetry(execution_mode=None)
+
+    sd = {
+        "blocks.0.attn.weight": torch.zeros((16, 16), dtype=torch.float8_e4m3fn),
+        "blocks.0.attn.comfy_quant": encode_comfy_quant(conf),
+    }
+    with caplog.at_level(logging.WARNING, logger="loader"):
+        loader._record_prequantized_fp8_telemetry(sd, torch.device("cpu"))
+
+    assert quant_ops.get_fp8_telemetry()["fp8_mode"] == expected_mode
+    if expected_warn_substr is None:
+        assert caplog.records == []
+    else:
+        assert len(caplog.records) == 1
+        assert expected_warn_substr in caplog.records[0].getMessage()
 
 
 @pytest.mark.parametrize(
@@ -87,7 +185,9 @@ def test_scaled_fp8_load_guardrail_and_telemetry(monkeypatch, caplog, fast_fp8, 
     with caplog.at_level(logging.WARNING, logger="loader"):
         anima_quant.quantize_on_load({}, anima_quant.ANIMA_QUANT_SCALED_FP8, torch.device("cpu"))
 
-    assert quant_ops.get_fp8_telemetry() == {"fp8_mode": expected_mode, "rowwise_fallback_count": 0}
+    telemetry = quant_ops.get_fp8_telemetry()
+    assert telemetry["fp8_mode"] == expected_mode
+    assert telemetry["rowwise_fallback_count"] == 0
     if expected_reason is None:
         assert caplog.records == []
     else:
@@ -98,8 +198,50 @@ def test_scaled_fp8_load_guardrail_and_telemetry(monkeypatch, caplog, fast_fp8, 
         assert "int8 (ConvRot)" in msg
 
 
+@pytest.mark.parametrize(
+    ("use_bf16", "is_mps", "backend_name", "quantized_count", "expected_backend"),
+    [
+        (False, False, "triton", 4, "unsupported"),
+        (True, False, None, 4, "unsupported"),
+        (True, False, "triton", 4, "triton"),
+        (True, False, "cuda", 0, "unsupported"),
+        (True, True, None, 4, "mps_dequant"),
+    ],
+)
+def test_int8_convrot_records_active_backend_or_unsupported(monkeypatch, use_bf16, is_mps, backend_name, quantized_count, expected_backend):
+    monkeypatch.setattr(memory_management, "should_use_bf16", lambda _device=None: use_bf16)
+    monkeypatch.setattr(memory_management, "is_device_mps", lambda _device=None: is_mps)
+    monkeypatch.setattr(anima_quant, "int8_matmul_backend", lambda _device: backend_name)
+    monkeypatch.setattr(anima_quant, "quantize_int8_convrot_state_dict", lambda _sd, **_kw: quantized_count)
+    quant_ops.reset_fp8_telemetry(execution_mode=None)
+
+    anima_quant.quantize_on_load({}, anima_quant.ANIMA_QUANT_INT8_CONVROT, torch.device("cpu"))
+    assert quant_ops.get_fp8_telemetry()["int8_backend"] == expected_backend
+
+
+def test_int8_matmul_backend_reports_cuda_backend_or_none(monkeypatch):
+    assert anima_quant.int8_matmul_backend(torch.device("cpu")) is None
+    monkeypatch.setattr(torch, "zeros", lambda *shape, **kwargs: torch.empty(shape, dtype=kwargs.get("dtype", torch.float32)))
+    monkeypatch.setattr(torch, "ones", lambda *shape, **kwargs: torch.empty(shape, dtype=kwargs.get("dtype", torch.float32)))
+
+    monkeypatch.setattr(quant_ops.ck.registry, "get_capable_backend", lambda _op, _kwargs: "triton")
+    assert anima_quant.int8_matmul_backend(torch.device("cuda:0")) == "triton"
+    assert anima_quant.int8_matmul_available(torch.device("cuda:0")) is True
+
+    monkeypatch.setattr(quant_ops.ck.registry, "get_capable_backend", lambda _op, _kwargs: "eager")
+    assert anima_quant.int8_matmul_backend(torch.device("cuda:0")) is None
+    assert anima_quant.int8_matmul_available(torch.device("cuda:0")) is False
+
+    def _boom(_op, _kwargs):
+        raise RuntimeError("no backend")
+
+    monkeypatch.setattr(quant_ops.ck.registry, "get_capable_backend", _boom)
+    assert anima_quant.int8_matmul_backend(torch.device("cuda:0")) is None
+
+
 def test_rowwise_fp8_linear_fallback_warns_once_per_signature_and_counts(monkeypatch, caplog):
     quant_ops.reset_fp8_telemetry(execution_mode="native_fp8")
+    start_total = quant_ops.get_rowwise_fp8_fallback_total()
     monkeypatch.setattr(quant_ops, "_can_use_rowwise_scaled_mm", lambda *_args: True)
     monkeypatch.setattr(quant_ops, "ScalingType", SimpleNamespace(RowWise="rowwise"))
 
@@ -127,14 +269,18 @@ def test_rowwise_fp8_linear_fallback_warns_once_per_signature_and_counts(monkeyp
         assert torch.allclose(out_first, expected)
         assert torch.allclose(out_second, expected)
         assert quant_ops.get_rowwise_fp8_fallback_count() == 2
+        assert quant_ops.get_rowwise_fp8_fallback_total() == start_total + 2
         assert len(caplog.records) == 1
         assert "RuntimeError" in caplog.records[0].getMessage()
+        assert "falling back to BF16 dequantization" in caplog.records[0].getMessage()
 
-        # Different shape class emits one new warning
-        x2 = torch.randn(32, 16, dtype=torch.bfloat16)
-        quant_ops._rowwise_fp8_linear(x2, w1, bias1)
+        # Different shape class with FP16 input names FP16 in the fallback warning
+        x2 = torch.randn(32, 16, dtype=torch.float16)
+        bias2 = torch.randn(16, dtype=torch.float16)
+        quant_ops._rowwise_fp8_linear(x2, w1, bias2)
         assert quant_ops.get_rowwise_fp8_fallback_count() == 3
         assert len(caplog.records) == 2
+        assert "falling back to FP16 dequantization" in caplog.records[1].getMessage()
 
         # Different exception type on original shape emits one new warning
         exc_to_raise[0] = TypeError("bad signature")
@@ -142,18 +288,20 @@ def test_rowwise_fp8_linear_fallback_warns_once_per_signature_and_counts(monkeyp
         assert quant_ops.get_rowwise_fp8_fallback_count() == 4
         assert len(caplog.records) == 3
 
-        # Resetting telemetry clears counter and allows warning again on the next model load
+        # Resetting telemetry clears per-load counter while keeping monotonic total intact
         quant_ops.reset_fp8_telemetry(execution_mode="native_fp8")
         assert quant_ops.get_rowwise_fp8_fallback_count() == 0
+        assert quant_ops.get_rowwise_fp8_fallback_total() == start_total + 4
         quant_ops._rowwise_fp8_linear(x1, w1, bias1)
         assert quant_ops.get_rowwise_fp8_fallback_count() == 1
+        assert quant_ops.get_rowwise_fp8_fallback_total() == start_total + 5
         assert len(caplog.records) == 4
 
 
 def test_serve_traced_emits_fp8_mode_and_per_request_rowwise_fallback_delta(monkeypatch, tmp_path):
     traced = _load_perf_module("serve_traced", monkeypatch, tmp_path)
     try:
-        quant_ops.reset_fp8_telemetry(execution_mode="dequant_bf16")
+        quant_ops.reset_fp8_telemetry(execution_mode="dequant_bf16", int8_backend="triton")
         # Simulate a prior fallback during warmup before process_images
         quant_ops._record_rowwise_fp8_fallback(RuntimeError("warmup"), 16, 16, 16)
 
@@ -170,12 +318,51 @@ def test_serve_traced_emits_fp8_mode_and_per_request_rowwise_fallback_delta(monk
         record = json.loads((tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         assert record["e"] == "stages"
         assert record["fp8_mode"] == "dequant_bf16"
+        assert record["int8_backend"] == "triton"
         assert record["rowwise_fallback_count"] == 2
     finally:
         traced._out.close()
 
 
-def test_bench_models_writes_and_reports_fp8_telemetry(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("initial_count", "pre_reset_in_req", "post_reset_in_req", "expected_delta"),
+    [
+        (3, 0, 1, 1),  # smaller post-reset count
+        (3, 0, 3, 3),  # equal post-reset count (previously reported 0)
+        (3, 0, 5, 5),  # larger post-reset count (previously reported 2)
+        (3, 0, 0, 0),  # zero post-reset count
+        (3, 1, 2, 3),  # fallbacks both before and after mid-request reload
+    ],
+)
+def test_serve_traced_monotonic_delta_across_dit_reset(monkeypatch, tmp_path, initial_count, pre_reset_in_req, post_reset_in_req, expected_delta):
+    traced = _load_perf_module("serve_traced", monkeypatch, tmp_path)
+    try:
+        quant_ops.reset_fp8_telemetry(execution_mode="native_fp8")
+        for i in range(initial_count):
+            quant_ops._record_rowwise_fp8_fallback(RuntimeError(f"prior-{i}"), 16, 16, 16)
+
+        def process_images(p):
+            for i in range(pre_reset_in_req):
+                quant_ops._record_rowwise_fp8_fallback(RuntimeError(f"pre-{i}"), 16, 16, 16)
+            # Simulate a DiT reload resetting per-load counters mid-request
+            quant_ops.reset_fp8_telemetry(execution_mode="native_fp8")
+            for i in range(post_reset_in_req):
+                quant_ops._record_rowwise_fp8_fallback(RuntimeError(f"post-{i}"), 16, 16, 16)
+            return p
+
+        module = SimpleNamespace(__name__="modules.processing", process_images=process_images)
+        monkeypatch.setitem(traced.STAGES, "modules.processing", ())
+        traced._patch_stages(module)
+        module.process_images("req")
+
+        record = json.loads((tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        assert record["rowwise_fallback_count"] == expected_delta
+        assert quant_ops.get_rowwise_fp8_fallback_count() == post_reset_in_req
+    finally:
+        traced._out.close()
+
+
+def test_bench_models_writes_and_reports_fp8_and_int8_telemetry(monkeypatch, tmp_path, capsys):
     bench = _load_perf_module("bench_models", monkeypatch, tmp_path)
     plan_path = tmp_path / "plan.json"
     plan_path.write_text(
@@ -187,6 +374,8 @@ def test_bench_models_writes_and_reports_fp8_telemetry(monkeypatch, tmp_path):
                 "variants": {
                     "bf16_ref": {"options": {"forge_unet_storage_dtype": "Automatic"}},
                     "fp8_plain_off": {"options": {"forge_unet_storage_dtype": "float8-e4m3fn"}},
+                    "int8_ok": {"options": {"forge_unet_storage_dtype": "int8 (ConvRot)"}, "args": ["--enable-triton-backend"]},
+                    "int8_fallback": {"options": {"forge_unet_storage_dtype": "int8 (ConvRot)"}},
                 },
             }
         ),
@@ -206,6 +395,7 @@ def test_bench_models_writes_and_reports_fp8_telemetry(monkeypatch, tmp_path):
                 return None
             time.sleep(0.001)
             fp8_mode = "dequant_bf16" if self.variant == "fp8_plain_off" else None
+            int8_backend = {"int8_ok": "triton", "int8_fallback": "unsupported"}.get(self.variant)
             fallbacks = 3 if self.variant == "fp8_plain_off" else 0
             self.trace.write_text(
                 json.dumps(
@@ -216,6 +406,7 @@ def test_bench_models_writes_and_reports_fp8_telemetry(monkeypatch, tmp_path):
                         "dit_steps": [0.25],
                         "peak_mb": 4096,
                         "fp8_mode": fp8_mode,
+                        "int8_backend": int8_backend,
                         "rowwise_fallback_count": fallbacks,
                     }
                 )
@@ -230,16 +421,85 @@ def test_bench_models_writes_and_reports_fp8_telemetry(monkeypatch, tmp_path):
     monkeypatch.setattr(bench.smoke_real, "Server", Server)
     out = tmp_path / "out"
     assert bench.main([str(plan_path), str(out)]) == 0
+    captured = capsys.readouterr().out
+    assert "UNSUPPORTED: INT8 fell back to full precision" in captured
+
     rows = bench.read_rows(out)
     by_variant = {row["variant"]: row for row in rows}
     assert by_variant["bf16_ref"]["fp8_mode"] is None
     assert by_variant["bf16_ref"]["rowwise_fallback_count"] == 0
     assert by_variant["fp8_plain_off"]["fp8_mode"] == "dequant_bf16"
     assert by_variant["fp8_plain_off"]["rowwise_fallback_count"] == 3
+    assert by_variant["int8_ok"]["int8_backend"] == "triton"
+    assert "quant_unsupported" not in by_variant["int8_ok"]
+    assert by_variant["int8_fallback"]["int8_backend"] == "unsupported"
+    assert by_variant["int8_fallback"]["quant_unsupported"] is True
 
     table = bench.report(bench.load_plan(plan_path), rows)
-    assert "| FP8 mode | Rowwise fallbacks |" in table
+    assert "| Quant mode | Rowwise fallbacks |" in table
     assert "| dequant_bf16 | 3 |" in table
+    assert "| int8:triton | 0 |" in table
+    assert "| int8:unsupported | 0 |" in table
+    assert "Warning: int8_fallback fell back to full precision" in table
+
+
+def test_bench_models_report_preserves_pr40_timing_columns_with_quant_telemetry(monkeypatch, tmp_path):
+    bench = _load_perf_module("bench_models", monkeypatch, tmp_path)
+    plan = {"variants": {"bf16_ref": {}, "fp8_plain_on": {}, "int8_convrot": {"options": {"forge_unet_storage_dtype": "int8 (ConvRot)"}}}}
+    rows = [
+        {
+            "variant": "bf16_ref",
+            "round": 0,
+            "wall": 10.5,
+            "total": 10.0,
+            "reload_wall_s": 4.2,
+            "http_base64_delta": 0.5,
+            "stages": {"dit": 9.0},
+            "dit_steps": [0.5],
+            "peak_mb": 8192,
+            "fp8_mode": None,
+            "rowwise_fallback_count": 0,
+        },
+        {
+            "variant": "fp8_plain_on",
+            "round": 0,
+            "wall": 8.4,
+            "total": 8.0,
+            "reload_wall_s": 3.8,
+            "http_base64_delta": 0.4,
+            "stages": {"dit": 7.0},
+            "dit_steps": [0.4],
+            "peak_mb": 6144,
+            "fp8_mode": "native_fp8",
+            "rowwise_fallback_count": 0,
+        },
+        {
+            "variant": "int8_convrot",
+            "round": 0,
+            "wall": 7.3,
+            "total": 7.0,
+            "reload_wall_s": 5.1,
+            "http_base64_delta": 0.3,
+            "stages": {"dit": 6.0},
+            "dit_steps": [0.35],
+            "peak_mb": 6000,
+            "int8_backend": "triton",
+            "rowwise_fallback_count": 0,
+        },
+    ]
+
+    table = bench.report(plan, rows)
+    header = table.splitlines()[0]
+    assert "| Peak (MiB) | reload_wall_s | http_base64_delta | Quant mode | Rowwise fallbacks |" in header
+    assert "| 8192 | 4.20 | 0.50 | - | 0 |" in table
+    assert "| 6144 | 3.80 | 0.40 | native_fp8 | 0 |" in table
+    assert "| 6000 | 5.10 | 0.30 | int8:triton | 0 |" in table
+
+    # Timing-only rows (no quant telemetry) still render timing columns cleanly
+    timing_only_rows = [{k: v for k, v in r.items() if k not in ("fp8_mode", "int8_backend", "rowwise_fallback_count")} for r in rows[:2]]
+    timing_table = bench.report({"variants": {"bf16_ref": {}, "fp8_plain_on": {}}}, timing_only_rows)
+    assert timing_table.splitlines()[0].endswith("| Peak (MiB) | reload_wall_s | http_base64_delta |")
+    assert "| 8192 | 4.20 | 0.50 |" in timing_table
 
 
 @pytest.mark.parametrize(
@@ -277,6 +537,7 @@ def test_checked_in_fp8_ab_plans_validate_and_separate_fast_fp8_server_groups(mo
     assert "args" not in plan["variants"]["fp8_scaled_off"]
     assert plan["variants"]["fp8_scaled_on"]["args"] == ["--fast-fp8"]
     assert plan["variants"]["int8_convrot"]["options"]["forge_unet_storage_dtype"] == "int8 (ConvRot)"
+    assert plan["variants"]["int8_convrot"]["args"] == ["--enable-triton-backend"]
 
     groups = bench.server_groups(plan)
     assert len(groups) == 6

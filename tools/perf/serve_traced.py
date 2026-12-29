@@ -33,7 +33,7 @@ GPU-bound sampling loop without the model (``browser.mjs --only interleaved``); 
 serves another SPA build (to compare two frontends against the same server).
 
 ``REMI_PERF_STAGES=1`` also splits every ``process_images`` call into its stages (``STAGES``) and
-emits ``{"e": "stages", "t", "total", "stages", "dit_steps", "peak_mb", "fp8_mode", "rowwise_fallback_count"}``,
+emits ``{"e": "stages", "t", "total", "stages", "dit_steps", "peak_mb", "fp8_mode", "int8_backend", "rowwise_fallback_count"}``,
 in seconds. A stage's time leaves out the stages inside it (the VAE's decode without the load it
 waited for), and ``other`` is what no stage covers. The GPU is synchronized around every stage, so
 the queued work of one is not billed to the next. ``bench_models.py`` reads these records.
@@ -300,11 +300,12 @@ STAGES = {
 def _fp8_trace_snapshot() -> dict:
     quant_ops = sys.modules.get("backend.quant_ops")
     if quant_ops is None or not hasattr(quant_ops, "get_fp8_telemetry"):
-        return {"fp8_mode": None, "rowwise_fallback_count": 0}
+        return {"fp8_mode": None, "int8_backend": None, "rowwise_fallback_total": 0}
     telemetry = quant_ops.get_fp8_telemetry()
     return {
         "fp8_mode": telemetry.get("fp8_mode"),
-        "rowwise_fallback_count": int(telemetry.get("rowwise_fallback_count", 0)),
+        "int8_backend": telemetry.get("int8_backend"),
+        "rowwise_fallback_total": int(telemetry.get("rowwise_fallback_total", telemetry.get("rowwise_fallback_count", 0))),
     }
 
 
@@ -327,15 +328,14 @@ def _patch_stages(module) -> None:
         _clock.reset()
         if cuda:
             torch.cuda.reset_peak_memory_stats()
-        before_fallbacks = _fp8_trace_snapshot()["rowwise_fallback_count"]
+        before_fallbacks = _fp8_trace_snapshot()["rowwise_fallback_total"]
         try:
             return timed(p)
         finally:
             stages = {name: round(seconds, 4) for name, seconds in _clock.stages.items()}
             peak = round(torch.cuda.max_memory_allocated() / 2**20) if cuda else None
             after_fp8 = _fp8_trace_snapshot()
-            after_fallbacks = after_fp8["rowwise_fallback_count"]
-            rowwise_fallbacks = after_fallbacks - before_fallbacks if after_fallbacks >= before_fallbacks else after_fallbacks
+            rowwise_fallbacks = after_fp8["rowwise_fallback_total"] - before_fallbacks
             emit(
                 e="stages",
                 t=time.time(),
@@ -344,6 +344,7 @@ def _patch_stages(module) -> None:
                 dit_steps=_clock.dit_steps,
                 peak_mb=peak,
                 fp8_mode=after_fp8["fp8_mode"],
+                int8_backend=after_fp8["int8_backend"],
                 rowwise_fallback_count=rowwise_fallbacks,
             )
 
