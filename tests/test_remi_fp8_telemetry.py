@@ -364,6 +364,8 @@ def test_serve_traced_monotonic_delta_across_dit_reset(monkeypatch, tmp_path, in
 
 def test_bench_models_writes_and_reports_fp8_and_int8_telemetry(monkeypatch, tmp_path, capsys):
     bench = _load_perf_module("bench_models", monkeypatch, tmp_path)
+    (tmp_path / "telemetry.ckpt").write_bytes(b"test checkpoint")
+    monkeypatch.setenv("COMMANDLINE_ARGS", f'--ckpt-dirs "{tmp_path.as_posix()}"')
     plan_path = tmp_path / "plan.json"
     plan_path.write_text(
         json.dumps(
@@ -390,7 +392,9 @@ def test_bench_models_writes_and_reports_fp8_and_int8_telemetry(monkeypatch, tmp
         def wait_ready(self, timeout):
             return True
 
-        def request(self, method, path, body, timeout):
+        def request(self, method, path, body=None, timeout=30):
+            if path == "/api/v2/app":
+                return {"models": {"checkpoint": "telemetry.ckpt"}}
             if path.endswith(("options", "models/reload")):
                 return None
             time.sleep(0.001)
@@ -576,6 +580,8 @@ def test_scaled_fp8_mps_int8_fallback_records_int8_backend(monkeypatch, quantize
 
 def test_bench_models_draw_keeps_missing_int8_backend_distinct_from_unsupported(monkeypatch, tmp_path, capsys):
     bench = _load_perf_module("bench_models", monkeypatch, tmp_path)
+    (tmp_path / "telemetry.ckpt").write_bytes(b"test checkpoint")
+    monkeypatch.setenv("COMMANDLINE_ARGS", f'--ckpt-dirs "{tmp_path.as_posix()}"')
     plan_path = tmp_path / "plan.json"
     plan_path.write_text(
         json.dumps(
@@ -599,7 +605,9 @@ def test_bench_models_draw_keeps_missing_int8_backend_distinct_from_unsupported(
         def wait_ready(self, timeout):
             return True
 
-        def request(self, method, path, body, timeout):
+        def request(self, method, path, body=None, timeout=30):
+            if path == "/api/v2/app":
+                return {"models": {"checkpoint": "telemetry.ckpt"}}
             if path.endswith(("options", "models/reload")):
                 return None
             # Older trace record: has fp8_mode and rowwise_fallback_count, but omits int8_backend

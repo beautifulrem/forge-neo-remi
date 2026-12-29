@@ -20,7 +20,8 @@ checkpoint (``POST /api/v2/models/reload``, timed as ``reload_wall_s``), and dra
 that are not counted. A line per image goes to ``results.jsonl`` with the stages of
 ``serve_traced.py`` plus ``reload_wall_s`` and ``http_base64_delta``, run metadata goes to
 ``provenance.json``, and the picture to ``images/<variant>/<prompt>-<seed>.png`` (first round
-only).
+only). For an implicit checkpoint the server confirms its selection before warmup. Use a
+unique ``options.sd_model_checkpoint`` name if this selection cannot be verified.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ import math
 import os
 import platform
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -136,8 +138,23 @@ def _driver_version() -> str | None:
     return None
 
 
+def _commandline_args(variant: dict) -> str:
+    return (variant.get("env") or {}).get("COMMANDLINE_ARGS", os.environ.get("COMMANDLINE_ARGS", ""))
+
+
+def _effective_args(variant: dict) -> list[str]:
+    # modules.paths_internal appends these flags to sys.argv at import time. Avoid importing
+    # the server's parser in the driver. On Windows only double quotes group arguments.
+    raw = _commandline_args(variant)
+    if os.name == "nt":
+        extra = [token.replace('"', "") for token in re.findall(r'(?:[^\s"]|"[^"]*(?:"|$))+', raw)]
+    else:
+        extra = shlex.split(raw)
+    return [*(variant.get("args") or []), *extra]
+
+
 def _device_args_from_variant(variant: dict) -> tuple[bool, str | None]:
-    args = variant.get("args") or []
+    args = _effective_args(variant)
     force_cpu = False
     gpu_device_id: str | None = None
     for idx, arg in enumerate(args):
@@ -208,7 +225,7 @@ def _resolve_repo_path(raw: str, repo_root: Path) -> Path:
 
 def _checkpoint_search_dirs_for_variant(variant: dict, repo_root: Path = ROOT) -> list[Path]:
     dirs: list[Path] = []
-    args = variant.get("args") or []
+    args = _effective_args(variant)
     model_ref: Path | None = None
     for idx, arg in enumerate(args):
         if arg in ("--ckpt-dir", "--ckpt-dirs") and idx + 1 < len(args):
@@ -307,14 +324,8 @@ def _resolve_checkpoint_path(name: str, search_dirs: list[Path]) -> tuple[Path, 
         target_hash = None
     target_norm = target_name.replace("\\", "/")
 
-    direct = Path(target_name)
-    if direct.is_file():
-        resolved = direct.resolve()
-        if target_hash is None:
-            return resolved, _sha256_file(resolved)
-        matched_sha = _hash_matches(resolved, target_hash)
-        return (resolved, matched_sha) if matched_sha is not None else None
-
+    # The server looks up registered titles, not paths relative to the driver
+    # (nor arbitrary absolute paths that happen to exist on this machine).
     exact_rel: list[Path] = []
     by_basename: list[Path] = []
     for path, rel in _iter_checkpoint_files(search_dirs):
@@ -353,11 +364,18 @@ def _collect_checkpoints(plan: dict, repo_root: Path = ROOT) -> list[dict[str, A
         variant = plan["variants"][names[0]]
         ckpt = (variant.get("options") or {}).get("sd_model_checkpoint")
         effective = ckpt if isinstance(ckpt, str) and ckpt.strip() else (top if isinstance(top, str) and top.strip() else None)
-        if effective is None:
-            checkpoints.append({"group": list(names), "name": "server default", "path": None, "size_bytes": None, "sha256": None})
-            continue
         search_dirs = _checkpoint_search_dirs_for_variant(variant, repo_root)
-        resolved = _resolve_checkpoint_path(effective, search_dirs)
+        if effective in (None, "None", "none"):
+            # With multiple candidates the server may select a saved setting. Never guess
+            # which file it loaded or mistake an unresolved marker for a stable identity.
+            effective = "server default"
+            candidates = _iter_checkpoint_files(search_dirs)
+            resolved = None
+            if len(candidates) == 1:
+                path = candidates[0][0]
+                resolved = path, _sha256_file(path)
+        else:
+            resolved = _resolve_checkpoint_path(effective, search_dirs)
         if resolved is not None:
             path, sha256 = resolved
             checkpoints.append({"group": list(names), "name": effective, "path": str(path), "size_bytes": path.stat().st_size, "sha256": sha256})
@@ -409,6 +427,8 @@ def collect_provenance(
             "warmup_seconds": warmup_seconds,
             "alternate_groups": alternate_groups,
             "server_args": {name: list(variant.get("args") or []) for name, variant in plan.get("variants", {}).items()},
+            # Detect changes to inherited flags without storing potentially private arguments.
+            "commandline_sha256": {name: hashlib.sha256(raw.encode()).hexdigest() for name, variant in plan["variants"].items() if (raw := _commandline_args(variant))},
         },
         "checkpoints": _collect_checkpoints(plan, repo_root),
     }
@@ -470,11 +490,25 @@ def _merge_or_validate_provenance(existing: dict[str, Any], current: dict[str, A
     now_server_args = dict(now_launch.get("server_args") or {})
     if any(old_server_args[name] != now_server_args[name] for name in old_server_args if name in now_server_args):
         mismatched.append("server_args")
+    old_flags = old_launch.get("commandline_sha256") or {}
+    now_flags = now_launch.get("commandline_sha256") or {}
+    if any(old_flags.get(name) != now_flags.get(name) for name in old_server_args.keys() & now_server_args.keys()):
+        mismatched.append("COMMANDLINE_ARGS")
 
     old_ckpts = _checkpoints_by_variant(existing.get("checkpoints") or [])
     now_ckpts = _checkpoints_by_variant(current.get("checkpoints") or [])
-    if any(old_ckpts[name] != now_ckpts[name] for name in old_ckpts if name in now_ckpts):
-        mismatched.append("checkpoints")
+    for name in sorted(old_ckpts.keys() & now_ckpts.keys()):
+        old, new = old_ckpts[name], now_ckpts[name]
+        if not old[-1] and any(row["variant"] == name for row in read_rows(out)):
+            mismatched.append("unverified checkpoints, set options.sd_model_checkpoint")
+            break
+        # Multiple files can be installed. Confirm the actual selection from the running
+        # server before adding any measurements to a group with an implicit checkpoint.
+        if old[0] == new[0] == "server default" and not new[-1]:
+            continue
+        if old != new:
+            mismatched.append("checkpoints")
+            break
 
     old_envs = _environments_by_variant(existing)
     now_envs = _environments_by_variant(current)
@@ -494,6 +528,7 @@ def _merge_or_validate_provenance(existing: dict[str, Any], current: dict[str, A
         "launch_args": {
             **old_launch,
             "server_args": {**old_server_args, **{name: now_server_args[name] for name in new_variants}},
+            "commandline_sha256": {**old_flags, **{name: now_flags[name] for name in new_variants if name in now_flags}},
         },
     }
 
@@ -635,6 +670,27 @@ class Bench:
                 extra += 1
         return drawn
 
+    def _confirm_default(self, server, names: list[str], variant: dict) -> None:
+        """Resolve the server's selection after applying options, outside the timed reload."""
+        path = self.out / "provenance.json"
+        provenance = json.loads(path.read_text(encoding="utf-8"))
+        defaults = [entry for entry in provenance["checkpoints"] if entry["name"] == "server default" and set(names).intersection(entry["group"])]
+        if not defaults:
+            return
+        selected = server.request("GET", "/api/v2/app", timeout=30)["models"]["checkpoint"]
+        resolved = _resolve_checkpoint_path(selected, _checkpoint_search_dirs_for_variant(variant)) if selected else None
+        if resolved is None:
+            raise SystemExit(f"Cannot verify the server's default checkpoint {selected!r}. Set options.sd_model_checkpoint to a unique file.")
+        model, digest = resolved
+        actual = {"path": str(model), "size_bytes": model.stat().st_size, "sha256": digest}
+        for entry in defaults:
+            if entry.get("sha256") and any(entry[key] != value for key, value in actual.items()):
+                raise SystemExit(f"{self.out} holds results from another checkpoint: use a new folder")
+        if any(not entry.get("sha256") for entry in defaults):
+            for entry in defaults:
+                entry.update(actual)
+            path.write_text(json.dumps(provenance, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
     def run_group(self, names: list[str], round_no: int) -> None:
         todo = schedule(self.plan, names, round_no, {(r["variant"], r["prompt"], r["seed"], r["round"]) for r in read_rows(self.out)})
         if not todo:
@@ -648,6 +704,7 @@ class Bench:
             if not server.wait_ready(900):
                 raise RuntimeError(f"the server did not start: {server.log_path}")
             server.request("PATCH", "/api/v2/options", {"live_previews_enable": False, **self.plan["options"], **variant.get("options", {})}, timeout=1800)
+            self._confirm_default(server, names, variant)
             reload_start = time.perf_counter()
             server.request("POST", "/api/v2/models/reload", {"force": False}, timeout=1800)
             reload_wall_s = round(time.perf_counter() - reload_start, 4)

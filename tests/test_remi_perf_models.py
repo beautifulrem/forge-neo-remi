@@ -36,6 +36,13 @@ def traced(monkeypatch, tmp_path):
 
 def plan_file(tmp_path, **changes):
     plan = {"prompts": ["anime", "counting"], "seeds": [1, 2], "rounds": 2, "variants": {"base": {}, "fast": {"request": {"steps": 4}}, "int8": {"options": {"forge_unet_storage_dtype": "x"}}}, **changes}
+    if "options" not in changes:
+        # Timing-only servers have no library. Supply a checkpoint and its model root.
+        model = tmp_path / "fixture.ckpt"
+        model.write_bytes(b"weights")
+        plan["options"] = {"sd_model_checkpoint": model.name}
+        for variant in plan["variants"].values():
+            variant["args"] = [*variant.get("args", []), "--ckpt-dirs", str(tmp_path)]
     path = tmp_path / "plan.json"
     path.write_text(json.dumps(plan))
     return path
@@ -393,8 +400,8 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
         ),
         encoding="utf-8",
     )
-    mps_plan = bench.load_plan(plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=1, variants={"mps": {"env": {"PYTHONPATH": str(fake_mps_site)}}}))
-    mps_prov = bench.collect_provenance(mps_plan, python=sys.executable)
+    mps_plan = bench.load_plan(plan_file(tmp_path, options={}, prompts=["anime"], seeds=[1], rounds=1, variants={"mps": {"env": {"PYTHONPATH": str(fake_mps_site)}}}))
+    mps_prov = bench.collect_provenance(mps_plan, python=sys.executable, repo_root=tmp_path / "empty")
     assert mps_prov["python_version"] == platform.python_version()
     assert mps_prov["torch_version"] == "2.99.0"
     assert mps_prov["cuda_version"] is None
@@ -456,7 +463,98 @@ def test_checkpoint_roots_resolve_relative_to_repo_root_and_respect_model_ref(be
     assert by_group[("default_no_extra",)]["path"] is None
 
 
+def test_benchmark_titles_never_use_the_callers_directory(bench, tmp_path, monkeypatch):
+    folder = tmp_path / "weights"
+    folder.mkdir()
+    target = folder / "model.ckpt"
+    target.write_bytes(b"server")
+    (tmp_path / "model.ckpt").write_bytes(b"unrelated")
+    monkeypatch.chdir(tmp_path)
+    assert bench._resolve_checkpoint_path("model.ckpt", [folder]) == (target, bench._sha256_file(target))
+    assert bench._resolve_checkpoint_path(str(tmp_path / "model.ckpt"), [folder]) is None
+
+
+def test_benchmark_env_args_follow_server_order_and_quoting(bench, tmp_path, monkeypatch):
+    monkeypatch.setenv("COMMANDLINE_ARGS", '--cpu --model-ref "shared models"')
+    variant = {"args": ["--model-ref", "first", "--gpu-device-id=1"]}
+    assert bench._device_args_from_variant(variant) == (True, "1")
+    assert bench._checkpoint_search_dirs_for_variant(variant, tmp_path) == [tmp_path / "shared models" / "Stable-diffusion"]
+    variant["env"] = {"COMMANDLINE_ARGS": '--gpu-device-id 3 --ckpt-dirs="extra weights"'}
+    assert bench._device_args_from_variant(variant) == (False, "3")
+    assert bench._checkpoint_search_dirs_for_variant(variant, tmp_path) == [tmp_path / "extra weights", tmp_path / "first" / "Stable-diffusion"]
+
+
+def test_benchmark_resume_detects_changed_default_weights(bench, tmp_path, monkeypatch):
+    monkeypatch.delenv("COMMANDLINE_ARGS", raising=False)
+    folder = tmp_path / "models" / "Stable-diffusion"
+    folder.mkdir(parents=True)
+    model = folder / "one.ckpt"
+    model.write_bytes(b"first")
+    plan = {"variants": {"base": {}}}
+    before = bench._collect_checkpoints(plan, tmp_path)
+    assert before[0]["sha256"] == bench._sha256_file(model)
+    model.write_bytes(b"other")
+    after = bench._collect_checkpoints(plan, tmp_path)
+    with pytest.raises(SystemExit, match="checkpoints"):
+        bench._merge_or_validate_provenance({"checkpoints": before}, {"checkpoints": after}, tmp_path)
+
+
+def test_benchmark_resume_refuses_unverified_default_weights(bench, tmp_path):
+    (tmp_path / "results.jsonl").write_text(json.dumps({"variant": "base"}) + "\n")
+    unknown = {"checkpoints": [{"name": "server default", "group": ["base"], "sha256": None}]}
+    with pytest.raises(SystemExit, match="sd_model_checkpoint"):
+        bench._merge_or_validate_provenance(unknown, unknown, tmp_path)
+
+
+def test_benchmark_confirms_the_servers_actual_default_before_drawing(bench, tmp_path, monkeypatch):
+    folder = tmp_path / "weights"
+    folder.mkdir()
+    (folder / "a.ckpt").write_bytes(b"first")
+    chosen = folder / "b.ckpt"
+    chosen.write_bytes(b"selected")
+    draws = []
+    selected = {"value": "b.ckpt"}
+
+    class Server:
+        def __init__(self, *args, env, **kwargs):
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, path, body=None, timeout=30):
+            if path == "/api/v2/app":
+                return {"models": {"checkpoint": selected["value"]}}
+            if path.endswith(("options", "models/reload")):
+                return {"ok": True}
+            assert path == "/sdapi/v1/txt2img"
+            draws.append(body["seed"])
+            self.trace.write_text(json.dumps({"e": "stages", "total": 1, "stages": {}, "dit_steps": [], "peak_mb": 0}) + "\n")
+            return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", Server)
+    monkeypatch.setattr(bench, "_probe_server_env", lambda *a, **kw: dict.fromkeys(["python_version", "torch_version", "cuda_version", "device"]))
+    plan = bench.load_plan(plan_file(tmp_path, options={}, prompts=["anime"], seeds=[1], rounds=1, variants={"base": {"args": ["--ckpt-dirs", str(folder)]}}))
+    runner = bench.Bench(plan, tmp_path, sys.executable, 7893, warmup_images=0)
+    runner.run()
+    first = (tmp_path / "provenance.json").read_text()
+    assert json.loads(first)["checkpoints"][0]["sha256"] == bench._sha256_file(chosen)
+    plan["seeds"].append(2)
+    selected["value"] = "a.ckpt"
+    with pytest.raises(SystemExit, match="checkpoint"):
+        runner.run()
+    assert draws == [1]
+    assert (tmp_path / "provenance.json").read_text() == first
+    selected["value"] = "b.ckpt"
+    runner.run()
+    assert draws == [1, 2]
+
+
 def test_resume_preserves_provenance_on_noop_and_rejects_incompatible_resume(bench, tmp_path, monkeypatch):
+    monkeypatch.delenv("COMMANDLINE_ARGS", raising=False)
     path = plan_file(tmp_path, prompts=["anime"], seeds=[1, 2], rounds=1, variants={"base": {}})
     started: list[str] = []
     current_sha = {"value": "a" * 40}
@@ -512,6 +610,11 @@ def test_resume_preserves_provenance_on_noop_and_rejects_incompatible_resume(ben
 
     # Compatible resume (matching revision, driver, and warmup settings) finishes pending work while preserving original provenance.
     current_driver["value"] = "550.54.15"
+    with monkeypatch.context() as changed:
+        changed.setenv("COMMANDLINE_ARGS", "--cpu")
+        with pytest.raises(SystemExit, match="COMMANDLINE_ARGS"):
+            bench.main([str(path), str(out), "--warmup-images", "2"])
+    assert len(started) == 1
     assert bench.main([str(path), str(out), "--warmup-images", "2"]) == 0
     assert len(started) == 2
     assert len(bench.read_rows(out)) == 2
@@ -524,7 +627,7 @@ def test_resume_preserves_provenance_on_noop_and_rejects_incompatible_resume(ben
     assert len(bench.read_rows(out)) == 4
     extended_prov = json.loads((out / "provenance.json").read_text(encoding="utf-8"))
     assert extended_prov["timestamp"] == original_prov["timestamp"]
-    assert extended_prov["launch_args"]["server_args"] == {"base": [], "extra": ["--fp16"]}
+    assert extended_prov["launch_args"]["server_args"] == {"base": ["--ckpt-dirs", str(tmp_path)], "extra": ["--fp16", "--ckpt-dirs", str(tmp_path)]}
     assert [tuple(entry["group"]) for entry in extended_prov["checkpoints"]] == [("base",), ("extra",)]
 
 
