@@ -1537,7 +1537,7 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
             # pre-latent window (sampling_steps > 0 while current_latent is None), then
             # be consumed by live iteration 0 once current_latent exists so iterations
             # 1 and 2 complete normally.
-            shared.state = FakeState()
+            monkeypatch.setattr(shared, "state", FakeState())
             cancel_ev = _JobCancelEvent()
             cancel_ev.skip_event.set()
             skipped_right_after_begin: list[bool] = []
@@ -1557,7 +1557,7 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
             assert [out["infotext"] for out in res1.outputs] == ["iter:1", "iter:2"]
 
             # Case 2: stop_generating during iteration 0 finishes iteration 0 and retains its output
-            shared.state = FakeState()
+            monkeypatch.setattr(shared, "state", FakeState())
             cancel_ev2 = _JobCancelEvent()
 
             def _stop_on_iter0(n: int, step: int) -> None:
@@ -1575,7 +1575,7 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
             assert [out["infotext"] for out in res2.outputs] == ["iter:0"]
 
             # Case 3: stop_generating then subsequent hard cancel during iteration 1 retains iteration 0 output
-            shared.state = FakeState()
+            monkeypatch.setattr(shared, "state", FakeState())
             cancel_ev3 = _JobCancelEvent()
 
             def _escalate_on_iter1(n: int, step: int) -> None:
@@ -1600,7 +1600,7 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
             # Case 4: extras job where the watcher delivers skip between nextjob() and
             # modules/postprocessing.py's `shared.state.skipped = False` reset; the
             # watcher must re-deliver skip for the same job_no without leaking to image 1.
-            shared.state = FakeState()
+            monkeypatch.setattr(shared, "state", FakeState())
             cancel_ev4 = _JobCancelEvent()
             cancel_ev4.skip_event.set()
 
