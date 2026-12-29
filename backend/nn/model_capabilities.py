@@ -257,16 +257,13 @@ def capability_summary_for_preset(
     base = baseline or _PresetBaseline(norm, norm.upper(), attention_backends=("sdpa",))
     override = dit.resolve_variant_override(sd_model) if dit is not None and sd_model is not None else None
     if dit is not None:
-        effective_max_refs = override.max_references if override is not None and override.max_references is not None else dit.max_references
-        effective_rgba = override.supports_rgba if override is not None and override.supports_rgba is not None else dit.supports_rgba
-        effective_control = override.supports_control_blocks if override is not None and override.supports_control_blocks is not None else dit.supports_control_blocks
         caps = set(dit.capabilities)
         for token, cond in (
             ("per_block_compile", bool(dit.compile_preset)),
             ("spectrum", dit.spectrum_fast_forward is not None),
-            ("rgba_output", effective_rgba),
-            ("control_blocks", effective_control),
-            ("multi_reference", effective_max_refs > 0),
+            ("rgba_output", dit.supports_rgba),
+            ("control_blocks", dit.supports_control_blocks),
+            ("multi_reference", dit.max_references > 0),
             ("video", is_video),
         ):
             if cond:
@@ -274,6 +271,17 @@ def capability_summary_for_preset(
         if override is not None:
             caps.difference_update(override.remove_capabilities)
             caps.update(override.add_capabilities)
+            # An explicit scalar also controls its token, including inherited tokens.
+            for token, enabled in (
+                ("rgba_output", override.supports_rgba),
+                ("control_blocks", override.supports_control_blocks),
+                ("multi_reference", None if override.max_references is None else override.max_references > 0),
+            ):
+                if enabled is not None:
+                    if enabled:
+                        caps.add(token)
+                    else:
+                        caps.discard(token)
         slot_fmt = (
             override.reference_slot_format
             if override is not None and override.reference_slot_format is not None

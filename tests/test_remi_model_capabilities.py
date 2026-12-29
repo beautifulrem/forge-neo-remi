@@ -768,12 +768,13 @@ def test_declarative_variant_capability_override_for_synthetic_dit():
         model_type_name="MultiVariantToy",
         engine_label="MultiVariantToy",
         preset_arch="multi_variant_toy",
-        capabilities=frozenset({"control_blocks"}),
+        capabilities=frozenset({"control_blocks", "rgba_output", "multi_reference"}),
         max_references=2,
-        supports_rgba=False,
+        supports_rgba=True,
         supports_control_blocks=True,
         variant_resolver=lambda m: getattr(m, "toy_variant", None),
         variant_overrides={
+            "disabled": VariantCapabilityOverride(max_references=0, supports_rgba=False, supports_control_blocks=False),
             "lite": VariantCapabilityOverride(
                 add_capabilities=frozenset({"distilled_cfg1"}),
                 remove_capabilities=frozenset({"multi_reference", "control_blocks"}),
@@ -790,6 +791,10 @@ def test_declarative_variant_capability_override_for_synthetic_dit():
     )
     register_dit_capability(cap)
     try:
+        disabled = capability_summary_for_preset("multi_variant_toy", sd_model=SimpleNamespace(toy_variant="disabled"))
+        assert disabled["max_references"] == 0 and not disabled["supports_rgba"] and not disabled["supports_control_blocks"]
+        assert {"rgba_output", "multi_reference", "control_blocks"}.isdisjoint(disabled["capabilities"])
+
         lite = capability_summary_for_preset("multi_variant_toy", sd_model=SimpleNamespace(toy_variant="lite"))
         assert lite["max_references"] == 0 and lite["supports_control_blocks"] is False
         assert "distilled_cfg1" in lite["capabilities"] and "multi_reference" not in lite["capabilities"] and "control_blocks" not in lite["capabilities"]
