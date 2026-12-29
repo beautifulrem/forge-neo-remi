@@ -11,7 +11,7 @@ import { claimTabId, resetTabIdentity, TAB_CHANNEL, TAB_ID_KEY, type TabClaim } 
 import { FakeSocket } from "@/test/fake-socket"
 import { forgetCopiedRuns } from "./copied-runs"
 import { loopRunsElsewhere } from "./loop-owner"
-import { MAX_CONCURRENT_CHECKS, resetRestore, restoreRuns, wireRunSync, POLL_INTERVAL_MS } from "./restore"
+import { MAX_CONCURRENT_CHECKS, resetRestore, restoreRuns, resyncRuns, wireRunSync, POLL_INTERVAL_MS } from "./restore"
 import { dispatchRun, MAX_RUNS, persistedJobs, persistedRun, persistKey, resetRunControllers, useRuns, wireRunControllers } from "./run-controller"
 import { phaseOf } from "./run-machine"
 import { created, jobDetail } from "@/test/api-fixtures"
@@ -424,6 +424,38 @@ describe("resync after missed events", () => {
     send(ws, { type: "job.completed", job_id: "job-1", seq: 1, status: "completed", outputs: [] })
     expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("idle")
     expect(sessionStorage.getItem(persistKey("txt2img"))).toBeNull()
+  })
+
+  it("waits for the follow-up lookup even when the first request fails transiently", async () => {
+    dispatchRun("txt2img", { type: "submitted", jobIds: ["pending"] })
+    let reject!: (error: unknown) => void
+    const get = vi.spyOn(api.jobs, "get")
+      .mockReturnValueOnce(new Promise<JobDetail>((_, fail) => (reject = fail)))
+      .mockRejectedValueOnce(new ApiError(404, "gone"))
+    const first = resyncRuns()
+    const again = resyncRuns()
+    reject(new ApiError(503, "temporarily unavailable"))
+    await again
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(persistedJobs("txt2img")).toEqual([])
+    await first
+  })
+
+  it("does not roll the active form back to a job superseded during its lookup", async () => {
+    const ws = await socket()
+    dispatchRun("txt2img", { type: "submitted", jobIds: ["old", "new"] })
+    let resolve!: (value: JobDetail) => void
+    let previous!: (value: JobDetail) => void
+    const get = vi.spyOn(api.jobs, "get")
+      .mockReturnValueOnce(new Promise<JobDetail>((done) => (resolve = done)))
+      .mockReturnValueOnce(new Promise<JobDetail>((done) => (previous = done)))
+    send(ws, { type: "queue.changed", size: 1, running: "new" })
+    send(ws, { type: "queue.changed", size: 0, running: "new" })
+    resolve(job("old", "running"))
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+    expect(useRuns.getState().runs.txt2img.running).toBe("new")
+    previous(job("old", "completed"))
+    await vi.waitFor(() => expect(persistedJobs("txt2img")).toEqual(["new"]))
   })
 
   it("does not let a delayed running snapshot overwrite newer live progress (no reconnect)", async () => {

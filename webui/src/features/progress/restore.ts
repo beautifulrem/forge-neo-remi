@@ -114,7 +114,7 @@ type CheckEntry = {
 }
 
 /** Jobs currently executing `GET /jobs/{id}`. */
-const inFlight = new Set<string>()
+const inFlight = new Map<string, Promise<void>>()
 /** Jobs waiting for a concurrency slot (coalesced by jobId). */
 const pendingChecks = new Map<string, CheckEntry>()
 /** In-flight jobs invalidated again while their GET is pending (run one follow-up lookup). */
@@ -127,12 +127,12 @@ function drainChecks() {
     if (!next) break
     const [jobId, entry] = next
     pendingChecks.delete(jobId)
+    inFlight.set(jobId, entry.promise)
     void runCheck(entry.tab, jobId, entry.resolve, restoreEpoch)
   }
 }
 
 async function runCheck(tab: GenerateTab, jobId: string, resolve: () => void, epoch: number) {
-  inFlight.add(jobId)
   try {
     let currentTab: GenerateTab | undefined = tab
     while (currentTab) {
@@ -144,12 +144,16 @@ async function runCheck(tab: GenerateTab, jobId: string, resolve: () => void, ep
       try {
         job = await api.jobs.get(jobId)
       } catch (error) {
-        // Gone (404); any other failure (server restarting) is retried on the next hello.
-        if (!(error instanceof ApiError && error.status === 404)) return
+        // A newer invalidation is still due even if this GET failed during a restart.
+        if (!(error instanceof ApiError && error.status === 404)) {
+          currentTab = recheck.get(jobId)
+          continue
+        }
         job = null
       }
       if (epoch !== restoreEpoch) return
-      reconcile(currentTab, jobId, job, runningBefore)
+      // A newer queue event may have switched the form to a different running job.
+      if (job?.status !== "running" || !recheck.has(jobId)) reconcile(currentTab, jobId, job, runningBefore)
       currentTab = recheck.get(jobId)
     }
   } finally {
@@ -168,9 +172,10 @@ function check(tab: GenerateTab, jobId: string): Promise<void> {
     queued.tab = tab
     return queued.promise
   }
-  if (inFlight.has(jobId)) {
+  const active = inFlight.get(jobId)
+  if (active) {
     recheck.set(jobId, tab)
-    return Promise.resolve()
+    return active
   }
   let resolve!: () => void
   const promise = new Promise<void>((res) => {

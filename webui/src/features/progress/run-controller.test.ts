@@ -161,6 +161,25 @@ describe("run controller", () => {
     expect(useRuns.getState().runs.txt2img.jobs).toEqual(["r1"])
   })
 
+  it("does not resurrect a queued job that finishes before its cancellation fails", async () => {
+    const send = await socket()
+    dispatchRun("txt2img", { type: "submitted", jobIds: ["r", "q"] })
+    send({ type: "job.started", job_id: "r", seq: 1 })
+    let reject!: (err: Error) => void
+    vi.spyOn(api.jobs, "remove").mockReturnValue(new Promise<undefined>((_, fail) => (reject = fail)))
+    const interrupt = vi.spyOn(api.jobs, "interrupt").mockResolvedValue(jobOf("r", "completed"))
+    const errorToast = vi.spyOn(toast, "error")
+    dispatchRun("txt2img", { type: "interrupt" })
+    send({ type: "job.completed", job_id: "r", seq: 1, status: "completed", outputs: [] })
+    send({ type: "job.started", job_id: "q", seq: 2 })
+    send({ type: "job.completed", job_id: "q", seq: 2, status: "completed", outputs: [] })
+    reject(new ApiError(500, "late response"))
+    await vi.waitFor(() => expect(interrupt).toHaveBeenCalledWith("r"))
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("idle")
+    expect(sessionStorage.getItem(persistKey("txt2img"))).toBeNull()
+    expect(errorToast).not.toHaveBeenCalled()
+  })
+
   it("restores failed queued cancels in state and sessionStorage with a deduplicated toast instead of detaching them", async () => {
     const send = await socket()
     dispatchRun("txt2img", { type: "submitted", jobIds: ["r1", "q1", "q2"] })
