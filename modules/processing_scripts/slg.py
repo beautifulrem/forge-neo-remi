@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from modules.processing import StableDiffusionProcessing
 
 from backend.args import dynamic_args
-from backend.nn.dit_registry import collect_workflow_advice, krea2_workflow_advice, moss_workflow_advice  # noqa: F401 -- re-exported for callers/tests
+from backend.nn.dit_registry import collect_workflow_advice
 from backend.patcher.base import set_model_options_patch_replace
 from backend.sampling import sampling_function
 from modules import scripts
