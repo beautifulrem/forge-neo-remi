@@ -78,7 +78,7 @@ def test_a_run_discards_the_warm_up_and_goes_on(bench, tmp_path, monkeypatch):
 
         def request(self, method, path, body, timeout):
             if path.endswith(("options", "models/reload")):
-                return {"ok": True}
+                return {"ok": True, "message": "fixture.ckpt"}
             seconds = 2.0 if body.get("steps") else 8.0
             time.sleep(0.001)
             self.trace.write_text(json.dumps({"e": "stages", "total": seconds, "stages": {"dit": seconds}, "dit_steps": [seconds / 4], "peak_mb": 100}) + "\n")
@@ -126,7 +126,7 @@ def test_reload_wall_s_times_models_reload_independently_of_patch_options(bench,
             if req_path == "/api/v2/models/reload":
                 assert body == {"force": False}
                 now["t"] += 4.25  # delayed model load independent of PATCH
-                return {"ok": True}
+                return {"ok": True, "message": "fixture.ckpt"}
             now["t"] += 5.25
             self.trace.write_text(json.dumps({"e": "stages", "total": 5.0, "stages": {"dit": 4.8, "other": 0.2}, "dit_steps": [0.5], "peak_mb": 512}) + "\n")
             return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
@@ -162,7 +162,7 @@ def test_warmup_images_and_warmup_seconds(bench, tmp_path, monkeypatch):
 
         def request(self, method, req_path, body, timeout):
             if req_path.endswith(("options", "models/reload")):
-                return {"ok": True}
+                return {"ok": True, "message": "fixture.ckpt"}
             draws.append(body["prompt"])
             self.trace.write_text(json.dumps({"e": "stages", "total": 1.0, "stages": {"dit": 1.0}, "dit_steps": [0.25], "peak_mb": 64}) + "\n")
             return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
@@ -223,7 +223,7 @@ def test_alternate_groups_flag_controls_odd_round_order(bench, tmp_path, monkeyp
 
         def request(self, method, req_path, body, timeout):
             if req_path.endswith(("options", "models/reload")):
-                return {"ok": True}
+                return {"ok": True, "message": "fixture.ckpt"}
             self.trace.write_text(json.dumps({"e": "stages", "total": 1.0, "stages": {"dit": 1.0}, "dit_steps": [0.5], "peak_mb": 64}) + "\n")
             return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
 
@@ -323,7 +323,6 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
             "grp_gpu2": {"args": ["--ckpt-dirs", str(dir_a), "--gpu-device-id", "2"], "env": cuda_env},
             "grp_cpu": {"args": ["--ckpt-dirs", str(dir_a), "--cpu"], "env": cuda_env},
             "grp_sub": {"args": ["--ckpt-dirs", str(dir_a)], "env": cuda_env, "options": {"sd_model_checkpoint": f"nested.safetensors [{sha_sub_b[:10]}]"}},
-            "grp_bad_hash": {"args": ["--ckpt-dirs", str(dir_a)], "env": cuda_env, "options": {"sd_model_checkpoint": "model.ckpt [0000000000]"}},
         },
     )
 
@@ -332,6 +331,7 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
 
     class Server:
         def __init__(self, python, port, data_dir, *args, env, launcher):
+            self.loaded = f"sub_b/nested.safetensors [{sha_sub_b[:10]}]" if data_dir.name == "grp_sub" else "model.ckpt"
             provenance_existed_before_server.append((out / "provenance.json").is_file())
             self.trace = Path(env["REMI_PERF_TRACE"])
 
@@ -340,7 +340,7 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
 
         def request(self, method, req_path, body, timeout):
             if req_path.endswith(("options", "models/reload")):
-                return {"ok": True}
+                return {"ok": True, "message": self.loaded}
             self.trace.write_text(json.dumps({"e": "stages", "total": 1.0, "stages": {"dit": 1.0}, "dit_steps": [0.5], "peak_mb": 64}) + "\n")
             return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
 
@@ -374,12 +374,12 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
     assert group_envs[("grp_cpu",)]["device"] == "cpu"
     assert group_envs[("grp_cpu",)]["torch_version"] == "2.99.0+cu128"
 
-    # Per-group checkpoint resolution: grp_a and grp_b get distinct digests, grp_sub resolves subdirectory by hash, grp_bad_hash stays unresolved
+    # Per-group checkpoint resolution: grp_a and grp_b get distinct digests, grp_sub resolves subdirectory by hash, an incorrect hash stays unresolved
     by_group = {tuple(entry["group"]): entry for entry in prov["checkpoints"]}
     assert by_group[("grp_a",)] == {"group": ["grp_a"], "name": "model.ckpt", "path": str(ckpt_a.resolve()), "size_bytes": len(bytes_a_root), "sha256": sha_a}
     assert by_group[("grp_b",)] == {"group": ["grp_b"], "name": "model.ckpt", "path": str(ckpt_b.resolve()), "size_bytes": len(bytes_b_root), "sha256": sha_b}
     assert by_group[("grp_sub",)] == {"group": ["grp_sub"], "name": f"nested.safetensors [{sha_sub_b[:10]}]", "path": str(sub_b.resolve()), "size_bytes": len(bytes_sub_b), "sha256": sha_sub_b}
-    assert by_group[("grp_bad_hash",)] == {"group": ["grp_bad_hash"], "name": "model.ckpt [0000000000]", "path": None, "size_bytes": None, "sha256": None}
+    assert bench._resolve_checkpoint_path("model.ckpt [0000000000]", [dir_a]) is None
 
     # Ambiguous bare basename across two subdirectories without hash must stay unresolved instead of guessing
     assert bench._resolve_checkpoint_path("nested.safetensors", [dir_a]) is None
@@ -495,8 +495,70 @@ def test_benchmark_resume_detects_changed_default_weights(bench, tmp_path, monke
     assert before[0]["sha256"] == bench._sha256_file(model)
     model.write_bytes(b"other")
     after = bench._collect_checkpoints(plan, tmp_path)
+    updated, changed = bench._merge_or_validate_provenance({"checkpoints": before}, {"checkpoints": after}, tmp_path)
+    assert changed and updated["checkpoints"] == after
+    (tmp_path / "results.jsonl").write_text(json.dumps({"variant": "base"}) + "\n")
     with pytest.raises(SystemExit, match="checkpoints"):
         bench._merge_or_validate_provenance({"checkpoints": before}, {"checkpoints": after}, tmp_path)
+
+
+def test_checkpoint_override_is_applied_to_the_timed_load_and_to_provenance(bench, tmp_path):
+    weights = tmp_path / "models" / "Stable-diffusion"
+    weights.mkdir(parents=True)
+    for name in ("default.ckpt", "shared.ckpt", "other.ckpt"):
+        (weights / name).write_bytes(name.encode())
+    plan = bench.load_plan(plan_file(tmp_path, options={"sd_model_checkpoint": "default.ckpt"}, request={"override_settings": {"sd_model_checkpoint": "shared.ckpt", "eta_noise_seed_delta": 1}}, variants={"base": {}, "other": {"request": {"override_settings": {"sd_model_checkpoint": "other.ckpt"}}}, "reset": {"request": {"override_settings": {}}}}))
+    assert bench.server_groups(plan) == [["base"], ["other"], ["reset"]]
+    assert {e["group"][0]: e["path"] for e in bench._collect_checkpoints(plan, tmp_path)} == {name: str((weights / file).resolve()) for name, file in [("base", "shared.ckpt"), ("other", "other.ckpt"), ("reset", "default.ckpt")]}
+    assert plan["request"]["override_settings"] == {"eta_noise_seed_delta": 1}
+    assert plan["variants"]["other"]["request"]["override_settings"] == {}
+
+
+def test_diffusers_title_pins_every_shard_and_config_even_when_primary_is_unchanged(bench, tmp_path):
+    folder = tmp_path / "sub" / "Qwen-Image-Edit-2511"
+    folder.mkdir(parents=True)
+    primary = folder / "part-1.safetensors"
+    secondary = folder / "part-2.safetensors"
+    primary.write_bytes(b"main")
+    secondary.write_bytes(b"more")
+    config = folder / "config.json"
+    config.write_bytes(b"{}")
+    title = f"sub/Qwen-Image-Edit-2511 [{bench._sha256_file(primary)[:10]}]"
+    plan = {"variants": {"base": {"args": ["--ckpt-dirs", str(tmp_path)], "options": {"sd_model_checkpoint": title}}}}
+    first = bench._collect_checkpoints(plan, tmp_path)[0]
+    assert first["path"] == str(folder.resolve()) and first["size_bytes"] == 10 and first["sha256"]
+    assert bench._resolve_checkpoint_path(title.split(" [")[0] + " [0000000000]", [tmp_path]) is None
+    secondary.write_bytes(b"diff")
+    second = bench._collect_checkpoints(plan, tmp_path)[0]
+    assert second["sha256"] != first["sha256"]
+    config.write_bytes(b"[]")
+    assert bench._collect_checkpoints(plan, tmp_path)[0]["sha256"] != second["sha256"]
+    assert bench._resolve_checkpoint_path("../" + folder.name, [folder]) is None
+
+
+def test_explicit_checkpoint_rejects_a_fallback_and_an_unmeasured_group_can_retry(bench, tmp_path):
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    first = weights / "a.ckpt"
+    second = weights / "b.ckpt"
+    first.write_bytes(b"a")
+    variant = {"args": ["--ckpt-dirs", str(weights)], "options": {"sd_model_checkpoint": "b.ckpt"}}
+    plan = {"variants": {"measured": {}, "waiting": variant}}
+    before = {"checkpoints": bench._collect_checkpoints(plan, tmp_path)}
+    assert not before["checkpoints"][1]["sha256"]
+    second.write_bytes(b"b")
+    now = {"checkpoints": bench._collect_checkpoints(plan, tmp_path)}
+    before["checkpoints"][0].update(path=str(first), size_bytes=1, sha256=bench._sha256_file(first))
+    (tmp_path / "results.jsonl").write_text(json.dumps({"variant": "measured"}) + "\n")
+    updated, changed = bench._merge_or_validate_provenance(before, now, tmp_path)
+    assert changed and updated["checkpoints"] == [before["checkpoints"][0], now["checkpoints"][1]]
+    path = tmp_path / "provenance.json"
+    path.write_text(json.dumps(updated))
+    runner = bench.Bench(plan, tmp_path, sys.executable, 7893)
+    with pytest.raises(SystemExit, match="does not match"):
+        runner._confirm_checkpoint("a.ckpt", ["waiting"], variant)
+    runner._confirm_checkpoint("b.ckpt", ["waiting"], variant)
+    assert json.loads(path.read_text()) == updated
 
 
 def test_benchmark_resume_refuses_unverified_default_weights(bench, tmp_path):
@@ -524,9 +586,9 @@ def test_benchmark_confirms_the_servers_actual_default_before_drawing(bench, tmp
 
         def request(self, method, path, body=None, timeout=30):
             if path == "/api/v2/app":
-                return {"models": {"checkpoint": selected["value"]}}
+                return {"models": {"checkpoint": "a.ckpt"}}  # stale setting, not the loaded title
             if path.endswith(("options", "models/reload")):
-                return {"ok": True}
+                return {"ok": True, "message": selected["value"]}
             assert path == "/sdapi/v1/txt2img"
             draws.append(body["seed"])
             self.trace.write_text(json.dumps({"e": "stages", "total": 1, "stages": {}, "dit_steps": [], "peak_mb": 0}) + "\n")
@@ -539,6 +601,12 @@ def test_benchmark_confirms_the_servers_actual_default_before_drawing(bench, tmp
     monkeypatch.setattr(bench, "_probe_server_env", lambda *a, **kw: dict.fromkeys(["python_version", "torch_version", "cuda_version", "device"]))
     plan = bench.load_plan(plan_file(tmp_path, options={}, prompts=["anime"], seeds=[1], rounds=1, variants={"base": {"args": ["--ckpt-dirs", str(folder)]}}))
     runner = bench.Bench(plan, tmp_path, sys.executable, 7893, warmup_images=0)
+    # A failed first reload leaves no rows and must not pin its selection.
+    selected["value"] = None
+    with pytest.raises(SystemExit, match="checkpoint"):
+        runner.run()
+    assert draws == []
+    selected["value"] = "b.ckpt"
     runner.run()
     first = (tmp_path / "provenance.json").read_text()
     assert json.loads(first)["checkpoints"][0]["sha256"] == bench._sha256_file(chosen)
@@ -570,7 +638,7 @@ def test_resume_preserves_provenance_on_noop_and_rejects_incompatible_resume(ben
 
         def request(self, method, req_path, body, timeout):
             if req_path.endswith(("options", "models/reload")):
-                return {"ok": True}
+                return {"ok": True, "message": "fixture.ckpt"}
             self.trace.write_text(json.dumps({"e": "stages", "total": 1.0, "stages": {"dit": 1.0}, "dit_steps": [0.5], "peak_mb": 64}) + "\n")
             return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
 

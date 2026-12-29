@@ -20,8 +20,10 @@ checkpoint (``POST /api/v2/models/reload``, timed as ``reload_wall_s``), and dra
 that are not counted. A line per image goes to ``results.jsonl`` with the stages of
 ``serve_traced.py`` plus ``reload_wall_s`` and ``http_base64_delta``, run metadata goes to
 ``provenance.json``, and the picture to ``images/<variant>/<prompt>-<seed>.png`` (first round
-only). For an implicit checkpoint the server confirms its selection before warmup. Use a
-unique ``options.sd_model_checkpoint`` name if this selection cannot be verified.
+only). The reload response confirms the loaded checkpoint before warmup. For a Diffusers
+directory, the fingerprint covers the files of the whole directory, including every shard.
+A request-level checkpoint override is applied as a server option so reload, warmup, and timed
+images use the same weights. Other per-image overrides stay in the request.
 """
 
 from __future__ import annotations
@@ -58,7 +60,7 @@ _MODEL_BLACKLIST = (".vae.ckpt", ".vae.safetensors")
 
 
 def load_plan(path: Path) -> dict:
-    plan = {"options": {}, "request": {}, "seeds": [1001, 2002], "rounds": 1, "prompts": str(HERE / "prompts.json"), **json.loads(path.read_text(encoding="utf-8"))}
+    plan: dict[str, Any] = {"options": {}, "request": {}, "seeds": [1001, 2002], "rounds": 1, "prompts": str(HERE / "prompts.json"), **json.loads(path.read_text(encoding="utf-8"))}
     chosen = plan["prompts"]
     if isinstance(chosen, str):
         plan["prompts"] = json.loads(Path(chosen).read_text(encoding="utf-8"))
@@ -70,6 +72,15 @@ def load_plan(path: Path) -> dict:
     requests = [plan["request"], *(variant.get("request", {}) for variant in plan["variants"].values())]
     if any(request.get(key, 1) != 1 for request in requests for key in ("batch_size", "n_iter")):
         raise SystemExit("one image per request: batch_size and n_iter must be 1")
+    # draw() combines requests with a shallow update: an overriding dict replaces
+    # the whole top-level override_settings, even when the overriding dict is empty.
+    for variant in plan["variants"].values():
+        effective_request = {**plan["request"], **variant.get("request", {})}
+        overrides = effective_request.get("override_settings") or {}
+        if "sd_model_checkpoint" in overrides:
+            variant.setdefault("options", {})["sd_model_checkpoint"] = overrides["sd_model_checkpoint"]
+    for request in requests:
+        (request.get("override_settings") or {}).pop("sd_model_checkpoint", None)
     return plan
 
 
@@ -298,6 +309,24 @@ def _hash_matches(path: Path, expected_hash: str) -> str | None:
     return None
 
 
+def _checkpoint_size(path: Path) -> int:
+    return sum(item.stat().st_size for item in path.rglob("*") if item.is_file()) if path.is_dir() else path.stat().st_size
+
+
+def _directory_digest(folder: Path, expected_hash: str | None) -> str | None:
+    """The title hash identifies the primary file. Pin the remaining shards and config too."""
+    manifest = hashlib.sha256()
+    matched = False
+    for item in sorted(folder.rglob("*"), key=lambda f: f.relative_to(folder).as_posix()):
+        if not item.is_file():
+            continue
+        sha = _sha256_file(item)
+        if item.suffix.lower() in _MODEL_EXTS:
+            matched |= not expected_hash or sha.startswith(expected_hash) or (len(expected_hash) == 8 and _model_hash(item) == expected_hash)
+        manifest.update(json.dumps([item.relative_to(folder).as_posix(), sha]).encode("ascii"))
+    return manifest.hexdigest() if matched else None
+
+
 def _resolve_checkpoint_path(name: str, search_dirs: list[Path]) -> tuple[Path, str] | None:
     """Resolve a checkpoint title against one server group's search directories.
 
@@ -317,6 +346,16 @@ def _resolve_checkpoint_path(name: str, search_dirs: list[Path]) -> tuple[Path, 
         target_name = raw
         target_hash = None
     target_norm = target_name.replace("\\", "/")
+
+    # A registered directory title has precedence over the stem of an
+    # adjacent single-file checkpoint. Only consider relative model titles.
+    relative = Path(target_norm)
+    if not relative.parts or relative.anchor or ".." in relative.parts:
+        return None
+    folders = {(base / relative).resolve() for base in search_dirs if (base / relative).is_dir()}
+    directories = [(path, digest) for path in folders if (digest := _directory_digest(path, target_hash))]
+    if directories:
+        return directories[0] if len(directories) == 1 else None
 
     # The server looks up registered titles, not paths relative to the driver
     # (nor arbitrary absolute paths that happen to exist on this machine).
@@ -372,7 +411,7 @@ def _collect_checkpoints(plan: dict, repo_root: Path = ROOT) -> list[dict[str, A
             resolved = _resolve_checkpoint_path(effective, search_dirs)
         if resolved is not None:
             path, sha256 = resolved
-            checkpoints.append({"group": list(names), "name": effective, "path": str(path), "size_bytes": path.stat().st_size, "sha256": sha256})
+            checkpoints.append({"group": list(names), "name": effective, "path": str(path), "size_bytes": _checkpoint_size(path), "sha256": sha256})
         else:
             checkpoints.append({"group": list(names), "name": effective, "path": None, "size_bytes": None, "sha256": None})
     return checkpoints
@@ -491,14 +530,20 @@ def _merge_or_validate_provenance(existing: dict[str, Any], current: dict[str, A
 
     old_ckpts = _checkpoints_by_variant(existing.get("checkpoints") or [])
     now_ckpts = _checkpoints_by_variant(current.get("checkpoints") or [])
+    measured = {row["variant"] for row in read_rows(out)}
+    refresh = set()
     for name in sorted(old_ckpts.keys() & now_ckpts.keys()):
         old, new = old_ckpts[name], now_ckpts[name]
-        if not old[-1] and any(row["variant"] == name for row in read_rows(out)):
+        if name not in measured:
+            if old != new:
+                refresh.add(name)
+            continue
+        if not old[-1]:
             mismatched.append("unverified checkpoints, set options.sd_model_checkpoint")
             break
         # Multiple files can be installed. Confirm the actual selection from the running
         # server before adding any measurements to a group with an implicit checkpoint.
-        if old[0] == new[0] == "server default" and not new[-1]:
+        if old[0] == new[0] == "server default" and (not new[-1] or Path(old[1]).is_dir()):
             continue
         if old != new:
             mismatched.append("checkpoints")
@@ -513,7 +558,7 @@ def _merge_or_validate_provenance(existing: dict[str, Any], current: dict[str, A
         raise SystemExit(f"{out} holds results from another run ({', '.join(mismatched)}): use a new folder")
 
     new_variants = [name for name in now_server_args if name not in old_server_args]
-    if not new_variants:
+    if not new_variants and not refresh:
         return existing, False
 
     new_set = set(new_variants)
@@ -526,12 +571,20 @@ def _merge_or_validate_provenance(existing: dict[str, Any], current: dict[str, A
         },
     }
 
-    merged_ckpts = list(existing.get("checkpoints") or [])
+    merged_ckpts = []
+    replace = new_set | refresh
+    for entry in existing.get("checkpoints") or []:
+        retained = [name for name in entry["group"] if name not in replace]
+        if retained:
+            merged_ckpts.append({**entry, "group": retained})
     for entry in current.get("checkpoints") or []:
-        added_names = [name for name in entry.get("group") or [] if name in new_set]
-        if added_names:
-            merged_ckpts.append({**entry, "group": added_names})
+        added = [name for name in entry["group"] if name in replace]
+        if added:
+            merged_ckpts.append({**entry, "group": added})
     merged["checkpoints"] = merged_ckpts
+
+    if not new_variants:
+        return merged, True
 
     primary_sig = (existing.get("python_version"), existing.get("torch_version"), existing.get("cuda_version"), existing.get("device"))
     if existing.get("group_environments") or any(now_envs.get(name) != primary_sig for name in new_variants):
@@ -656,25 +709,27 @@ class Bench:
                 extra += 1
         return drawn
 
-    def _confirm_default(self, server, names: list[str], variant: dict) -> None:
-        """Resolve the server's selection after applying options, outside the timed reload."""
+    def _confirm_checkpoint(self, loaded: str | None, names: list[str], variant: dict) -> None:
+        """The reload message reports the loaded title, even if a saved option fell back."""
+        resolved = _resolve_checkpoint_path(loaded, _checkpoint_search_dirs_for_variant(variant)) if loaded else None
+        if resolved is None:
+            raise SystemExit(f"Cannot verify the loaded checkpoint {loaded!r}. Set options.sd_model_checkpoint to a unique model.")
+        model, digest = resolved
+        actual = {"path": str(model), "size_bytes": _checkpoint_size(model), "sha256": digest}
         path = self.out / "provenance.json"
         provenance = json.loads(path.read_text(encoding="utf-8"))
-        defaults = [entry for entry in provenance["checkpoints"] if entry["name"] == "server default" and set(names).intersection(entry["group"])]
-        if not defaults:
-            return
-        selected = server.request("GET", "/api/v2/app", timeout=30)["models"]["checkpoint"]
-        resolved = _resolve_checkpoint_path(selected, _checkpoint_search_dirs_for_variant(variant)) if selected else None
-        if resolved is None:
-            raise SystemExit(f"Cannot verify the server's default checkpoint {selected!r}. Set options.sd_model_checkpoint to a unique file.")
-        model, digest = resolved
-        actual = {"path": str(model), "size_bytes": model.stat().st_size, "sha256": digest}
-        for entry in defaults:
-            if entry.get("sha256") and any(entry[key] != value for key, value in actual.items()):
+        measured = {row["variant"] for row in read_rows(self.out)}
+        changed = False
+        for entry in provenance["checkpoints"]:
+            if not set(names).intersection(entry["group"]) or all(entry.get(k) == v for k, v in actual.items()):
+                continue
+            if measured.intersection(entry["group"]):
                 raise SystemExit(f"{self.out} holds results from another checkpoint: use a new folder")
-        if any(not entry.get("sha256") for entry in defaults):
-            for entry in defaults:
-                entry.update(actual)
+            if entry["name"] != "server default":
+                raise SystemExit(f"Loaded checkpoint {loaded!r} does not match requested checkpoint {entry['name']!r}. Use a unique model title.")
+            entry.update(actual)
+            changed = True
+        if changed:
             path.write_text(json.dumps(provenance, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     def run_group(self, names: list[str], round_no: int) -> None:
@@ -690,10 +745,11 @@ class Bench:
             if not server.wait_ready(900):
                 raise RuntimeError(f"the server did not start: {server.log_path}")
             server.request("PATCH", "/api/v2/options", {"live_previews_enable": False, **self.plan["options"], **variant.get("options", {})}, timeout=1800)
-            self._confirm_default(server, names, variant)
             reload_start = time.perf_counter()
-            server.request("POST", "/api/v2/models/reload", {"force": False}, timeout=1800)
+            reload_result = server.request("POST", "/api/v2/models/reload", {"force": False}, timeout=1800)
             reload_wall_s = round(time.perf_counter() - reload_start, 4)
+            loaded = reload_result.get("message") if isinstance(reload_result, dict) else None
+            self._confirm_checkpoint(loaded if isinstance(loaded, str) else None, names, variant)
             reload_id = uuid.uuid4().hex
             self.group_metadata.append({"round": round_no, "group": list(names), "reload_wall_s": reload_wall_s})
             self._warmup(server, list(dict.fromkeys(name for name, _, _ in todo)))
