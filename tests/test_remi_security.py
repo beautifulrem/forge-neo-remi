@@ -1482,6 +1482,20 @@ def test_save_image_and_resolve_output_path_enforce_folder_containment(webui, op
         )
     assert not (allowed_outdir / "sidecar_escape.png").exists()
     assert victim_txt.read_text(encoding="utf8") == "original"
+
+    # Numbered collisions must validate the sidecar of the final image, not the first candidate.
+    monkeypatch.setitem(shared.opts.data, "save_images_replace_action", "Number Suffix")
+    (allowed_outdir / "sidecar_escape.png").write_bytes(b"existing")
+    image_name, text_name = images_mod.save_image(img, str(allowed_outdir), "", forced_filename="sidecar_escape", info="numbered")
+    assert Path(image_name).name == "sidecar_escape-1.png"
+    assert Path(text_name).name == "sidecar_escape-1.txt"
+    assert Path(text_name).read_text(encoding="utf8") == "numbered\n"
+    (allowed_outdir / "sidecar_escape-2.txt").symlink_to(victim_txt)
+    with pytest.raises(ValueError, match="escapes target directory"):
+        images_mod.save_image(img, str(allowed_outdir), "", forced_filename="sidecar_escape", info="rejected")
+    assert not (allowed_outdir / "sidecar_escape-2.png").exists()
+    assert not list(allowed_outdir.glob("*.tmp"))
+    assert victim_txt.read_text(encoding="utf8") == "original"
     victim_txt.unlink()
 
     assert list(escape_dir.iterdir()) == []

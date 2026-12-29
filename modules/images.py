@@ -808,8 +808,8 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
     if save_to_dirs is None:
         save_to_dirs = (grid and opts.grid_save_to_dirs) or (not grid and opts.save_to_dirs and not no_prompt)
 
+    base_path = path
     if save_to_dirs:
-        base_path = path
         dirname = namegen.apply(opts.directories_filename_pattern or "[prompt_words]").lstrip(" ").rstrip("\\ /")
         path = _ensure_path_inside_folder(os.path.join(base_path, dirname), base_path, allow_equal=True)
 
@@ -850,10 +850,11 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
     fullfn = params.filename
     info = params.pnginfo.get(pnginfo_section_name, None)
 
-    def _atomically_save_image(image_to_save, filename_without_extension, extension):
+    def _atomically_save_image(image_to_save, filename_without_extension, extension, *, sidecar=False):
         """
         save image with a unique .tmp name to avoid race conditions across concurrent workers/requests
         """
+        _ensure_path_inside_folder(filename_without_extension + extension, base_path)
         temp_file_path = f"{filename_without_extension}.{uuid.uuid4().hex}.tmp"
         try:
             save_image_with_geninfo(image_to_save, info, temp_file_path, extension, existing_pnginfo=params.pnginfo, pnginfo_section_name=pnginfo_section_name)
@@ -866,6 +867,8 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
                     n += 1
                     without_extension = f"{filename_without_extension}-{n}"
                     filename = without_extension + extension
+            if sidecar:
+                _ensure_path_inside_folder(f"{without_extension}.txt", base_path)
             os.replace(temp_file_path, filename)
             return without_extension
         finally:
@@ -884,10 +887,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
         params.filename = fullfn_without_extension + extension
         fullfn = params.filename
 
-    if opts.save_txt and info is not None:
-        _ensure_path_inside_folder(f"{fullfn_without_extension}.txt", path)
-
-    fullfn_without_extension = _atomically_save_image(image, fullfn_without_extension, extension)
+    fullfn_without_extension = _atomically_save_image(image, fullfn_without_extension, extension, sidecar=opts.save_txt and info is not None)
     fullfn = fullfn_without_extension + extension
     image.already_saved_as = fullfn
 
@@ -911,7 +911,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
         except Exception as e:
             errors.display(e, "saving image as downscaled JPG")
 
-    txt_fullfn = _write_txt_sidecar(fullfn_without_extension, info, folder=path)
+    txt_fullfn = _write_txt_sidecar(fullfn_without_extension, info, folder=base_path)
 
     script_callbacks.image_saved_callback(params)
 
