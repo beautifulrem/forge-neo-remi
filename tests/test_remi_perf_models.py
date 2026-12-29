@@ -261,10 +261,11 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
                 "        return True",
                 "    @staticmethod",
                 "    def current_device():",
-                "        return int(os.environ.get('CUDA_VISIBLE_DEVICES', '0').split(',')[0])",
+                "        return 0",
                 "    @staticmethod",
                 "    def get_device_name(idx):",
-                "        return 'NVIDIA L4'",
+                "        assert idx == 0",
+                "        return {'0': 'NVIDIA L4', '1': 'NVIDIA A100', '2': 'NVIDIA H100'}[os.environ['CUDA_VISIBLE_DEVICES']]",
                 "cuda = _Cuda()",
                 "backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))",
                 "",
@@ -369,8 +370,8 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
     # Per-group env probing captured CUDA_VISIBLE_DEVICES=1, --gpu-device-id=2, and --cpu independently
     group_envs = {tuple(entry["group"]): entry for entry in prov["group_environments"]}
     assert group_envs[("grp_a",)]["device"] == "cuda:0 (NVIDIA L4)"
-    assert group_envs[("grp_b",)]["device"] == "cuda:1 (NVIDIA L4)"
-    assert group_envs[("grp_gpu2",)]["device"] == "cuda:2 (NVIDIA L4)"
+    assert group_envs[("grp_b",)]["device"] == "cuda:0 (NVIDIA A100)"
+    assert group_envs[("grp_gpu2",)]["device"] == "cuda:0 (NVIDIA H100)"
     assert group_envs[("grp_cpu",)]["device"] == "cpu"
     assert group_envs[("grp_cpu",)]["torch_version"] == "2.99.0+cu128"
 
@@ -816,3 +817,81 @@ def test_the_prompt_score_is_the_mean_over_its_questions(monkeypatch, tmp_path):
     judge = SimpleNamespace(probability=lambda path, question, answer: 1.0 if answer == "Yes" else 0.5)
     scores = score.prompt_scores(judge, {"counting-1": tmp_path}, {"counting": [["Red?", "Yes"], ["How many?", "three"]]})
     assert scores == {"counting-1": {"prompt": 0.75}} and score.summary(scores).startswith("prompt median 0.750")
+
+
+def test_report_checks_the_original_plan_before_normalizing_checkpoint_overrides(bench, tmp_path, monkeypatch):
+    request = {"override_settings": {"sd_model_checkpoint": "model.ckpt", "eta_noise_seed_delta": 1}}
+    path = plan_file(tmp_path, options={}, request=request, prompts=["anime"], variants={"base": {}})
+    original = json.loads(path.read_text())
+    original["prompts"] = bench.load_plan(path)["prompts"]
+    out = tmp_path / "saved"
+    out.mkdir()
+    bench.check_plan(original, out)
+    sidecar = out / "plan.json"
+    saved = sidecar.read_bytes()
+    monkeypatch.setattr(bench, "report", lambda plan, rows: "existing report")
+    assert bench.main([str(path), str(out), "--report"]) == 0
+    assert sidecar.read_bytes() == saved
+    original = json.loads(path.read_text())
+    original["request"]["override_settings"]["sd_model_checkpoint"] = "other.ckpt"
+    path.write_text(json.dumps(original))
+    with pytest.raises(SystemExit, match="another plan"):
+        bench.main([str(path), str(out), "--report"])
+
+
+@pytest.mark.parametrize("alias_length", [8, 10, 64])
+def test_checkpoint_alias_requires_an_unambiguous_identity(bench, tmp_path, alias_length):
+    model = tmp_path / "b.ckpt"
+    model.write_bytes(b"selected model")
+    full = bench._sha256_file(model)
+    alias = bench._model_hash(model) if alias_length == 8 else full[:alias_length]
+    if alias_length != 8:
+        (tmp_path / "unrelated-00001-of-00002.safetensors").write_bytes(b"other")
+        (tmp_path / "unrelated.safetensors.index.json").write_text("invalid")
+    assert bench._resolve_checkpoint_path(alias, [tmp_path]) == (model.resolve(), full)
+    (tmp_path / "second.ckpt").write_bytes(model.read_bytes())
+    assert bench._resolve_checkpoint_path(alias, [tmp_path]) is None
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_shard_identity_includes_index_and_every_part(bench, tmp_path, linked):
+    root = tmp_path / "weights"
+    folder = root / "diffusers"
+    folder.mkdir(parents=True)
+    primary = folder / "model-00001-of-00002.safetensors"
+    primary.write_bytes(b"first")
+    other = folder / "parts"
+    if linked:
+        target = tmp_path / "linked"
+        target.mkdir()
+        try:
+            other.symlink_to(target, target_is_directory=True)
+        except OSError:
+            pytest.skip("directory links unavailable")
+    else:
+        other.mkdir()
+    secondary = other / "model-00002-of-00002.safetensors"
+    secondary.write_bytes(b"second")
+    index = folder / "model.safetensors.index.json"
+    index.write_text(json.dumps({"weight_map": {"u": primary.name, "v": "parts/" + secondary.name}}))
+    prefix = bench._sha256_file(primary)[:10]
+
+    def snapshot():
+        entries = []
+        for title in ("diffusers", "diffusers/" + primary.name):
+            variant = {"args": ["--ckpt-dirs", str(root)], "options": {"sd_model_checkpoint": f"{title} [{prefix}]"}}
+            entries.extend(bench._collect_checkpoints({"variants": {title: variant}}, tmp_path))
+        return entries
+
+    before = snapshot()
+    secondary.write_bytes(b"mutate")
+    after = snapshot()
+    expected = sum(f.stat().st_size for f in (primary, secondary, index))
+    for prior, current in zip(before, after, strict=True):
+        assert prior["size_bytes"] == current["size_bytes"] == expected
+        assert prior["sha256"] and current["sha256"] and prior["sha256"] != current["sha256"]
+        (tmp_path / "results.jsonl").write_text(json.dumps({"variant": prior["group"][0]}) + "\n")
+        with pytest.raises(SystemExit, match="checkpoints"):
+            bench._merge_or_validate_provenance({"checkpoints": [prior]}, {"checkpoints": [current]}, tmp_path)
+    index.write_text(index.read_text() + " ")
+    assert all(old["sha256"] != new["sha256"] for old, new in zip(after, snapshot(), strict=True))

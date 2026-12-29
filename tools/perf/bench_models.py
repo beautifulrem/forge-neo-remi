@@ -59,7 +59,7 @@ _MODEL_EXTS = frozenset((".ckpt", ".safetensors", ".gguf"))
 _MODEL_BLACKLIST = (".vae.ckpt", ".vae.safetensors")
 
 
-def load_plan(path: Path) -> dict:
+def _read_plan(path: Path) -> dict:
     plan: dict[str, Any] = {"options": {}, "request": {}, "seeds": [1001, 2002], "rounds": 1, "prompts": str(HERE / "prompts.json"), **json.loads(path.read_text(encoding="utf-8"))}
     chosen = plan["prompts"]
     if isinstance(chosen, str):
@@ -72,6 +72,16 @@ def load_plan(path: Path) -> dict:
     requests = [plan["request"], *(variant.get("request", {}) for variant in plan["variants"].values())]
     if any(request.get(key, 1) != 1 for request in requests for key in ("batch_size", "n_iter")):
         raise SystemExit("one image per request: batch_size and n_iter must be 1")
+    return plan
+
+
+def load_plan(path: Path) -> dict:
+    return _apply_checkpoint_overrides(_read_plan(path))
+
+
+def _apply_checkpoint_overrides(plan: dict) -> dict:
+    """Normalize a fresh plan for execution only, after checking its original identity."""
+    requests = [plan["request"], *(variant.get("request", {}) for variant in plan["variants"].values())]
     # draw() combines requests with a shallow update: an overriding dict replaces
     # the whole top-level override_settings, even when the overriding dict is empty.
     for variant in plan["variants"].values():
@@ -104,7 +114,7 @@ def schedule(plan: dict, names: list[str], round_no: int, done: set[tuple]) -> l
     return out
 
 
-def check_plan(plan: dict, out: Path) -> None:
+def check_plan(plan: dict, out: Path, *, write: bool = True) -> None:
     """Refuse to go on in a folder whose images another plan drew. More rounds, seeds, prompts or variants are fine."""
 
     now = {"options": plan["options"], "request": plan["request"], **{f"variant {name}": variant for name, variant in plan["variants"].items()}, **{f"prompt {entry['id']}": entry["prompt"] for entry in plan["prompts"]}}
@@ -112,7 +122,8 @@ def check_plan(plan: dict, out: Path) -> None:
     before = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if changed := [key for key, value in now.items() if before.get(key, value) != value]:
         raise SystemExit(f"{out} holds the results of another plan ({', '.join(changed)}): use a new folder")
-    path.write_text(json.dumps({**before, **now}, ensure_ascii=False, indent=1), encoding="utf-8")
+    if write:
+        path.write_text(json.dumps({**before, **now}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def read_rows(out: Path) -> list[dict]:
@@ -280,7 +291,9 @@ def _iter_checkpoint_files(search_dirs: list[Path]) -> list[tuple[Path, str]]:
                 full_path = Path(current) / fname
                 if not full_path.is_file():
                     continue
-                resolved = full_path.resolve()
+                # Keep a linked shard's original directory so we find the same
+                # index as the loader, including a Hugging Face snapshot.
+                resolved = full_path.absolute() if _shard_index(full_path) else full_path.resolve()
                 if resolved in seen_files:
                     continue
                 seen_files.add(resolved)
@@ -306,30 +319,67 @@ def _model_hash(path: Path) -> str | None:
         return None
 
 
-def _hash_matches(path: Path, expected_hash: str) -> str | None:
-    full_sha = _sha256_file(path)
-    if full_sha.startswith(expected_hash):
-        return full_sha
-    if len(expected_hash) == 8 and _model_hash(path) == expected_hash:
-        return full_sha
-    return None
+def _shard_index(path: Path) -> Path | None:
+    # Match backend.nn.anima_diffusers.find_sharded_index without importing torch in the driver.
+    match = re.fullmatch(r"(.*)-\d{5}-of-\d{5}\.safetensors", path.name, re.I)
+    if match is None:
+        return None
+    stem = match.group(1)
+    names = (f"{stem}.index.json", f"{stem}.safetensors.index.json", "model.safetensors.index.json", "diffusion_pytorch_model.safetensors.index.json")
+    return next((path.with_name(name) for name in names if path.with_name(name).is_file()), None)
+
+
+def _checkpoint_parts(path: Path) -> list[Path]:
+    """Files contributing to this load, including indexed shards reached through symlinks."""
+    if path.is_dir():
+        parts = set()
+        seen = set()
+        for current, dirs, files in os.walk(path, followlinks=True):
+            folder = Path(current)
+            key = folder.resolve()
+            if key in seen:
+                dirs.clear()
+                continue
+            seen.add(key)
+            dirs.sort()
+            parts.update(folder / name for name in files if (folder / name).is_file())
+        return sorted(parts, key=lambda item: item.relative_to(path).as_posix())
+
+    index = _shard_index(path)
+    if index is None:
+        return [path]
+    try:
+        weights = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+        if not isinstance(weights, dict) or not weights:
+            raise ValueError("missing weight map")
+        parts = {path, index}
+        for shard in set(weights.values()):
+            relative = Path(shard)
+            if relative.anchor or ".." in relative.parts or not (index.parent / relative).is_file():
+                raise ValueError(f"invalid or missing shard {shard!r}")
+            parts.add(index.parent / relative)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise SystemExit(f"Cannot fingerprint checkpoint index {index}: {exc}") from exc
+    return sorted(parts, key=lambda item: item.relative_to(index.parent).as_posix())
 
 
 def _checkpoint_size(path: Path) -> int:
-    return sum(item.stat().st_size for item in path.rglob("*") if item.is_file()) if path.is_dir() else path.stat().st_size
+    return sum(item.stat().st_size for item in _checkpoint_parts(path))
 
 
-def _directory_digest(folder: Path, expected_hash: str | None) -> str | None:
-    """The title hash identifies the primary file. Pin the remaining shards and config too."""
+def _checkpoint_digest(path: Path, expected_hash: str | None = None) -> str | None:
+    """Match the server hash on the selected file, but fingerprint the full manifest for resume."""
+    parts = _checkpoint_parts(path)
+    folder = path.is_dir()
     manifest = hashlib.sha256()
     matched = False
-    for item in sorted(folder.rglob("*"), key=lambda f: f.relative_to(folder).as_posix()):
-        if not item.is_file():
-            continue
+    for item in parts:
         sha = _sha256_file(item)
-        if item.suffix.lower() in _MODEL_EXTS:
+        if (folder and item.suffix.lower() in _MODEL_EXTS) or item == path:
             matched |= not expected_hash or sha.startswith(expected_hash) or (len(expected_hash) == 8 and _model_hash(item) == expected_hash)
-        manifest.update(json.dumps([item.relative_to(folder).as_posix(), sha]).encode("ascii"))
+        if not folder and len(parts) == 1:
+            return sha if matched else None
+        manifest.update(json.dumps([item.relative_to(path if folder else path.parent).as_posix(), sha]).encode("ascii"))
     return manifest.hexdigest() if matched else None
 
 
@@ -359,7 +409,7 @@ def _resolve_checkpoint_path(name: str, search_dirs: list[Path]) -> tuple[Path, 
     if not relative.parts or relative.anchor or ".." in relative.parts:
         return None
     folders = {(base / relative).resolve() for base in search_dirs if (base / relative).is_dir()}
-    directories = [(path, digest) for path in folders if (digest := _directory_digest(path, target_hash))]
+    directories = [(path, digest) for path in folders if (digest := _checkpoint_digest(path, target_hash))]
     if directories:
         return directories[0] if len(directories) == 1 else None
 
@@ -367,7 +417,8 @@ def _resolve_checkpoint_path(name: str, search_dirs: list[Path]) -> tuple[Path, 
     # (nor arbitrary absolute paths that happen to exist on this machine).
     exact_rel: list[Path] = []
     by_basename: list[Path] = []
-    for path, rel in _iter_checkpoint_files(search_dirs):
+    files = _iter_checkpoint_files(search_dirs)
+    for path, rel in files:
         rel_stem = os.path.splitext(rel)[0]
         model_name = os.path.splitext(rel.replace("/", "_"))[0]
         if target_norm in (rel, rel_stem, rel.replace("/", "_"), model_name):
@@ -375,24 +426,21 @@ def _resolve_checkpoint_path(name: str, search_dirs: list[Path]) -> tuple[Path, 
         elif target_norm in (Path(rel).name, Path(rel).stem):
             by_basename.append(path)
 
-    if target_hash is not None:
-        for tier in (exact_rel, by_basename):
-            matched: list[tuple[Path, str]] = []
-            for candidate in tier:
-                sha = _hash_matches(candidate, target_hash)
-                if sha is not None:
-                    matched.append((candidate, sha))
-            if len(matched) == 1:
-                return matched[0]
-            if len(matched) > 1:
-                return None
-        return None
-
+    if not exact_rel and not by_basename and not target_hash and re.fullmatch(r"(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{10}|[0-9a-fA-F]{64})", target_norm):
+        # CheckpointInfo registers the legacy, short and full model hashes.
+        target_hash = target_norm.lower()
+        # Filter on the selected file first. An unrelated broken index must
+        # not be opened, nor a full multi-shard manifest hashed for each part.
+        if len(target_hash) == 8:
+            exact_rel = [path for path, _ in files if _model_hash(path) == target_hash]
+        else:
+            exact_rel = [path for path, _ in files if _sha256_file(path).startswith(target_hash)]
     for tier in (exact_rel, by_basename):
-        if len(tier) == 1:
-            return tier[0], _sha256_file(tier[0])
-        if len(tier) > 1:
+        if not target_hash and len(tier) > 1:
             return None
+        matched = [(path, sha) for path in tier if (sha := _checkpoint_digest(path, target_hash))]
+        if matched:
+            return matched[0] if len(matched) == 1 else None
     return None
 
 
@@ -412,7 +460,8 @@ def _collect_checkpoints(plan: dict, repo_root: Path = ROOT) -> list[dict[str, A
             resolved = None
             if len(candidates) == 1:
                 path = candidates[0][0]
-                resolved = path, _sha256_file(path)
+                if digest := _checkpoint_digest(path):
+                    resolved = path, digest
         else:
             resolved = _resolve_checkpoint_path(effective, search_dirs)
         if resolved is not None:
@@ -913,9 +962,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--warmup-images must be >= 0")
     if not math.isfinite(options.warmup_seconds) or options.warmup_seconds < 0:
         parser.error("--warmup-seconds must be a finite number >= 0")
-    plan, out = load_plan(options.plan), options.out.resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    check_plan(plan, out)
+    plan, out = _read_plan(options.plan), options.out.resolve()
+    if not options.report:
+        out.mkdir(parents=True, exist_ok=True)
+    check_plan(plan, out, write=not options.report)
+    _apply_checkpoint_overrides(plan)
     if not options.report:
         Bench(
             plan,
