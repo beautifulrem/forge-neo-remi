@@ -91,9 +91,13 @@ export const MAX_METADATA_ENTRIES = 128
 /** A fresh upload is not yet in a form (its input stores the id after the whole batch). */
 const GRACE_MS = 10_000
 
-/** Collects every string value currently stored across all form stores (values are JSON). */
+/** Each uploader keeps its completed IDs until the caller can commit the whole batch. */
+const pendingBatches = new Set<Set<string>>()
+
+/** Collects IDs in pending uploads and string values across all form stores (values are JSON). */
 function referencedIds(): Set<string> {
   const refs = new Set<string>()
+  for (const batch of pendingBatches) for (const id of batch) refs.add(id)
   const collect = (value: unknown): void => {
     if (typeof value === "string") {
       refs.add(value)
@@ -176,10 +180,15 @@ export function releaseUpload(id: string, owner?: UploadInfo) {
 }
 
 export async function uploadFile(file: File, isCurrent?: () => boolean): Promise<UploadInfo> {
+  return uploadOne(file, isCurrent)
+}
+
+async function uploadOne(file: File, isCurrent?: () => boolean, batch?: Set<string>): Promise<UploadInfo> {
   const [result, hasAlpha] = await Promise.all([api.upload(file), detectFileAlpha(file)])
   if (isCurrent && !isCurrent()) return { id: result.id }
   const serverAlpha = (result as { has_alpha?: boolean; mode?: string }).has_alpha === true || (result as { mode?: string }).mode === "RGBA"
   const isImage = file.type.startsWith("image/")
+  batch?.add(result.id)
   const existing = useUploads.getState().byId[result.id]
   const refs = referencedIds()
   // The server deduplicates by content. Another caller can still be decoding this URL before its form stores the ID.
@@ -244,8 +253,10 @@ export function useUploader() {
   const upload = async (files: readonly File[]): Promise<UploadInfo[]> => {
     if (files.length === 0) return []
     setBusy((n) => n + 1)
+    const batch = new Set<string>()
+    pendingBatches.add(batch)
     try {
-      const settled = await Promise.allSettled(files.map((file) => uploadFile(file)))
+      const settled = await Promise.allSettled(files.map((file) => uploadOne(file, undefined, batch)))
       const failed = settled.filter((r) => r.status === "rejected")
       if (failed.length > 0) {
         const reason = (failed[0] as PromiseRejectedResult).reason
@@ -254,6 +265,11 @@ export function useUploader() {
       return settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []))
     } finally {
       setBusy((n) => n - 1)
+      // The awaiting widget writes IDs in a microtask. Release only this batch on the next turn.
+      setTimeout(() => {
+        pendingBatches.delete(batch)
+        sweep()
+      }, 0)
     }
   }
   return { upload, busy: busy > 0 }

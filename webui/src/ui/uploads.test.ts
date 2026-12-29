@@ -1,4 +1,4 @@
-import { renderHook } from "@testing-library/react"
+import { act, renderHook } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as toasts from "@/lib/toast"
 import { createFormStore } from "./form-store"
@@ -14,6 +14,7 @@ import {
   uploadCacheSize,
   uploadFile,
   useUploader,
+  useUploadInfo,
 } from "./uploads"
 
 let n = 0
@@ -165,6 +166,35 @@ describe("upload previews", () => {
     } finally {
       store.setState({ values: {} })
     }
+  })
+
+  it("keeps alpha and file names through the commit of a batch larger than the cache", async () => {
+    mockUploads()
+    let seq = 0
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ id: `rgba-${++seq}`, has_alpha: true }))
+    const store = createFormStore("uploads-batch", { persistDrafts: false })
+    const { result } = renderHook(() => useUploader())
+    const files = Array.from({ length: MAX_METADATA_ENTRIES + 1 }, image)
+    const ids: string[] = []
+    try {
+      await act(async () => {
+        const uploads = await result.current.upload(files)
+        ids.push(...uploads.map((item) => item.id))
+        store.setState({ values: { core: { list: ids } } })
+      })
+      await flush()
+      expect(ids).toHaveLength(files.length)
+      expect(ids.filter(previewUrlOf)).toHaveLength(MAX_PREVIEWS)
+      const first = renderHook(() => useUploadInfo(ids[0]))
+      expect(first.result.current).toMatchObject({ name: "a.png", hasAlpha: true })
+      expect(ids.every(hasUploadEntry)).toBe(true)
+      first.unmount()
+    } finally {
+      store.setState({ values: {} })
+      for (const id of ids) releaseUpload(id)
+      await flush()
+    }
+    expect(uploadCacheSize()).toBeLessThanOrEqual(MAX_METADATA_ENTRIES)
   })
 
   it("bounds unreferenced metadata entries while keeping referenced and live-preview entries", async () => {
