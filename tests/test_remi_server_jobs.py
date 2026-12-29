@@ -1622,6 +1622,7 @@ def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str]
 
     from modules import images as mod_images
     from modules import shared, txt2img
+    from modules.processing import OutputImageMeta
     from remi.core.job import job_state
     from remi.setting_values import setting
 
@@ -1629,6 +1630,7 @@ def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str]
     monkeypatch.setattr(shared, "state", state)
     out_dir.mkdir(parents=True, exist_ok=True)
     counter = [0]
+    group_counter = [0]
 
     def _run_txt2img(core, scripts, ctx):
         prompt = str(core.get("prompt", ""))
@@ -1645,6 +1647,9 @@ def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str]
 
             output_images: list[Image.Image] = []
             infotexts: list[str] = []
+            image_meta: list[OutputImageMeta] = []
+            group_counter[0] += 1
+            grid_group = group_counter[0]
 
             for n in range(n_iter):
                 if state.skipped:
@@ -1663,10 +1668,13 @@ def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str]
                         break
                     state.sampling_step = step + 1
 
-                # Mirror modules/processing.py:save_samples()
-                save_samples = bool(setting("samples_save", True)) and (bool(setting("save_incomplete_images", False)) or (not state.interrupted and not state.skipped))
+                # Mirror modules/processing.py:save_samples() and iteration_complete
+                iteration_complete = not state.interrupted and not state.skipped
+                save_samples = bool(setting("samples_save", True)) and (bool(setting("save_incomplete_images", False)) or iteration_complete)
                 for b in range(batch_size):
                     idx = n * batch_size + b
+                    group_counter[0] += 1
+                    sample_group = group_counter[0]
                     img = Image.new("RGB", (16, 16), ((idx * 40) % 256, 100, 150))
                     text = f"{prompt}\nSteps: {steps}, Seed: {idx}"
                     img.info["parameters"] = text
@@ -1677,6 +1685,9 @@ def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str]
                         img.already_saved_as = path
                     output_images.append(img)
                     infotexts.append(text)
+                    image_meta.append(
+                        OutputImageMeta(kind="sample", grid_group=grid_group, sample_group=sample_group, complete=iteration_complete, batch_size=batch_size, infotext=text)
+                    )
 
             index_of_first_image = 0
             grid_only_if_multiple = bool(setting("grid_only_if_multiple", True))
@@ -1687,6 +1698,10 @@ def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str]
                 grid.info["parameters"] = grid_text
                 output_images.insert(0, grid)
                 infotexts.insert(0, grid_text)
+                image_meta.insert(
+                    0,
+                    OutputImageMeta(kind="grid", grid_group=grid_group, sample_group=None, complete=True, batch_size=batch_size, infotext=grid_text),
+                )
                 index_of_first_image = 1
 
             return SimpleNamespace(
@@ -1697,6 +1712,7 @@ def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str]
                 batch_size=batch_size,
                 extra_images=[],
                 comments="",
+                image_meta=image_meta,
             )
 
     monkeypatch.setattr(txt2img, "run_txt2img", _run_txt2img)
@@ -1912,6 +1928,39 @@ def test_interrupt_after_current_preserves_completed_iteration(webui, tmp_path, 
         assert len(job["outputs"]) == 1
         assert [output.get("role") for output in job["outputs"]] == [None]
         assert job["outputs"][0]["infotext"] == "finish current\nSteps: 8, Seed: 0"
+
+
+def test_skip_only_with_samples_save_false_filters_skipped_iteration(webui, tmp_path, monkeypatch):
+    """Skip-only with samples_save=False drops the skipped iteration, rebuilds the
+    grid from the completed iterations, and preserves their exact infotexts."""
+
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", False)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+
+    started_order: list[str] = []
+    reached, resume = threading.Event(), threading.Event()
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, pause_at=("skip unsaved", 0, 1), reached=reached, resume=resume)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        s_id = _submit_batch(server, "skip unsaved", batch_count=3, steps=8)
+        assert reached.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{s_id}/skip").status_code == 204
+        resume.set()
+        assert server.services.queue.wait_idle()
+
+        job_s = server.client.get(f"/api/v2/jobs/{s_id}").json()
+        assert job_s["status"] == COMPLETED
+        assert len(job_s["outputs"]) == 3
+        assert [output.get("role") for output in job_s["outputs"]] == ["grid", None, None]
+        assert [output["infotext"] for output in job_s["outputs"]] == [
+            "skip unsaved\nSteps: 8, Seed: 1",
+            "skip unsaved\nSteps: 8, Seed: 1",
+            "skip unsaved\nSteps: 8, Seed: 2",
+        ]
 
 
 # endregion

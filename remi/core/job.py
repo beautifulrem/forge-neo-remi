@@ -48,7 +48,7 @@ def job_state(job: JobContext) -> Generator[None, None, None]:
     from modules import progress, shared
 
     id_task = job.id_task or None
-    state = shared.state
+    state: Any = shared.state
     state.begin(job=job.id_task or "(remi)")
     progress.start_task(id_task)
     orig_skip = getattr(state, "skip", None)
@@ -72,7 +72,7 @@ def job_state(job: JobContext) -> Generator[None, None, None]:
     finally:
         job.interrupted = job.interrupted or bool(state.interrupted)
         job.skipped = job.skipped or bool(state.skipped)
-        if wrapped_skip:
+        if wrapped_skip and orig_skip is not None:
             if has_instance_skip:
                 state.skip = orig_skip
             else:

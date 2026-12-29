@@ -194,15 +194,20 @@ def process_batch(p: StableDiffusionProcessingImg2Img, input, output_dir, inpain
 
             if not discard_further_results and proc:
                 if batch_results:
+                    batch_results.image_meta = processing.ensure_image_meta(batch_results)
                     batch_results.images.extend(proc.images)
                     batch_results.infotexts.extend(proc.infotexts)
+                    batch_results.image_meta.extend(processing.ensure_image_meta(proc))
                 else:
                     batch_results = proc
 
                 if 0 <= shared.opts.img2img_batch_show_results_limit < len(batch_results.images):
                     discard_further_results = True
-                    batch_results.images = batch_results.images[: int(shared.opts.img2img_batch_show_results_limit)]
-                    batch_results.infotexts = batch_results.infotexts[: int(shared.opts.img2img_batch_show_results_limit)]
+                    limit = int(shared.opts.img2img_batch_show_results_limit)
+                    batch_results.images = batch_results.images[:limit]
+                    batch_results.infotexts = batch_results.infotexts[:limit]
+                    if getattr(batch_results, "image_meta", None):
+                        batch_results.image_meta = batch_results.image_meta[:limit]
         finally:
             for handle in owned_images:
                 try:
