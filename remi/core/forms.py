@@ -421,11 +421,7 @@ def _img2img_image() -> ui.Node:
 
     hide_dirs = bool(shared.cmd_opts.hide_ui_dir_config)
     not_batch = ui.param("mode", ne="Batch")
-    directory_help = (
-        "Process images in a directory on the same machine where the server is running.\n"
-        "Use an empty output directory to save pictures normally instead of writing to the output directory.\n"
-        "Add inpaint batch mask directory to enable inpaint batch processing."
-    )
+    directory_help = "Process images in a directory on the same machine where the server is running.\nUse an empty output directory to save pictures normally instead of writing to the output directory.\nAdd inpaint batch mask directory to enable inpaint batch processing."
     # a node of its own: appended to the help, the paragraph was a key no catalog has
     hidden_note = [ui.Markdown("Disabled when launched with --hide-ui-dir-config.")] if hide_dirs else []
     batch = ui.Tab(
@@ -655,11 +651,7 @@ def check_core(tab: str, values: Mapping[str, Any]) -> list[ui.ParamError]:
     refused = set()
     if getattr(shared.cmd_opts, "hide_ui_dir_config", False):
         refused = {name for name, when in SERVER_PATH_INPUTS.get(tab, ()) if ui.evaluate(when, values)}
-    errors = [ui.ParamError(SERVER_PATHS_REFUSED, owner="core", param=name) for name in sorted(refused)] + [
-        ui.ParamError(message, owner="core", param=name)
-        for name, message, when in REQUIRED_INPUTS.get(tab, ())
-        if name not in refused and ui.evaluate(when, values) and _empty(values.get(name))
-    ]
+    errors = [ui.ParamError(SERVER_PATHS_REFUSED, owner="core", param=name) for name in sorted(refused)] + [ui.ParamError(message, owner="core", param=name) for name, message, when in REQUIRED_INPUTS.get(tab, ()) if name not in refused and ui.evaluate(when, values) and _empty(values.get(name))]
     if tab == "extras" and "video_input" not in refused and ui.evaluate(ui.param("mode", eq="Single Video"), values):
         errors += _video_clip_errors(values.get("video_input"))
     return errors

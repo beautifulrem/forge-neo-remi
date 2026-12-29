@@ -152,16 +152,7 @@ def test_the_tool_and_the_doc_list_the_same_diverged_files():
 def _synthetic_doc(forked_paths: list[str], diverged_rows: list[tuple[str, str, str]]) -> str:
     fork_lines = "\n".join(f"| `{p}` | remi fork | none |" for p in forked_paths)
     div_lines = "\n".join(f"| `{p}` | {summary} | `{test}` |" for p, summary, test in diverged_rows)
-    return (
-        "# Absorbing Forge Neo updates\n\n"
-        "### 1.1 Built-ins whose processing Remi forked\n\n"
-        "| upstream file(s) | Remi's version | seams |\n|---|---|---|\n"
-        f"{fork_lines}\n\n"
-        "### 1.2 Upstream bugs Remi fixes (divergences)\n\n"
-        "| upstream file | Remi's fix | pinning test |\n|---|---|---|\n"
-        f"{div_lines}\n\n"
-        "## 2. Translating each kind of change\n"
-    )
+    return f"# Absorbing Forge Neo updates\n\n### 1.1 Built-ins whose processing Remi forked\n\n| upstream file(s) | Remi's version | seams |\n|---|---|---|\n{fork_lines}\n\n### 1.2 Upstream bugs Remi fixes (divergences)\n\n| upstream file | Remi's fix | pinning test |\n|---|---|---|\n{div_lines}\n\n## 2. Translating each kind of change\n"
 
 
 def _setup_synthetic_repo(

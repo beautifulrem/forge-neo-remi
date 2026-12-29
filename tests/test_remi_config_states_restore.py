@@ -234,16 +234,7 @@ def test_extensions_conftest_keeps_settings_isolated_after_argv_reset():
     import sys
 
     repo = Path(__file__).resolve().parents[1]
-    script = (
-        "import importlib.util, pathlib, sys; "
-        f"p = pathlib.Path({str(repo / 'extensions-builtin' / 'conftest.py')!r}); "
-        "spec = importlib.util.spec_from_file_location('ext_conftest', p); "
-        "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
-        "m._shared.prepare_imports(); "
-        "sys.argv = sys.argv[:1]; "
-        "from modules import shared_cmd_options; "
-        "print(shared_cmd_options.cmd_opts.ui_settings_file)"
-    )
+    script = f"import importlib.util, pathlib, sys; p = pathlib.Path({str(repo / 'extensions-builtin' / 'conftest.py')!r}); spec = importlib.util.spec_from_file_location('ext_conftest', p); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); m._shared.prepare_imports(); sys.argv = sys.argv[:1]; from modules import shared_cmd_options; print(shared_cmd_options.cmd_opts.ui_settings_file)"
     res = subprocess.run([sys.executable, "-c", script], cwd=repo, capture_output=True, text=True, check=True)
     settings_path = Path(res.stdout.strip().splitlines()[-1]).resolve()
     assert settings_path != (repo / "config.json").resolve()

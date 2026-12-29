@@ -300,13 +300,7 @@ def param_errors_in(source: str, names: Collection[str] | None = None) -> tuple[
     each message that is none of them. ``names`` limits the calls read (:func:`_message_index`)."""
 
     tree = ast.parse(source)
-    constants = {
-        target.id: node.value.value
-        for node in tree.body
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
+    constants = {target.id: node.value.value for node in tree.body if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str) for target in node.targets if isinstance(target, ast.Name)}
     texts: set[str] = set()
     unchecked: list[str] = []
     for node in ast.walk(tree):

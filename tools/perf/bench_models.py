@@ -904,11 +904,7 @@ def report(plan: dict, rows: list[dict]) -> str:
     walls = {name: statistics.median(row["wall"] for row in mine) for name, mine in found.items()}
     # Old data may lack telemetry. Neither a fallback nor an unverified baseline
     # is evidence of relative INT8 performance.
-    unverified = {
-        name
-        for name, mine in found.items()
-        if _variant_requests_int8(plan, name) and any(not row.get("int8_backend") for row in mine)
-    }
+    unverified = {name for name, mine in found.items() if _variant_requests_int8(plan, name) and any(not row.get("int8_backend") for row in mine)}
     unsupported = {name for name, mine in found.items() if any(row.get("quant_unsupported") or row.get("int8_backend") == "unsupported" for row in mine)}
     excluded = unverified | unsupported
     baseline = next(iter(found), None)

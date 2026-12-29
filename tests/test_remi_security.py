@@ -877,16 +877,7 @@ def test_read_info_from_image_handles_non_bytes_exif_user_comment(webui):
     from modules.images import read_info_from_image
 
     # TIFF type LONG (4), count 1, value 12345 on EXIF tag 0x9286 (UserComment)
-    tiff_long = (
-        b"II"
-        + struct.pack("<HI", 42, 8)
-        + struct.pack("<H", 1)
-        + struct.pack("<HHII", 0x8769, 4, 1, 26)
-        + struct.pack("<I", 0)
-        + struct.pack("<H", 1)
-        + struct.pack("<HHII", 0x9286, 4, 1, 12345)
-        + struct.pack("<I", 0)
-    )
+    tiff_long = b"II" + struct.pack("<HI", 42, 8) + struct.pack("<H", 1) + struct.pack("<HHII", 0x8769, 4, 1, 26) + struct.pack("<I", 0) + struct.pack("<H", 1) + struct.pack("<HHII", 0x9286, 4, 1, 12345) + struct.pack("<I", 0)
     buf = io.BytesIO()
     Image.new("RGB", (8, 8), (1, 2, 3)).save(buf, format="JPEG", exif=b"Exif\x00\x00" + tiff_long)
     with Image.open(io.BytesIO(buf.getvalue())) as image:
@@ -895,16 +886,7 @@ def test_read_info_from_image_handles_non_bytes_exif_user_comment(webui):
     assert isinstance(items, dict)
 
     # Non-UTF-8 bytes in UserComment without piexif encoding prefix falls back cleanly
-    tiff_bad_bytes = (
-        b"II"
-        + struct.pack("<HI", 42, 8)
-        + struct.pack("<H", 1)
-        + struct.pack("<HHII", 0x8769, 4, 1, 26)
-        + struct.pack("<I", 0)
-        + struct.pack("<H", 1)
-        + struct.pack("<HHII", 0x9286, 7, 4, 0x01FEFF00)
-        + struct.pack("<I", 0)
-    )
+    tiff_bad_bytes = b"II" + struct.pack("<HI", 42, 8) + struct.pack("<H", 1) + struct.pack("<HHII", 0x8769, 4, 1, 26) + struct.pack("<I", 0) + struct.pack("<H", 1) + struct.pack("<HHII", 0x9286, 7, 4, 0x01FEFF00) + struct.pack("<I", 0)
     buf2 = io.BytesIO()
     Image.new("RGB", (8, 8), (1, 2, 3)).save(buf2, format="JPEG", exif=b"Exif\x00\x00" + tiff_bad_bytes)
     with Image.open(io.BytesIO(buf2.getvalue())) as image2:
@@ -1086,11 +1068,7 @@ def test_redact_mapping_is_recursive_and_catches_camelcase_keys():
 def test_uploads_accept_case_insensitive_multipart_content_type(webui, tmp_path):
     """POST /api/v2/uploads accepts mixed-case Multipart/Form-Data and padded Content-Length."""
     boundary = "remicaseboundary"
-    body = (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n'.encode()
-        + png()
-        + f"\r\n--{boundary}--\r\n".encode()
-    )
+    body = f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n'.encode() + png() + f"\r\n--{boundary}--\r\n".encode()
     with server_app(tmp_path) as server:
         ok = server.client.post(
             "/api/v2/uploads",
@@ -1118,11 +1096,7 @@ def test_sdapi_url_fetcher_pins_resolved_public_ip_against_dns_rebinding(webui, 
 
     connected_to = []
     payload = png()
-    raw_http = (
-        b"HTTP/1.1 200 OK\r\n"
-        + f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
-        + payload
-    )
+    raw_http = b"HTTP/1.1 200 OK\r\n" + f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode() + payload
 
     class FakeSocket:
         def __init__(self, family, type_, proto=0):
@@ -1566,10 +1540,7 @@ def test_prompts_from_file_blocks_outpath_overrides_when_restricted(webui, optio
         p.is_api = is_api
         return p
 
-    payload_line = (
-        f"--prompt canary --outpath_samples {shlex.quote(str(canary_samples))} "
-        f"--outpath_grids {shlex.quote(str(canary_grids))} --do_not_save_samples false --do_not_save_grid false"
-    )
+    payload_line = f"--prompt canary --outpath_samples {shlex.quote(str(canary_samples))} --outpath_grids {shlex.quote(str(canary_grids))} --do_not_save_samples false --do_not_save_grid false"
     script_args = layout.values_to_args({"prompt_txt": payload_line})
 
     # Base unrestricted CLI flags

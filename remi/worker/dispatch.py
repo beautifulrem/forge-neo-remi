@@ -314,11 +314,7 @@ class QueueDispatch:
                             if not callable(fn) or fn(state.job_id):
                                 state.skip_requested.clear()
                     with self._lock:
-                        if (
-                            not state.cancel_requested.is_set()
-                            and not state.stop_generating_requested.is_set()
-                            and not state.skip_requested.is_set()
-                        ):
+                        if not state.cancel_requested.is_set() and not state.stop_generating_requested.is_set() and not state.skip_requested.is_set():
                             state.delivering = False
                             released = True
                             return

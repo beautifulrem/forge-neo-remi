@@ -1266,9 +1266,7 @@ def test_mlx_sidecar_skip_still_returns_409_and_stop_generating_falls_back_to_ca
     try:
         services.start()
         # 1) Through the queue API: skip raises 409; interrupt with interrupt_after_current falls back cleanly -> INTERRUPTED
-        job1 = services.queue.submit(
-            Submission("txt2img", {"prompt": "mlx", "width": 64, "height": 64}, {"sampler": {"steps": 4}}, meta={"mlx_model": "schnell"})
-        )[0]
+        job1 = services.queue.submit(Submission("txt2img", {"prompt": "mlx", "width": 64, "height": 64}, {"sampler": {"steps": 4}}, meta={"mlx_model": "schnell"}))[0]
         assert started.wait(10)
         with pytest.raises(JobError) as raised:
             services.queue.skip(job1.id)
@@ -1283,9 +1281,7 @@ def test_mlx_sidecar_skip_still_returns_409_and_stop_generating_falls_back_to_ca
 
         # 2) Direct dispatch stop_generating fallback cancels cleanly -> CANCELLED (never FAILED)
         started.clear()
-        job2 = services.queue.submit(
-            Submission("txt2img", {"prompt": "mlx2", "width": 64, "height": 64}, {"sampler": {"steps": 4}}, meta={"mlx_model": "schnell"})
-        )[0]
+        job2 = services.queue.submit(Submission("txt2img", {"prompt": "mlx2", "width": 64, "height": 64}, {"sampler": {"steps": 4}}, meta={"mlx_model": "schnell"}))[0]
         assert started.wait(10)
         assert services.queue.workers.stop_generating(job2.id) is True
         assert _wait_status(services, job2.id) == CANCELLED
@@ -1716,7 +1712,6 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
 
 
 # endregion
-
 
 
 def test_delivery_thread_hands_off_without_clearing_its_successor(monkeypatch):

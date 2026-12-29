@@ -366,11 +366,7 @@ class EmbeddingProvider:
     def list(self) -> Iterable[NetworkEntry]:
         db = embedding_database()
         roots = list(db.embedding_dirs)
-        return [
-            NetworkEntry("embeddings", name, embedding.filename, title=name, root=_root_for(embedding.filename, roots), hash=embedding.shorthash or None, prompt=embedding.name, arch=embedding_arch(embedding))
-            for name, embedding in list(db.word_embeddings.items())
-            if getattr(embedding, "filename", None)
-        ]
+        return [NetworkEntry("embeddings", name, embedding.filename, title=name, root=_root_for(embedding.filename, roots), hash=embedding.shorthash or None, prompt=embedding.name, arch=embedding_arch(embedding)) for name, embedding in list(db.word_embeddings.items()) if getattr(embedding, "filename", None)]
 
 
 class CheckpointProvider:
@@ -383,10 +379,7 @@ class CheckpointProvider:
         from modules import sd_models
 
         roots = [sd_models.model_path, *(_cmd_opts().ckpt_dirs or [])]
-        return [
-            NetworkEntry("checkpoints", info.name, info.filename, title=info.name_for_extra, root=_root_for(info.filename, roots), hash=info.shorthash, metadata=info.metadata, value=info.title)
-            for info in list(sd_models.checkpoints_list.values())
-        ]
+        return [NetworkEntry("checkpoints", info.name, info.filename, title=info.name_for_extra, root=_root_for(info.filename, roots), hash=info.shorthash, metadata=info.metadata, value=info.title) for info in list(sd_models.checkpoints_list.values())]
 
 
 def module_roots() -> dict[str, list[str]]:

@@ -68,6 +68,7 @@ jobs:
               - 'docs/**'
               - 'README.md'
               - 'README.zh-CN.md'
+              - 'CHANGELOG.md'
               - 'launch.py'
               - 'webui.py'
               - 'webui.sh'
@@ -84,6 +85,9 @@ jobs:
               - '.dockerignore'
               - '.github/dependabot.yml'
               - '.github/workflows/check.yml'
+              - '.github/workflows/release.yml'
+              - '.github/workflows/nightly.yml'
+              - '.github/workflows/windows.yml'
               - 'webui/package.json'
               - 'webui/pnpm-lock.yaml'
               - 'webui/vite.config.ts'
@@ -110,7 +114,7 @@ jobs:
               - '.github/workflows/check.yml'
 
   python:
-    name: Python (Gradio-free env, ruff, pytest + coverage, contracts, i18n)
+    name: Python (Gradio-free env, ruff, ty, pytest + coverage, contracts, i18n)
     needs: changes
     if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || inputs.ref || (needs.changes.result == 'success' && needs.changes.outputs.python == 'true')) }}
     runs-on: ubuntu-latest
@@ -143,14 +147,7 @@ jobs:
         env:
           PYTHON: .venv/bin/python
           REMI_CHECK_LOGS: ${{ runner.temp }}/remi-check
-        run: tools/check.sh --only env,ruff,pytest,contract,i18n:server
-
-      - name: Scoped typecheck (ty)
-        run: uvx ty check --extra-search-path modules_forge/packages --python .venv/bin/python --output-format concise tools/remote
-
-      - name: Advisory typecheck (ty:remi)
-        continue-on-error: true
-        run: uvx ty check --extra-search-path modules_forge/packages --python .venv/bin/python --output-format concise remi
+        run: tools/check.sh --only env,ruff,ty,pytest,contract,i18n:server --strict
 
       - name: Logs
         if: failure()
@@ -212,7 +209,7 @@ jobs:
           CI: "1"
           PYTHON: .venv/bin/python
           REMI_CHECK_LOGS: ${{ runner.temp }}/remi-check
-        run: tools/check.sh --only pnpm,i18n:spa,api-docs,perf
+        run: tools/check.sh --only pnpm,i18n:spa,api-docs,perf --strict
 
       - name: Logs
         if: failure()
@@ -285,7 +282,7 @@ jobs:
         env:
           CI: "1"
           REMI_CHECK_LOGS: ${{ runner.temp }}/remi-check
-        run: tools/check.sh --only e2e --e2e-shard ${{ matrix.shard }}/3
+        run: tools/check.sh --only e2e --e2e-shard ${{ matrix.shard }}/3 --strict
 
       - name: Logs and Playwright report
         if: failure()
@@ -298,3 +295,56 @@ jobs:
             ${{ runner.temp }}/remi-check
             webui/node_modules/.e2e-results
             webui/node_modules/.e2e-report
+
+  gate:
+    name: Check gate
+    needs: [changes, python, webui, webui-e2e]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify required jobs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CHANGES_PYTHON: ${{ needs.changes.outputs.python }}
+          CHANGES_WEBUI: ${{ needs.changes.outputs.webui }}
+          PYTHON_RESULT: ${{ needs.python.result }}
+          WEBUI_RESULT: ${{ needs.webui.result }}
+          WEBUI_E2E_RESULT: ${{ needs.webui-e2e.result }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ -n "$INPUT_REF" ]; then
+            require_python=true
+            require_webui=true
+            if [ "$CHANGES_RESULT" != "skipped" ] && [ "$CHANGES_RESULT" != "success" ]; then
+              echo "Unexpected changes result: $CHANGES_RESULT" >&2
+              exit 1
+            fi
+          else
+            if [ "$CHANGES_RESULT" != "success" ]; then
+              echo "Required job changes did not succeed: $CHANGES_RESULT" >&2
+              exit 1
+            fi
+            require_python="$CHANGES_PYTHON"
+            require_webui="$CHANGES_WEBUI"
+          fi
+
+          check_job() {
+            local name="$1" result="$2" required="$3"
+            if [ "$required" = "true" ]; then
+              if [ "$result" != "success" ]; then
+                echo "Required job $name did not succeed: $result" >&2
+                exit 1
+              fi
+            elif [ "$required" != "false" ]; then
+              echo "Missing or invalid changed-path output for $name" >&2
+              exit 1
+            elif [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Job $name failed or was cancelled: $result" >&2
+              exit 1
+            fi
+          }
+
+          check_job python "$PYTHON_RESULT" "$require_python"
+          check_job webui "$WEBUI_RESULT" "$require_webui"
+          check_job webui-e2e "$WEBUI_E2E_RESULT" "$require_webui"

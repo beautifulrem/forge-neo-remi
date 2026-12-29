@@ -302,7 +302,7 @@ class SubprocessWorker(_BaseWorker):
     ) -> None:
         if proc is None:
             return
-        with (stdin_lock if stdin_lock is not None else contextlib.nullcontext()), contextlib.suppress(Exception):
+        with stdin_lock if stdin_lock is not None else contextlib.nullcontext(), contextlib.suppress(Exception):
             if proc.stdin and not proc.stdin.closed:
                 proc.stdin.write(encode_message(WorkerMessage("shutdown")))
                 proc.stdin.flush()
@@ -318,7 +318,7 @@ class SubprocessWorker(_BaseWorker):
         else:
             close_outputs = not had_pipes
         pipes_to_close = (proc.stdin, proc.stdout, proc.stderr) if close_outputs else (proc.stdin,)
-        with (stdin_lock if stdin_lock is not None else contextlib.nullcontext()):
+        with stdin_lock if stdin_lock is not None else contextlib.nullcontext():
             for pipe in pipes_to_close:
                 if pipe is not None and not pipe.closed:
                     with contextlib.suppress(Exception):
@@ -781,15 +781,7 @@ def default_forge_handler(
         report = register_result_outputs(files, job.id, job.tab, result)
         # the cancel/stop signal wins over the storage report, as it does in the queue
         stopped = stop_generating_event is not None and stop_generating_event.is_set()
-        status = (
-            "cancelled"
-            if (cancel_event.is_set() or ctx.interrupted)
-            else "interrupted"
-            if stopped
-            else "failed"
-            if report.error is not None
-            else "completed"
-        )
+        status = "cancelled" if (cancel_event.is_set() or ctx.interrupted) else "interrupted" if stopped else "failed" if report.error is not None else "completed"
         warnings = report.notes()
         for note in [*collected, *(result.warnings or [])]:
             if note not in warnings and len(warnings) < MAX_WARNINGS:

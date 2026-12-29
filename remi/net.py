@@ -269,10 +269,7 @@ def check_public_https_url(
         if resolve_fn is not None:
             addresses = list(resolve_fn(host))
         else:
-            addresses = [
-                ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
-                for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-            ]
+            addresses = [ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]) for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
     except (OSError, ValueError) as exc:
         return f"cannot resolve {host}: {exc}", None
     if not addresses:

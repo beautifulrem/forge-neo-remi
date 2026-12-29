@@ -275,9 +275,7 @@ def test_legacy_workflow_advice_only_dit_wraps_into_structured_advice():
         model_type_name="LegacyAdviceModel",
         engine_label="LegacyAdvice",
         workflow_advice=lambda p: ["Legacy string hint"] if getattr(p, "flag", False) else [],
-        form_advice=lambda preset, tab, values, opts=None: [
-            AdviceItem(code="legacy.form", severity="info", message="Form hint", patch={"cfg_scale": {"value": 2.0}})
-        ],
+        form_advice=lambda preset, tab, values, opts=None: [AdviceItem(code="legacy.form", severity="info", message="Form hint", patch={"cfg_scale": {"value": 2.0}})],
     )
     register_dit_capability(cap)
     try:
@@ -401,11 +399,7 @@ def test_all_anima_builtin_scripts_declare_anima_hooks_capability():
 
     for rel_path in ANIMA_SCRIPT_FILES:
         mod = harness.load_script(REPO / rel_path, f"cap_check_{Path(rel_path).stem}")
-        found_classes = [
-            obj
-            for obj in vars(mod).values()
-            if isinstance(obj, type) and issubclass(obj, scripts.Script) and obj is not scripts.Script
-        ]
+        found_classes = [obj for obj in vars(mod).values() if isinstance(obj, type) and issubclass(obj, scripts.Script) and obj is not scripts.Script]
         assert found_classes, f"no Script subclass in {rel_path}"
         for cls in found_classes:
             assert getattr(cls, "requires_capabilities", ()) == ("anima_hooks",), f"{rel_path}:{cls.__name__}"
@@ -815,4 +809,3 @@ def test_capability_summary_for_preset_has_no_zimage_specific_branches():
 
     source = inspect.getsource(capability_summary_for_preset)
     assert "zimage" not in source.lower()
-

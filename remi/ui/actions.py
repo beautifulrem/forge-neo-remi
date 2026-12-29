@@ -348,7 +348,7 @@ def _check_special_patch_entry(key: str, entry: Any) -> Any:
     if key == "__refresh__":
         keys = entry.get("keys")
         if not isinstance(keys, list | tuple) or not all(isinstance(k, str) and k for k in keys):
-            raise SchemaError("__refresh__ takes {\"keys\": [name, ...]}")
+            raise SchemaError('__refresh__ takes {"keys": [name, ...]}')
         return {"keys": list(keys)}
     return dict(entry)
 

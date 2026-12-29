@@ -243,18 +243,14 @@ def _build_processed(
         grid_img, grid_text = grid
         images.append(grid_img)
         infotexts.append(grid_text)
-        image_meta.append(
-            OutputImageMeta(kind="grid", grid_group=grid_group, sample_group=None, complete=True, batch_size=batch_size, infotext=grid_text)
-        )
+        image_meta.append(OutputImageMeta(kind="grid", grid_group=grid_group, sample_group=None, complete=True, batch_size=batch_size, infotext=grid_text))
         index_of_first_image = 1
 
     for img, kind, text, complete, sample_group in entries:
         images.append(img)
         if kind == "sample":
             infotexts.append(text)
-        image_meta.append(
-            OutputImageMeta(kind=kind, grid_group=grid_group, sample_group=sample_group, complete=complete, batch_size=batch_size, infotext=text)
-        )
+        image_meta.append(OutputImageMeta(kind=kind, grid_group=grid_group, sample_group=sample_group, complete=complete, batch_size=batch_size, infotext=text))
 
     return SimpleNamespace(
         images=images,
@@ -1239,10 +1235,7 @@ def test_prompt_file_preserves_completion_of_each_line(webui, monkeypatch):
     p = _fake_p(batch_size=1)
     a = image_with_infotext("first", (200, 1, 1))
     b = image_with_infotext("second", (1, 1, 200))
-    runs = iter(
-        Processed(p, [img], infotexts=[text], image_meta=[OutputImageMeta("sample", i, i, complete=ok, image=img, infotext=text)])
-        for i, (img, text, ok) in enumerate([(a, "first", True), (b, "second", False)])
-    )
+    runs = iter(Processed(p, [img], infotexts=[text], image_meta=[OutputImageMeta("sample", i, i, complete=ok, image=img, infotext=text)]) for i, (img, text, ok) in enumerate([(a, "first", True), (b, "second", False)]))
     monkeypatch.setattr(prompts, "process_images", lambda _: next(runs))
     processed = prompts.PromptsFromTexts().run(p, False, False, "start", "first\nsecond")
     result = runner._from_processed(processed)

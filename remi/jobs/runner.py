@@ -42,6 +42,7 @@ class JobResult:
 
 Executor = Callable[[Job, JobContext], JobResult]
 
+
 def run_job(job: Job, ctx: JobContext) -> JobResult:
     """Generate ``job`` with the WebUI's processing (txt2img, img2img or
     extras); raises ``remi.ui.ValidationError`` for bad values."""
@@ -178,10 +179,7 @@ def _align_image_meta(main: list[Any], raw_meta: list[Any]) -> list[Any | None]:
     if not raw_meta:
         return [None] * len(main)
 
-    if len(raw_meta) == len(main) and all(
-        getattr(meta, "image", None) is None or getattr(meta, "image", None) is img
-        for meta, img in zip(raw_meta, main, strict=True)
-    ):
+    if len(raw_meta) == len(main) and all(getattr(meta, "image", None) is None or getattr(meta, "image", None) is img for meta, img in zip(raw_meta, main, strict=True)):
         return list(raw_meta)
 
     by_identity: dict[int, list[Any]] = {}
@@ -208,11 +206,7 @@ def _filter_incomplete(
     """Drop unfinished sample groups when ``save_incomplete_images`` is false,
     and rebuild or omit any stale upstream grid whose group lost samples."""
 
-    unfinished_groups = {
-        item.meta.sample_group
-        for item in items
-        if item.meta is not None and item.meta.kind != "grid" and item.meta.sample_group is not None and not item.meta.complete
-    }
+    unfinished_groups = {item.meta.sample_group for item in items if item.meta is not None and item.meta.kind != "grid" and item.meta.sample_group is not None and not item.meta.complete}
 
     def _is_unfinished(item: _ResultItem) -> bool:
         meta = item.meta

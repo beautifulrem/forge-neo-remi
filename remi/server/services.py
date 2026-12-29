@@ -31,7 +31,6 @@ from remi.worker.subprocess_worker import SubprocessWorker
 log = logging.getLogger(__name__)
 
 
-
 GPU_REQUESTS = 4
 """Requests (GPU actions, a local prompt upsampler) that may run or wait behind the
 generation at once: each waits in one of the server's worker threads, which every

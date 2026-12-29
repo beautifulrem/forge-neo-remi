@@ -54,6 +54,7 @@ PRECOMPRESSED = (("br", ".br"), ("gzip", ".gz"))
 """content codings of the build's precompressed copies, preferred first"""
 PACKED_SUFFIXES = tuple(suffix for _coding, suffix in PRECOMPRESSED)
 
+
 def html_page(body: bytes | str, status: int = 200, *, no_store: bool = False) -> HTMLResponse:
     raw = body.encode() if isinstance(body, str) else body
     headers = {**html_headers(raw), "Cache-Control": "no-store"} if no_store else html_headers(raw)
@@ -61,15 +62,7 @@ def html_page(body: bytes | str, status: int = 200, *, no_store: bool = False) -
 
 
 def not_built_html(title: str, heading: str, lead: str, footer_html: str) -> bytes:
-    return (
-        f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>{html.escape(title)}</title>"
-        "<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.5}"
-        "code{background:#8882;padding:.1em .3em;border-radius:.25em}</style></head>"
-        f"<body><h1>{html.escape(heading)}</h1><p>{html.escape(lead)}</p>"
-        "<pre><code>cd webui\npnpm install --frozen-lockfile\npnpm build</code></pre>"
-        f"<p>{footer_html}</p></body></html>"
-    ).encode()
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title><style>body{{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.5}}code{{background:#8882;padding:.1em .3em;border-radius:.25em}}</style></head><body><h1>{html.escape(heading)}</h1><p>{html.escape(lead)}</p><pre><code>cd webui\npnpm install --frozen-lockfile\npnpm build</code></pre><p>{footer_html}</p></body></html>').encode()
 
 
 NOT_BUILT = not_built_html(

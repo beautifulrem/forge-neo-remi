@@ -960,11 +960,7 @@ def _read_states(folder: str) -> list[dict[str, Any]]:
         names = sorted(os.listdir(folder))
     except OSError:
         return []
-    return [
-        state
-        for name in names
-        if name.endswith(".json") and (state := _read_state_file(os.path.join(folder, name))) is not None
-    ]
+    return [state for name in names if name.endswith(".json") and (state := _read_state_file(os.path.join(folder, name))) is not None]
 
 
 def _load_states() -> dict[str, dict[str, Any]]:

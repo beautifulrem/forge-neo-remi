@@ -101,7 +101,7 @@ async def check_updates(body: m.ExtensionCheckRequest | None = None) -> dict[str
     "/extensions/{name}/check",
     response_model=m.ExtensionInfo,
     responses=ERRORS,
-    summary="Check one extension for updates (clients check one at a time to show progress; a failed fetch is the status \"unknown (remote error)\")",
+    summary='Check one extension for updates (clients check one at a time to show progress; a failed fetch is the status "unknown (remote error)")',
 )
 async def check_one(name: str) -> dict[str, Any]:
     def _run() -> dict[str, Any]:

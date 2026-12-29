@@ -12,7 +12,7 @@
 #
 # Steps: a Gradio-free Python - ruff (Remi code strict, test suites, the built-in extensions'
 # scripts and libraries, the upstream-origin runtime, the whole tree for syntax errors and
-# Gradio imports) - pytest for
+# Gradio imports, and ruff format --check on Remi-owned Python) - ty (tools/remote and remi) - pytest for
 # tests/ (with a coverage floor for remi/) and for every extensions-builtin/*/tests directory
 # together (pytest:extensions), then a coverage floor for each Remi file outside remi/ over all of them - OpenAPI,
 # /sdapi/v1 (against Forge Neo's; skipped, with the reason, when a shallow clone cannot fetch the
@@ -34,7 +34,8 @@
 # Python: $PYTHON, else venv/ or .venv/ in the repo, else python3 - the first one with
 # requirements.txt and requirements-dev.txt (pytest, pytest-cov, pytest-xdist) installed, preferring one
 # without Gradio (env:gradio-free fails when the chosen one can import Gradio: the WebUI
-# must start without it). Ruff is taken from that environment, then PATH, then `uvx ruff`.
+# must start without it). Ruff and ty must match requirements-dev.txt in the Python environment
+# or on PATH. Otherwise use `uvx <tool>==<pinned version>`.
 # COMMANDLINE_ARGS is unset for every step (modules.paths_internal would add it to the WebUI's
 # command line). Logs: $REMI_CHECK_LOGS (default a temporary directory, printed at the end). The
 # real-model smoke test is separate: tools/smoke_real.py.
@@ -111,19 +112,67 @@ py() {
 }
 
 RUFF=(ruff)
+TY=(ty)
 LEGACY_DEFAULT="$(cd "$ROOT/.." && pwd)/remi-gradio-env/bin/python"
 LEGACY_PY=""
 LOGS="${REMI_CHECK_LOGS:-}"
 
+pinned_dev_version() {
+  local pkg="$1" req="$ROOT/requirements-dev.txt"
+  [ -f "$req" ] || return 1
+  awk -v pkg="$pkg" '
+    {
+      line = $0
+      sub(/[[:space:]]*#.*/, "", line)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+      # Match the complete distribution name, including declarations without a pin.
+      if (tolower(line) !~ ("^" pkg "([^[:alnum:]_.-]|$)")) next
+      if (tolower(line) !~ ("^" pkg "[[:space:]]*==")) {
+        invalid = 1
+        next
+      }
+      sub(/^[^=]+==[[:space:]]*/, "", line)
+      if (line !~ /^[0-9][[:alnum:]_.!+-]*$/ || (pin != "" && pin != line)) invalid = 1
+      pin = line
+    }
+    END {
+      if (invalid || pin == "") exit 1
+      print pin
+    }
+  ' "$req"
+}
+
+dev_tool_matches() {
+  local pin="$1" version
+  shift
+  version="$("$@" --version 2>/dev/null | awk '{print $2; exit}')" || return 1
+  [ "$version" = "$pin" ]
+}
+
+missing_dev_pin() {
+  echo "Expected an unambiguous exact version pin for $1 in requirements-dev.txt" >&2
+  return 1
+}
+
+resolve_dev_tool() {
+  local tool="$1" pin
+  if ! pin="$(pinned_dev_version "$tool")"; then
+    DEV_TOOL=(missing_dev_pin "$tool")
+  elif [ -n "$PY" ] && dev_tool_matches "$pin" "$PY" -m "$tool"; then
+    DEV_TOOL=("$PY" -m "$tool")
+  elif command -v "$tool" >/dev/null 2>&1 && dev_tool_matches "$pin" "$tool"; then
+    DEV_TOOL=("$tool")
+  else
+    DEV_TOOL=(uvx "$tool==$pin")
+  fi
+}
+
 if [ "$LIST" != 1 ]; then
   PY="$(pick_python)"
-  if [ -n "$PY" ] && "$PY" -m ruff --version >/dev/null 2>&1; then
-    RUFF=("$PY" -m ruff)
-  elif command -v ruff >/dev/null 2>&1; then
-    RUFF=(ruff)
-  else
-    RUFF=(uvx ruff)
-  fi
+  resolve_dev_tool ruff
+  RUFF=("${DEV_TOOL[@]}")
+  resolve_dev_tool ty
+  TY=("${DEV_TOOL[@]}")
 
   # The legacy ui() recorder's Gradio 4.40 interpreter (tools/legacy_ui_env.sh's default location).
   if [ -n "${REMI_LEGACY_PYTHON:-}" ]; then
@@ -236,6 +285,17 @@ step ruff:extensions "${RUFF[@]}" check extensions-builtin/*/scripts extensions-
 # The upstream-origin runtime Remi edits (legacy rules); modules_forge/packages is vendored as is.
 step ruff:core "${RUFF[@]}" check modules modules_forge backend scripts launch.py webui.py --extend-exclude modules_forge/packages
 step ruff:syntax "${RUFF[@]}" check . --select E9,TID251 --output-format concise
+step ruff:format "${RUFF[@]}" format --check remi tools webui/tools docs tests/remi_*.py tests/test_remi_*.py modules/extra_networks_pages.py modules/redact.py
+
+run_ty() {
+  if [ -z "$PY" ]; then
+    echo "No Python with the WebUI requirements and pytest found: set PYTHON=/path/to/python" >&2
+    return 2
+  fi
+  "${TY[@]}" check --extra-search-path modules_forge/packages --python "$PY" --output-format concise "$@"
+}
+step ty:remote run_ty tools/remote
+step ty:remi run_ty remi
 
 # Coverage floors (tools/check_coverage.py): remi/ as a whole (the measured line coverage of
 # tests/, minus a small margin), and each Remi file outside remi/ on its own (pyproject.toml's

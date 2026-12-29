@@ -34,16 +34,7 @@ def test_modules_images_imports_first(tmp_path):
 
 
 def test_scan_outputs_runs_first_in_a_process(tmp_path):
-    code = PRELUDE + (
-        "import os\n"
-        "from remi.files import FileStore\n"
-        "os.makedirs(os.path.join(tmp, 'outputs'))\n"
-        "store = FileStore(os.path.join(tmp, 'data'))\n"
-        "try:\n"
-        "    print(store.scan_outputs([os.path.join(tmp, 'outputs')]))\n"
-        "finally:\n"
-        "    store.close()\n"
-    )
+    code = PRELUDE + ("import os\nfrom remi.files import FileStore\nos.makedirs(os.path.join(tmp, 'outputs'))\nstore = FileStore(os.path.join(tmp, 'data'))\ntry:\n    print(store.scan_outputs([os.path.join(tmp, 'outputs')]))\nfinally:\n    store.close()\n")
     done = _fresh(code, tmp_path)
     assert done.returncode == 0, done.stderr[-3000:]
     assert done.stdout.strip().splitlines()[-1] == "0"

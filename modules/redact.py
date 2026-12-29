@@ -30,6 +30,7 @@ def _known_flags() -> tuple[str, ...]:
         return (*SECRET_FLAGS, *_OTHER_FLAGS)
     return tuple(option for action in parser._actions for option in action.option_strings if option.startswith("--"))
 
+
 SECRET_KEY_RE = re.compile(
     r"(?:^|[_.-]|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))"
     r"(?i:api_?keys?|keys?|tokens?|secrets?|passwords?|passwd|credentials?|auth)"

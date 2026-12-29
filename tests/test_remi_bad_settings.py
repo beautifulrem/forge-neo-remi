@@ -23,6 +23,8 @@ EXTREMES = [1e303, -1e303, 1e-9]
 
 def _id(value):
     return repr(value)[:12]
+
+
 # Read by upstream code on these routes (modules/scripts.py, scripts_postprocessing.py, infotext_utils.py),
 # which Remi does not change: a value of the wrong kind set while the server runs (an extension's assignment;
 # /sdapi/v1/options now refuses one) still breaks them until the next start repairs it

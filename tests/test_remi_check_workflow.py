@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -179,53 +180,12 @@ def test_webui_job_does_not_install_torch_or_full_backend_requirements():
     assert all("torch" not in pin.lower() for pin in resolved)
 
     checks_step = next(step for step in webui_steps if "tools/check.sh" in str(step.get("run", "")))
-    assert str(checks_step["run"]).strip() == "tools/check.sh --only pnpm,i18n:spa,api-docs,perf"
+    assert str(checks_step["run"]).strip() == "tools/check.sh --only pnpm,i18n:spa,api-docs,perf --strict"
     assert checks_step["env"]["PYTHON"] == ".venv/bin/python"
 
     upload_step = next(step for step in webui_steps if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
     assert upload_step["if"] == "failure()"
     assert upload_step["with"]["name"] == "webui-check-logs"
-
-
-def test_webui_e2e_job_shards_playwright_without_python_or_torch():
-    workflow = _load_workflow()
-    e2e_job = workflow["jobs"]["webui-e2e"]
-
-    assert e2e_job["runs-on"] == "ubuntu-latest"
-    strategy = e2e_job["strategy"]
-    assert strategy["fail-fast"] is False
-    assert strategy["matrix"]["shard"] == [1, 2, 3]
-
-    e2e_steps = e2e_job["steps"]
-    for step in e2e_steps:
-        run_cmd = str(step.get("run", ""))
-        uses = str(step.get("uses", ""))
-        assert "torch" not in run_cmd, run_cmd
-        assert "requirements.txt" not in run_cmd, run_cmd
-        assert "requirements-dev.txt" not in run_cmd, run_cmd
-        assert "uv venv" not in run_cmd, run_cmd
-        assert "uv pip install" not in run_cmd, run_cmd
-        assert not uses.startswith("astral-sh/setup-uv@"), step
-
-    node_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/setup-node@"))
-    assert node_step["with"]["cache"] == "pnpm"
-
-    cache_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/cache@"))
-    assert cache_step["with"]["path"] == "~/.cache/ms-playwright"
-
-    checks_step = next(step for step in e2e_steps if "tools/check.sh" in str(step.get("run", "")))
-    assert str(checks_step["run"]).strip() == "tools/check.sh --only e2e --e2e-shard ${{ matrix.shard }}/3"
-    assert checks_step["env"]["CI"] == "1"
-    assert "PYTHON" not in checks_step["env"]
-
-    upload_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
-    assert upload_step["if"] == "failure()"
-    assert upload_step["with"]["name"] == "webui-e2e-logs-shard-${{ matrix.shard }}"
-    assert upload_step["with"]["include-hidden-files"] is True
-    upload_path = str(upload_step["with"]["path"])
-    assert "remi-check" in upload_path
-    assert "webui/node_modules/.e2e-results" in upload_path
-    assert "webui/node_modules/.e2e-report" in upload_path
 
 
 def test_webui_python_pins_helper_cli_and_edge_cases(tmp_path: Path):
@@ -287,6 +247,47 @@ def test_webui_python_pins_helper_cli_and_edge_cases(tmp_path: Path):
         helper.resolve_pins(requirement_files=(req_main, req_conflict))
 
 
+def test_webui_e2e_job_shards_playwright_without_python_or_torch():
+    workflow = _load_workflow()
+    e2e_job = workflow["jobs"]["webui-e2e"]
+
+    assert e2e_job["runs-on"] == "ubuntu-latest"
+    strategy = e2e_job["strategy"]
+    assert strategy["fail-fast"] is False
+    assert strategy["matrix"]["shard"] == [1, 2, 3]
+
+    e2e_steps = e2e_job["steps"]
+    for step in e2e_steps:
+        run_cmd = str(step.get("run", ""))
+        uses = str(step.get("uses", ""))
+        assert "torch" not in run_cmd, run_cmd
+        assert "requirements.txt" not in run_cmd, run_cmd
+        assert "requirements-dev.txt" not in run_cmd, run_cmd
+        assert "uv venv" not in run_cmd, run_cmd
+        assert "uv pip install" not in run_cmd, run_cmd
+        assert not uses.startswith("astral-sh/setup-uv@"), step
+
+    node_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/setup-node@"))
+    assert node_step["with"]["cache"] == "pnpm"
+
+    cache_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/cache@"))
+    assert cache_step["with"]["path"] == "~/.cache/ms-playwright"
+
+    checks_step = next(step for step in e2e_steps if "tools/check.sh" in str(step.get("run", "")))
+    assert str(checks_step["run"]).strip() == "tools/check.sh --only e2e --e2e-shard ${{ matrix.shard }}/3 --strict"
+    assert checks_step["env"]["CI"] == "1"
+    assert "PYTHON" not in checks_step["env"]
+
+    upload_step = next(step for step in e2e_steps if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
+    assert upload_step["if"] == "failure()"
+    assert upload_step["with"]["name"] == "webui-e2e-logs-shard-${{ matrix.shard }}"
+    assert upload_step["with"]["include-hidden-files"] is True
+    upload_path = str(upload_step["with"]["path"])
+    assert "remi-check" in upload_path
+    assert "webui/node_modules/.e2e-results" in upload_path
+    assert "webui/node_modules/.e2e-report" in upload_path
+
+
 @pytest.mark.parametrize(
     ("rel_path", "expect_python", "expect_webui"),
     [
@@ -312,6 +313,11 @@ def test_webui_python_pins_helper_cli_and_edge_cases(tmp_path: Path):
         ("docs/remi-webui/api.md", True, False),
         ("docker/Dockerfile", True, False),
         ("README.md", True, False),
+        ("CHANGELOG.md", True, False),
+        ("pyrightconfig.json", True, False),
+        (".github/workflows/release.yml", True, False),
+        (".github/workflows/nightly.yml", True, False),
+        (".github/workflows/windows.yml", True, False),
         ("webui.sh", True, False),
         ("webui-user.sh", True, False),
         ("webui.bat", True, False),
@@ -367,3 +373,116 @@ def test_upstream_crlf_manifest_and_webui_licenses_match_python_filter():
     for rel_path in licenses:
         assert _matches_any(filters["python"], rel_path), rel_path
         assert _matches_any(filters["webui"], rel_path), rel_path
+
+
+def test_check_workflow_uses_strict_mode_pinned_ty_and_gate_job():
+    raw_text = WORKFLOW_PATH.read_text(encoding="utf-8")
+    workflow = _load_workflow()
+    jobs = workflow["jobs"]
+
+    assert "continue-on-error" not in raw_text
+    assert "uvx ty" not in raw_text
+
+    python_checks = next(step for step in jobs["python"]["steps"] if "tools/check.sh" in str(step.get("run", "")))
+    assert "--strict" in str(python_checks["run"])
+    assert "ty" in str(python_checks["run"])
+
+    webui_checks = next(step for step in jobs["webui"]["steps"] if "tools/check.sh" in str(step.get("run", "")))
+    assert "--strict" in str(webui_checks["run"])
+
+    e2e_checks = next(step for step in jobs["webui-e2e"]["steps"] if "tools/check.sh" in str(step.get("run", "")))
+    assert "--strict" in str(e2e_checks["run"])
+
+    gate = jobs["gate"]
+    assert gate["runs-on"] == "ubuntu-latest"
+    assert set(gate["needs"]) == {"changes", "python", "webui", "webui-e2e"}
+    assert "always()" in str(gate["if"])
+    gate_env = gate["steps"][0]["env"]
+    assert gate_env["WEBUI_E2E_RESULT"] == "${{ needs.webui-e2e.result }}"
+
+
+@pytest.mark.skipif(shutil.which("bash") is None or sys.platform == "win32", reason="gate step runs bash on ubuntu-latest")
+@pytest.mark.parametrize(
+    ("env_overrides", "expect_pass"),
+    [
+        # Expected passes and path skips
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "true", "CHANGES_WEBUI": "true", "PYTHON_RESULT": "success", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "success"}, True),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "true", "CHANGES_WEBUI": "false", "PYTHON_RESULT": "success", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, True),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "false", "CHANGES_WEBUI": "true", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "success"}, True),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "false", "CHANGES_WEBUI": "false", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, True),
+        ({"EVENT_NAME": "workflow_dispatch", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "", "PYTHON_RESULT": "success", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "success"}, True),
+        ({"EVENT_NAME": "workflow_call", "INPUT_REF": "deadbeef", "CHANGES_RESULT": "skipped", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "", "PYTHON_RESULT": "success", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "success"}, True),
+        # Failures (including sharded webui-e2e failure)
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "true", "CHANGES_WEBUI": "false", "PYTHON_RESULT": "failure", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "false", "CHANGES_WEBUI": "true", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "failure", "WEBUI_E2E_RESULT": "success"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "false", "CHANGES_WEBUI": "true", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "failure"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "failure", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, False),
+        # Cancellations
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "true", "CHANGES_WEBUI": "true", "PYTHON_RESULT": "cancelled", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "success"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "false", "CHANGES_WEBUI": "true", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "cancelled"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "cancelled", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, False),
+        # Required jobs unexpectedly skipped
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "true", "CHANGES_WEBUI": "false", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "false", "CHANGES_WEBUI": "true", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "success"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "false", "CHANGES_WEBUI": "true", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "workflow_dispatch", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "", "PYTHON_RESULT": "success", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "workflow_call", "INPUT_REF": "deadbeef", "CHANGES_RESULT": "skipped", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "success"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "false", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "false", "CHANGES_WEBUI": "unknown", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, False),
+    ],
+)
+def test_check_gate_evaluates_outcomes(env_overrides: dict[str, str], expect_pass: bool):
+    script = str(_load_workflow()["jobs"]["gate"]["steps"][0]["run"])
+    proc = subprocess.run(["bash", "-euo", "pipefail", "-c", script], env=env_overrides, capture_output=True, text=True, check=False)
+    assert (proc.returncode == 0) is expect_pass, f"env={env_overrides} rc={proc.returncode} stderr={proc.stderr!r}"
+
+
+@pytest.mark.skipif(shutil.which("bash") is None or sys.platform == "win32", reason="gate step runs bash on ubuntu-latest")
+@pytest.mark.parametrize(
+    ("env_overrides", "expect_pass"),
+    [
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_WINDOWS": "true", "WINDOWS_RESULT": "success"}, True),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_WINDOWS": "false", "WINDOWS_RESULT": "skipped"}, True),
+        ({"EVENT_NAME": "workflow_dispatch", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "success"}, True),
+        ({"EVENT_NAME": "workflow_call", "INPUT_REF": "deadbeef", "CHANGES_RESULT": "skipped", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "success"}, True),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_WINDOWS": "true", "WINDOWS_RESULT": "failure"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_WINDOWS": "true", "WINDOWS_RESULT": "cancelled"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "failure", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_WINDOWS": "true", "WINDOWS_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "workflow_dispatch", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "workflow_call", "INPUT_REF": "deadbeef", "CHANGES_RESULT": "skipped", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
+    ],
+)
+def test_windows_gate_evaluates_outcomes(env_overrides: dict[str, str], expect_pass: bool):
+    windows_path = ROOT / ".github" / "workflows" / "windows.yml"
+    script = str(yaml.safe_load(windows_path.read_text(encoding="utf-8"))["jobs"]["gate"]["steps"][0]["run"])
+    proc = subprocess.run(["bash", "-euo", "pipefail", "-c", script], env=env_overrides, capture_output=True, text=True, check=False)
+    assert (proc.returncode == 0) is expect_pass, f"env={env_overrides} rc={proc.returncode} stderr={proc.stderr!r}"
+
+
+def test_windows_workflow_uses_internal_path_filter_and_gate_job():
+    windows_path = ROOT / ".github" / "workflows" / "windows.yml"
+    raw_text = windows_path.read_text(encoding="utf-8")
+    workflow = yaml.safe_load(raw_text)
+    triggers = _triggers(workflow)
+
+    assert "paths" not in (triggers.get("push") or {})
+    assert "paths" not in (triggers.get("pull_request") or {})
+    assert workflow["permissions"] == {"contents": "read", "pull-requests": "read"}
+
+    uses = re.findall(r"uses: (\S+)", raw_text)
+    assert any(use == "dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d" for use in uses), uses
+
+    jobs = workflow["jobs"]
+    assert "!inputs.ref" in str(jobs["changes"]["if"])
+    assert "workflow_dispatch" in str(jobs["changes"]["if"])
+    assert jobs["windows"]["needs"] == "changes"
+    assert "needs.changes.outputs.windows == 'true'" in str(jobs["windows"]["if"])
+
+    gate = jobs["gate"]
+    assert gate["runs-on"] == "ubuntu-latest"
+    assert set(gate["needs"]) == {"changes", "windows"}
+    assert "always()" in str(gate["if"])

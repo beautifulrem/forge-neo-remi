@@ -808,4 +808,3 @@ def test_importer_hardening_cmyk_image_non_image_core_and_prompt_queue_item_erro
     )
     report = importer.prompt_queue(str(pq_path))
     assert report.errors == 1 and report.queued == 1
-

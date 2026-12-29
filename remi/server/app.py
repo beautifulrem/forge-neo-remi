@@ -241,12 +241,7 @@ def _clean_schema(node: Any, key: str | None = None) -> None:
     any_of = node.get("anyOf")
     if isinstance(any_of, list) and len(any_of) == 2 and {"type": "null"} in any_of:
         other = any_of[0] if any_of[1] == {"type": "null"} else any_of[1]
-        if (
-            isinstance(other, dict)
-            and isinstance(other.get("type"), str)
-            and not ({"$ref", "anyOf", "oneOf", "allOf", "enum", "const", "not"} & other.keys())
-            and not ((other.keys() - {"type"}) & node.keys())
-        ):
+        if isinstance(other, dict) and isinstance(other.get("type"), str) and not ({"$ref", "anyOf", "oneOf", "allOf", "enum", "const", "not"} & other.keys()) and not ((other.keys() - {"type"}) & node.keys()):
             del node["anyOf"]
             node["type"] = [other["type"], "null"]
             for ok, ov in other.items():

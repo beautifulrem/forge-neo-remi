@@ -320,7 +320,13 @@ class UnixLauncherTests(unittest.TestCase):
         self.env = dict(os.environ)
         for name in ("PYTHON", "VENV_DIR", "SKIP_VENV", "COMMANDLINE_ARGS", "SD_WEBUI_RESTARTING"):
             self.env.pop(name, None)
-        self.env.update(PATH=f"{self.bin}:/usr/bin:/bin", TASK_LAUNCH_LOG=str(self.log))
+        # Only the stubs should determine whether Python 3.13 and uv are available.
+        # A real interpreter on PATH would create a venv and run pip in the missing-Python cases.
+        for name in ("bash", "cat", "cp", "dirname", "mkdir"):
+            utility = shutil.which(name, path=os.defpath)
+            self.assertIsNotNone(utility, name)
+            (self.bin / name).symlink_to(utility)
+        self.env.update(PATH=str(self.bin), TASK_LAUNCH_LOG=str(self.log))
         self.python_stub = self.base / "python stub"
         self.write_executable(self.python_stub, '''#!/bin/bash
 echo "$0|$PWD|$*|${COMMANDLINE_ARGS:-}" >> "$TASK_LAUNCH_LOG"

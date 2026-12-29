@@ -58,6 +58,7 @@ jobs:
     needs: verify
     permissions:
       contents: read
+      pull-requests: read
     uses: ./.github/workflows/windows.yml
     with:
       ref: ${{ needs.verify.outputs.sha }}

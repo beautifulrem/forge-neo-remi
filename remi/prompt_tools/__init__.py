@@ -746,4 +746,3 @@ def _warm_up() -> None:
         tag_index()
     except Exception:
         log.exception("loading the tag list")
-

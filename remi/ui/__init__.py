@@ -71,6 +71,7 @@ def send_button(name: str, label: str, props: dict[str, object], **kwargs) -> Cu
 
     return Custom(name, "send-button", None, props={"label": label, **props}, label="", persist=False, submit=False, **kwargs)
 
+
 __all__ = [
     "MANIFEST_FILENAME",
     "REMI_API_VERSION",

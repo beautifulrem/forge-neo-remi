@@ -537,10 +537,7 @@ def test_legacy_imports(store, tmp_path):
     legacy = tmp_path / "tag_frequency.db"
     with closing(sqlite3.connect(legacy)) as db, db:  # closed after the commit (sqlite3's own `with` only commits)
         db.execute("CREATE TABLE tag_frequency (name TEXT, type INT, count_pos INT, count_neg INT, last_used TIMESTAMP)")
-        db.execute(
-            "INSERT INTO tag_frequency VALUES ('long_hair', 1, 7, 1, '2026-10-01 10:00:00'), ('mylora', 8, 2, 0, NULL), "
-            "('masterpiece', 2, 3, 0, NULL), ('hair/colors', 5, 1, 0, NULL), ('blonde hair', 4, 2, 0, NULL), ('bad', 1, 'x', 0, NULL), ('style', 11, 1, 0, NULL)"
-        )
+        db.execute("INSERT INTO tag_frequency VALUES ('long_hair', 1, 7, 1, '2026-10-01 10:00:00'), ('mylora', 8, 2, 0, NULL), ('masterpiece', 2, 3, 0, NULL), ('hair/colors', 5, 1, 0, NULL), ('blonde hair', 4, 2, 0, NULL), ('bad', 1, 'x', 0, NULL), ('style', 11, 1, 0, NULL)")
     assert store.import_tag_frequency(legacy) == 5 and store.import_tag_frequency(legacy) == 0
     assert store.uses(["long_hair"], "tag") == {"long_hair": 7} and store.uses(["mylora"], "lora") == {"mylora": 2}
     assert store.uses(["masterpiece"], "tag") == {"masterpiece": 3}  # extra tags count as tags
@@ -613,6 +610,7 @@ def test_legacy_import_is_all_or_nothing(store, tmp_path, monkeypatch):
 
 # endregion
 
+
 def test_old_dotted_setting_keys_are_migrated():
     from remi.prompt_tools.options import migrate_values
 
@@ -622,18 +620,64 @@ def test_old_dotted_setting_keys_are_migrated():
 
 
 LEGACY_TAC_SETTINGS = [
-    "tac_active", "tac_activeIn.img2img", "tac_activeIn.modelList", "tac_activeIn.modelListMode", "tac_activeIn.negativePrompts",
-    "tac_activeIn.thirdParty", "tac_activeIn.txt2img", "tac_alias.onlyShowAlias", "tac_alias.searchByAlias", "tac_alwaysSpaceAtEnd",
-    "tac_animaArtistPrefix", "tac_appendComma", "tac_appendSpace", "tac_chantFile", "tac_civitaiApiKey",
-    "tac_colormap", "tac_delayTime", "tac_escapeParentheses", "tac_extra.addMode", "tac_extra.extraFile",
-    "tac_forceRefreshEmbeddings", "tac_frequencyFunction", "tac_frequencyIncludeAlias", "tac_frequencyMaxAge", "tac_frequencyMinCount",
-    "tac_frequencyRecommendCap", "tac_frequencySort", "tac_includeEmbeddingsInNormalResults", "tac_keymap", "tac_maxResults",
-    "tac_modelKeywordCivitai", "tac_modelKeywordCompletion", "tac_modelKeywordLocation", "tac_modelSortOrder", "tac_refreshTempFiles",
-    "tac_replaceUnderscores", "tac_resultStepLength", "tac_showAllResults", "tac_showExtraNetworkPreviews", "tac_showWikiLinks",
-    "tac_skipWildcardRefresh", "tac_slidingPopup", "tac_sortWildcardResults", "tac_tagFile", "tac_translation.liveTranslation",
-    "tac_translation.oldFormat", "tac_translation.searchByTranslation", "tac_translation.translationFile", "tac_undersocreReplacementExclusionList", "tac_useEmbeddings",
-    "tac_useIndexedSearch", "tac_useLoraPrefixForLycos", "tac_useLoras", "tac_useLycos", "tac_useStyleVars",
-    "tac_useWildcards", "tac_wildcardCompletionMode", "tac_wildcardExclusionList",
+    "tac_active",
+    "tac_activeIn.img2img",
+    "tac_activeIn.modelList",
+    "tac_activeIn.modelListMode",
+    "tac_activeIn.negativePrompts",
+    "tac_activeIn.thirdParty",
+    "tac_activeIn.txt2img",
+    "tac_alias.onlyShowAlias",
+    "tac_alias.searchByAlias",
+    "tac_alwaysSpaceAtEnd",
+    "tac_animaArtistPrefix",
+    "tac_appendComma",
+    "tac_appendSpace",
+    "tac_chantFile",
+    "tac_civitaiApiKey",
+    "tac_colormap",
+    "tac_delayTime",
+    "tac_escapeParentheses",
+    "tac_extra.addMode",
+    "tac_extra.extraFile",
+    "tac_forceRefreshEmbeddings",
+    "tac_frequencyFunction",
+    "tac_frequencyIncludeAlias",
+    "tac_frequencyMaxAge",
+    "tac_frequencyMinCount",
+    "tac_frequencyRecommendCap",
+    "tac_frequencySort",
+    "tac_includeEmbeddingsInNormalResults",
+    "tac_keymap",
+    "tac_maxResults",
+    "tac_modelKeywordCivitai",
+    "tac_modelKeywordCompletion",
+    "tac_modelKeywordLocation",
+    "tac_modelSortOrder",
+    "tac_refreshTempFiles",
+    "tac_replaceUnderscores",
+    "tac_resultStepLength",
+    "tac_showAllResults",
+    "tac_showExtraNetworkPreviews",
+    "tac_showWikiLinks",
+    "tac_skipWildcardRefresh",
+    "tac_slidingPopup",
+    "tac_sortWildcardResults",
+    "tac_tagFile",
+    "tac_translation.liveTranslation",
+    "tac_translation.oldFormat",
+    "tac_translation.searchByTranslation",
+    "tac_translation.translationFile",
+    "tac_undersocreReplacementExclusionList",
+    "tac_useEmbeddings",
+    "tac_useIndexedSearch",
+    "tac_useLoraPrefixForLycos",
+    "tac_useLoras",
+    "tac_useLycos",
+    "tac_useStyleVars",
+    "tac_useWildcards",
+    "tac_wildcardCompletionMode",
+    "tac_wildcardExclusionList",
 ]
 """every setting the tag autocomplete extension registered before the port
 (``scripts/tag_autocomplete_helper.py`` at d23761c08: 58 keys)"""

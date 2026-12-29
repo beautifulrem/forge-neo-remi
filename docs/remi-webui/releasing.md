@@ -68,8 +68,8 @@ If a Nightly was missed (a cancelled run, a fixed failure), a maintainer republi
 The stores keep adding their own columns as they open (`JobStore._migrate`), and an older Remi ignores a column it does not know: such a change needs no new generation. Raise `DATA_GENERATION` and register a migration only for a change an older Remi would misread or break on (a renamed or removed column, a moved file, a changed JSON shape in a column, a different meaning of a setting):
 
 ```python
-def _to_3(root: Path) -> None:
-    ...  # must be safe to run twice: an interrupted start runs it again
+def _to_3(root: Path) -> None: ...  # must be safe to run twice: an interrupted start runs it again
+
 
 DATA_GENERATION = 3
 MIGRATIONS = {2: _to_2, 3: _to_3}

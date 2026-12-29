@@ -39,7 +39,6 @@ def schema_files(out: str) -> dict[str, str]:
         return {os.path.join(out, f"{tab}.json"): render(tab_schema(tab)) for tab in TABS}
 
 
-
 def _shown(path: str) -> str:
     """A path for the messages: relative to the repository, or whole when it is on another drive
     (Windows: relpath has no answer across drives)."""
@@ -47,6 +46,7 @@ def _shown(path: str) -> str:
         return os.path.relpath(path, ROOT)
     except ValueError:
         return os.path.abspath(path)
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

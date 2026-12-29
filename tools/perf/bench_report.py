@@ -26,9 +26,7 @@ def diagnose_smoke_real_parity_drift(repo_root: Path = ROOT) -> dict[str, Any]:
     fixture_path = repo_root / "tests" / "fixtures" / "parity" / "anima_turbo_txt2img_seed12345.json"
     fixture_meta = json.loads(fixture_path.read_text(encoding="utf-8")) if fixture_path.is_file() else {}
 
-    has_return_in_get_attn_precision = bool(
-        re.search(r"def get_attn_precision\([^)]*\).*?:\s+return\s+memory_management\.force_upcast_attention_dtype\(\)", attention_src, re.DOTALL)
-    )
+    has_return_in_get_attn_precision = bool(re.search(r"def get_attn_precision\([^)]*\).*?:\s+return\s+memory_management\.force_upcast_attention_dtype\(\)", attention_src, re.DOTALL))
     upcasts_fp16_on_macos = bool(re.search(r"macos_version\s*>=\s*\(14,\s*5\)", mem_src))
     mps_uses_basic_attention = "elif is_device_mps" not in mem_src and "ENABLE_PYTORCH_ATTENTION = True" in mem_src
     has_wan_strip_apply = "def strip_apply(" in wan_cache_src and "STRIP_ELEMS" in wan_cache_src
@@ -40,14 +38,7 @@ def diagnose_smoke_real_parity_drift(repo_root: Path = ROOT) -> dict[str, Any]:
                 "rank": "primary",
                 "commit": "b59500ed (merged 2026-11-18 in 469627494)",
                 "file": "backend/attention.py:get_attn_precision",
-                "mechanism": (
-                    "Before commit b59500ed, get_attn_precision() lacked a `return` statement and always returned None. "
-                    "On Apple Silicon MPS, ENABLE_PYTORCH_ATTENTION is False by default, so Anima DiT and Qwen3-0.6B run "
-                    "through attention_basic() in float16. On macOS >= 14.5, force_upcast_attention_dtype() maps "
-                    "{float16: float32}. Fixing the missing `return` activated fp16->fp32 upcast in Q@K^T and softmax "
-                    "across all Qwen3-0.6B and 28 Anima DiT attention layers; across 8 Euler flow steps this deterministic "
-                    "precision upgrade shifts pixels (mean ~8.37, max ~247) while staying bitwise deterministic run-to-run."
-                ),
+                "mechanism": ("Before commit b59500ed, get_attn_precision() lacked a `return` statement and always returned None. On Apple Silicon MPS, ENABLE_PYTORCH_ATTENTION is False by default, so Anima DiT and Qwen3-0.6B run through attention_basic() in float16. On macOS >= 14.5, force_upcast_attention_dtype() maps {float16: float32}. Fixing the missing `return` activated fp16->fp32 upcast in Q@K^T and softmax across all Qwen3-0.6B and 28 Anima DiT attention layers; across 8 Euler flow steps this deterministic precision upgrade shifts pixels (mean ~8.37, max ~247) while staying bitwise deterministic run-to-run."),
             }
         )
     if has_wan_strip_apply:
@@ -56,12 +47,7 @@ def diagnose_smoke_real_parity_drift(repo_root: Path = ROOT) -> dict[str, Any]:
                 "rank": "secondary",
                 "commit": "865255e6 (merged 2026-11-18 in 469627494, ComfyUI PR #17270)",
                 "file": "backend/nn/_wan_cache.py:strip_apply + backend/nn/wan_vae.py",
-                "mechanism": (
-                    "WanVAE (qwen_image_vae) switched residual/head convolutions to striped spatial tiling whenever "
-                    "x.numel() > STRIP_ELEMS (2^24 = 16.78M). Decoding 768x768 reaches 1*96*1*768*768 = 56.6M elements, "
-                    "triggering striped Conv3d evaluation whose floating-point reduction order differs slightly (~1-2 LSB) "
-                    "from full-frame evaluation."
-                ),
+                "mechanism": ("WanVAE (qwen_image_vae) switched residual/head convolutions to striped spatial tiling whenever x.numel() > STRIP_ELEMS (2^24 = 16.78M). Decoding 768x768 reaches 1*96*1*768*768 = 56.6M elements, triggering striped Conv3d evaluation whose floating-point reduction order differs slightly (~1-2 LSB) from full-frame evaluation."),
             }
         )
 
@@ -86,11 +72,7 @@ def diagnose_smoke_real_parity_drift(repo_root: Path = ROOT) -> dict[str, Any]:
             "wan_vae_striped_tiling_present": has_wan_strip_apply,
         },
         "root_causes": causes,
-        "recommended_action": (
-            "Commit b59500ed is an intentional numerical accuracy fix (preventing fp16 attention overflow on macOS >= 14.5). "
-            "Verify on an Apple Silicon host with Anima weights by toggling get_attn_precision(), then refresh "
-            "tests/fixtures/parity/anima_turbo_txt2img_seed12345.png and track perceptual parity (PSNR/SSIM) alongside strict bitwise parity."
-        ),
+        "recommended_action": ("Commit b59500ed is an intentional numerical accuracy fix (preventing fp16 attention overflow on macOS >= 14.5). Verify on an Apple Silicon host with Anima weights by toggling get_attn_precision(), then refresh tests/fixtures/parity/anima_turbo_txt2img_seed12345.png and track perceptual parity (PSNR/SSIM) alongside strict bitwise parity."),
     }
 
 
@@ -128,10 +110,7 @@ def _render_environment_section(reports: list[dict[str, Any]]) -> list[str]:
         backends.add(sys_info.get("backend"))
         if cfg.get("resolution"):
             resolutions.add(cfg["resolution"])
-        lines.append(
-            f"| **{label}** | `{mode}` | {backend} | `{sys_info.get('torch_version', '?')}` | "
-            f"{_fmt_num(sys_info.get('ram_total_mb'), '', 0)} | `{sys_info.get('git_revision') or 'n/a'}` |"
-        )
+        lines.append(f"| **{label}** | `{mode}` | {backend} | `{sys_info.get('torch_version', '?')}` | {_fmt_num(sys_info.get('ram_total_mb'), '', 0)} | `{sys_info.get('git_revision') or 'n/a'}` |")
     lines.append("")
     if len(backends) > 1 or len(resolutions) > 1:
         lines.append("> **Note:** Input reports span different hardware backends or resolutions; compare relative ratios carefully.")
@@ -157,12 +136,7 @@ def _render_inference_section(inf_rows: list[tuple[str, dict[str, Any]]]) -> lis
         life = suites.get("model_lifecycle") or {}
         ips = inf.get("it_per_s")
         delta = "baseline" if (base_ips is not None and ips == base_ips) else _pct_delta(ips, base_ips)
-        lines.append(
-            f"| **{label}** | {_fmt_num(life.get('cold_load_s'), '', 3)} | {_fmt_num(life.get('switch_s'), '', 3)} | "
-            f"{_fmt_num(inf.get('first_image_s'), '', 3)} | {_fmt_num(inf.get('steady_image_s'), '', 3)} | "
-            f"{_fmt_num(ips, '', 2)} | {_fmt_num(inf.get('ms_per_step_p95'), '', 2)} | "
-            f"{_fmt_num(inf.get('peak_device_mb'), '', 1)} | {_fmt_num(inf.get('peak_rss_mb'), '', 1)} | {delta} |"
-        )
+        lines.append(f"| **{label}** | {_fmt_num(life.get('cold_load_s'), '', 3)} | {_fmt_num(life.get('switch_s'), '', 3)} | {_fmt_num(inf.get('first_image_s'), '', 3)} | {_fmt_num(inf.get('steady_image_s'), '', 3)} | {_fmt_num(ips, '', 2)} | {_fmt_num(inf.get('ms_per_step_p95'), '', 2)} | {_fmt_num(inf.get('peak_device_mb'), '', 1)} | {_fmt_num(inf.get('peak_rss_mb'), '', 1)} | {delta} |")
     lines.append("")
     return lines
 
@@ -181,11 +155,7 @@ def _render_quantization_section(label: str, qsuite: dict[str, Any] | None) -> l
             lines.append(f"| `{fmt}` | `{row.get('status')}` | — | — | — | — | — | — | {row.get('reason', '')[:60]} |")
             continue
         mps_note = f"{row['mps_cache_hit_rate'] * 100:.0f}% / {row.get('mps_cache_speedup', 1.0):.2f}x" if "mps_cache_hit_rate" in row else "—"
-        lines.append(
-            f"| `{fmt}` | ok | {_fmt_num(row.get('storage_mb'), '', 3)} | {_fmt_num(row.get('compression_vs_bf16'), 'x', 2)} | "
-            f"{_fmt_num(row.get('ms_per_step_median'), '', 3)} | {_fmt_num(row.get('speedup_vs_bf16'), 'x', 2)} | "
-            f"{_fmt_num(row.get('rel_l2_error'), '', 5)} | {_fmt_num(row.get('psnr_db'), '', 2)} | {mps_note} |"
-        )
+        lines.append(f"| `{fmt}` | ok | {_fmt_num(row.get('storage_mb'), '', 3)} | {_fmt_num(row.get('compression_vs_bf16'), 'x', 2)} | {_fmt_num(row.get('ms_per_step_median'), '', 3)} | {_fmt_num(row.get('speedup_vs_bf16'), 'x', 2)} | {_fmt_num(row.get('rel_l2_error'), '', 5)} | {_fmt_num(row.get('psnr_db'), '', 2)} | {mps_note} |")
     lines.append("")
     return lines
 
@@ -195,34 +165,30 @@ def _render_optimizations_section(label: str, osuite: dict[str, Any] | None) -> 
         return []
     lines = [f"## 4. Attention & Acceleration Backends — `{label}`", ""]
     if osuite.get("attention"):
-        lines.extend([
-            "| Attention Backend | Status | Median (ms) | p95 (ms) | Speedup vs Basic | Max Abs Diff vs FP32 |",
-            "|---|---|---|---|---|---|",
-        ])
+        lines.extend(
+            [
+                "| Attention Backend | Status | Median (ms) | p95 (ms) | Speedup vs Basic | Max Abs Diff vs FP32 |",
+                "|---|---|---|---|---|---|",
+            ]
+        )
         for name, row in osuite["attention"].items():
             if row.get("status") != "ok":
                 lines.append(f"| `{name}` | `{row.get('status')}` | — | — | — | {row.get('reason', '')[:60]} |")
             else:
-                lines.append(
-                    f"| `{name}` | ok | {_fmt_num(row.get('ms_per_call_median'), '', 3)} | "
-                    f"{_fmt_num(row.get('ms_per_call_p95'), '', 3)} | {_fmt_num(row.get('speedup_vs_basic'), 'x', 2)} | "
-                    f"{_fmt_num(row.get('max_abs_diff'), '', 5)} |"
-                )
+                lines.append(f"| `{name}` | ok | {_fmt_num(row.get('ms_per_call_median'), '', 3)} | {_fmt_num(row.get('ms_per_call_p95'), '', 3)} | {_fmt_num(row.get('speedup_vs_basic'), 'x', 2)} | {_fmt_num(row.get('max_abs_diff'), '', 5)} |")
         lines.append("")
     if osuite.get("accelerators"):
-        lines.extend([
-            "| Execution Accelerator | Status | Total (ms) | ms/step | Speedup vs Eager | PSNR (dB) |",
-            "|---|---|---|---|---|---|",
-        ])
+        lines.extend(
+            [
+                "| Execution Accelerator | Status | Total (ms) | ms/step | Speedup vs Eager | PSNR (dB) |",
+                "|---|---|---|---|---|---|",
+            ]
+        )
         for name, row in osuite["accelerators"].items():
             if row.get("status") != "ok":
                 lines.append(f"| `{name}` | `{row.get('status')}` | — | — | — | {row.get('reason', '')[:60]} |")
             else:
-                lines.append(
-                    f"| `{name}` | ok | {_fmt_num(row.get('total_ms'), '', 2)} | "
-                    f"{_fmt_num(row.get('ms_per_step'), '', 3)} | {_fmt_num(row.get('speedup_vs_eager'), 'x', 2)} | "
-                    f"{_fmt_num(row.get('psnr_db'), '', 2)} |"
-                )
+                lines.append(f"| `{name}` | ok | {_fmt_num(row.get('total_ms'), '', 2)} | {_fmt_num(row.get('ms_per_step'), '', 3)} | {_fmt_num(row.get('speedup_vs_eager'), 'x', 2)} | {_fmt_num(row.get('psnr_db'), '', 2)} |")
         lines.append("")
     return lines
 
@@ -241,11 +207,7 @@ def _render_soak_section(inf_rows: list[tuple[str, dict[str, Any]]]) -> list[str
         sc = soak.get("status_counts") or {}
         breakdown = f"{sc.get('completed', 0)} / {sc.get('interrupted', 0)} / {sc.get('cancelled', 0)} / {sc.get('failed', 0)}"
         rss_trip = f"{_fmt_num(soak.get('rss_start_mb'), '', 1)} → {_fmt_num(soak.get('rss_peak_mb'), '', 1)} → {_fmt_num(soak.get('rss_end_mb'), '', 1)}"
-        lines.append(
-            f"| **{label}** | {soak.get('num_jobs', 0)} | {breakdown} | {rss_trip} | "
-            f"{_fmt_num(soak.get('rss_slope_mb_per_100_jobs'), '', 2)} | {soak.get('fd_delta', 0)} | "
-            f"{'YES' if soak.get('leak_detected') else 'NO'} |"
-        )
+        lines.append(f"| **{label}** | {soak.get('num_jobs', 0)} | {breakdown} | {rss_trip} | {_fmt_num(soak.get('rss_slope_mb_per_100_jobs'), '', 2)} | {soak.get('fd_delta', 0)} | {'YES' if soak.get('leak_detected') else 'NO'} |")
     lines.append("")
     return lines
 

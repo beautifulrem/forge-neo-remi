@@ -22,7 +22,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 CHECK = REPO / "tools" / "check.sh"
-OTHER_STEPS = "env,ruff,pytest,contract,i18n,pnpm,api-docs,perf,e2e"
+OTHER_STEPS = "env,ruff,ty,pytest,contract,i18n,pnpm,api-docs,perf,e2e"
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or sys.platform == "win32", reason="tools/check.sh is a bash script (on Windows, bash is WSL's launcher)")
 
@@ -66,7 +66,7 @@ def test_list_names_every_step_including_legacy_ui():
     assert listed.returncode == 0, listed.stderr
     steps = listed.stdout.split()
     assert "legacy-ui" in steps and "legacy-ui:fixtures" in steps
-    assert {"env:gradio-free", "ruff:remi", "pytest:tests", "pytest:extensions", "contract:openapi", "pnpm:build", "api-docs", "pnpm:lint", "pnpm:vitest", "e2e"} <= set(steps)
+    assert {"env:gradio-free", "ruff:remi", "ruff:format", "ty:remote", "ty:remi", "pytest:tests", "pytest:extensions", "contract:openapi", "pnpm:build", "api-docs", "pnpm:lint", "pnpm:vitest", "e2e"} <= set(steps)
     assert [step for step in steps if step.startswith("pytest:")] == ["pytest:tests", "pytest:extensions", "pytest:coverage"]
     assert steps.index("api-docs") == steps.index("pnpm:build") + 1
 
@@ -371,13 +371,7 @@ def test_pytest_lanes_use_xdist_importlib_and_separate_coverage_files(checkout: 
     python = tmp_path / "bin" / "python"
     python.parent.mkdir()
     python.write_text(
-        f'#!/bin/sh\n'
-        f'case "$*" in\n'
-        f'  *"check_coverage.py sources"*) echo "--cov=modules.redact"; exit 0 ;;\n'
-        f'  *"-m pytest"*) [ -n "${{COVERAGE_FILE:-}}" ] && : > "$COVERAGE_FILE" ;;\n'
-        f'esac\n'
-        f'echo "${{COVERAGE_FILE-unset}} $*" >> "{record}"\n'
-        f'exit 0\n',
+        f'#!/bin/sh\ncase "$*" in\n  *"check_coverage.py sources"*) echo "--cov=modules.redact"; exit 0 ;;\n  *"-m pytest"*) [ -n "${{COVERAGE_FILE:-}}" ] && : > "$COVERAGE_FILE" ;;\nesac\necho "${{COVERAGE_FILE-unset}} $*" >> "{record}"\nexit 0\n',
         encoding="utf-8",
     )
     python.chmod(python.stat().st_mode | stat.S_IXUSR)
@@ -520,3 +514,100 @@ def _alive(pid: int) -> bool:
     # a zombie (ended, not yet reaped by its parent) is not running
     status = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
     return bool(status.stdout.strip()) and not status.stdout.strip().startswith("Z")
+
+
+def test_ruff_and_ty_fallbacks_use_pinned_dev_versions(checkout: Path, tmp_path: Path):
+    """When $PY lacks ruff or ty, tools/check.sh uses PATH only if its version matches
+    requirements-dev.txt, and otherwise falls back to `uvx <tool>==<pinned>`."""
+
+    (checkout / "requirements-dev.txt").write_text("ruff==0.17.0\nty==1.5.0\n", encoding="utf-8")
+
+    # Fake python without -m ruff / -m ty
+    py_bin = tmp_path / "py" / "python"
+    py_bin.parent.mkdir()
+    py_bin.write_text('#!/bin/sh\nif [ "$1" = "-m" ]; then exit 1; fi\nexit 0\n', encoding="utf-8")
+    py_bin.chmod(py_bin.stat().st_mode | stat.S_IXUSR)
+
+    # 1. Missing PATH tools -> uvx ruff==0.17.0 and uvx ty==1.5.0
+    bin_uvx = tmp_path / "bin-uvx"
+    bin_uvx.mkdir()
+    record = tmp_path / "calls.txt"
+    fake_python(bin_uvx / "uvx", record)
+    base_path = "/usr/bin:/bin"
+    env = {
+        "PATH": f"{bin_uvx}{os.pathsep}{base_path}",
+        "PYTHON": str(py_bin),
+        "REMI_CHECK_LOGS": str(tmp_path / "logs-uvx"),
+    }
+    res = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "ruff:format,ty:remote"], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr
+    calls = record.read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("ruff==0.17.0 format --check ") for line in calls), calls
+    assert any(line.startswith("ty==1.5.0 check ") for line in calls), calls
+
+    # 2. Mismatched PATH tools -> ignored in favor of pinned uvx
+    bin_mismatch = tmp_path / "bin-mismatch"
+    bin_mismatch.mkdir()
+    record_mismatch = tmp_path / "calls-mismatch.txt"
+    fake_python(bin_mismatch / "uvx", record_mismatch)
+    for tool_name, wrong_ver in (("ruff", "0.14.0"), ("ty", "1.2.0")):
+        tool_bin = bin_mismatch / tool_name
+        tool_bin.write_text(f'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "{tool_name} {wrong_ver}"; exit 0; fi\necho "wrong-{tool_name} $*" >> "{record_mismatch}"\nexit 0\n', encoding="utf-8")
+        tool_bin.chmod(tool_bin.stat().st_mode | stat.S_IXUSR)
+    env["PATH"] = f"{bin_mismatch}{os.pathsep}{base_path}"
+    env["REMI_CHECK_LOGS"] = str(tmp_path / "logs-mismatch")
+    res = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "ruff:format,ty:remote"], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr
+    calls = record_mismatch.read_text(encoding="utf-8").splitlines()
+    assert not any(line.startswith("wrong-") for line in calls), calls
+    assert any(line.startswith("ruff==0.17.0 format --check ") for line in calls), calls
+    assert any(line.startswith("ty==1.5.0 check ") for line in calls), calls
+
+    # 3. Matching PATH tools -> used directly without uvx
+    bin_match = tmp_path / "bin-match"
+    bin_match.mkdir()
+    record_match = tmp_path / "calls-match.txt"
+    fake_python(bin_match / "uvx", record_match, status=1)
+    for tool_name, pin_ver in (("ruff", "0.17.0"), ("ty", "1.5.0")):
+        tool_bin = bin_match / tool_name
+        tool_bin.write_text(f'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "{tool_name} {pin_ver}"; exit 0; fi\necho "path-{tool_name} $*" >> "{record_match}"\nexit 0\n', encoding="utf-8")
+        tool_bin.chmod(tool_bin.stat().st_mode | stat.S_IXUSR)
+    env["PATH"] = f"{bin_match}{os.pathsep}{base_path}"
+    env["REMI_CHECK_LOGS"] = str(tmp_path / "logs-match")
+    res = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "ruff:format,ty:remote"], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr
+    calls = record_match.read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("path-ruff format --check ") for line in calls), calls
+    assert any(line.startswith("path-ty check ") for line in calls), calls
+
+
+def test_wrong_versions_in_selected_python_are_not_used_for_quality_gates(checkout: Path, tmp_path: Path):
+    (checkout / "requirements-dev.txt").write_text("ruff==0.17.0\nty==1.5.0\n", encoding="utf-8")
+    python = tmp_path / "python"
+    python.write_text('#!/bin/sh\nif [ "$3" = "--version" ]; then echo "$2 0.0.1"; exit 0; fi\nexit 101\n', encoding="utf-8")
+    python.chmod(python.stat().st_mode | stat.S_IXUSR)
+    record = tmp_path / "calls"
+    fake_python(tmp_path / "bin" / "uvx", record)
+    env = {**os.environ, "PYTHON": str(python), "PATH": f"{tmp_path / 'bin'}{os.pathsep}/usr/bin:/bin", "REMI_CHECK_LOGS": str(tmp_path / "logs")}
+    res = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "ruff:format,ty:remote", "--strict"], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr
+    calls = record.read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("ruff==0.17.0 format --check ") for line in calls), calls
+    assert any(line.startswith("ty==1.5.0 check ") for line in calls), calls
+
+
+@pytest.mark.parametrize("requirement", ["", "ty>=1.5.0", "ty==1.*", "ty==1.5.0; python_version >= '3.13'", "ty==1.5.0\nty==1.4.0", "ty==1.5.0\nty>=1.6.0", "TY != 1.5.0\nty==1.5.0", "ty==1.5.0\nty", "ty==1.5.0\nty[extra]==1.6.0"])
+def test_a_missing_or_ambiguous_pin_fails_only_its_selected_gate(checkout: Path, tmp_path: Path, requirement: str):
+    (checkout / "requirements-dev.txt").write_text(f"ruff == 0.17.0  # formatter\nruff-lsp>=1\n{requirement}\n", encoding="utf-8")
+    python = tmp_path / "python"
+    python.write_text('#!/bin/sh\ncase "$*" in\n  "-m ty --version") echo "ty 1.5.0" ;;\n  "-m ruff --version") echo "ruff 0.17.0" ;;\nesac\n', encoding="utf-8")
+    python.chmod(python.stat().st_mode | stat.S_IXUSR)
+    record = tmp_path / "calls"
+    fake_python(tmp_path / "bin" / "uvx", record)
+    env = {**os.environ, "PYTHON": str(python), "PATH": f"{tmp_path / 'bin'}{os.pathsep}/usr/bin:/bin", "REMI_CHECK_LOGS": str(tmp_path / "logs")}
+    res = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "ruff:format,ty:remote", "--strict"], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert summary_row(res.stdout, "ruff:format")[1] == "pass"
+    assert summary_row(res.stdout, "ty:remote")[1] == "FAIL"
+    assert "exact version pin for ty" in (tmp_path / "logs" / "ty_remote.log").read_text(encoding="utf-8")
+    assert not record.exists()

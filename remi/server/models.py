@@ -341,7 +341,7 @@ class JobOutput(Model):
     width: int | None = None
     height: int | None = None
     infotext: str | None = None
-    role: Literal["grid", "extra"] | None = Field(None, description='an image that is not one of the batch: the grid, or an extra image (e.g. a ControlNet detected map)')
+    role: Literal["grid", "extra"] | None = Field(None, description="an image that is not one of the batch: the grid, or an extra image (e.g. a ControlNet detected map)")
     missing: bool | None = Field(None, description="true when the file is gone (deleted, moved): there is no thumbnail or image to fetch (history listings only)")
 
 

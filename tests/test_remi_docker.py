@@ -349,7 +349,6 @@ def test_the_rocm_recipe_is_the_same_image_with_rocm_pytorch():
     assert any(build.endswith("-f docker/Dockerfile.rocm -t remi-webui-rocm .") for build in docker_builds(README))
 
 
-
 TORCH_FAMILY = ("torch", "torchvision", "torchaudio")
 TORCH_PIN = re.compile(r"(?P<name>torch|torchvision|torchaudio)==(?P<version>\d+\.\d+\.\d+)\+(?P<build>[a-z]+[\d.]+)")
 
