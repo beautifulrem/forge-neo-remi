@@ -82,27 +82,14 @@ class PromptMatrix(scripts.Script):
         grid = images.draw_prompt_matrix(grid, processed.images[0].width, processed.images[0].height, prompt_matrix_parts, margin_size)
 
         processed.image_meta = ensure_image_meta(processed)
-        grid_group = processed.image_meta[0].grid_group
         grid_text = processed.infotexts[0] if processed.infotexts else processed.info
-
+        grid_meta = OutputImageMeta.composite(grid, processed.image_meta, infotext=grid_text, batch_size=p.batch_size)
         processed.images.insert(0, grid)
         processed.index_of_first_image = 1
         processed.infotexts.insert(0, grid_text)
-        processed.image_meta.insert(
-            0,
-            OutputImageMeta(
-                kind="grid",
-                grid_group=grid_group,
-                sample_group=None,
-                complete=True,
-                batch_size=p.batch_size,
-                infotext=grid_text if isinstance(grid_text, str) else None,
-                image=grid,
-                rebuildable=False,
-            ),
-        )
+        processed.image_meta.insert(0, grid_meta)
 
-        if opts.grid_save:
+        if opts.grid_save and (grid_meta.complete or opts.save_incomplete_images):
             images.save_image(processed.images[0], p.outpath_grids, "prompt_matrix", extension=opts.grid_format, prompt=original_prompt, seed=processed.seed, grid=True, p=p)
 
         return processed

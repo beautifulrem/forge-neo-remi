@@ -222,7 +222,7 @@ def _filter_incomplete(
             return True
         return meta.sample_group is not None and meta.sample_group in unfinished_groups
 
-    if not any(_is_unfinished(item) for item in items):
+    if not any(item.meta is not None and not item.meta.complete for item in items):
         return items, info
 
     from remi.setting_values import setting
@@ -230,7 +230,7 @@ def _filter_incomplete(
     if setting("save_incomplete_images", False):
         return items, info
 
-    affected_grid_groups = {item.meta.grid_group for item in items if _is_unfinished(item) and item.meta is not None}
+    affected_grid_groups = {item.meta.grid_group for item in items if item.meta is not None and not item.meta.complete}
 
     grid_only_if_multiple = bool(setting("grid_only_if_multiple", True))
     enable_pnginfo = bool(setting("enable_pnginfo", True))

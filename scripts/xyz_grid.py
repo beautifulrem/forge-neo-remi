@@ -5,6 +5,7 @@ import random
 import re
 from collections import namedtuple
 from copy import copy
+from dataclasses import replace
 from io import StringIO
 from itertools import chain, permutations
 from math import sqrt
@@ -25,6 +26,7 @@ from modules import (
     shared,
 )
 from modules.processing import (
+    OutputImageMeta,
     Processed,
     StableDiffusionProcessing,
     StableDiffusionProcessingTxt2Img,
@@ -387,10 +389,11 @@ def draw_xyz_grid(p, xs, ys, zs, x_labels, y_labels, z_labels, cell, draw_legend
             # Use our first processed result object as a template container to hold our full results
             processed_result = copy(processed)
             processed_result.images = [None] * list_size
+            processed_result.image_meta = [None] * list_size
             processed_result.all_prompts = [None] * list_size
             processed_result.all_seeds = [None] * list_size
             processed_result.infotexts = [None] * list_size
-            processed_result.index_of_first_image = 1
+            processed_result.index_of_first_image = 1 + len(zs)
             processed_result.extra_images = []
 
         idx = index(ix, iy, iz)
@@ -409,6 +412,11 @@ def draw_xyz_grid(p, xs, ys, zs, x_labels, y_labels, z_labels, cell, draw_legend
                 # This corrects size in case of batches:
                 cell_size = processed_result.images[0].size
             processed_result.images[idx] = Image.new(cell_mode, cell_size)
+        members = processing.ensure_image_meta(processed)
+        # A cell may itself be a batch grid. Only the displayed image contributes.
+        if members and members[0].kind != "grid":
+            members = members[:1]
+        processed_result.image_meta[idx] = OutputImageMeta.composite(processed_result.images[idx], members, kind="sample", infotext=processed_result.infotexts[idx])
 
     axis_lists = {"x": xs, "y": ys, "z": zs}
     third_axis = next(a for a in ("x", "y", "z") if a not in (first_axes_processed, second_axes_processed))
@@ -437,6 +445,7 @@ def draw_xyz_grid(p, xs, ys, zs, x_labels, y_labels, z_labels, cell, draw_legend
         if draw_legend:
             grid_max_w, grid_max_h = map(max, zip(*(img.size for img in processed_result.images[start_index:end_index])))
             grid = images.draw_grid_annotations(grid, grid_max_w, grid_max_h, hor_texts, ver_texts, margin_size)
+        processed_result.image_meta.insert(i, OutputImageMeta.composite(grid, processed_result.image_meta[start_index:end_index]))
         processed_result.images.insert(i, grid)
         processed_result.all_prompts.insert(i, processed_result.all_prompts[start_index])
         processed_result.all_seeds.insert(i, processed_result.all_seeds[start_index])
@@ -446,6 +455,7 @@ def draw_xyz_grid(p, xs, ys, zs, x_labels, y_labels, z_labels, cell, draw_legend
     z_sub_grid_max_w, z_sub_grid_max_h = map(max, zip(*(img.size for img in processed_result.images[:z_count])))
     if draw_legend:
         z_grid = images.draw_grid_annotations(z_grid, z_sub_grid_max_w, z_sub_grid_max_h, title_texts, [[images.GridAnnotation()]])
+    processed_result.image_meta.insert(0, OutputImageMeta.composite(z_grid, processed_result.image_meta[:z_count]))
     processed_result.images.insert(0, z_grid)
     # TODO: Deeper aspects of the program rely on grid info being misaligned between metadata arrays, which is not ideal
     # processed_result.all_prompts.insert(0, processed_result.all_prompts[0])
@@ -920,6 +930,7 @@ class Script(scripts.Script):
         if not include_lone_images:
             # Don't need sub-images anymore, drop from list:
             processed.images = processed.images[: z_count + 1]
+            processed.image_meta = processed.image_meta[: z_count + 1]
 
         def rearrange_image(original_image: Image.Image, target_count: int):
             width, height = original_image.size
@@ -963,6 +974,7 @@ class Script(scripts.Script):
 
         if target_count > 1:
             processed.images[0] = rearrange_image(processed.images[0], target_count)
+            processed.image_meta[0] = replace(processed.image_meta[0], image=processed.images[0])
 
         if opts.grid_save:
             # Auto-save main and sub-grids:
@@ -970,7 +982,8 @@ class Script(scripts.Script):
             for g in range(grid_count):
                 # TODO: See previous comment about intentional data misalignment
                 adj_g = g - 1 if g > 0 else g
-                images.save_image(processed.images[g], p.outpath_grids, "xyz_grid", info=processed.infotexts[g], extension=opts.grid_format, prompt=processed.all_prompts[adj_g], seed=processed.all_seeds[adj_g], grid=True, p=processed)
+                if processed.image_meta[g].complete or opts.save_incomplete_images:
+                    images.save_image(processed.images[g], p.outpath_grids, "xyz_grid", info=processed.infotexts[g], extension=opts.grid_format, prompt=processed.all_prompts[adj_g], seed=processed.all_seeds[adj_g], grid=True, p=processed)
                 if not include_sub_grids:  # if not include_sub_grids then skip saving after the first grid
                     break
 
@@ -978,6 +991,8 @@ class Script(scripts.Script):
             # Done with sub-grids, drop all related information:
             for _ in range(z_count):
                 del processed.images[1]
+                del processed.image_meta[1]
+                processed.index_of_first_image -= 1
                 del processed.all_prompts[1]
                 del processed.all_seeds[1]
                 del processed.infotexts[1]

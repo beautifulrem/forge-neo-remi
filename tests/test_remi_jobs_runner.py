@@ -519,6 +519,53 @@ def test_filter_incomplete_masks_with_samples_save_true_and_false(webui, monkeyp
     assert res_save_off.info == "prompt\nSeed: 0"
 
 
+def _fake_p(prompt="cat", *, seed=100, batch_size=2, steps=20):
+    return SimpleNamespace(
+        prompt=prompt,
+        negative_prompt="",
+        seed=seed,
+        subseed=0,
+        subseed_strength=0.0,
+        cfg_scale=7.0,
+        image_cfg_scale=None,
+        sampler_name="Euler",
+        steps=steps,
+        width=64,
+        height=64,
+        batch_size=batch_size,
+        n_iter=1,
+        resize_mode=0,
+        override_settings={},
+        comments=[],
+        restore_faces=False,
+        sd_model_name="m",
+        sd_model_hash="h",
+        sd_vae_name="v",
+        sd_vae_hash="vh",
+        seed_resize_from_w=0,
+        seed_resize_from_h=0,
+        denoising_strength=0.5,
+        extra_generation_params={},
+        styles=[],
+        token_merging_ratio=0.0,
+        token_merging_ratio_hr=0.0,
+        eta=0.0,
+        ddim_discretize="uniform",
+        s_churn=0.0,
+        s_tmin=0.0,
+        s_tmax=0.0,
+        s_noise=1.0,
+        s_min_uncond=0.0,
+        sampler_noise_scheduler_override="",
+        is_using_inpainting_conditioning=False,
+        all_prompts=[prompt],
+        all_negative_prompts=[""],
+        all_seeds=[seed],
+        all_subseeds=[0],
+        init_images=[],
+    )
+
+
 def test_filter_incomplete_two_img2img_inputs_preserves_grid_boundaries(webui, monkeypatch):
     """Aggregating two img2img inputs via ``modules.img2img.process_batch`` carries
     each input's grid and sample-group identity so filtering drops or rebuilds only
@@ -540,52 +587,6 @@ def test_filter_incomplete_two_img2img_inputs_preserves_grid_boundaries(webui, m
     monkeypatch.setattr(img2img, "state", state)
     monkeypatch.setattr(processing, "state", state)
     monkeypatch.setattr(img2img.modules.scripts.scripts_img2img, "run", lambda p, *args: None)
-
-    def _fake_p():
-        return SimpleNamespace(
-            prompt="cat",
-            negative_prompt="",
-            seed=100,
-            subseed=0,
-            subseed_strength=0.0,
-            cfg_scale=7.0,
-            image_cfg_scale=None,
-            sampler_name="Euler",
-            steps=20,
-            width=64,
-            height=64,
-            batch_size=2,
-            n_iter=1,
-            resize_mode=0,
-            override_settings={},
-            comments=[],
-            restore_faces=False,
-            sd_model_name="m",
-            sd_model_hash="h",
-            sd_vae_name="v",
-            sd_vae_hash="vh",
-            seed_resize_from_w=0,
-            seed_resize_from_h=0,
-            denoising_strength=0.5,
-            extra_generation_params={},
-            styles=[],
-            token_merging_ratio=0.0,
-            token_merging_ratio_hr=0.0,
-            eta=0.0,
-            ddim_discretize="uniform",
-            s_churn=0.0,
-            s_tmin=0.0,
-            s_tmax=0.0,
-            s_noise=1.0,
-            s_min_uncond=0.0,
-            sampler_noise_scheduler_override="",
-            is_using_inpainting_conditioning=False,
-            all_prompts=["cat"],
-            all_negative_prompts=[""],
-            all_seeds=[100],
-            all_subseeds=[0],
-            init_images=[],
-        )
 
     grid1 = image_with_infotext("input1 grid", (10, 10, 10))
     a1 = image_with_infotext("input1\nSeed: 100", (255, 0, 0))
@@ -714,50 +715,7 @@ def test_ensure_image_meta_synthesizes_fallback_and_process_batch_respects_limit
     monkeypatch.setattr(processing, "state", state)
     monkeypatch.setattr(img2img.modules.scripts.scripts_img2img, "run", lambda p, *args: None)
 
-    p = SimpleNamespace(
-        prompt="cat",
-        negative_prompt="",
-        seed=1,
-        subseed=0,
-        subseed_strength=0.0,
-        cfg_scale=7.0,
-        image_cfg_scale=None,
-        sampler_name="Euler",
-        steps=10,
-        width=64,
-        height=64,
-        batch_size=1,
-        n_iter=1,
-        resize_mode=0,
-        override_settings={},
-        comments=[],
-        restore_faces=False,
-        sd_model_name="m",
-        sd_model_hash="h",
-        sd_vae_name="v",
-        sd_vae_hash="vh",
-        seed_resize_from_w=0,
-        seed_resize_from_h=0,
-        denoising_strength=0.5,
-        extra_generation_params={},
-        styles=[],
-        token_merging_ratio=0.0,
-        token_merging_ratio_hr=0.0,
-        eta=0.0,
-        ddim_discretize="uniform",
-        s_churn=0.0,
-        s_tmin=0.0,
-        s_tmax=0.0,
-        s_noise=1.0,
-        s_min_uncond=0.0,
-        sampler_noise_scheduler_override="",
-        is_using_inpainting_conditioning=False,
-        all_prompts=["cat"],
-        all_negative_prompts=[""],
-        all_seeds=[1],
-        all_subseeds=[0],
-        init_images=[],
-    )
+    p = _fake_p(seed=1, steps=10, batch_size=1)
     img1 = image_with_infotext("p1", (0, 255, 0))
     img2 = image_with_infotext("p2", (0, 0, 255))
     procs = iter(
@@ -800,48 +758,12 @@ def test_prompt_matrix_ordinary_and_interrupted_runs_align_metadata_and_stored_o
     monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
 
     def _make_p(prompt: str):
-        return SimpleNamespace(
-            prompt=prompt,
-            negative_prompt="",
-            seed=100,
-            subseed=0,
-            subseed_strength=0.0,
-            batch_size=1,
-            n_iter=1,
-            do_not_save_grid=False,
-            prompt_for_display=prompt,
-            outpath_grids=str(tmp_path / "grids"),
-            comments=[],
-            width=8,
-            height=8,
-            sampler_name="Euler",
-            cfg_scale=7.0,
-            steps=20,
-            restore_faces=False,
-            sd_model_name="m",
-            sd_model_hash="h",
-            sd_vae_name="v",
-            sd_vae_hash="vh",
-            seed_resize_from_w=0,
-            seed_resize_from_h=0,
-            extra_generation_params={},
-            styles=[],
-            token_merging_ratio=0.0,
-            token_merging_ratio_hr=0.0,
-            eta=0.0,
-            ddim_discretize="uniform",
-            s_churn=0.0,
-            s_tmin=0.0,
-            s_tmax=0.0,
-            s_noise=1.0,
-            s_min_uncond=0.0,
-            sampler_noise_scheduler_override="",
-            is_using_inpainting_conditioning=False,
-            all_prompts=[prompt],
-            all_negative_prompts=[""],
-            all_seeds=[100],
-            all_subseeds=[0],
-        )
+        p = _fake_p(prompt, batch_size=1)
+        p.width = p.height = 8
+        p.do_not_save_grid = False
+        p.prompt_for_display = prompt
+        p.outpath_grids = str(tmp_path / "grids")
+        return p
 
     def _pm_img(text: str, color: tuple[int, int, int]) -> Image.Image:
         img = Image.new("RGB", (64, 64), color)
@@ -914,8 +836,12 @@ def test_prompt_matrix_ordinary_and_interrupted_runs_align_metadata_and_stored_o
         )
 
     monkeypatch.setattr(pm_module, "process_images", fake_process_interrupted_2)
+    saved = []
+    monkeypatch.setattr(pm_module.images, "save_image", lambda *args, **kwargs: saved.append(args[0]))
+    monkeypatch.setitem(shared.opts.data, "grid_save", True)
     processed_int2 = script.run(_make_p("cat | hat"), False, False, "positive", "comma", 0)
 
+    assert saved == []  # an annotated matrix containing an unfinished sample cannot be saved
     # Verify both with interrupted=True and with flags cleared (interrupted=False, skipped=False)
     for flags in ({"interrupted": True, "skipped": False}, {"interrupted": False, "skipped": False}):
         res_int2 = runner._from_processed(processed_int2, **flags)
@@ -1039,50 +965,9 @@ def test_prompt_matrix_before_img2img_batch_aggregation(webui, monkeypatch, tmp_
         lambda p, *_args: script.run(copy(p), False, False, "positive", "comma", 0),
     )
 
-    p = SimpleNamespace(
-        prompt="cat | hat",
-        negative_prompt="",
-        seed=100,
-        subseed=0,
-        subseed_strength=0.0,
-        cfg_scale=7.0,
-        sampler_name="Euler",
-        steps=20,
-        batch_size=1,
-        n_iter=1,
-        do_not_save_grid=False,
-        outpath_grids=str(tmp_path / "grids"),
-        override_settings={},
-        comments=[],
-        width=64,
-        height=64,
-        resize_mode=0,
-        restore_faces=False,
-        sd_model_name="m",
-        sd_model_hash="h",
-        sd_vae_name="v",
-        sd_vae_hash="vh",
-        seed_resize_from_w=0,
-        seed_resize_from_h=0,
-        extra_generation_params={},
-        styles=[],
-        token_merging_ratio=0.0,
-        token_merging_ratio_hr=0.0,
-        eta=0.0,
-        ddim_discretize="uniform",
-        s_churn=0.0,
-        s_tmin=0.0,
-        s_tmax=0.0,
-        s_noise=1.0,
-        s_min_uncond=0.0,
-        sampler_noise_scheduler_override="",
-        is_using_inpainting_conditioning=False,
-        all_prompts=["cat | hat"],
-        all_negative_prompts=[""],
-        all_seeds=[100],
-        all_subseeds=[0],
-        init_images=[],
-    )
+    p = _fake_p("cat | hat", batch_size=1)
+    p.outpath_grids = str(tmp_path / "grids")
+    p.do_not_save_grid = False
 
     aggregated = img2img.process_batch(p, [Image.new("RGB", (64, 64)), Image.new("RGB", (64, 64))], "", "", ())
     assert len(aggregated.images) == 6
@@ -1266,3 +1151,84 @@ def test_run_inline_calls_on_the_calling_thread():
 
 
 # endregion
+
+
+def test_prompt_file_preserves_completion_of_each_line(webui, monkeypatch):
+    import scripts.prompts_from_file as prompts
+    from modules import processing, shared
+    from modules.processing import OutputImageMeta, Processed
+    from remi.server.testing import FakeState
+
+    state = FakeState()
+    state.job_timestamp = "20261229000000"
+    for module in (prompts, shared, processing):
+        monkeypatch.setattr(module, "state", state)
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    p = _fake_p(batch_size=1)
+    a = image_with_infotext("first", (200, 1, 1))
+    b = image_with_infotext("second", (1, 1, 200))
+    runs = iter(
+        Processed(p, [img], infotexts=[text], image_meta=[OutputImageMeta("sample", i, i, complete=ok, image=img, infotext=text)])
+        for i, (img, text, ok) in enumerate([(a, "first", True), (b, "second", False)])
+    )
+    monkeypatch.setattr(prompts, "process_images", lambda _: next(runs))
+    processed = prompts.PromptsFromTexts().run(p, False, False, "start", "first\nsecond")
+    result = runner._from_processed(processed)
+    assert result.images == [a]
+    assert result.infotexts == ["first"]
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", True)
+    assert runner._from_processed(processed).images == [a, b]
+
+
+def test_batch_display_limit_cannot_hide_incomplete_grid_members(webui, monkeypatch):
+    from modules import img2img, processing, shared
+    from remi.server.testing import FakeState
+
+    state = FakeState()
+    state.job_timestamp = "20261229000000"
+    for module in (shared, img2img, processing):
+        monkeypatch.setattr(module, "state", state)
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "img2img_batch_show_results_limit", 4)
+    monkeypatch.setitem(shared.opts.data, "img2img_batch_use_original_name", False)
+    monkeypatch.setattr(img2img.modules.scripts.scripts_img2img, "run", lambda p, *args: None)
+    groups = []
+    for i in range(2):
+        grid, a, b = [image_with_infotext(str(k), (k, i, 0)) for k in range(3)]
+        groups.append(_build_processed([(a, "sample", "A", i == 0, 10 * i), (b, "sample", "B", i == 0, 10 * i + 1)], grid=(grid, "grid"), grid_group=i))
+    expected = list(groups[0].images)
+    it = iter(groups)
+    monkeypatch.setattr(img2img, "process_images", lambda p: next(it))
+    result = img2img.process_batch(_fake_p(), [Image.new("RGB", (64, 64)) for _ in groups], "", "", ())
+    assert len(result.images) == 4
+    assert runner._from_processed(result).images == expected
+
+
+def test_xyz_omits_annotated_grids_using_an_interrupted_cell(webui, monkeypatch):
+    import scripts.xyz_grid as xyz
+    from modules import processing, shared
+    from modules.processing import OutputImageMeta, Processed
+    from remi.server.testing import FakeState
+
+    state = FakeState()
+    state.job_timestamp = "20261229000000"
+    for module in (shared, processing):
+        monkeypatch.setattr(module, "state", state)
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    p = _fake_p(batch_size=1)
+    a = image_with_infotext("first", (200, 1, 1))
+    b = image_with_infotext("second", (1, 1, 200))
+
+    def cell(x, *_):
+        img, text = [(a, "first"), (b, "second")][x]
+        return Processed(p, [img], infotexts=[text], image_meta=[OutputImageMeta("sample", x, x, complete=x == 0, image=img, infotext=text)])
+
+    result = xyz.draw_xyz_grid(p, [0, 1], [0], [0], ["first", "second"], [""], [""], cell, False, True, True, "x", "y", 0)
+    filtered = runner._from_processed(result)
+    assert filtered.images == [a]
+    assert filtered.roles == [None]
+    assert filtered.infotexts == ["first"]
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", True)
+    kept = runner._from_processed(result)
+    assert kept.roles == ["grid", "grid", None, None]
+    assert kept.images[2:] == [a, b]

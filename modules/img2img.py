@@ -3,6 +3,7 @@ from __future__ import annotations
 import glob
 import os
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -204,7 +205,13 @@ def process_batch(p: StableDiffusionProcessingImg2Img, input, output_dir, inpain
                 if 0 <= shared.opts.img2img_batch_show_results_limit < len(batch_results.images):
                     discard_further_results = True
                     limit = int(shared.opts.img2img_batch_show_results_limit)
-                    batch_results.image_meta = processing.ensure_image_meta(batch_results)[:limit]
+                    # A limit can keep the grid while hiding all of its unfinished members.
+                    metadata = processing.ensure_image_meta(batch_results)
+                    incomplete = {item.grid_group for item in metadata if not item.complete}
+                    batch_results.image_meta = [
+                        replace(item, complete=False) if item.kind == "grid" and item.grid_group in incomplete else item
+                        for item in metadata[:limit]
+                    ]
                     batch_results.images = batch_results.images[:limit]
                     batch_results.infotexts = batch_results.infotexts[:limit]
         finally:

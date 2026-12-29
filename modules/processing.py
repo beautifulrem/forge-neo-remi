@@ -603,6 +603,12 @@ class OutputImageMeta:
     image: Any = field(default=None, repr=False, compare=False)
     rebuildable: bool = True
 
+    @classmethod
+    def composite(cls, image, members, *, kind="grid", infotext=None, batch_size=1):
+        """An annotated grid or XYZ cell can only be kept intact or omitted."""
+        complete = bool(members) and all(meta.complete for meta in members)
+        return cls(kind, next(_OUTPUT_GROUP_IDS), complete=complete, batch_size=batch_size, infotext=infotext, image=image, rebuildable=False)
+
 
 def ensure_image_meta(processed: Any) -> list[OutputImageMeta]:
     """Return a list of :class:`OutputImageMeta` aligned with ``processed.images``.
@@ -1433,6 +1439,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
         index_of_first_image = 0
         unwanted_grid_because_of_img_count = len(output_images) < 2 and opts.grid_only_if_multiple
         if (opts.return_grid or opts.grid_save) and not p.do_not_save_grid and not unwanted_grid_because_of_img_count:
+            grid_complete = all(meta.complete for meta in output_image_meta)
             grid = images.image_grid(output_images, p.batch_size)
             grid_text = infotext(use_main_prompt=True)
 
@@ -1447,7 +1454,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                         kind="grid",
                         grid_group=grid_group,
                         sample_group=None,
-                        complete=True,
+                        complete=grid_complete,
                         batch_size=p.batch_size,
                         infotext=grid_text,
                         image=grid,
@@ -1455,7 +1462,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                     ),
                 )
                 index_of_first_image = 1
-            if opts.grid_save:
+            if opts.grid_save and (grid_complete or opts.save_incomplete_images):
                 images.save_image(grid, p.outpath_grids, "grid", p.all_seeds[0], p.all_prompts[0], opts.grid_format, info=grid_text, short_filename=not opts.grid_extended_filename, p=p, grid=True)
 
     if not p.disable_extra_networks and p.extra_network_data:
