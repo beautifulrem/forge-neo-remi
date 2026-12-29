@@ -336,6 +336,9 @@ jobs:
                 echo "Required job $name did not succeed: $result" >&2
                 exit 1
               fi
+            elif [ "$required" != "false" ]; then
+              echo "Missing or invalid changed-path output for $name" >&2
+              exit 1
             elif [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "Job $name failed or was cancelled: $result" >&2
               exit 1

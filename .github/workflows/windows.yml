@@ -177,6 +177,9 @@ jobs:
               echo "Required job windows did not succeed: $WINDOWS_RESULT" >&2
               exit 1
             fi
+          elif [ "$require_windows" != "false" ]; then
+            echo "Missing or invalid changed-path output for windows" >&2
+            exit 1
           elif [ "$WINDOWS_RESULT" != "success" ] && [ "$WINDOWS_RESULT" != "skipped" ]; then
             echo "Job windows failed or was cancelled: $WINDOWS_RESULT" >&2
             exit 1

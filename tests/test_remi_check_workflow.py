@@ -428,6 +428,8 @@ def test_check_workflow_uses_strict_mode_pinned_ty_and_gate_job():
         ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "false", "CHANGES_WEBUI": "true", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "skipped"}, False),
         ({"EVENT_NAME": "workflow_dispatch", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "", "PYTHON_RESULT": "success", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "skipped"}, False),
         ({"EVENT_NAME": "workflow_call", "INPUT_REF": "deadbeef", "CHANGES_RESULT": "skipped", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "success", "WEBUI_E2E_RESULT": "success"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "", "CHANGES_WEBUI": "false", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_PYTHON": "false", "CHANGES_WEBUI": "unknown", "PYTHON_RESULT": "skipped", "WEBUI_RESULT": "skipped", "WEBUI_E2E_RESULT": "skipped"}, False),
     ],
 )
 def test_check_gate_evaluates_outcomes(env_overrides: dict[str, str], expect_pass: bool):
@@ -450,6 +452,7 @@ def test_check_gate_evaluates_outcomes(env_overrides: dict[str, str], expect_pas
         ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
         ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_WINDOWS": "true", "WINDOWS_RESULT": "skipped"}, False),
         ({"EVENT_NAME": "workflow_dispatch", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
     ],
 )
 def test_windows_gate_evaluates_outcomes(env_overrides: dict[str, str], expect_pass: bool):
