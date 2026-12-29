@@ -143,9 +143,9 @@ test.describe("generate", () => {
     await open(page)
     await setPrompt(page, "a lantern in snow")
     await setNumber(page, "Batch count", 3)
-    await setNumber(page, "Sampling steps", 10)
+    await setNumber(page, "Sampling steps", 60) // leave time to interrupt before the third batch on slower runners
     await page.getByRole("button", { name: /^Generate/ }).first().click()
-    await expect(page.getByText(/Batch 2 of 3/).first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText(/Batch 2 of 3/).first()).toBeVisible({ timeout: 20_000 })
 
     await page.getByRole("button", { name: "Interrupt" }).click()
     await expect(idleGenerate(page)).toBeVisible({ timeout: 10_000 })
@@ -154,7 +154,7 @@ test.describe("generate", () => {
 
     // A follow-up job starts cleanly after interrupt and appends its own output
     await setNumber(page, "Batch count", 1)
-    await setNumber(page, "Sampling steps", 3)
+    await setNumber(page, "Sampling steps", 12)
     await idleGenerate(page).click()
     await expect(page.getByRole("button", { name: "Interrupt" })).toBeVisible()
     await expect(idleGenerate(page)).toBeVisible({ timeout: 15_000 })
