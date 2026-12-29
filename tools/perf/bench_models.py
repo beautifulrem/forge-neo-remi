@@ -15,10 +15,12 @@ The plan (JSON):
 
 The variants take turns on every prompt and seed, and which one goes first changes with every
 image. Variants that need another server take turns by round (reversing group order on odd rounds
-by default). Each server draws warmup images first that are not counted. A line per image goes to
-``results.jsonl`` with the stages of ``serve_traced.py`` plus ``reload_wall_s`` and
-``http_base64_delta``, run metadata goes to ``provenance.json``, and the picture to
-``images/<variant>/<prompt>-<seed>.png`` (first round only).
+by default). Each server applies its options (``PATCH /api/v2/options``), loads the selected
+checkpoint (``POST /api/v2/models/reload``, timed as ``reload_wall_s``), and draws warmup images
+that are not counted. A line per image goes to ``results.jsonl`` with the stages of
+``serve_traced.py`` plus ``reload_wall_s`` and ``http_base64_delta``, run metadata goes to
+``provenance.json``, and the picture to ``images/<variant>/<prompt>-<seed>.png`` (first round
+only).
 """
 
 from __future__ import annotations
@@ -26,8 +28,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
+import os
 import platform
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -44,7 +49,9 @@ sys.path.insert(0, str(HERE.parent))
 import smoke_real  # noqa: E402
 
 STAGES = ("text", "load", "dit", "vae_encode", "vae_decode", "upscale", "save", "other")
-_HASH_SUFFIX_RE = re.compile(r"\s+\[[0-9a-fA-F]+\]$")
+_HASH_SUFFIX_RE = re.compile(r"\s+\[([0-9a-fA-F]+)\]$")
+_MODEL_EXTS = frozenset((".ckpt", ".safetensors", ".gguf"))
+_MODEL_BLACKLIST = (".vae.ckpt", ".vae.safetensors")
 
 
 def load_plan(path: Path) -> dict:
@@ -122,80 +129,107 @@ def _driver_version() -> str | None:
     return None
 
 
-def _torch_device_info(python: str | None = None) -> dict[str, str | None]:
+def _probe_server_env(python: str | None = None, env: dict[str, str] | None = None) -> dict[str, str | None]:
+    """Query Python, PyTorch, and accelerator metadata in a child process of the server interpreter.
+
+    Always runs in a child process so the benchmark driver never imports ``torch`` or initializes a
+    CUDA context that would consume GPU memory while timed servers run.
+    """
+
+    empty: dict[str, str | None] = {"python_version": None, "torch_version": None, "cuda_version": None, "device": None}
+    if not python or (not Path(python).is_file() and shutil.which(python) is None):
+        return empty
+    probe = "\n".join(
+        [
+            "import json, platform",
+            "info = {'python_version': platform.python_version(), 'torch_version': None, 'cuda_version': None, 'device': 'cpu'}",
+            "try:",
+            "    import torch",
+            "except Exception:",
+            "    pass",
+            "else:",
+            "    info['torch_version'] = getattr(torch, '__version__', None)",
+            "    info['cuda_version'] = getattr(getattr(torch, 'version', None), 'cuda', None)",
+            "    cuda_mod = getattr(torch, 'cuda', None)",
+            "    mps_mod = getattr(getattr(torch, 'backends', None), 'mps', None)",
+            "    if cuda_mod is not None and cuda_mod.is_available():",
+            "        idx = cuda_mod.current_device()",
+            "        info['device'] = f'cuda:{idx} ({cuda_mod.get_device_name(idx)})'",
+            "    elif mps_mod is not None and mps_mod.is_available():",
+            "        info['device'] = f'mps ({platform.machine() or \"apple-silicon\"})'",
+            "print(json.dumps(info))",
+        ]
+    )
+    probe_env = {**os.environ, **(env or {})}
     try:
-        import torch
-    except Exception:
-        torch = None
-    if torch is not None:
-        torch_version = getattr(torch, "__version__", None)
-        cuda_version = getattr(getattr(torch, "version", None), "cuda", None)
-        cuda_mod = getattr(torch, "cuda", None)
-        mps_mod = getattr(getattr(torch, "backends", None), "mps", None)
-        if cuda_mod is not None and cuda_mod.is_available():
-            idx = cuda_mod.current_device()
-            device = f"cuda:{idx} ({cuda_mod.get_device_name(idx)})"
-        elif mps_mod is not None and mps_mod.is_available():
-            device = f"mps ({platform.machine() or 'apple-silicon'})"
-        else:
-            device = "cpu"
-        return {"torch_version": torch_version, "cuda_version": cuda_version, "device": device}
-    if python and python != sys.executable and Path(python).is_file():
-        probe = (
-            "import json, platform\n"
-            "try:\n"
-            "    import torch\n"
-            "except Exception:\n"
-            "    print(json.dumps({'torch_version': None, 'cuda_version': None, 'device': 'cpu'}))\n"
-            "else:\n"
-            "    if getattr(torch, 'cuda', None) and torch.cuda.is_available():\n"
-            "        idx = torch.cuda.current_device()\n"
-            "        dev = f'cuda:{idx} ({torch.cuda.get_device_name(idx)})'\n"
-            "    elif getattr(getattr(torch, 'backends', None), 'mps', None) and torch.backends.mps.is_available():\n"
-            "        dev = f'mps ({platform.machine() or \"apple-silicon\"})'\n"
-            "    else:\n"
-            "        dev = 'cpu'\n"
-            "    print(json.dumps({'torch_version': getattr(torch, '__version__', None), 'cuda_version': getattr(getattr(torch, 'version', None), 'cuda', None), 'device': dev}))\n"
-        )
-        try:
-            raw = subprocess.check_output([python, "-c", probe], stderr=subprocess.DEVNULL, text=True, timeout=10).strip()
-            if raw:
-                parsed = json.loads(raw)
-                return {
-                    "torch_version": parsed.get("torch_version"),
-                    "cuda_version": parsed.get("cuda_version"),
-                    "device": parsed.get("device") or "cpu",
-                }
-        except (OSError, subprocess.SubprocessError, ValueError):
-            pass
-    return {"torch_version": None, "cuda_version": None, "device": "cpu"}
+        raw = subprocess.check_output([python, "-c", probe], env=probe_env, stderr=subprocess.DEVNULL, text=True, timeout=15).strip()
+        if raw:
+            parsed = json.loads(raw.splitlines()[-1])
+            return {
+                "python_version": parsed.get("python_version"),
+                "torch_version": parsed.get("torch_version"),
+                "cuda_version": parsed.get("cuda_version"),
+                "device": parsed.get("device"),
+            }
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return empty
 
 
-def _checkpoint_search_dirs(plan: dict, repo_root: Path = ROOT) -> list[Path]:
+def _checkpoint_search_dirs_for_variant(variant: dict, repo_root: Path = ROOT) -> list[Path]:
     dirs: list[Path] = []
-    for variant in plan.get("variants", {}).values():
-        args = variant.get("args") or []
-        for idx, arg in enumerate(args):
-            if arg in ("--ckpt-dir", "--ckpt-dirs") and idx + 1 < len(args):
-                dirs.append(Path(args[idx + 1]))
-            elif arg.startswith(("--ckpt-dir=", "--ckpt-dirs=")):
-                dirs.append(Path(arg.split("=", 1)[1]))
-    dirs.extend([repo_root / "models" / "Stable-diffusion", repo_root / "models" / "Diffusion", repo_root / "models" / "Checkpoint", repo_root])
-    return dirs
+    args = variant.get("args") or []
+    model_ref_subdirs = ("Stable-diffusion", "checkpoints", "diffusion_models", "unet")
+    for idx, arg in enumerate(args):
+        if arg in ("--ckpt-dir", "--ckpt-dirs") and idx + 1 < len(args):
+            dirs.append(Path(args[idx + 1]))
+        elif arg.startswith(("--ckpt-dir=", "--ckpt-dirs=")):
+            dirs.append(Path(arg.split("=", 1)[1]))
+        elif arg == "--model-ref" and idx + 1 < len(args):
+            ref = Path(args[idx + 1])
+            dirs.extend(ref / sub for sub in model_ref_subdirs)
+        elif arg.startswith("--model-ref="):
+            ref = Path(arg.split("=", 1)[1])
+            dirs.extend(ref / sub for sub in model_ref_subdirs)
+    dirs.extend(repo_root / "models" / sub for sub in model_ref_subdirs)
+    return list(dict.fromkeys(dirs))
 
 
-def _resolve_checkpoint_path(name: str, search_dirs: list[Path]) -> Path | None:
-    cleaned = _HASH_SUFFIX_RE.sub("", name).strip()
-    candidates = [name] if cleaned == name else [name, cleaned]
-    for candidate in candidates:
-        path = Path(candidate)
-        if path.is_file():
-            return path.resolve()
-        for base in search_dirs:
-            joined = base / candidate
-            if joined.is_file():
-                return joined.resolve()
-    return None
+def _iter_checkpoint_files(search_dirs: list[Path]) -> list[tuple[Path, str]]:
+    found: list[tuple[Path, str]] = []
+    seen_files: set[Path] = set()
+    for base in search_dirs:
+        if not base.is_dir():
+            continue
+        seen_dirs: set[tuple[int, int]] = set()
+        for current, dirs, files in os.walk(base, followlinks=True):
+            try:
+                st = os.stat(current)
+            except OSError:
+                dirs[:] = []
+                continue
+            dir_id = (st.st_dev, st.st_ino)
+            if dir_id in seen_dirs:
+                dirs[:] = []
+                continue
+            seen_dirs.add(dir_id)
+            dirs[:] = [d for d in sorted(dirs) if not d.startswith(".")]
+            for fname in sorted(files):
+                if fname.startswith("."):
+                    continue
+                lower = fname.lower()
+                if os.path.splitext(lower)[1] not in _MODEL_EXTS or lower.endswith(_MODEL_BLACKLIST):
+                    continue
+                full_path = Path(current) / fname
+                if not full_path.is_file():
+                    continue
+                resolved = full_path.resolve()
+                if resolved in seen_files:
+                    continue
+                seen_files.add(resolved)
+                rel = os.path.relpath(full_path, base).replace("\\", "/")
+                found.append((resolved, rel))
+    return found
 
 
 def _sha256_file(path: Path) -> str:
@@ -206,23 +240,99 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _model_hash(path: Path) -> str | None:
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0x100000)
+            return hashlib.sha256(handle.read(0x10000)).hexdigest()[:8]
+    except OSError:
+        return None
+
+
+def _hash_matches(path: Path, expected_hash: str) -> str | None:
+    full_sha = _sha256_file(path)
+    if full_sha.startswith(expected_hash):
+        return full_sha
+    if len(expected_hash) == 8 and _model_hash(path) == expected_hash:
+        return full_sha
+    return None
+
+
+def _resolve_checkpoint_path(name: str, search_dirs: list[Path]) -> tuple[Path, str] | None:
+    """Resolve a checkpoint title against one server group's search directories.
+
+    Supports subdirectory-qualified titles and ``[hash]`` suffixes (matching ``modules/sd_models.py``
+    title rules). Returns ``None`` instead of guessing when a hash suffix does not match or multiple
+    distinct files match ambiguously.
+    """
+
+    raw = name.strip()
+    if not raw:
+        return None
+    match = _HASH_SUFFIX_RE.search(raw)
+    if match:
+        target_name = raw[: match.start()].strip()
+        target_hash: str | None = match.group(1).lower()
+    else:
+        target_name = raw
+        target_hash = None
+    target_norm = target_name.replace("\\", "/")
+
+    direct = Path(target_name)
+    if direct.is_file():
+        resolved = direct.resolve()
+        if target_hash is None:
+            return resolved, _sha256_file(resolved)
+        matched_sha = _hash_matches(resolved, target_hash)
+        return (resolved, matched_sha) if matched_sha is not None else None
+
+    exact_rel: list[Path] = []
+    by_basename: list[Path] = []
+    for path, rel in _iter_checkpoint_files(search_dirs):
+        rel_stem = os.path.splitext(rel)[0]
+        model_name = os.path.splitext(rel.replace("/", "_"))[0]
+        if target_norm in (rel, rel_stem, rel.replace("/", "_"), model_name):
+            exact_rel.append(path)
+        elif target_norm in (Path(rel).name, Path(rel).stem):
+            by_basename.append(path)
+
+    if target_hash is not None:
+        for tier in (exact_rel, by_basename):
+            matched: list[tuple[Path, str]] = []
+            for candidate in tier:
+                sha = _hash_matches(candidate, target_hash)
+                if sha is not None:
+                    matched.append((candidate, sha))
+            if len(matched) == 1:
+                return matched[0]
+            if len(matched) > 1:
+                return None
+        return None
+
+    for tier in (exact_rel, by_basename):
+        if len(tier) == 1:
+            return tier[0], _sha256_file(tier[0])
+        if len(tier) > 1:
+            return None
+    return None
+
+
 def _collect_checkpoints(plan: dict, repo_root: Path = ROOT) -> list[dict[str, Any]]:
-    names: list[str] = []
     top = plan.get("options", {}).get("sd_model_checkpoint")
-    if isinstance(top, str) and top.strip():
-        names.append(top)
-    for variant in plan.get("variants", {}).values():
-        ckpt = (variant.get("options") or {}).get("sd_model_checkpoint")
-        if isinstance(ckpt, str) and ckpt.strip():
-            names.append(ckpt)
-    search_dirs = _checkpoint_search_dirs(plan, repo_root)
     checkpoints: list[dict[str, Any]] = []
-    for name in dict.fromkeys(names):
-        resolved = _resolve_checkpoint_path(name, search_dirs)
+    for names in server_groups(plan):
+        variant = plan["variants"][names[0]]
+        ckpt = (variant.get("options") or {}).get("sd_model_checkpoint")
+        effective = ckpt if isinstance(ckpt, str) and ckpt.strip() else (top if isinstance(top, str) and top.strip() else None)
+        if effective is None:
+            continue
+        search_dirs = _checkpoint_search_dirs_for_variant(variant, repo_root)
+        resolved = _resolve_checkpoint_path(effective, search_dirs)
         if resolved is not None:
-            checkpoints.append({"name": name, "path": str(resolved), "size_bytes": resolved.stat().st_size, "sha256": _sha256_file(resolved)})
+            path, sha256 = resolved
+            checkpoints.append({"group": list(names), "name": effective, "path": str(path), "size_bytes": path.stat().st_size, "sha256": sha256})
         else:
-            checkpoints.append({"name": name, "path": None, "size_bytes": None, "sha256": None})
+            checkpoints.append({"group": list(names), "name": effective, "path": None, "size_bytes": None, "sha256": None})
     return checkpoints
 
 
@@ -236,15 +346,24 @@ def collect_provenance(
     alternate_groups: bool = True,
     repo_root: Path = ROOT,
 ) -> dict[str, Any]:
-    torch_info = _torch_device_info(python)
-    return {
+    groups = server_groups(plan)
+    env_cache: dict[str, dict[str, str | None]] = {}
+    group_envs: list[dict[str, Any]] = []
+    for names in groups:
+        variant_env = dict(plan["variants"][names[0]].get("env") or {})
+        key = json.dumps(variant_env, sort_keys=True)
+        if key not in env_cache:
+            env_cache[key] = _probe_server_env(python, env=variant_env or None)
+        group_envs.append({"group": list(names), **env_cache[key]})
+    primary_env = group_envs[0] if group_envs else _probe_server_env(python)
+    provenance: dict[str, Any] = {
         "timestamp": datetime.now(UTC).isoformat(),
         "git_sha": _git_sha(repo_root),
-        "python_version": platform.python_version(),
+        "python_version": primary_env["python_version"],
         "python_executable": python,
-        "torch_version": torch_info["torch_version"],
-        "cuda_version": torch_info["cuda_version"],
-        "device": torch_info["device"],
+        "torch_version": primary_env["torch_version"],
+        "cuda_version": primary_env["cuda_version"],
+        "device": primary_env["device"],
         "driver_version": _driver_version(),
         "platform": platform.platform(),
         "launch_args": {
@@ -255,6 +374,27 @@ def collect_provenance(
             "server_args": {name: list(variant.get("args") or []) for name, variant in plan.get("variants", {}).items()},
         },
         "checkpoints": _collect_checkpoints(plan, repo_root),
+    }
+    if len(env_cache) > 1:
+        provenance["group_environments"] = group_envs
+    return provenance
+
+
+def _provenance_signature(provenance: dict[str, Any]) -> dict[str, Any]:
+    launch = provenance.get("launch_args") or {}
+    return {
+        "git_sha": provenance.get("git_sha"),
+        "python_executable": provenance.get("python_executable"),
+        "python_version": provenance.get("python_version"),
+        "torch_version": provenance.get("torch_version"),
+        "cuda_version": provenance.get("cuda_version"),
+        "device": provenance.get("device"),
+        "group_environments": provenance.get("group_environments"),
+        "checkpoints": provenance.get("checkpoints"),
+        "warmup_images": launch.get("warmup_images"),
+        "warmup_seconds": launch.get("warmup_seconds"),
+        "alternate_groups": launch.get("alternate_groups"),
+        "server_args": launch.get("server_args"),
     }
 
 
@@ -271,6 +411,10 @@ class Bench:
         alternate_groups: bool = True,
         cli_args: list[str] | None = None,
     ) -> None:
+        if warmup_images < 0:
+            raise ValueError("warmup_images must be >= 0")
+        if not math.isfinite(warmup_seconds) or warmup_seconds < 0:
+            raise ValueError("warmup_seconds must be a finite number >= 0")
         self.plan, self.out, self.python, self.port = plan, out, python, port
         self.warmup_images = warmup_images
         self.warmup_seconds = warmup_seconds
@@ -278,6 +422,14 @@ class Bench:
         self.cli_args = list(cli_args) if cli_args is not None else []
         self.trace = out / "trace.jsonl"
         self.group_metadata: list[dict[str, Any]] = []
+
+    def _has_pending_work(self) -> bool:
+        done = {(r["variant"], r["prompt"], r["seed"], r["round"]) for r in read_rows(self.out)}
+        for round_no in range(self.plan["rounds"]):
+            for names in server_groups(self.plan):
+                if schedule(self.plan, names, round_no, done):
+                    return True
+        return False
 
     def write_provenance(self) -> Path:
         path = self.out / "provenance.json"
@@ -289,6 +441,13 @@ class Bench:
             warmup_seconds=self.warmup_seconds,
             alternate_groups=self.alternate_groups,
         )
+        if path.is_file():
+            existing = json.loads(path.read_text(encoding="utf-8"))
+            before = _provenance_signature(existing)
+            now = _provenance_signature(provenance)
+            if changed := [key for key, value in now.items() if before.get(key) != value]:
+                raise SystemExit(f"{self.out} holds results from another run ({', '.join(changed)}): use a new folder")
+            return path
         path.write_text(json.dumps(provenance, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return path
 
@@ -302,9 +461,16 @@ class Bench:
         wall = time.perf_counter() - start
         records = [json.loads(line) for line in self.trace.read_text(encoding="utf-8").splitlines()]
         record = [entry for entry in records if entry["e"] == "stages"][-1]
-        return {"wall": round(wall, 4), "http_base64_delta": round(wall - record["total"], 4), **{key: record[key] for key in ("total", "stages", "dit_steps", "peak_mb")}}, answer["images"][0], json.loads(answer["info"])["infotexts"][0]
+        row = {
+            "wall": round(wall, 4),
+            "http_base64_delta": round(wall - record["total"], 4),
+            **{key: record[key] for key in ("total", "stages", "dit_steps", "peak_mb")},
+        }
+        return row, answer["images"][0], json.loads(answer["info"])["infotexts"][0]
 
     def _warmup(self, server, variants: list[str]) -> int:
+        if not math.isfinite(self.warmup_seconds) or self.warmup_seconds < 0:
+            raise ValueError("warmup_seconds must be a finite number >= 0")
         drawn = 0
         warmup_start = time.perf_counter()
         warmup_prompt = {"prompt": "a grey stone on a table"}
@@ -332,8 +498,9 @@ class Bench:
         try:
             if not server.wait_ready(900):
                 raise RuntimeError(f"the server did not start: {server.log_path}")
-            reload_start = time.perf_counter()
             server.request("PATCH", "/api/v2/options", {"live_previews_enable": False, **self.plan["options"], **variant.get("options", {})}, timeout=1800)
+            reload_start = time.perf_counter()
+            server.request("POST", "/api/v2/models/reload", {"force": False}, timeout=1800)
             reload_wall_s = round(time.perf_counter() - reload_start, 4)
             self.group_metadata.append({"round": round_no, "group": list(names), "reload_wall_s": reload_wall_s})
             self._warmup(server, list(dict.fromkeys(name for name, _, _ in todo)))
@@ -351,6 +518,8 @@ class Bench:
             server.stop()
 
     def run(self) -> None:
+        if not self._has_pending_work():
+            return
         self.write_provenance()
         groups = server_groups(self.plan)
         for round_no in range(self.plan["rounds"]):
@@ -378,22 +547,24 @@ def _row_http_base64_delta(row: dict) -> float | None:
 
 
 def report(plan: dict, rows: list[dict]) -> str:
-    """Medians per variant: the request, its stages, a DiT step, peak memory, reload time, and HTTP/base64 delta."""
+    """Medians per variant: the request, its stages, a DiT step, peak memory, model reload wall time (``POST /api/v2/models/reload``), and HTTP/base64 delta."""
 
-    lines = [f"| Variant | Images | Request (s) | Speed-up | Spread | {' | '.join(STAGES)} | DiT step (ms) | Peak (MiB) | reload_wall_s | http_base64_delta |", "|---|" + "---:|" * (len(STAGES) + 8)]
+    headers = ["Variant", "Images", "Request (s)", "Speed-up", "Spread", *STAGES, "DiT step (ms)", "Peak (MiB)", "reload_wall_s", "http_base64_delta"]
+    lines = [f"| {' | '.join(headers)} |", "|---|" + "---:|" * (len(headers) - 1)]
     found = {name: [row for row in rows if row["variant"] == name] for name in plan["variants"]}
     found = {name: mine for name, mine in found.items() if mine}
     walls = {name: statistics.median(row["wall"] for row in mine) for name, mine in found.items()}
     for name, mine in found.items():
         speed_up = next(iter(walls.values())) / walls[name]
-        stages = " | ".join(f"{statistics.median(row['stages'].get(stage, 0.0) for row in mine):.2f}" for stage in STAGES)
+        stages = [f"{statistics.median(row['stages'].get(stage, 0.0) for row in mine):.2f}" for stage in STAGES]
         step = statistics.median(seconds for row in mine for seconds in row["dit_steps"]) * 1000
         peak = max(row["peak_mb"] or 0 for row in mine)
         reloads = [float(row["reload_wall_s"]) for row in mine if row.get("reload_wall_s") is not None]
         deltas = [delta for row in mine if (delta := _row_http_base64_delta(row)) is not None]
         reload_str = f"{statistics.median(reloads):.2f}" if reloads else "-"
         delta_str = f"{statistics.median(deltas):.2f}" if deltas else "-"
-        lines.append(f"| {name} | {len(mine)} | {walls[name]:.2f} | {speed_up:.2f}x | {spread(mine):.1f}% | {stages} | {step:.0f} | {peak} | {reload_str} | {delta_str} |")
+        cells = [name, str(len(mine)), f"{walls[name]:.2f}", f"{speed_up:.2f}x", f"{spread(mine):.1f}%", *stages, f"{step:.0f}", str(peak), reload_str, delta_str]
+        lines.append(f"| {' | '.join(cells)} |")
     return "\n".join(lines)
 
 
@@ -411,8 +582,8 @@ def main(argv: list[str] | None = None) -> int:
     options = parser.parse_args(argv)
     if options.warmup_images < 0:
         parser.error("--warmup-images must be >= 0")
-    if options.warmup_seconds < 0:
-        parser.error("--warmup-seconds must be >= 0")
+    if not math.isfinite(options.warmup_seconds) or options.warmup_seconds < 0:
+        parser.error("--warmup-seconds must be a finite number >= 0")
     plan, out = load_plan(options.plan), options.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     check_plan(plan, out)
