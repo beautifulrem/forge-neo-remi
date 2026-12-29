@@ -5,7 +5,7 @@
  *
  * Object URLs pin the file's bytes in memory, so they are revoked when no
  * form references the id any more (checked when an input drops an id and
- * before every new upload), and at most `MAX_PREVIEWS` are kept.
+ * after every new upload), and at most `MAX_PREVIEWS` are kept.
  */
 import { useEffect, useState } from "react"
 import { create } from "zustand"
@@ -168,36 +168,35 @@ function sweep(ids?: readonly string[]) {
 }
 
 /** Drops the local preview of an upload once no form uses it (after the caller's state update). */
-export function releaseUpload(id: string) {
-  queueMicrotask(() => sweep([id]))
+export function releaseUpload(id: string, owner?: UploadInfo) {
+  queueMicrotask(() => {
+    // A delayed cleanup must leave a later upload of the same content alone.
+    if (!owner || useUploads.getState().byId[id] === owner) sweep([id])
+  })
 }
 
-export async function uploadFile(file: File): Promise<UploadInfo> {
+export async function uploadFile(file: File, isCurrent?: () => boolean): Promise<UploadInfo> {
   const [result, hasAlpha] = await Promise.all([api.upload(file), detectFileAlpha(file)])
-  sweep()
+  if (isCurrent && !isCurrent()) return { id: result.id }
   const serverAlpha = (result as { has_alpha?: boolean; mode?: string }).has_alpha === true || (result as { mode?: string }).mode === "RGBA"
   const isImage = file.type.startsWith("image/")
   const existing = useUploads.getState().byId[result.id]
   const refs = referencedIds()
-  // Reuse the live preview URL if another form still references this deduplicated id.
-  const reuseUrl = isImage && existing?.url && refs.has(result.id) ? existing.url : undefined
+  // The server deduplicates by content. Another caller can still be decoding this URL before its form stores the ID.
   const info: UploadInfo = {
     ...result,
     name: result.name ?? file.name,
-    url: reuseUrl ?? (isImage ? URL.createObjectURL(file) : undefined),
+    url: existing?.url ?? (isImage ? URL.createObjectURL(file) : undefined),
     hasAlpha: hasAlpha || serverAlpha || undefined,
     at: Date.now(),
   }
-  let replacedUrl: string | undefined
   useUploads.setState((s) => {
-    const prevUrl = s.byId[info.id]?.url
-    if (prevUrl && prevUrl !== info.url) replacedUrl = prevUrl
     const next = { ...s.byId }
     delete next[info.id]
     next[info.id] = info
     return { byId: pruneMetadata(next, refs, info.id) }
   })
-  if (replacedUrl) URL.revokeObjectURL(replacedUrl)
+  sweep()
   return info
 }
 
@@ -246,7 +245,7 @@ export function useUploader() {
     if (files.length === 0) return []
     setBusy((n) => n + 1)
     try {
-      const settled = await Promise.allSettled(files.map(uploadFile))
+      const settled = await Promise.allSettled(files.map((file) => uploadFile(file)))
       const failed = settled.filter((r) => r.status === "rejected")
       if (failed.length > 0) {
         const reason = (failed[0] as PromiseRejectedResult).reason

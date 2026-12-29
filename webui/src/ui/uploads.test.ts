@@ -61,9 +61,23 @@ describe("upload previews", () => {
       store.setState({ values: { core: { list: [...ids] } } })
     }
     // Every id is referenced, so only the cap evicts the oldest ones.
-    expect(revoked.length).toBeGreaterThanOrEqual(2)
+    expect(ids.filter((id) => previewUrlOf(id))).toHaveLength(MAX_PREVIEWS)
+    expect(revoked.length).toBeGreaterThanOrEqual(3)
     expect(previewUrlOf(ids.at(-1)!)).toBeDefined()
     store.setState({ values: { core: { list: [] } } })
+  })
+
+  it("shares one live preview when two uploads finish before a form references their id", async () => {
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValueOnce("blob:first").mockReturnValueOnce("blob:second")
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "same-content" }))
+    const [a, b] = await Promise.all([uploadFile(image()), uploadFile(image())])
+    expect(a.url).toBe(b.url)
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(revoke).not.toHaveBeenCalledWith(a.url)
+    releaseUpload(a.id)
+    await flush()
+    expect(revoke).toHaveBeenCalledWith(a.url)
   })
 
   it("revokes overwritten blob URLs across 65 deduplicated re-upload cycles", async () => {

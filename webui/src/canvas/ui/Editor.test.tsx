@@ -223,6 +223,43 @@ describe("Editor binding", () => {
     expect(failed).toHaveBeenCalled()
   })
 
+  it("keeps the newer preview when the same upload supersedes a pending decode", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "same-bg" }))
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:flaky-shared")
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    let finish = () => {}
+    loads.flaky = { failing: false, gate: new Promise<void>((resolve) => (finish = resolve)) }
+    const { onImageChange } = setup({ image: null })
+    const file = new File([new Uint8Array([1])], "a.png", { type: "image/png" })
+    act(() => body.props!.onFiles([file]))
+    await waitFor(() => expect(loads.calls).toHaveLength(1))
+    act(() => body.props!.onFiles([file]))
+    await waitFor(() => expect(loads.calls).toHaveLength(2))
+    await act(async () => finish())
+    await waitFor(() => expect(onImageChange).toHaveBeenCalledTimes(1))
+    expect(revoke).not.toHaveBeenCalledWith("blob:flaky-shared")
+    expect(previewUrlOf("same-bg")).toBe("blob:flaky-shared")
+  })
+
+  it("ignores a stale server reply for the same id after the newer upload committed", async () => {
+    let resolveFirst = (_response: Response) => {}
+    const pending = new Promise<Response>((resolve) => (resolveFirst = resolve))
+    const response = () => Response.json({ id: "late-bg" })
+    const post = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(pending).mockResolvedValueOnce(response())
+    vi.spyOn(URL, "createObjectURL").mockReturnValueOnce("blob:newer").mockReturnValueOnce("blob:stale")
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const { onImageChange } = setup({ image: null })
+    const file = new File([new Uint8Array([1])], "b.png", { type: "image/png" })
+    act(() => body.props!.onFiles([file]))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    act(() => body.props!.onFiles([file]))
+    await waitFor(() => expect(onImageChange).toHaveBeenCalledTimes(1))
+    await act(async () => resolveFirst(response()))
+    await waitFor(() => expect(stub()).toHaveAttribute("data-busy", "false"))
+    expect(revoke).not.toHaveBeenCalledWith("blob:newer")
+    expect(previewUrlOf("late-bg")).toBe("blob:newer")
+  })
+
   it("releases a superseded background upload when a newer upload replaces it", async () => {
     const revoked: string[] = []
     let uploadIdx = 0
