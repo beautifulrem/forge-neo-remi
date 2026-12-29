@@ -131,6 +131,12 @@ def read_rows(out: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
 
 
+def _variant_requests_int8(plan: dict, name: str) -> bool:
+    options = {**plan.get("options", {}), **plan.get("variants", {}).get(name, {}).get("options", {})}
+    storage = str(options.get("forge_unet_storage_dtype") or "").strip().lower()
+    return storage.startswith("int8")
+
+
 def _git_sha(repo_root: Path = ROOT) -> str | None:
     try:
         return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_root, stderr=subprocess.DEVNULL, text=True, timeout=5).strip() or None
@@ -738,6 +744,14 @@ class Bench:
             "http_base64_delta": round(wall - record["total"], 4),
             **{key: record[key] for key in ("total", "stages", "dit_steps", "peak_mb")},
         }
+        if "fp8_mode" in record:
+            row["fp8_mode"] = record["fp8_mode"]
+        if "int8_backend" in record:
+            row["int8_backend"] = record["int8_backend"]
+        if "rowwise_fallback_count" in record:
+            row["rowwise_fallback_count"] = record["rowwise_fallback_count"]
+        if _variant_requests_int8(self.plan, name) and row.get("int8_backend") == "unsupported":
+            row["quant_unsupported"] = True
         return row, answer["images"][0], json.loads(answer["info"])["infotexts"][0]
 
     def _warmup(self, server, variants: list[str]) -> int:
@@ -811,7 +825,13 @@ class Bench:
                         smoke_real.decode(image).save(target)
                     results.write(json.dumps({"variant": name, "prompt": prompt["id"], "seed": seed, "round": round_no, "reload_id": reload_id, "reload_wall_s": reload_wall_s, **row, "infotext": infotext}, ensure_ascii=False) + "\n")
                     results.flush()
-                    print(f"round {round_no} {name} {prompt['id']}-{seed}: {row['wall']:.2f} s", flush=True)
+                    if row.get("quant_unsupported"):
+                        suffix = " [UNSUPPORTED: INT8 fell back to full precision]"
+                    elif _variant_requests_int8(self.plan, name) and not row.get("int8_backend"):
+                        suffix = " [UNVERIFIED: no INT8 backend recorded]"
+                    else:
+                        suffix = ""
+                    print(f"round {round_no} {name} {prompt['id']}-{seed}: {row['wall']:.2f} s{suffix}", flush=True)
         finally:
             server.stop()
 
@@ -874,12 +894,26 @@ def report(plan: dict, rows: list[dict]) -> str:
     """Medians per variant: the request, its stages, a DiT step, peak memory, model reload wall time (``POST /api/v2/models/reload``), and HTTP/base64 delta."""
 
     headers = ["Variant", "Images", "Request (s)", "Speed-up", "Spread", *STAGES, "DiT step (ms)", "Peak (MiB)", "reload_wall_s", "http_base64_delta"]
+    has_quant = any("fp8_mode" in row or "int8_backend" in row or "rowwise_fallback_count" in row or "quant_unsupported" in row for row in rows)
+    has_quant = has_quant or any(_variant_requests_int8(plan, row["variant"]) for row in rows)
+    if has_quant:
+        headers.extend(["Quant mode", "Rowwise fallbacks"])
     lines = [f"| {' | '.join(headers)} |", "|---|" + "---:|" * (len(headers) - 1)]
     found = {name: [row for row in rows if row["variant"] == name] for name in plan["variants"]}
     found = {name: mine for name, mine in found.items() if mine}
     walls = {name: statistics.median(row["wall"] for row in mine) for name, mine in found.items()}
+    # Old data may lack telemetry. Neither a fallback nor an unverified baseline
+    # is evidence of relative INT8 performance.
+    unverified = {
+        name
+        for name, mine in found.items()
+        if _variant_requests_int8(plan, name) and any(not row.get("int8_backend") for row in mine)
+    }
+    unsupported = {name for name, mine in found.items() if any(row.get("quant_unsupported") or row.get("int8_backend") == "unsupported" for row in mine)}
+    excluded = unverified | unsupported
+    baseline = next(iter(found), None)
     for name, mine in found.items():
-        speed_up = next(iter(walls.values())) / walls[name]
+        speed_up = "-" if baseline is None or baseline in excluded or name in excluded else f"{walls[baseline] / walls[name]:.2f}x"
         stages = [f"{statistics.median(row['stages'].get(stage, 0.0) for row in mine):.2f}" for stage in STAGES]
         step = statistics.median(seconds for row in mine for seconds in row["dit_steps"]) * 1000
         peak = max(row["peak_mb"] or 0 for row in mine)
@@ -887,8 +921,28 @@ def report(plan: dict, rows: list[dict]) -> str:
         deltas = [delta for row in mine if (delta := _row_http_base64_delta(row)) is not None]
         reload_str = f"{statistics.median(reloads):.2f}" if reloads else "-"
         delta_str = f"{statistics.median(deltas):.2f}" if deltas else "-"
-        cells = [name, str(len(mine)), f"{walls[name]:.2f}", f"{speed_up:.2f}x", f"{spread(mine):.1f}%", *stages, f"{step:.0f}", str(peak), reload_str, delta_str]
+        cells = [name, str(len(mine)), f"{walls[name]:.2f}", speed_up, f"{spread(mine):.1f}%", *stages, f"{step:.0f}", str(peak), reload_str, delta_str]
+        if has_quant:
+            labels: list[str] = []
+            for row in mine:
+                if row.get("fp8_mode"):
+                    labels.append(str(row["fp8_mode"]))
+                if row.get("quant_unsupported") or row.get("int8_backend") == "unsupported":
+                    labels.append("int8:unsupported")
+                elif row.get("int8_backend"):
+                    labels.append(f"int8:{row['int8_backend']}")
+                elif name in unverified:
+                    labels.append("int8:unverified")
+            modes = list(dict.fromkeys(labels))
+            mode_str = ",".join(modes) if modes else "-"
+            fallbacks = sum(int(row.get("rowwise_fallback_count") or 0) for row in mine)
+            cells.extend([mode_str, str(fallbacks)])
         lines.append(f"| {' | '.join(cells)} |")
+    if unverified:
+        lines.append(f"\nWarning: {', '.join(sorted(unverified))} has no recorded INT8 backend. Rerun before comparing performance.")
+    if unsupported:
+        joined = ", ".join(sorted(unsupported))
+        lines.append(f"\nWarning: {joined} fell back to full precision (no active INT8 GEMM backend); exclude from FP8 vs INT8 comparisons.")
     return "\n".join(lines)
 
 
