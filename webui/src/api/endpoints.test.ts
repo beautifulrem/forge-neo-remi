@@ -196,6 +196,7 @@ const CASES: Record<string, Case> = {
   "parseInfotext(tab)": { call: () => api.parseInfotext("x", "img2img"), method: "POST", path: "/api/v2/infotext/parse", body: { text: "x", tab: "img2img" } },
   "parseInfotext()": { call: () => api.parseInfotext("x", null), method: "POST", path: "/api/v2/infotext/parse", body: { text: "x" } },
   models: { call: () => api.models(), method: "GET", path: "/api/v2/models" },
+  refreshModels: { call: () => api.refreshModels(), method: "POST", path: "/api/v2/models/refresh" },
   countTokens: {
     call: () => api.countTokens({ text: "a cat" }),
     method: "POST",

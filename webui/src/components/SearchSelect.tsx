@@ -31,6 +31,7 @@ export type SearchSelectProps = {
   suffix?: ReactNode
   size?: "sm" | "default"
   popupMinWidth?: string
+  emptyContent?: ReactNode
 }
 
 const TRIGGER_CLASS =
@@ -117,7 +118,11 @@ export function SearchSelect(props: SearchSelectProps) {
                 <span className="truncate">{t("Use “{{value}}”", { value: trimmed })}</span>
               </button>
             ) : null}
-            <Combobox.Empty className="px-3 py-5 text-center text-sm text-muted-foreground empty:hidden">{t("No matches")}</Combobox.Empty>
+            {options.length === 0 && props.emptyContent ? (
+              <div className="p-3">{props.emptyContent}</div>
+            ) : (
+              <Combobox.Empty className="px-3 py-5 text-center text-sm text-muted-foreground empty:hidden">{t("No matches")}</Combobox.Empty>
+            )}
             <Combobox.List className="min-h-0 flex-1 scroll-py-1 overflow-y-auto overscroll-contain p-1 empty:hidden">
               {(option: SelectOption, index: number) => (
                 <Combobox.Item

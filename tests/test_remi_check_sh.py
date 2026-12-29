@@ -196,6 +196,34 @@ def test_the_e2e_step_keeps_the_ci_reporters(checkout: Path, tmp_path: Path, ci:
     assert record.read_text(encoding="utf-8").split() == ["exec", "playwright", "test", *reporter]
 
 
+@pytest.mark.parametrize(
+    ("ci", "cli_args", "expected"),
+    [
+        (None, ["--e2e-shard", "1/3"], ["exec", "playwright", "test", "--reporter=line", "--shard=1/3"]),
+        ("1", ["--e2e-shard", "1/3"], ["exec", "playwright", "test", "--shard=1/3"]),
+        ("1", ["--e2e-shard=2/3"], ["exec", "playwright", "test", "--shard=2/3"]),
+    ],
+)
+def test_the_e2e_step_forwards_shard_flag_without_requiring_python(checkout: Path, tmp_path: Path, ci: str | None, cli_args: list[str], expected: list[str]):
+    (checkout / "webui").mkdir()
+    record = tmp_path / "pnpm-args.txt"
+    fake_python(tmp_path / "bin" / "pnpm", record)
+    env = {key: value for key, value in os.environ.items() if key not in {"REMI_LEGACY_PYTHON", "REMI_CHECK_LOGS", "CI", "PYTHON"}}
+    env.update(REMI_CHECK_LOGS=str(checkout.parent / "logs"), PATH=f"{tmp_path / 'bin'}{os.pathsep}{env.get('PATH', '')}")
+    if ci is not None:
+        env["CI"] = ci
+    result = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "e2e", *cli_args], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert summary_row(result.stdout, "e2e")[1] == "pass"
+    assert record.read_text(encoding="utf-8").split() == expected
+
+
+def test_e2e_shard_flag_requires_a_value(checkout: Path):
+    result = run(checkout, "--e2e-shard")
+    assert result.returncode == 2
+    assert "--e2e-shard needs a value" in result.stderr
+
+
 def test_the_steps_do_not_see_commandline_args(checkout: Path, tmp_path: Path):
     """modules.paths_internal adds COMMANDLINE_ARGS to the WebUI's command line: exported by a
     shell, its --data-dir would give the test suites the owner's settings file (tests/conftest.py

@@ -414,6 +414,7 @@ const routes: MockRoute[] = [
   route("GET", /^\/schema\/(txt2img|img2img|extras)$/, ({ params: [t] }) => (t === "extras" ? extrasSchema : tabSchema(t as "txt2img" | "img2img"))),
   route("GET", "/pages/toolbox", () => toolboxPage),
   route("GET", "/models", () => models),
+  route("POST", "/models/refresh", () => ({ ok: true })),
   route("GET", /^\/i18n\/([\w-]+)$/, ({ params: [loc] }) => (loc === "zh_CN" ? serverCatalogZh : {})),
   route("POST", "/prompt/tokens", async ({ body }) => (await delay(60), countTokens(body as TokenCountRequest))),
   route("POST", "/infotext/parse", ({ body }) => parseInfotextMock(String((body as { text?: unknown }).text ?? ""), (body as { tab?: FormTab }).tab)),

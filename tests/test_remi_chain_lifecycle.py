@@ -764,8 +764,9 @@ def test_fingerprint_an_unchanged_run_is_reused(tmp_path, monkeypatch, clean_dyn
         ("moss", "moss_negative_vision", False, True),
         ("anima", "anima_semantic_negative", False, True),
         ("qwen", "qwen_edit_prompt_format", "first", "second"),
+        ("zit", "zimage_do_reference", True, False),
     ],
-    ids=["do_reference", "vision_size", "ref_strength", "kv_cache", "negative_vision", "anima_semantic_negative", "qwen_edit_prompt_format"],
+    ids=["do_reference", "vision_size", "ref_strength", "kv_cache", "negative_vision", "anima_semantic_negative", "qwen_edit_prompt_format", "zimage_do_reference"],
 )
 def test_fingerprint_a_conditioning_setting_change_is_a_preview_miss_and_a_rerun(tmp_path, monkeypatch, clean_dynamic_args, preset, key, old, new):
     """Changing one of the family's conditioning settings changes the stage hash:
@@ -822,6 +823,50 @@ def test_fingerprint_live_engine_flags_apply_the_family_policy(tmp_path, monkeyp
         assert first.stages[0].status == "completed"
 
         values["moss_ref_strength"] = 0.25
+        second = r.wait(r.runner.create_chain(seeded(42)[:1]).id)
+        assert second.stages[0].status == "completed"
+        assert len(r.executed) == 2
+
+
+def test_fingerprint_zimage_omni_flag_includes_zimage_and_edit_settings(tmp_path, monkeypatch, clean_dynamic_args):
+    """When ``dynamic_args.zimage_omni`` is live, ``_default_model_fingerprint`` hashes
+    ``zimage_do_reference`` and ``_EDIT_SETTINGS`` even under an ``sd`` preset."""
+
+    import json
+
+    from backend.args import dynamic_args
+    from remi.jobs import fingerprint as fp
+
+    values = dict(_FP_OPTS, forge_preset="sd", zimage_do_reference=True, reference_max_side=1024, img2img_background_color="#ffffff")
+    monkeypatch.setattr("remi.setting_values.setting", _stub_setting(values))
+
+    sd_before = fp._default_model_fingerprint()
+    assert json.loads(sd_before)["conditioning"] == {}
+    values["zimage_do_reference"] = False
+    assert fp._default_model_fingerprint() == sd_before
+
+    values["zimage_do_reference"] = True
+    monkeypatch.setattr(dynamic_args, "zimage_omni", True)
+    omni_on = fp._default_model_fingerprint()
+    cond = json.loads(omni_on)["conditioning"]
+    assert cond["zimage_do_reference"] is True
+    for key in fp._EDIT_SETTINGS:
+        assert key in cond
+
+    values["zimage_do_reference"] = False
+    omni_off = fp._default_model_fingerprint()
+    assert omni_off != omni_on
+    assert json.loads(omni_off)["conditioning"]["zimage_do_reference"] is False
+
+    values["reference_max_side"] = 768
+    assert fp._default_model_fingerprint() != omni_off
+
+    with rig(tmp_path) as r:
+        _fingerprint_rig(r, monkeypatch, values)
+        first = r.wait(r.runner.create_chain(seeded(42)[:1]).id)
+        assert first.stages[0].status == "completed"
+        values["zimage_do_reference"] = True
+        assert r.runner.plan_chain(seeded(42)[:1])[0]["cache_hit"] is False
         second = r.wait(r.runner.create_chain(seeded(42)[:1]).id)
         assert second.stages[0].status == "completed"
         assert len(r.executed) == 2

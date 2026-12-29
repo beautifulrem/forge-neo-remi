@@ -14,6 +14,7 @@ import time
 import uuid
 import zlib
 from collections import namedtuple
+from pathlib import Path
 
 import numpy as np
 import piexif
@@ -614,23 +615,33 @@ def _exif_user_comment(geninfo):
     return piexif.dump({"Exif": {piexif.ExifIFD.UserComment: piexif.helper.UserComment.dump(geninfo or "", encoding="unicode")}})
 
 
+def _ensure_path_inside_folder(candidate_path: str, folder: str, *, allow_equal: bool = False) -> str:
+    folder_real = Path(os.path.realpath(folder))
+    candidate_real = Path(os.path.realpath(candidate_path))
+    if not candidate_real.is_relative_to(folder_real) or (not allow_equal and candidate_real == folder_real):
+        raise ValueError(f"Output path {candidate_path!r} escapes target directory {folder!r}")
+    return candidate_path
+
+
 def _resolve_output_path(folder, basename, file_decoration, extension, add_number, *, max_tries=500):
     if not add_number:
-        return os.path.join(folder, f"{file_decoration}.{extension}")
+        return _ensure_path_inside_folder(os.path.join(folder, f"{file_decoration}.{extension}"), folder)
     basecount = get_next_sequence_number(folder, basename)
     fullfn = None
     for i in range(max_tries):
         fn = f"{basecount + i:05}" if basename == "" else f"{basename}-{basecount + i:04}"
-        fullfn = os.path.join(folder, f"{fn}{file_decoration}.{extension}")
+        fullfn = _ensure_path_inside_folder(os.path.join(folder, f"{fn}{file_decoration}.{extension}"), folder)
         if not os.path.exists(fullfn):
             break
     return fullfn
 
 
-def _write_txt_sidecar(base_without_ext, info):
+def _write_txt_sidecar(base_without_ext, info, *, folder=None):
     if not (opts.save_txt and info is not None):
         return None
     txt_fullfn = f"{base_without_ext}.txt"
+    if folder is not None:
+        _ensure_path_inside_folder(txt_fullfn, folder)
     with open(txt_fullfn, "w", encoding="utf8") as file:
         file.write(f"{info}\n")
     return txt_fullfn
@@ -797,21 +808,24 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
     if save_to_dirs is None:
         save_to_dirs = (grid and opts.grid_save_to_dirs) or (not grid and opts.save_to_dirs and not no_prompt)
 
+    base_path = path
     if save_to_dirs:
         dirname = namegen.apply(opts.directories_filename_pattern or "[prompt_words]").lstrip(" ").rstrip("\\ /")
-        path = os.path.join(path, dirname)
+        path = _ensure_path_inside_folder(os.path.join(base_path, dirname), base_path, allow_equal=True)
 
     os.makedirs(path, exist_ok=True)
 
     if forced_filename is None:
         if short_filename or seed is None:
             file_decoration = ""
-        elif hasattr(p, "override_settings"):
-            file_decoration = p.override_settings.get("samples_filename_pattern")
+        elif (
+            isinstance(getattr(p, "override_settings", None), dict)
+            and p.override_settings.get("samples_filename_pattern") == ""
+            and opts.samples_filename_pattern == ""
+            and not (shared.cmd_opts.hide_ui_dir_config and "samples_filename_pattern" in opts.restricted_opts)
+        ):
+            file_decoration = ""
         else:
-            file_decoration = None
-
-        if file_decoration is None:
             file_decoration = opts.samples_filename_pattern or ("[seed]" if opts.save_to_dirs else "[seed]-[prompt_spaces]")
 
         file_decoration = namegen.apply(file_decoration) + suffix
@@ -823,7 +837,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
 
         fullfn = _resolve_output_path(path, basename, file_decoration, extension, add_number, max_tries=500)
     else:
-        fullfn = os.path.join(path, f"{forced_filename}.{extension}")
+        fullfn = _ensure_path_inside_folder(os.path.join(path, f"{forced_filename}.{extension}"), path)
 
     pnginfo = dict(existing_info or {})
     if info is not None:
@@ -836,10 +850,11 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
     fullfn = params.filename
     info = params.pnginfo.get(pnginfo_section_name, None)
 
-    def _atomically_save_image(image_to_save, filename_without_extension, extension):
+    def _atomically_save_image(image_to_save, filename_without_extension, extension, *, sidecar=False):
         """
         save image with a unique .tmp name to avoid race conditions across concurrent workers/requests
         """
+        _ensure_path_inside_folder(filename_without_extension + extension, base_path)
         temp_file_path = f"{filename_without_extension}.{uuid.uuid4().hex}.tmp"
         try:
             save_image_with_geninfo(image_to_save, info, temp_file_path, extension, existing_pnginfo=params.pnginfo, pnginfo_section_name=pnginfo_section_name)
@@ -852,6 +867,8 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
                     n += 1
                     without_extension = f"{filename_without_extension}-{n}"
                     filename = without_extension + extension
+            if sidecar:
+                _ensure_path_inside_folder(f"{without_extension}.txt", base_path)
             os.replace(temp_file_path, filename)
             return without_extension
         finally:
@@ -870,7 +887,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
         params.filename = fullfn_without_extension + extension
         fullfn = params.filename
 
-    fullfn_without_extension = _atomically_save_image(image, fullfn_without_extension, extension)
+    fullfn_without_extension = _atomically_save_image(image, fullfn_without_extension, extension, sidecar=opts.save_txt and info is not None)
     fullfn = fullfn_without_extension + extension
     image.already_saved_as = fullfn
 
@@ -894,7 +911,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
         except Exception as e:
             errors.display(e, "saving image as downscaled JPG")
 
-    txt_fullfn = _write_txt_sidecar(fullfn_without_extension, info)
+    txt_fullfn = _write_txt_sidecar(fullfn_without_extension, info, folder=base_path)
 
     script_callbacks.image_saved_callback(params)
 
@@ -1035,6 +1052,8 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
             file_decoration = f"-{file_decoration}"
 
     fullfn = _resolve_output_path(folder, basename, file_decoration, extension, add_number, max_tries=256)
+    if opts.save_txt and info is not None:
+        _ensure_path_inside_folder(f"{os.path.splitext(fullfn)[0]}.txt", folder)
 
     crf = int(opts.video_crf)
     preset = str(opts.video_preset)
@@ -1107,6 +1126,6 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
     if rc != 0:
         raise RuntimeError(f"ffmpeg failed with exit status {rc}")
 
-    _write_txt_sidecar(os.path.splitext(fullfn)[0], info)
+    _write_txt_sidecar(os.path.splitext(fullfn)[0], info, folder=folder)
 
     return fullfn
