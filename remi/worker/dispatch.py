@@ -278,6 +278,7 @@ class QueueDispatch:
             state.delivering = True
 
         def deliver() -> None:
+            released = False
             try:
                 while not state.done.is_set():
                     w = state.worker
@@ -306,11 +307,14 @@ class QueueDispatch:
                             and not state.skip_requested.is_set()
                         ):
                             state.delivering = False
+                            released = True
                             return
                     state.done.wait(0.02)
             finally:
-                with self._lock:
-                    state.delivering = False
+                # Once released under the lock a newer delivery thread may already own the flag.
+                if not released:
+                    with self._lock:
+                        state.delivering = False
 
         threading.Thread(target=deliver, name=f"dispatch-signals-{state.job_id}", daemon=True).start()
 

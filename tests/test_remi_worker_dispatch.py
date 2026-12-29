@@ -1582,3 +1582,35 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
 
 # endregion
 
+
+
+def test_delivery_thread_hands_off_without_clearing_its_successor(monkeypatch):
+    """A new signal can arrive after the last one was drained, before the old thread exits."""
+    from remi.worker.dispatch import _JobState
+
+    dispatch = QueueDispatch(WorkerPool([]), None, None)
+    state = _JobState("handoff")
+    threads = []
+    monkeypatch.setattr(threading.Thread, "start", lambda thread: threads.append(thread))
+    handed_off = False
+
+    class HandoffLock:
+        def __enter__(self):
+            pass
+
+        def __exit__(self, *exc):
+            nonlocal handed_off
+            if not state.delivering and not handed_off:
+                handed_off = True
+                state.skip_requested.set()
+                dispatch._ensure_delivery_thread(state)
+
+    dispatch._lock = HandoffLock()
+    dispatch._ensure_delivery_thread(state)
+    threads[0].run()
+    assert handed_off and len(threads) == 2
+    dispatch._ensure_delivery_thread(state)
+    assert len(threads) == 2
+    state.done.set()
+    threads[1].run()
+    assert not state.delivering
