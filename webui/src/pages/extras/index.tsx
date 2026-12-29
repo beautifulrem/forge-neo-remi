@@ -94,6 +94,7 @@ function FormSkeleton() {
 function RunBar() {
   const { t, i18n } = useTranslation()
   const submitting = useExtrasRuns((s) => s.submitting)
+  const interrupting = useExtrasRuns((s) => s.interrupting)
   const waiting = useExtrasRuns((s) => s.jobs.length)
   const job = useProgress((s) => runningFor(s, "extras"))
   const fraction = progressFraction(job)
@@ -110,8 +111,8 @@ function RunBar() {
         </Button>
         <EnqueueButton tab="extras" />
         {busy ? (
-          <Button variant="destructive" size="icon-lg" className="size-11" onClick={interruptExtras} aria-label={t("Interrupt")} title={`${t("Interrupt")} (Esc)`} aria-keyshortcuts="Escape">
-            <Ban />
+          <Button variant="destructive" size="icon-lg" className="size-11" onClick={interruptExtras} disabled={interrupting} aria-label={t("Interrupt")} title={`${t("Interrupt")} (Esc)`} aria-keyshortcuts="Escape">
+            {interrupting ? <Loader2 className="animate-spin" /> : <Ban />}
           </Button>
         ) : null}
       </div>
@@ -119,9 +120,11 @@ function RunBar() {
         <div className="flex flex-col gap-1.5" role="status">
           {job && fraction !== null ? <ExposureSheet step={job.step} steps={job.steps} fraction={fraction} aria-label={t("Processing progress")} /> : null}
           <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
-            {(job
-              ? [job.text ? t(job.text) : t("Processing"), job.jobCount && job.jobCount > 1 ? t("Image {{index}} of {{count}}", { index: (job.jobNo ?? 0) + 1, count: job.jobCount }) : null, eta ? t("ETA {{eta}}", { eta }) : null]
-              : [t("Queued")]
+            {(interrupting
+              ? [t("Interrupting…")]
+              : job
+                ? [job.text ? t(job.text) : t("Processing"), job.jobCount && job.jobCount > 1 ? t("Image {{index}} of {{count}}", { index: (job.jobNo ?? 0) + 1, count: job.jobCount }) : null, eta ? t("ETA {{eta}}", { eta }) : null]
+                : [t("Queued")]
             )
               .filter(Boolean)
               .map((fact, index) => (
