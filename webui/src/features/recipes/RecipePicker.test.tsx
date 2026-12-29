@@ -106,4 +106,34 @@ describe("Generate's Recipes picker", () => {
     expect(getFormStore("txt2img").getState().values.core?.mask_blur).toBeUndefined()
     expect(success).toHaveBeenCalledWith("Recipe “Repaint gently” applied (1 param)", expect.anything())
   })
+
+  it("displays human-readable preset labels and falls back to raw values for unknown families", async () => {
+    const items: Recipe[] = [
+      { ...TXT, id: "r-qwen", name: "Qwen Fast", model_family: "qwen21" },
+      { ...TXT, id: "r-klein", name: "Flux 2 Clean", model_family: "klein" },
+      { ...TXT, id: "r-zit", name: "ZIT Turbo", model_family: "zit" },
+      { ...TXT, id: "r-custom", name: "Custom Family", model_family: "custom-arch" },
+    ]
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL((input as Request).url, "http://x")
+      if (url.pathname.endsWith("/recipes")) return json({ items, total: items.length })
+      return json({})
+    })
+
+    renderPicker()
+    fireEvent.click(screen.getByRole("button", { name: "Recipes" }))
+    const list = await screen.findByRole("list", { name: "Recipes" })
+    const qwen = within(list).getByRole("button", { name: /Qwen Fast/ })
+    const klein = within(list).getByRole("button", { name: /Flux 2 Clean/ })
+    const zit = within(list).getByRole("button", { name: /ZIT Turbo/ })
+    const custom = within(list).getByRole("button", { name: /Custom Family/ })
+
+    expect(qwen).toHaveTextContent("Qwen-Image 2.1")
+    expect(qwen).not.toHaveTextContent("qwen21")
+    expect(klein).toHaveTextContent("Flux.2")
+    expect(klein).not.toHaveTextContent("klein")
+    expect(zit).toHaveTextContent("Z-Image Turbo")
+    expect(zit).not.toHaveTextContent("zit")
+    expect(custom).toHaveTextContent("custom-arch")
+  })
 })

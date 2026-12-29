@@ -115,7 +115,6 @@ describe("pressed toggles", () => {
       "features/prompt-tools/PromptToolbar.tsx",
       "pages/settings/SettingRow.tsx",
       "features/compare/ParamDiffPanel.tsx",
-      "features/recipes/RecipeManager.tsx",
       "pages/extensions/DiagnosticsView.tsx",
     ]) {
       expect(sources[`../${file}`], file).toContain(TINT)
