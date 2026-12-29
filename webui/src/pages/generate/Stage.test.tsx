@@ -11,8 +11,19 @@ import { Stage } from "./Stage"
 
 /** Makes `matchMedia` match the given queries (jsdom matches none). */
 function mediaMatching(...queries: string[]) {
-  const matchMedia = window.matchMedia
-  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({ ...matchMedia(query), matches: queries.includes(query) }))
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query: string) =>
+      ({
+        matches: queries.includes(query),
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList,
+  )
 }
 
 function renderStage() {
