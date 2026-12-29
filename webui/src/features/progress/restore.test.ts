@@ -11,7 +11,7 @@ import { claimTabId, resetTabIdentity, TAB_CHANNEL, TAB_ID_KEY, type TabClaim } 
 import { FakeSocket } from "@/test/fake-socket"
 import { forgetCopiedRuns } from "./copied-runs"
 import { loopRunsElsewhere } from "./loop-owner"
-import { resetRestore, restoreRuns, wireRunSync, POLL_INTERVAL_MS } from "./restore"
+import { MAX_CONCURRENT_CHECKS, resetRestore, restoreRuns, wireRunSync, POLL_INTERVAL_MS } from "./restore"
 import { dispatchRun, MAX_RUNS, persistedJobs, persistedRun, persistKey, resetRunControllers, useRuns, wireRunControllers } from "./run-controller"
 import { phaseOf } from "./run-machine"
 import { created, jobDetail } from "@/test/api-fixtures"
@@ -379,6 +379,127 @@ describe("resync after missed events", () => {
     send(ws, { type: "job.completed", job_id: "job-1", seq: 1, status: "completed", outputs: [] })
     expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("idle")
     expect(sessionStorage.getItem(persistKey("txt2img"))).toBeNull()
+  })
+
+  it("runs a follow-up lookup when a queued job is deleted while an earlier GET is still pending (no reconnect)", async () => {
+    const ws = await socket()
+    dispatchRun("txt2img", { type: "submitted", jobIds: ["job-1", "job-2"] })
+    send(ws, { type: "job.started", job_id: "job-1", seq: 1 })
+
+    let resolveFirst!: (value: JobDetail) => void
+    let resolveSecond!: (value: JobDetail) => void
+    let rejectSecond!: (error: unknown) => void
+    const get = vi
+      .spyOn(api.jobs, "get")
+      .mockImplementationOnce(() => new Promise<JobDetail>((resolve) => (resolveFirst = resolve)))
+      .mockImplementationOnce(
+        () =>
+          new Promise<JobDetail>((resolve, reject) => {
+            resolveSecond = resolve
+            rejectSecond = reject
+          }),
+      )
+
+    // First queue event starts GET #1 for job-2 while job-1 is running.
+    send(ws, { type: "queue.changed", size: 1, paused: false, running: "job-1" })
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(get).toHaveBeenCalledWith("job-2")
+
+    // While GET #1 is held, job-2 is deleted and the final queue.changed arrives (no reconnect).
+    send(ws, { type: "queue.changed", size: 0, paused: false, running: "job-1" })
+    // Single-flight guard keeps only one GET in flight for job-2.
+    expect(get).toHaveBeenCalledTimes(1)
+
+    // GET #1 returns stale "queued"; follow-up GET #2 must start automatically.
+    resolveFirst(job("job-2", "queued"))
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+    expect(get).toHaveBeenLastCalledWith("job-2")
+
+    // GET #2 reports 404, pruning job-2 from run.jobs and sessionStorage.
+    void resolveSecond
+    rejectSecond(new ApiError(404, "not found"))
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["job-1"]))
+    expect(persistedJobs("txt2img")).toEqual(["job-1"])
+
+    send(ws, { type: "job.completed", job_id: "job-1", seq: 1, status: "completed", outputs: [] })
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("idle")
+    expect(sessionStorage.getItem(persistKey("txt2img"))).toBeNull()
+  })
+
+  it("does not let a delayed running snapshot overwrite newer live progress (no reconnect)", async () => {
+    const ws = await socket()
+    dispatchRun("txt2img", { type: "submitted", jobIds: ["job-1", "job-2"] })
+    send(ws, { type: "job.started", job_id: "job-1", seq: 1 })
+    useProgress.getState().started({ job_id: "job-1", seq: 1, steps: 10 })
+
+    let resolveGet!: (value: JobDetail) => void
+    const get = vi.spyOn(api.jobs, "get").mockReturnValueOnce(new Promise<JobDetail>((resolve) => (resolveGet = resolve)))
+
+    // Queue event starts GET for queued job-2 while job-1 is running.
+    send(ws, { type: "queue.changed", size: 1, paused: false, running: "job-1" })
+    expect(get).toHaveBeenCalledWith("job-2")
+
+    // Before GET resolves, live events start job-2 and advance its progress to step 7.
+    send(ws, { type: "job.completed", job_id: "job-1", seq: 1, status: "completed", outputs: [] })
+    send(ws, { type: "job.started", job_id: "job-2", seq: 2 })
+    useProgress.getState().started({ job_id: "job-2", seq: 2, steps: 10 })
+    useProgress.getState().progress({ job_id: "job-2", seq: 2, step: 7, steps: 10 })
+
+    // Delayed GET response arrives with an older running snapshot at step 2.
+    resolveGet({
+      ...job("job-2", "running"),
+      progress: { step: 2, steps: 10, eta: 5, job_no: 0, job_count: 1, text: null },
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(useProgress.getState().running).toMatchObject({ jobId: "job-2", step: 7, steps: 10 })
+  })
+
+  it("bounds concurrent lookups and coalesces pending checks across repeated queue.changed events", async () => {
+    const ws = await socket()
+    const ids = Array.from({ length: 10 }, (_, i) => `j${i}`)
+    dispatchRun("txt2img", { type: "submitted", jobIds: ids })
+    send(ws, { type: "job.started", job_id: "j0", seq: 1 })
+
+    let active = 0
+    let maxActive = 0
+    const counts = new Map<string, number>()
+    const resolvers: Array<() => void> = []
+    vi.spyOn(api.jobs, "get").mockImplementation((id) => {
+      active++
+      maxActive = Math.max(maxActive, active)
+      counts.set(id, (counts.get(id) ?? 0) + 1)
+      return new Promise<JobDetail>((resolve) => {
+        resolvers.push(() => {
+          active--
+          resolve(job(id, "queued"))
+        })
+      })
+    })
+
+    // Fire 3 queue.changed events in rapid succession while all GETs are pending.
+    send(ws, { type: "queue.changed", size: 9, paused: false, running: "j0" })
+    send(ws, { type: "queue.changed", size: 9, paused: false, running: "j0" })
+    send(ws, { type: "queue.changed", size: 9, paused: false, running: "j0" })
+
+    expect(active).toBe(MAX_CONCURRENT_CHECKS)
+    expect(maxActive).toBe(MAX_CONCURRENT_CHECKS)
+
+    // Drain all queued and follow-up lookups.
+    while (resolvers.length > 0) {
+      const resolve = resolvers.shift()!
+      resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    }
+
+    expect(maxActive).toBe(MAX_CONCURRENT_CHECKS)
+    // The 4 initially in-flight jobs ran 1 initial + 1 coalesced follow-up lookup each.
+    for (const id of ["j1", "j2", "j3", "j4"]) expect(counts.get(id)).toBe(2)
+    // The 5 jobs that waited in pendingChecks were coalesced into 1 lookup each.
+    for (const id of ["j5", "j6", "j7", "j8", "j9"]) expect(counts.get(id)).toBe(1)
+    expect(counts.has("j0")).toBe(false)
   })
 })
 

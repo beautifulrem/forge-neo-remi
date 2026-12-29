@@ -62,6 +62,7 @@ export type RunEvent =
   | { type: "started"; jobId: string }
   | { type: "finished"; jobId: string; outcome: JobOutcome }
   | { type: "interrupt" }
+  | { type: "cancel-failed"; jobId: string }
   | { type: "skip" }
   | { type: "forever"; on: boolean }
   /** Drop the remaining repeats (the current run goes on). */
@@ -215,11 +216,19 @@ export function reduce(s: RunState, event: RunEvent, options: RunOptions): Resul
       return s.jobs.includes(event.jobId) ? [{ ...s, running: event.jobId }, []] : [s, []]
     case "finished": {
       if (!s.jobs.includes(event.jobId)) return [s, []]
-      const next = { ...s, jobs: s.jobs.filter((id) => id !== event.jobId), running: s.running === event.jobId ? null : s.running }
+      const wasRunning = s.running === event.jobId
+      const next = {
+        ...s,
+        jobs: s.jobs.filter((id) => id !== event.jobId),
+        running: wasRunning ? null : s.running,
+        interrupting: wasRunning ? false : s.interrupting,
+      }
       return settle(next, event.outcome)
     }
     case "interrupt":
       return interrupt(s)
+    case "cancel-failed":
+      return s.jobs.includes(event.jobId) ? [s, []] : [{ ...s, jobs: [...s.jobs, event.jobId] }, []]
     case "skip":
       return [s, s.running ? [{ type: "skip", jobId: s.running }] : []]
     case "forever":

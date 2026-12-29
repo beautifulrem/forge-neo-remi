@@ -5,13 +5,16 @@
  * with "Generate forever" and the runs left of "Generate several times", so
  * a reload picks them up again and goes on (`restoreRuns`).
  */
+import { toast } from "sonner"
 import { create } from "zustand"
 import { clientOption } from "@/api/app-options"
 import { api } from "@/api/endpoints"
-import { idempotencyKey } from "@/api/http"
+import { alreadyGone, idempotencyKey } from "@/api/http"
 import { keys, queryClient } from "@/api/queries"
 import type { FormTab, TabSchema } from "@/api/types"
 import { onWsEvent } from "@/api/ws"
+import { errorText } from "@/features/errors/error-text"
+import { t } from "@/i18n"
 import { notifyResults } from "./effects"
 import { answerLoopQueries } from "./loop-owner"
 import { noteUpscale } from "@/features/gallery/session-store"
@@ -87,35 +90,56 @@ export function dispatchRun(tab: GenerateTab, event: RunEvent) {
 }
 
 function performEffects(tab: GenerateTab, effects: readonly RunEffect[]) {
+  let cancelReported = false
+  const reportCancel = () => {
+    if (cancelReported) return false
+    cancelReported = true
+    return true
+  }
   const cancels = effects.filter((e): e is Extract<RunEffect, { type: "cancel" }> => e.type === "cancel")
   const interrupts = effects.filter((e): e is Extract<RunEffect, { type: "interrupt" }> => e.type === "interrupt")
   for (const effect of effects) {
-    if (effect.type !== "cancel" && effect.type !== "interrupt") perform(tab, effect)
+    if (effect.type !== "cancel" && effect.type !== "interrupt") void perform(tab, effect, reportCancel)
   }
   if (cancels.length > 0 && interrupts.length > 0) {
-    void Promise.all(cancels.map((e) => api.jobs.remove(e.jobId).catch(() => {}))).then(() => {
-      for (const e of interrupts) void api.jobs.interrupt(e.jobId).catch(() => {})
+    void Promise.all(cancels.map((effect) => perform(tab, effect, reportCancel))).then(() => {
+      for (const effect of interrupts) void perform(tab, effect, reportCancel)
     })
     return
   }
-  for (const effect of cancels) perform(tab, effect)
-  for (const effect of interrupts) perform(tab, effect)
+  for (const effect of cancels) void perform(tab, effect, reportCancel)
+  for (const effect of interrupts) void perform(tab, effect, reportCancel)
 }
 
-function perform(tab: GenerateTab, effect: RunEffect) {
+async function cancelJob(tab: GenerateTab, jobId: string, reportCancel: () => boolean): Promise<void> {
+  try {
+    await api.jobs.remove(jobId).catch(alreadyGone)
+  } catch (error) {
+    dispatchRun(tab, { type: "cancel-failed", jobId })
+    if (reportCancel()) {
+      toast.error(t("Could not cancel the job"), {
+        description: errorText(error, { 409: t("The job changed meanwhile (it started or finished).") }),
+      })
+    }
+  }
+}
+
+function perform(tab: GenerateTab, effect: RunEffect, reportCancel: () => boolean): Promise<void> {
   switch (effect.type) {
     case "submit":
-      void submit(tab, effect.key ?? idempotencyKey(), effect.upscale)
-      return
+      return submit(tab, effect.key ?? idempotencyKey(), effect.upscale)
     case "interrupt":
-      void api.jobs.interrupt(effect.jobId).catch(() => {})
-      return
+      return api.jobs.interrupt(effect.jobId).then(
+        () => {},
+        () => {},
+      )
     case "skip":
-      void api.jobs.skip(effect.jobId).catch(() => {})
-      return
+      return api.jobs.skip(effect.jobId).then(
+        () => {},
+        () => {},
+      )
     case "cancel":
-      void api.jobs.remove(effect.jobId).catch(() => {})
-      return
+      return cancelJob(tab, effect.jobId, reportCancel)
   }
 }
 

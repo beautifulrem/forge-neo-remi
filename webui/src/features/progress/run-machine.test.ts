@@ -257,6 +257,29 @@ describe("run machine", () => {
       const { effects } = run([{ type: "generate" }, { type: "submitted", jobIds: ["a"] }, { type: "started", jobId: "a" }, { type: "skip" }])
       expect(effects.at(-1)).toEqual({ type: "skip", jobId: "a" })
     })
+
+    it("restores queued jobs on cancel-failed without duplicates and unlocks when the running job finishes", () => {
+      const interrupted = run([
+        { type: "generate" },
+        { type: "submitted", jobIds: ["a"] },
+        { type: "generate" },
+        { type: "submitted", jobIds: ["b"] },
+        { type: "started", jobId: "a" },
+        { type: "interrupt" },
+      ]).state
+      expect(interrupted.jobs).toEqual(["a"])
+
+      const restored = run([{ type: "cancel-failed", jobId: "b" }], restart, interrupted)
+      expect(restored.state.jobs).toEqual(["a", "b"])
+      // duplicate cancel-failed is a no-op
+      expect(run([{ type: "cancel-failed", jobId: "b" }], restart, restored.state).state).toBe(restored.state)
+
+      // once the running job finishes, interrupting clears so the remaining queued job stays tracked
+      const afterFinish = run([{ type: "finished", jobId: "a", outcome: "interrupted" }], restart, restored.state)
+      expect(afterFinish.state.jobs).toEqual(["b"])
+      expect(afterFinish.state.interrupting).toBe(false)
+      expect(afterFinish.phase).toBe("queued")
+    })
   })
 
   describe("forever and repeat", () => {
