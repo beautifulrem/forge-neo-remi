@@ -598,12 +598,16 @@ def _stop_generating_shared_state() -> None:
 def _state_in_live_iteration(state: Any) -> bool:
     """Whether ``shared.state`` is inside a live, unskipped iteration that will
     consume ``state.skipped`` (after ``modules/processing.py``'s per-iteration
-    ``if state.skipped: state.skipped = False`` reset)."""
+    ``if state.skipped: state.skipped = False`` reset and, for sampling jobs,
+    after a usable ``current_latent`` exists so ``launch_sampling()`` does not
+    return ``None``)."""
 
     if state is None or bool(getattr(state, "skipped", False)):
         return False
     sampling_steps = getattr(state, "sampling_steps", 0)
     if isinstance(sampling_steps, int) and sampling_steps > 0:
+        if hasattr(state, "current_latent"):
+            return state.current_latent is not None
         return True
     job_no = getattr(state, "job_no", 0)
     return isinstance(job_no, int) and job_no > 0
@@ -773,16 +777,35 @@ def default_forge_handler(
     def _watch_signals() -> None:
         cancelled_applied = False
         stop_applied = False
+        delivered_skip_job_no: int | None = None
         while not done_event.is_set():
             if not cancelled_applied and cancel_event.is_set():
                 _interrupt_shared_state()
                 cancelled_applied = True
+                delivered_skip_job_no = None
             if not stop_applied and stop_generating_event is not None and stop_generating_event.is_set():
                 _stop_generating_shared_state()
                 stop_applied = True
-            if begun_event.is_set() and skip_event is not None and skip_event.is_set() and _state_in_live_iteration(_get_state()):
-                skip_event.clear()
-                _skip_shared_state()
+            if begun_event.is_set() and not cancelled_applied:
+                state = _get_state()
+                if delivered_skip_job_no is not None and state is not None:
+                    current_job_no = getattr(state, "job_no", None)
+                    if current_job_no != delivered_skip_job_no:
+                        delivered_skip_job_no = None
+                    elif not bool(getattr(state, "skipped", False)) and not bool(getattr(state, "interrupted", False)):
+                        # A per-image/per-iteration reset (e.g. modules/postprocessing.py
+                        # clearing shared.state.skipped right after nextjob()) erased the
+                        # flag before this iteration advanced; re-deliver it.
+                        if _state_in_live_iteration(state):
+                            _skip_shared_state()
+                        elif skip_event is not None:
+                            delivered_skip_job_no = None
+                            skip_event.set()
+                if skip_event is not None and skip_event.is_set() and _state_in_live_iteration(state):
+                    current_job_no = getattr(state, "job_no", None)
+                    skip_event.clear()
+                    _skip_shared_state()
+                    delivered_skip_job_no = current_job_no if isinstance(current_job_no, int) else None
             done_event.wait(0.01)
 
     watcher = threading.Thread(target=_watch_signals, name=f"worker-signals-{envelope.job_id}", daemon=True)

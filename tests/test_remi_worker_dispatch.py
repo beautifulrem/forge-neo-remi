@@ -1481,12 +1481,17 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
         with webui_state():
             from modules import shared
 
-            def _run_processing_sequence(n_iter: int, *, on_step=None, after_begin=None):
-                """Mirrors modules/processing.py: begin() -> on_begin() -> per-iteration
-                `if state.skipped: state.skipped = False` -> sampling_steps > 0 -> nextjob()."""
+            def _run_processing_sequence(n_iter: int, *, on_step=None, after_begin=None, pre_latent_pause: float = 0.0):
+                """Mirrors modules/processing.py + launch_sampling() + CFGDenoiser.forward():
+                begin() sets current_latent = None -> on_begin() -> per-iteration
+                `if state.skipped: state.skipped = False` -> launch_sampling() sets
+                sampling_steps > 0 before the first denoiser step -> forward() raises
+                InterruptedException (returning state.current_latent) if skipped before
+                store_latent() -> `for x_sample in samples_ddim` raises TypeError on None."""
 
                 def _fake_run_job(job, ctx):
                     shared.state.begin()
+                    shared.state.current_latent = None
                     ctx.on_begin()
                     if after_begin is not None:
                         after_begin()
@@ -1501,13 +1506,22 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
                             break
                         shared.state.sampling_steps = 4
                         shared.state.sampling_step = 0
+                        if n == 0 and pre_latent_pause > 0:
+                            time.sleep(pre_latent_pause)
+                        samples_ddim = None
                         for step in range(4):
                             shared.state.sampling_step = step
                             if on_step is not None:
                                 on_step(n, step)
                             if shared.state.interrupted or shared.state.skipped:
+                                samples_ddim = shared.state.current_latent
                                 break
+                            shared.state.current_latent = [f"latent-{n}-{step}"]
+                            samples_ddim = shared.state.current_latent
                             time.sleep(0.015)
+                        # Mirrors modules/processing.py:1151 (`for x_sample in samples_ddim:`):
+                        # raises TypeError if launch_sampling() returned None.
+                        list(samples_ddim)  # type: ignore[arg-type]
                         shared.state.job_no += 1
                         shared.state.sampling_step = 0
                         if not shared.state.skipped and not shared.state.interrupted:
@@ -1518,16 +1532,22 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
 
                 return _fake_run_job
 
-            # Case 1: skip arrives before begin(); must survive _on_begin() and the
-            # iteration-0 `if state.skipped: state.skipped = False` reset, then be consumed
-            # by live iteration 0 exactly once so iterations 1 and 2 complete normally.
+            # Case 1: skip arrives before begin(); must survive _on_begin(), the
+            # iteration-0 `if state.skipped: state.skipped = False` reset, AND the
+            # pre-latent window (sampling_steps > 0 while current_latent is None), then
+            # be consumed by live iteration 0 once current_latent exists so iterations
+            # 1 and 2 complete normally.
             shared.state = FakeState()
             cancel_ev = _JobCancelEvent()
             cancel_ev.skip_event.set()
             skipped_right_after_begin: list[bool] = []
             monkeypatch.setattr(
                 "remi.jobs.runner.run_job",
-                _run_processing_sequence(3, after_begin=lambda: skipped_right_after_begin.append(bool(shared.state.skipped))),
+                _run_processing_sequence(
+                    3,
+                    after_begin=lambda: skipped_right_after_begin.append(bool(shared.state.skipped)),
+                    pre_latent_pause=0.04,
+                ),
             )
             env1 = JobEnvelope(job_id="j-forge-pre-skip", seq=1, tab="txt2img", core={"prompt": "x", "batch_count": 3}, file_store_root=str(files.root))
             res1 = default_forge_handler(env1, lambda _p: None, lambda _c: None, cancel_ev)
@@ -1576,6 +1596,48 @@ def test_default_forge_handler_applies_skip_and_stop_generating_before_and_durin
             assert res3.status == "cancelled"
             assert res3.error is None
             assert [out["infotext"] for out in res3.outputs] == ["iter:0"]
+
+            # Case 4: extras job where the watcher delivers skip between nextjob() and
+            # modules/postprocessing.py's `shared.state.skipped = False` reset; the
+            # watcher must re-deliver skip for the same job_no without leaking to image 1.
+            shared.state = FakeState()
+            cancel_ev4 = _JobCancelEvent()
+            cancel_ev4.skip_event.set()
+
+            def _fake_extras_run_job(job, ctx):
+                shared.state.begin()
+                ctx.on_begin()
+                shared.state.job_count = 3
+                images = []
+                infotexts = []
+                for n in range(3):
+                    shared.state.job_no += 1
+                    if n == 0:
+                        # Wait for the watcher to consume skip_event between nextjob()
+                        # and the per-image reset, then erase shared.state.skipped.
+                        deadline = time.monotonic() + 2.0
+                        while not shared.state.skipped and time.monotonic() < deadline:
+                            time.sleep(0.005)
+                        assert shared.state.skipped is True
+                        assert not cancel_ev4.skip_event.is_set()
+                    shared.state.skipped = False
+                    # Simulate scripts_postproc.run() running long enough for re-delivery.
+                    deadline = time.monotonic() + (0.5 if n == 0 else 0.03)
+                    while not shared.state.skipped and time.monotonic() < deadline:
+                        time.sleep(0.005)
+                    if shared.state.skipped:
+                        continue
+                    images.append(Image.new("RGB", (8, 8), (n * 40, 20, 30)))
+                    infotexts.append(f"extras:{n}")
+                ctx.interrupted = bool(shared.state.interrupted)
+                return JobResult(images=images, infotexts=infotexts, info=infotexts[0] if infotexts else "")
+
+            monkeypatch.setattr("remi.jobs.runner.run_job", _fake_extras_run_job)
+            env4 = JobEnvelope(job_id="j-forge-extras-skip", seq=4, tab="extras", core={}, file_store_root=str(files.root))
+            res4 = default_forge_handler(env4, lambda _p: None, lambda _c: None, cancel_ev4)
+            assert res4.status == "completed"
+            assert res4.error is None
+            assert [out["infotext"] for out in res4.outputs] == ["extras:1", "extras:2"]
     finally:
         files.close()
 
