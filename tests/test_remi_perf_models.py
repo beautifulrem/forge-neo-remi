@@ -394,7 +394,7 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
         encoding="utf-8",
     )
     mps_plan = bench.load_plan(plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=1, variants={"mps": {"env": {"PYTHONPATH": str(fake_mps_site)}}}))
-    mps_prov = bench.collect_provenance(mps_plan, python=sys.executable)
+    mps_prov = bench.collect_provenance(mps_plan, python=sys.executable, repo_root=tmp_path / "empty")
     assert mps_prov["python_version"] == platform.python_version()
     assert mps_prov["torch_version"] == "2.99.0"
     assert mps_prov["cuda_version"] is None
@@ -456,7 +456,53 @@ def test_checkpoint_roots_resolve_relative_to_repo_root_and_respect_model_ref(be
     assert by_group[("default_no_extra",)]["path"] is None
 
 
+def test_benchmark_titles_never_use_the_callers_directory(bench, tmp_path, monkeypatch):
+    folder = tmp_path / "weights"
+    folder.mkdir()
+    target = folder / "model.ckpt"
+    target.write_bytes(b"server")
+    (tmp_path / "model.ckpt").write_bytes(b"unrelated")
+    monkeypatch.chdir(tmp_path)
+    assert bench._resolve_checkpoint_path("model.ckpt", [folder]) == (target, bench._sha256_file(target))
+    assert bench._resolve_checkpoint_path(str(target), [folder]) == (target, bench._sha256_file(target))
+
+
+def test_benchmark_env_args_follow_server_order_and_quoting(bench, tmp_path, monkeypatch):
+    monkeypatch.setenv("COMMANDLINE_ARGS", '--cpu --model-ref "shared models"')
+    variant = {"args": ["--model-ref", "first", "--gpu-device-id=1"]}
+    assert bench._device_args_from_variant(variant) == (True, "1")
+    assert bench._checkpoint_search_dirs_for_variant(variant, tmp_path) == [tmp_path / "shared models" / "Stable-diffusion"]
+    variant["env"] = {"COMMANDLINE_ARGS": '--gpu-device-id 3 --ckpt-dirs="extra weights"'}
+    assert bench._device_args_from_variant(variant) == (False, "3")
+    assert bench._checkpoint_search_dirs_for_variant(variant, tmp_path) == [tmp_path / "extra weights", tmp_path / "first" / "Stable-diffusion"]
+
+
+def test_benchmark_resume_detects_changed_default_weights(bench, tmp_path, monkeypatch):
+    monkeypatch.delenv("COMMANDLINE_ARGS", raising=False)
+    folder = tmp_path / "models" / "Stable-diffusion"
+    folder.mkdir(parents=True)
+    model = folder / "one.ckpt"
+    model.write_bytes(b"first")
+    plan = {"variants": {"base": {}}}
+    before = bench._collect_checkpoints(plan, tmp_path)
+    assert before[0]["sha256"] == bench._sha256_file(model)
+    model.write_bytes(b"other")
+    after = bench._collect_checkpoints(plan, tmp_path)
+    with pytest.raises(SystemExit, match="checkpoints"):
+        bench._merge_or_validate_provenance({"checkpoints": before}, {"checkpoints": after}, tmp_path)
+
+
+def test_benchmark_resume_refuses_unverified_default_weights(bench, tmp_path):
+    unknown = {"checkpoints": [{"name": "server default", "group": ["base"], "sha256": None}]}
+    with pytest.raises(SystemExit, match="sd_model_checkpoint"):
+        bench._merge_or_validate_provenance(unknown, unknown, tmp_path)
+
+
 def test_resume_preserves_provenance_on_noop_and_rejects_incompatible_resume(bench, tmp_path, monkeypatch):
+    # Isolate the server's default from any real models installed on the test host.
+    (tmp_path / "fixture.ckpt").write_bytes(b"weights")
+    monkeypatch.setattr(bench, "_checkpoint_search_dirs_for_variant", lambda *_: [tmp_path])
+    monkeypatch.delenv("COMMANDLINE_ARGS", raising=False)
     path = plan_file(tmp_path, prompts=["anime"], seeds=[1, 2], rounds=1, variants={"base": {}})
     started: list[str] = []
     current_sha = {"value": "a" * 40}
@@ -512,6 +558,11 @@ def test_resume_preserves_provenance_on_noop_and_rejects_incompatible_resume(ben
 
     # Compatible resume (matching revision, driver, and warmup settings) finishes pending work while preserving original provenance.
     current_driver["value"] = "550.54.15"
+    with monkeypatch.context() as changed:
+        changed.setenv("COMMANDLINE_ARGS", "--cpu")
+        with pytest.raises(SystemExit, match="COMMANDLINE_ARGS"):
+            bench.main([str(path), str(out), "--warmup-images", "2"])
+    assert len(started) == 1
     assert bench.main([str(path), str(out), "--warmup-images", "2"]) == 0
     assert len(started) == 2
     assert len(bench.read_rows(out)) == 2

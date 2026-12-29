@@ -20,7 +20,8 @@ checkpoint (``POST /api/v2/models/reload``, timed as ``reload_wall_s``), and dra
 that are not counted. A line per image goes to ``results.jsonl`` with the stages of
 ``serve_traced.py`` plus ``reload_wall_s`` and ``http_base64_delta``, run metadata goes to
 ``provenance.json``, and the picture to ``images/<variant>/<prompt>-<seed>.png`` (first round
-only).
+only). Set ``options.sd_model_checkpoint`` to a unique name if multiple checkpoints are
+installed. A run with an unverified server default cannot be resumed.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ import math
 import os
 import platform
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -130,8 +132,23 @@ def _driver_version() -> str | None:
     return None
 
 
+def _commandline_args(variant: dict) -> str:
+    return (variant.get("env") or {}).get("COMMANDLINE_ARGS", os.environ.get("COMMANDLINE_ARGS", ""))
+
+
+def _effective_args(variant: dict) -> list[str]:
+    # modules.paths_internal appends these flags to sys.argv at import time. Avoid importing
+    # the server's parser in the driver. On Windows only double quotes group arguments.
+    raw = _commandline_args(variant)
+    if os.name == "nt":
+        extra = [token.replace('"', "") for token in re.findall(r'(?:[^\s"]|"[^"]*(?:"|$))+', raw)]
+    else:
+        extra = shlex.split(raw)
+    return [*(variant.get("args") or []), *extra]
+
+
 def _device_args_from_variant(variant: dict) -> tuple[bool, str | None]:
-    args = variant.get("args") or []
+    args = _effective_args(variant)
     force_cpu = False
     gpu_device_id: str | None = None
     for idx, arg in enumerate(args):
@@ -202,7 +219,7 @@ def _resolve_repo_path(raw: str, repo_root: Path) -> Path:
 
 def _checkpoint_search_dirs_for_variant(variant: dict, repo_root: Path = ROOT) -> list[Path]:
     dirs: list[Path] = []
-    args = variant.get("args") or []
+    args = _effective_args(variant)
     model_ref: Path | None = None
     for idx, arg in enumerate(args):
         if arg in ("--ckpt-dir", "--ckpt-dirs") and idx + 1 < len(args):
@@ -302,7 +319,7 @@ def _resolve_checkpoint_path(name: str, search_dirs: list[Path]) -> tuple[Path, 
     target_norm = target_name.replace("\\", "/")
 
     direct = Path(target_name)
-    if direct.is_file():
+    if direct.is_absolute() and direct.is_file():
         resolved = direct.resolve()
         if target_hash is None:
             return resolved, _sha256_file(resolved)
@@ -347,11 +364,18 @@ def _collect_checkpoints(plan: dict, repo_root: Path = ROOT) -> list[dict[str, A
         variant = plan["variants"][names[0]]
         ckpt = (variant.get("options") or {}).get("sd_model_checkpoint")
         effective = ckpt if isinstance(ckpt, str) and ckpt.strip() else (top if isinstance(top, str) and top.strip() else None)
-        if effective is None:
-            checkpoints.append({"group": list(names), "name": "server default", "path": None, "size_bytes": None, "sha256": None})
-            continue
         search_dirs = _checkpoint_search_dirs_for_variant(variant, repo_root)
-        resolved = _resolve_checkpoint_path(effective, search_dirs)
+        if effective in (None, "None", "none"):
+            # With multiple candidates the server may select a saved setting. Never guess
+            # which file it loaded or mistake an unresolved marker for a stable identity.
+            effective = "server default"
+            candidates = _iter_checkpoint_files(search_dirs)
+            resolved = None
+            if len(candidates) == 1:
+                path = candidates[0][0]
+                resolved = path, _sha256_file(path)
+        else:
+            resolved = _resolve_checkpoint_path(effective, search_dirs)
         if resolved is not None:
             path, sha256 = resolved
             checkpoints.append({"group": list(names), "name": effective, "path": str(path), "size_bytes": path.stat().st_size, "sha256": sha256})
@@ -403,6 +427,8 @@ def collect_provenance(
             "warmup_seconds": warmup_seconds,
             "alternate_groups": alternate_groups,
             "server_args": {name: list(variant.get("args") or []) for name, variant in plan.get("variants", {}).items()},
+            # Detect changes to inherited flags without storing potentially private arguments.
+            "commandline_sha256": {name: hashlib.sha256(raw.encode()).hexdigest() for name, variant in plan["variants"].items() if (raw := _commandline_args(variant))},
         },
         "checkpoints": _collect_checkpoints(plan, repo_root),
     }
@@ -464,11 +490,17 @@ def _merge_or_validate_provenance(existing: dict[str, Any], current: dict[str, A
     now_server_args = dict(now_launch.get("server_args") or {})
     if any(old_server_args[name] != now_server_args[name] for name in old_server_args if name in now_server_args):
         mismatched.append("server_args")
+    old_flags = old_launch.get("commandline_sha256") or {}
+    now_flags = now_launch.get("commandline_sha256") or {}
+    if any(old_flags.get(name) != now_flags.get(name) for name in old_server_args.keys() & now_server_args.keys()):
+        mismatched.append("COMMANDLINE_ARGS")
 
     old_ckpts = _checkpoints_by_variant(existing.get("checkpoints") or [])
     now_ckpts = _checkpoints_by_variant(current.get("checkpoints") or [])
     if any(old_ckpts[name] != now_ckpts[name] for name in old_ckpts if name in now_ckpts):
         mismatched.append("checkpoints")
+    if any(not old_ckpts[name][-1] for name in old_ckpts.keys() & now_ckpts.keys()):
+        mismatched.append("unverified checkpoints, set options.sd_model_checkpoint")
 
     old_envs = _environments_by_variant(existing)
     now_envs = _environments_by_variant(current)
@@ -488,6 +520,7 @@ def _merge_or_validate_provenance(existing: dict[str, Any], current: dict[str, A
         "launch_args": {
             **old_launch,
             "server_args": {**old_server_args, **{name: now_server_args[name] for name in new_variants}},
+            "commandline_sha256": {**old_flags, **{name: now_flags[name] for name in new_variants if name in now_flags}},
         },
     }
 
