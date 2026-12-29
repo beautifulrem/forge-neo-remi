@@ -143,7 +143,7 @@ function pruneMetadata(
  * than the grace period when omitted), caps the rest, and prunes excess
  * unreferenced metadata entries.
  */
-function sweep(ids?: readonly string[]) {
+function sweep(ids?: readonly string[], keepId?: string) {
   const byId = useUploads.getState().byId
   const now = Date.now()
   const candidates = ids ?? Object.keys(byId).filter((id) => now - (byId[id]?.at ?? 0) > GRACE_MS)
@@ -163,7 +163,7 @@ function sweep(ids?: readonly string[]) {
       next[id] = { ...info, url: undefined }
     }
   }
-  const pruned = pruneMetadata(next, refs)
+  const pruned = pruneMetadata(next, refs, keepId)
   if (pruned !== byId) useUploads.setState({ byId: pruned })
 }
 
@@ -196,7 +196,7 @@ export async function uploadFile(file: File, isCurrent?: () => boolean): Promise
     next[info.id] = info
     return { byId: pruneMetadata(next, refs, info.id) }
   })
-  sweep()
+  sweep(undefined, info.id)
   return info
 }
 

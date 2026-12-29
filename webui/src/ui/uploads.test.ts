@@ -148,6 +148,25 @@ describe("upload previews", () => {
     expect(previewUrlOf(first.id)).toBeUndefined()
   })
 
+  it("keeps a fresh non-image upload until the form can store its ID when all older entries are referenced", async () => {
+    mockUploads()
+    const store = createFormStore("uploads-meta-pinned", { persistDrafts: false })
+    const ids = Array.from({ length: MAX_METADATA_ENTRIES }, (_, i) => `busy-${i}`)
+    store.setState({ values: { core: { files: ids } } })
+    try {
+      for (const id of ids) describeFile(id, { width: 64, height: 64 })
+      const uploaded = await uploadFile(new File(["test"], "list.txt", { type: "text/plain" }))
+      expect(hasUploadEntry(uploaded.id)).toBe(true)
+      expect(ids.every(hasUploadEntry)).toBe(true)
+      store.setState({ values: {} })
+      releaseUpload(uploaded.id)
+      await flush()
+      expect(uploadCacheSize()).toBeLessThanOrEqual(MAX_METADATA_ENTRIES)
+    } finally {
+      store.setState({ values: {} })
+    }
+  })
+
   it("bounds unreferenced metadata entries while keeping referenced and live-preview entries", async () => {
     mockUploads()
     const store = createFormStore("uploads-meta-cap", { persistDrafts: false })
