@@ -608,9 +608,8 @@ def test_each_remote_job_reports_its_own_progress(tmp_path):
 
 
 def test_a_cancel_reaches_a_job_while_it_waits_for_the_generation_lock(tmp_path):
-    """An interrupt landing between the claim and ``execute`` registering its
-    state (the job waits on the generation lock) must still stop the job:
-    the dispatch checks the queue's signal buckets, not only its own map."""
+    """An interrupt landing between claim and execute must stop the job and
+    release its signal state even when the job never reaches the child."""
 
     markers = _marker_dir(tmp_path)
     pool = WorkerPool([_worker(tmp_path, markers, "worker-0")], mode="subprocess", dispatch_active=True)
@@ -626,6 +625,7 @@ def test_a_cancel_reaches_a_job_while_it_waits_for_the_generation_lock(tmp_path)
             services.queue.interrupt(job.id)
         assert _wait_status(services, job.id) in (INTERRUPTED, CANCELLED)
         assert not (markers / f"job-{job.id}.json").exists()  # the job never reached the child
+        assert job.id not in services.queue.workers._states
     finally:
         services.close()
 
@@ -1383,6 +1383,38 @@ def test_worker_interrupt_after_current_sends_stop_generating_then_escalates_to_
         assert summary3["completed_iters"] == [0]
     finally:
         unsubscribe()
+        services.close()
+
+
+def test_worker_skip_while_waiting_for_generation_lock_reaches_first_iteration(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from remi.server import create_app
+
+    markers = _marker_dir(tmp_path)
+    pool = WorkerPool([_batch_worker(tmp_path, markers)], mode="subprocess", dispatch_active=True)
+    services = _dispatch_services(tmp_path, pool)
+    try:
+        services.start()
+        client = TestClient(create_app(services=services), base_url="http://127.0.0.1")
+        with services.queue.lock:
+            [job] = services.queue.submit(Submission("txt2img", {"prompt": "before dispatch", "batch_count": 2}, {}))
+            deadline = time.monotonic() + 10
+            while services.store.get(job.id).status == QUEUED and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert services.store.get(job.id).status == RUNNING
+            response = client.post(f"/api/v2/jobs/{job.id}/skip")
+            assert response.status_code == 204, response.text
+        _wait_file(markers / f"iter-{job.id}-1")
+        (markers / f"release-{job.id}-all").write_text("1", encoding="utf-8")
+        assert _wait_status(services, job.id) == COMPLETED
+        assert services.queue.wait_idle(10)
+        summary = _marker(markers, f"batch-{job.id}")
+        assert summary["signals"] == ["skip"]
+        assert summary["skipped_iters"] == [0]
+        assert summary["completed_iters"] == [1]
+        assert job.id not in services.queue.workers._states
+    finally:
         services.close()
 
 

@@ -1029,6 +1029,8 @@ class JobQueue:
                 workers = self.workers
                 remote = bool((job.meta or {}).get("mlx_model")) or (workers is not None and workers.external(job))
                 if remote:
+                    if workers is not None:
+                        workers.claim(job)
                     self._external[job.id] = job
                 else:
                     self._claimed = job
@@ -1044,6 +1046,10 @@ class JobQueue:
                 except BaseException as error:  # the worker outlives anything a job raises (SystemExit included)
                     log.exception("job %s", job.id)
                     terminal = self._failure_terminal(self._error_message(error))
+                finally:
+                    # A pre-dispatch stop or preparation failure never enters execute().
+                    if workers is not None:
+                        workers.release(job.id)
             else:
                 try:
                     with self.lock:  # behind /sdapi requests and GPU actions

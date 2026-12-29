@@ -125,6 +125,24 @@ class QueueDispatch:
 
         return any(isinstance(worker, MlxSidecarWorker) and worker.status().state not in ("unavailable", "stopped") for worker in self.pool.workers())
 
+    def claim(self, job: Job) -> None:
+        """Accept signals as soon as the queue exposes a running job, even before prepare()."""
+        self._state_for(job.id, "mlx-mflux" if (job.meta or {}).get("mlx_model") else "forge-pytorch")
+
+    def _state_for(self, job_id: str, backend: str) -> _JobState:
+        with self._lock:
+            state = self._states.get(job_id)
+            if state is None:
+                state = self._states[job_id] = _JobState(job_id=job_id, backend=backend)
+            return state
+
+    def release(self, job_id: str) -> None:
+        """End signal delivery, including when the job stopped before execute()."""
+        with self._lock:
+            state = self._states.pop(job_id, None)
+            if state is not None:
+                state.done.set()
+
     def prepare(self, job: Job) -> JobEnvelope:
         """The job's immutable IPC payload; called under the generation lock."""
 
@@ -177,15 +195,12 @@ class QueueDispatch:
     def execute(self, job: Job, envelope: JobEnvelope, *, cancelled: Callable[[], bool] | None = None) -> WorkerResult:
         """Acquire a worker and run the job to its result (may take minutes).
         ``cancelled`` reads the queue's signal buckets (a stop/interrupt that
-        landed while the job still waited for the lock, before this state was
-        registered); it is checked at every checkpoint along with the job's
-        own cancel flag."""
+        landed while the job still waited for the lock). It is checked at
+        every checkpoint along with the job's own cancel flag."""
 
         mlx = bool(envelope.meta.get("mlx_model"))
         backend = "mlx-mflux" if mlx else "forge-pytorch"
-        state = _JobState(job_id=job.id, backend=backend)
-        with self._lock:
-            self._states[job.id] = state
+        state = self._state_for(job.id, backend)
 
         def on_progress(prog: WorkerProgress) -> None:
             if prog.job_id != job.id or prog.seq != envelope.seq:
@@ -236,9 +251,7 @@ class QueueDispatch:
                 state.worker = None
             return self._checked_result(job, result)
         finally:
-            state.done.set()
-            with self._lock:
-                self._states.pop(job.id, None)
+            self.release(job.id)
 
     def _ensure_started(self, backend: str) -> None:
         """Start the backend's workers that are not up yet (lazy worker start);
