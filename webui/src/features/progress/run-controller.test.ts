@@ -152,17 +152,10 @@ describe("run controller", () => {
     expect(errorToast).toHaveBeenCalledWith("Could not interrupt", { description: "The server cannot be reached." })
   })
 
-  it("does not clear restart when an older concurrent shortcut interrupt fails after a newer one succeeds", async () => {
+  it("sends only one interrupt request on repeated shortcut presses and preserves restart", async () => {
     const send = await socket()
     const create = vi.spyOn(api.jobs, "create").mockResolvedValueOnce(created("j1")).mockResolvedValueOnce(created("j2"))
-    vi.spyOn(toast, "error").mockImplementation(() => "")
-    let rejectFirst!: (error: unknown) => void
-    const firstInterrupt = new Promise<never>((_, reject) => {
-      rejectFirst = reject
-    })
-    vi.spyOn(api.jobs, "interrupt")
-      .mockReturnValueOnce(firstInterrupt)
-      .mockResolvedValueOnce(jobOf("j1", "interrupted"))
+    const interruptSpy = vi.spyOn(api.jobs, "interrupt").mockResolvedValue(jobOf("j1", "interrupted"))
 
     dispatchRun("txt2img", { type: "generate" })
     await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"]))
@@ -170,10 +163,7 @@ describe("run controller", () => {
 
     dispatchRun("txt2img", { type: "shortcut" })
     dispatchRun("txt2img", { type: "shortcut" })
-
-    // Second request resolves first; then the first request rejects.
-    rejectFirst(new ApiError(500, "boom"))
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(interruptSpy).toHaveBeenCalledTimes(1)
     expect(useRuns.getState().runs.txt2img).toMatchObject({ interrupting: true, restart: true })
 
     send({ type: "job.completed", job_id: "j1", seq: 1, status: "interrupted", outputs: [] })
@@ -241,5 +231,119 @@ describe("run controller", () => {
 
     expect(errorToast).not.toHaveBeenCalled()
     expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"])
+  })
+
+  it("does not re-add a finished job when its deferred DELETE rejects after the terminal event arrives", async () => {
+    const send = await socket()
+    const create = vi.spyOn(api.jobs, "create")
+    create.mockResolvedValueOnce(created("j1")).mockResolvedValueOnce(created("j2"))
+    vi.spyOn(api.jobs, "interrupt").mockResolvedValue(jobOf("j1", "interrupted"))
+    let rejectDelete!: (error: unknown) => void
+    vi.spyOn(api.jobs, "remove").mockReturnValue(
+      new Promise<undefined>((_, reject) => {
+        rejectDelete = reject
+      }),
+    )
+    vi.spyOn(toast, "error").mockImplementation(() => "")
+
+    dispatchRun("txt2img", { type: "generate", key: "k1", at: 1000 })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"]))
+    send({ type: "job.started", job_id: "j1", seq: 1 })
+    dispatchRun("txt2img", { type: "generate", key: "k2", at: 2000 })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1", "j2"]))
+
+    dispatchRun("txt2img", { type: "interrupt" })
+    expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"])
+
+    // j2 finishes while its DELETE is still in flight; then j1 finishes.
+    send({ type: "job.completed", job_id: "j2", seq: 2, status: "completed", outputs: [] })
+    send({ type: "job.completed", job_id: "j1", seq: 1, status: "interrupted", outputs: [] })
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("idle")
+
+    // Deferred DELETE for j2 now rejects: finished j2 must NOT reappear.
+    rejectDelete(new ApiError(500, "boom"))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(useRuns.getState().runs.txt2img.jobs).toEqual([])
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("idle")
+    expect(sessionStorage.getItem(persistKey("txt2img"))).toBeNull()
+  })
+
+  it("keeps a truly failed cancellation retryable when deferred DELETE rejects before completion", async () => {
+    vi.spyOn(api.jobs, "create").mockResolvedValueOnce(created("j1"))
+    let rejectDelete!: (error: unknown) => void
+    const removeSpy = vi
+      .spyOn(api.jobs, "remove")
+      .mockReturnValueOnce(
+        new Promise<undefined>((_, reject) => {
+          rejectDelete = reject
+        }),
+      )
+      .mockResolvedValueOnce(undefined)
+    vi.spyOn(toast, "error").mockImplementation(() => "")
+
+    dispatchRun("txt2img", { type: "generate", key: "k1", at: 1000 })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"]))
+
+    dispatchRun("txt2img", { type: "interrupt" })
+    expect(useRuns.getState().runs.txt2img.jobs).toEqual([])
+
+    // Deferred DELETE rejects: j1 is restored and remains retryable.
+    rejectDelete(new ApiError(500, "boom"))
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"]))
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("queued")
+    expect(JSON.parse(sessionStorage.getItem(persistKey("txt2img"))!)).toMatchObject({ jobs: ["j1"] })
+
+    // Retrying Interrupt cancels j1 cleanly.
+    dispatchRun("txt2img", { type: "interrupt" })
+    await vi.waitFor(() => expect(removeSpy).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.cancelling).toEqual([]))
+    expect(useRuns.getState().runs.txt2img.jobs).toEqual([])
+    expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("idle")
+  })
+
+  it("restores failed cancels in queue order when deferred DELETEs reject in reverse order", async () => {
+    const create = vi.spyOn(api.jobs, "create")
+    create.mockResolvedValueOnce(created("j1")).mockResolvedValueOnce(created("j2"))
+    let rejectFirst!: (error: unknown) => void
+    let rejectSecond!: (error: unknown) => void
+    vi.spyOn(api.jobs, "remove").mockImplementation((id) =>
+      new Promise<undefined>((_, reject) => {
+        if (id === "j1") rejectFirst = reject
+        else rejectSecond = reject
+      }),
+    )
+    vi.spyOn(toast, "error").mockImplementation(() => "")
+
+    dispatchRun("txt2img", { type: "generate", key: "k1", at: 1000 })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1"]))
+    dispatchRun("txt2img", { type: "generate", key: "k2", at: 2000 })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1", "j2"]))
+
+    dispatchRun("txt2img", { type: "interrupt" })
+    rejectSecond(new ApiError(500, "boom"))
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j2"]))
+    rejectFirst(new ApiError(500, "boom"))
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["j1", "j2"]))
+    expect(JSON.parse(sessionStorage.getItem(persistKey("txt2img"))!)).toMatchObject({ jobs: ["j1", "j2"] })
+  })
+
+  it("shares the cancel toast budget across multiple dropped pending submissions from one interrupt", async () => {
+    let answerFirst!: (value: JobCreated) => void
+    let answerSecond!: (value: JobCreated) => void
+    vi.spyOn(api.jobs, "create")
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+      .mockReturnValueOnce(new Promise((resolve) => (answerSecond = resolve)))
+    const removeSpy = vi.spyOn(api.jobs, "remove").mockRejectedValue(new ApiError(500, "boom"))
+    const errorToast = vi.spyOn(toast, "error").mockImplementation(() => "")
+
+    dispatchRun("txt2img", { type: "generate", key: "k1", at: 1000 })
+    dispatchRun("txt2img", { type: "generate", key: "k2", at: 2000 })
+    dispatchRun("txt2img", { type: "interrupt" })
+
+    answerFirst(created("d1"))
+    answerSecond(created("d2"))
+    await vi.waitFor(() => expect(removeSpy).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.jobs).toEqual(["d1", "d2"]))
+    expect(errorToast).toHaveBeenCalledTimes(1)
   })
 })

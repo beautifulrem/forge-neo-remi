@@ -13,8 +13,9 @@
  * - Interrupt stops the running job, cancels this form's queued jobs and
  *   ends "generate forever" and repeats. Skip only skips the current image.
  * - "Generate forever" and "repeat N" queue the next job when the previous
- *   one has finished (so each run picks up edits); a failure stops them. A
- *   reload keeps them going (`resume`, after the jobs are restored).
+ *   one has finished (so each run picks up edits); failures and external
+ *   interrupts stop them. A reload keeps them going (`resume`, after the
+ *   jobs are restored).
  */
 
 export type RunPhase = "idle" | "submitting" | "queued" | "running" | "interrupting"
@@ -22,6 +23,10 @@ export type RunPhase = "idle" | "submitting" | "queued" | "running" | "interrupt
 export type RunState = {
   /** Jobs this form queued that have not finished, in queue order. */
   jobs: readonly string[]
+  /** Queued jobs whose cancellation request is in flight (awaiting settlement or terminal event). */
+  cancelling: readonly string[]
+  /** Original queue order of jobs in the active cancellation batch, cleared once `cancelling` empties. */
+  cancelOrder: readonly string[]
   /** The job of `jobs` the worker is running. */
   running: string | null
   /** Submits in flight (Generate can be pressed again meanwhile); a double click is one. */
@@ -65,6 +70,7 @@ export type RunEvent =
   | { type: "finished"; jobId: string; outcome: JobOutcome }
   | { type: "interrupt" }
   | { type: "interrupt-failed"; jobId: string; attempt: number }
+  | { type: "cancel-settled"; jobId: string }
   | { type: "cancel-failed"; jobId: string }
   | { type: "skip" }
   | { type: "forever"; on: boolean }
@@ -99,6 +105,8 @@ export type RunOptions = {
 
 export const IDLE: RunState = {
   jobs: [],
+  cancelling: [],
+  cancelOrder: [],
   running: null,
   pending: 0,
   interrupting: false,
@@ -154,16 +162,44 @@ function answer(s: RunState, key: string | undefined, ok: boolean): { presses: r
   return { presses, first }
 }
 
+function dropCancelling(s: RunState, jobId: string): Pick<RunState, "cancelling" | "cancelOrder"> {
+  const cancelling = s.cancelling.filter((id) => id !== jobId)
+  return { cancelling, cancelOrder: cancelling.length === 0 ? [] : s.cancelOrder }
+}
+
+function insertInQueueOrder(jobs: readonly string[], jobId: string, running: string | null, cancelOrder: readonly string[]): readonly string[] {
+  const targetPos = cancelOrder.indexOf(jobId)
+  if (targetPos < 0) return [...jobs, jobId]
+  let idx = jobs.length
+  for (let i = 0; i < jobs.length; i++) {
+    const existing = jobs[i]!
+    if (existing === running) continue
+    const existingPos = cancelOrder.indexOf(existing)
+    if (existingPos < 0 || existingPos > targetPos) {
+      idx = i
+      break
+    }
+  }
+  return [...jobs.slice(0, idx), jobId, ...jobs.slice(idx)]
+}
+
 function interrupt(s: RunState): Result {
   const effects: RunEffect[] = []
-  const interruptAttempt = s.running ? s.interruptAttempt + 1 : s.interruptAttempt
-  if (s.running) effects.push({ type: "interrupt", jobId: s.running, attempt: interruptAttempt })
+  const sendInterrupt = Boolean(s.running) && !s.interrupting
+  const interruptAttempt = sendInterrupt ? s.interruptAttempt + 1 : s.interruptAttempt
+  if (sendInterrupt) effects.push({ type: "interrupt", jobId: s.running!, attempt: interruptAttempt })
   const queued = s.jobs.filter((id) => id !== s.running)
   for (const jobId of queued) effects.push({ type: "cancel", jobId })
+  const addedCancelling = queued.filter((id) => !s.cancelling.includes(id))
+  const cancelling = addedCancelling.length > 0 ? [...s.cancelling, ...addedCancelling] : s.cancelling
+  const addedOrder = queued.filter((id) => !s.cancelOrder.includes(id))
+  const cancelOrder = addedOrder.length > 0 ? [...s.cancelOrder, ...addedOrder] : s.cancelOrder
   return [
     {
       ...s,
       jobs: s.running ? [s.running] : [],
+      cancelling,
+      cancelOrder,
       interrupting: Boolean(s.running),
       interruptAttempt,
       forever: false,
@@ -181,7 +217,7 @@ function settle(s: RunState, outcome: JobOutcome, effects: RunEffect[] = []): Re
   const next = { ...s, interrupting: false }
   const then = ([state, more]: Result): Result => [state, [...effects, ...more]]
   if (next.restart) return then(submit({ ...next, restart: false }))
-  if (outcome === "failed") return [{ ...next, forever: false, repeatLeft: 0 }, effects]
+  if (outcome !== "completed") return [{ ...next, forever: false, repeatLeft: 0 }, effects]
   if (next.forever) return then(submit(next))
   if (next.repeatLeft > 0) return then(submit({ ...next, repeatLeft: next.repeatLeft - 1 }))
   return [next, effects]
@@ -206,7 +242,11 @@ export function reduce(s: RunState, event: RunEvent, options: RunOptions): Resul
       const pending = Math.max(0, s.pending - 1)
       if (s.dropPending > 0) {
         const effects = event.jobIds.map<RunEffect>((jobId) => ({ type: "cancel", jobId }))
-        return settle({ ...s, pending, presses, dropPending: s.dropPending - 1 }, "interrupted", effects)
+        const addedCancelling = event.jobIds.filter((id) => !s.cancelling.includes(id))
+        const cancelling = addedCancelling.length > 0 ? [...s.cancelling, ...addedCancelling] : s.cancelling
+        const addedOrder = event.jobIds.filter((id) => !s.cancelOrder.includes(id))
+        const cancelOrder = addedOrder.length > 0 ? [...s.cancelOrder, ...addedOrder] : s.cancelOrder
+        return settle({ ...s, pending, presses, dropPending: s.dropPending - 1, cancelling, cancelOrder }, "interrupted", effects)
       }
       const added = event.jobIds.filter((id) => !s.jobs.includes(id))
       return [{ ...s, pending, presses, jobs: added.length > 0 ? [...s.jobs, ...added] : s.jobs }, []]
@@ -221,10 +261,14 @@ export function reduce(s: RunState, event: RunEvent, options: RunOptions): Resul
     case "started":
       return s.jobs.includes(event.jobId) ? [{ ...s, running: event.jobId }, []] : [s, []]
     case "finished": {
-      if (!s.jobs.includes(event.jobId)) return [s, []]
+      if (!s.jobs.includes(event.jobId)) {
+        if (!s.cancelling.includes(event.jobId)) return [s, []]
+        return [{ ...s, ...dropCancelling(s, event.jobId) }, []]
+      }
       const wasRunning = s.running === event.jobId
       const next = {
         ...s,
+        ...(s.cancelling.includes(event.jobId) ? dropCancelling(s, event.jobId) : {}),
         jobs: s.jobs.filter((id) => id !== event.jobId),
         running: wasRunning ? null : s.running,
         interrupting: wasRunning ? false : s.interrupting,
@@ -236,8 +280,14 @@ export function reduce(s: RunState, event: RunEvent, options: RunOptions): Resul
     case "interrupt-failed":
       if (!s.interrupting || s.running !== event.jobId || s.interruptAttempt !== event.attempt) return [s, []]
       return [{ ...s, interrupting: false, restart: false }, []]
-    case "cancel-failed":
-      return s.jobs.includes(event.jobId) ? [s, []] : [{ ...s, jobs: [...s.jobs, event.jobId] }, []]
+    case "cancel-settled":
+      if (!s.cancelling.includes(event.jobId)) return [s, []]
+      return [{ ...s, ...dropCancelling(s, event.jobId) }, []]
+    case "cancel-failed": {
+      if (!s.cancelling.includes(event.jobId)) return [s, []]
+      const jobs = s.jobs.includes(event.jobId) ? s.jobs : insertInQueueOrder(s.jobs, event.jobId, s.running, s.cancelOrder)
+      return [{ ...s, jobs, ...dropCancelling(s, event.jobId) }, []]
+    }
     case "skip":
       return [s, s.running ? [{ type: "skip", jobId: s.running }] : []]
     case "forever":

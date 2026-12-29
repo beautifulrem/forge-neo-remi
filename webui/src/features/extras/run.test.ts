@@ -90,14 +90,14 @@ describe("extras runs", () => {
     expect(useExtrasRuns.getState().jobs).toEqual([])
   })
 
-  it("interrupts the running job, settles removed queued jobs locally, and clears interrupting when the running job finishes", async () => {
-    const calls = mockFetch(() => [200, {}])
+  it("interrupts the running job, settles confirmed-removed queued jobs locally, and clears interrupting when the running job finishes", async () => {
+    const calls = mockFetch((method, path) => (method === "GET" && path === "/jobs/b" ? [404, { detail: "not found" }] : [200, {}]))
     useExtrasRuns.setState({ jobs: ["a", "b"], sources: { a: "up1", b: "up2" } })
     useProgress.setState({ running: { jobId: "a", step: 0, steps: 0 } })
     interruptExtras()
     expect(useExtrasRuns.getState().interrupting).toBe(true)
-    await vi.waitFor(() => expect(calls.map((call) => `${call.method} ${call.path}`).sort()).toEqual(["DELETE /jobs/b", "POST /jobs/a/interrupt"]))
-    // queued job b is settled locally on successful removal without a terminal WS event
+    await vi.waitFor(() => expect(calls.map((call) => `${call.method} ${call.path}`).sort()).toEqual(["DELETE /jobs/b", "GET /jobs/b", "POST /jobs/a/interrupt"]))
+    // queued job b is settled locally once GET confirms it was removed
     await vi.waitFor(() => expect(useExtrasRuns.getState().jobs).toEqual(["a"]))
     expect(useExtrasRuns.getState().sources).toEqual({ a: "up1" })
     // stays interrupting until the running job finishes
@@ -108,7 +108,7 @@ describe("extras runs", () => {
   })
 
   it("clears interrupting when the interrupted job finishes even if a new job was queued afterward", async () => {
-    const calls = mockFetch(() => [200, {}])
+    const calls = mockFetch((method, path) => (method === "GET" && path === "/jobs/b" ? [404, { detail: "not found" }] : [200, {}]))
     useExtrasRuns.setState({ jobs: ["a"], sources: { a: "up1" } })
     useProgress.setState({ running: { jobId: "a", step: 0, steps: 0 } })
 
@@ -124,9 +124,92 @@ describe("extras runs", () => {
 
     // B can now be interrupted.
     interruptExtras()
-    await vi.waitFor(() => expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["POST /jobs/a/interrupt", "DELETE /jobs/b"]))
+    await vi.waitFor(() => expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["POST /jobs/a/interrupt", "DELETE /jobs/b", "GET /jobs/b"]))
     await vi.waitFor(() => expect(useExtrasRuns.getState().interrupting).toBe(false))
     expect(useExtrasRuns.getState().jobs).toEqual([])
+  })
+
+  it("keeps tracking an Extras job and its source when DELETE signals a running job (DELETE resolves before terminal event)", async () => {
+    let resolveDelete!: () => void
+    const deferredDelete = new Promise<undefined>((resolve) => {
+      resolveDelete = () => resolve(undefined)
+    })
+    const { api } = await import("@/api/endpoints")
+    vi.spyOn(api.jobs, "remove").mockReturnValue(deferredDelete)
+    vi.spyOn(api.jobs, "get").mockResolvedValue({ id: "b", status: "running", outputs: [] } as never)
+
+    useExtrasRuns.setState({ jobs: ["b"], sources: { b: "up2" } })
+    interruptExtras()
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
+
+    resolveDelete()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    // Still tracked with its source while waiting for the terminal event.
+    expect(useExtrasRuns.getState().jobs).toEqual(["b"])
+    expect(useExtrasRuns.getState().sources).toEqual({ b: "up2" })
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
+
+    finishExtras({ jobId: "b", outputs: [{ id: "partial-1", kind: "image" }], infotext: "partial" })
+    expect(useExtrasRuns.getState().jobs).toEqual([])
+    expect(useExtrasRuns.getState().interrupting).toBe(false)
+    expect(useExtrasRuns.getState().results[0]).toMatchObject({
+      jobId: "b",
+      source: "up2",
+      info: "partial",
+      outputs: [{ id: "partial-1", kind: "image" }],
+    })
+  })
+
+  it("preserves partial Extras results and source when the terminal event arrives before deferred DELETE resolves", async () => {
+    let resolveDelete!: () => void
+    const deferredDelete = new Promise<undefined>((resolve) => {
+      resolveDelete = () => resolve(undefined)
+    })
+    const { api } = await import("@/api/endpoints")
+    vi.spyOn(api.jobs, "remove").mockReturnValue(deferredDelete)
+    const getSpy = vi.spyOn(api.jobs, "get")
+
+    useExtrasRuns.setState({ jobs: ["b"], sources: { b: "up2" } })
+    interruptExtras()
+    expect(useExtrasRuns.getState().interrupting).toBe(true)
+
+    // Terminal event with partial output arrives while DELETE is still in flight.
+    finishExtras({ jobId: "b", outputs: [{ id: "partial-2", kind: "image" }], infotext: "partial" })
+    expect(useExtrasRuns.getState().jobs).toEqual([])
+    expect(useExtrasRuns.getState().interrupting).toBe(false)
+    expect(useExtrasRuns.getState().results[0]).toMatchObject({
+      jobId: "b",
+      source: "up2",
+      outputs: [{ id: "partial-2", kind: "image" }],
+    })
+
+    resolveDelete()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(getSpy).not.toHaveBeenCalled()
+    expect(useExtrasRuns.getState().results[0]).toMatchObject({ jobId: "b", source: "up2" })
+    expect(useExtrasRuns.getState().interrupting).toBe(false)
+  })
+
+  it("records partial Extras results with source when GET after DELETE returns a terminal job", async () => {
+    const { api } = await import("@/api/endpoints")
+    vi.spyOn(api.jobs, "remove").mockResolvedValue(undefined)
+    vi.spyOn(api.jobs, "get").mockResolvedValue({
+      id: "b",
+      status: "interrupted",
+      outputs: [{ id: "partial-3", kind: "image" }],
+      infotext: "stopped early",
+    } as never)
+
+    useExtrasRuns.setState({ jobs: ["b"], sources: { b: "up2" } })
+    interruptExtras()
+    await vi.waitFor(() => expect(useExtrasRuns.getState().interrupting).toBe(false))
+    expect(useExtrasRuns.getState().jobs).toEqual([])
+    expect(useExtrasRuns.getState().results[0]).toMatchObject({
+      jobId: "b",
+      source: "up2",
+      info: "stopped early",
+      outputs: [{ id: "partial-3", kind: "image" }],
+    })
   })
 
   it("does not let a late-settling older interruptExtras clear a newer interruption", async () => {
@@ -191,15 +274,18 @@ describe("extras runs", () => {
     expect(errorToast).toHaveBeenCalledWith("Could not cancel the job", { description: "The server ran into an error (500)." })
   })
 
-  it("treats HTTP 404 on interruptExtras as benign without a toast and clears interrupting", async () => {
+  it("treats HTTP 404 on interruptExtras as benign without a toast, clears interrupting, and reconciles the running job", async () => {
     mockFetch(() => [404, { detail: "not found" }])
     const errorToast = vi.spyOn(toast, "error")
-    useExtrasRuns.setState({ jobs: ["a", "b"] })
+    useExtrasRuns.setState({ jobs: ["a", "b"], sources: { a: "up1", b: "up2" } })
     useProgress.setState({ running: { jobId: "a", step: 0, steps: 0 } })
 
     interruptExtras()
     await vi.waitFor(() => expect(useExtrasRuns.getState().interrupting).toBe(false))
     expect(errorToast).not.toHaveBeenCalled()
+    expect(useExtrasRuns.getState().jobs).toEqual([])
+    expect(useExtrasRuns.getState().sources).toEqual({})
+    expect(useProgress.getState().running).toBeNull()
   })
 
   it("keeps following a job while the server is unreachable and settles it once it answers", async () => {

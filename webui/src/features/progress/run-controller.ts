@@ -76,6 +76,17 @@ export function forgetStoredRun(tab: GenerateTab) {
 /** Job ids a previous page load left in flight. */
 export const persistedJobs = (tab: GenerateTab): string[] => persistedRun(tab).jobs
 
+const cancelBudgets = new Map<GenerateTab, () => boolean>()
+
+function newCancelBudget(): () => boolean {
+  let reported = false
+  return () => {
+    if (reported) return false
+    reported = true
+    return true
+  }
+}
+
 export function dispatchRun(tab: GenerateTab, event: RunEvent) {
   // a press gets its key and time here: the machine tells a double click from a second press by them
   if (event.type === "generate" && event.key === undefined) event = { ...event, key: idempotencyKey(), at: Date.now() }
@@ -85,11 +96,14 @@ export function dispatchRun(tab: GenerateTab, event: RunEvent) {
     useRuns.setState((s) => ({ runs: { ...s.runs, [tab]: after } }))
     if (after.jobs !== before.jobs || after.forever !== before.forever || after.repeatLeft !== before.repeatLeft) persist(tab, after)
   }
-  let cancelReported = false
-  const reportCancel = () => {
-    if (cancelReported) return false
-    cancelReported = true
-    return true
+  let reportCancel: () => boolean
+  if (event.type === "interrupt" || (event.type === "shortcut" && Boolean(before.running))) {
+    reportCancel = newCancelBudget()
+    cancelBudgets.set(tab, reportCancel)
+  } else if (event.type === "submitted" && before.dropPending > 0) {
+    reportCancel = cancelBudgets.get(tab) ?? newCancelBudget()
+  } else {
+    reportCancel = newCancelBudget()
   }
   for (const effect of effects) perform(tab, effect, reportCancel)
 }
@@ -111,6 +125,8 @@ function perform(tab: GenerateTab, effect: RunEffect, reportCancel: () => boolea
       void runJobControl(() => api.jobs.remove(effect.jobId), t("Could not cancel the job"), {
         onError: () => dispatchRun(tab, { type: "cancel-failed", jobId: effect.jobId }),
         shouldToast: reportCancel,
+      }).then((ok) => {
+        if (ok) dispatchRun(tab, { type: "cancel-settled", jobId: effect.jobId })
       })
       return
   }
@@ -161,10 +177,10 @@ function replayEarly(tab: GenerateTab, jobId: string) {
   if (seen.outcome) dispatchRun(tab, { type: "finished", jobId, outcome: seen.outcome })
 }
 
-/** The form whose controller owns `jobId`, if any. */
+/** The form whose controller owns `jobId`, if any (including jobs whose cancel is in flight). */
 function ownerOf(jobId: string): GenerateTab | null {
   const { runs } = useRuns.getState()
-  return GENERATE_FORMS.find((tab) => runs[tab].jobs.includes(jobId)) ?? null
+  return GENERATE_FORMS.find((tab) => runs[tab].jobs.includes(jobId) || runs[tab].cancelling.includes(jobId)) ?? null
 }
 
 /** Whether one of the forms is waiting for a `POST /jobs` answer. */
@@ -182,7 +198,7 @@ function finished(jobId: string, outcome: (tab: GenerateTab | null) => JobOutcom
   const tab = ownerOf(jobId)
   if (tab) {
     const run = useRuns.getState().runs[tab]
-    if (run.forever || run.repeatLeft > 0) loopFinished.set(tab, [...(loopFinished.get(tab) ?? []), jobId].slice(-LOOP_FINISHED_KEPT))
+    if (run.jobs.includes(jobId) && (run.forever || run.repeatLeft > 0)) loopFinished.set(tab, [...(loopFinished.get(tab) ?? []), jobId].slice(-LOOP_FINISHED_KEPT))
     dispatchRun(tab, { type: "finished", jobId, outcome: outcome(tab) })
   } else if (submitting()) remember(jobId, { outcome: outcome(null) })
 }
@@ -234,6 +250,7 @@ export function hasActiveRuns(): boolean {
 export function resetRunControllers() {
   early.clear()
   loopFinished.clear()
+  cancelBudgets.clear()
   useRuns.setState({ runs: { txt2img: IDLE, img2img: IDLE } })
   for (const tab of GENERATE_FORMS) sessionStorage.removeItem(persistKey(tab))
 }

@@ -138,6 +138,28 @@ function settleInterrupted(ids: Iterable<string>, op?: number): boolean {
   return true
 }
 
+function removeTrackedExtras(id: string, op?: number) {
+  useExtrasRuns.setState((s) => {
+    const remaining = s.jobs.filter((job) => job !== id)
+    const sources = { ...s.sources }
+    delete sources[id]
+    const nextInterrupting = op !== undefined && activeInterrupt?.op === op ? settleInterrupted([id], op) : s.interrupting
+    return { jobs: remaining, sources, interrupting: nextInterrupting }
+  })
+}
+
+function finishExtrasFromJob(id: string, job: Job) {
+  if (useProgress.getState().running?.jobId === id) useProgress.getState().syncRunning(null)
+  const errors = job.status === "failed" ? fieldMessages(job.errors) : []
+  finishExtras({
+    jobId: id,
+    outputs: job.outputs,
+    infotext: job.infotext,
+    error: job.status === "failed" ? (job.error ?? undefined) : undefined,
+    ...(errors.length ? { errors } : {}),
+  })
+}
+
 /** Interrupts the running Extras job and cancels the queued ones of this page. */
 export function interruptExtras() {
   const { jobs, interrupting } = useExtrasRuns.getState()
@@ -152,12 +174,10 @@ export function interruptExtras() {
     cancelReported = true
     return true
   }
-  let hadRunning = false
-  let runningInterrupted = false
+  let awaitingTerminal = false
   let failed = false
   const tasks = jobs.map(async (id) => {
     if (id === running) {
-      hadRunning = true
       let gone = false
       const ok = await runJobControl(
         () =>
@@ -168,23 +188,54 @@ export function interruptExtras() {
         t("Could not interrupt"),
       )
       if (!ok) failed = true
-      else if (!gone) runningInterrupted = true
+      else if (gone) {
+        if (useProgress.getState().running?.jobId === id) useProgress.getState().syncRunning(null)
+        removeTrackedExtras(id, op)
+      } else {
+        awaitingTerminal = true
+      }
     } else {
-      const ok = await runJobControl(() => api.jobs.remove(id), t("Could not cancel the job"), { shouldToast: reportCancel })
+      let gone = false
+      const ok = await runJobControl(
+        () =>
+          api.jobs.remove(id).catch((error: unknown) => {
+            if (error instanceof ApiError && error.status === 404) gone = true
+            throw error
+          }),
+        t("Could not cancel the job"),
+        { shouldToast: reportCancel },
+      )
       if (!ok) failed = true
-      else {
-        useExtrasRuns.setState((s) => {
-          const remaining = s.jobs.filter((job) => job !== id)
-          const sources = { ...s.sources }
-          delete sources[id]
-          const nextInterrupting = activeInterrupt?.op === op ? settleInterrupted([id], op) : s.interrupting
-          return { jobs: remaining, sources, interrupting: nextInterrupting }
-        })
+      else if (gone) {
+        if (useProgress.getState().running?.jobId === id) useProgress.getState().syncRunning(null)
+        removeTrackedExtras(id, op)
+      } else {
+        // Already settled via WebSocket while DELETE was in flight.
+        const current = useExtrasRuns.getState()
+        if (!current.jobs.includes(id) && !(id in current.sources)) return
+        // DELETE returns 204 both when a queued job was removed and when a running job was only
+        // signalled to cancel. Confirm with GET before discarding the job and its source.
+        try {
+          const job = await api.jobs.get(id)
+          if (job.status === "running" || job.status === "queued") {
+            awaitingTerminal = true
+          } else {
+            finishExtrasFromJob(id, job)
+          }
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 404) {
+            if (useProgress.getState().running?.jobId === id) useProgress.getState().syncRunning(null)
+            removeTrackedExtras(id, op)
+          } else {
+            // Cannot confirm whether the server deleted or signalled the job: keep tracking it.
+            failed = true
+          }
+        }
       }
     }
   })
   void Promise.all(tasks).then(() => {
-    if ((failed || !hadRunning || !runningInterrupted) && activeInterrupt?.op === op) {
+    if ((failed || !awaitingTerminal) && activeInterrupt?.op === op) {
       activeInterrupt = null
       useExtrasRuns.setState({ interrupting: false })
     }
@@ -279,15 +330,7 @@ export async function resyncExtras(): Promise<void> {
         hydrateRunningJob(job)
         return
       }
-      if (useProgress.getState().running?.jobId === id) useProgress.getState().syncRunning(null)
-      const errors = job.status === "failed" ? fieldMessages(job.errors) : []
-      finishExtras({
-        jobId: id,
-        outputs: job.outputs,
-        infotext: job.infotext,
-        error: job.status === "failed" ? (job.error ?? undefined) : undefined,
-        ...(errors.length ? { errors } : {}),
-      })
+      finishExtrasFromJob(id, job)
     }),
   )
 }
