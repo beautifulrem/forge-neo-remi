@@ -594,3 +594,20 @@ def test_wrong_versions_in_selected_python_are_not_used_for_quality_gates(checko
     calls = record.read_text(encoding="utf-8").splitlines()
     assert any(line.startswith("ruff==0.17.0 format --check ") for line in calls), calls
     assert any(line.startswith("ty==1.5.0 check ") for line in calls), calls
+
+
+@pytest.mark.parametrize("requirement", ["", "ty>=1.5.0", "ty==1.*", "ty==1.5.0; python_version >= '3.13'", "ty==1.5.0\nty==1.4.0"])
+def test_a_missing_or_ambiguous_pin_fails_only_its_selected_gate(checkout: Path, tmp_path: Path, requirement: str):
+    (checkout / "requirements-dev.txt").write_text(f"ruff == 0.17.0  # formatter\n{requirement}\n", encoding="utf-8")
+    python = tmp_path / "python"
+    python.write_text('#!/bin/sh\ncase "$*" in\n  "-m ty --version") echo "ty 1.5.0" ;;\n  "-m ruff --version") echo "ruff 0.17.0" ;;\nesac\n', encoding="utf-8")
+    python.chmod(python.stat().st_mode | stat.S_IXUSR)
+    record = tmp_path / "calls"
+    fake_python(tmp_path / "bin" / "uvx", record)
+    env = {**os.environ, "PYTHON": str(python), "PATH": f"{tmp_path / 'bin'}{os.pathsep}/usr/bin:/bin", "REMI_CHECK_LOGS": str(tmp_path / "logs")}
+    res = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "ruff:format,ty:remote", "--strict"], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert summary_row(res.stdout, "ruff:format")[1] == "pass"
+    assert summary_row(res.stdout, "ty:remote")[1] == "FAIL"
+    assert "exact version pin for ty" in (tmp_path / "logs" / "ty_remote.log").read_text(encoding="utf-8")
+    assert not record.exists()

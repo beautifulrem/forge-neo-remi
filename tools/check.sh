@@ -125,10 +125,14 @@ pinned_dev_version() {
       line = $0
       sub(/[[:space:]]*#.*/, "", line)
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-      if (index(line, pkg "==") == 1) {
-        print substr(line, length(pkg) + 3)
-        exit 0
-      }
+      if (tolower(line) !~ ("^" pkg "[[:space:]]*==")) next
+      sub(/^[^=]+==[[:space:]]*/, "", line)
+      if (line !~ /^[0-9][[:alnum:]_.!+-]*$/ || (pin != "" && pin != line)) invalid = 1
+      pin = line
+    }
+    END {
+      if (invalid || pin == "") exit 1
+      print pin
     }
   ' "$req"
 }
@@ -137,21 +141,24 @@ dev_tool_matches() {
   local pin="$1" version
   shift
   version="$("$@" --version 2>/dev/null | awk '{print $2; exit}')" || return 1
-  [ -z "$pin" ] || [ "$version" = "$pin" ]
+  [ "$version" = "$pin" ]
+}
+
+missing_dev_pin() {
+  echo "Expected an unambiguous exact version pin for $1 in requirements-dev.txt" >&2
+  return 1
 }
 
 resolve_dev_tool() {
   local tool="$1" pin
-  pin="$(pinned_dev_version "$tool" || true)"
-  if [ -n "$PY" ] && dev_tool_matches "$pin" "$PY" -m "$tool"; then
+  if ! pin="$(pinned_dev_version "$tool")"; then
+    DEV_TOOL=(missing_dev_pin "$tool")
+  elif [ -n "$PY" ] && dev_tool_matches "$pin" "$PY" -m "$tool"; then
     DEV_TOOL=("$PY" -m "$tool")
   elif command -v "$tool" >/dev/null 2>&1 && dev_tool_matches "$pin" "$tool"; then
     DEV_TOOL=("$tool")
-  elif [ -n "$pin" ]; then
-    DEV_TOOL=(uvx "$tool==$pin")
   else
-    echo "No version pin for $tool in requirements-dev.txt" >&2
-    DEV_TOOL=(false)
+    DEV_TOOL=(uvx "$tool==$pin")
   fi
 }
 

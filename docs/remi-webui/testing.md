@@ -16,6 +16,8 @@ tools/check.sh --e2e-shard I/N      # run Playwright E2E shard I of N (--shard=I
 
 ## Gate Pipeline (`tools/check.sh`)
 
+The Ruff and ty steps read exact `==` pins from `requirements-dev.txt`. For each tool, the script tries a matching version in the selected Python environment, then on `PATH`, then through `uvx` with the pinned version. A missing, conditional, wildcard or conflicting pin fails the affected steps. You can still run unrelated steps with `--only`.
+
 Three parallel lanes execute concurrently — `python` (`env:gradio-free`, `ruff`, `ty`, `pytest:tests`), `suites` (extension suites, contracts, `legacy-ui`, `i18n:server`), and `frontend` (`pnpm:install` -> `pnpm:vitest`) — then `pytest:coverage` once the `python` and `suites` lanes finish, and `e2e` once every other lane has finished. `COMMANDLINE_ARGS` is stripped so shell env flags never leak into test runs; logs go to `$REMI_CHECK_LOGS`.
 
 | Step | Scope |
