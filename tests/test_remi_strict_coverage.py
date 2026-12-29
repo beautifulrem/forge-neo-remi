@@ -296,7 +296,7 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
 
     # Z-Image
     assert zd._strip_prefix("diffusion_model.x") == "x"
-    assert zd.is_zimage_state_dict({"cap_embedder.1.weight": torch.zeros(3840, 16), "layers.0.attention.qkv.weight": torch.zeros(2, 2)}) is True
+    assert zd.is_zimage_state_dict({"cap_embedder.1.weight": torch.zeros(3840, 16), "layers.0.attention.qkv.weight": torch.zeros(2, 2), "cap_pad_token": torch.zeros(1, 3840)}) is True
     z_conv = zd.convert_diffusers_zimage_transformer(
         {
             "layers.0.attention.to_q.comfy_quant": torch.zeros(4),

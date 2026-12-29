@@ -199,6 +199,19 @@ def diffusers_checkpoint_info(path: os.PathLike | str) -> tuple[str | None, str 
         return cap.diffusers_arch, cap.diffusers_primary_file(path) if cap.diffusers_primary_file is not None else None
 
 
+def is_rejected_diffusers_dir(path: os.PathLike | str) -> bool:
+    """True when ``path`` is a recognized unsupported Diffusers/sharded folder
+    that checkpoint scanning should prune instead of listing individual shards."""
+
+    if not _might_be_diffusers_dir(path):
+        return False
+    from backend.nn.anima_diffusers import dir_probe_cache
+    from backend.nn.zimage_diffusers import is_rejected_zimage_dir
+
+    with dir_probe_cache():
+        return is_rejected_zimage_dir(path)
+
+
 def load_diffusers_checkpoint_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
     """Load the first registered Diffusers/sharded checkpoint directory matching ``path``."""
 
