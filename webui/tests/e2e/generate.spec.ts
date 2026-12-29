@@ -139,6 +139,28 @@ test.describe("generate", () => {
     }
   })
 
+  test("interrupting Batch 2 of 3 keeps Batch 1 in History and runs a follow-up job", async ({ page }) => {
+    await open(page)
+    await setPrompt(page, "a lantern in snow")
+    await setNumber(page, "Batch count", 3)
+    await setNumber(page, "Sampling steps", 60) // leave time to interrupt before the third batch on slower runners
+    await page.getByRole("button", { name: /^Generate/ }).first().click()
+    await expect(page.getByText(/Batch 2 of 3/).first()).toBeVisible({ timeout: 20_000 })
+
+    await page.getByRole("button", { name: "Interrupt" }).click()
+    await expect(idleGenerate(page)).toBeVisible({ timeout: 10_000 })
+    const history = page.getByRole("listbox", { name: "History" }).getByRole("option")
+    await expect(history).toHaveCount(1)
+
+    // A follow-up job starts cleanly after interrupt and appends its own output
+    await setNumber(page, "Batch count", 1)
+    await setNumber(page, "Sampling steps", 12)
+    await idleGenerate(page).click()
+    await expect(page.getByRole("button", { name: "Interrupt" })).toBeVisible()
+    await expect(idleGenerate(page)).toBeVisible({ timeout: 15_000 })
+    await expect(history).toHaveCount(2)
+  })
+
   test("shows the live preview of every image of a batch, not only the first", async ({ page }) => {
     await open(page)
     // every preview URL the stage's live image shows (the step starts at 0 again for each image of the job)
@@ -217,6 +239,27 @@ test.describe("generate", () => {
     await expect(page.getByText(/2 more runs/)).toBeVisible()
     await expect(idleGenerate(page)).toBeVisible({ timeout: 15_000 })
     await expect(page.getByRole("listbox", { name: "History" }).getByRole("option")).toHaveCount(3)
+  })
+
+  test("returns GenerateBar to idle after cancelling a queued job from the Queue page", async ({ page }) => {
+    await open(page)
+    await setNumber(page, "Sampling steps", 60)
+    await idleGenerate(page).click()
+    const queueAnother = page.getByRole("button", { name: /^Queue another/ })
+    await expect(queueAnother).toBeVisible()
+    await queueAnother.click()
+
+    await page.evaluate(() => (location.hash = "#/queue"))
+    const queued = page.getByRole("list", { name: "Queued jobs" }).getByRole("listitem")
+    await expect(queued).toHaveCount(1)
+    await queued.first().getByRole("button", { name: /^More actions for job/ }).click()
+    await page.getByRole("menuitem", { name: "Cancel job" }).click()
+    await expect(queued).toHaveCount(0)
+
+    await page.evaluate(() => (location.hash = "#/txt2img"))
+    await expect(idleGenerate(page)).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole("button", { name: "Interrupt" })).toBeHidden()
+    expect(await page.evaluate(() => sessionStorage.getItem("remi-run:txt2img"))).toBeNull()
   })
 
   test("interrupting a Generate several times run from the Queue page stops the remaining runs", async ({ page }) => {

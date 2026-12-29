@@ -11,7 +11,7 @@ import { i18n } from "@/i18n"
 import { showToast } from "@/lib/toast"
 import { cn } from "@/lib/utils"
 import { pendingWrite } from "@/ui/pending-writes"
-import { describeFile, imageFiles, previewUrlOf, uploadFile, useUploadInfo } from "@/ui/uploads"
+import { describeFile, imageFiles, previewUrlOf, releaseUpload, type UploadInfo, uploadFile, useUploadInfo } from "@/ui/uploads"
 import type { LayerKind } from "../core/modes"
 import { disposeDocument, getDocument, loadImage } from "../engine/registry"
 import { type StagedCandidate, useCanvasStaging } from "../state/staging"
@@ -113,8 +113,12 @@ export default function Editor(props: ImageEditorProps) {
     const seq = ++bgSeq.current
     const write = async () => {
       setUploading((n) => n + 1)
+      let uploaded: UploadInfo | undefined
+      let committed = false
       try {
-        const info = await uploadFile(file)
+        const info = await uploadFile(file, () => seq === bgSeq.current)
+        uploaded = info
+        if (seq !== bgSeq.current) return
         const image = await loadImage(info.url ?? api.fileUrl(info.id))
         if (seq !== bgSeq.current) return
         const size = { width: image.naturalWidth, height: image.naturalHeight }
@@ -122,9 +126,11 @@ export default function Editor(props: ImageEditorProps) {
         if (seq !== bgSeq.current) return
         doc.setBackground(image, size, info.id)
         await handlers.current.onImageChange?.({ id: info.id, ...size })
+        committed = true
       } catch (error) {
         if (seq === bgSeq.current) showToast("error", t("Upload failed"), errorText(error))
       } finally {
+        if (uploaded && !committed) releaseUpload(uploaded.id, uploaded)
         setUploading((n) => n - 1)
       }
     }

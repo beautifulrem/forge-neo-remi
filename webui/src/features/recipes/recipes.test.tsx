@@ -1,8 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { tabSchema } from "@/api/mock/fixtures"
-import { queryClient } from "@/api/queries"
+import { keys, queryClient } from "@/api/queries"
+import { currentRoute } from "@/app/router"
 import { i18n } from "@/i18n"
 import zhCN from "@/locales/zh-CN.json"
 import { getFormStore } from "@/ui/form-store"
@@ -32,6 +34,7 @@ describe("Recipes capture and manager UI", () => {
   afterEach(() => {
     vi.restoreAllMocks()
     queryClient.clear()
+    window.history.replaceState(null, "", "/")
   })
 
   it("captures only modified persistable overrides from a form store", () => {
@@ -359,8 +362,9 @@ describe("Recipes capture and manager UI", () => {
       </QueryClientProvider>,
     )
     fireEvent.click(await screen.findByRole("button", { name: "Capture from form" }))
-    const row = screen.getByRole("textbox", { name: "Model family" }).closest("label")!.parentElement!
-    expect(row).toContainElement(screen.getByRole("textbox", { name: "Tags (comma-separated)" }))
+    const dialog = await screen.findByRole("dialog", { name: "Capture recipe" })
+    const row = within(dialog).getByRole("combobox", { name: "Model family" }).parentElement!.parentElement!
+    expect(row).toContainElement(within(dialog).getByRole("textbox", { name: "Tags (comma-separated)" }))
     expect(row).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2")
     expect(row).not.toHaveClass("grid-cols-2")
   })
@@ -532,9 +536,11 @@ describe("Recipes capture and manager UI", () => {
     expect(getFormStore("img2img").getState().revision).toBe(1)
   })
 
-  it("edits a recipe via PATCH /api/v2/recipes/{id} and exposes canonical family filter chips", async () => {
+  it("edits a recipe via PATCH /api/v2/recipes/{id} and filters by human-readable family names with canonical IDs", async () => {
+    const user = userEvent.setup()
     let recipes = [SAMPLE_RECIPE]
     let patchBody: Record<string, unknown> | null = null
+    const requestedFamilies: (string | null)[] = []
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const req = input as Request
       const url = new URL(req.url, "http://x")
@@ -544,7 +550,11 @@ describe("Recipes capture and manager UI", () => {
         recipes = [updated]
         return Response.json(updated)
       }
-      return Response.json({ items: recipes, total: recipes.length })
+      if (url.pathname.endsWith("/recipes")) {
+        requestedFamilies.push(url.searchParams.get("model_family"))
+        return Response.json({ items: recipes, total: recipes.length })
+      }
+      return Response.json({})
     })
 
     render(
@@ -554,21 +564,166 @@ describe("Recipes capture and manager UI", () => {
     )
     expect(await screen.findByText("Qwen Turbo 8-step")).toBeInTheDocument()
 
-    // Canonical family chips: xl (not sdxl), flux, klein, ernie, fibo, krea, wan, lumina
-    const familyGroup = screen.getByRole("group", { name: "Model family" })
-    for (const fam of ["xl", "flux", "klein", "ernie", "fibo", "krea", "wan", "lumina"]) {
-      expect(within(familyGroup).getByRole("button", { name: fam })).toBeInTheDocument()
+    // Toolbar filter offers human-readable labels for all canonical families and emits canonical IDs
+    const filterTrigger = screen.getByRole("combobox", { name: "Model family" })
+    expect(filterTrigger).toHaveTextContent("All families")
+    await user.click(filterTrigger)
+    const filterPopup = await screen.findByRole("dialog", { name: "Model family" })
+    for (const label of ["All families", "SDXL", "Flux.1", "Flux.2", "ERNIE-Image", "Fibo 2.0", "Krea 2", "Wan 2.2", "Lumina 2"]) {
+      expect(within(filterPopup).getByRole("option", { name: label })).toBeInTheDocument()
     }
-    expect(within(familyGroup).queryByRole("button", { name: "sdxl" })).toBeNull()
+    expect(within(filterPopup).queryByRole("option", { name: "sdxl" })).toBeNull()
+    expect(within(filterPopup).queryByRole("option", { name: "klein" })).toBeNull()
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit Qwen Turbo 8-step" }))
+    await user.click(within(filterPopup).getByRole("option", { name: "Flux.2" }))
+    await waitFor(() => expect(requestedFamilies).toContain("klein"))
+    expect(currentRoute().query?.get("family")).toBe("klein")
+    expect(filterTrigger).toHaveTextContent("Flux.2")
+
+    // Edit dialog uses SearchSelect with human-readable labels and submits canonical preset IDs
+    await user.click(screen.getByRole("button", { name: "Edit Qwen Turbo 8-step" }))
     const dialog = await screen.findByRole("dialog", { name: "Edit Qwen Turbo 8-step" })
+    const editFamily = within(dialog).getByRole("combobox", { name: "Model family" })
+    expect(editFamily).toHaveTextContent("Qwen-Image 2.1")
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Recipe name" }), { target: { value: "Qwen Turbo Updated" } })
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Model family" }), { target: { value: "flux3" } })
+    await user.click(editFamily)
+    const editPopup = await screen.findByRole("dialog", { name: "Model family" })
+    await user.click(within(editPopup).getByRole("option", { name: "FLUX.3 Image Klein" }))
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Tags (comma-separated)" }), { target: { value: "fast, portrait" } })
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }))
+    await user.click(within(dialog).getByRole("button", { name: "Save" }))
 
     await waitFor(() => expect(patchBody).toEqual({ name: "Qwen Turbo Updated", description: "Fast 8-step setup", model_family: "flux3", tags: ["fast", "portrait"] }))
     expect(await screen.findByText("Qwen Turbo Updated")).toBeInTheDocument()
+  })
+
+  it("displays human-readable preset labels in recipe rows and falls back to raw values for unknown families", async () => {
+    const items: Recipe[] = [
+      { ...SAMPLE_RECIPE, id: "r-klein", name: "Flux 2 Base", model_family: "klein" },
+      { ...SAMPLE_RECIPE, id: "r-xl", name: "SDXL Portrait", model_family: "xl" },
+      { ...SAMPLE_RECIPE, id: "r-zit", name: "Z-Image Fast", model_family: "zit" },
+      { ...SAMPLE_RECIPE, id: "r-qwen", name: "Qwen Setup", model_family: "qwen21" },
+      { ...SAMPLE_RECIPE, id: "r-custom", name: "Custom Arch", model_family: "custom-dit" },
+      { ...SAMPLE_RECIPE, id: "r-inherited", name: "Legacy Arch", model_family: "constructor" },
+    ]
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ items, total: items.length }))
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RecipeManager />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText("Flux 2 Base")).toBeInTheDocument()
+    const rowFor = (name: string) => screen.getByText(name).closest("li")!
+    expect(rowFor("Flux 2 Base")).toHaveTextContent("Flux.2")
+    expect(rowFor("Flux 2 Base")).not.toHaveTextContent("klein")
+    expect(rowFor("SDXL Portrait")).toHaveTextContent("SDXL")
+    expect(rowFor("Z-Image Fast")).toHaveTextContent("Z-Image Turbo")
+    expect(rowFor("Z-Image Fast")).not.toHaveTextContent("zit")
+    expect(rowFor("Qwen Setup")).toHaveTextContent("Qwen-Image 2.1")
+    expect(rowFor("Qwen Setup")).not.toHaveTextContent("qwen21")
+    expect(rowFor("Custom Arch")).toHaveTextContent("custom-dit")
+    expect(rowFor("Legacy Arch")).toHaveTextContent("constructor")
+  })
+
+  it("updates the default for an untouched capture and keeps a draft once edited", async () => {
+    const user = userEvent.setup()
+    const preset = (forge_preset: string) => queryClient.setQueryData(keys.app, { options: { forge_preset } })
+    preset("xl")
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ items: [], total: 0 }))
+    render(<QueryClientProvider client={queryClient}><RecipeManager /></QueryClientProvider>)
+    const open = async () => {
+      await user.click(await screen.findByRole("button", { name: "Capture from form" }))
+      return within(await screen.findByRole("dialog", { name: "Capture recipe" }))
+    }
+    const first = await open()
+    expect(first.getByRole("combobox", { name: "Model family" })).toHaveTextContent("SDXL")
+    await user.click(first.getByRole("button", { name: "Cancel" }))
+    act(() => { preset("klein") })
+    const second = await open()
+    expect(second.getByRole("combobox", { name: "Model family" })).toHaveTextContent("Flux.2")
+    fireEvent.change(second.getByRole("textbox", { name: "Recipe name" }), { target: { value: "My draft" } })
+    await user.click(second.getByRole("button", { name: "Cancel" }))
+    act(() => { preset("xl") })
+    const third = await open()
+    expect(third.getByRole("textbox", { name: "Recipe name" })).toHaveValue("My draft")
+    expect(third.getByRole("combobox", { name: "Model family" })).toHaveTextContent("Flux.2")
+  })
+
+  it("prefills Capture with the active forge_preset and sends null when switched to Any family", async () => {
+    const user = userEvent.setup()
+    queryClient.setQueryData(keys.app, { options: { forge_preset: "xl" } })
+    const created: Record<string, unknown>[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input as Request
+      const url = new URL(req.url, "http://x")
+      if (url.pathname.endsWith("/recipes") && req.method === "POST") {
+        const body = JSON.parse(await req.clone().text()) as Record<string, unknown>
+        created.push(body)
+        return Response.json({ ...SAMPLE_RECIPE, id: `r-new-${created.length}`, ...body })
+      }
+      return Response.json({ items: [], total: 0 })
+    })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RecipeManager />
+      </QueryClientProvider>,
+    )
+    await user.click(await screen.findByRole("button", { name: "Capture from form" }))
+    const dialog = await screen.findByRole("dialog", { name: "Capture recipe" })
+    const familyTrigger = within(dialog).getByRole("combobox", { name: "Model family" })
+    expect(familyTrigger).toHaveTextContent("SDXL")
+
+    // Save with prefilled active preset -> canonical "xl"
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Recipe name" }), { target: { value: "SDXL Default" } })
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save recipe" })).toBeEnabled())
+    await user.click(within(dialog).getByRole("button", { name: "Save recipe" }))
+    await waitFor(() => expect(created).toHaveLength(1))
+    expect(created[0]!.model_family).toBe("xl")
+
+    // Re-open Capture, switch to "Any family" -> sends model_family: null
+    await user.click(screen.getByRole("button", { name: "Capture from form" }))
+    const secondDialog = await screen.findByRole("dialog", { name: "Capture recipe" })
+    const secondFamily = within(secondDialog).getByRole("combobox", { name: "Model family" })
+    expect(secondFamily).toHaveTextContent("SDXL")
+    await user.click(secondFamily)
+    const popup = await screen.findByRole("dialog", { name: "Model family" })
+    await user.click(within(popup).getByRole("option", { name: "Any family" }))
+    expect(secondFamily).toHaveTextContent("Any family")
+    fireEvent.change(within(secondDialog).getByRole("textbox", { name: "Recipe name" }), { target: { value: "Universal Setup" } })
+    await waitFor(() => expect(within(secondDialog).getByRole("button", { name: "Save recipe" })).toBeEnabled())
+    await user.click(within(secondDialog).getByRole("button", { name: "Save recipe" }))
+    await waitFor(() => expect(created).toHaveLength(2))
+    expect(created[1]!.model_family).toBeNull()
+  })
+
+  it("preserves an unknown legacy model_family value when editing other fields", async () => {
+    const user = userEvent.setup()
+    const legacy: Recipe = { ...SAMPLE_RECIPE, id: "r-legacy", name: "Legacy Recipe", model_family: "legacy-custom" }
+    let patchBody: Record<string, unknown> | null = null
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input as Request
+      const url = new URL(req.url, "http://x")
+      if (url.pathname.endsWith("/recipes/r-legacy") && req.method === "PATCH") {
+        patchBody = JSON.parse(await req.clone().text()) as Record<string, unknown>
+        return Response.json({ ...legacy, ...patchBody })
+      }
+      return Response.json({ items: [legacy], total: 1 })
+    })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RecipeManager />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText("Legacy Recipe")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Edit Legacy Recipe" }))
+    const dialog = await screen.findByRole("dialog", { name: "Edit Legacy Recipe" })
+    expect(within(dialog).getByRole("combobox", { name: "Model family" })).toHaveTextContent("legacy-custom")
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Description" }), { target: { value: "Updated description" } })
+    await user.click(within(dialog).getByRole("button", { name: "Save" }))
+
+    await waitFor(() => expect(patchBody).toEqual({ name: "Legacy Recipe", description: "Updated description", model_family: "legacy-custom", tags: ["turbo"] }))
   })
 })

@@ -219,3 +219,109 @@ describe("MockSocket", () => {
     expect(received.map((m) => m.type)).toEqual(["hello", "queue.changed", "pong"])
   })
 })
+
+describe("the mock's interrupt and cancel job lifecycle", () => {
+  afterEach(async () => {
+    await call("POST", "/interrupt", { clear_queue: true })
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(2000)
+    vi.useRealTimers()
+  })
+
+  async function call(method: string, path: string, body?: unknown) {
+    const init: RequestInit = { method, headers: { Accept: "application/json" } }
+    if (body !== undefined) Object.assign(init, { headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    return handleMockRequest(new Request(`http://localhost/api/v2${path}`, init))
+  }
+
+  async function advanceUntil(predicate: () => boolean, stepMs = 45, maxMs = 5000) {
+    for (let elapsed = 0; elapsed < maxMs && !predicate(); elapsed += stepMs) {
+      await vi.advanceTimersByTimeAsync(stepMs)
+    }
+  }
+
+  it("keeps completed batch outputs on Batch 2 interrupt and emits no job.progress after interrupt", async () => {
+    vi.useFakeTimers()
+    const socket = new MockSocket()
+    const events: Record<string, unknown>[] = []
+    socket.onmessage = (event) => {
+      if (typeof event.data === "string") events.push(JSON.parse(event.data) as Record<string, unknown>)
+    }
+    await vi.advanceTimersByTimeAsync(200)
+
+    const created = (await (
+      await call("POST", "/jobs", {
+        tab: "txt2img",
+        core: { prompt: "batch partial keep", batch_count: 3, batch_size: 1 },
+        scripts: { sampler: { steps: 3 }, seed: { seed: 42 } },
+      })
+    ).json()) as { job_id: string }
+
+    // Advance past any pending model load and Batch 1 into Batch 2 (job_no === 1), then mid-step
+    await advanceUntil(() => events.some((e) => e.type === "job.progress" && e.job_id === created.job_id && e.job_no === 1))
+    await vi.advanceTimersByTimeAsync(45)
+    expect(events.some((e) => e.type === "job.progress" && e.job_id === created.job_id && e.job_no === 1)).toBe(true)
+
+    const progressBefore = events.filter((e) => e.type === "job.progress" && e.job_id === created.job_id).length
+    const interrupted = await call("POST", `/jobs/${created.job_id}/interrupt`)
+    expect(interrupted.status).toBe(200)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    socket.close()
+
+    const progressAfter = events.filter((e) => e.type === "job.progress" && e.job_id === created.job_id).length
+    expect(progressAfter).toBe(progressBefore)
+
+    const completed = events.find((e) => e.type === "job.completed" && e.job_id === created.job_id) as
+      | { status: string; outputs: { id: string; infotext?: string }[]; infotext?: string }
+      | undefined
+    expect(completed?.status).toBe("interrupted")
+    expect(completed?.outputs).toHaveLength(1)
+    expect(completed?.infotext).toContain("batch partial keep")
+
+    const detail = (await (await call("GET", `/jobs/${created.job_id}`)).json()) as { status: string; outputs: { id: string }[] }
+    expect(detail.status).toBe("interrupted")
+    expect(detail.outputs).toHaveLength(1)
+
+    const outputs = (await (await call("GET", "/outputs?q=batch%20partial%20keep")).json()) as { items: { id: string }[] }
+    expect(outputs.items.some((item) => item.id === completed?.outputs[0]?.id)).toBe(true)
+  })
+
+  it("keeps outputs empty and preserves lastInfotext when interrupted during Batch 1", async () => {
+    vi.useFakeTimers()
+    const socket = new MockSocket()
+    const events: Record<string, unknown>[] = []
+    socket.onmessage = (event) => {
+      if (typeof event.data === "string") events.push(JSON.parse(event.data) as Record<string, unknown>)
+    }
+    await vi.advanceTimersByTimeAsync(200)
+
+    // Seed lastInfotext with a completed job first
+    const seedJob = (await (
+      await call("POST", "/jobs", { tab: "txt2img", core: { prompt: "seed last infotext" }, scripts: { sampler: { steps: 2 } } })
+    ).json()) as { job_id: string }
+    await advanceUntil(() => events.some((e) => e.type === "job.completed" && e.job_id === seedJob.job_id))
+
+    const created = (await (
+      await call("POST", "/jobs", { tab: "txt2img", core: { prompt: "batch1 aborted" }, scripts: { sampler: { steps: 5 } } })
+    ).json()) as { job_id: string }
+
+    await advanceUntil(() => events.some((e) => e.type === "job.progress" && e.job_id === created.job_id))
+    await vi.advanceTimersByTimeAsync(45)
+    const progressBefore = events.filter((e) => e.type === "job.progress" && e.job_id === created.job_id).length
+    const deleted = await call("DELETE", `/jobs/${created.job_id}`)
+    expect(deleted.status).toBe(204)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    socket.close()
+
+    const progressAfter = events.filter((e) => e.type === "job.progress" && e.job_id === created.job_id).length
+    expect(progressAfter).toBe(progressBefore)
+
+    const completed = events.find((e) => e.type === "job.completed" && e.job_id === created.job_id) as { status: string; outputs: unknown[] } | undefined
+    expect(completed?.status).toBe("cancelled")
+    expect(completed?.outputs).toEqual([])
+
+    const parsed = (await (await call("POST", "/infotext/parse", { text: "" })).json()) as { params: Record<string, string> }
+    expect(parsed.params.Prompt).toBe("seed last infotext")
+  })
+})

@@ -13,7 +13,7 @@
  */
 import { api } from "@/api/endpoints"
 import { ApiError } from "@/api/http"
-import { hydrateRunningJob, useProgress } from "@/api/progress"
+import { hydrateRunningJob, type RunningJob, useProgress } from "@/api/progress"
 import { keys, queryClient } from "@/api/queries"
 import type { Job } from "@/api/types"
 import { onWsEvent, useWs, type WsStatus } from "@/api/ws"
@@ -24,6 +24,8 @@ import type { JobOutcome } from "./run-machine"
 import { loopRunsElsewhere } from "./loop-owner"
 
 export const POLL_INTERVAL_MS = 2_000
+/** Maximum number of concurrent `GET /jobs/{id}` resync lookups across active forms. */
+export const MAX_CONCURRENT_CHECKS = 4
 
 let restoring: Promise<void> | null = null
 
@@ -75,7 +77,7 @@ export function outcomeOf(status: Job["status"], interrupting: boolean): JobOutc
 }
 
 /** Applies the server's view of one job of `tab` (null: the server no longer knows it). */
-function reconcile(tab: GenerateTab, jobId: string, job: Job | null) {
+function reconcile(tab: GenerateTab, jobId: string, job: Job | null, runningBefore: RunningJob | null) {
   const run = useRuns.getState().runs[tab]
   if (!run.jobs.includes(jobId)) return
   // A vanished job counts as failed: it ends forever / repeats instead of looping on nothing.
@@ -83,7 +85,9 @@ function reconcile(tab: GenerateTab, jobId: string, job: Job | null) {
   if (!outcome) {
     if (job?.status === "running") {
       if (run.running !== jobId) dispatchRun(tab, { type: "started", jobId })
-      if (job.progress) hydrateRunningJob(job)
+      const runningNow = useProgress.getState().running
+      // Do not overwrite live progress that arrived while the GET request was in flight.
+      if (job.progress && (runningNow === null || runningNow === runningBefore)) hydrateRunningJob(job)
     }
     return
   }
@@ -103,25 +107,83 @@ function reconcile(tab: GenerateTab, jobId: string, job: Job | null) {
   dispatchRun(tab, { type: "finished", jobId, outcome })
 }
 
-/** Job ids being looked up (a reconnect and a queue change can ask at once). */
-const checking = new Set<string>()
+type CheckEntry = {
+  tab: GenerateTab
+  promise: Promise<void>
+  resolve: () => void
+}
 
-async function check(tab: GenerateTab, jobId: string) {
-  if (checking.has(jobId)) return
-  checking.add(jobId)
-  try {
-    let job: Job | null
-    try {
-      job = await api.jobs.get(jobId)
-    } catch (error) {
-      // Gone (404); any other failure (server restarting) is retried on the next hello.
-      if (!(error instanceof ApiError && error.status === 404)) return
-      job = null
-    }
-    reconcile(tab, jobId, job)
-  } finally {
-    checking.delete(jobId)
+/** Jobs currently executing `GET /jobs/{id}`. */
+const inFlight = new Map<string, Promise<void>>()
+/** Jobs waiting for a concurrency slot (coalesced by jobId). */
+const pendingChecks = new Map<string, CheckEntry>()
+/** In-flight jobs invalidated again while their GET is pending (run one follow-up lookup). */
+const recheck = new Map<string, GenerateTab>()
+let restoreEpoch = 0
+
+function drainChecks() {
+  while (inFlight.size < MAX_CONCURRENT_CHECKS && pendingChecks.size > 0) {
+    const next = pendingChecks.entries().next().value
+    if (!next) break
+    const [jobId, entry] = next
+    pendingChecks.delete(jobId)
+    inFlight.set(jobId, entry.promise)
+    void runCheck(entry.tab, jobId, entry.resolve, restoreEpoch)
   }
+}
+
+async function runCheck(tab: GenerateTab, jobId: string, resolve: () => void, epoch: number) {
+  try {
+    let currentTab: GenerateTab | undefined = tab
+    while (currentTab) {
+      if (epoch !== restoreEpoch) return
+      recheck.delete(jobId)
+      if (!useRuns.getState().runs[currentTab].jobs.includes(jobId)) return
+      const runningBefore = useProgress.getState().running
+      let job: Job | null
+      try {
+        job = await api.jobs.get(jobId)
+      } catch (error) {
+        // A newer invalidation is still due even if this GET failed during a restart.
+        if (!(error instanceof ApiError && error.status === 404)) {
+          currentTab = recheck.get(jobId)
+          continue
+        }
+        job = null
+      }
+      if (epoch !== restoreEpoch) return
+      // A newer queue event may have switched the form to a different running job.
+      if (job?.status !== "running" || !recheck.has(jobId)) reconcile(currentTab, jobId, job, runningBefore)
+      currentTab = recheck.get(jobId)
+    }
+  } finally {
+    if (epoch === restoreEpoch) {
+      inFlight.delete(jobId)
+      recheck.delete(jobId)
+    }
+    resolve()
+    if (epoch === restoreEpoch) drainChecks()
+  }
+}
+
+function check(tab: GenerateTab, jobId: string): Promise<void> {
+  const queued = pendingChecks.get(jobId)
+  if (queued) {
+    queued.tab = tab
+    return queued.promise
+  }
+  const active = inFlight.get(jobId)
+  if (active) {
+    recheck.set(jobId, tab)
+    return active
+  }
+  let resolve!: () => void
+  const promise = new Promise<void>((res) => {
+    resolve = res
+  })
+  pendingChecks.set(jobId, { tab, promise, resolve })
+  drainChecks()
+  return promise
 }
 
 /** Looks up every job of `tabs` the run controllers wait for. */
@@ -176,7 +238,8 @@ async function runPoll() {
 /**
  * Resyncs after every `hello` (a reconnect: events sent while the socket was
  * down are lost), when `queue.changed` names a running job other than the
- * one a form believes runs, and polls over HTTP while the WebSocket is
+ * one a form believes runs (and checks non-running tracked jobs on queue
+ * changes), and polls over HTTP while the WebSocket is
  * unhealthy/disconnected during active runs.
  */
 export function wireRunSync() {
@@ -194,8 +257,11 @@ export function wireRunSync() {
       for (const tab of GENERATE_FORMS) {
         const run = runs[tab]
         // The job this form believes runs has ended without its event reaching us.
-        if (run.running && run.running !== running) void resyncRuns([tab])
+        const staleRunning = run.running !== null && run.running !== running
         if (running && run.jobs.includes(running) && run.running !== running) dispatchRun(tab, { type: "started", jobId: running })
+        for (const jobId of run.jobs) {
+          if (staleRunning || jobId !== running) void check(tab, jobId)
+        }
       }
     }),
     useWs.subscribe((s, prev) => {
@@ -216,8 +282,12 @@ export function wireRunSync() {
 
 /** Tests only. */
 export function resetRestore() {
+  restoreEpoch++
   restoring = null
-  checking.clear()
+  inFlight.clear()
+  recheck.clear()
+  for (const entry of pendingChecks.values()) entry.resolve()
+  pendingChecks.clear()
   stopPolling()
   polling = false
   for (const off of cleanups) off()

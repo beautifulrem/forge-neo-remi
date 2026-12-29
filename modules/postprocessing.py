@@ -8,6 +8,7 @@ from tqdm import tqdm
 
 from modules import devices, images, infotext_utils, scripts, scripts_postprocessing, shared
 from modules.shared import opts
+from remi.core.job import consume_worker_skip
 
 
 @contextlib.contextmanager
@@ -69,6 +70,9 @@ def run_postprocessing(extras_mode, image, image_folder, input_dir, output_dir, 
             if shared.state.interrupted or shared.state.stopping_generation:
                 break
 
+            if consume_worker_skip(shared.state):
+                continue
+
             opened_here = isinstance(image_placeholder, str)
             if opened_here:
                 try:
@@ -94,7 +98,7 @@ def run_postprocessing(extras_mode, image, image_folder, input_dir, output_dir, 
 
             scripts.scripts_postproc.run(initial_pp, args)
 
-            if shared.state.skipped:
+            if shared.state.skipped or consume_worker_skip(shared.state):
                 if opened_here:
                     image_data.close()
                 continue
@@ -159,11 +163,14 @@ def run_postprocessing_video(_mode, _img, _folder, _in_dir, _out_dir, _show, vid
                 if shared.state.interrupted or shared.state.stopping_generation:
                     break
 
+                if consume_worker_skip(shared.state):
+                    continue
+
                 initial_pp = scripts_postprocessing.PostprocessedImage(image_data)
 
                 scripts.scripts_postproc.run(initial_pp, args)
 
-                if shared.state.skipped:
+                if shared.state.skipped or consume_worker_skip(shared.state):
                     continue
 
                 if infotext is None:

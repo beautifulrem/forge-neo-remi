@@ -115,6 +115,31 @@ describe("run machine", () => {
       expect(state).toMatchObject({ jobs: [], pending: 0, dropPending: 0 })
     })
 
+    it.each([1100, 1600])("keeps a new press at %i when it answers before the interrupted one", (at) => {
+      const { state, effects } = run([
+        { type: "generate", key: "old", at: 1000 },
+        { type: "interrupt" },
+        { type: "generate", key: "new", at },
+        { type: "submitted", key: "new", jobIds: ["b"] },
+        { type: "submitted", key: "old", jobIds: ["a"] },
+      ])
+      expect(keyOf(effects)).toEqual(["old", "new"])
+      expect(effects.filter((e) => e.type === "cancel")).toEqual([{ type: "cancel", jobId: "a" }])
+      expect(state).toMatchObject({ jobs: ["b"], pending: 0, dropPending: 0, presses: [] })
+    })
+
+    it("a rejected new press does not use up an older press's cancellation", () => {
+      const { state, effects } = run([
+        { type: "generate", key: "old", at: 1000 },
+        { type: "interrupt" },
+        { type: "generate", key: "new", at: 1600, runs: 3 },
+        { type: "rejected", key: "new" },
+        { type: "submitted", key: "old", jobIds: ["a"] },
+      ])
+      expect(effects.filter((e) => e.type === "cancel")).toEqual([{ type: "cancel", jobId: "a" }])
+      expect(state).toMatchObject({ jobs: [], pending: 0, dropPending: 0, repeatLeft: 0 })
+    })
+
     it("a rejected first request leaves the second, same-key one to answer", () => {
       const { state } = run([
         { type: "generate", key: "k1", at: 1000 },
@@ -183,7 +208,7 @@ describe("run machine", () => {
 
     it("interrupts the running job and generates again once it has ended", () => {
       const interrupted = run([{ type: "shortcut" }], restart, running)
-      expect(interrupted.effects).toEqual([{ type: "interrupt", jobId: "a" }])
+      expect(interrupted.effects).toEqual([{ type: "interrupt", jobId: "a", attempt: 1 }])
       expect(interrupted.phase).toBe("interrupting")
       const after = run([{ type: "finished", jobId: "a", outcome: "interrupted" }], restart, interrupted.state)
       expect(after.effects).toEqual([{ type: "submit" }])
@@ -210,8 +235,8 @@ describe("run machine", () => {
         { type: "interrupt" },
       ])
       expect(effects.slice(-2)).toEqual([
-        { type: "interrupt", jobId: "a" },
         { type: "cancel", jobId: "b" },
+        { type: "interrupt", jobId: "a", attempt: 1 },
       ])
       expect(state.jobs).toEqual(["a"])
       expect(phaseOf(state)).toBe("interrupting")
@@ -256,6 +281,130 @@ describe("run machine", () => {
       expect(run([{ type: "skip" }]).effects).toEqual([])
       const { effects } = run([{ type: "generate" }, { type: "submitted", jobIds: ["a"] }, { type: "started", jobId: "a" }, { type: "skip" }])
       expect(effects.at(-1)).toEqual({ type: "skip", jobId: "a" })
+    })
+
+    it("rolls back interrupting and restart on interrupt-failed for the running job", () => {
+      const started = run([{ type: "generate" }, { type: "submitted", jobIds: ["a"] }, { type: "started", jobId: "a" }]).state
+      const interrupting = run([{ type: "shortcut" }], restart, started).state
+      expect(phaseOf(interrupting)).toBe("interrupting")
+      expect(interrupting.restart).toBe(true)
+
+      // stale failure for another job is ignored
+      const ignored = run([{ type: "interrupt-failed", jobId: "other", attempt: interrupting.interruptAttempt }], restart, interrupting)
+      expect(ignored.state).toBe(interrupting)
+
+      const rolledBack = run([{ type: "interrupt-failed", jobId: "a", attempt: interrupting.interruptAttempt }], restart, interrupting)
+      expect(rolledBack.phase).toBe("running")
+      expect(rolledBack.state.interrupting).toBe(false)
+      expect(rolledBack.state.restart).toBe(false)
+      // when the job later finishes, it does not restart
+      const after = run([{ type: "finished", jobId: "a", outcome: "completed" }], restart, rolledBack.state)
+      expect(after.effects).toEqual([])
+      expect(after.phase).toBe("idle")
+    })
+
+    it("sends one interrupt while already interrupting and ignores stale interrupt-failed attempts", () => {
+      const started = run([{ type: "generate" }, { type: "submitted", jobIds: ["a"] }, { type: "started", jobId: "a" }]).state
+      const first = run([{ type: "shortcut" }], restart, started)
+      const second = run([{ type: "shortcut" }], restart, first.state)
+      expect(first.effects).toEqual([{ type: "interrupt", jobId: "a", attempt: 1 }])
+      expect(second.effects).toEqual([])
+      expect(second.state.interruptAttempt).toBe(1)
+      expect(second.state.interrupting).toBe(true)
+      expect(second.state.restart).toBe(true)
+
+      // First attempt fails, user retries with attempt 2, then a stale failure from attempt 1 arrives.
+      const rolledBack = run([{ type: "interrupt-failed", jobId: "a", attempt: 1 }], restart, second.state)
+      const retried = run([{ type: "shortcut" }], restart, rolledBack.state)
+      expect(retried.effects).toEqual([{ type: "interrupt", jobId: "a", attempt: 2 }])
+      const afterStaleFailure = run([{ type: "interrupt-failed", jobId: "a", attempt: 1 }], restart, retried.state)
+      expect(afterStaleFailure.state).toBe(retried.state)
+
+      // Finishing the interrupted job still submits the replacement promised by the shortcut.
+      const afterFinish = run([{ type: "finished", jobId: "a", outcome: "interrupted" }], restart, afterStaleFailure.state)
+      expect(afterFinish.effects).toEqual([{ type: "submit" }])
+    })
+
+    it("restores queued jobs on cancel-failed without duplicates and unlocks when the running job finishes", () => {
+      const interrupted = run([
+        { type: "generate" },
+        { type: "submitted", jobIds: ["a"] },
+        { type: "generate" },
+        { type: "submitted", jobIds: ["b"] },
+        { type: "started", jobId: "a" },
+        { type: "interrupt" },
+      ]).state
+      expect(interrupted.jobs).toEqual(["a"])
+
+      const restored = run([{ type: "cancel-failed", jobId: "b" }], restart, interrupted)
+      expect(restored.state.jobs).toEqual(["a", "b"])
+      // duplicate cancel-failed is a no-op
+      expect(run([{ type: "cancel-failed", jobId: "b" }], restart, restored.state).state).toBe(restored.state)
+
+      // once the running job finishes, interrupting clears so the remaining queued job can be retried
+      const afterFinish = run([{ type: "finished", jobId: "a", outcome: "interrupted" }], restart, restored.state)
+      expect(afterFinish.state.jobs).toEqual(["b"])
+      expect(afterFinish.state.interrupting).toBe(false)
+      expect(afterFinish.phase).toBe("queued")
+    })
+
+    it("does not restore a job on late cancel-failed if it finished or settled while cancellation was in flight", () => {
+      const interrupted = run([
+        { type: "generate" },
+        { type: "submitted", jobIds: ["b"] },
+        { type: "generate" },
+        { type: "submitted", jobIds: ["c"] },
+        { type: "interrupt" },
+      ]).state
+      expect(interrupted.jobs).toEqual([])
+      expect(interrupted.cancelling).toEqual(["b", "c"])
+
+      // b finishes via WS before its DELETE settles; c settles cleanly via cancel-settled.
+      const settled = run(
+        [
+          { type: "finished", jobId: "b", outcome: "completed" },
+          { type: "cancel-settled", jobId: "c" },
+        ],
+        restart,
+        interrupted,
+      ).state
+      expect(settled.cancelling).toEqual([])
+      expect(settled.cancelOrder).toEqual([])
+
+      // Late cancel-failed events must not re-add either job.
+      const afterLateFailures = run(
+        [
+          { type: "cancel-failed", jobId: "b" },
+          { type: "cancel-failed", jobId: "c" },
+        ],
+        restart,
+        settled,
+      )
+      expect(afterLateFailures.state.jobs).toEqual([])
+      expect(afterLateFailures.phase).toBe("idle")
+    })
+
+    it("restores failed cancels in original queue order even when failures arrive in reverse order", () => {
+      const interrupted = run([
+        { type: "generate" },
+        { type: "submitted", jobIds: ["b"] },
+        { type: "generate" },
+        { type: "submitted", jobIds: ["c"] },
+        { type: "interrupt" },
+      ]).state
+      expect(interrupted.jobs).toEqual([])
+
+      const afterReverseFailures = run(
+        [
+          { type: "cancel-failed", jobId: "c" },
+          { type: "cancel-failed", jobId: "b" },
+        ],
+        restart,
+        interrupted,
+      )
+      expect(afterReverseFailures.state.jobs).toEqual(["b", "c"])
+      expect(afterReverseFailures.state.cancelling).toEqual([])
+      expect(afterReverseFailures.state.cancelOrder).toEqual([])
     })
   })
 
