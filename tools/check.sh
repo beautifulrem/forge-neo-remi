@@ -34,8 +34,8 @@
 # Python: $PYTHON, else venv/ or .venv/ in the repo, else python3 - the first one with
 # requirements.txt and requirements-dev.txt (pytest, pytest-cov, pytest-xdist) installed, preferring one
 # without Gradio (env:gradio-free fails when the chosen one can import Gradio: the WebUI
-# must start without it). Ruff and ty are taken from that environment, else PATH when its version
-# matches requirements-dev.txt, else `uvx <tool>==<pinned version>`.
+# must start without it). Ruff and ty must match requirements-dev.txt in the Python environment
+# or on PATH. Otherwise use `uvx <tool>==<pinned version>`.
 # COMMANDLINE_ARGS is unset for every step (modules.paths_internal would add it to the WebUI's
 # command line). Logs: $REMI_CHECK_LOGS (default a temporary directory, printed at the end). The
 # real-model smoke test is separate: tools/smoke_real.py.
@@ -133,24 +133,34 @@ pinned_dev_version() {
   ' "$req"
 }
 
+dev_tool_matches() {
+  local pin="$1" version
+  shift
+  version="$("$@" --version 2>/dev/null | awk '{print $2; exit}')" || return 1
+  [ -z "$pin" ] || [ "$version" = "$pin" ]
+}
+
 resolve_dev_tool() {
-  local tool="$1" out_var="$2" pin="" path_ver=""
+  local tool="$1" pin
   pin="$(pinned_dev_version "$tool" || true)"
-  if [ -n "$PY" ] && "$PY" -m "$tool" --version >/dev/null 2>&1; then
-    eval "$out_var=(\"\$PY\" -m \"\$tool\")"
-  elif command -v "$tool" >/dev/null 2>&1 && { [ -z "$pin" ] || { path_ver="$("$tool" --version 2>/dev/null | awk '{print $2; exit}')" && [ "$path_ver" = "$pin" ]; }; }; then
-    eval "$out_var=(\"\$tool\")"
+  if [ -n "$PY" ] && dev_tool_matches "$pin" "$PY" -m "$tool"; then
+    DEV_TOOL=("$PY" -m "$tool")
+  elif command -v "$tool" >/dev/null 2>&1 && dev_tool_matches "$pin" "$tool"; then
+    DEV_TOOL=("$tool")
   elif [ -n "$pin" ]; then
-    eval "$out_var=(uvx \"\${tool}==\${pin}\")"
+    DEV_TOOL=(uvx "$tool==$pin")
   else
-    eval "$out_var=(uvx \"\$tool\")"
+    echo "No version pin for $tool in requirements-dev.txt" >&2
+    DEV_TOOL=(false)
   fi
 }
 
 if [ "$LIST" != 1 ]; then
   PY="$(pick_python)"
-  resolve_dev_tool ruff RUFF
-  resolve_dev_tool ty TY
+  resolve_dev_tool ruff
+  RUFF=("${DEV_TOOL[@]}")
+  resolve_dev_tool ty
+  TY=("${DEV_TOOL[@]}")
 
   # The legacy ui() recorder's Gradio 4.40 interpreter (tools/legacy_ui_env.sh's default location).
   if [ -n "${REMI_LEGACY_PYTHON:-}" ]; then

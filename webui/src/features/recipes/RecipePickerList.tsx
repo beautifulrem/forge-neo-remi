@@ -8,6 +8,7 @@ import { QueryState, SkeletonRows } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
 import { Button } from "@/components/ui/button"
 import { CATEGORY_LABELS } from "@/features/library/labels"
+import { presetLabel } from "@/features/model-bar/model-options"
 import { cn } from "@/lib/utils"
 import { countRecipeParams, RECIPES_HREF, recipesQuery, useApplyRecipe } from "./capture"
 
@@ -34,7 +35,7 @@ export function RecipePickerList({ tab, onApplied, searchRef }: { tab: FormTab; 
           ) : (
             <ul aria-label={t("Recipes")} className="-mx-1 flex max-h-72 flex-col overflow-y-auto overscroll-contain">
               {ordered.map((recipe) => {
-                const meta = [recipe.model_family, t(CATEGORY_LABELS[recipe.tab]), t("{{count}} params", { count: countRecipeParams(recipe) })].filter(Boolean)
+                const meta = [recipe.model_family ? presetLabel(recipe.model_family) : null, t(CATEGORY_LABELS[recipe.tab]), t("{{count}} params", { count: countRecipeParams(recipe) })].filter(Boolean)
                 const busy = apply.isPending && apply.variables?.id === recipe.id
                 return (
                   <li key={recipe.id}>

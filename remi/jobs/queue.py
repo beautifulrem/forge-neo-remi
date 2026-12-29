@@ -1133,6 +1133,13 @@ class JobQueue:
         except ValidationError as error:
             return self._failure_terminal(str(error), errors=error.to_json()["errors"])
         except BaseException as error:  # an extension's sys.exit() fails its job, not the queue
+            with self._cv:
+                cancelled = job.id in self._cancelled
+                interrupted = job.id in self._interrupted or ctx.interrupted
+            if cancelled or interrupted:
+                self._recover_from_oom(error)
+                log.debug("job %s raised after %s", job.id, "cancel" if cancelled else "interrupt", exc_info=True)
+                return _Terminal(status=CANCELLED if cancelled else INTERRUPTED, warnings=warnings[:MAX_WARNINGS])
             return self._failure_terminal(self._error_message(error), retry=True)
         finally:
             self.poll()
@@ -1185,6 +1192,13 @@ class JobQueue:
         self._changed()
         result = workers.execute(job, env, cancelled=lambda: self._remote_stopped(job.id))
         warnings = list(result.warnings or [])[:MAX_WARNINGS]
+        if result.status == FAILED and not result.errors:
+            with self._cv:
+                cancelled = job.id in self._cancelled
+                interrupted = job.id in self._interrupted
+            if cancelled or interrupted:
+                log.debug("remote job %s failed after %s: %s", job.id, "cancel" if cancelled else "interrupt", result.error)
+                return _Terminal(status=CANCELLED if cancelled else INTERRUPTED, outputs=list(result.outputs or []), infotext=result.infotext, warnings=warnings)
         from remi.jobs.runner import storage_partial
 
         return _Terminal(
@@ -1323,7 +1337,7 @@ class JobQueue:
         completion.perform_later(action, still_done=self._idle, rearm=rearm)
 
     @staticmethod
-    def _error_message(error: BaseException) -> str:
+    def _recover_from_oom(error: BaseException) -> bool:
         # A failure before Forge starts must not initialize PyTorch and probe devices
         # just to format the error. A live backend supplies the OOM classifier.
         is_oom = getattr(sys.modules.get("backend.memory_management"), "is_oom", None)
@@ -1334,6 +1348,12 @@ class JobQueue:
                 sd_models.unload_model_weights()
             except Exception:
                 log.exception("unloading the model after running out of memory")
+            return True
+        return False
+
+    @staticmethod
+    def _error_message(error: BaseException) -> str:
+        if JobQueue._recover_from_oom(error):
             return OUT_OF_MEMORY
         log.error("job failed", exc_info=error)
         return f"{type(error).__name__}: {error}"

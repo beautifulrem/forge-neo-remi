@@ -612,6 +612,26 @@ def test_skip_flips_the_skip_flag_of_the_running_job_only(webui, tmp_path):
         assert server.client.post(f"/api/v2/jobs/{job_id}/skip").status_code == 409
 
 
+@pytest.mark.parametrize("skipped", [False, True])
+def test_a_skipped_or_uninterrupted_job_raising_still_fails(webui, tmp_path, skipped):
+    state = FakeState()
+    executor = StubExecutor(state, gate=threading.Event(), error=RuntimeError("boom"))
+    with server_app(tmp_path, state=state, executor=executor) as server:
+        events = events_of(server.services)
+        job_id = submit(server)["job_id"]
+        assert executor.started.wait(5)
+        if skipped:
+            assert server.client.post(f"/api/v2/jobs/{job_id}/skip").status_code == 204
+            assert state.skipped
+        executor.gate.set()
+        assert server.services.queue.wait_idle()
+        job = server.client.get(f"/api/v2/jobs/{job_id}").json()
+        assert job["status"] == FAILED and job["error"] == "RuntimeError: boom"
+        failed = [e for e in events if isinstance(e, dict) and e["type"] == "job.failed"]
+        assert len(failed) == 1 and failed[0]["job_id"] == job_id and failed[0]["status"] == FAILED and failed[0]["error"] == "RuntimeError: boom"
+        assert not [e for e in events if isinstance(e, dict) and e["type"] == "job.completed"]
+
+
 def test_deleting_the_running_job_cancels_it(webui, tmp_path):
     with blocked_server(tmp_path) as server:
         job_id = submit(server)["job_id"]

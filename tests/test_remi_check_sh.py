@@ -579,3 +579,18 @@ def test_ruff_and_ty_fallbacks_use_pinned_dev_versions(checkout: Path, tmp_path:
     calls = record_match.read_text(encoding="utf-8").splitlines()
     assert any(line.startswith("path-ruff format --check ") for line in calls), calls
     assert any(line.startswith("path-ty check ") for line in calls), calls
+
+
+def test_wrong_versions_in_selected_python_are_not_used_for_quality_gates(checkout: Path, tmp_path: Path):
+    (checkout / "requirements-dev.txt").write_text("ruff==0.17.0\nty==1.5.0\n", encoding="utf-8")
+    python = tmp_path / "python"
+    python.write_text('#!/bin/sh\nif [ "$3" = "--version" ]; then echo "$2 0.0.1"; exit 0; fi\nexit 101\n', encoding="utf-8")
+    python.chmod(python.stat().st_mode | stat.S_IXUSR)
+    record = tmp_path / "calls"
+    fake_python(tmp_path / "bin" / "uvx", record)
+    env = {**os.environ, "PYTHON": str(python), "PATH": f"{tmp_path / 'bin'}{os.pathsep}/usr/bin:/bin", "REMI_CHECK_LOGS": str(tmp_path / "logs")}
+    res = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "ruff:format,ty:remote", "--strict"], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr
+    calls = record.read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("ruff==0.17.0 format --check ") for line in calls), calls
+    assert any(line.startswith("ty==1.5.0 check ") for line in calls), calls
