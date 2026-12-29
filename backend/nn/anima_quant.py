@@ -20,10 +20,12 @@ _FP8_DTYPES = (torch.float8_e4m3fn, torch.float8_e5m2)
 
 def should_keep_sensitive_weights_precise(cls_name: str, storage_dtype, state_dict_dtype) -> bool:
     """Whether the loader applies ``keep_sensitive_weights_precise``: only to a
-    registered DiT stored in FP8 on the fly, not to a checkpoint already FP8 or
-    GGUF (its sensitive parts have no higher precision to keep)."""
+    DiT registered with ``sensitive_prefixes`` and stored in FP8 on the fly, not
+    to a checkpoint already FP8 or GGUF (its sensitive parts have no higher
+    precision to keep)."""
 
-    return capability_for_dit_cls(cls_name) is not None and storage_dtype in _FP8_DTYPES and state_dict_dtype not in (*_FP8_DTYPES, "gguf")
+    cap = capability_for_dit_cls(cls_name)
+    return cap is not None and bool(cap.sensitive_prefixes) and storage_dtype in _FP8_DTYPES and state_dict_dtype not in (*_FP8_DTYPES, "gguf")
 
 
 def keep_sensitive_weights_precise(model: nn.Module, dtype: torch.dtype) -> int:
