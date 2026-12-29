@@ -402,6 +402,8 @@ def test_zimage_discovery_rejects_ming_image_and_newbie_folders(tmp_path):
     ming_with_z_cfg = _write_sharded_dir(tmp_path / "ming_with_z_cfg", ming_weights, config=z_cfg)
     assert zd.is_sharded_zimage_transformer_dir(ming_with_z_cfg) is False
     assert zd.is_zimage_checkpoint_dir(ming_with_z_cfg) is False
+    with pytest.raises(loader.UnsupportedModelError, match=r"ming_with_z_cfg: Ming-Image checkpoints are not supported yet"):
+        loader.split_state_dict(str(ming_with_z_cfg))
 
     newbie_weights = z_weights | {"clip_text_pooled_proj.0.weight": torch.zeros(1)}
     newbie_dir = _write_sharded_dir(tmp_path / "newbie_sharded", newbie_weights)
@@ -411,14 +413,18 @@ def test_zimage_discovery_rejects_ming_image_and_newbie_folders(tmp_path):
     newbie_with_z_cfg = _write_sharded_dir(tmp_path / "newbie_with_z_cfg", newbie_weights, config=z_cfg)
     assert zd.is_sharded_zimage_transformer_dir(newbie_with_z_cfg) is False
     assert zd.is_zimage_checkpoint_dir(newbie_with_z_cfg) is False
+    with pytest.raises(loader.UnsupportedModelError, match=r"newbie_with_z_cfg: NewBie-Image checkpoints are not supported yet"):
+        loader.split_state_dict(str(newbie_with_z_cfg))
 
-    # Pipeline root with sharded Ming / NewBie transformer index is also rejected
-    for label, weights in (("ming_pipe_sharded", ming_weights), ("newbie_pipe_sharded", newbie_weights)):
+    # Pipeline root with sharded Ming / NewBie transformer index is also rejected and preserves named refusal
+    for label, weights, model_name in (("ming_pipe_sharded", ming_weights, "Ming-Image"), ("newbie_pipe_sharded", newbie_weights, "NewBie-Image")):
         pipe = tmp_path / label
         _write_sharded_dir(pipe / "transformer", weights, config=z_cfg)
         (pipe / "model_index.json").write_text(json.dumps({"_class_name": "ZImagePipeline", "transformer": ["diffusers", zd.DIFFUSERS_CLASS]}), encoding="utf-8")
         assert zd.is_zimage_diffusers_dir(pipe) is False
         assert zd.is_zimage_checkpoint_dir(pipe) is False
+        with pytest.raises(loader.UnsupportedModelError, match=rf"{label}: {model_name} checkpoints are not supported yet"):
+            loader.split_state_dict(str(pipe))
 
 
 @pytest.mark.parametrize("prefix", ["", "transformer.", "diffusion_model.", "model.diffusion_model."])
@@ -543,6 +549,12 @@ def test_model_scanner_prunes_rejected_ming_and_newbie_folders_and_shards(tmp_pa
         sd_models.list_models()
         listed = {info.name for info in sd_models.checkpoints_list.values()}
         assert listed == {"Z-Image-Valid", "plain_model.safetensors"}
+
+        # A rejected standalone sharded folder configured directly as a scan root must also be pruned
+        for rejected_root in (ckpt_root / "ming_standalone_transformer", ckpt_root / "newbie_sharded"):
+            monkeypatch.setattr(sd_models, "model_path", str(rejected_root))
+            sd_models.list_models()
+            assert sd_models.checkpoints_list == {}
 
 
 @pytest.mark.parametrize("prefix", ["", "transformer.", "model.diffusion_model."])

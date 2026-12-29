@@ -1078,12 +1078,12 @@ def refuse_unusable_svdq(path, metadata: dict | None, *, flux_engine: bool = Fal
 def refuse_unsupported_diffusers_dir(path) -> None:
     """A Diffusers folder no loader claimed: name its pipeline instead of failing to open a directory."""
     from backend.nn.anima_diffusers import _read_json
+    from backend.nn.zimage_diffusers import unsupported_zimage_dir_name
 
     root = os.fspath(path)
     name = os.path.basename(os.path.normpath(root))
-    transformer = _read_json(os.path.join(root, "transformer", "config.json")) or _read_json(os.path.join(root, "config.json")) or {}
-    if "alignment_padding_mode" in transformer:
-        raise UnsupportedModelError(f"{name}: Ming-Image checkpoints are not supported yet (see ROADMAP.md)")
+    if (model_name := unsupported_zimage_dir_name(root)) is not None:
+        raise UnsupportedModelError(f"{name}: {model_name} checkpoints are not supported yet (see ROADMAP.md)")
     index = _read_json(os.path.join(root, "model_index.json"))
     if index is None:
         return

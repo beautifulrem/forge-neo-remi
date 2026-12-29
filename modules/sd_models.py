@@ -203,9 +203,9 @@ def _list_models():
                     model_list.add(abs_current)
                     dirs[:] = []
                     continue
-                if is_rejected_diffusers_dir(current):
-                    dirs[:] = []
-                    continue
+            if is_rejected_diffusers_dir(current):
+                dirs[:] = []
+                continue
 
             for fname in files:
                 if os.path.splitext(fname)[1].lower() not in _MODEL_EXTS or fname.endswith(_MODEL_BLACKLIST):

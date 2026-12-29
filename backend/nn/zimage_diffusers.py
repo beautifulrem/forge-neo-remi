@@ -263,6 +263,28 @@ def is_rejected_zimage_dir(path: os.PathLike | str) -> bool:
     return False
 
 
+def unsupported_zimage_dir_name(path: os.PathLike | str) -> str | None:
+    """Return ``"NewBie-Image"`` or ``"Ming-Image"`` when ``path`` matches a
+    rejected Z-Image config or shard-index signature."""
+
+    root = os.fspath(path)
+    if not os.path.isdir(root):
+        return None
+    transformer_dir = os.path.join(root, "transformer")
+    transformer_cfg = _read_json(os.path.join(transformer_dir, "config.json")) or _read_json(os.path.join(root, "config.json")) or {}
+    if "alignment_padding_mode" in transformer_cfg:
+        return "Ming-Image"
+    weight_map = _read_shard_weight_map(transformer_dir) if os.path.isdir(transformer_dir) else _read_shard_weight_map(root)
+    if weight_map is None:
+        return None
+    keys = {_strip_prefix(k) for k in weight_map}
+    if any(k.startswith("clip_text_pooled_proj.") for k in keys):
+        return "NewBie-Image"
+    if "cap_pad_token" not in keys and "x_pad_token" not in keys and _has_zimage_weight_map_keys(keys) and transformer_cfg.get("dim") in (None, 3840):
+        return "Ming-Image"
+    return None
+
+
 load_zimage_diffusers_dir = _DIR_SPEC.load
 
 
