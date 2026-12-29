@@ -136,6 +136,7 @@ CONDITIONING_SETTINGS: dict[str, tuple[str, ...]] = {
     "anima": ("anima_semantic_negative", "anima_do_reference"),
     "qwen": ("qwen_edit_prompt_format",),
     "qwen21": ("qwen21_do_reference",),
+    "zit": ("zimage_do_reference",),
 }
 
 

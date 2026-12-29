@@ -286,7 +286,7 @@ def test_engine_fits_references_per_target_and_writes_the_infotext(monkeypatch, 
 
 
 def test_workflow_advice_knows_the_identity_and_general_edit_loras():
-    from backend.nn.dit_registry import _KREA2_EDIT_RE, _evaluate_krea2_advice
+    from backend.nn.dit_advice import _KREA2_EDIT_RE, _evaluate_krea2_advice
 
     for name in ("krea2_identity_edit_v2", "krea2_general_edit_v2_r64", "krea2_identity_edit_v1_2", "krea2_edit", "krea2edit"):
         assert _KREA2_EDIT_RE.search(name), name

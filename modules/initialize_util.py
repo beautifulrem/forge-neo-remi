@@ -78,19 +78,47 @@ def restore_config_state_file():
 def validate_tls_options():
     from modules.shared_cmd_options import cmd_opts
 
-    if not (cmd_opts.tls_keyfile and cmd_opts.tls_certfile):
+    keyfile = cmd_opts.tls_keyfile
+    certfile = cmd_opts.tls_certfile
+    if not keyfile and not certfile:
         return
 
-    try:
-        if not os.path.exists(cmd_opts.tls_keyfile):
-            print("Invalid path to TLS keyfile given")
-        if not os.path.exists(cmd_opts.tls_certfile):
-            print(f"Invalid path to TLS certfile: '{cmd_opts.tls_certfile}'")
-    except TypeError:
-        cmd_opts.tls_keyfile = cmd_opts.tls_certfile = None
-        print("TLS setup invalid, running webui without TLS")
-    else:
-        print("Running with TLS")
+    if bool(keyfile) != bool(certfile):
+        present_flag, missing_flag = ("--tls-keyfile", "--tls-certfile") if keyfile else ("--tls-certfile", "--tls-keyfile")
+        raise RuntimeError(
+            f"TLS startup validation failed: {present_flag} was provided without {missing_flag}. "
+            f"Pass both --tls-keyfile and --tls-certfile, or remove {present_flag} to run plain HTTP."
+        )
+
+    for flag, path in (("--tls-keyfile", keyfile), ("--tls-certfile", certfile)):
+        try:
+            exists = os.path.exists(path)
+            is_dir = os.path.isdir(path)
+            is_file = os.path.isfile(path)
+            readable = is_file and os.access(path, os.R_OK)
+        except TypeError as exc:
+            raise RuntimeError(
+                f"TLS startup validation failed: {flag} has an invalid path value ({path!r}: {exc}). "
+                "Provide readable file paths for both --tls-keyfile and --tls-certfile, or remove both flags to run plain HTTP."
+            ) from exc
+
+        if not exists:
+            reason = f"file does not exist: '{path}'"
+        elif is_dir:
+            reason = f"path is a directory, not a file: '{path}'"
+        elif not is_file:
+            reason = f"path is not a regular file: '{path}'"
+        elif not readable:
+            reason = f"file is not readable: '{path}'"
+        else:
+            continue
+
+        raise RuntimeError(
+            f"TLS startup validation failed: {flag} {reason}. "
+            "Provide readable file paths for both --tls-keyfile and --tls-certfile, or remove both flags to run plain HTTP."
+        )
+
+    print("Running with TLS")
     startup_timer.record("TLS")
 
 

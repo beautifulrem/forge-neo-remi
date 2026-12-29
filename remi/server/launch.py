@@ -6,9 +6,11 @@ thread belongs to ``modules_forge.main_thread``), and the serve loop of
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import socket
+import ssl
 import threading
 import time
 import webbrowser
@@ -187,15 +189,28 @@ class ServerThread:
         )
         self.graceful_shutdown = graceful_shutdown
         self.server = uvicorn.Server(config)
-        self.thread = threading.Thread(target=self.server.run, name="remi-uvicorn", daemon=True)
+        self._error: BaseException | None = None
+        self.thread = threading.Thread(target=self._run, name="remi-uvicorn", daemon=True)
         shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
         self.url = f"{'https' if ssl_certfile else 'http'}://{f'[{shown}]' if ':' in shown else shown}:{port}{root}/"
+
+    def _run(self) -> None:
+        try:
+            self.server.run()
+        except BaseException as exc:
+            if not self.server.started:
+                self._error = exc
+                return
+            raise
 
     def start(self, timeout: float = 60) -> None:
         self.thread.start()
         deadline = time.monotonic() + timeout
         while not self.server.started:
             if not self.thread.is_alive():
+                if self._error is not None:
+                    err = self._error
+                    raise RuntimeError(f"Failed to start server ({type(err).__name__}: {err})") from err
                 raise RuntimeError("the server failed to start (see the log above)")
             if time.monotonic() > deadline:
                 raise TimeoutError("the server did not start in time")
@@ -315,6 +330,25 @@ def serve(*, webui: bool, startup_timer: Any = None) -> None:
         initialize.initialize_rest()
 
 
+_RETRYABLE_ERRNOS = frozenset({errno.EADDRINUSE, 10048})  # POSIX EADDRINUSE, Windows WSAEADDRINUSE
+_NON_RETRYABLE_STARTUP_ERRORS = (FileNotFoundError, IsADirectoryError, PermissionError, ssl.SSLError, AssertionError, ValueError)
+
+
+def _is_retryable_startup_error(exc: BaseException) -> bool:
+    if isinstance(exc, TimeoutError):
+        return True
+    cause = exc.__cause__
+    if cause is None:
+        return True
+    if isinstance(cause, (TimeoutError, SystemExit)):
+        return True
+    if isinstance(cause, _NON_RETRYABLE_STARTUP_ERRORS):
+        return False
+    if isinstance(cause, OSError):
+        return getattr(cause, "errno", None) in _RETRYABLE_ERRNOS
+    return False
+
+
 def _start_server(app: Any, host: str, port: int, cmd_opts: Any, attempts: int = 3) -> ServerThread:
     """Start serving ``app``; after a reload the old server may still hold
     the port for a moment, so wait for it and retry."""
@@ -326,8 +360,8 @@ def _start_server(app: Any, host: str, port: int, cmd_opts: Any, attempts: int =
         try:
             server.start()
             return server
-        except (RuntimeError, TimeoutError):
-            if attempt == attempts:
+        except (RuntimeError, TimeoutError) as exc:
+            if attempt == attempts or not _is_retryable_startup_error(exc):
                 raise
             server.stop(timeout=5)
             time.sleep(2)

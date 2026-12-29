@@ -569,8 +569,9 @@ def test_krea2_on_the_fly_quant_and_grounded_negative_and_grayscale_ref(monkeypa
 
 
 def test_krea2_slg_and_workflow_advice(monkeypatch):
+    from backend.nn.dit_advice import krea2_workflow_advice
     from modules import shared
-    from modules.processing_scripts.slg import SkipLayerGuidance, krea2_workflow_advice
+    from modules.processing_scripts.slg import SkipLayerGuidance
 
     monkeypatch.setattr(dynamic_args, "moss", False)
     monkeypatch.setattr(dynamic_args, "krea2", True)

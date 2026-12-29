@@ -21,26 +21,20 @@ from typing import Any
 import torch
 from torch import nn
 
-from backend.nn.dit_advice import (  # noqa: F401 -- backward-compat re-exports
-    _KREA2_EDIT_RE,
+from backend.nn.dit_advice import (
     FLUX3_MAX_REFERENCES,
     QWEN21_MAX_REFERENCES,
     AdviceItem,
     _call_advice_fn,
     _ernie_structured_advice,
     _evaluate_form_for_dit,
-    _evaluate_krea2_advice,
     _extract_form_state,
     _fibo1_structured_advice,
     _fibo_structured_advice,
-    _has_transparent_alpha_image,
-    _is_white_color,
-    _prompt_and_checkpoint_names,
     _resolve_opts,
     _sd3_structured_advice,
     _zimage_structured_advice,
     anima_structured_advice,
-    anima_workflow_advice,
     ernie_workflow_advice,
     fibo1_workflow_advice,
     fibo_workflow_advice,
