@@ -34,7 +34,7 @@ DEFAULT_REQUIREMENTS: tuple[Path, ...] = (
     ROOT / "requirements-dev.txt",
 )
 
-_PIN_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)==([^\s;#]+)")
+_PIN_RE = re.compile(r"([A-Za-z0-9_.-]+)\s*==\s*([A-Za-z0-9_+.!-]+)(?:\s+#.*)?")
 
 
 def _normalize_name(name: str) -> str:
@@ -50,7 +50,7 @@ def parse_pinned_versions(requirement_files: Iterable[Path] = DEFAULT_REQUIREMEN
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
-            match = _PIN_RE.match(stripped)
+            match = _PIN_RE.fullmatch(stripped)
             if match is None:
                 continue
             pkg_key = _normalize_name(match.group(1))

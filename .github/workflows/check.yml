@@ -105,6 +105,8 @@ jobs:
               - 'docs/remi-webui/frontend.md'
               - 'tools/check.sh'
               - 'tools/webui_python_pins.py'
+              - 'requirements.txt'
+              - 'requirements-dev.txt'
               - '.github/workflows/check.yml'
 
   python:
@@ -179,6 +181,8 @@ jobs:
           cache-dependency-glob: |
             .github/workflows/check.yml
             tools/webui_python_pins.py
+            requirements.txt
+            requirements-dev.txt
 
       - name: Install Python environment for api-docs
         working-directory: .

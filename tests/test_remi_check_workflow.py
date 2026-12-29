@@ -157,8 +157,8 @@ def test_webui_job_does_not_install_torch_or_full_backend_requirements():
         assert "requirements-dev.txt" not in run_cmd, run_cmd
         if str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
             cache_glob = str(step.get("with", {}).get("cache-dependency-glob", ""))
-            assert "requirements.txt" not in cache_glob
-            assert "requirements-dev.txt" not in cache_glob
+            assert "requirements.txt" in cache_glob.splitlines()
+            assert "requirements-dev.txt" in cache_glob.splitlines()
 
     install_step = next(step for step in webui_steps if "uv pip install" in str(step.get("run", "")))
     install_cmd = str(install_step["run"])
@@ -224,6 +224,12 @@ def test_webui_python_pins_helper_cli_and_edge_cases(tmp_path: Path):
     assert fail_proc.returncode != 0
     assert "starlette" in fail_proc.stderr
 
+    # A range or an environment-dependent pin is not an unconditional exact version.
+    for requirement in ("starlette==1.*", 'starlette==1.11.2; python_version < "3.10"', "starlette==1.11.2,!=1.11.2"):
+        req_missing.write_text(req_main.read_text(encoding="utf-8").replace("starlette==1.11.2", requirement), encoding="utf-8")
+        with pytest.raises(ValueError, match="starlette"):
+            helper.resolve_pins(requirement_files=(req_missing, req_dev))
+
     # Conflicting exact == pins across files fail fast
     req_conflict = tmp_path / "requirements-conflict.txt"
     req_conflict.write_text("httpx==0.28.1\npytest==9.1.1\nstarlette==1.10.0\n", encoding="utf-8")
@@ -256,7 +262,6 @@ def test_webui_python_pins_helper_cli_and_edge_cases(tmp_path: Path):
         ("docs/remi-webui/api.md", True, False),
         ("docker/Dockerfile", True, False),
         ("README.md", True, False),
-        ("requirements.txt", True, False),
         ("webui.sh", True, False),
         ("webui-user.sh", True, False),
         ("webui.bat", True, False),
@@ -288,6 +293,8 @@ def test_webui_python_pins_helper_cli_and_edge_cases(tmp_path: Path):
         ("docs/remi-webui/frontend.md", True, True),
         ("tools/check.sh", True, True),
         ("tools/webui_python_pins.py", True, True),
+        ("requirements.txt", True, True),
+        ("requirements-dev.txt", True, True),
         (".github/workflows/check.yml", True, True),
     ],
 )
