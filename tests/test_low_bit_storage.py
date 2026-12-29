@@ -52,3 +52,37 @@ def test_the_blocks_are_quantized_and_nothing_else(webui, cls_name):
         sd = dict(weights)
         assert quantize(sd, device=torch.device("cpu")) == len(blocks)
         assert {k for k, v in sd.items() if v.dtype == dtype} == blocks
+
+
+@pytest.mark.parametrize("mode", ["int8_convrot", "scaled_fp8"])
+def test_flux2_low_bit_weights_reload_and_track_the_full_precision_model(webui, clean_dynamic_args, mode):
+    from backend.args import dynamic_args
+    from backend.state_dict import detect_quantization
+
+    cpu = torch.device("cpu")
+    gen = torch.Generator().manual_seed(11)
+    with operations.using_forge_operations(device=cpu, dtype=torch.float32, manual_cast_enabled=True):
+        full = _flux2().eval()
+    state = {key: (torch.randn(value.shape, generator=gen) * 0.05).bfloat16() for key, value in full.state_dict().items()}
+    full.load_state_dict({key: value.float() for key, value in state.items()})
+    if mode == "int8_convrot":
+        quantize_int8_convrot_state_dict(state, device=cpu)
+    else:
+        scale_fp8_state_dict(state, fp8_matmul=False, device=cpu)
+    config = detect_quantization(state, is_unet=True)
+    assert config is not None
+    with operations.using_forge_operations(device=cpu, dtype=torch.float32, manual_cast_enabled=True, extra_dtype=config):
+        quantized = _flux2().eval()
+    quantized.load_state_dict(state)
+    assert isinstance(quantized.double_blocks[0].img_attn.qkv.weight, operations.QuantizedTensor)
+    assert isinstance(quantized.single_blocks[0].linear1.weight, operations.QuantizedTensor)
+
+    image = torch.randn(1, 32, 3, 4, generator=gen)
+    context = torch.randn(1, 5, 64, generator=gen)
+    t = torch.tensor([0.5])
+    with torch.inference_mode():
+        for refs in ([], [torch.randn(1, 32, 2, 3, generator=gen)]):
+            dynamic_args.ref_latents = refs
+            reference = full(image, t, context, transformer_options={})
+            output = quantized(image, t, context, transformer_options={}).float()
+            assert (output - reference).norm() / reference.norm() < 0.05
