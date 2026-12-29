@@ -216,7 +216,8 @@ test.describe("studio workbench", () => {
     await expect(page.getByText("Anima 2B · Balanced Illustration")).toBeVisible()
     await expect(page.getByText("Qwen-Image-2.1 · Turbo 8-Step RGBA")).toBeVisible()
 
-    await page.getByRole("group", { name: "Model family" }).getByRole("button", { name: "qwen21", exact: true }).click()
+    await page.getByRole("combobox", { name: "Model family" }).click()
+    await page.getByRole("option", { name: "Qwen-Image 2.1", exact: true }).click()
     await expect(page.getByText("Qwen-Image-2.1 · Turbo 8-Step RGBA")).toBeVisible()
     await expect(page.getByText("Anima 2B · Balanced Illustration")).toHaveCount(0)
 

@@ -83,4 +83,10 @@ class UnusableModel(ValueError):
     before RTX 50, a layout no loader runs. It is the user's choice of file,
     not a server fault: any route it escapes from (``/sdapi/v1/txt2img`` that
     loads the selected model) answers 422 with its message, as
-    ``POST /api/v2/models/reload`` does, and a job records it as its error."""
+    ``POST /api/v2/models/reload`` does, and a job records it as its error.
+    When ``message`` is a :class:`Sentence`, the HTTP 422 body also carries
+    its ``template`` and ``params`` next to the English ``detail``."""
+
+    def __init__(self, message: str | Sentence = "") -> None:
+        super().__init__(message)
+        self.message: str | Sentence = message

@@ -185,8 +185,19 @@ describe("the shortcuts button", () => {
 
   // A touch screen without a keyboard has no keys to list.
   it("is left out on a touch screen without a keyboard", () => {
-    const matchMedia = window.matchMedia
-    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({ ...matchMedia(query), matches: query === TOUCH_ONLY_QUERY }))
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) =>
+        ({
+          matches: query === TOUCH_ONLY_QUERY,
+          media: query,
+          onchange: null,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    )
     render(<Page editorFirst />)
     expect(screen.queryByRole("button", { name: "Keyboard shortcuts" })).toBeNull()
   })

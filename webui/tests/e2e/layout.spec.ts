@@ -1418,29 +1418,37 @@ test("the recipe capture dialog keeps its height while it reads a form, and when
   expect(Math.abs(failed - reading), "failed").toBeLessThanOrEqual(1)
 })
 
-// At 390 the capture dialog's model family and tags fields shared a row and cut their placeholders.
+// At 390 the capture dialog's model family and tags fields shared a row and cut their labels/placeholders.
 test("the recipe capture dialog's fields show their placeholders on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await openRoute(page, "queue?view=recipes")
   await page.getByRole("button", { name: "Capture from form" }).click()
   const dialog = page.getByRole("dialog")
-  for (const name of ["Model family", "Tags (comma-separated)"]) {
-    const field = dialog.getByRole("textbox", { name })
-    await expect(field).toBeVisible()
-    const cut = await field.evaluate((input: HTMLInputElement) => {
-      const probe = document.createElement("span")
-      const style = getComputedStyle(input)
-      probe.style.font = style.font
-      probe.style.position = "absolute"
-      probe.style.whiteSpace = "pre"
-      probe.textContent = input.placeholder
-      document.body.append(probe)
-      const text = probe.getBoundingClientRect().width
-      probe.remove()
-      return text - (input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
-    })
-    expect(cut, `${name}: px of its placeholder cut off`).toBeLessThanOrEqual(0)
-  }
+  const family = dialog.getByRole("combobox", { name: "Model family" })
+  const tags = dialog.getByRole("textbox", { name: "Tags (comma-separated)" })
+  await expect(family).toBeVisible()
+  await expect(tags).toBeVisible()
+  const familyBox = (await family.boundingBox())!
+  const tagsBox = (await tags.boundingBox())!
+  expect(familyBox.y + familyBox.height, "Model family and Tags should stack on a phone").toBeLessThanOrEqual(tagsBox.y)
+  const familyOverflow = await family.evaluate((el) => {
+    const label = el.querySelector("span")
+    return label ? label.scrollWidth - label.clientWidth : 0
+  })
+  expect(familyOverflow, "Model family: px of its label cut off").toBeLessThanOrEqual(0)
+  const cut = await tags.evaluate((input: HTMLInputElement) => {
+    const probe = document.createElement("span")
+    const style = getComputedStyle(input)
+    probe.style.font = style.font
+    probe.style.position = "absolute"
+    probe.style.whiteSpace = "pre"
+    probe.textContent = input.placeholder
+    document.body.append(probe)
+    const text = probe.getBoundingClientRect().width
+    probe.remove()
+    return text - (input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
+  })
+  expect(cut, "Tags (comma-separated): px of its placeholder cut off").toBeLessThanOrEqual(0)
 })
 
 // A section's enable switch has a wide after: box; it reached 4 px into the section's title, so a tap at

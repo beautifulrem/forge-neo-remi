@@ -261,6 +261,7 @@ export const api = {
   parseInfotext: (text: string, tab?: FormTab | null) =>
     req.POST("/api/v2/infotext/parse", { body: tab ? { text, tab } : { text } }) as Promise<InfotextParsed>,
   models: (signal?: AbortSignal) => req.GET("/api/v2/models", { signal }),
+  refreshModels: () => req.POST("/api/v2/models/refresh"),
   countTokens: (body: TokenCountRequest, signal?: AbortSignal) =>
     req.POST("/api/v2/prompt/tokens", { body: { steps: 20, styles: [], negative: false, ...body }, signal }),
   imageInfo: (fileId: string, tab?: FormTab | null) =>

@@ -2,6 +2,7 @@
 import { useMutation } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { clientOption } from "@/api/app-options"
+import { type LoadFailure, useLoadFailure } from "@/api/load-failure"
 import { keys, queryClient } from "@/api/queries"
 import { api } from "@/api/endpoints"
 import type { Bootstrap, FormTab } from "@/api/types"
@@ -10,6 +11,10 @@ import { t } from "@/i18n"
 import { runAction } from "@/ui/actions"
 import { getFormStore } from "@/ui/form-store"
 import { failureText } from "@/features/errors/error-text"
+import { useActionMutation } from "@/lib/use-action-mutation"
+
+/** Where to download models, VAEs, and text encoders (the Gradio UI's "?" link next to the modules dropdown). */
+export const MODULES_HELP_URL = "https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models"
 
 export const MODEL_OPTION_KEYS = {
   checkpoint: "sd_model_checkpoint",
@@ -43,7 +48,7 @@ const EXTRA_PRESET_LABELS: Record<string, string> = {
   fibo: "Fibo 2.0",
 }
 
-export const presetLabel = (id: string) => PRESET_LABELS[id] ?? EXTRA_PRESET_LABELS[id] ?? id
+export const presetLabel = (id: string) => Object.hasOwn(PRESET_LABELS, id) ? PRESET_LABELS[id]! : Object.hasOwn(EXTRA_PRESET_LABELS, id) ? EXTRA_PRESET_LABELS[id]! : id
 
 /** "model.safetensors [a1b2c3d4]" → "model.safetensors" (the hash is noise in a picker). */
 export const checkpointLabel = (title: string) => title.replace(/\s*\[[0-9a-f]{6,}\]$/i, "")
@@ -122,4 +127,31 @@ export function useApplyPreset() {
       void queryClient.invalidateQueries({ queryKey: ["schema"] })
     },
   })
+}
+
+/** Rescans checkpoints, VAE, text encoders, and upscalers on the server and waits for cached model lists to refetch. */
+export function useRefreshModels() {
+  return useActionMutation({
+    mutationFn: async () => {
+      await api.refreshModels()
+      await queryClient.invalidateQueries({ queryKey: keys.models })
+    },
+    error: () => t("Could not refresh"),
+    formatError: failureText,
+  })
+}
+
+type ModelsQueryState = Parameters<typeof useLoadFailure>[0] & {
+  data?: { checkpoints?: readonly unknown[] }
+  isSuccess: boolean
+}
+
+/**
+ * Surfaces a models load failure when there are no checkpoints to show — including when a refetch
+ * fails after an earlier empty `checkpoints: []` response (where `useLoadFailure` alone would
+ * suppress the error because cached data still exist).
+ */
+export function useModelsLoadFailure(models: ModelsQueryState): LoadFailure | null {
+  const hasCheckpoints = Array.isArray(models.data?.checkpoints) && models.data.checkpoints.length > 0
+  return useLoadFailure(hasCheckpoints || models.isSuccess ? models : { ...models, data: undefined })
 }

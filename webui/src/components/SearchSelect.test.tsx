@@ -47,4 +47,55 @@ describe("SearchSelect", () => {
     await user.click(screen.getByRole("combobox", { name: "Checkpoint" }))
     expect(await screen.findByRole("dialog", { name: "Checkpoint" })).toBeInTheDocument()
   })
+
+  it("renders emptyContent when options is empty instead of No matches", async () => {
+    const user = userEvent.setup()
+    const onRefresh = vi.fn()
+    render(
+      <SearchSelect
+        options={[]}
+        value={null}
+        onValueChange={() => {}}
+        aria-label="Checkpoint"
+        emptyContent={
+          <div>
+            <p>Install a checkpoint first</p>
+            <button type="button" onClick={onRefresh}>
+              Refresh
+            </button>
+          </div>
+        }
+      />,
+    )
+    await user.click(screen.getByRole("combobox", { name: "Checkpoint" }))
+    expect(await screen.findByText("Install a checkpoint first")).toBeInTheDocument()
+    expect(screen.queryByText("No matches")).toBeNull()
+    await user.click(screen.getByRole("button", { name: "Refresh" }))
+    expect(onRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps No matches when options is non-empty and search matches nothing, even with emptyContent", async () => {
+    const user = userEvent.setup()
+    render(
+      <SearchSelect
+        options={options}
+        value="Euler"
+        onValueChange={() => {}}
+        aria-label="Sampler"
+        emptyContent={<p>Install a sampler</p>}
+      />,
+    )
+    await user.click(screen.getByRole("combobox", { name: "Sampler" }))
+    await user.click(await screen.findByPlaceholderText("Search…"))
+    await user.keyboard("zzzz-unmatched")
+    expect(await screen.findByText("No matches")).toBeInTheDocument()
+    expect(screen.queryByText("Install a sampler")).toBeNull()
+  })
+
+  it("falls back to No matches when options is empty and emptyContent is omitted", async () => {
+    const user = userEvent.setup()
+    render(<SearchSelect options={[]} value={null} onValueChange={() => {}} aria-label="Sampler" />)
+    await user.click(screen.getByRole("combobox", { name: "Sampler" }))
+    expect(await screen.findByText("No matches")).toBeInTheDocument()
+  })
 })

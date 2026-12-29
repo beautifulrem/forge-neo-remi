@@ -28,7 +28,6 @@ from modules.anima_presets import (
     TURBO_NAG_LABEL,
     anima_workflow_advice,
     preset_value,
-    turbo_settings_advice,
 )
 from modules.anima_support import parse_block_list
 
@@ -93,8 +92,14 @@ class PresetConsistencyTests(unittest.TestCase):
         for label in PRESETS:
             values = _resolved(label)
             checkpoint = "anima-turbo-v1.1" if "Turbo" in label else "anima-base-v1.0"
+            p = SimpleNamespace(
+                sd_model=SimpleNamespace(sd_checkpoint_info=SimpleNamespace(name=checkpoint)),
+                cfg_scale=values["native.cfg"],
+                steps=values["native.steps"],
+                prompt="",
+            )
             with self.subTest(label):
-                self.assertIsNone(turbo_settings_advice(checkpoint, values["native.cfg"], values["native.steps"]))
+                self.assertEqual(anima_workflow_advice(p, opts=SimpleNamespace()), [])
 
     def test_overrides_keep_each_control_value_type(self):
         for label, overrides in PRESETS.items():
@@ -200,21 +205,31 @@ class PresetRegistryTests(unittest.TestCase):
 
 
 class TurboAdviceTests(unittest.TestCase):
+    @staticmethod
+    def _advice(checkpoint: str, cfg_scale: float, steps: int, *, prompt: str = "") -> list[str]:
+        p = SimpleNamespace(
+            sd_model=SimpleNamespace(sd_checkpoint_info=SimpleNamespace(name=checkpoint)),
+            cfg_scale=cfg_scale,
+            steps=steps,
+            prompt=prompt,
+        )
+        return anima_workflow_advice(p, opts=SimpleNamespace())
+
     def test_turbo_with_base_settings_is_flagged(self):
-        self.assertIn("Turbo", turbo_settings_advice("anima-turbo-v1.1.safetensors", 4.5, 36))
-        self.assertIsNone(turbo_settings_advice("anima-turbo-v1.1.safetensors", 1.0, 10))
+        self.assertTrue(any("Turbo" in msg for msg in self._advice("anima-turbo-v1.1.safetensors", 4.5, 36)))
+        self.assertEqual(self._advice("anima-turbo-v1.1.safetensors", 1.0, 10), [])
         # Either setting alone is enough
-        self.assertIn("Turbo", turbo_settings_advice("anima-turbo-v1.1.safetensors", 1.0, 30))
-        self.assertIn("Turbo", turbo_settings_advice("anima-turbo-v1.1.safetensors", 4.5, 10))
+        self.assertTrue(any("Turbo" in msg for msg in self._advice("anima-turbo-v1.1.safetensors", 1.0, 30)))
+        self.assertTrue(any("Turbo" in msg for msg in self._advice("anima-turbo-v1.1.safetensors", 4.5, 10)))
 
     def test_base_with_turbo_settings_is_flagged(self):
-        self.assertIn("Non-Turbo", turbo_settings_advice("anima-base-v1.0", 1.0, 10))
-        self.assertIsNone(turbo_settings_advice("anima-aesthetic-v1.1", 4.5, 36))
-        self.assertIsNone(turbo_settings_advice("my-merge", 1.0, 10))  # unknown: no guess
+        self.assertTrue(any("Non-Turbo" in msg for msg in self._advice("anima-base-v1.0", 1.0, 10)))
+        self.assertEqual(self._advice("anima-aesthetic-v1.1", 4.5, 36), [])
+        self.assertEqual(self._advice("my-merge", 1.0, 10), [])  # unknown: no guess
         # Distilled LoRA on a non-Turbo checkpoint must not trigger a false warning
-        self.assertIsNone(turbo_settings_advice("Anima-3.8B-v1.1.safetensors", 1.0, 8, prompts="1girl <lora:anima-turbo-lora-v0.2:1>"))
-        self.assertIsNone(turbo_settings_advice("anima-base-v1.0", 1.0, 8, prompts="1girl <lyco:anima_lightning_8step:0.8>"))
-        self.assertIn("Non-Turbo", turbo_settings_advice("anima-base-v1.0", 1.0, 8, prompts="1girl <lora:anima-turbo:0>"))
+        self.assertEqual(self._advice("Anima-3.8B-v1.1.safetensors", 1.0, 8, prompt="1girl <lora:anima-turbo-lora-v0.2:1>"), [])
+        self.assertEqual(self._advice("anima-base-v1.0", 1.0, 8, prompt="1girl <lyco:anima_lightning_8step:0.8>"), [])
+        self.assertTrue(any("Non-Turbo" in msg for msg in self._advice("anima-base-v1.0", 1.0, 8, prompt="1girl <lora:anima-turbo:0>")))
 
     def test_workflow_advice_covers_edit_and_rgba_setups(self):
         sd_model = SimpleNamespace(
