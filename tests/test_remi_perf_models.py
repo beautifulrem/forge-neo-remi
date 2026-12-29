@@ -236,22 +236,35 @@ def test_alternate_groups_flag_controls_odd_round_order(bench, tmp_path, monkeyp
 
 def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_per_group_checkpoints(bench, tmp_path, monkeypatch):
     import hashlib
-    import os
+    import platform
 
-    # Create a fake --python executable that emits distinct server-interpreter metadata and echoes CUDA_VISIBLE_DEVICES.
-    fake_python = tmp_path / "server-python"
-    fake_python.write_text(
+    # Cross-platform fake torch packages loaded only by the child Python subprocess via PYTHONPATH.
+    fake_cuda_site = tmp_path / "fake_cuda_site"
+    fake_cuda_site.mkdir()
+    (fake_cuda_site / "torch.py").write_text(
         "\n".join(
             [
-                "#!/bin/sh",
-                'dev="cuda:${CUDA_VISIBLE_DEVICES:-0} (NVIDIA L4)"',
-                'printf \'{"python_version": "3.13.99", "torch_version": "2.99.0+cu128", "cuda_version": "12.8", "device": "%s"}\\n\' "$dev"',
+                "import os",
+                "from types import SimpleNamespace",
+                "__version__ = '2.99.0+cu128'",
+                "version = SimpleNamespace(cuda='12.8')",
+                "class _Cuda:",
+                "    @staticmethod",
+                "    def is_available():",
+                "        return True",
+                "    @staticmethod",
+                "    def current_device():",
+                "        return int(os.environ.get('CUDA_VISIBLE_DEVICES', '0').split(',')[0])",
+                "    @staticmethod",
+                "    def get_device_name(idx):",
+                "        return 'NVIDIA L4'",
+                "cuda = _Cuda()",
+                "backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))",
                 "",
             ]
         ),
         encoding="utf-8",
     )
-    os.chmod(fake_python, 0o755)
 
     # Plant a poisonous torch in the driver process to prove the driver never imports/queries CUDA in-process.
     def _must_not_touch_driver_cuda(*_args, **_kwargs):
@@ -290,6 +303,7 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
     sha_b = hashlib.sha256(bytes_b_root).hexdigest()
     sha_sub_b = hashlib.sha256(bytes_sub_b).hexdigest()
 
+    cuda_env = {"PYTHONPATH": str(fake_cuda_site)}
     path = plan_file(
         tmp_path,
         prompts=["anime"],
@@ -297,10 +311,12 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
         rounds=1,
         options={"sd_model_checkpoint": "model.ckpt"},
         variants={
-            "grp_a": {"args": ["--ckpt-dirs", str(dir_a), "--fp16"], "env": {"CUDA_VISIBLE_DEVICES": "0"}},
-            "grp_b": {"args": ["--ckpt-dirs", str(dir_b)], "env": {"CUDA_VISIBLE_DEVICES": "1"}},
-            "grp_sub": {"args": ["--ckpt-dirs", str(dir_a)], "options": {"sd_model_checkpoint": f"nested.safetensors [{sha_sub_b[:10]}]"}},
-            "grp_bad_hash": {"args": ["--ckpt-dirs", str(dir_a)], "options": {"sd_model_checkpoint": "model.ckpt [0000000000]"}},
+            "grp_a": {"args": ["--ckpt-dirs", str(dir_a), "--fp16"], "env": {**cuda_env, "CUDA_VISIBLE_DEVICES": "0"}},
+            "grp_b": {"args": ["--ckpt-dirs", str(dir_b)], "env": {**cuda_env, "CUDA_VISIBLE_DEVICES": "1"}},
+            "grp_gpu2": {"args": ["--ckpt-dirs", str(dir_a), "--gpu-device-id", "2"], "env": cuda_env},
+            "grp_cpu": {"args": ["--ckpt-dirs", str(dir_a), "--cpu"], "env": cuda_env},
+            "grp_sub": {"args": ["--ckpt-dirs", str(dir_a)], "env": cuda_env, "options": {"sd_model_checkpoint": f"nested.safetensors [{sha_sub_b[:10]}]"}},
+            "grp_bad_hash": {"args": ["--ckpt-dirs", str(dir_a)], "env": cuda_env, "options": {"sd_model_checkpoint": "model.ckpt [0000000000]"}},
         },
     )
 
@@ -327,14 +343,14 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
     monkeypatch.setattr(bench.smoke_real, "Server", Server)
     monkeypatch.setattr(bench, "_driver_version", lambda: "550.54.15")
 
-    argv = [str(path), str(out), "--python", str(fake_python), "--warmup-images", "0", "--warmup-seconds", "0"]
+    argv = [str(path), str(out), "--python", sys.executable, "--warmup-images", "0", "--warmup-seconds", "0"]
     assert bench.main(argv) == 0
     assert provenance_existed_before_server and all(provenance_existed_before_server)
 
     prov = json.loads((out / "provenance.json").read_text(encoding="utf-8"))
     assert prov["git_sha"] and len(prov["git_sha"]) == 40
-    assert prov["python_version"] == "3.13.99"
-    assert prov["python_executable"] == str(fake_python)
+    assert prov["python_version"] == platform.python_version()
+    assert prov["python_executable"] == sys.executable
     assert prov["torch_version"] == "2.99.0+cu128"
     assert prov["cuda_version"] == "12.8"
     assert prov["device"] == "cuda:0 (NVIDIA L4)"
@@ -343,10 +359,13 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
     assert prov["launch_args"]["warmup_images"] == 0
     assert prov["launch_args"]["alternate_groups"] is True
     assert prov["launch_args"]["server_args"]["grp_a"] == ["--ckpt-dirs", str(dir_a), "--fp16"]
-    # Per-group env probing captured CUDA_VISIBLE_DEVICES=1 for grp_b
+    # Per-group env probing captured CUDA_VISIBLE_DEVICES=1, --gpu-device-id=2, and --cpu independently
     group_envs = {tuple(entry["group"]): entry for entry in prov["group_environments"]}
     assert group_envs[("grp_a",)]["device"] == "cuda:0 (NVIDIA L4)"
     assert group_envs[("grp_b",)]["device"] == "cuda:1 (NVIDIA L4)"
+    assert group_envs[("grp_gpu2",)]["device"] == "cuda:2 (NVIDIA L4)"
+    assert group_envs[("grp_cpu",)]["device"] == "cpu"
+    assert group_envs[("grp_cpu",)]["torch_version"] == "2.99.0+cu128"
 
     # Per-group checkpoint resolution: grp_a and grp_b get distinct digests, grp_sub resolves subdirectory by hash, grp_bad_hash stays unresolved
     by_group = {tuple(entry["group"]): entry for entry in prov["checkpoints"]}
@@ -358,24 +377,90 @@ def test_provenance_probes_server_interpreter_without_driver_cuda_and_resolves_p
     # Ambiguous bare basename across two subdirectories without hash must stay unresolved instead of guessing
     assert bench._resolve_checkpoint_path("nested.safetensors", [dir_a]) is None
 
-    # MPS backend provenance check via child interpreter script
-    fake_mps_python = tmp_path / "mps-python"
-    fake_mps_python.write_text(
-        '#!/bin/sh\nprintf \'{"python_version": "3.13.1", "torch_version": "2.99.0", "cuda_version": null, "device": "mps (arm64)"}\\n\'\n',
+    # MPS backend provenance check via cross-platform child Python process
+    fake_mps_site = tmp_path / "fake_mps_site"
+    fake_mps_site.mkdir()
+    (fake_mps_site / "torch.py").write_text(
+        "\n".join(
+            [
+                "from types import SimpleNamespace",
+                "__version__ = '2.99.0'",
+                "version = SimpleNamespace(cuda=None)",
+                "cuda = SimpleNamespace(is_available=lambda: False)",
+                "backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True))",
+                "",
+            ]
+        ),
         encoding="utf-8",
     )
-    os.chmod(fake_mps_python, 0o755)
-    mps_prov = bench.collect_provenance(bench.load_plan(path), python=str(fake_mps_python))
-    assert mps_prov["python_version"] == "3.13.1"
+    mps_plan = bench.load_plan(plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=1, variants={"mps": {"env": {"PYTHONPATH": str(fake_mps_site)}}}))
+    mps_prov = bench.collect_provenance(mps_plan, python=sys.executable)
+    assert mps_prov["python_version"] == platform.python_version()
     assert mps_prov["torch_version"] == "2.99.0"
     assert mps_prov["cuda_version"] is None
-    assert mps_prov["device"] == "mps (arm64)"
+    assert mps_prov["device"].startswith("mps (")
+    # Implicit checkpoint selection (no sd_model_checkpoint in plan or variant) records a server default marker
+    assert mps_prov["checkpoints"] == [{"group": ["mps"], "name": "server default", "path": None, "size_bytes": None, "sha256": None}]
+
+    # Verify distinct --python interpreter metadata comes from child subprocess output, not the driver interpreter
+    monkeypatch.setattr(bench.shutil, "which", lambda cmd: "/custom/venv/bin/python" if cmd == "custom-python" else None)
+    monkeypatch.setattr(
+        bench.subprocess,
+        "check_output",
+        lambda cmd, **kwargs: json.dumps({"python_version": "3.13.99", "torch_version": "2.99.1", "cuda_version": None, "device": "cpu"}) + "\n",
+    )
+    custom_prov = bench.collect_provenance(mps_plan, python="custom-python")
+    assert custom_prov["python_version"] == "3.13.99"
+    assert custom_prov["python_executable"] == "custom-python"
+
+
+def test_checkpoint_roots_resolve_relative_to_repo_root_and_respect_model_ref(bench, tmp_path, monkeypatch):
+    import hashlib
+
+    repo_root = tmp_path / "repo"
+    caller_cwd = tmp_path / "caller"
+    (repo_root / "weights").mkdir(parents=True)
+    (caller_cwd / "weights").mkdir(parents=True)
+    (repo_root / "models" / "Stable-diffusion").mkdir(parents=True)
+    (repo_root / "models" / "checkpoints").mkdir(parents=True)
+    (repo_root / "alt_models" / "Stable-diffusion").mkdir(parents=True)
+
+    repo_weights = b"repo-relative-weights"
+    caller_weights = b"caller-cwd-weights-must-not-match"
+    alt_weights = b"alt-model-ref-weights"
+    default_weights = b"default-models-weights"
+    extra_subdir_weights = b"extra-comfy-subdir-must-not-match"
+
+    (repo_root / "weights" / "unique.ckpt").write_bytes(repo_weights)
+    (caller_cwd / "weights" / "unique.ckpt").write_bytes(caller_weights)
+    (repo_root / "alt_models" / "Stable-diffusion" / "shared.ckpt").write_bytes(alt_weights)
+    (repo_root / "models" / "Stable-diffusion" / "shared.ckpt").write_bytes(default_weights)
+    (repo_root / "models" / "checkpoints" / "only_in_checkpoints.ckpt").write_bytes(extra_subdir_weights)
+
+    monkeypatch.chdir(caller_cwd)
+    plan = {
+        "options": {},
+        "variants": {
+            "rel_ckpt_dir": {"args": ["--ckpt-dirs", "weights"], "options": {"sd_model_checkpoint": "unique.ckpt"}},
+            "rel_model_ref": {"args": ["--model-ref", "models", "--model-ref=alt_models"], "options": {"sd_model_checkpoint": "shared.ckpt"}},
+            "default_no_extra": {"args": [], "options": {"sd_model_checkpoint": "only_in_checkpoints.ckpt"}},
+        },
+    }
+    by_group = {tuple(entry["group"]): entry for entry in bench._collect_checkpoints(plan, repo_root=repo_root)}
+    assert by_group[("rel_ckpt_dir",)]["path"] == str((repo_root / "weights" / "unique.ckpt").resolve())
+    assert by_group[("rel_ckpt_dir",)]["sha256"] == hashlib.sha256(repo_weights).hexdigest()
+    # Last --model-ref replaces default repo_root/models so shared.ckpt resolves unambiguously to alt_models/Stable-diffusion
+    assert by_group[("rel_model_ref",)]["path"] == str((repo_root / "alt_models" / "Stable-diffusion" / "shared.ckpt").resolve())
+    assert by_group[("rel_model_ref",)]["sha256"] == hashlib.sha256(alt_weights).hexdigest()
+    # Non-Stable-diffusion subdirectories like models/checkpoints are not searched by default
+    assert by_group[("default_no_extra",)]["path"] is None
 
 
 def test_resume_preserves_provenance_on_noop_and_rejects_incompatible_resume(bench, tmp_path, monkeypatch):
     path = plan_file(tmp_path, prompts=["anime"], seeds=[1, 2], rounds=1, variants={"base": {}})
     started: list[str] = []
     current_sha = {"value": "a" * 40}
+    current_driver = {"value": "550.54.15"}
 
     class Server:
         def __init__(self, python, port, data_dir, *args, env, launcher):
@@ -396,13 +481,15 @@ def test_resume_preserves_provenance_on_noop_and_rejects_incompatible_resume(ben
 
     monkeypatch.setattr(bench.smoke_real, "Server", Server)
     monkeypatch.setattr(bench, "_git_sha", lambda _root=None: current_sha["value"])
-    monkeypatch.setattr(bench, "_probe_server_env", lambda _py=None, env=None: {"python_version": "3.13.0", "torch_version": "2.9.0", "cuda_version": None, "device": "cpu"})
+    monkeypatch.setattr(bench, "_driver_version", lambda: current_driver["value"])
+    monkeypatch.setattr(bench, "_probe_server_env", lambda _py=None, env=None, **_kw: {"python_version": "3.13.0", "torch_version": "2.9.0", "cuda_version": None, "device": "cpu"})
 
     out = tmp_path / "out"
     assert bench.main([str(path), str(out), "--warmup-images", "2"]) == 0
     assert len(started) == 1
     original_prov_text = (out / "provenance.json").read_text(encoding="utf-8")
-    assert json.loads(original_prov_text)["git_sha"] == "a" * 40
+    original_prov = json.loads(original_prov_text)
+    assert original_prov["git_sha"] == "a" * 40
 
     # No-op resume on a different revision and different warmup setting must not rewrite provenance or start a server.
     current_sha["value"] = "b" * 40
@@ -410,21 +497,35 @@ def test_resume_preserves_provenance_on_noop_and_rejects_incompatible_resume(ben
     assert len(started) == 1
     assert (out / "provenance.json").read_text(encoding="utf-8") == original_prov_text
 
-    # Simulate an incomplete run by dropping the second row; incompatible resume (different git_sha) must be rejected.
+    # Simulate an incomplete run by dropping the second row; incompatible resume (different git_sha or driver_version) must be rejected.
     rows = bench.read_rows(out)
     assert len(rows) == 2
     (out / "results.jsonl").write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="git_sha"):
         bench.main([str(path), str(out), "--warmup-images", "2"])
+    current_sha["value"] = "a" * 40
+    current_driver["value"] = "560.35.03"
+    with pytest.raises(SystemExit, match="driver_version"):
+        bench.main([str(path), str(out), "--warmup-images", "2"])
     assert len(started) == 1
     assert (out / "provenance.json").read_text(encoding="utf-8") == original_prov_text
 
-    # Compatible resume (matching revision and warmup settings) finishes pending work while preserving original provenance.
-    current_sha["value"] = "a" * 40
+    # Compatible resume (matching revision, driver, and warmup settings) finishes pending work while preserving original provenance.
+    current_driver["value"] = "550.54.15"
     assert bench.main([str(path), str(out), "--warmup-images", "2"]) == 0
     assert len(started) == 2
     assert len(bench.read_rows(out)) == 2
     assert (out / "provenance.json").read_text(encoding="utf-8") == original_prov_text
+
+    # Adding a new variant to a completed run is allowed and extends provenance without replacing the original variant's metadata.
+    extended_plan = plan_file(tmp_path, prompts=["anime"], seeds=[1, 2], rounds=1, variants={"base": {}, "extra": {"args": ["--fp16"]}})
+    assert bench.main([str(extended_plan), str(out), "--warmup-images", "2"]) == 0
+    assert len(started) == 3
+    assert len(bench.read_rows(out)) == 4
+    extended_prov = json.loads((out / "provenance.json").read_text(encoding="utf-8"))
+    assert extended_prov["timestamp"] == original_prov["timestamp"]
+    assert extended_prov["launch_args"]["server_args"] == {"base": [], "extra": ["--fp16"]}
+    assert [tuple(entry["group"]) for entry in extended_prov["checkpoints"]] == [("base",), ("extra",)]
 
 
 def test_report_compares_medians_with_the_first_variant(bench):
@@ -465,6 +566,13 @@ def test_report_cli_renders_new_and_legacy_results_jsonl(bench, tmp_path, capsys
     assert bench.main([str(path), str(out_legacy), "--report"]) == 0
     legacy_text = capsys.readouterr().out
     assert "| 1024 | - | 0.40 |" in legacy_text
+
+    # Per-event reload median: 4 rows from a 10s reload + 1 row from a 2s reload in the same round -> median is 6.00, not 10.00
+    partial_resume_rows = [{"variant": "base", "prompt": "anime", "seed": seed, "round": 0, "reload_id": "ev1", "reload_wall_s": 10.0, "wall": 5.2, "total": 5.0, "http_base64_delta": 0.2, "stages": {"dit": 5.0}, "dit_steps": [0.5], "peak_mb": 512} for seed in (1, 2, 3, 4)] + [
+        {"variant": "base", "prompt": "anime", "seed": 5, "round": 0, "reload_id": "ev2", "reload_wall_s": 2.0, "wall": 5.2, "total": 5.0, "http_base64_delta": 0.2, "stages": {"dit": 5.0}, "dit_steps": [0.5], "peak_mb": 512},
+    ]
+    partial_table = bench.report({"variants": {"base": {}}}, partial_resume_rows)
+    assert "| 512 | 6.00 | 0.20 |" in partial_table
 
 
 def test_stages_leave_out_what_is_nested_in_them(traced, monkeypatch, tmp_path):

@@ -37,6 +37,7 @@ import statistics
 import subprocess
 import sys
 import time
+import uuid
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -129,7 +130,21 @@ def _driver_version() -> str | None:
     return None
 
 
-def _probe_server_env(python: str | None = None, env: dict[str, str] | None = None) -> dict[str, str | None]:
+def _device_args_from_variant(variant: dict) -> tuple[bool, str | None]:
+    args = variant.get("args") or []
+    force_cpu = False
+    gpu_device_id: str | None = None
+    for idx, arg in enumerate(args):
+        if arg == "--cpu":
+            force_cpu = True
+        elif arg == "--gpu-device-id" and idx + 1 < len(args):
+            gpu_device_id = str(args[idx + 1])
+        elif arg.startswith("--gpu-device-id="):
+            gpu_device_id = arg.split("=", 1)[1]
+    return force_cpu, gpu_device_id
+
+
+def _probe_server_env(python: str | None = None, env: dict[str, str] | None = None, *, force_cpu: bool = False) -> dict[str, str | None]:
     """Query Python, PyTorch, and accelerator metadata in a child process of the server interpreter.
 
     Always runs in a child process so the benchmark driver never imports ``torch`` or initializes a
@@ -139,27 +154,31 @@ def _probe_server_env(python: str | None = None, env: dict[str, str] | None = No
     empty: dict[str, str | None] = {"python_version": None, "torch_version": None, "cuda_version": None, "device": None}
     if not python or (not Path(python).is_file() and shutil.which(python) is None):
         return empty
-    probe = "\n".join(
-        [
-            "import json, platform",
-            "info = {'python_version': platform.python_version(), 'torch_version': None, 'cuda_version': None, 'device': 'cpu'}",
-            "try:",
-            "    import torch",
-            "except Exception:",
-            "    pass",
-            "else:",
-            "    info['torch_version'] = getattr(torch, '__version__', None)",
-            "    info['cuda_version'] = getattr(getattr(torch, 'version', None), 'cuda', None)",
-            "    cuda_mod = getattr(torch, 'cuda', None)",
-            "    mps_mod = getattr(getattr(torch, 'backends', None), 'mps', None)",
-            "    if cuda_mod is not None and cuda_mod.is_available():",
-            "        idx = cuda_mod.current_device()",
-            "        info['device'] = f'cuda:{idx} ({cuda_mod.get_device_name(idx)})'",
-            "    elif mps_mod is not None and mps_mod.is_available():",
-            "        info['device'] = f'mps ({platform.machine() or \"apple-silicon\"})'",
-            "print(json.dumps(info))",
-        ]
-    )
+    probe_lines = [
+        "import json, platform",
+        "info = {'python_version': platform.python_version(), 'torch_version': None, 'cuda_version': None, 'device': 'cpu'}",
+        "try:",
+        "    import torch",
+        "except Exception:",
+        "    pass",
+        "else:",
+        "    info['torch_version'] = getattr(torch, '__version__', None)",
+        "    info['cuda_version'] = getattr(getattr(torch, 'version', None), 'cuda', None)",
+    ]
+    if not force_cpu:
+        probe_lines.extend(
+            [
+                "    cuda_mod = getattr(torch, 'cuda', None)",
+                "    mps_mod = getattr(getattr(torch, 'backends', None), 'mps', None)",
+                "    if cuda_mod is not None and cuda_mod.is_available():",
+                "        idx = cuda_mod.current_device()",
+                "        info['device'] = f'cuda:{idx} ({cuda_mod.get_device_name(idx)})'",
+                "    elif mps_mod is not None and mps_mod.is_available():",
+                "        info['device'] = f'mps ({platform.machine() or \"apple-silicon\"})'",
+            ]
+        )
+    probe_lines.append("print(json.dumps(info))")
+    probe = "\n".join(probe_lines)
     probe_env = {**os.environ, **(env or {})}
     try:
         raw = subprocess.check_output([python, "-c", probe], env=probe_env, stderr=subprocess.DEVNULL, text=True, timeout=15).strip()
@@ -176,22 +195,26 @@ def _probe_server_env(python: str | None = None, env: dict[str, str] | None = No
     return empty
 
 
+def _resolve_repo_path(raw: str, repo_root: Path) -> Path:
+    path = Path(raw)
+    return path if path.is_absolute() else repo_root / path
+
+
 def _checkpoint_search_dirs_for_variant(variant: dict, repo_root: Path = ROOT) -> list[Path]:
     dirs: list[Path] = []
     args = variant.get("args") or []
-    model_ref_subdirs = ("Stable-diffusion", "checkpoints", "diffusion_models", "unet")
+    model_ref: Path | None = None
     for idx, arg in enumerate(args):
         if arg in ("--ckpt-dir", "--ckpt-dirs") and idx + 1 < len(args):
-            dirs.append(Path(args[idx + 1]))
+            dirs.append(_resolve_repo_path(args[idx + 1], repo_root))
         elif arg.startswith(("--ckpt-dir=", "--ckpt-dirs=")):
-            dirs.append(Path(arg.split("=", 1)[1]))
+            dirs.append(_resolve_repo_path(arg.split("=", 1)[1], repo_root))
         elif arg == "--model-ref" and idx + 1 < len(args):
-            ref = Path(args[idx + 1])
-            dirs.extend(ref / sub for sub in model_ref_subdirs)
+            model_ref = _resolve_repo_path(args[idx + 1], repo_root)
         elif arg.startswith("--model-ref="):
-            ref = Path(arg.split("=", 1)[1])
-            dirs.extend(ref / sub for sub in model_ref_subdirs)
-    dirs.extend(repo_root / "models" / sub for sub in model_ref_subdirs)
+            model_ref = _resolve_repo_path(arg.split("=", 1)[1], repo_root)
+    effective_model_ref = model_ref if model_ref is not None else repo_root / "models"
+    dirs.append(effective_model_ref / "Stable-diffusion")
     return list(dict.fromkeys(dirs))
 
 
@@ -325,6 +348,7 @@ def _collect_checkpoints(plan: dict, repo_root: Path = ROOT) -> list[dict[str, A
         ckpt = (variant.get("options") or {}).get("sd_model_checkpoint")
         effective = ckpt if isinstance(ckpt, str) and ckpt.strip() else (top if isinstance(top, str) and top.strip() else None)
         if effective is None:
+            checkpoints.append({"group": list(names), "name": "server default", "path": None, "size_bytes": None, "sha256": None})
             continue
         search_dirs = _checkpoint_search_dirs_for_variant(variant, repo_root)
         resolved = _resolve_checkpoint_path(effective, search_dirs)
@@ -350,10 +374,17 @@ def collect_provenance(
     env_cache: dict[str, dict[str, str | None]] = {}
     group_envs: list[dict[str, Any]] = []
     for names in groups:
-        variant_env = dict(plan["variants"][names[0]].get("env") or {})
-        key = json.dumps(variant_env, sort_keys=True)
+        variant = plan["variants"][names[0]]
+        force_cpu, gpu_device_id = _device_args_from_variant(variant)
+        variant_env = dict(variant.get("env") or {})
+        if gpu_device_id is not None:
+            variant_env["CUDA_VISIBLE_DEVICES"] = gpu_device_id
+        key = json.dumps({"env": variant_env, "force_cpu": force_cpu}, sort_keys=True)
         if key not in env_cache:
-            env_cache[key] = _probe_server_env(python, env=variant_env or None)
+            if force_cpu:
+                env_cache[key] = _probe_server_env(python, env=variant_env or None, force_cpu=True)
+            else:
+                env_cache[key] = _probe_server_env(python, env=variant_env or None)
         group_envs.append({"group": list(names), **env_cache[key]})
     primary_env = group_envs[0] if group_envs else _probe_server_env(python)
     provenance: dict[str, Any] = {
@@ -389,13 +420,118 @@ def _provenance_signature(provenance: dict[str, Any]) -> dict[str, Any]:
         "torch_version": provenance.get("torch_version"),
         "cuda_version": provenance.get("cuda_version"),
         "device": provenance.get("device"),
-        "group_environments": provenance.get("group_environments"),
-        "checkpoints": provenance.get("checkpoints"),
+        "driver_version": provenance.get("driver_version"),
+        "platform": provenance.get("platform"),
         "warmup_images": launch.get("warmup_images"),
         "warmup_seconds": launch.get("warmup_seconds"),
         "alternate_groups": launch.get("alternate_groups"),
-        "server_args": launch.get("server_args"),
     }
+
+
+def _checkpoints_by_variant(entries: list[dict[str, Any]]) -> dict[str, tuple[Any, ...]]:
+    mapping: dict[str, tuple[Any, ...]] = {}
+    for entry in entries:
+        sig = (entry.get("name"), entry.get("path"), entry.get("size_bytes"), entry.get("sha256"))
+        for name in entry.get("group") or []:
+            mapping[name] = sig
+    return mapping
+
+
+def _environments_by_variant(provenance: dict[str, Any]) -> dict[str, tuple[Any, ...]]:
+    mapping: dict[str, tuple[Any, ...]] = {}
+    if provenance.get("group_environments"):
+        for entry in provenance["group_environments"]:
+            sig = (entry.get("python_version"), entry.get("torch_version"), entry.get("cuda_version"), entry.get("device"))
+            for name in entry.get("group") or []:
+                mapping[name] = sig
+    else:
+        sig = (provenance.get("python_version"), provenance.get("torch_version"), provenance.get("cuda_version"), provenance.get("device"))
+        for name in (provenance.get("launch_args") or {}).get("server_args") or {}:
+            mapping[name] = sig
+    return mapping
+
+
+def _merge_or_validate_provenance(existing: dict[str, Any], current: dict[str, Any], out: Path) -> tuple[dict[str, Any], bool]:
+    """Validate resume provenance compatibility and extend metadata for newly added variants."""
+
+    before = _provenance_signature(existing)
+    now = _provenance_signature(current)
+    mismatched = [key for key, value in now.items() if before.get(key) != value]
+
+    old_launch = existing.get("launch_args") or {}
+    now_launch = current.get("launch_args") or {}
+    old_server_args = dict(old_launch.get("server_args") or {})
+    now_server_args = dict(now_launch.get("server_args") or {})
+    if any(old_server_args[name] != now_server_args[name] for name in old_server_args if name in now_server_args):
+        mismatched.append("server_args")
+
+    old_ckpts = _checkpoints_by_variant(existing.get("checkpoints") or [])
+    now_ckpts = _checkpoints_by_variant(current.get("checkpoints") or [])
+    if any(old_ckpts[name] != now_ckpts[name] for name in old_ckpts if name in now_ckpts):
+        mismatched.append("checkpoints")
+
+    old_envs = _environments_by_variant(existing)
+    now_envs = _environments_by_variant(current)
+    if any(old_envs[name] != now_envs[name] for name in old_envs if name in now_envs):
+        mismatched.append("group_environments")
+
+    if mismatched:
+        raise SystemExit(f"{out} holds results from another run ({', '.join(mismatched)}): use a new folder")
+
+    new_variants = [name for name in now_server_args if name not in old_server_args]
+    if not new_variants:
+        return existing, False
+
+    new_set = set(new_variants)
+    merged: dict[str, Any] = {
+        **existing,
+        "launch_args": {
+            **old_launch,
+            "server_args": {**old_server_args, **{name: now_server_args[name] for name in new_variants}},
+        },
+    }
+
+    merged_ckpts = list(existing.get("checkpoints") or [])
+    for entry in current.get("checkpoints") or []:
+        added_names = [name for name in entry.get("group") or [] if name in new_set]
+        if added_names:
+            merged_ckpts.append({**entry, "group": added_names})
+    merged["checkpoints"] = merged_ckpts
+
+    primary_sig = (existing.get("python_version"), existing.get("torch_version"), existing.get("cuda_version"), existing.get("device"))
+    if existing.get("group_environments") or any(now_envs.get(name) != primary_sig for name in new_variants):
+        if existing.get("group_environments"):
+            merged_envs = list(existing["group_environments"])
+        elif old_server_args:
+            merged_envs = [
+                {
+                    "group": list(old_server_args),
+                    "python_version": existing.get("python_version"),
+                    "torch_version": existing.get("torch_version"),
+                    "cuda_version": existing.get("cuda_version"),
+                    "device": existing.get("device"),
+                }
+            ]
+        else:
+            merged_envs = []
+        if current.get("group_environments"):
+            for entry in current["group_environments"]:
+                added_names = [name for name in entry.get("group") or [] if name in new_set]
+                if added_names:
+                    merged_envs.append({**entry, "group": added_names})
+        else:
+            merged_envs.append(
+                {
+                    "group": list(new_variants),
+                    "python_version": current.get("python_version"),
+                    "torch_version": current.get("torch_version"),
+                    "cuda_version": current.get("cuda_version"),
+                    "device": current.get("device"),
+                }
+            )
+        merged["group_environments"] = merged_envs
+
+    return merged, True
 
 
 class Bench:
@@ -443,10 +579,9 @@ class Bench:
         )
         if path.is_file():
             existing = json.loads(path.read_text(encoding="utf-8"))
-            before = _provenance_signature(existing)
-            now = _provenance_signature(provenance)
-            if changed := [key for key, value in now.items() if before.get(key) != value]:
-                raise SystemExit(f"{self.out} holds results from another run ({', '.join(changed)}): use a new folder")
+            merged, updated = _merge_or_validate_provenance(existing, provenance, self.out)
+            if updated:
+                path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             return path
         path.write_text(json.dumps(provenance, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return path
@@ -502,6 +637,7 @@ class Bench:
             reload_start = time.perf_counter()
             server.request("POST", "/api/v2/models/reload", {"force": False}, timeout=1800)
             reload_wall_s = round(time.perf_counter() - reload_start, 4)
+            reload_id = uuid.uuid4().hex
             self.group_metadata.append({"round": round_no, "group": list(names), "reload_wall_s": reload_wall_s})
             self._warmup(server, list(dict.fromkeys(name for name, _, _ in todo)))
             with open(self.out / "results.jsonl", "a", encoding="utf-8") as results:
@@ -511,7 +647,7 @@ class Bench:
                     if round_no == 0:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         smoke_real.decode(image).save(target)
-                    results.write(json.dumps({"variant": name, "prompt": prompt["id"], "seed": seed, "round": round_no, "reload_wall_s": reload_wall_s, **row, "infotext": infotext}, ensure_ascii=False) + "\n")
+                    results.write(json.dumps({"variant": name, "prompt": prompt["id"], "seed": seed, "round": round_no, "reload_id": reload_id, "reload_wall_s": reload_wall_s, **row, "infotext": infotext}, ensure_ascii=False) + "\n")
                     results.flush()
                     print(f"round {round_no} {name} {prompt['id']}-{seed}: {row['wall']:.2f} s", flush=True)
         finally:
@@ -546,6 +682,32 @@ def _row_http_base64_delta(row: dict) -> float | None:
     return None
 
 
+def _variant_reload_events(mine: list[dict]) -> list[float]:
+    """Return one ``reload_wall_s`` per distinct reload event for a variant."""
+
+    seen_ids: set[str] = set()
+    seen_legacy: set[tuple[Any, float]] = set()
+    events: list[float] = []
+    for row in mine:
+        val = row.get("reload_wall_s")
+        if val is None:
+            continue
+        reload_val = float(val)
+        reload_id = row.get("reload_id")
+        if reload_id is not None:
+            key = str(reload_id)
+            if key in seen_ids:
+                continue
+            seen_ids.add(key)
+        else:
+            legacy_key = (row.get("round"), reload_val)
+            if legacy_key in seen_legacy:
+                continue
+            seen_legacy.add(legacy_key)
+        events.append(reload_val)
+    return events
+
+
 def report(plan: dict, rows: list[dict]) -> str:
     """Medians per variant: the request, its stages, a DiT step, peak memory, model reload wall time (``POST /api/v2/models/reload``), and HTTP/base64 delta."""
 
@@ -559,7 +721,7 @@ def report(plan: dict, rows: list[dict]) -> str:
         stages = [f"{statistics.median(row['stages'].get(stage, 0.0) for row in mine):.2f}" for stage in STAGES]
         step = statistics.median(seconds for row in mine for seconds in row["dit_steps"]) * 1000
         peak = max(row["peak_mb"] or 0 for row in mine)
-        reloads = [float(row["reload_wall_s"]) for row in mine if row.get("reload_wall_s") is not None]
+        reloads = _variant_reload_events(mine)
         deltas = [delta for row in mine if (delta := _row_http_base64_delta(row)) is not None]
         reload_str = f"{statistics.median(reloads):.2f}" if reloads else "-"
         delta_str = f"{statistics.median(deltas):.2f}" if deltas else "-"
