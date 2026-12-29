@@ -125,7 +125,12 @@ pinned_dev_version() {
       line = $0
       sub(/[[:space:]]*#.*/, "", line)
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-      if (tolower(line) !~ ("^" pkg "[[:space:]]*==")) next
+      # Match the complete distribution name, including declarations without a pin.
+      if (tolower(line) !~ ("^" pkg "([^[:alnum:]_.-]|$)")) next
+      if (tolower(line) !~ ("^" pkg "[[:space:]]*==")) {
+        invalid = 1
+        next
+      }
       sub(/^[^=]+==[[:space:]]*/, "", line)
       if (line !~ /^[0-9][[:alnum:]_.!+-]*$/ || (pin != "" && pin != line)) invalid = 1
       pin = line

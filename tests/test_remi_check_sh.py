@@ -596,9 +596,9 @@ def test_wrong_versions_in_selected_python_are_not_used_for_quality_gates(checko
     assert any(line.startswith("ty==1.5.0 check ") for line in calls), calls
 
 
-@pytest.mark.parametrize("requirement", ["", "ty>=1.5.0", "ty==1.*", "ty==1.5.0; python_version >= '3.13'", "ty==1.5.0\nty==1.4.0"])
+@pytest.mark.parametrize("requirement", ["", "ty>=1.5.0", "ty==1.*", "ty==1.5.0; python_version >= '3.13'", "ty==1.5.0\nty==1.4.0", "ty==1.5.0\nty>=1.6.0", "TY != 1.5.0\nty==1.5.0", "ty==1.5.0\nty", "ty==1.5.0\nty[extra]==1.6.0"])
 def test_a_missing_or_ambiguous_pin_fails_only_its_selected_gate(checkout: Path, tmp_path: Path, requirement: str):
-    (checkout / "requirements-dev.txt").write_text(f"ruff == 0.17.0  # formatter\n{requirement}\n", encoding="utf-8")
+    (checkout / "requirements-dev.txt").write_text(f"ruff == 0.17.0  # formatter\nruff-lsp>=1\n{requirement}\n", encoding="utf-8")
     python = tmp_path / "python"
     python.write_text('#!/bin/sh\ncase "$*" in\n  "-m ty --version") echo "ty 1.5.0" ;;\n  "-m ruff --version") echo "ruff 0.17.0" ;;\nesac\n', encoding="utf-8")
     python.chmod(python.stat().st_mode | stat.S_IXUSR)
