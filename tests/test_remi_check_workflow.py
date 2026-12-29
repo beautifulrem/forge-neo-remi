@@ -452,6 +452,7 @@ def test_check_gate_evaluates_outcomes(env_overrides: dict[str, str], expect_pas
         ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
         ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_WINDOWS": "true", "WINDOWS_RESULT": "skipped"}, False),
         ({"EVENT_NAME": "workflow_dispatch", "INPUT_REF": "", "CHANGES_RESULT": "skipped", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
+        ({"EVENT_NAME": "workflow_call", "INPUT_REF": "deadbeef", "CHANGES_RESULT": "skipped", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
         ({"EVENT_NAME": "pull_request", "INPUT_REF": "", "CHANGES_RESULT": "success", "CHANGES_WINDOWS": "", "WINDOWS_RESULT": "skipped"}, False),
     ],
 )

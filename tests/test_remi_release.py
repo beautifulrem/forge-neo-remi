@@ -233,14 +233,19 @@ def test_nightly_workflow_publishes_prereleases_only():
 
 
 def test_check_workflow_runs_every_job_when_called():
+    expected_changes_if = "${{ github.event_name != 'workflow_dispatch' && !inputs.ref }}"
+
+    def _expected_job_if(output_name: str) -> str:
+        return f"${{{{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || inputs.ref || (needs.changes.result == 'success' && needs.changes.outputs.{output_name} == 'true')) }}}}"
+
     jobs = _workflow("check.yml")["jobs"]
-    assert "!inputs.ref" in jobs["changes"]["if"]
-    for name in ("python", "webui", "webui-e2e"):
-        assert "inputs.ref" in jobs[name]["if"]
+    assert jobs["changes"]["if"] == expected_changes_if
+    for name, output_name in (("python", "python"), ("webui", "webui"), ("webui-e2e", "webui")):
+        assert jobs[name]["if"] == _expected_job_if(output_name)
 
     windows_jobs = _workflow("windows.yml")["jobs"]
-    assert "!inputs.ref" in windows_jobs["changes"]["if"]
-    assert "inputs.ref" in windows_jobs["windows"]["if"]
+    assert windows_jobs["changes"]["if"] == expected_changes_if
+    assert windows_jobs["windows"]["if"] == _expected_job_if("windows")
 
 
 # endregion
