@@ -235,7 +235,7 @@ def test_nightly_workflow_publishes_prereleases_only():
 def test_check_workflow_runs_every_job_when_called():
     jobs = _workflow("check.yml")["jobs"]
     assert "!inputs.ref" in jobs["changes"]["if"]
-    for name in ("python", "webui"):
+    for name in ("python", "webui", "webui-e2e"):
         assert "inputs.ref" in jobs[name]["if"]
 
 
