@@ -229,7 +229,7 @@ def _prompt_lora_identities(*texts: str | None, _scanned: list[dict[str, str | N
     return ",".join(f"{name}@{slots[name]}" for name in sorted(names))
 
 
-_FAMILIES_BY_FLAG = {"moss": "moss", "anima": "anima", "edit": "qwen", "qwen21": "qwen21"}
+_FAMILIES_BY_FLAG = {"moss": "moss", "anima": "anima", "edit": "qwen", "qwen21": "qwen21", "zimage_omni": "zit"}
 """The ``backend.args.dynamic_args`` flag that says an engine family is live."""
 
 _OPTION_KEYS = (

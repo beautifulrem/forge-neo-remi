@@ -152,12 +152,32 @@ jobs:
     steps:
       - name: Verify required jobs
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.ref }}
           CHANGES_RESULT: ${{ needs.changes.result }}
+          CHANGES_WINDOWS: ${{ needs.changes.outputs.windows }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
         run: |
-          for result in "$CHANGES_RESULT" "$WINDOWS_RESULT"; do
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "Upstream job failed or was cancelled (changes=$CHANGES_RESULT, windows=$WINDOWS_RESULT)" >&2
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ -n "$INPUT_REF" ]; then
+            require_windows=true
+            if [ "$CHANGES_RESULT" != "skipped" ] && [ "$CHANGES_RESULT" != "success" ]; then
+              echo "Unexpected changes result: $CHANGES_RESULT" >&2
               exit 1
             fi
-          done
+          else
+            if [ "$CHANGES_RESULT" != "success" ]; then
+              echo "Required job changes did not succeed: $CHANGES_RESULT" >&2
+              exit 1
+            fi
+            require_windows="$CHANGES_WINDOWS"
+          fi
+
+          if [ "$require_windows" = "true" ]; then
+            if [ "$WINDOWS_RESULT" != "success" ]; then
+              echo "Required job windows did not succeed: $WINDOWS_RESULT" >&2
+              exit 1
+            fi
+          elif [ "$WINDOWS_RESULT" != "success" ] && [ "$WINDOWS_RESULT" != "skipped" ]; then
+            echo "Job windows failed or was cancelled: $WINDOWS_RESULT" >&2
+            exit 1
+          fi

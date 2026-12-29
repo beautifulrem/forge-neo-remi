@@ -21,8 +21,9 @@ python -m ruff format remi tools webui/tools docs tests/remi_*.py tests/test_rem
 # Run Python unit/contract tests alongside lint and typecheck
 tools/check.sh --only env,ruff,ty,pytest,contract,i18n:server --strict
 
-# Run the SPA build, lint, unit, and e2e gates
-tools/check.sh --only pnpm,i18n:spa,api-docs,perf,e2e --strict
+# Run the SPA build, lint, and unit gates (and Playwright E2E separately)
+tools/check.sh --only pnpm,i18n:spa,api-docs,perf --strict
+tools/check.sh --only e2e --strict
 
 # Run the full suite locally
 tools/check.sh

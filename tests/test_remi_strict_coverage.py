@@ -16,11 +16,15 @@ from backend.args import dynamic_args
 
 def test_anima_presets_prompt_alpha_and_workflow_advice(monkeypatch):
     from backend.args import dynamic_args as da
+    from backend.nn.dit_advice import (
+        _active_lora_names_from_prompts,
+        _evaluate_anima_advice,
+        _has_transparent_alpha_image,
+        _is_white_color,
+    )
     from modules import anima_presets
 
-    assert anima_presets._iter_prompt_texts(None) == []
-    assert anima_presets._iter_prompt_texts("hello") == ["hello"]
-    assert anima_presets._active_lora_names("<lora:zero:0.0> <lora:bad:nanx> <lora:turbo_fast:0.8>") == ["bad", "turbo_fast"]
+    assert _active_lora_names_from_prompts(["<lora:zero:0.0> <lora:bad:nanx> <lora:turbo_fast:0.8>"]) == ["bad", "turbo_fast"]
 
     class BrokenImg:
         def getbands(self):
@@ -29,21 +33,21 @@ def test_anima_presets_prompt_alpha_and_workflow_advice(monkeypatch):
         def getchannel(self, _name):
             raise RuntimeError("broken")
 
-    assert anima_presets._has_transparent_alpha(object()) is False
-    assert anima_presets._has_transparent_alpha(Image.new("RGB", (2, 2))) is False
-    assert anima_presets._has_transparent_alpha(Image.new("RGBA", (2, 2), (10, 20, 30, 128))) is True
-    assert anima_presets._has_transparent_alpha(BrokenImg()) is False
+    assert _has_transparent_alpha_image(object()) is False
+    assert _has_transparent_alpha_image(Image.new("RGB", (2, 2))) is False
+    assert _has_transparent_alpha_image(Image.new("RGBA", (2, 2), (10, 20, 30, 128))) is True
+    assert _has_transparent_alpha_image(BrokenImg()) is False
 
-    assert anima_presets._is_white_background("#ffffff") is True
-    assert anima_presets._is_white_background("rgb(255, 255, 255)") is True
-    assert anima_presets._is_white_background("black") is False
-    assert anima_presets._is_white_background((255, 255, 255)) is True
-    assert anima_presets._is_white_background(("x", "y", "z")) is False
-    assert anima_presets._is_white_background(123) is False
+    assert _is_white_color("#ffffff") is True
+    assert _is_white_color("rgb(255, 255, 255)") is True
+    assert _is_white_color("black") is False
+    assert _is_white_color((255, 255, 255)) is True
+    assert _is_white_color(("x", "y", "z")) is False
+    assert _is_white_color(123) is False
 
-    assert anima_presets.turbo_settings_advice("anima-base.safetensors", 1.0, 8, prompts="<lora:my_turbo:1.0>") is None
-    base_warn = anima_presets.turbo_settings_advice("anima-base.safetensors", 1.0, 8, prompts="")
-    assert base_warn is not None and "Non-Turbo Anima" in base_warn
+    assert _evaluate_anima_advice(ckpt_name="anima-base.safetensors", lora_names=["my_turbo"], prompt="", steps=8, cfg=1.0, has_refs=False, has_transparent_init=False, opts=None) == []
+    base_items = _evaluate_anima_advice(ckpt_name="anima-base.safetensors", lora_names=[], prompt="", steps=8, cfg=1.0, has_refs=False, has_transparent_init=False, opts=None)
+    assert len(base_items) == 1 and "Non-Turbo Anima" in base_items[0].message
 
     p = SimpleNamespace(
         sd_model=SimpleNamespace(

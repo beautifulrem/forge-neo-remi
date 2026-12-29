@@ -79,6 +79,7 @@ jobs:
               - 'models/**'
               - 'download_configs.py'
               - 'pyproject.toml'
+              - 'pyrightconfig.json'
               - 'requirements.txt'
               - 'requirements-dev.txt'
               - '.dockerignore'
@@ -107,6 +108,9 @@ jobs:
               - 'remi/server/api_docs.py'
               - 'docs/remi-webui/frontend.md'
               - 'tools/check.sh'
+              - 'tools/webui_python_pins.py'
+              - 'requirements.txt'
+              - 'requirements-dev.txt'
               - '.github/workflows/check.yml'
 
   python:
@@ -153,7 +157,7 @@ jobs:
           path: ${{ runner.temp }}/remi-check
 
   webui:
-    name: SPA (build, api-docs, oxlint, vitest + coverage, Playwright + axe)
+    name: SPA (build, api-docs, oxlint, vitest + coverage)
     needs: changes
     if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || inputs.ref || (needs.changes.result == 'success' && needs.changes.outputs.webui == 'true')) }}
     runs-on: ubuntu-latest
@@ -171,13 +175,67 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: true
-          cache-dependency-glob: .github/workflows/check.yml
+          cache-dependency-glob: |
+            .github/workflows/check.yml
+            tools/webui_python_pins.py
+            requirements.txt
+            requirements-dev.txt
 
       - name: Install Python environment for api-docs
         working-directory: .
         run: |
           uv venv .venv
-          uv pip install --python .venv/bin/python pytest==9.1.1 fastapi==0.136.3 starlette==1.10.0 pydantic==2.10.6 pydantic-core==2.27.2 httpx==0.28.1 Pillow==13.0.0
+          .venv/bin/python tools/webui_python_pins.py --output "${RUNNER_TEMP:-/tmp}/webui-python-pins.txt"
+          uv pip install --python .venv/bin/python -r "${RUNNER_TEMP:-/tmp}/webui-python-pins.txt"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # the Docker image's Node.js (docker/Dockerfile NODE_VERSION); usage.md also supports 22.18+
+          # (launch_utils.NODE_REQUIREMENT), which CI does not run
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: webui/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Checks
+        working-directory: .
+        env:
+          CI: "1"
+          PYTHON: .venv/bin/python
+          REMI_CHECK_LOGS: ${{ runner.temp }}/remi-check
+        run: tools/check.sh --only pnpm,i18n:spa,api-docs,perf --strict
+
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webui-check-logs
+          path: ${{ runner.temp }}/remi-check
+
+  webui-e2e:
+    name: SPA E2E (Playwright + axe, shard ${{ matrix.shard }}/3)
+    needs: changes
+    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || inputs.ref || (needs.changes.result == 'success' && needs.changes.outputs.webui == 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: webui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -223,15 +281,14 @@ jobs:
         working-directory: .
         env:
           CI: "1"
-          PYTHON: .venv/bin/python
           REMI_CHECK_LOGS: ${{ runner.temp }}/remi-check
-        run: tools/check.sh --only pnpm,i18n:spa,api-docs,perf,e2e --strict
+        run: tools/check.sh --only e2e --e2e-shard ${{ matrix.shard }}/3 --strict
 
       - name: Logs and Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: webui-check-logs
+          name: webui-e2e-logs-shard-${{ matrix.shard }}
           # the Playwright results are in node_modules/.e2e-results, a hidden folder upload-artifact leaves out
           include-hidden-files: true
           path: |
@@ -241,19 +298,50 @@ jobs:
 
   gate:
     name: Check gate
-    needs: [changes, python, webui]
+    needs: [changes, python, webui, webui-e2e]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Verify required jobs
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.ref }}
           CHANGES_RESULT: ${{ needs.changes.result }}
+          CHANGES_PYTHON: ${{ needs.changes.outputs.python }}
+          CHANGES_WEBUI: ${{ needs.changes.outputs.webui }}
           PYTHON_RESULT: ${{ needs.python.result }}
           WEBUI_RESULT: ${{ needs.webui.result }}
+          WEBUI_E2E_RESULT: ${{ needs.webui-e2e.result }}
         run: |
-          for result in "$CHANGES_RESULT" "$PYTHON_RESULT" "$WEBUI_RESULT"; do
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "Upstream job failed or was cancelled (changes=$CHANGES_RESULT, python=$PYTHON_RESULT, webui=$WEBUI_RESULT)" >&2
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ -n "$INPUT_REF" ]; then
+            require_python=true
+            require_webui=true
+            if [ "$CHANGES_RESULT" != "skipped" ] && [ "$CHANGES_RESULT" != "success" ]; then
+              echo "Unexpected changes result: $CHANGES_RESULT" >&2
               exit 1
             fi
-          done
+          else
+            if [ "$CHANGES_RESULT" != "success" ]; then
+              echo "Required job changes did not succeed: $CHANGES_RESULT" >&2
+              exit 1
+            fi
+            require_python="$CHANGES_PYTHON"
+            require_webui="$CHANGES_WEBUI"
+          fi
+
+          check_job() {
+            local name="$1" result="$2" required="$3"
+            if [ "$required" = "true" ]; then
+              if [ "$result" != "success" ]; then
+                echo "Required job $name did not succeed: $result" >&2
+                exit 1
+              fi
+            elif [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Job $name failed or was cancelled: $result" >&2
+              exit 1
+            fi
+          }
+
+          check_job python "$PYTHON_RESULT" "$require_python"
+          check_job webui "$WEBUI_RESULT" "$require_webui"
+          check_job webui-e2e "$WEBUI_E2E_RESULT" "$require_webui"

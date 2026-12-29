@@ -213,7 +213,7 @@ def _unusable_model(request: Request, error: UnusableModel) -> JSONResponse:
     message names the file and what to use instead; it holds no server data."""
 
     log.warning("%s %s: the model was not loaded: %s", request.method, request.url.path, error)
-    return ErrorResponse(status_code=422, content={"detail": f"the model was not loaded: {error}"})
+    return ErrorResponse(status_code=422, content={"detail": f"the model was not loaded: {error}", **error_fields(error.message)})
 
 
 REQUEST_422 = {"$ref": "#/components/schemas/HTTPValidationError"}

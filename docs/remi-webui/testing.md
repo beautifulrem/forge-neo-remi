@@ -11,6 +11,7 @@ tools/check.sh --list               # print step names
 tools/check.sh --strict             # fail on skipped steps (e.g. missing legacy Gradio env)
 tools/check.sh --serial             # run steps sequentially
 tools/check.sh --e2e-workers N      # override Playwright worker count
+tools/check.sh --e2e-shard I/N      # run Playwright E2E shard I of N (--shard=I/N)
 ```
 
 ## Gate Pipeline (`tools/check.sh`)
@@ -85,9 +86,10 @@ cd webui && node tools/audit/real-server.mjs --base http://127.0.0.1:7860 --out 
 
 ## CI & Remote Validation
 
-`.github/workflows/check.yml` splits `tools/check.sh --strict` into two jobs (Python + SPA, excluding local-only `legacy-ui*`) behind a path filter and a final Ubuntu `gate` job. Both `ruff:format` and `ty` (`ty:remote`, `ty:remi`) run as blocking steps inside `tools/check.sh`. For Linux CPU / NVIDIA CUDA validation via Modal, see `tools/remote/README.md` and `tools/remote/modal_validate.py`.
+`.github/workflows/check.yml` splits `tools/check.sh --strict` into three jobs (Python, SPA build/lint/unit, and a 3-shard SPA Playwright E2E matrix, excluding local-only `legacy-ui*`) behind a path filter and a final Ubuntu `gate` job (`Check gate`). Both `ruff:format` and `ty` (`ty:remote`, `ty:remi`) run as blocking steps inside `tools/check.sh`. For Linux CPU / NVIDIA CUDA validation via Modal, see `tools/remote/README.md` and `tools/remote/modal_validate.py`.
 
 ```sh
 PYTHON=/path/to/gradio-free/python tools/check.sh --only env,ruff,ty,pytest,contract,i18n:server --strict
-PYTHON=/path/to/gradio-free/python tools/check.sh --only pnpm,i18n:spa,api-docs,perf,e2e --strict
+PYTHON=/path/to/gradio-free/python tools/check.sh --only pnpm,i18n:spa,api-docs,perf --strict
+tools/check.sh --only e2e --e2e-shard 1/3 --strict  # matrix shards 1/3, 2/3, 3/3
 ```

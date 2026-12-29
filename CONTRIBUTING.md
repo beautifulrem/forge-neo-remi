@@ -33,7 +33,7 @@ tools/check.sh --only env,ruff,ty      # fast Gradio-free env, Ruff lint/format,
 tools/check.sh --only ruff,ty,pytest   # a quick subset while iterating
 ```
 
-Steps, coverage floors and the real-server smoke tests are described in [testing.md](docs/remi-webui/testing.md). CI (`.github/workflows/check.yml`) runs the same steps (including `ruff:format` and `ty`) in two jobs with `--strict`.
+Steps, coverage floors and the real-server smoke tests are described in [testing.md](docs/remi-webui/testing.md). CI (`.github/workflows/check.yml`) runs the same steps (including `ruff:format` and `ty`) across three jobs (Python, SPA build/lint/unit, and a 3-shard SPA Playwright E2E matrix) with `--strict` behind a final `Check gate`.
 
 ## License
 

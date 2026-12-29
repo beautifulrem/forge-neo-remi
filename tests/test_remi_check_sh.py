@@ -196,6 +196,34 @@ def test_the_e2e_step_keeps_the_ci_reporters(checkout: Path, tmp_path: Path, ci:
     assert record.read_text(encoding="utf-8").split() == ["exec", "playwright", "test", *reporter]
 
 
+@pytest.mark.parametrize(
+    ("ci", "cli_args", "expected"),
+    [
+        (None, ["--e2e-shard", "1/3"], ["exec", "playwright", "test", "--reporter=line", "--shard=1/3"]),
+        ("1", ["--e2e-shard", "1/3"], ["exec", "playwright", "test", "--shard=1/3"]),
+        ("1", ["--e2e-shard=2/3"], ["exec", "playwright", "test", "--shard=2/3"]),
+    ],
+)
+def test_the_e2e_step_forwards_shard_flag_without_requiring_python(checkout: Path, tmp_path: Path, ci: str | None, cli_args: list[str], expected: list[str]):
+    (checkout / "webui").mkdir()
+    record = tmp_path / "pnpm-args.txt"
+    fake_python(tmp_path / "bin" / "pnpm", record)
+    env = {key: value for key, value in os.environ.items() if key not in {"REMI_LEGACY_PYTHON", "REMI_CHECK_LOGS", "CI", "PYTHON"}}
+    env.update(REMI_CHECK_LOGS=str(checkout.parent / "logs"), PATH=f"{tmp_path / 'bin'}{os.pathsep}{env.get('PATH', '')}")
+    if ci is not None:
+        env["CI"] = ci
+    result = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "e2e", *cli_args], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert summary_row(result.stdout, "e2e")[1] == "pass"
+    assert record.read_text(encoding="utf-8").split() == expected
+
+
+def test_e2e_shard_flag_requires_a_value(checkout: Path):
+    result = run(checkout, "--e2e-shard")
+    assert result.returncode == 2
+    assert "--e2e-shard needs a value" in result.stderr
+
+
 def test_the_steps_do_not_see_commandline_args(checkout: Path, tmp_path: Path):
     """modules.paths_internal adds COMMANDLINE_ARGS to the WebUI's command line: exported by a
     shell, its --data-dir would give the test suites the owner's settings file (tests/conftest.py
@@ -486,3 +514,68 @@ def _alive(pid: int) -> bool:
     # a zombie (ended, not yet reaped by its parent) is not running
     status = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
     return bool(status.stdout.strip()) and not status.stdout.strip().startswith("Z")
+
+
+def test_ruff_and_ty_fallbacks_use_pinned_dev_versions(checkout: Path, tmp_path: Path):
+    """When $PY lacks ruff or ty, tools/check.sh uses PATH only if its version matches
+    requirements-dev.txt, and otherwise falls back to `uvx <tool>==<pinned>`."""
+
+    (checkout / "requirements-dev.txt").write_text("ruff==0.17.0\nty==1.5.0\n", encoding="utf-8")
+
+    # Fake python without -m ruff / -m ty
+    py_bin = tmp_path / "py" / "python"
+    py_bin.parent.mkdir()
+    py_bin.write_text('#!/bin/sh\nif [ "$1" = "-m" ]; then exit 1; fi\nexit 0\n', encoding="utf-8")
+    py_bin.chmod(py_bin.stat().st_mode | stat.S_IXUSR)
+
+    # 1. Missing PATH tools -> uvx ruff==0.17.0 and uvx ty==1.5.0
+    bin_uvx = tmp_path / "bin-uvx"
+    bin_uvx.mkdir()
+    record = tmp_path / "calls.txt"
+    fake_python(bin_uvx / "uvx", record)
+    base_path = "/usr/bin:/bin"
+    env = {
+        "PATH": f"{bin_uvx}{os.pathsep}{base_path}",
+        "PYTHON": str(py_bin),
+        "REMI_CHECK_LOGS": str(tmp_path / "logs-uvx"),
+    }
+    res = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "ruff:format,ty:remote"], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr
+    calls = record.read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("ruff==0.17.0 format --check ") for line in calls), calls
+    assert any(line.startswith("ty==1.5.0 check ") for line in calls), calls
+
+    # 2. Mismatched PATH tools -> ignored in favor of pinned uvx
+    bin_mismatch = tmp_path / "bin-mismatch"
+    bin_mismatch.mkdir()
+    record_mismatch = tmp_path / "calls-mismatch.txt"
+    fake_python(bin_mismatch / "uvx", record_mismatch)
+    for tool_name, wrong_ver in (("ruff", "0.14.0"), ("ty", "1.2.0")):
+        tool_bin = bin_mismatch / tool_name
+        tool_bin.write_text(f'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "{tool_name} {wrong_ver}"; exit 0; fi\necho "wrong-{tool_name} $*" >> "{record_mismatch}"\nexit 0\n', encoding="utf-8")
+        tool_bin.chmod(tool_bin.stat().st_mode | stat.S_IXUSR)
+    env["PATH"] = f"{bin_mismatch}{os.pathsep}{base_path}"
+    env["REMI_CHECK_LOGS"] = str(tmp_path / "logs-mismatch")
+    res = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "ruff:format,ty:remote"], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr
+    calls = record_mismatch.read_text(encoding="utf-8").splitlines()
+    assert not any(line.startswith("wrong-") for line in calls), calls
+    assert any(line.startswith("ruff==0.17.0 format --check ") for line in calls), calls
+    assert any(line.startswith("ty==1.5.0 check ") for line in calls), calls
+
+    # 3. Matching PATH tools -> used directly without uvx
+    bin_match = tmp_path / "bin-match"
+    bin_match.mkdir()
+    record_match = tmp_path / "calls-match.txt"
+    fake_python(bin_match / "uvx", record_match, status=1)
+    for tool_name, pin_ver in (("ruff", "0.17.0"), ("ty", "1.5.0")):
+        tool_bin = bin_match / tool_name
+        tool_bin.write_text(f'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "{tool_name} {pin_ver}"; exit 0; fi\necho "path-{tool_name} $*" >> "{record_match}"\nexit 0\n', encoding="utf-8")
+        tool_bin.chmod(tool_bin.stat().st_mode | stat.S_IXUSR)
+    env["PATH"] = f"{bin_match}{os.pathsep}{base_path}"
+    env["REMI_CHECK_LOGS"] = str(tmp_path / "logs-match")
+    res = subprocess.run(["bash", str(checkout / "tools" / "check.sh"), "--only", "ruff:format,ty:remote"], cwd=checkout, env=env, capture_output=True, text=True, timeout=120)
+    assert res.returncode == 0, res.stdout + res.stderr
+    calls = record_match.read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("path-ruff format --check ") for line in calls), calls
+    assert any(line.startswith("path-ty check ") for line in calls), calls

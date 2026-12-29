@@ -8,6 +8,7 @@
 #   tools/check.sh --strict           # a skipped step (a missing optional interpreter) fails the run
 #   tools/check.sh --serial           # one step at a time, to rule out two steps getting in each other's way
 #   tools/check.sh --e2e-workers N    # override Playwright workers (sets REMI_E2E_WORKERS)
+#   tools/check.sh --e2e-shard I/N    # run Playwright E2E shard I of N (--shard=I/N)
 #
 # Steps: a Gradio-free Python - ruff (Remi code strict, test suites, the built-in extensions'
 # scripts and libraries, the upstream-origin runtime, the whole tree for syntax errors and
@@ -33,7 +34,8 @@
 # Python: $PYTHON, else venv/ or .venv/ in the repo, else python3 - the first one with
 # requirements.txt and requirements-dev.txt (pytest, pytest-cov, pytest-xdist) installed, preferring one
 # without Gradio (env:gradio-free fails when the chosen one can import Gradio: the WebUI
-# must start without it). Ruff and ty are taken from that environment, then PATH, then `uvx`.
+# must start without it). Ruff and ty are taken from that environment, else PATH when its version
+# matches requirements-dev.txt, else `uvx <tool>==<pinned version>`.
 # COMMANDLINE_ARGS is unset for every step (modules.paths_internal would add it to the WebUI's
 # command line). Logs: $REMI_CHECK_LOGS (default a temporary directory, printed at the end). The
 # real-model smoke test is separate: tools/smoke_real.py.
@@ -57,12 +59,15 @@ LIST=0
 STRICT=0
 SERIAL=0
 E2E_WORKERS=""
+E2E_SHARD=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --strict) STRICT=1; shift ;;
     --serial) SERIAL=1; shift ;;
     --e2e-workers) [ $# -ge 2 ] || { echo "--e2e-workers needs a value (see --help)" >&2; exit 2; }; E2E_WORKERS="$2"; shift 2 ;;
     --e2e-workers=*) E2E_WORKERS="${1#*=}"; shift ;;
+    --e2e-shard) [ $# -ge 2 ] || { echo "--e2e-shard needs a value (see --help)" >&2; exit 2; }; E2E_SHARD="$2"; shift 2 ;;
+    --e2e-shard=*) E2E_SHARD="${1#*=}"; shift ;;
     --only) [ $# -ge 2 ] || { echo "--only needs a value (see --help)" >&2; exit 2; }; ONLY="$2"; shift 2 ;;
     --only=*) ONLY="${1#*=}"; shift ;;
     --skip) [ $# -ge 2 ] || { echo "--skip needs a value (see --help)" >&2; exit 2; }; SKIP="$2"; shift 2 ;;
@@ -112,22 +117,40 @@ LEGACY_DEFAULT="$(cd "$ROOT/.." && pwd)/remi-gradio-env/bin/python"
 LEGACY_PY=""
 LOGS="${REMI_CHECK_LOGS:-}"
 
+pinned_dev_version() {
+  local pkg="$1" req="$ROOT/requirements-dev.txt"
+  [ -f "$req" ] || return 1
+  awk -v pkg="$pkg" '
+    {
+      line = $0
+      sub(/[[:space:]]*#.*/, "", line)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+      if (index(line, pkg "==") == 1) {
+        print substr(line, length(pkg) + 3)
+        exit 0
+      }
+    }
+  ' "$req"
+}
+
+resolve_dev_tool() {
+  local tool="$1" out_var="$2" pin="" path_ver=""
+  pin="$(pinned_dev_version "$tool" || true)"
+  if [ -n "$PY" ] && "$PY" -m "$tool" --version >/dev/null 2>&1; then
+    eval "$out_var=(\"\$PY\" -m \"\$tool\")"
+  elif command -v "$tool" >/dev/null 2>&1 && { [ -z "$pin" ] || { path_ver="$("$tool" --version 2>/dev/null | awk '{print $2; exit}')" && [ "$path_ver" = "$pin" ]; }; }; then
+    eval "$out_var=(\"\$tool\")"
+  elif [ -n "$pin" ]; then
+    eval "$out_var=(uvx \"\${tool}==\${pin}\")"
+  else
+    eval "$out_var=(uvx \"\$tool\")"
+  fi
+}
+
 if [ "$LIST" != 1 ]; then
   PY="$(pick_python)"
-  if [ -n "$PY" ] && "$PY" -m ruff --version >/dev/null 2>&1; then
-    RUFF=("$PY" -m ruff)
-  elif command -v ruff >/dev/null 2>&1; then
-    RUFF=(ruff)
-  else
-    RUFF=(uvx ruff)
-  fi
-  if [ -n "$PY" ] && "$PY" -m ty --version >/dev/null 2>&1; then
-    TY=("$PY" -m ty)
-  elif command -v ty >/dev/null 2>&1; then
-    TY=(ty)
-  else
-    TY=(uvx ty)
-  fi
+  resolve_dev_tool ruff RUFF
+  resolve_dev_tool ty TY
 
   # The legacy ui() recorder's Gradio 4.40 interpreter (tools/legacy_ui_env.sh's default location).
   if [ -n "${REMI_LEGACY_PYTHON:-}" ]; then
@@ -403,10 +426,11 @@ step pnpm:lint pnpm_in_webui lint
 step pnpm:vitest pnpm_in_webui exec vitest run --coverage
 # Locally the line reporter keeps the log short; in CI (playwright.config.ts: any non-empty CI)
 # the config's own reporters run, which also write the HTML report the workflow uploads.
-E2E_REPORTER=()
-[ -n "${CI:-}" ] || E2E_REPORTER=(--reporter=line)
+E2E_ARGS=()
+[ -n "${CI:-}" ] || E2E_ARGS+=(--reporter=line)
+[ -z "$E2E_SHARD" ] || E2E_ARGS+=("--shard=$E2E_SHARD")
 LANE=e2e
-step e2e pnpm_in_webui exec playwright test ${E2E_REPORTER[@]+"${E2E_REPORTER[@]}"}
+step e2e pnpm_in_webui exec playwright test ${E2E_ARGS[@]+"${E2E_ARGS[@]}"}
 
 # endregion
 
