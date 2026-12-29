@@ -1,10 +1,11 @@
 import logging
 import math
+from dataclasses import replace
 
 import modules.scripts as scripts
 from backend.logging import setup_logger
 from modules import images
-from modules.processing import fix_seed, process_images
+from modules.processing import OutputImageMeta, ensure_image_meta, fix_seed, process_images
 from modules.shared import opts
 from remi import ui
 
@@ -75,17 +76,30 @@ class PromptMatrix(scripts.Script):
         p.seed = [p.seed + (i if different_seeds else 0) for i in range(len(all_prompts))]
 
         processed = process_images(p)
-        if not processed.images:
+        processed.image_meta = ensure_image_meta(processed)
+        cells = [image for image, meta in zip(processed.images, processed.image_meta, strict=True) if meta.kind == "sample"]
+        rows = 1 << ((len(prompt_matrix_parts) - 1) // 2)
+        cols = combination_count // rows
+        complete_layout = len(cells) == combination_count
+        annotatable_partial = bool(opts.save_incomplete_images) and rows * (cols - 1) < len(cells) < combination_count
+        # An interrupt between batches can leave only finished samples. The
+        # annotations still require a matching grid shape, with no masks.
+        if not cells or not (complete_layout or annotatable_partial):
             return processed
 
-        grid = images.image_grid(processed.images, p.batch_size, rows=1 << ((len(prompt_matrix_parts) - 1) // 2))
-        grid = images.draw_prompt_matrix(grid, processed.images[0].width, processed.images[0].height, prompt_matrix_parts, margin_size)
+        grid = images.image_grid(cells, p.batch_size, rows=rows)
+        grid = images.draw_prompt_matrix(grid, cells[0].width, cells[0].height, prompt_matrix_parts, margin_size)
 
+        grid_text = processed.infotexts[0] if processed.infotexts else processed.info
+        grid_meta = OutputImageMeta.composite(grid, processed.image_meta, infotext=grid_text, batch_size=p.batch_size)
+        if not complete_layout:
+            grid_meta = replace(grid_meta, complete=False)
         processed.images.insert(0, grid)
         processed.index_of_first_image = 1
-        processed.infotexts.insert(0, processed.infotexts[0])
+        processed.infotexts.insert(0, grid_text)
+        processed.image_meta.insert(0, grid_meta)
 
-        if opts.grid_save:
+        if opts.grid_save and (grid_meta.complete or opts.save_incomplete_images):
             images.save_image(processed.images[0], p.outpath_grids, "prompt_matrix", extension=opts.grid_format, prompt=original_prompt, seed=processed.seed, grid=True, p=p)
 
         return processed

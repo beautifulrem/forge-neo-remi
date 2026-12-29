@@ -349,6 +349,7 @@ class JobQueue:
         self.workers: QueueDispatch | None = None
         """out-of-process dispatch (``--worker-*``); ``None`` runs everything in-process"""
         self._current: Job | None = None
+        self._current_ctx: JobContext | None = None
         self._done_lock = threading.Lock()
         """holding the lock, generating"""
         self._begun = False
@@ -952,6 +953,8 @@ class JobQueue:
             state.interrupt()
         elif job_id in self._skips:
             self._skips.discard(job_id)
+            if self._current_ctx is not None:
+                self._current_ctx.skipped = True
             state.skip()
 
     def _on_begin(self, job_id: str) -> None:
@@ -1091,6 +1094,7 @@ class JobQueue:
                 self._external.pop(job.id, None)
                 if self._current is job:
                     self._current = None
+                    self._current_ctx = None
                 self._begun = False
                 self._interrupted.discard(job.id)
                 self._after_current.discard(job.id)
@@ -1166,6 +1170,8 @@ class JobQueue:
         self.bus.publish("job.started", job_id=job.id, seq=job.seq, tab=job.tab)
         self._changed()
         ctx = JobContext(id_task=job.id_task, user=job.user, resolve_upload=self.files.resolve_upload, on_begin=lambda: self._on_begin(job.id))
+        with self._cv:
+            self._current_ctx = ctx
         self._note_model_loading()
         warnings: list[dict[str, Any]] = []
 
@@ -1187,6 +1193,9 @@ class JobQueue:
                 return _Terminal(status=CANCELLED if cancelled else INTERRUPTED, warnings=warnings[:MAX_WARNINGS])
             return self._failure_terminal(self._error_message(error), retry=True)
         finally:
+            with self._cv:
+                if self._current_ctx is ctx:
+                    self._current_ctx = None
             self.poll()
         report = self._register(job, result or JobResult())
         outputs = report.outputs
