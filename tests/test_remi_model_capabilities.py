@@ -180,6 +180,10 @@ def test_structured_advice_anima_runtime_and_form(monkeypatch):
     ("preset", "checkpoint", "prompt", "steps", "patch"),
     [
         ("klein", "flux-2-klein-4b.safetensors", "a cat", 24, {"sampler.steps": 4, "cfg_scale": 1.0}),
+        ("klein", "klein.safetensors", "a cat", 24, None),
+        ("klein", "flux-2-klein-19b.safetensors", "a cat", 24, None),
+        ("klein", "flux-2-klein-9b-4b-merge.safetensors", "a cat", 24, None),
+        ("klein", "flux2_klein4B_fp8.safetensors", "a cat", 24, {"sampler.steps": 4, "cfg_scale": 1.0}),
         ("klein", "flux-2-klein-base-4b.safetensors", "a cat", 24, None),
         ("qwen", "qwen_image_fp8_e4m3fn.safetensors", "a cat <lora:Qwen-Image-Lightning-4steps-V2.0-bf16:1>", 24, {"sampler.steps": 4, "cfg_scale": 1.0}),
         ("qwen", "qwen_image_fp8_e4m3fn.safetensors", "a cat <lora:Qwen-Image-Lightning-8steps-V2.0-bf16:1>", 8, None),
@@ -203,6 +207,20 @@ def test_few_step_weights_offer_their_recipe(preset, checkpoint, prompt, steps, 
     form = {"core": {"cfg_scale": 1.0, "prompt": prompt, "hr_prompt": "<lora:Qwen-Image-Lightning-2steps:1>"}, "sampler": {"steps": steps}}  # Hires. fix is off
     items = derive_model_advice(preset, "txt2img", form, opts=SimpleNamespace(sd_model_checkpoint=checkpoint))
     assert [item.patch for item in items] == ([{key: {"value": value} for key, value in patch.items()}] if patch else [])
+
+
+@pytest.mark.parametrize(
+    ("checkpoint", "label", "license_name"),
+    [
+        ("FLUX.2-klein-9B.safetensors", "9B", "FLUX Non-Commercial"),
+        ("FLUX.2-9B-klein.safetensors", "9B", "FLUX Non-Commercial"),
+        ("flux2_klein4B_fp8.safetensors", "4B", "Apache-2.0"),
+    ],
+)
+def test_klein_recipe_uses_the_size_from_the_checkpoint_name(checkpoint, label, license_name):
+    form = {"core": {"cfg_scale": 4.0, "prompt": "a cat"}, "sampler": {"steps": 24}}
+    [advice] = derive_model_advice("klein", "txt2img", form, opts=SimpleNamespace(sd_model_checkpoint=checkpoint))
+    assert label in str(advice.message) and license_name in str(advice.message)
 
 
 def test_structured_advice_moss_kromoss_dmd2(monkeypatch):

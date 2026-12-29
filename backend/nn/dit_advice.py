@@ -737,6 +737,9 @@ class FewStepRecipe:
     lora: bool = False  # a LoRA of this name is few-step weights too, not a style for them
 
 
+_KLEIN_TOKEN = re.compile(r"(?<![a-z])klein(?![a-z])", re.IGNORECASE)
+_KLEIN_SIZE_PATTERN = r"(?<![a-z0-9])(?:klein)?({})b(?![a-z0-9])"
+_KLEIN_SIZE = re.compile(_KLEIN_SIZE_PATTERN.format("[0-9]+"), re.IGNORECASE)
 _NAMED_STEPS_RE = re.compile(r"(?<![0-9])([1-9][0-9]?)[-_ ]?steps?(?![a-z])", re.IGNORECASE)
 
 
@@ -749,8 +752,8 @@ _ZIMAGE_TURBO = FewStepRecipe("Z-Image Turbo", TURBO_NAME_RE, SAMPLING["turbo"][
 # By DiT family (or preset, for a family without a capability); the first matching recipe counts.
 FEW_STEP_RECIPES: dict[str, tuple[FewStepRecipe, ...]] = {
     "flux2": (
-        FewStepRecipe("FLUX.2 klein 9B", re.compile(r"^(?!.*base).*klein.*9b", re.IGNORECASE), 4, "FLUX Non-Commercial"),
-        FewStepRecipe("FLUX.2 klein 4B", re.compile(r"^(?!.*base).*klein", re.IGNORECASE), 4, "Apache-2.0"),
+        FewStepRecipe("FLUX.2 klein 9B", re.compile(_KLEIN_SIZE_PATTERN.format("9"), re.IGNORECASE), 4, "FLUX Non-Commercial"),
+        FewStepRecipe("FLUX.2 klein 4B", re.compile(_KLEIN_SIZE_PATTERN.format("4"), re.IGNORECASE), 4, "Apache-2.0"),
     ),
     "qwen": (FewStepRecipe("Qwen-Image Lightning", _name_re("qwen.*lightning"), 8, "Apache-2.0", lora=True),),
     "wan": (FewStepRecipe("Wan LightX2V", _name_re("lightx2v|wan.*lightning"), 4, "Apache-2.0", (("distilled_cfg_scale", 5.0),), lora=True),),
@@ -764,6 +767,9 @@ def _few_step_advice(dit_key: str, state: Mapping[str, Any]) -> list[AdviceItem]
     """The recipe of the distilled weights a form uses, when its steps or CFG are the undistilled model's."""
 
     ckpt_name = os.path.basename(state["ckpt_name"])
+    # The 4B and 9B licenses differ. Require an unambiguous size in either order.
+    if dit_key == "flux2" and ("base" in ckpt_name.lower() or not _KLEIN_TOKEN.search(ckpt_name) or len(set(_KLEIN_SIZE.findall(ckpt_name))) != 1):
+        return []
     if dit_key == "zimage" and variant_from_name(ckpt_name) in REFERENCE_VARIANTS:
         return []  # the Turbo distillation is for Base weights
     recipes = FEW_STEP_RECIPES.get(dit_key, ())
