@@ -180,19 +180,24 @@ export function interruptExtras() {
     if (id === running) {
       let gone = false
       const ok = await runJobControl(
-        () =>
-          api.jobs.interrupt(id).catch((error: unknown) => {
+        async () => {
+          let job: Job
+          try {
+            job = await api.jobs.interrupt(id)
+          } catch (error) {
             if (error instanceof ApiError && error.status === 404) gone = true
             throw error
-          }),
+          }
+          // A disconnected socket may have missed the terminal event before this request.
+          if (job?.status && job.status !== "running" && job.status !== "queued") finishExtrasFromJob(id, job)
+          else awaitingTerminal = true
+        },
         t("Could not interrupt"),
       )
       if (!ok) failed = true
       else if (gone) {
         if (useProgress.getState().running?.jobId === id) useProgress.getState().syncRunning(null)
         removeTrackedExtras(id, op)
-      } else {
-        awaitingTerminal = true
       }
     } else {
       let gone = false

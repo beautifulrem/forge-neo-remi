@@ -190,6 +190,21 @@ describe("extras runs", () => {
     expect(useExtrasRuns.getState().interrupting).toBe(false)
   })
 
+  it("settles a terminal interrupt response when the socket missed the completion", async () => {
+    const calls = mockFetch(() => [200, { id: "a", status: "interrupted", outputs: [{ id: "out", kind: "image" }], infotext: "partial" }])
+    useExtrasRuns.setState({ jobs: ["a"], sources: { a: "original" } })
+    useProgress.setState({ running: { jobId: "a", step: 1, steps: 3 } })
+    interruptExtras()
+    await vi.waitFor(() => expect(useExtrasRuns.getState().interrupting).toBe(false))
+    expect(calls.map((call) => call.path)).toEqual(["/jobs/a/interrupt"])
+    expect(useProgress.getState().running).toBeNull()
+    expect(useExtrasRuns.getState()).toMatchObject({
+      jobs: [],
+      sources: {},
+      results: [{ jobId: "a", source: "original", info: "partial", outputs: [{ id: "out", kind: "image" }] }],
+    })
+  })
+
   it("records partial Extras results with source when GET after DELETE returns a terminal job", async () => {
     const { api } = await import("@/api/endpoints")
     vi.spyOn(api.jobs, "remove").mockResolvedValue(undefined)

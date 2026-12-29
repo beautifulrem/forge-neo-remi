@@ -115,6 +115,31 @@ describe("run machine", () => {
       expect(state).toMatchObject({ jobs: [], pending: 0, dropPending: 0 })
     })
 
+    it.each([1100, 1600])("keeps a new press at %i when it answers before the interrupted one", (at) => {
+      const { state, effects } = run([
+        { type: "generate", key: "old", at: 1000 },
+        { type: "interrupt" },
+        { type: "generate", key: "new", at },
+        { type: "submitted", key: "new", jobIds: ["b"] },
+        { type: "submitted", key: "old", jobIds: ["a"] },
+      ])
+      expect(keyOf(effects)).toEqual(["old", "new"])
+      expect(effects.filter((e) => e.type === "cancel")).toEqual([{ type: "cancel", jobId: "a" }])
+      expect(state).toMatchObject({ jobs: ["b"], pending: 0, dropPending: 0, presses: [] })
+    })
+
+    it("a rejected new press does not use up an older press's cancellation", () => {
+      const { state, effects } = run([
+        { type: "generate", key: "old", at: 1000 },
+        { type: "interrupt" },
+        { type: "generate", key: "new", at: 1600, runs: 3 },
+        { type: "rejected", key: "new" },
+        { type: "submitted", key: "old", jobIds: ["a"] },
+      ])
+      expect(effects.filter((e) => e.type === "cancel")).toEqual([{ type: "cancel", jobId: "a" }])
+      expect(state).toMatchObject({ jobs: [], pending: 0, dropPending: 0, repeatLeft: 0 })
+    })
+
     it("a rejected first request leaves the second, same-key one to answer", () => {
       const { state } = run([
         { type: "generate", key: "k1", at: 1000 },

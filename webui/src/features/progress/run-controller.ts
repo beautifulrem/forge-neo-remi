@@ -100,7 +100,7 @@ export function dispatchRun(tab: GenerateTab, event: RunEvent) {
   if (event.type === "interrupt" || (event.type === "shortcut" && Boolean(before.running))) {
     reportCancel = newCancelBudget()
     cancelBudgets.set(tab, reportCancel)
-  } else if (event.type === "submitted" && before.dropPending > 0) {
+  } else if (event.type === "submitted" && after.dropPending < before.dropPending) {
     reportCancel = cancelBudgets.get(tab) ?? newCancelBudget()
   } else {
     reportCancel = newCancelBudget()
@@ -110,15 +110,34 @@ export function dispatchRun(tab: GenerateTab, event: RunEvent) {
   for (const effect of effects) {
     if (effect.type === "cancel") continue
     if (effect.type === "interrupt" && cancels.length > 0) {
-      void Promise.all(cancels).then(() => perform(tab, effect, reportCancel))
+      void waitForCancels(cancels).then(() => {
+        const run = useRuns.getState().runs[tab]
+        if (run.interrupting && run.running === effect.jobId && run.interruptAttempt === effect.attempt) return perform(tab, effect, reportCancel)
+      })
     } else void perform(tab, effect, reportCancel)
+  }
+}
+
+/** Give queued DELETEs a head start, but a stalled request must not block the worker interrupt. */
+async function waitForCancels(cancels: Promise<void>[]) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, 2000)
+  })
+  try {
+    await Promise.race([Promise.all(cancels), timeout])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
 async function perform(tab: GenerateTab, effect: RunEffect, reportCancel: () => boolean): Promise<void> {
   switch (effect.type) {
-    case "submit":
-      return submit(tab, effect.key ?? idempotencyKey(), effect.upscale)
+    case "submit": {
+      const key = effect.key ?? idempotencyKey()
+      if (effect.key === undefined) dispatchRun(tab, { type: "submit-key", key })
+      return submit(tab, key, effect.upscale)
+    }
     case "interrupt":
       await runJobControl(() => api.jobs.interrupt(effect.jobId), t("Could not interrupt"), {
         onError: () => dispatchRun(tab, { type: "interrupt-failed", jobId: effect.jobId, attempt: effect.attempt }),

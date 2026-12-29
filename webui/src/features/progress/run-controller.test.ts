@@ -347,6 +347,43 @@ describe("run controller", () => {
     expect(errorToast).toHaveBeenCalledTimes(1)
   })
 
+  it("keeps a new upscale that answers before an interrupted shortcut submit", async () => {
+    let answer!: (job: JobCreated) => void
+    const create = vi.spyOn(api.jobs, "create").mockReturnValueOnce(new Promise((resolve) => (answer = resolve))).mockResolvedValueOnce(created("upscale"))
+    const remove = vi.spyOn(api.jobs, "remove").mockResolvedValue(undefined)
+    dispatchRun("txt2img", { type: "shortcut" })
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    dispatchRun("txt2img", { type: "interrupt" })
+    upscaleResult({ fileId: "out-1", key: "source:0" })
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.pending).toBe(1))
+    answer(created("old"))
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.pending).toBe(0))
+    expect(remove.mock.calls).toEqual([["old"]])
+    expect(useRuns.getState().runs.txt2img.jobs).toEqual(["upscale"])
+  })
+
+  it("bounds the wait for a stalled DELETE and never sends the interrupt twice", async () => {
+    vi.useFakeTimers()
+    try {
+      dispatchRun("txt2img", { type: "submitted", jobIds: ["r", "q"] })
+      dispatchRun("txt2img", { type: "started", jobId: "r" })
+      let finish!: (value: undefined) => void
+      vi.spyOn(api.jobs, "remove").mockReturnValue(new Promise<undefined>((resolve) => (finish = resolve)))
+      const interrupt = vi.spyOn(api.jobs, "interrupt").mockResolvedValue(jobOf("r", "running"))
+      dispatchRun("txt2img", { type: "interrupt" })
+      expect(interrupt).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(interrupt).toHaveBeenCalledWith("r")
+      expect(useRuns.getState().runs.txt2img.cancelling).toEqual(["q"])
+      finish(undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useRuns.getState().runs.txt2img.cancelling).toEqual([])
+      expect(interrupt).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("awaits queued job cancellations (resolved or rejected) before interrupting the running job", async () => {
     const send = await socket()
     dispatchRun("txt2img", { type: "submitted", jobIds: ["r1", "q1", "q2"] })
@@ -369,8 +406,8 @@ describe("run controller", () => {
 
     // First cancel resolves; interrupt must still wait for the second cancel.
     deferred.get("q1")!.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    await vi.waitFor(() => expect(useRuns.getState().runs.txt2img.cancelling).toEqual(["q2"]))
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(interrupt).not.toHaveBeenCalled()
 
     // Second cancel rejects with HTTP 404 (benign); interrupt runs once all cancels settle without toast or rollback.
@@ -393,7 +430,8 @@ describe("run controller", () => {
     send({ type: "job.started", job_id: "q", seq: 2 })
     send({ type: "job.completed", job_id: "q", seq: 2, status: "completed", outputs: [] })
     reject(new ApiError(500, "late response"))
-    await vi.waitFor(() => expect(interrupt).toHaveBeenCalledWith("r"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(interrupt).not.toHaveBeenCalled()
     expect(phaseOf(useRuns.getState().runs.txt2img)).toBe("idle")
     expect(sessionStorage.getItem(persistKey("txt2img"))).toBeNull()
     expect(errorToast).not.toHaveBeenCalled()

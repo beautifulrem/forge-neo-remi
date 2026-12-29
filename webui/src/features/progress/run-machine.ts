@@ -41,15 +41,15 @@ export type RunState = {
   restart: boolean
   /** In-flight submits to cancel when they answer (interrupted while they were pending). */
   dropPending: number
-  /** Generate presses with requests in flight, the newest last: a press soon after the newest reuses its key. */
+  /** Submits in flight, newest last. Only timed Generate presses can share a key. */
   presses: readonly Press[]
 }
 
 /**
- * A Generate press: its submit's `Idempotency-Key`, when it was pressed, its requests in flight
- * (2 for a double click) and whether one of them answered with its jobs.
+ * A submit's `Idempotency-Key`, press time (Generate only), requests in flight (2 for a
+ * double click), whether one answered with jobs, and whether Interrupt targeted this key.
  */
-export type Press = { key: string; at: number; requests: number; answered: boolean }
+export type Press = { key: string; at?: number; requests: number; answered: boolean; drop?: boolean }
 
 /** A second Generate press this soon (ms) after a pending one is a double click, not another job. */
 export const DOUBLE_PRESS_MS = 400
@@ -63,6 +63,8 @@ export type RunEvent =
    */
   | { type: "generate"; runs?: number; key?: string; at?: number }
   | { type: "shortcut" }
+  /** Bind the controller's fresh key to a loop, shortcut or upscale already counted in pending. */
+  | { type: "submit-key"; key: string }
   /** A `POST /jobs` answer: the jobs it queued (several with `repeat`); `key` is the one it was sent with. */
   | { type: "submitted"; jobIds: readonly string[]; key?: string }
   | { type: "rejected"; key?: string }
@@ -139,7 +141,7 @@ function submit(s: RunState): Result {
 function press(s: RunState, key: string | undefined, at: number | undefined): Result {
   if (key === undefined || at === undefined) return submit(s)
   const last = s.presses.at(-1)
-  if (last && !last.answered && at - last.at >= 0 && at - last.at < DOUBLE_PRESS_MS) {
+  if (last?.at !== undefined && !last.answered && !last.drop && at - last.at >= 0 && at - last.at < DOUBLE_PRESS_MS) {
     const presses = [...s.presses.slice(0, -1), { ...last, requests: last.requests + 1 }]
     return [{ ...s, presses }, [{ type: "submit", key: last.key }]]
   }
@@ -151,15 +153,15 @@ function press(s: RunState, key: string | undefined, at: number | undefined): Re
  * flight. `first`: the answer settles the press (its first with jobs, or the last of a refused
  * press); any other answer only counts down its requests.
  */
-function answer(s: RunState, key: string | undefined, ok: boolean): { presses: readonly Press[]; first: boolean } {
+function answer(s: RunState, key: string | undefined, ok: boolean): { presses: readonly Press[]; first: boolean; drop: boolean } {
   const index = key === undefined ? -1 : s.presses.findIndex((p) => p.key === key)
-  if (index < 0) return { presses: s.presses, first: true } // a submit of its own (loops, upscale) or no key
+  if (index < 0) return { presses: s.presses, first: true, drop: key === undefined && s.dropPending > 0 }
   const p = s.presses[index]!
   const requests = p.requests - 1
   const first = !p.answered && (ok || requests === 0)
   const rest = s.presses.filter((_, i) => i !== index)
   const presses = requests > 0 ? [...rest.slice(0, index), { ...p, requests, answered: p.answered || ok }, ...rest.slice(index)] : rest
-  return { presses, first }
+  return { presses, first, drop: !!p.drop }
 }
 
 function dropCancelling(s: RunState, jobId: string): Pick<RunState, "cancelling" | "cancelOrder"> {
@@ -206,6 +208,7 @@ function interrupt(s: RunState): Result {
       repeatLeft: 0,
       restart: false,
       dropPending: s.pending,
+      presses: s.presses.map((p) => (p.answered ? p : { ...p, drop: true })),
     },
     effects,
   ]
@@ -234,12 +237,14 @@ export function reduce(s: RunState, event: RunEvent, options: RunOptions): Resul
       const [next, effects] = interrupt(s)
       return [{ ...next, restart: !options.interruptOnly }, effects]
     }
+    case "submit-key":
+      return [{ ...s, presses: [...s.presses, { key: event.key, requests: 1, answered: false }] }, []]
     case "submitted": {
-      const { presses, first } = answer(s, event.key, true)
+      const { presses, first, drop } = answer(s, event.key, true)
       // the other request of a double click: the same jobs, already taken (and maybe ended) with the first answer
       if (!first) return [{ ...s, presses }, []]
       const pending = Math.max(0, s.pending - 1)
-      if (s.dropPending > 0) {
+      if (drop) {
         const effects = event.jobIds.map<RunEffect>((jobId) => ({ type: "cancel", jobId }))
         const addedCancelling = event.jobIds.filter((id) => !s.cancelling.includes(id))
         const cancelling = addedCancelling.length > 0 ? [...s.cancelling, ...addedCancelling] : s.cancelling
@@ -251,11 +256,11 @@ export function reduce(s: RunState, event: RunEvent, options: RunOptions): Resul
       return [{ ...s, pending, presses, jobs: added.length > 0 ? [...s.jobs, ...added] : s.jobs }, []]
     }
     case "rejected": {
-      const { presses, first } = answer(s, event.key, false)
+      const { presses, first, drop } = answer(s, event.key, false)
       // the press's other request may still queue its job
       if (!first) return [{ ...s, presses }, []]
-      const next = { ...s, presses, pending: Math.max(0, s.pending - 1), dropPending: Math.max(0, s.dropPending - 1) }
-      if (s.dropPending > 0) return settle(next)
+      const next = { ...s, presses, pending: Math.max(0, s.pending - 1) }
+      if (drop) return settle({ ...next, dropPending: s.dropPending - 1 })
       return [{ ...next, forever: false, repeatLeft: 0, restart: false }, []]
     }
     case "started":
