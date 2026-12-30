@@ -644,3 +644,222 @@ def test_bench_models_draw_keeps_missing_int8_backend_distinct_from_unsupported(
     assert "int8:unsupported" not in table
     assert "Warning: int8_legacy has no recorded INT8 backend." in table
     assert "fell back to full precision" not in table
+
+
+def _make_rowwise_weight(out_features: int, in_features: int, dtype: torch.dtype = torch.bfloat16, *, transposed: bool = False):
+    raw = torch.randn(out_features, in_features, dtype=dtype)
+    qdata, params = quant_ops.RowWiseFP8E4M3Layout.quantize(raw)
+    if transposed:
+        params = quant_ops.RowWiseFP8LayoutBase.Params(
+            scale=params.scale,
+            orig_dtype=params.orig_dtype,
+            orig_shape=(in_features, out_features),
+            transposed=True,
+        )
+    return quant_ops.QuantizedTensor(qdata, "RowWiseFP8E4M3Layout", params)
+
+
+def test_rowwise_fp8_fallback_reason_counters_and_reset(monkeypatch):
+    quant_ops.reset_fp8_telemetry(execution_mode="native_fp8")
+    start_telemetry = quant_ops.get_fp8_telemetry()
+    start_total = start_telemetry["rowwise_fallback_total"]
+    start_reasons_total = dict(start_telemetry["rowwise_fallback_reasons_total"])
+
+    assert start_telemetry["rowwise_fallback_count"] == 0
+    assert start_telemetry["rowwise_fallback_reasons"] == {
+        "transposed": 0,
+        "precondition": 0,
+        "alignment": 0,
+        "exception": 0,
+    }
+
+    # 1. Transposed fallback
+    w_t = _make_rowwise_weight(16, 16, transposed=True)
+    x_16 = torch.randn(16, 16, dtype=torch.bfloat16)
+    quant_ops._rowwise_fp8_linear(x_16, w_t)
+
+    # 2. Precondition fallback (_can_use_rowwise_scaled_mm returns False on CPU)
+    w_16 = _make_rowwise_weight(16, 16)
+    monkeypatch.setattr(quant_ops, "_can_use_rowwise_scaled_mm", lambda *_args: False)
+    quant_ops._rowwise_fp8_linear(x_16, w_16)
+
+    # 3. Alignment fallbacks: m == 0 and unaligned m, k, n
+    monkeypatch.setattr(quant_ops, "_can_use_rowwise_scaled_mm", lambda *_args: True)
+    quant_ops._rowwise_fp8_linear(torch.empty(0, 16, dtype=torch.bfloat16), w_16)
+    quant_ops._rowwise_fp8_linear(torch.randn(10, 16, dtype=torch.bfloat16), w_16)
+    w_unaligned_k = _make_rowwise_weight(16, 20)
+    quant_ops._rowwise_fp8_linear(torch.randn(16, 20, dtype=torch.bfloat16), w_unaligned_k)
+    w_unaligned_n = _make_rowwise_weight(20, 16)
+    quant_ops._rowwise_fp8_linear(x_16, w_unaligned_n)
+
+    # 4. Exception fallback
+    monkeypatch.setattr(quant_ops, "ScalingType", SimpleNamespace(RowWise="rowwise"))
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("kernel unsupported")
+
+    monkeypatch.setattr(torch.nn.functional, "scaled_mm", _boom, raising=False)
+    quant_ops._rowwise_fp8_linear(x_16, w_16)
+
+    telemetry = quant_ops.get_fp8_telemetry()
+    assert telemetry["rowwise_fallback_count"] == 7
+    assert telemetry["rowwise_fallback_total"] == start_total + 7
+    assert telemetry["rowwise_fallback_reasons"] == {
+        "transposed": 1,
+        "precondition": 1,
+        "alignment": 4,
+        "exception": 1,
+    }
+    assert telemetry["rowwise_fallback_reasons_total"] == {
+        "transposed": start_reasons_total["transposed"] + 1,
+        "precondition": start_reasons_total["precondition"] + 1,
+        "alignment": start_reasons_total["alignment"] + 4,
+        "exception": start_reasons_total["exception"] + 1,
+    }
+
+    # Resetting clears per-load reason counts while preserving monotonic totals
+    quant_ops.reset_fp8_telemetry(execution_mode="native_fp8")
+    after_reset = quant_ops.get_fp8_telemetry()
+    assert after_reset["rowwise_fallback_count"] == 0
+    assert after_reset["rowwise_fallback_total"] == start_total + 7
+    assert after_reset["rowwise_fallback_reasons"] == {
+        "transposed": 0,
+        "precondition": 0,
+        "alignment": 0,
+        "exception": 0,
+    }
+    assert after_reset["rowwise_fallback_reasons_total"] == telemetry["rowwise_fallback_reasons_total"]
+
+
+@pytest.mark.parametrize(
+    ("cap", "scaled_mm_v2", "expected_mode", "expect_warning"),
+    [
+        (None, True, "native_fp8", False),
+        (None, False, "fp8_dequant_fallback", True),
+        (SimpleNamespace(engine_label="Z-Image", fp8_rowwise=True), True, "native_fp8", False),
+        (SimpleNamespace(engine_label="Z-Image", fp8_rowwise=True), False, "fp8_dequant_fallback", True),
+        (SimpleNamespace(engine_label="Anima", fp8_rowwise=False), False, "native_fp8", False),
+    ],
+)
+def test_scaled_fp8_load_checks_has_scaled_mm_v2(monkeypatch, caplog, cap, scaled_mm_v2, expected_mode, expect_warning):
+    monkeypatch.setattr(backend_args, "fast_fp8", True)
+    monkeypatch.setattr(memory_management, "should_use_bf16", lambda _device=None: True)
+    monkeypatch.setattr(memory_management, "supports_cast", lambda _device, _dtype: True)
+    monkeypatch.setattr(memory_management, "supports_fp8_compute", lambda _device=None: True)
+    monkeypatch.setattr(anima_quant, "capability_for_state_dict", lambda _sd: cap)
+    monkeypatch.setattr(anima_quant, "scale_fp8_state_dict", lambda _sd, **_kw: 4)
+    monkeypatch.setattr(quant_ops, "has_scaled_mm_v2", lambda: scaled_mm_v2)
+    quant_ops.reset_fp8_telemetry(execution_mode=None)
+
+    with caplog.at_level(logging.WARNING, logger="loader"):
+        anima_quant.quantize_on_load({}, anima_quant.ANIMA_QUANT_SCALED_FP8, torch.device("cpu"))
+
+    telemetry = quant_ops.get_fp8_telemetry()
+    assert telemetry["fp8_mode"] == expected_mode
+    assert telemetry["rowwise_fallback_count"] == 0
+    if expect_warning:
+        assert len(caplog.records) == 1
+        msg = caplog.records[0].getMessage()
+        assert "has_scaled_mm_v2()" in msg
+        assert "fp8_dequant_fallback" in msg
+    else:
+        assert caplog.records == []
+
+
+def test_rowwise_fp8_cached_scale_t_reuse_and_lifecycle(monkeypatch):
+    quant_ops.reset_fp8_telemetry(execution_mode="native_fp8")
+    monkeypatch.setattr(quant_ops, "_can_use_rowwise_scaled_mm", lambda *_args: True)
+    monkeypatch.setattr(quant_ops, "ScalingType", SimpleNamespace(RowWise="rowwise"))
+
+    seen_scales: list[torch.Tensor] = []
+
+    def fake_scaled_mm(x_q, w_t, *, scale_a, scale_recipe_a, scale_b, scale_recipe_b, bias, output_dtype, use_fast_accum):
+        seen_scales.append(scale_b)
+        return torch.zeros((x_q.shape[0], w_t.shape[1]), dtype=output_dtype)
+
+    monkeypatch.setattr(torch.nn.functional, "scaled_mm", fake_scaled_mm, raising=False)
+
+    w = _make_rowwise_weight(16, 32)
+    cached_scale_t = w._params.get_scale_t(w._qdata.device)
+    assert cached_scale_t.dtype == torch.float32
+    assert cached_scale_t.shape == (1, 16)
+
+    x = torch.randn(16, 32, dtype=torch.bfloat16)
+    quant_ops._rowwise_fp8_linear(x, w)
+    quant_ops._rowwise_fp8_linear(x, w)
+
+    assert len(seen_scales) == 2
+    assert seen_scales[0] is cached_scale_t
+    assert seen_scales[1] is cached_scale_t
+    assert quant_ops.get_rowwise_fp8_fallback_count() == 0
+
+    # clone() and copy_from() keep _scale_t valid and synchronized
+    cloned = w._params.clone()
+    assert cloned.get_scale_t(w._qdata.device) is not cached_scale_t
+    assert torch.equal(cloned.get_scale_t(w._qdata.device), cached_scale_t)
+
+    new_scale = torch.full_like(w._params.scale, 2.5)
+    src_params = quant_ops.RowWiseFP8LayoutBase.Params(scale=new_scale, orig_dtype=w._params.orig_dtype, orig_shape=w._params.orig_shape)
+    cloned.copy_from(src_params)
+    assert torch.equal(cloned.get_scale_t(w._qdata.device), new_scale.t())
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32])
+def test_rowwise_activation_quantization_does_not_mutate_input(dtype):
+    torch.manual_seed(0)
+    x = torch.randn(32, 64, dtype=dtype)
+    x_orig = x.clone()
+
+    x_q, scale_a = quant_ops._quantize_activations_rowwise_fp8(x, torch.float8_e4m3fn)
+
+    assert torch.equal(x, x_orig)
+    assert x_q.dtype == torch.float8_e4m3fn
+    assert x_q.is_contiguous()
+    assert scale_a.dtype == torch.float32
+    assert scale_a.shape == (32, 1)
+
+    fmax = torch.finfo(torch.float8_e4m3fn).max
+    ref_scale = x_orig.abs().amax(dim=-1, keepdim=True).to(dtype=torch.float32).clamp_min(1e-12) / fmax
+    ref_q = (x_orig.to(dtype=torch.float32) / ref_scale).clamp(-fmax, fmax).to(dtype=torch.float8_e4m3fn)
+    assert torch.allclose(scale_a, ref_scale, rtol=1e-6, atol=1e-7)
+    assert torch.allclose(x_q.float(), ref_q.float(), rtol=1e-2, atol=1e-2)
+
+
+@pytest.mark.parametrize("dtype,rtol,atol", [(torch.bfloat16, 2e-2, 2e-2), (torch.float16, 5e-3, 5e-3)])
+@pytest.mark.parametrize("transposed", [False, True])
+def test_rowwise_fp8_dequantize_and_fallback_numerical_parity(monkeypatch, dtype, rtol, atol, transposed):
+    torch.manual_seed(42)
+    raw = torch.randn(32, 64, dtype=dtype)
+    qdata, params = quant_ops.RowWiseFP8E4M3Layout.quantize(raw)
+    if transposed:
+        params = quant_ops.RowWiseFP8LayoutBase.Params(
+            scale=params.scale,
+            orig_dtype=params.orig_dtype,
+            orig_shape=(64, 32),
+            transposed=True,
+        )
+
+    # Reference FP32 dequantization
+    ref_deq = qdata.to(dtype=torch.float32) * params.scale.to(device=qdata.device, dtype=torch.float32)
+    if transposed:
+        ref_deq = ref_deq.t()
+    ref_deq = ref_deq.to(dtype=dtype)
+
+    actual_deq = quant_ops.RowWiseFP8E4M3Layout.dequantize(qdata, params)
+    assert actual_deq.dtype == dtype
+    assert actual_deq.shape == ref_deq.shape
+    assert torch.allclose(actual_deq, ref_deq, rtol=rtol, atol=atol)
+
+    if not transposed:
+        # Compare _rowwise_fp8_linear fallback output against FP32-dequantized linear reference
+        monkeypatch.setattr(quant_ops, "_can_use_rowwise_scaled_mm", lambda *_args: False)
+        weight = quant_ops.QuantizedTensor(qdata, "RowWiseFP8E4M3Layout", params)
+        in_features = ref_deq.shape[1]
+        out_features = ref_deq.shape[0]
+        x = torch.randn(16, in_features, dtype=dtype) / (in_features**0.5)
+        bias = torch.randn(out_features, dtype=dtype)
+
+        actual_out = quant_ops._rowwise_fp8_linear(x, weight, bias)
+        ref_out = torch.nn.functional.linear(x, ref_deq, bias)
+        assert actual_out.dtype == dtype
+        assert torch.allclose(actual_out, ref_out, rtol=rtol, atol=atol)
