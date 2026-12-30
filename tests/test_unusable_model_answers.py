@@ -162,6 +162,43 @@ def _loader_refusal(monkeypatch, tmp_path, kind: str):
         with pytest.raises(loader.UnsupportedModelError) as exc:
             loader.refuse_unsupported_diffusers_dir(str(root))
         return exc.value
+    if kind == "newbie-image-dir":
+        root = tmp_path / "NewBie-Image-Sharded"
+        root.mkdir(parents=True)
+        (root / "diffusion_pytorch_model.safetensors.index.json").write_text(
+            json.dumps({"weight_map": {"clip_text_pooled_proj.0.weight": "diffusion_pytorch_model-00001-of-00002.safetensors"}}),
+            encoding="utf-8",
+        )
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader.refuse_unsupported_diffusers_dir(str(root))
+        return exc.value
+    if kind == "qwen-image-layered-pipeline":
+        root = tmp_path / "Qwen-Image-Layered"
+        root.mkdir(parents=True)
+        (root / "model_index.json").write_text(json.dumps({"_class_name": "QwenImageLayeredPipeline"}), encoding="utf-8")
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader.refuse_unsupported_diffusers_dir(str(root))
+        return exc.value
+    if kind == "qwen-image-layered-standalone":
+        root = tmp_path / "Qwen-Image-Layered-Transformer"
+        root.mkdir(parents=True)
+        (root / "config.json").write_text(
+            json.dumps({"_class_name": "QwenImageTransformer2DModel", "joint_attention_dim": 3584, "use_layer3d_rope": True}),
+            encoding="utf-8",
+        )
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader.refuse_unsupported_diffusers_dir(str(root))
+        return exc.value
+    if kind == "mage-flow-dir":
+        root = tmp_path / "Mage-Flow"
+        root.mkdir(parents=True)
+        (root / "config.json").write_text(
+            json.dumps({"_class_name": "QwenImageTransformer2DModel", "joint_attention_dim": 2560}),
+            encoding="utf-8",
+        )
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader.refuse_unsupported_diffusers_dir(str(root))
+        return exc.value
     if kind == "newbie-image":
         sd = {
             "model.diffusion_model.cap_embedder.0.weight": torch.empty(1, device="meta"),
@@ -210,6 +247,10 @@ def test_unusable_model_preserves_sentence_and_defaults_for_plain_str():
         ("ming-image", {"name": "ming_image_0.2_design_bf16.safetensors", "model": "Ming-Image"}),
         ("ming-image-dir", {"name": "Ming-Image-0.2-Design", "model": "Ming-Image"}),
         ("newbie-image", {"name": "newbie.safetensors", "model": "NewBie-Image"}),
+        ("newbie-image-dir", {"name": "NewBie-Image-Sharded", "model": "NewBie-Image"}),
+        ("qwen-image-layered-pipeline", {"name": "Qwen-Image-Layered", "model": "Qwen-Image-Layered"}),
+        ("qwen-image-layered-standalone", {"name": "Qwen-Image-Layered-Transformer", "model": "Qwen-Image-Layered"}),
+        ("mage-flow-dir", {"name": "Mage-Flow", "model": "Mage-Flow"}),
         ("svdq-no-package", {"name": "svdq-int4_r32-z-image-turbo.safetensors", "hint": "relaunch with --nunchaku"}),
         ("svdq-no-gpu", {"name": "svdq-int4_r32-z-image-turbo.safetensors"}),
         ("svdq-fp4-gpu", {"name": "svdq-fp4_r32-z-image-turbo.safetensors", "gpu": "NVIDIA L4"}),

@@ -34,6 +34,8 @@ EDIT_PIPELINE_CLASSES = ("QwenImageEditPipeline", "QwenImageEditPlusPipeline")
 TIMESTEP_ZERO_MARKER = "__index_timestep_zero__"
 """ComfyUI's marker key of Qwen-Image-Edit-2511 (``backend.nn.qwen.TIMESTEP_ZERO_MARKER``)"""
 _LAYERED_KEYS = ("use_layer3d_rope", "use_additional_t_cond")
+_LAYERED_PIPELINE_CLASSES = ("QwenImageLayeredPipeline",)
+_UNSUPPORTED_TEXT_WIDTHS = {2560: "Mage-Flow"}
 
 qwen_image_diffusers_primary_file = diffusers_primary_file
 
@@ -48,8 +50,19 @@ def pipeline_class(path: os.PathLike | str) -> str | None:
     return None
 
 
+def _unsupported_qwen_image_transformer_config(cfg: dict | None) -> str | None:
+    if not cfg or cfg.get("_class_name") != TRANSFORMER_CLASS:
+        return None
+    if any(cfg.get(key) for key in _LAYERED_KEYS):
+        return "Qwen-Image-Layered"
+    width = cfg.get("joint_attention_dim")
+    if isinstance(width, int) and not isinstance(width, bool):
+        return _UNSUPPORTED_TEXT_WIDTHS.get(width)
+    return None
+
+
 def _is_qwen_image_transformer_config(cfg: dict | None) -> bool:
-    return bool(cfg) and cfg.get("_class_name") == TRANSFORMER_CLASS and not any(cfg.get(key) for key in _LAYERED_KEYS)
+    return bool(cfg) and cfg.get("_class_name") == TRANSFORMER_CLASS and _unsupported_qwen_image_transformer_config(cfg) is None
 
 
 def is_qwen_image_diffusers_dir(path: os.PathLike | str) -> bool:
@@ -73,6 +86,27 @@ def is_sharded_qwen_image_transformer_dir(path: os.PathLike | str) -> bool:
 
 def is_qwen_image_checkpoint_dir(path: os.PathLike | str) -> bool:
     return is_qwen_image_diffusers_dir(path) or is_sharded_qwen_image_transformer_dir(path)
+
+
+def unsupported_qwen_image_dir_name(path: os.PathLike | str) -> str | None:
+    """Return ``"Qwen-Image-Layered"`` or ``"Mage-Flow"`` when ``path`` matches an
+    unsupported Qwen-Image Diffusers pipeline or standalone transformer folder."""
+
+    root = os.fspath(path)
+    if not os.path.isdir(root):
+        return None
+    if pipeline_class(root) in _LAYERED_PIPELINE_CLASSES:
+        return "Qwen-Image-Layered"
+    transformer_dir = os.path.join(root, "transformer")
+    cfg = (_read_json(os.path.join(transformer_dir, "config.json")) if os.path.isdir(transformer_dir) else None) or _read_json(os.path.join(root, "config.json"))
+    return _unsupported_qwen_image_transformer_config(cfg)
+
+
+def is_rejected_qwen_image_dir(path: os.PathLike | str) -> bool:
+    """True when ``path`` is an unsupported Qwen-Image-Layered or Mage-Flow folder
+    that checkpoint scanning should prune instead of listing individual shards."""
+
+    return unsupported_qwen_image_dir_name(path) is not None
 
 
 def is_qwen_image_edit_dir(path: os.PathLike | str) -> bool:
