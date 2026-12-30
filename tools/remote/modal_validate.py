@@ -530,7 +530,11 @@ def _execute_cuda_subrun_impl(subrun: str, *, anima_file: str = "") -> dict[str,
         from backend.nn.anima_quant import scale_fp8_state_dict
 
         probe_key = "blocks.2.self_attn.q_proj.weight"
-        probe = {probe_key: torch.randn(256, 256, dtype=torch.bfloat16)}
+        probe = {
+            "x_embedder.proj.1.weight": torch.randn(256, 20, dtype=torch.bfloat16),
+            "blocks.0.adaln_modulation_self_attn.1.weight": torch.randn(256, 32, dtype=torch.bfloat16),
+            probe_key: torch.randn(256, 256, dtype=torch.bfloat16),
+        }
         quantized = int(scale_fp8_state_dict(probe, fp8_matmul=bool(memory_management.supports_fp8_compute(device)), device=device))
         ok = pytest_res["returncode"] == 0 and quantized == 1 and probe[probe_key].dtype == torch.float8_e4m3fn
         return {"subrun": subrun, "ok": ok, "gpu": gpu_info, "fp8_quantized": quantized, "pytest": pytest_res}
@@ -574,9 +578,13 @@ def _execute_cuda_subrun_impl(subrun: str, *, anima_file: str = "") -> dict[str,
 
         probe_key = "blocks.2.self_attn.q_proj.weight"
         w = torch.randn(512, 512, dtype=torch.bfloat16)
-        fp8_probe = {probe_key: w.clone()}
+        anima_sig = {
+            "x_embedder.proj.1.weight": torch.randn(256, 20, dtype=torch.bfloat16),
+            "blocks.0.adaln_modulation_self_attn.1.weight": torch.randn(256, 32, dtype=torch.bfloat16),
+        }
+        fp8_probe = {**anima_sig, probe_key: w.clone()}
         fp8_count = int(scale_fp8_state_dict(fp8_probe, fp8_matmul=bool(memory_management.supports_fp8_compute(device)), device=device))
-        int8_probe = {probe_key: w.clone()}
+        int8_probe = {**anima_sig, probe_key: w.clone()}
         int8_count = int(quantize_int8_convrot_state_dict(int8_probe, device=device))
 
         # Run real Anima txt2img generation through the Gradio-free FastAPI server

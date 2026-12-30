@@ -29,6 +29,7 @@ from backend.nn.dit_registry import (
     all_dit_capabilities,
     capability_for_compile_preset,
     capability_for_dit_cls,
+    capability_for_state_dict,
     collect_workflow_advice,
     diffusers_checkpoint_info,
     get_dit_capability,
@@ -256,3 +257,89 @@ def test_registering_a_fourth_dit_flows_through_every_consumer(tmp_path):
     finally:
         unregister_dit_capability("toy_dit")
         assert get_dit_capability("toy_dit") is None
+
+
+def test_anima_capability_for_state_dict_rejects_non_anima_and_unsupported_cosmos():
+    non_anima_cases = [
+        {},
+        {"blocks.0.attn.qkv.weight": torch.zeros(256, 256)},
+        {"blocks.0.self_attn.q_proj.weight": torch.zeros(256, 256)},
+        {"blocks.0.foo.weight": torch.zeros(256, 256)},
+        {"x_embedder.proj.1.weight": torch.zeros(2048, 68)},
+        {
+            "x_embedder.proj.1.weight": torch.zeros(2048, 68),
+            "blocks.0.self_attn.q_proj.weight": torch.zeros(2048, 2048),
+        },
+        # Cosmos-Predict2 14B (5120 wide, no llm_adapter)
+        {
+            "x_embedder.proj.1.weight": torch.zeros(5120, 68),
+            "blocks.0.mlp.layer1.weight": torch.zeros(5120, 5120),
+        },
+        {
+            "model.diffusion_model.x_embedder.proj.1.weight": torch.zeros(5120, 68),
+            "model.diffusion_model.blocks.0.adaln_modulation_self_attn.1.weight": torch.zeros(5120, 64),
+        },
+        # Cosmos-Predict2 Video2World (72 input channels, no llm_adapter)
+        {
+            "x_embedder.proj.1.weight": torch.zeros(2048, 72),
+            "blocks.0.mlp.layer1.weight": torch.zeros(2048, 2048),
+        },
+        {
+            "net.x_embedder.proj.1.weight": torch.zeros(2048, 72),
+            "net.blocks.0.mlp.layer1.weight": torch.zeros(2048, 2048),
+        },
+    ]
+    for sd in non_anima_cases:
+        assert capability_for_state_dict(sd) is None, f"Unexpected match for keys {sorted(sd)}"
+
+    # Unmatched blocks.* state dicts must not be mutated by quantization helpers
+    generic_w = torch.randn(256, 256, dtype=torch.bfloat16)
+    generic_sd = {"blocks.2.self_attn.q_proj.weight": generic_w.clone()}
+    assert scale_fp8_state_dict(generic_sd, fp8_matmul=False) == 0
+    assert quantize_int8_convrot_state_dict(generic_sd) == 0
+    assert torch.equal(generic_sd["blocks.2.self_attn.q_proj.weight"], generic_w)
+
+
+def test_anima_capability_for_state_dict_matches_anima_variants():
+    anima_cap = get_dit_capability("anima")
+    assert anima_cap is not None
+
+    anima_cases = [
+        # Bare Anima 2B / 2.9B with llm_adapter
+        {
+            "x_embedder.proj.1.weight": torch.zeros(2048, 68),
+            "llm_adapter.blocks.0.self_attn.q_proj.weight": torch.zeros(1024, 1024),
+        },
+        # model.diffusion_model. prefixed checkpoint
+        {
+            "model.diffusion_model.x_embedder.proj.1.weight": torch.zeros(2048, 68),
+            "model.diffusion_model.llm_adapter.blocks.0.self_attn.q_proj.weight": torch.zeros(1024, 1024),
+        },
+        # net. prefixed checkpoint
+        {
+            "net.x_embedder.proj.1.weight": torch.zeros(2048, 68),
+            "net.blocks.0.adaln_modulation_self_attn.1.weight": torch.zeros(2048, 64),
+        },
+        # Post-split Anima 2B / 2.9B (llm_adapter removed by process_anima)
+        {
+            "x_embedder.proj.1.weight": torch.zeros(2048, 68),
+            "blocks.0.mlp.layer1.weight": torch.zeros(8192, 2048),
+        },
+        # Anima 3.8B with anima_v2_connector (adapter present bypasses <= 2048 width check)
+        {
+            "x_embedder.proj.1.weight": torch.zeros(2560, 68),
+            "anima_v2_connector.proj.weight": torch.zeros(2560, 2560),
+        },
+        # Synthetic 256-wide Anima test model
+        {
+            "x_embedder.proj.1.weight": torch.zeros(256, 20),
+            "blocks.0.adaln_modulation_self_attn.1.weight": torch.zeros(256, 32),
+        },
+        # Non-2D / packed x_embedder tensor
+        {
+            "x_embedder.proj.1.weight": torch.zeros(1024, dtype=torch.uint8),
+            "blocks.0.mlp.layer1.weight": torch.zeros(2048, 2048),
+        },
+    ]
+    for sd in anima_cases:
+        assert capability_for_state_dict(sd) is anima_cap, f"Expected anima for keys {sorted(sd)}"
