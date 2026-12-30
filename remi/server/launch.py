@@ -5,6 +5,7 @@ thread belongs to ``modules_forge.main_thread``), and the serve loop of
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import errno
 import logging
@@ -196,7 +197,31 @@ class ServerThread:
 
     def _run(self) -> None:
         try:
-            self.server.run()
+            serve = getattr(self.server, "serve", None)
+            if serve is None:
+                self.server.run()
+                return
+            # Run ``serve()`` on our own event loop instead of ``uvicorn.Server.run()``
+            # (``asyncio.run``): anyio >= 4.17 shields ``to_thread.run_sync`` against native
+            # task cancellation, which causes ``asyncio.Runner.close()`` to block forever on
+            # a cancelled synchronous endpoint after uvicorn has already closed the socket.
+            get_factory = getattr(self.server.config, "get_loop_factory", None)
+            loop_factory = (get_factory() if callable(get_factory) else None) or asyncio.new_event_loop
+            loop = loop_factory()
+            asyncio.set_event_loop(loop)
+            try:
+                loop.run_until_complete(serve())
+            finally:
+                pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    with contextlib.suppress(BaseException):
+                        loop.run_until_complete(asyncio.wait(pending, timeout=0.5))
+                with contextlib.suppress(BaseException):
+                    loop.run_until_complete(loop.shutdown_asyncgens())
+                asyncio.set_event_loop(None)
+                loop.close()
         except BaseException as exc:
             if not self.server.started:
                 self._error = exc

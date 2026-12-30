@@ -208,8 +208,10 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
     from backend import operations
     from backend.nn import ernie_diffusers as ed
     from backend.nn import fibo as fibo_nn
+    from backend.nn import fibo2
     from backend.nn import moss_diffusers as md
     from backend.nn import zimage_diffusers as zd
+    from backend.nn.dit_advice import fibo_workflow_advice
 
     # MOSS
     empty_dir = tmp_path / "empty_moss"
@@ -327,30 +329,28 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
 
     # FIBO
     with pytest.raises(FileNotFoundError):
-        fibo_nn.load_fibo_diffusers_dir(empty_dir)
+        fibo2.load_fibo2_diffusers_dir(empty_dir)
     fibo_dir = tmp_path / "Fibo-2.0-edit-turbo"
     for sub in ("transformer", "vae"):
         (fibo_dir / sub).mkdir(parents=True)
-    (fibo_dir / "model_index.json").write_text(json.dumps({"_class_name": "BriaFibo2Pipeline", "transformer": ["diffusers", fibo_nn.DIFFUSERS_CLASS]}))
+    (fibo_dir / "model_index.json").write_text(json.dumps({"_class_name": "BriaFibo2Pipeline", "transformer": ["diffusers", fibo2.DIFFUSERS_CLASS]}))
     save_file({"img_in.weight": torch.zeros(2)}, str(fibo_dir / "transformer" / "diffusion_pytorch_model.safetensors"))
     save_file(
         {"decoder.post_quant_conv.weight": torch.zeros(2, 2), "encoder.quant_conv.weight": torch.zeros(2, 2)},
         str(fibo_dir / "vae" / "diffusion_pytorch_model.safetensors"),
     )
-    assert fibo_nn.fibo_diffusers_primary_file(fibo_dir) is not None
-    assert fibo_nn.fibo_diffusers_primary_file(fibo_dir / "transformer") is not None
-    assert fibo_nn.is_fibo_diffusers_dir(fibo_dir) is True
-    fsd, fmeta = fibo_nn.load_fibo_diffusers_dir(fibo_dir)
+    assert fibo2.fibo2_diffusers_primary_file(fibo_dir) is not None
+    assert fibo2.fibo2_diffusers_primary_file(fibo_dir / "transformer") is not None
+    assert fibo2.is_fibo2_diffusers_dir(fibo_dir) is True
+    fsd, fmeta = fibo2.load_fibo2_diffusers_dir(fibo_dir)
     assert fmeta["fibo_variant"] == "edit_turbo" and "vae.post_quant_conv.weight" in fsd
     fibo_shard = tmp_path / "fibo_shard"
     fibo_shard.mkdir()
     save_file({"perceiver.latent_queries": torch.zeros(2), "final_layer.linear.weight": torch.zeros(2)}, str(fibo_shard / "model.safetensors"))
     (fibo_shard / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"perceiver.latent_queries": "model.safetensors", "final_layer.linear.weight": "model.safetensors"}}))
-    (fibo_shard / "config.json").write_text(json.dumps({"_class_name": fibo_nn.DIFFUSERS_CLASS}))
-    assert fibo_nn.is_sharded_fibo_transformer_dir(fibo_shard) is True
-    assert "model.diffusion_model.final_layer.linear.weight" in fibo_nn.load_fibo_diffusers_dir(fibo_shard)[0]
-
-    from backend.nn import fibo2
+    (fibo_shard / "config.json").write_text(json.dumps({"_class_name": fibo2.DIFFUSERS_CLASS}))
+    assert fibo2.is_sharded_fibo2_transformer_dir(fibo_shard) is True
+    assert "model.diffusion_model.final_layer.linear.weight" in fibo2.load_fibo2_diffusers_dir(fibo_shard)[0]
 
     with operations.using_forge_operations(device=torch.device("cpu"), dtype=torch.float32, manual_cast_enabled=True):
         tiny_fibo = fibo2.Fibo2Transformer(in_channels=16, dim=128, n_heads=1, n_layers=1, n_refiner_layers=1, injection_layers=(0,), cap_feat_dim=8, perceiver_layers=1, max_gist_tokens=4, ffn_dim=64)
@@ -380,7 +380,7 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
     with torch.enable_grad():
         assert tiny_fibo._gist(torch.zeros(1, 2, 16), 4, {}).shape == (1, 4, 128)
 
-    f_advice = fibo_nn.fibo_workflow_advice(
+    f_advice = fibo_workflow_advice(
         SimpleNamespace(
             sd_model=SimpleNamespace(
                 is_fibo_engine=True,
