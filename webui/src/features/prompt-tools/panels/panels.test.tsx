@@ -1,7 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ApiError } from "@/api/http"
 import { queryClient } from "@/api/queries"
 import { i18n } from "@/i18n"
@@ -155,6 +156,173 @@ describe("favorites", () => {
     fireEvent.change(input, { target: { files: [new File([JSON.stringify({ version: 1, favorites: [] })], "favorites.json")] } })
     await waitFor(() => expect(error).toHaveBeenLastCalledWith("Could not import favorites", { description: "The file is too large." }))
   }, 20_000)
+
+  describe.each(["en", "zh-CN"] as const)("mutations and blank-name validation (%s)", (lang) => {
+    const tLabel = (key: keyof typeof zhCN) => (lang === "zh-CN" ? zhCN[key] : key)
+
+    beforeEach(async () => {
+      if (lang === "zh-CN") {
+        i18n.addResourceBundle("zh-CN", "chrome", zhCN, true, true)
+        await act(() => i18n.changeLanguage("zh-CN"))
+      }
+    })
+
+    afterEach(async () => {
+      if (lang !== "en") await act(() => i18n.changeLanguage("en"))
+    })
+
+    it("blocks blank collection names, preserves input and focus on failure, and retries in place", async () => {
+      const user = userEvent.setup()
+      const { toast } = await import("sonner")
+      const error = vi.spyOn(toast, "error").mockImplementation(() => "")
+      const { list } = setup()
+      let rejectFirst!: (err: unknown) => void
+      const create = vi.spyOn(promptToolsApi.collections, "create").mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectFirst = reject }),
+      )
+
+      await screen.findByText("first prompt")
+      await user.click(screen.getByRole("button", { name: tLabel("New collection") }))
+      const input = await screen.findByRole("textbox", { name: tLabel("New collection") })
+      const saveBtn = screen.getByRole("button", { name: tLabel("Save") })
+      const cancelBtn = screen.getByRole("button", { name: tLabel("Cancel") })
+
+      expect(saveBtn).toBeDisabled()
+      expect(input).toHaveFocus()
+
+      // Pressing Enter on an empty or whitespace-only name shows an inline alert without calling the API.
+      await user.keyboard("{Enter}")
+      expect(screen.getByRole("alert")).toHaveTextContent(tLabel("Enter a collection name."))
+      expect(input).toHaveAttribute("aria-invalid", "true")
+      expect(input).toHaveFocus()
+      expect(create).not.toHaveBeenCalled()
+
+      await user.type(input, "   ")
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(saveBtn).toBeDisabled()
+      await user.keyboard("{Enter}")
+      expect(screen.getByRole("alert")).toHaveTextContent(tLabel("Enter a collection name."))
+      expect(create).not.toHaveBeenCalled()
+
+      // Typing a valid name clears the alert and enables Save.
+      await user.clear(input)
+      await user.type(input, "Portraits")
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(input).not.toHaveAttribute("aria-invalid")
+      expect(saveBtn).toBeEnabled()
+
+      // Submit via Enter: form stays mounted, input is readOnly (keeping focus), and duplicate submits are blocked.
+      await user.keyboard("{Enter}")
+      expect(create).toHaveBeenCalledTimes(1)
+      expect(create).toHaveBeenCalledWith("Portraits")
+      expect(input).toHaveAttribute("readonly")
+      expect(input).toHaveFocus()
+      expect(saveBtn).toBeDisabled()
+      expect(cancelBtn).toBeDisabled()
+      await user.keyboard("{Enter}")
+      expect(create).toHaveBeenCalledTimes(1)
+
+      // On failure, typed text and keyboard focus remain intact for in-place retry.
+      await act(async () => { rejectFirst(new ApiError(500, "disk full")) })
+      await waitFor(() => expect(error).toHaveBeenCalledWith(tLabel("Could not update the favorites"), expect.anything()))
+      expect(screen.getByRole("textbox", { name: tLabel("New collection") })).toHaveValue("Portraits")
+      expect(input).not.toHaveAttribute("readonly")
+      expect(input).toHaveFocus()
+      expect(saveBtn).toBeEnabled()
+
+      // Retrying via Enter succeeds, closes the form, and selects the new collection.
+      create.mockResolvedValueOnce({ id: "c2", name: "Portraits", created: 0, count: 0 })
+      await user.keyboard("{Enter}")
+      await waitFor(() => expect(screen.queryByRole("textbox", { name: tLabel("New collection") })).toBeNull())
+      await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ collection: "c2" }), expect.anything()))
+    }, 20_000)
+
+    it("awaits collection delete, keeps filter and confirm open on failure, and resets filter on retry", async () => {
+      const user = userEvent.setup()
+      const { toast } = await import("sonner")
+      const error = vi.spyOn(toast, "error").mockImplementation(() => "")
+      const { list } = setup()
+      let rejectFirst!: (err: unknown) => void
+      const remove = vi.spyOn(promptToolsApi.collections, "remove").mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectFirst = reject }),
+      )
+
+      await screen.findByText("first prompt")
+      act(() => screen.getByRole("combobox", { name: tLabel("Collection") }).click())
+      const faces = await screen.findByRole("option", { name: "Faces (2)" })
+      act(() => faces.click())
+      await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ collection: "c1" }), expect.anything()))
+
+      await user.click(screen.getByRole("button", { name: tLabel("Delete the collection") }))
+      const confirm = screen.getByRole("alert")
+      const deleteBtn = within(confirm).getByRole("button", { name: tLabel("Delete") })
+      const cancelBtn = within(confirm).getByRole("button", { name: tLabel("Cancel") })
+
+      // While deletion is in flight, both buttons are disabled and filter is not reset yet.
+      await user.click(deleteBtn)
+      expect(remove).toHaveBeenCalledTimes(1)
+      expect(remove).toHaveBeenCalledWith("c1")
+      expect(deleteBtn).toBeDisabled()
+      expect(cancelBtn).toBeDisabled()
+
+      // On failure, confirmation stays open and active collection filter is preserved.
+      await act(async () => { rejectFirst(new ApiError(500, "locked")) })
+      await waitFor(() => expect(error).toHaveBeenCalledWith(tLabel("Could not update the favorites"), expect.anything()))
+      expect(screen.getByRole("alert")).toBeInTheDocument()
+      expect(deleteBtn).toBeEnabled()
+      expect(cancelBtn).toBeEnabled()
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ collection: "c1" }), expect.anything())
+
+      // Retrying succeeds, closes confirmation, and resets filter to All.
+      remove.mockResolvedValueOnce({ ok: true })
+      await user.click(deleteBtn)
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+      await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ collection: undefined }), expect.anything()))
+    }, 20_000)
+
+    it("awaits favorite rename, preserves input and focus on failure, and allows clearing the name", async () => {
+      const user = userEvent.setup()
+      const { toast } = await import("sonner")
+      const error = vi.spyOn(toast, "error").mockImplementation(() => "")
+      const { update } = setup()
+      let rejectFirst!: (err: unknown) => void
+      update.mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject }))
+
+      const row = (await screen.findByText("first prompt")).closest("li")!
+      await user.click(within(row).getByRole("button", { name: tLabel("Rename") }))
+      const input = within(row).getByRole("textbox", { name: tLabel("Name") })
+      const saveBtn = within(row).getByRole("button", { name: tLabel("Save") })
+      const cancelBtn = within(row).getByRole("button", { name: tLabel("Cancel") })
+
+      await user.clear(input)
+      // Favorite names are optional: clearing keeps Save enabled.
+      expect(saveBtn).toBeEnabled()
+      await user.type(input, "Hero shot")
+
+      await user.keyboard("{Enter}")
+      expect(update).toHaveBeenCalledTimes(1)
+      expect(update).toHaveBeenCalledWith("f1", { name: "Hero shot" })
+      expect(input).toHaveAttribute("readonly")
+      expect(input).toHaveFocus()
+      expect(saveBtn).toBeDisabled()
+      expect(cancelBtn).toBeDisabled()
+      await user.keyboard("{Enter}")
+      expect(update).toHaveBeenCalledTimes(1)
+
+      // On failure, editor stays open with the typed name and focus intact.
+      await act(async () => { rejectFirst(new ApiError(500, "database busy")) })
+      await waitFor(() => expect(error).toHaveBeenCalledWith(tLabel("Could not update the favorites"), expect.anything()))
+      expect(within(row).getByRole("textbox", { name: tLabel("Name") })).toHaveValue("Hero shot")
+      expect(input).not.toHaveAttribute("readonly")
+      expect(input).toHaveFocus()
+
+      // Retrying via Enter succeeds and closes the editor.
+      update.mockResolvedValueOnce(favorite("f1", "first prompt", { name: "Hero shot" }))
+      await user.keyboard("{Enter}")
+      await waitFor(() => expect(within(row).queryByRole("textbox", { name: tLabel("Name") })).toBeNull())
+      expect(update).toHaveBeenLastCalledWith("f1", { name: "Hero shot" })
+    }, 20_000)
+  })
 })
 
 describe("writing a prompt", () => {

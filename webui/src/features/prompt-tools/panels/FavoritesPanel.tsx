@@ -26,8 +26,11 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
   const [query, setQuery] = useState("")
   const search = useDebouncedValue(query.trim(), 250)
   const [editing, setEditing] = useState<string | null>(null)
+  const [savingFavorite, setSavingFavorite] = useState(false)
   const [collectionForm, setCollectionForm] = useState<"new" | "rename" | null>(null)
+  const [savingCollection, setSavingCollection] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deletingCollection, setDeletingCollection] = useState(false)
   const ownKind: FavoriteKind = kind === "negative" ? "negative" : "prompt"
 
   const collections = useQuery({ queryKey: toolKeys.collections, queryFn: ({ signal }) => promptToolsApi.collections.list(signal), staleTime: 10_000 })
@@ -53,13 +56,56 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
     await client.invalidateQueries({ queryKey: toolKeys.collections })
   }
 
-  const attempt = async (action: () => Promise<unknown>, success?: string) => {
+  const attempt = async (action: () => Promise<unknown>, success?: string): Promise<boolean> => {
     try {
       await action()
       await refresh()
       if (success) toast.success(success)
+      return true
     } catch (err) {
       toast.error(t("Could not update the favorites"), { description: failureText(err) })
+      return false
+    }
+  }
+
+  const saveCollection = async (name: string) => {
+    if (!name || savingCollection) return
+    const mode = collectionForm
+    const targetId = current?.id
+    setSavingCollection(true)
+    try {
+      const ok = mode === "rename" && targetId
+        ? await attempt(() => promptToolsApi.collections.rename(targetId, name))
+        : await attempt(async () => { const c = await promptToolsApi.collections.create(name); if (c.id) setFilter(c.id) })
+      if (ok) setCollectionForm(null)
+    } finally {
+      setSavingCollection(false)
+    }
+  }
+
+  const deleteCollection = async () => {
+    if (!current?.id || deletingCollection) return
+    const targetId = current.id
+    setDeletingCollection(true)
+    try {
+      const ok = await attempt(async () => {
+        await promptToolsApi.collections.remove(targetId)
+        setFilter(ALL)
+      })
+      if (ok) setConfirmDelete(false)
+    } finally {
+      setDeletingCollection(false)
+    }
+  }
+
+  const renameFavorite = async (id: string, name: string) => {
+    if (savingFavorite) return
+    setSavingFavorite(true)
+    try {
+      const ok = await attempt(() => promptToolsApi.favorites.update(id, { name }))
+      if (ok) setEditing(null)
+    } finally {
+      setSavingFavorite(false)
     }
   }
 
@@ -100,19 +146,18 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
             <InlineNameForm
               initial={collectionForm === "rename" ? (current?.name ?? "") : ""}
               label={collectionForm === "rename" ? t("Collection name") : t("New collection")}
-              onCancel={() => setCollectionForm(null)}
-              onSave={(name) => {
-                if (!name) return
-                setCollectionForm(null)
-                if (collectionForm === "rename" && current?.id) void attempt(() => promptToolsApi.collections.rename(current.id!, name))
-                else void attempt(async () => { const c = await promptToolsApi.collections.create(name); if (c.id) setFilter(c.id) })
-              }}
+              required
+              emptyMessage={t("Enter a collection name.")}
+              disabled={savingCollection}
+              onCancel={() => { if (!savingCollection) setCollectionForm(null) }}
+              onSave={(name) => void saveCollection(name)}
             />
           ) : confirmDelete && current ? (
             <InlineConfirm
               truncate message={t("Delete “{{name}}” and its {{count}} favorites?", { name: current.name, count: current.count })} confirmLabel={t("Delete")}
-              onCancel={() => setConfirmDelete(false)}
-              onConfirm={() => { setConfirmDelete(false); setFilter(ALL); void attempt(() => promptToolsApi.collections.remove(current.id!)) }}
+              disabled={deletingCollection}
+              onCancel={() => { if (!deletingCollection) setConfirmDelete(false) }}
+              onConfirm={() => void deleteCollection()}
             />
           ) : (
             <>
@@ -145,7 +190,7 @@ export default function FavoritesPanel({ value, setValue, kind, disabled, close 
             key={item.id} editing={editing === item.id} disabled={disabled}
             title={item.kind === "tags" ? t("Add to the prompt") : t("Use this prompt")}
             onUse={() => applyItem(item)}
-            editForm={<InlineNameForm initial={item.name} label={t("Name")} onCancel={() => setEditing(null)} onSave={(name) => { setEditing(null); void attempt(() => promptToolsApi.favorites.update(item.id, { name })) }} />}
+            editForm={<InlineNameForm initial={item.name} label={t("Name")} disabled={savingFavorite} onCancel={() => { if (!savingFavorite) setEditing(null) }} onSave={(name) => void renameFavorite(item.id, name)} />}
             body={
               <>
                 <span className="flex items-center gap-1.5">
