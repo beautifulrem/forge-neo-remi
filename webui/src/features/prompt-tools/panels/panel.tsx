@@ -1,6 +1,6 @@
 /** Shared primitives for prompt tools panels (header, search, inline rename/confirm, paged list, prompt item row). */
 import { Check, X } from "@/components/icons"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { QueryState } from "@/components/LoadFailed"
 import { SearchInput } from "@/components/SearchInput"
@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/spinner"
 
 export function PanelAction({ label, onClick, children, disabled }: { label: string; onClick: () => void; children: ReactNode; disabled?: boolean }) {
   return (
-    <Button variant="ghost" size="icon-xs" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+    <Button type="button" variant="ghost" size="icon-xs" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
       {children}
     </Button>
   )
@@ -31,33 +31,63 @@ export function SearchBox({ value, onChange, placeholder, className }: { value: 
   return <SearchInput value={value} onValueChange={onChange} placeholder={placeholder} aria-label={placeholder} clearLabel={t("Clear the search")} wrapperClassName={className} className="h-8 text-base md:text-sm" />
 }
 
-export function InlineNameForm({ initial, label, disabled, showCancel = true, className, onSave, onCancel }: {
-  initial: string; label: string; disabled?: boolean; showCancel?: boolean; className?: string; onSave: (name: string) => void; onCancel: () => void
+export function InlineNameForm({ initial, label, disabled, required = false, emptyMessage, showCancel = true, className, onSave, onCancel }: {
+  initial: string
+  label: string
+  disabled?: boolean
+  required?: boolean
+  emptyMessage?: string
+  showCancel?: boolean
+  className?: string
+  onSave: (name: string) => void
+  onCancel: () => void
 }) {
   const { t } = useTranslation()
+  const errorId = useId()
   const [name, setName] = useState(initial)
+  const [showEmptyError, setShowEmptyError] = useState(false)
+  const trimmed = name.trim()
+  const emptyInvalid = required && !trimmed
+  const invalid = showEmptyError && emptyInvalid
+  const submit = () => {
+    if (disabled) return
+    if (emptyInvalid) {
+      setShowEmptyError(true)
+      return
+    }
+    setShowEmptyError(false)
+    onSave(trimmed)
+  }
   return (
-    <form className={className ?? "flex min-w-0 flex-1 items-center gap-1"} onSubmit={(e) => { e.preventDefault(); if (!disabled) onSave(name.trim()) }}>
-      <Input
-        autoFocus value={name} maxLength={200} aria-label={label} placeholder={label} className="h-7 text-xs"
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel() } }}
-      />
-      <PanelAction label={t("Save")} disabled={disabled} onClick={() => onSave(name.trim())}><Check /></PanelAction>
-      {showCancel ? <PanelAction label={t("Cancel")} onClick={onCancel}><X /></PanelAction> : null}
+    <form className={className ?? "flex min-w-0 flex-1 flex-col gap-1"} onSubmit={(e) => { e.preventDefault(); submit() }}>
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <Input
+          autoFocus value={name} maxLength={200} readOnly={disabled} aria-label={label} placeholder={label}
+          aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
+          className="h-7 text-xs"
+          onChange={(e) => {
+            setName(e.target.value)
+            if (showEmptyError) setShowEmptyError(false)
+          }}
+          onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!disabled) onCancel() } }}
+        />
+        <PanelAction label={t("Save")} disabled={disabled || emptyInvalid} onClick={submit}><Check /></PanelAction>
+        {showCancel ? <PanelAction label={t("Cancel")} disabled={disabled} onClick={onCancel}><X /></PanelAction> : null}
+      </div>
+      {invalid ? <p id={errorId} role="alert" className="text-xs text-destructive">{emptyMessage ?? t("Enter a name.")}</p> : null}
     </form>
   )
 }
 
-export function InlineConfirm({ message, confirmLabel, onConfirm, onCancel, truncate = false }: {
-  message: string; confirmLabel: string; onConfirm: () => void; onCancel: () => void; truncate?: boolean
+export function InlineConfirm({ message, confirmLabel, onConfirm, onCancel, truncate = false, disabled = false }: {
+  message: string; confirmLabel: string; onConfirm: () => void; onCancel: () => void; truncate?: boolean; disabled?: boolean
 }) {
   const { t } = useTranslation()
   return (
     <span role="alert" className={truncate ? "flex min-w-0 flex-1 items-center gap-1 text-xs" : "flex items-center gap-1 text-xs"}>
       <span className={truncate ? "min-w-0 flex-1 truncate text-muted-foreground" : "text-muted-foreground"}>{message}</span>
-      <Button variant="ghost" size="xs" onClick={onCancel}>{t("Cancel")}</Button>
-      <Button variant="destructive" size="xs" onClick={onConfirm}>{confirmLabel}</Button>
+      <Button variant="ghost" size="xs" disabled={disabled} onClick={onCancel}>{t("Cancel")}</Button>
+      <Button variant="destructive" size="xs" disabled={disabled} onClick={onConfirm}>{confirmLabel}</Button>
     </span>
   )
 }
