@@ -111,6 +111,13 @@ class QwenImage(ForgeDiffusionEngine):
         unet = self._init_single_encoder(estimated_config, huggingface_components, clip_key="qwen25_7b", text_engine_cls=Qwen25VL7BEngine, vae_kwargs={"is_wan": True})
         unet.set_model_sampler_post_cfg_function(true_cfg_norm)  # Remi: diffusers' true-CFG rescale
         self.is_wan = True
+        self.is_qwen_engine = True
+        self.is_qwen_edit = bool(dynamic_args.edit)
+        raw_variant = getattr(estimated_config, "qwen_variant", None)
+        if isinstance(raw_variant, str) and raw_variant.strip():
+            self.qwen_variant = raw_variant.strip().lower().replace("-", "_").replace(" ", "_")
+        else:
+            self.qwen_variant = "edit" if self.is_qwen_edit else "t2i"
 
     def set_shift(self, shift: float, *args, **kwargs):
         # Remi: [Qwen-Image] Shift (a setting, so the API's Distilled CFG / Shift default of 3.5 does not reach it)

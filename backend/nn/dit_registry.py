@@ -522,6 +522,71 @@ def _is_qwen21_state_dict(sd: dict[str, torch.Tensor]) -> bool:
     return "txt_in.text_norm.weight" in sd and "modulation.1.weight" in sd
 
 
+def _qwen21_variant_from_model(sd_model: Any) -> str | None:
+    if not (getattr(sd_model, "is_qwen21_engine", False) or type(sd_model).__name__ == "QwenImage21"):
+        return None
+    use_dynamic_shifting = getattr(sd_model, "use_dynamic_shifting", None)
+    if use_dynamic_shifting is None:
+        return None
+    return "base" if bool(use_dynamic_shifting) else "turbo"
+
+
+_QWEN21_VARIANT_OVERRIDES: Mapping[str, VariantCapabilityOverride] = MappingProxyType(
+    {
+        "turbo": VariantCapabilityOverride(
+            add_capabilities=frozenset({"distilled_cfg1"}),
+        ),
+        "base": VariantCapabilityOverride(
+            remove_capabilities=frozenset({"distilled_cfg1"}),
+        ),
+    }
+)
+
+
+def _qwen_variant_from_model(sd_model: Any) -> str | None:
+    variant = getattr(sd_model, "qwen_variant", None)
+    if isinstance(variant, str) and variant.strip():
+        name = variant.strip().lower().replace("-", "_").replace(" ", "_")
+        return name if name in _QWEN_VARIANT_OVERRIDES else "t2i"
+    is_edit = bool(getattr(sd_model, "is_qwen_edit", False))
+    is_distilled = bool(getattr(sd_model, "is_qwen_distilled", False))
+    if is_edit and is_distilled:
+        return "edit_distilled"
+    if is_edit:
+        return "edit"
+    if is_distilled:
+        return "distilled"
+    if getattr(sd_model, "is_qwen_engine", False) or type(sd_model).__name__ == "QwenImage" or any(hasattr(sd_model, attr) for attr in ("qwen_variant", "is_qwen_edit", "is_qwen_distilled")):
+        return "t2i"
+    return None
+
+
+_QWEN_VARIANT_OVERRIDES: Mapping[str, VariantCapabilityOverride] = MappingProxyType(
+    {
+        "t2i": VariantCapabilityOverride(
+            remove_capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
+            max_references=0,
+        ),
+        "edit": VariantCapabilityOverride(
+            add_capabilities=frozenset({"multi_reference"}),
+            remove_capabilities=frozenset({"distilled_cfg1"}),
+            max_references=4,
+            reference_slot_format="Picture {i}",
+        ),
+        "distilled": VariantCapabilityOverride(
+            add_capabilities=frozenset({"distilled_cfg1"}),
+            remove_capabilities=frozenset({"multi_reference"}),
+            max_references=0,
+        ),
+        "edit_distilled": VariantCapabilityOverride(
+            add_capabilities=frozenset({"multi_reference", "distilled_cfg1"}),
+            max_references=4,
+            reference_slot_format="Picture {i}",
+        ),
+    }
+)
+
+
 for _cap in (
     DiTCapability(
         name="anima",
@@ -656,6 +721,8 @@ for _cap in (
         quant_formats=_DIT_QUANTS,
         structured_advice=qwen21_structured_advice,
         lora_key_map=_lazy("backend.nn.qwen21_diffusers", "qwen21_lora_key_map"),
+        variant_resolver=_qwen21_variant_from_model,
+        variant_overrides=_QWEN21_VARIANT_OVERRIDES,
     ),
     DiTCapability(
         name="qwen_image_diffusers",
@@ -666,7 +733,15 @@ for _cap in (
         spectrum_required_attrs=("qwen_final_input", "norm_out", "proj_out", "time_text_embed", "compute_qwen_final"),
         spectrum_capture_attr="qwen_final_input",
         spectrum_fast_forward=fast_forward_qwen,
+        capabilities=frozenset({"multi_reference", "distilled_cfg1", "spectrum"}),
+        preset_arch="qwen",
+        max_references=4,
+        reference_slot_format="Picture {i}",
+        attention_backends=_STD_ATTN,
+        quant_formats=("bf16", "fp8", "gguf", "svdq"),
         lora_key_map=_lazy("backend.nn.anima_diffusers", "dit_lora_key_map"),
+        variant_resolver=_qwen_variant_from_model,
+        variant_overrides=_QWEN_VARIANT_OVERRIDES,
     ),
     DiTCapability(
         name="flux2",
