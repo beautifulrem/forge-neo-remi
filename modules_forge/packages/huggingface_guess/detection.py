@@ -247,11 +247,15 @@ def detect_unet_config(state_dict: dict, key_prefix: str) -> dict:
             "fused_qkv": has("layers.0.proj.qkv.weight"),
         }
 
-    if has("txt_norm.weight"):  # Qwen Image
-        dit_config = {"nunchaku": has("transformer_blocks.0.attn.to_qkv.qweight"), "image_model": "qwen_image", "in_channels": int(shape("img_in.weight")[1]), "num_layers": blocks("transformer_blocks")}
-        if has("__index_timestep_zero__"):  # Remi: Qwen-Image-Edit-2511
-            dit_config["default_ref_method"] = "index_timestep_zero"
-        return dit_config
+    if has("txt_norm.weight") and has("img_in.weight"):  # Qwen Image
+        txt_norm_shape = getattr(state_dict[k("txt_norm.weight")], "shape", None)
+        img_in_shape = getattr(state_dict[k("img_in.weight")], "shape", None)
+        num_layers = blocks("transformer_blocks")
+        if isinstance(txt_norm_shape, tuple) and len(txt_norm_shape) >= 1 and txt_norm_shape[0] == 3584 and isinstance(img_in_shape, tuple) and len(img_in_shape) >= 2 and num_layers > 0:
+            dit_config = {"nunchaku": has("transformer_blocks.0.attn.to_qkv.qweight"), "image_model": "qwen_image", "in_channels": int(img_in_shape[1]), "num_layers": num_layers}
+            if has("__index_timestep_zero__"):  # Remi: Qwen-Image-Edit-2511
+                dit_config["default_ref_method"] = "index_timestep_zero"
+            return dit_config
 
     if has("txtfusion.projector.weight"):  # Krea 2
         first_w = state_dict[k("first.weight")]

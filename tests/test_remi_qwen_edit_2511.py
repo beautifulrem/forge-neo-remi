@@ -36,7 +36,7 @@ def _init(model: torch.nn.Module, seed: int = 0) -> torch.nn.Module:
 
 def _build(**extra) -> qwen_nn.QwenImageTransformer2DModel:
     with operations.using_forge_operations(device=torch.device("cpu"), dtype=torch.float32, manual_cast_enabled=False):
-        model = qwen_nn.QwenImageTransformer2DModel(**TINY, **extra)
+        model = qwen_nn.QwenImageTransformer2DModel(**{**TINY, **extra})
     return _init(model)
 
 
@@ -219,7 +219,7 @@ def test_noisy_setting_reproduces_2509_on_a_2511_model(clean_dynamic_args, monke
 
 
 def _tiny_sd(marker: bool, prefix: str = "") -> dict[str, torch.Tensor]:
-    model = _build(default_ref_method=qwen_nn.TIMESTEP_ZERO if marker else "index")
+    model = _build(joint_attention_dim=3584, default_ref_method=qwen_nn.TIMESTEP_ZERO if marker else "index")
     return {f"{prefix}{k}": v for k, v in model.state_dict().items()}
 
 
@@ -257,12 +257,70 @@ def test_gguf_marker_reaches_the_model(tmp_path):
     sd = preprocess_state_dict(load_torch_file(str(path)))
     guess = huggingface_guess.guess(sd)
     assert guess.unet_config["default_ref_method"] == qwen_nn.TIMESTEP_ZERO
-    config = {**TINY, **{k: v for k, v in guess.unet_config.items() if k not in ("in_channels", "num_layers")}}
+    config = {**TINY, "joint_attention_dim": 3584, **{k: v for k, v in guess.unet_config.items() if k not in ("in_channels", "num_layers")}}
     with no_init_weights(), operations.using_forge_operations(device=torch.device("cpu"), dtype=torch.float32, manual_cast_enabled=False, extra_dtype="gguf"):
         model = qwen_nn.QwenImageTransformer2DModel(**config)
     load_state_dict(model, {k.removeprefix("model.diffusion_model."): v for k, v in sd.items()})
     assert tuple(getattr(model, qwen_nn.TIMESTEP_ZERO_MARKER).shape) == (0,)
     assert not any(p.is_meta for p in model.parameters())
+
+
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
+@pytest.mark.parametrize(
+    "sd",
+    [
+        pytest.param(
+            {"txt_norm.weight": torch.empty(3584), "transformer_blocks.0.attn.to_q.weight": torch.empty(64, 64)},
+            id="missing_img_in",
+        ),
+        pytest.param(
+            {"txt_norm.weight": torch.empty(3584), "img_in.weight": torch.empty(64), "transformer_blocks.0.attn.to_q.weight": torch.empty(64, 64)},
+            id="1d_img_in",
+        ),
+        pytest.param(
+            {"txt_norm.weight": torch.empty(3584), "img_in.weight": object(), "transformer_blocks.0.attn.to_q.weight": torch.empty(64, 64)},
+            id="malformed_img_in",
+        ),
+        pytest.param(
+            {"txt_norm.weight": object(), "img_in.weight": torch.empty(3072, 64), "transformer_blocks.0.attn.to_q.weight": torch.empty(64, 64)},
+            id="malformed_txt_norm",
+        ),
+        pytest.param(
+            {"txt_norm.weight": torch.tensor(1.0), "img_in.weight": torch.empty(3072, 64), "transformer_blocks.0.attn.to_q.weight": torch.empty(64, 64)},
+            id="0d_txt_norm",
+        ),
+        pytest.param(
+            {"txt_norm.weight": torch.empty(4096), "img_in.weight": torch.empty(3072, 64), "transformer_blocks.0.attn.to_q.weight": torch.empty(64, 64)},
+            id="unknown_txt_norm_width_4096",
+        ),
+        pytest.param(
+            {"txt_norm.weight": torch.empty(2560), "img_in.weight": torch.empty(3072, 64), "transformer_blocks.0.attn.to_q.weight": torch.empty(64, 64)},
+            id="unknown_txt_norm_width_2560",
+        ),
+        pytest.param(
+            {"txt_norm.weight": torch.empty(3584), "img_in.weight": torch.empty(3072, 64)},
+            id="zero_transformer_blocks",
+        ),
+    ],
+)
+def test_qwen_image_detection_rejects_incomplete_or_mismatched_state_dicts(prefix, sd):
+    from huggingface_guess import detection
+
+    prefixed = {f"{prefix}{k}": v for k, v in sd.items()}
+    assert detection.detect_unet_config(prefixed, prefix) is None
+
+
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
+def test_qwen_image_detection_accepts_svdq_state_dict(prefix):
+    from huggingface_guess import detection
+
+    sd = {
+        f"{prefix}txt_norm.weight": torch.empty(3584),
+        f"{prefix}img_in.weight": torch.empty(3072, 64),
+        f"{prefix}transformer_blocks.0.attn.to_qkv.qweight": torch.empty(64, 64, dtype=torch.int8),
+    }
+    cfg = detection.detect_unet_config(sd, prefix)
+    assert cfg == {"nunchaku": True, "image_model": "qwen_image", "in_channels": 64, "num_layers": 1}
 
 
 @pytest.mark.parametrize(

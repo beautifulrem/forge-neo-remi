@@ -519,7 +519,16 @@ def _is_flux3_state_dict(sd: dict[str, torch.Tensor]) -> bool:
 
 
 def _is_qwen21_state_dict(sd: dict[str, torch.Tensor]) -> bool:
-    return "txt_in.text_norm.weight" in sd and "modulation.1.weight" in sd
+    return all(
+        k in sd
+        for k in (
+            "txt_in.text_norm.weight",
+            "modulation.1.weight",
+            "img_in.weight",
+            "proj_out.weight",
+            "transformer_blocks.0.attn.norm_q.weight",
+        )
+    ) and ("transformer_blocks.0.img_mlp.gate_up.weight" in sd or "transformer_blocks.0.img_mlp.proj.weight" in sd)
 
 
 for _cap in (
