@@ -714,6 +714,71 @@ def test_conditioning_settings_contract_with_registered_options_and_processing(w
     edit_base = p.cached_params(["a cat"], 4, {}, None)
     monkeypatch.setitem(shared.opts.data, "qwen_edit_prompt_format", f"{shared.opts.qwen_edit_prompt_format}-x")
     assert p.cached_params(["a cat"], 4, {}, None) != edit_base  # and the edit family's format while it edits
+    monkeypatch.setitem(shared.opts.data, "qwen_edit_prompt_format", shared.opts.get_default("qwen_edit_prompt_format"))
+    monkeypatch.setitem(shared.opts.data, "qwen_edit_ref_timestep", "Zero (2511)")
+    assert p.cached_params(["a cat"], 4, {}, None) != edit_base
+    monkeypatch.setitem(shared.opts.data, "qwen_edit_ref_timestep", shared.opts.get_default("qwen_edit_ref_timestep"))
+    monkeypatch.setitem(shared.opts.data, "qwen_shift", shared.opts.qwen_shift + 0.5)
+    assert p.cached_params(["a cat"], 4, {}, None) != edit_base
+    monkeypatch.setitem(shared.opts.data, "qwen_shift", shared.opts.get_default("qwen_shift"))
+    monkeypatch.setattr(dynamic_args, "edit", False)
+
+    # Non-edit Qwen-Image T2I sets dynamic_args.qwen without dynamic_args.edit or can_reference()
+    monkeypatch.setattr(dynamic_args, "qwen", True)
+    assert dynamic_args.can_reference() is False
+    qwen_base = p.cached_params(["a cat"], 4, {}, None)
+    monkeypatch.setitem(shared.opts.data, "qwen_edit_ref_timestep", "Zero (2511)")
+    assert p.cached_params(["a cat"], 4, {}, None) != qwen_base
+    monkeypatch.setitem(shared.opts.data, "qwen_edit_ref_timestep", shared.opts.get_default("qwen_edit_ref_timestep"))
+    monkeypatch.setitem(shared.opts.data, "qwen_shift", shared.opts.qwen_shift + 0.5)
+    assert p.cached_params(["a cat"], 4, {}, None) != qwen_base
+    monkeypatch.setitem(shared.opts.data, "qwen_shift", shared.opts.get_default("qwen_shift"))
+    monkeypatch.setattr(dynamic_args, "qwen", False)
+
+    # With both qwen and edit off, flipping Qwen options leaves cached_params unchanged
+    off_base = p.cached_params(["a cat"], 4, {}, None)
+    monkeypatch.setitem(shared.opts.data, "qwen_edit_ref_timestep", "Zero (2511)")
+    monkeypatch.setitem(shared.opts.data, "qwen_shift", shared.opts.qwen_shift + 0.5)
+    assert p.cached_params(["a cat"], 4, {}, None) == off_base
+
+
+@pytest.mark.parametrize(
+    ("repo_name", "sd_path", "expect_qwen", "expect_edit", "expect_qwen21", "expect_can_ref"),
+    [
+        ("Qwen/Qwen-Image", "qwen_image.safetensors", True, False, False, False),
+        ("Qwen/Qwen-Image", "qwen_image_edit_2511.safetensors", True, True, False, True),
+        ("Qwen/Qwen-Image-2.1", "qwen_image_21.safetensors", False, False, True, True),
+        ("stabilityai/stable-diffusion-3.5-large", "sd35_large.safetensors", False, False, False, False),
+    ],
+)
+def test_forge_loader_sets_qwen_flag_only_for_exact_qwen_image_repo(
+    monkeypatch,
+    clean_dynamic_args,
+    repo_name,
+    sd_path,
+    expect_qwen,
+    expect_edit,
+    expect_qwen21,
+    expect_can_ref,
+):
+    import diffusers
+
+    from backend import loader
+
+    class _StopAfterFlags(Exception):
+        pass
+
+    guess = SimpleNamespace(huggingface_repo=repo_name, unet_config={}, sampling_settings={})
+    monkeypatch.setattr(loader, "split_state_dict", lambda sd, additional_state_dicts=None: ({}, guess))
+    monkeypatch.setattr(diffusers.DiffusionPipeline, "load_config", staticmethod(lambda _path: (_ for _ in ()).throw(_StopAfterFlags())))
+
+    with pytest.raises(_StopAfterFlags):
+        loader.forge_loader(sd_path)
+
+    assert dynamic_args.qwen is expect_qwen
+    assert dynamic_args.edit is expect_edit
+    assert dynamic_args.qwen21 is expect_qwen21
+    assert dynamic_args.can_reference() is expect_can_ref
 
 
 @pytest.mark.parametrize(

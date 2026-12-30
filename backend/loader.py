@@ -1402,6 +1402,7 @@ def forge_loader(sd: os.PathLike, additional_state_dicts: list[os.PathLike] = No
     backend.args.dynamic_args.reset()
     sd_lower = str(sd).lower()
     backend.args.dynamic_args.kontext = "kontext" in sd_lower
+    backend.args.dynamic_args.qwen = repo_name == "Qwen/Qwen-Image"
     backend.args.dynamic_args.edit = "qwen" in sd_lower and "edit" in sd_lower
     backend.args.dynamic_args.qwen_edit_single = False
     if repo_name == "Qwen/Qwen-Image":  # Remi: Qwen-Image-Edit-2511 embeds its reference latents at timestep 0

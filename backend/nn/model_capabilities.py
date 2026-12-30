@@ -134,7 +134,7 @@ def normalize_preset_name(preset: str | None) -> str:
 CONDITIONING_SETTINGS: dict[str, tuple[str, ...]] = {
     "moss": ("moss_do_reference", "moss_vision_size", "moss_ref_strength", "moss_kv_cache", "moss_negative_vision"),
     "anima": ("anima_semantic_negative", "anima_do_reference"),
-    "qwen": ("qwen_edit_prompt_format",),
+    "qwen": ("qwen_edit_prompt_format", "qwen_edit_ref_timestep", "qwen_shift"),
     "qwen21": ("qwen21_do_reference",),
     "zit": ("zimage_do_reference",),
 }

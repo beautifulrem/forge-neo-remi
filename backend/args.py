@@ -139,6 +139,8 @@ class dynamic_args(metaclass=_DynamicArgsMeta):
     """patch LoRAs on-the-fly"""
     kontext: bool = False
     """Flux Kontext"""
+    qwen: bool = False
+    """Qwen-Image / Qwen-Image-Edit"""
     edit: bool = False
     """Qwen-Image-Edit"""
     qwen_edit_single: bool = False
