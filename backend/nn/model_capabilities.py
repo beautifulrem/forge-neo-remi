@@ -133,7 +133,7 @@ def normalize_preset_name(preset: str | None) -> str:
 # (``remi.jobs.fingerprint``).
 CONDITIONING_SETTINGS: dict[str, tuple[str, ...]] = {
     "moss": ("moss_do_reference", "moss_vision_size", "moss_ref_strength", "moss_kv_cache", "moss_negative_vision"),
-    "anima": ("anima_semantic_negative", "anima_do_reference"),
+    "anima": ("anima_semantic_negative", "anima_do_reference", "anima_speed_switch_sigma"),
     "qwen": ("qwen_edit_prompt_format",),
     "qwen21": ("qwen21_do_reference",),
     "zit": ("zimage_do_reference",),

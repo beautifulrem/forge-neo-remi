@@ -416,7 +416,7 @@ def _evaluate_anima_advice(
 
     has_edit_hint = bool(_ANIMA_EDIT_RE.search(ckpt_name)) or any(_ANIMA_EDIT_RE.search(n) for n in lora_names)
     if opts is not None and not _opt_bool(opts, "anima_do_reference", False) and has_edit_hint and has_refs:
-        items.append(AdviceItem("anima.edit_ref_disabled", "warning", message="Anima Edit model/LoRA detected with an input or reference image while '[Anima] Enable Reference' (anima_do_reference) is off: enable it so Anima stacks the reference frame instead of running plain img2img.", patch=_opt_patch("anima_do_reference", True), action_label="Enable Anima Reference"))
+        items.append(AdviceItem("anima.edit_ref_disabled", "warning", Sentence("Anima Edit model/LoRA detected with an input or reference image while '[Anima] Enable Reference' ({{option}}) is off: enable it so Anima stacks the reference frame instead of running plain img2img.", option="anima_do_reference"), _opt_patch("anima_do_reference", True), action_label="Enable Anima Reference"))
 
     if vae_is_rgba and has_transparent_init:
         bg = getattr(opts, "img2img_background_color", "#808080") if opts is not None else "#808080"
@@ -463,6 +463,12 @@ def anima_workflow_advice(p, *, opts=None) -> list[str]:
     """Collect actionable setup hints for an Anima generation pass."""
 
     return [item.message for item in _anima_runtime_advice_items(p, opts=opts) if item.code != "anima.rgba_jpeg_format"]
+
+
+def _anima_registry_workflow_advice(p, *, opts=None) -> list[str]:
+    """Guarded Anima workflow advice for ``dit_registry.collect_workflow_advice``."""
+
+    return [item.message for item in anima_structured_advice(p, opts=opts) if item.code != "anima.rgba_jpeg_format"]
 
 
 def _moss_uses_smaller_encoder(opts: Any) -> bool:

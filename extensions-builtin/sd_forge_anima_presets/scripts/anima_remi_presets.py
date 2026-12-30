@@ -76,5 +76,3 @@ class AnimaRemiPresetScript(scripts.Script):
             return
         for advice in anima_workflow_advice(p):
             logger.warning(advice)
-            if hasattr(p, "comment"):
-                p.comment(advice)

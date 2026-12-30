@@ -162,10 +162,35 @@ def test_structured_advice_anima_runtime_and_form(monkeypatch):
         "sampler.sampler_name": {"value": "Euler"},
     }
     assert by_code["anima.edit_ref_disabled"].patch == {"__options__": {"anima_do_reference": True}}
+    edit_dict = by_code["anima.edit_ref_disabled"].to_dict()
+    assert edit_dict["template"] and edit_dict["params"] == {"option": "anima_do_reference"}
     assert by_code["anima.rgba_non_white_bg"].patch == {"__options__": {"img2img_background_color": "#ffffff"}}
     assert by_code["anima.rgba_jpeg_format"].patch == {"__options__": {"samples_format": "png"}}
-    # Runtime collect_workflow_advice stays backward compatible (no duplicate Anima comments alongside anima_remi_presets)
-    assert collect_workflow_advice(p, opts=opts) == []
+    # Runtime collect_workflow_advice returns Anima hints (excluding anima.rgba_jpeg_format) and returns [] for non-Anima runs
+    cap = get_dit_capability("anima")
+    assert cap is not None and cap.workflow_advice is not None
+    notes = collect_workflow_advice(p, opts=opts)
+    assert len(notes) == 3
+    assert any("Turbo" in note for note in notes)
+    assert any("anima_do_reference" in note for note in notes)
+    assert any("#ffffff" in note for note in notes)
+    assert not any("samples_format" in note for note in notes)
+
+    monkeypatch.setattr(dynamic_args, "anima", False)
+    p_non_anima = SimpleNamespace(
+        sd_model=SimpleNamespace(
+            is_anima_engine=False,
+            sd_checkpoint_info=SimpleNamespace(name="anima-turbo-edit-v1.safetensors"),
+            forge_objects=SimpleNamespace(vae=SimpleNamespace(output_channels=4)),
+            ref_latents=[],
+        ),
+        prompt="1girl, transparent background",
+        steps=32,
+        cfg_scale=4.5,
+        init_images=[rgba_img],
+    )
+    assert collect_workflow_advice(p_non_anima, opts=opts) == []
+    monkeypatch.setattr(dynamic_args, "anima", True)
 
     # Pre-submit form-level advice for Anima Base low steps + RGBA/JPEG
     form_opts = SimpleNamespace(forge_checkpoint_anima="anima-base-v1.0.safetensors", anima_do_reference=False, samples_format="jpeg")
@@ -704,6 +729,12 @@ def test_conditioning_settings_contract_with_registered_options_and_processing(w
     assert p.cached_params(["a cat"], 4, {}, None) != base  # Anima's entry is read unconditionally
     monkeypatch.setitem(shared.opts.data, "anima_semantic_negative", shared.opts.get_default("anima_semantic_negative"))
 
+    assert "anima_speed_switch_sigma" in CONDITIONING_SETTINGS["anima"]
+    speed_base = p.cached_params(["a cat"], 4, {}, None)
+    monkeypatch.setitem(shared.opts.data, "anima_speed_switch_sigma", shared.opts.anima_speed_switch_sigma + 0.1)
+    assert p.cached_params(["a cat"], 4, {}, None) != speed_base
+    monkeypatch.setitem(shared.opts.data, "anima_speed_switch_sigma", shared.opts.get_default("anima_speed_switch_sigma"))
+
     monkeypatch.setattr(dynamic_args, "moss", True)
     moss_base = p.cached_params(["a cat"], 4, {}, None)  # the baseline with the flag on
     monkeypatch.setitem(shared.opts.data, "moss_ref_strength", shared.opts.moss_ref_strength + 0.5)
@@ -809,3 +840,71 @@ def test_capability_summary_for_preset_has_no_zimage_specific_branches():
 
     source = inspect.getsource(capability_summary_for_preset)
     assert "zimage" not in source.lower()
+
+
+def test_anima_presets_and_forge_preset_defaults_agree():
+    from backend.nn import model_capabilities
+    from modules.anima_presets import SAFE_BASE_AESTHETIC_PRESET
+    from modules_forge import presets as forge_presets
+    from remi.core.presets import forge_preset_patch
+
+    defaults, use_distill, use_shift, _ = model_capabilities._preset_defaults("anima")
+    assert (defaults["sampler"], defaults["scheduler"], defaults["steps"], defaults["cfg_scale"]) == ("ER SDE", "Automatic", 36, 4.5)
+    assert not use_distill and use_shift
+    assert forge_presets.SHIFT[forge_presets.PresetArch.anima] == 3.0
+
+    templates: dict = {}
+    forge_presets.register(templates)
+    opts = SimpleNamespace(**{name: info.default for name, info in templates.items() if name.startswith("anima_")})
+    patch = forge_preset_patch("txt2img", "anima", opts)
+    assert patch["sampler.sampler_name"] == {"value": "ER SDE"}
+    assert patch["sampler.scheduler"] == {"value": "Automatic"}
+    assert patch["sampler.steps"] == {"value": 36}
+    assert patch["cfg_scale"] == {"value": 4.5}
+    assert patch["distilled_cfg_scale"]["value"] == 3.0
+
+    assert SAFE_BASE_AESTHETIC_PRESET["native.sampler"] == "ER SDE"
+    assert SAFE_BASE_AESTHETIC_PRESET["native.scheduler"] == "Automatic"
+    assert SAFE_BASE_AESTHETIC_PRESET["native.steps"] == 36
+    assert SAFE_BASE_AESTHETIC_PRESET["native.cfg"] == 4.5
+    assert SAFE_BASE_AESTHETIC_PRESET["native.distilled_cfg"] == 3.0
+
+
+def test_anima_runtime_comments_emitted_once_with_slg_and_presets_script(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    from modules.processing_scripts import slg as slg_mod
+
+    script_path = Path(__file__).resolve().parents[1] / "extensions-builtin" / "sd_forge_anima_presets" / "scripts" / "anima_remi_presets.py"
+    spec = importlib.util.spec_from_file_location("anima_remi_presets_regression", script_path)
+    assert spec is not None and spec.loader is not None
+    preset_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(preset_mod)
+
+    for flag in ("anima", "moss", "krea2", "flux3", "qwen21", "sd3"):
+        monkeypatch.setattr(dynamic_args, flag, flag == "anima")
+
+    comments: list[str] = []
+    p = SimpleNamespace(
+        sd_model=SimpleNamespace(
+            is_anima_engine=True,
+            sd_checkpoint_info=SimpleNamespace(name="anima-turbo-v1.1.safetensors"),
+            forge_objects=SimpleNamespace(vae=SimpleNamespace(output_channels=3)),
+            ref_latents=[],
+        ),
+        prompt="1girl",
+        steps=36,
+        cfg_scale=4.5,
+        init_images=[],
+        is_hr_pass=False,
+        comment=comments.append,
+    )
+    monkeypatch.setattr(slg_mod, "opts", SimpleNamespace(anima_do_reference=False, img2img_background_color="#808080", samples_format="png", slg_enable=False))
+
+    preset_mod.AnimaRemiPresetScript().process(p)
+    slg_mod.SkipLayerGuidance().process_before_every_sampling(p)
+
+    assert len(comments) == 1
+    assert len(comments) == len(set(comments))
+    assert "Turbo" in comments[0]
