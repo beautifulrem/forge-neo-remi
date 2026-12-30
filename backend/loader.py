@@ -297,8 +297,12 @@ def _load_anima_qwen35(state_dict: dict, cls_name: str) -> torch.nn.Module:
         if is_gguf:
             expected |= {f"{name}.weight" for name, module in model.named_modules() if getattr(module, "weight", True) is None}
         if missing := sorted(expected - normalized.keys()):
-            kind = "Qwen3.5 4B GGUF" if is_gguf else "quantized Qwen3.5 4B"
-            raise ValueError(f"Incomplete {kind} for Anima-3.8B: missing {len(missing)} keys ({missing[:5]})")
+            template = (
+                "Incomplete Qwen3.5 4B GGUF for Anima-3.8B: missing {{count}} keys ({{keys}})"
+                if is_gguf
+                else "Incomplete quantized Qwen3.5 4B for Anima-3.8B: missing {{count}} keys ({{keys}})"
+            )
+            raise UnsupportedModelError(Sentence(template, count=len(missing), keys=", ".join(missing[:5])))
         load_state_dict(model, normalized, log_name=cls_name)
         if is_gguf:
             memory_management.bake_gguf_model(model)
@@ -318,7 +322,13 @@ def _load_anima_qwen35(state_dict: dict, cls_name: str) -> torch.nn.Module:
     expected = set(model.state_dict())
     missing, unexpected = sorted(expected - normalized.keys()), sorted(normalized.keys() - expected)
     if missing or unexpected:
-        raise ValueError(f"Not Anima-3.8B's Qwen3.5 4B: missing {missing[:5]}, unexpected {unexpected[:5]}")
+        raise UnsupportedModelError(
+            Sentence(
+                "Not Anima-3.8B's Qwen3.5 4B: missing {{missing}}, unexpected {{unexpected}}",
+                missing=", ".join(missing[:5]) or "—",
+                unexpected=", ".join(unexpected[:5]) or "—",
+            )
+        )
     if preserve_mixed:
         model.load_state_dict(normalized, strict=True, assign=True)
         embed_dtype = model.embed_tokens.weight.dtype
@@ -426,7 +436,13 @@ def _load_dit_component(guess, cls_name: str, state_dict: dict, state_dict_dtype
 
         expected = connector_state_keys(unet_config["semantic_connector"])
         if missing := sorted(expected - state_dict.keys()):
-            raise ValueError(f"Anima-3.8B checkpoint without its semantic connector weights: missing {len(missing)} ({', '.join(missing[:3])}...)")
+            raise UnsupportedModelError(
+                Sentence(
+                    "Anima-3.8B checkpoint without its semantic connector weights: missing {{count}} ({{keys}}...)",
+                    count=len(missing),
+                    keys=", ".join(missing[:3]),
+                )
+            )
     load_state_dict(model, state_dict)
 
     model.config = unet_config
