@@ -81,6 +81,123 @@ def test_layered_and_other_pipelines_are_not_claimed(tmp_path):
     assert not is_qwen_image_checkpoint_dir(other)
 
 
+def _write_sharded_transformer(root: Path, cfg: dict) -> Path:
+    root.mkdir(parents=True)
+    (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    shard = root / "diffusion_pytorch_model-00001-of-00002.safetensors"
+    save_file({"img_in.weight": torch.zeros(2, 2)}, str(shard))
+    (root / "diffusion_pytorch_model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"img_in.weight": shard.name}}),
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_mage_flow_and_layered_dirs_are_rejected_and_named(tmp_path):
+    from backend.nn.dit_registry import is_diffusers_checkpoint_dir, is_rejected_diffusers_dir, unsupported_diffusers_dir_name
+    from backend.nn.qwen_image_diffusers import is_qwen_image_checkpoint_dir, is_sharded_qwen_image_transformer_dir
+
+    # Supported Qwen-Image folder stays accepted and is not rejected
+    supported, _, _ = _folder(tmp_path / "Qwen-Image", "QwenImagePipeline", zero=False)
+    assert is_qwen_image_checkpoint_dir(supported)
+    assert not is_rejected_diffusers_dir(supported)
+    assert unsupported_diffusers_dir_name(supported) is None
+
+    # 1. QwenImageLayeredPipeline full folder and minimal model_index-only folder
+    layered_pipe, _, _ = _folder(tmp_path / "Qwen-Image-Layered", "QwenImageLayeredPipeline", zero=False, layered=True)
+    assert is_rejected_diffusers_dir(layered_pipe)
+    assert unsupported_diffusers_dir_name(layered_pipe) == "Qwen-Image-Layered"
+    assert is_rejected_diffusers_dir(layered_pipe / "transformer")
+    assert unsupported_diffusers_dir_name(layered_pipe / "transformer") == "Qwen-Image-Layered"
+
+    layered_index_only = tmp_path / "Qwen-Image-Layered-IndexOnly"
+    layered_index_only.mkdir()
+    (layered_index_only / "model_index.json").write_text(json.dumps({"_class_name": "QwenImageLayeredPipeline"}), encoding="utf-8")
+    assert is_rejected_diffusers_dir(layered_index_only)
+    assert unsupported_diffusers_dir_name(layered_index_only) == "Qwen-Image-Layered"
+
+    # 2. Standalone layered transformer folder using use_additional_t_cond
+    layered_t_cond = _write_sharded_transformer(
+        tmp_path / "Qwen-Image-Layered-Standalone",
+        {"_class_name": "QwenImageTransformer2DModel", "joint_attention_dim": 3584, "use_additional_t_cond": True},
+    )
+    assert not is_sharded_qwen_image_transformer_dir(layered_t_cond)
+    assert not is_qwen_image_checkpoint_dir(layered_t_cond)
+    assert is_rejected_diffusers_dir(layered_t_cond)
+    assert unsupported_diffusers_dir_name(layered_t_cond) == "Qwen-Image-Layered"
+
+    # 3. Sharded Mage-Flow transformer folder (joint_attention_dim == 2560) and pipeline layout
+    mage_standalone = _write_sharded_transformer(
+        tmp_path / "Mage-Flow-Standalone",
+        {"_class_name": "QwenImageTransformer2DModel", "joint_attention_dim": 2560},
+    )
+    assert not is_sharded_qwen_image_transformer_dir(mage_standalone)
+    assert not is_qwen_image_checkpoint_dir(mage_standalone)
+    assert not is_diffusers_checkpoint_dir(mage_standalone)
+    assert is_rejected_diffusers_dir(mage_standalone)
+    assert unsupported_diffusers_dir_name(mage_standalone) == "Mage-Flow"
+
+    mage_pipe = tmp_path / "Mage-Flow-Pipeline"
+    _write_sharded_transformer(
+        mage_pipe / "transformer",
+        {"_class_name": "QwenImageTransformer2DModel", "joint_attention_dim": 2560},
+    )
+    (mage_pipe / "model_index.json").write_text(json.dumps({"_class_name": "QwenImagePipeline"}), encoding="utf-8")
+    assert not is_qwen_image_checkpoint_dir(mage_pipe)
+    assert is_rejected_diffusers_dir(mage_pipe)
+    assert unsupported_diffusers_dir_name(mage_pipe) == "Mage-Flow"
+
+    # 4. Z-Image regressions: Ming-Image and NewBie-Image stay pruned and named via dit_registry
+    ming = tmp_path / "Ming-Image-0.2-Design"
+    (ming / "transformer").mkdir(parents=True)
+    (ming / "transformer" / "config.json").write_text(json.dumps({"alignment_padding_mode": "zero_masked"}), encoding="utf-8")
+    assert is_rejected_diffusers_dir(ming)
+    assert unsupported_diffusers_dir_name(ming) == "Ming-Image"
+
+    newbie = tmp_path / "NewBie-Image"
+    newbie.mkdir()
+    (newbie / "diffusion_pytorch_model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"clip_text_pooled_proj.0.weight": "shard-00001-of-00002.safetensors"}}),
+        encoding="utf-8",
+    )
+    assert is_rejected_diffusers_dir(newbie)
+    assert unsupported_diffusers_dir_name(newbie) == "NewBie-Image"
+
+
+def test_checkpoint_scanner_prunes_unsupported_qwen_image_dirs(webui, tmp_path, monkeypatch):
+    from modules import sd_models, shared
+
+    ckpt_root = tmp_path / "checkpoints"
+    ckpt_root.mkdir()
+
+    supported, _, _ = _folder(ckpt_root / "Qwen-Image-Supported", "QwenImagePipeline", zero=False)
+    _folder(ckpt_root / "Qwen-Image-Layered", "QwenImageLayeredPipeline", zero=False, layered=True)
+    _write_sharded_transformer(
+        ckpt_root / "Qwen-Image-Layered-Transformer",
+        {"_class_name": "QwenImageTransformer2DModel", "joint_attention_dim": 3584, "use_layer3d_rope": True},
+    )
+    _write_sharded_transformer(
+        ckpt_root / "Mage-Flow-Sharded",
+        {"_class_name": "QwenImageTransformer2DModel", "joint_attention_dim": 2560},
+    )
+
+    saved_list = dict(sd_models.checkpoints_list)
+    saved_aliases = dict(sd_models.checkpoint_aliases)
+    monkeypatch.setattr(sd_models.cmd_opts, "ckpt_dirs", [])
+    monkeypatch.setattr(sd_models, "model_path", str(ckpt_root))
+    monkeypatch.setattr(shared.opts, "list_hidden_files", False)
+    try:
+        sd_models._list_models()
+        listed = [info.filename for info in sd_models.checkpoints_list.values()]
+    finally:
+        sd_models.checkpoints_list.clear()
+        sd_models.checkpoints_list.update(saved_list)
+        sd_models.checkpoint_aliases.clear()
+        sd_models.checkpoint_aliases.update(saved_aliases)
+
+    assert listed == [str(supported.resolve())]
+
+
 @pytest.mark.parametrize("zero", [True, False])
 def test_split_state_dict_matches_the_single_file_layout(tmp_path, zero):
     from backend.loader import split_state_dict

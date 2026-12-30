@@ -1163,11 +1163,11 @@ def refuse_unusable_svdq(path, metadata: dict | None, *, flux_engine: bool = Fal
 def refuse_unsupported_diffusers_dir(path) -> None:
     """A Diffusers folder no loader claimed: name its pipeline instead of failing to open a directory."""
     from backend.nn.anima_diffusers import _read_json
-    from backend.nn.zimage_diffusers import unsupported_zimage_dir_name
+    from backend.nn.dit_registry import unsupported_diffusers_dir_name
 
     root = os.fspath(path)
     name = os.path.basename(os.path.normpath(root))
-    if (model_name := unsupported_zimage_dir_name(root)) is not None:
+    if (model_name := unsupported_diffusers_dir_name(root)) is not None:
         raise UnsupportedModelError(Sentence("{{name}}: {{model}} checkpoints are not supported yet (see ROADMAP.md)", name=name, model=model_name))
     index = _read_json(os.path.join(root, "model_index.json"))
     if index is None:
