@@ -7,20 +7,26 @@ import { Checkbox } from "@/components/ui/checkbox"
 type DeleteDialogProps = {
   /** Ids to remove; null closes the dialog. */
   ids: readonly string[] | null
+  pending?: boolean
   onCancel: () => void
   onConfirm: (ids: readonly string[], deleteFiles: boolean) => void
 }
 
-export function DeleteDialog({ ids, onCancel, onConfirm }: DeleteDialogProps) {
+export function DeleteDialog({ ids, pending = false, onCancel, onConfirm }: DeleteDialogProps) {
   const { t } = useTranslation()
   const [deleteFiles, setDeleteFiles] = useState(false)
+  const [prevIds, setPrevIds] = useState(ids)
+  if (prevIds !== ids) {
+    setPrevIds(ids)
+    if (deleteFiles) setDeleteFiles(false)
+  }
   // the dialog opens on Cancel: its first control is the box that makes the removal irreversible
   const cancel = useRef<HTMLButtonElement>(null)
   const count = ids?.length ?? 0
   return (
     <ConfirmDialogView
       open={ids !== null}
-      onOpenChange={(open) => !open && onCancel()}
+      onOpenChange={(open) => !open && !pending && onCancel()}
       initialFocus={cancel}
       cancelRef={cancel}
       title={count === 1 ? t("Remove this image?") : t("Remove {{count}} images?", { count })}
@@ -31,10 +37,11 @@ export function DeleteDialog({ ids, onCancel, onConfirm }: DeleteDialogProps) {
       }
       confirmLabel={deleteFiles ? t("Delete files", { count }) : t("Remove")}
       destructive
-      onConfirm={() => ids && onConfirm(ids, deleteFiles)}
+      pending={pending}
+      onConfirm={() => ids && !pending && onConfirm(ids, deleteFiles)}
     >
       <label className="flex items-center gap-2 text-sm">
-        <Checkbox checked={deleteFiles} onCheckedChange={(checked) => setDeleteFiles(checked === true)} />
+        <Checkbox checked={deleteFiles} disabled={pending} onCheckedChange={(checked) => setDeleteFiles(checked === true)} />
         {t("Also delete the files from disk", { count })}
       </label>
     </ConfirmDialogView>
