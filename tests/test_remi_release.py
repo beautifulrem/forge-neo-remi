@@ -385,6 +385,188 @@ def test_the_command_line_lists_and_restores(tmp_path: Path, capsys):
     name = data_version.snapshots(root)[-1][0].name
     assert data_version.main(["--data-dir", str(data_dir), "restore", name]) == 0
     assert data_version.main(["--data-dir", str(data_dir), "restore", "missing"]) == 1
+    err = capsys.readouterr().err
+    assert "python -m remi.data_version list" in err
+
+
+def test_copy_database_refuses_missing_source(tmp_path: Path):
+    source = tmp_path / "missing.db"
+    target = tmp_path / "target.db"
+    with pytest.raises(FileNotFoundError):
+        data_version._copy_database(source, target)
+    assert not source.exists()
+    assert not target.exists()
+
+
+def _prepare_two_db_snapshot(tmp_path: Path) -> tuple[Path, Path, Path]:
+    root = tmp_path / "remi-data"
+    root.mkdir()
+    settings = tmp_path / "config.json"
+    settings.write_text('{"v": 1}', encoding="utf-8")
+    _database(root / "jobs.db", rows=2)
+    _database(root / "recipes.db", rows=3)
+    data_version.prepare(root, settings_file=settings, version="0.0.1")
+    taken = data_version.prepare(root, settings_file=settings, version="0.0.2")
+    assert taken is not None
+    # Mutate live state after snapshot so any accidental overwrite is detectable.
+    _database(root / "jobs.db", rows=4)
+    _database(root / "recipes.db", rows=5)
+    settings.write_text('{"v": 2}', encoding="utf-8")
+    return root, settings, taken
+
+
+def test_restore_rejects_missing_snapshot_database_without_touching_live_data(tmp_path: Path, capsys):
+    root, settings, taken = _prepare_two_db_snapshot(tmp_path)
+    (taken / "recipes.db").unlink()
+    backups_before = sorted(p.name for p in (root / data_version.BACKUPS).iterdir())
+
+    with pytest.raises(data_version.RestoreError, match=r"missing 'recipes\.db'"):
+        data_version.restore(root, taken.name, settings_file=settings)
+
+    assert not (taken / "recipes.db").exists()
+    assert _rows(root / "jobs.db") == 6
+    assert _rows(root / "recipes.db") == 8
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"v": 2}
+    assert data_version.read_stamp(root).version == "0.0.2"
+    assert sorted(p.name for p in (root / data_version.BACKUPS).iterdir()) == backups_before
+
+    assert data_version.main(["--data-dir", str(tmp_path), "restore", taken.name]) == 1
+    err = capsys.readouterr().err
+    assert "recipes.db" in err and "python -m remi.data_version list" in err
+    assert sorted(p.name for p in (root / data_version.BACKUPS).iterdir()) == backups_before
+
+
+def test_restore_rejects_corrupted_snapshot_database(tmp_path: Path, capsys):
+    root, settings, taken = _prepare_two_db_snapshot(tmp_path)
+    (taken / "recipes.db").write_bytes(b"not a valid sqlite database payload")
+    backups_before = sorted(p.name for p in (root / data_version.BACKUPS).iterdir())
+
+    with pytest.raises(data_version.RestoreError, match="failed integrity check"):
+        data_version.restore(root, taken.name, settings_file=settings)
+
+    assert _rows(root / "jobs.db") == 6
+    assert _rows(root / "recipes.db") == 8
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"v": 2}
+    assert data_version.read_stamp(root).version == "0.0.2"
+    assert sorted(p.name for p in (root / data_version.BACKUPS).iterdir()) == backups_before
+
+    assert data_version.main(["--data-dir", str(tmp_path), "restore", taken.name]) == 1
+    err = capsys.readouterr().err
+    assert "recipes.db" in err and "python -m remi.data_version list" in err
+
+
+@pytest.mark.parametrize(
+    "raw_manifest",
+    [
+        "{not valid json",
+        "[]",
+        "null",
+        json.dumps({"from_generation": 1, "files": ["jobs.db"]}),
+        json.dumps({"from_version": "", "from_generation": 1, "files": ["jobs.db"]}),
+        json.dumps({"from_version": "0.0.1", "files": ["jobs.db"]}),
+        json.dumps({"from_version": "0.0.1", "from_generation": "1", "files": ["jobs.db"]}),
+        json.dumps({"from_version": "0.0.1", "from_generation": True, "files": ["jobs.db"]}),
+        json.dumps({"from_version": "0.0.1", "from_generation": 1, "files": "jobs.db"}),
+        json.dumps({"from_version": "0.0.1", "from_generation": 1, "files": [123]}),
+        json.dumps({"from_version": "0.0.1", "from_generation": 1, "files": ["jobs.db", "jobs.db"]}),
+        json.dumps({"from_version": "0.0.1", "from_generation": 1, "from_commit": 42, "files": ["jobs.db"]}),
+        json.dumps({"from_version": "0.0.1", "from_generation": 1, "settings_file": 42, "files": ["jobs.db"]}),
+    ],
+)
+def test_restore_rejects_malformed_manifest(tmp_path: Path, capsys, raw_manifest: str):
+    root, settings, taken = _prepare_two_db_snapshot(tmp_path)
+    (taken / data_version.MANIFEST).write_text(raw_manifest, encoding="utf-8")
+    backups_before = sorted(p.name for p in (root / data_version.BACKUPS).iterdir())
+
+    with pytest.raises(data_version.RestoreError):
+        data_version.restore(root, taken.name, settings_file=settings)
+
+    assert _rows(root / "jobs.db") == 6
+    assert _rows(root / "recipes.db") == 8
+    assert sorted(p.name for p in (root / data_version.BACKUPS).iterdir()) == backups_before
+
+    assert data_version.main(["--data-dir", str(tmp_path), "restore", taken.name]) == 1
+    err = capsys.readouterr().err
+    assert "restore failed:" in err and "python -m remi.data_version list" in err
+
+
+@pytest.mark.parametrize("bad_entry", ["../outside.db", "sub/jobs.db", "unexpected.txt", "/etc/passwd"])
+def test_restore_rejects_path_traversal_and_unknown_files_in_manifest(tmp_path: Path, bad_entry: str):
+    root, settings, taken = _prepare_two_db_snapshot(tmp_path)
+    manifest = json.loads((taken / data_version.MANIFEST).read_text(encoding="utf-8"))
+    manifest["files"] = [bad_entry]
+    (taken / data_version.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+    backups_before = sorted(p.name for p in (root / data_version.BACKUPS).iterdir())
+
+    with pytest.raises(data_version.RestoreError, match="disallowed file entry"):
+        data_version.restore(root, taken.name, settings_file=settings)
+
+    assert _rows(root / "jobs.db") == 6
+    assert _rows(root / "recipes.db") == 8
+    assert sorted(p.name for p in (root / data_version.BACKUPS).iterdir()) == backups_before
+
+
+def test_restore_validates_config_json_only_when_listed(tmp_path: Path):
+    root, settings, taken = _prepare_two_db_snapshot(tmp_path)
+    (taken / "config.json").unlink()
+    backups_before = sorted(p.name for p in (root / data_version.BACKUPS).iterdir())
+
+    with pytest.raises(data_version.RestoreError, match=r"missing 'config\.json'"):
+        data_version.restore(root, taken.name, settings_file=settings)
+    assert sorted(p.name for p in (root / data_version.BACKUPS).iterdir()) == backups_before
+
+    manifest = json.loads((taken / data_version.MANIFEST).read_text(encoding="utf-8"))
+    manifest["files"] = [entry for entry in manifest["files"] if entry != "config.json"]
+    (taken / data_version.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+
+    data_version.restore(root, taken.name, settings_file=settings)
+    assert _rows(root / "jobs.db") == 2
+    assert _rows(root / "recipes.db") == 3
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"v": 2}
+
+
+def test_restore_stages_databases_atomically_and_cleans_up_on_copy_failure(tmp_path: Path, monkeypatch, capsys):
+    root, settings, taken = _prepare_two_db_snapshot(tmp_path)
+    real_copy = data_version._copy_database
+
+    def failing_copy(source: Path, target: Path, *, readonly: bool = False) -> None:
+        if readonly and source.name == "recipes.db":
+            target.write_bytes(b"partial")
+            raise sqlite3.OperationalError("simulated copy failure")
+        real_copy(source, target, readonly=readonly)
+
+    monkeypatch.setattr(data_version, "_copy_database", failing_copy)
+
+    with pytest.raises(sqlite3.OperationalError, match="simulated copy failure"):
+        data_version.restore(root, taken.name, settings_file=settings)
+
+    assert _rows(root / "jobs.db") == 6
+    assert _rows(root / "recipes.db") == 8
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"v": 2}
+    assert data_version.read_stamp(root).version == "0.0.2"
+    assert not list(root.glob("*.restore.tmp*"))
+
+    assert data_version.main(["--data-dir", str(tmp_path), "restore", taken.name]) == 1
+    err = capsys.readouterr().err
+    assert "simulated copy failure" in err and "python -m remi.data_version list" in err
+    assert not list(root.glob("*.restore.tmp*"))
+
+
+def test_restore_clears_stale_wal_sidecars_when_swapping(tmp_path: Path):
+    root = tmp_path / "remi-data"
+    root.mkdir()
+    _database(root / "jobs.db", rows=2)
+    data_version.prepare(root, version="0.0.1")
+    taken = data_version.prepare(root, version="0.0.2")
+    assert taken is not None
+    # Create uncheckpointed WAL sidecar on live jobs.db.
+    (root / "jobs.db-wal").write_bytes(b"stale wal bytes")
+    (root / "jobs.db-shm").write_bytes(b"stale shm bytes")
+
+    data_version.restore(root, taken.name)
+    assert not (root / "jobs.db-wal").exists()
+    assert not (root / "jobs.db-shm").exists()
+    assert _rows(root / "jobs.db") == 2
 
 
 def test_generation_2_upgrades_a_generation_1_folder_in_place(tmp_path):

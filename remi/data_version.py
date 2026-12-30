@@ -27,6 +27,7 @@ import contextlib
 import json
 import logging
 import os
+import secrets
 import shutil
 import sqlite3
 import sys
@@ -35,7 +36,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from remi.sqlite_util import ensure_columns, replacing
+from remi.sqlite_util import atomic_replace, ensure_columns, readonly_connection, replacing
 from remi.ui.version import REMI_VERSION
 
 log = logging.getLogger(__name__)
@@ -67,6 +68,7 @@ BACKUPS = "backups"
 MANIFEST = "snapshot.json"
 KEEP = 3
 DATABASES = ("jobs.db", "files.db", "recipes.db", "prompt-tools.db")
+ALLOWED_SNAPSHOT_FILES = frozenset((*DATABASES, "config.json"))
 UNVERSIONED = "unversioned"
 """The version of data written before the stamp existed (generation 1)."""
 ALLOW_NEWER_ENV = "REMI_ALLOW_NEWER_DATA"
@@ -74,6 +76,10 @@ ALLOW_NEWER_ENV = "REMI_ALLOW_NEWER_DATA"
 
 class NewerDataError(RuntimeError):
     """The data was written by a Remi with a newer data generation."""
+
+
+class RestoreError(RuntimeError):
+    """A snapshot cannot be restored because its manifest or files are invalid."""
 
 
 @dataclass(frozen=True)
@@ -101,9 +107,12 @@ def write_stamp(root: Path, stamp: Stamp) -> None:
         handle.write(payload)
 
 
-def _copy_database(source: Path, target: Path) -> None:
+def _copy_database(source: Path, target: Path, *, readonly: bool = False) -> None:
+    if not source.is_file():
+        raise FileNotFoundError(f"database file not found: {source}")
     # the stores use WAL: the backup API copies the committed pages, the -wal file included
-    with contextlib.closing(sqlite3.connect(source)) as src, contextlib.closing(sqlite3.connect(target)) as dst:
+    source_ctx = readonly_connection(source) if readonly else contextlib.closing(sqlite3.connect(source))
+    with source_ctx as src, contextlib.closing(sqlite3.connect(target)) as dst:
         src.backup(dst)
 
 
@@ -218,6 +227,53 @@ def prepare(
     return taken
 
 
+def _validate_snapshot(source: Path) -> dict:
+    manifest_path = source / MANIFEST
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RestoreError(f"invalid snapshot manifest {manifest_path}: {error}") from error
+    if not isinstance(manifest, dict):
+        raise RestoreError(f"invalid snapshot manifest {manifest_path}: expected a JSON object")
+    from_version = manifest.get("from_version")
+    if not isinstance(from_version, str) or not from_version.strip():
+        raise RestoreError(f"invalid snapshot manifest {manifest_path}: 'from_version' must be a non-empty string")
+    from_generation = manifest.get("from_generation")
+    if isinstance(from_generation, bool) or not isinstance(from_generation, int):
+        raise RestoreError(f"invalid snapshot manifest {manifest_path}: 'from_generation' must be an integer")
+    from_commit = manifest.get("from_commit")
+    if from_commit is not None and not isinstance(from_commit, str):
+        raise RestoreError(f"invalid snapshot manifest {manifest_path}: 'from_commit' must be a string or null")
+    settings_file = manifest.get("settings_file")
+    if settings_file is not None and not isinstance(settings_file, str):
+        raise RestoreError(f"invalid snapshot manifest {manifest_path}: 'settings_file' must be a string or null")
+    files = manifest.get("files")
+    if not isinstance(files, list) or not all(isinstance(entry, str) for entry in files):
+        raise RestoreError(f"invalid snapshot manifest {manifest_path}: 'files' must be a list of strings")
+    seen: set[str] = set()
+    for entry in files:
+        if entry not in ALLOWED_SNAPSHOT_FILES:
+            raise RestoreError(f"invalid snapshot manifest {manifest_path}: disallowed file entry {entry!r}")
+        if entry in seen:
+            raise RestoreError(f"invalid snapshot manifest {manifest_path}: duplicate file entry {entry!r}")
+        seen.add(entry)
+    for entry in files:
+        candidate = source / entry
+        if not candidate.is_file():
+            raise RestoreError(f"snapshot {source.name!r} is missing {entry!r}")
+        if entry == "config.json":
+            continue
+        try:
+            with readonly_connection(candidate) as db:
+                result = db.execute("PRAGMA quick_check").fetchall()
+        except sqlite3.Error as error:
+            raise RestoreError(f"snapshot {source.name!r} database {entry!r} failed integrity check: {error}") from error
+        if result != [("ok",)]:
+            detail = "; ".join(str(row[0]) for row in result) if result else "empty quick_check result"
+            raise RestoreError(f"snapshot {source.name!r} database {entry!r} failed integrity check: {detail}")
+    return manifest
+
+
 def restore(root: str | Path, name: str, *, settings_file: str | Path | None = None) -> Path:
     """Put a snapshot's databases (and settings file) back, after a snapshot of the current data
     (reason ``restore``). Remi must be stopped. Returns that safety snapshot."""
@@ -226,22 +282,35 @@ def restore(root: str | Path, name: str, *, settings_file: str | Path | None = N
     source = root / BACKUPS / name
     if source.parent != root / BACKUPS or not (source / MANIFEST).is_file():
         raise FileNotFoundError(f"no snapshot {name!r} in {root / BACKUPS}")
-    manifest = json.loads((source / MANIFEST).read_text(encoding="utf-8"))
+    manifest = _validate_snapshot(source)
     settings = Path(settings_file) if settings_file else (Path(manifest["settings_file"]) if manifest.get("settings_file") else None)
     current = read_stamp(root)
-    safety = snapshot(root, settings, from_stamp=current, to_version=manifest["from_version"], to_generation=int(manifest["from_generation"]), reason="restore")
-    for database in manifest["files"]:
-        if database == "config.json":
-            continue
-        for leftover in (root / database, root / f"{database}-wal", root / f"{database}-shm"):
-            leftover.unlink(missing_ok=True)
-        _copy_database(source / database, root / database)
+    safety = snapshot(root, settings, from_stamp=current, to_version=manifest["from_version"], to_generation=manifest["from_generation"], reason="restore")
+    databases = [entry for entry in manifest["files"] if entry != "config.json"]
+    staged: list[tuple[str, Path]] = []
+    try:
+        for database in databases:
+            staged_path = root / f".{database}.{secrets.token_hex(6)}.restore.tmp"
+            staged.append((database, staged_path))
+            _copy_database(source / database, staged_path, readonly=True)
+        for database, staged_path in staged:
+            for sidecar in (root / f"{database}-wal", root / f"{database}-shm"):
+                sidecar.unlink(missing_ok=True)
+            atomic_replace(staged_path, root / database)
+    except BaseException:
+        for _database, staged_path in staged:
+            for temp_file in (staged_path, Path(f"{staged_path}-wal"), Path(f"{staged_path}-shm"), Path(f"{staged_path}-journal")):
+                with contextlib.suppress(OSError):
+                    temp_file.unlink(missing_ok=True)
+        raise
     if "config.json" in manifest["files"] and settings is not None:
-        shutil.copy2(source / "config.json", settings)
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        with replacing(settings) as handle:
+            handle.write((source / "config.json").read_bytes())
     if manifest["from_version"] == UNVERSIONED:
         (root / STAMP).unlink(missing_ok=True)
     else:
-        write_stamp(root, Stamp(manifest["from_version"], int(manifest["from_generation"]), manifest.get("from_commit")))
+        write_stamp(root, Stamp(manifest["from_version"], manifest["from_generation"], manifest.get("from_commit")))
     return safety
 
 
@@ -272,8 +341,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         safety = restore(root, args.name, settings_file=settings)
-    except FileNotFoundError as error:
-        _say(str(error), sys.stderr)
+    except (RestoreError, sqlite3.Error, json.JSONDecodeError, OSError) as error:
+        _say(f"restore failed: {error}", sys.stderr)
+        _say("Run `python -m remi.data_version list` to inspect available snapshots.", sys.stderr)
         return 1
     _say(f"restored {args.name}; the data it replaced is in {safety}")
     return 0
