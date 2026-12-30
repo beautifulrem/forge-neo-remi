@@ -102,8 +102,9 @@ def write_stamp(root: Path, stamp: Stamp) -> None:
 
 
 def _copy_database(source: Path, target: Path) -> None:
-    # the stores use WAL: the backup API copies the committed pages, the -wal file included
-    with contextlib.closing(sqlite3.connect(source)) as src, contextlib.closing(sqlite3.connect(target)) as dst:
+    # the stores use WAL: the backup API copies the committed pages, the -wal file included;
+    # open read-only so a corrupt source does not have its -wal/-shm sidecars unlinked on close
+    with contextlib.closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)) as src, contextlib.closing(sqlite3.connect(target)) as dst:
         src.backup(dst)
 
 
@@ -111,7 +112,7 @@ def _safe(text: str) -> str:
     return "".join(ch if ch.isalnum() or ch in ".-_" else "_" for ch in text)
 
 
-def snapshot(root: Path, settings_file: Path | None, *, from_stamp: Stamp | None, to_version: str, to_generation: int, reason: str = "update") -> Path:
+def snapshot(root: Path, settings_file: Path | None, *, from_stamp: Stamp | None, to_version: str, to_generation: int, reason: str = "update", allow_raw_fallback: bool = False) -> Path:
     """Copy the databases and the settings file into ``backups/<time>-<from>-to-<to>/``."""
 
     from_version = from_stamp.version if from_stamp else UNVERSIONED
@@ -122,15 +123,45 @@ def snapshot(root: Path, settings_file: Path | None, *, from_stamp: Stamp | None
         suffix += 1
         target = root / BACKUPS / f"{name}-{suffix}"
     target.mkdir(parents=True)
-    files = []
+    files: list[str] = []
+    unreadable_files: list[str] = []
     for database in DATABASES:
-        if (root / database).is_file():
-            _copy_database(root / database, target / database)
-            files.append(database)
+        source = root / database
+        if not source.is_file():
+            continue
+        dst = target / database
+        shm_name = f"{database}-shm"
+        shm_source = root / shm_name
+        preserved_shm = target / shm_name if allow_raw_fallback and shm_source.is_file() else None
+        if preserved_shm is not None:
+            shutil.copy2(shm_source, preserved_shm)
+        try:
+            _copy_database(source, dst)
+        except sqlite3.DatabaseError as error:
+            if not allow_raw_fallback:
+                raise
+            dst.unlink(missing_ok=True)
+            for raw_name in (database, f"{database}-wal", shm_name):
+                if raw_name == shm_name and preserved_shm is not None:
+                    unreadable_files.append(raw_name)
+                    continue
+                raw_source = root / raw_name
+                if raw_source.is_file():
+                    shutil.copy2(raw_source, target / raw_name)
+                    unreadable_files.append(raw_name)
+            log.warning("%s is unreadable (%s); preserved raw file in %s", source, error, target)
+            continue
+        except Exception:
+            if preserved_shm is not None:
+                preserved_shm.unlink(missing_ok=True)
+            raise
+        if preserved_shm is not None:
+            preserved_shm.unlink(missing_ok=True)
+        files.append(database)
     if settings_file is not None and settings_file.is_file():
         shutil.copy2(settings_file, target / "config.json")
         files.append("config.json")
-    manifest = {
+    manifest: dict[str, object] = {
         "reason": reason,
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "created_ns": time.time_ns(),
@@ -142,6 +173,8 @@ def snapshot(root: Path, settings_file: Path | None, *, from_stamp: Stamp | None
         "settings_file": str(settings_file) if settings_file else None,
         "files": files,
     }
+    if unreadable_files:
+        manifest["unreadable_files"] = unreadable_files
     (target / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return target
 
@@ -229,7 +262,7 @@ def restore(root: str | Path, name: str, *, settings_file: str | Path | None = N
     manifest = json.loads((source / MANIFEST).read_text(encoding="utf-8"))
     settings = Path(settings_file) if settings_file else (Path(manifest["settings_file"]) if manifest.get("settings_file") else None)
     current = read_stamp(root)
-    safety = snapshot(root, settings, from_stamp=current, to_version=manifest["from_version"], to_generation=int(manifest["from_generation"]), reason="restore")
+    safety = snapshot(root, settings, from_stamp=current, to_version=manifest["from_version"], to_generation=int(manifest["from_generation"]), reason="restore", allow_raw_fallback=True)
     for database in manifest["files"]:
         if database == "config.json":
             continue
