@@ -16,7 +16,7 @@ from backend import operations
 from backend.args import dynamic_args
 from backend.nn import qwen as qwen_nn
 
-TINY = {"patch_size": 2, "in_channels": 64, "out_channels": 16, "num_layers": 2, "attention_head_dim": 32, "num_attention_heads": 2, "joint_attention_dim": 64, "axes_dims_rope": (4, 14, 14)}
+TINY = {"patch_size": 2, "in_channels": 64, "out_channels": 16, "num_layers": 2, "attention_head_dim": 32, "num_attention_heads": 2, "joint_attention_dim": 3584, "axes_dims_rope": (4, 14, 14)}
 TINY_VAE = {"base_dim": 4, "z_dim": 4, "dim_mult": [1, 2, 4, 4], "num_res_blocks": 2, "attn_scales": []}  # the converter follows the real layout
 
 
