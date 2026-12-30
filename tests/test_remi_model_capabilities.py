@@ -809,3 +809,131 @@ def test_capability_summary_for_preset_has_no_zimage_specific_branches():
 
     source = inspect.getsource(capability_summary_for_preset)
     assert "zimage" not in source.lower()
+
+
+def test_capability_summary_for_preset_has_no_qwen_specific_branches():
+    import inspect
+
+    source = inspect.getsource(capability_summary_for_preset)
+    assert "qwen" not in source.lower()
+
+
+def test_qwen_unified_registry_entry_and_all_preset_summaries():
+    from modules_forge import presets as forge_presets
+
+    all_summaries = all_preset_capability_summaries()
+    assert "qwen" in all_summaries
+    assert "qwen_image_diffusers" not in all_summaries
+
+    qwen = all_summaries["qwen"]
+    assert qwen["preset"] == "qwen"
+    assert qwen["dit_name"] == "qwen_image_diffusers"
+    assert {"multi_reference", "distilled_cfg1", "spectrum"} <= set(qwen["capabilities"])
+    assert "svdq" in qwen["quant_formats"]
+    assert set(qwen["quant_formats"]) >= {"bf16", "fp8", "gguf", "svdq"}
+    assert qwen["max_references"] == 4
+    assert qwen["reference_slot_format"] == "Picture {i}"
+    assert qwen["reference_slot_start"] == 1
+    assert qwen["defaults"] == {
+        "sampler": forge_presets.SAMPLERS[forge_presets.PresetArch.qwen],
+        "scheduler": forge_presets.SCHEDULERS[forge_presets.PresetArch.qwen],
+        "steps": forge_presets.STEPS[forge_presets.PresetArch.qwen],
+        "cfg_scale": forge_presets.CFG[forge_presets.PresetArch.qwen],
+    }
+
+    # Lookup by registry name still works and normalizes to the unified qwen preset
+    cap = get_dit_capability("qwen_image_diffusers")
+    assert cap is not None and capability_for_preset("qwen") is cap
+    via_alias = capability_summary_for_preset("qwen_image_diffusers")
+    assert via_alias["preset"] == "qwen" and via_alias["dit_name"] == "qwen_image_diffusers"
+
+
+@pytest.mark.parametrize(
+    ("sd_model", "expect_multi_ref", "expect_distilled", "expect_max_refs"),
+    [
+        (SimpleNamespace(is_qwen_engine=True, is_qwen_edit=False, qwen_variant="t2i"), False, False, 0),
+        (SimpleNamespace(is_qwen_engine=True, is_qwen_edit=True, qwen_variant="edit"), True, False, 4),
+        (SimpleNamespace(is_qwen_engine=True, is_qwen_edit=False, qwen_variant="distilled"), False, True, 0),
+        (SimpleNamespace(is_qwen_engine=True, is_qwen_edit=True, qwen_variant="edit_distilled"), True, True, 4),
+        (SimpleNamespace(is_qwen_engine=True, qwen_variant="Edit-Distilled"), True, True, 4),
+        (SimpleNamespace(is_qwen_engine=True, is_qwen_edit=True), True, False, 4),
+        (SimpleNamespace(is_qwen_engine=True, is_qwen_edit=False), False, False, 0),
+        (SimpleNamespace(is_qwen_distilled=True), False, True, 0),
+        (SimpleNamespace(is_qwen_edit=True, is_qwen_distilled=True), True, True, 4),
+        (SimpleNamespace(is_qwen_engine=True), False, False, 0),
+        (SimpleNamespace(is_qwen_engine=True, qwen_variant="future"), False, False, 0),
+    ],
+)
+def test_qwen_image_variant_capability_overrides(sd_model, expect_multi_ref, expect_distilled, expect_max_refs):
+    summary = capability_summary_for_preset("qwen", sd_model=sd_model, checkpoint="custom_model.safetensors")
+    caps = set(summary["capabilities"])
+    assert ("multi_reference" in caps) is expect_multi_ref
+    assert ("distilled_cfg1" in caps) is expect_distilled
+    assert summary["max_references"] == expect_max_refs
+    assert "spectrum" in caps
+    assert "svdq" in summary["quant_formats"]
+    assert ("Turbo" in summary["badges"]) is expect_distilled
+    if expect_multi_ref:
+        assert summary["reference_slot_format"] == "Picture {i}"
+
+    # Without sd_model or with an unrelated engine, static family capabilities stay intact
+    static = capability_summary_for_preset("qwen")
+    unrelated = capability_summary_for_preset("qwen", sd_model=SimpleNamespace(is_sdxl_engine=True))
+    assert static["max_references"] == 4 and {"multi_reference", "distilled_cfg1", "spectrum"} <= set(static["capabilities"])
+    assert unrelated["capabilities"] == static["capabilities"] and unrelated["max_references"] == static["max_references"]
+
+
+def test_qwen21_variant_capability_overrides():
+    base_model = SimpleNamespace(is_qwen21_engine=True, use_dynamic_shifting=True)
+    turbo_model = SimpleNamespace(is_qwen21_engine=True, use_dynamic_shifting=False)
+
+    base = capability_summary_for_preset("qwen21", sd_model=base_model, checkpoint="custom_model.safetensors")
+    assert "distilled_cfg1" not in base["capabilities"]
+    assert "Turbo" not in base["badges"]
+    assert {"multi_reference", "rgba_output", "control_blocks", "prefix_kv_cache", "per_block_compile", "spectrum"} <= set(base["capabilities"])
+    assert base["max_references"] == 10 and base["reference_slot_format"] == "<image_{i}>"
+
+    turbo = capability_summary_for_preset("qwen21", sd_model=turbo_model, checkpoint="custom_model.safetensors")
+    assert "distilled_cfg1" in turbo["capabilities"]
+    assert "Turbo" in turbo["badges"]
+    assert {"multi_reference", "rgba_output", "control_blocks", "prefix_kv_cache", "per_block_compile", "spectrum"} <= set(turbo["capabilities"])
+
+    # Static and unrelated-engine queries preserve the full family union
+    static = capability_summary_for_preset("qwen21")
+    unrelated = capability_summary_for_preset("qwen21", sd_model=SimpleNamespace(is_qwen_engine=True, qwen_variant="t2i"))
+    assert "distilled_cfg1" in static["capabilities"]
+    assert unrelated["capabilities"] == static["capabilities"]
+
+
+def test_confirmed_qwen_and_qwen21_base_suppress_turbo_badge_from_filename():
+    qwen_ckpt = "qwen-turbo-fp8.safetensors"
+    assert "Turbo" in capability_summary_for_preset("qwen", checkpoint=qwen_ckpt)["badges"]
+    qwen_t2i = capability_summary_for_preset("qwen", sd_model=SimpleNamespace(is_qwen_engine=True, is_qwen_edit=False, qwen_variant="t2i"), checkpoint=qwen_ckpt)
+    assert "Turbo" not in qwen_t2i["badges"] and "FP8" in qwen_t2i["badges"]
+    assert "distilled_cfg1" not in qwen_t2i["capabilities"]
+
+    qwen21_ckpt = "Qwen-Image-2.1-Turbo-FP8.safetensors"
+    assert "Turbo" in capability_summary_for_preset("qwen21", checkpoint=qwen21_ckpt)["badges"]
+    qwen21_base = capability_summary_for_preset("qwen21", sd_model=SimpleNamespace(is_qwen21_engine=True, use_dynamic_shifting=True), checkpoint=qwen21_ckpt)
+    assert "Turbo" not in qwen21_base["badges"] and {"FP8", "RGBA", "Control"} <= set(qwen21_base["badges"])
+    assert "distilled_cfg1" not in qwen21_base["capabilities"]
+
+
+def test_qwen_engine_init_records_variant_attributes(monkeypatch):
+    from backend.diffusion_engine.base import ForgeDiffusionEngine
+    from backend.diffusion_engine.qwen import QwenImage
+
+    fake_unet = SimpleNamespace(set_model_sampler_post_cfg_function=lambda fn: None)
+    monkeypatch.setattr(ForgeDiffusionEngine, "__init__", lambda self, cfg, comps: None)
+    monkeypatch.setattr(QwenImage, "_init_single_encoder", lambda self, *args, **kwargs: fake_unet)
+
+    monkeypatch.setattr(dynamic_args, "edit", False)
+    t2i = QwenImage(SimpleNamespace(), {})
+    assert t2i.is_qwen_engine is True and t2i.is_qwen_edit is False and t2i.qwen_variant == "t2i"
+
+    monkeypatch.setattr(dynamic_args, "edit", True)
+    edit = QwenImage(SimpleNamespace(), {})
+    assert edit.is_qwen_engine is True and edit.is_qwen_edit is True and edit.qwen_variant == "edit"
+
+    distilled = QwenImage(SimpleNamespace(qwen_variant="Edit-Distilled"), {})
+    assert distilled.is_qwen_engine is True and distilled.is_qwen_edit is True and distilled.qwen_variant == "edit_distilled"

@@ -86,7 +86,7 @@ _PRESET_BASELINES: dict[str, _PresetBaseline] = {
         _PresetBaseline("sd", "SD 1.5", attention_backends=_SD_ATTN, quant_formats=_SD_QUANTS),
         _PresetBaseline("xl", "SDXL", attention_backends=_SD_ATTN, quant_formats=_SD_QUANTS),
         _PresetBaseline("flux", "FLUX.1", capabilities=frozenset({"multi_reference", "distilled_cfg1"}), max_references=1, quant_formats=("bf16", "fp8", "gguf", "svdq", "nvfp4")),
-        _PresetBaseline("qwen", "Qwen-Image", capabilities=frozenset({"multi_reference", "distilled_cfg1"}), max_references=4, reference_slot_format="Picture {i}"),
+        _PresetBaseline("qwen", "Qwen-Image", capabilities=frozenset({"multi_reference", "distilled_cfg1"}), max_references=4, reference_slot_format="Picture {i}", quant_formats=("bf16", "fp8", "gguf", "svdq")),
         _PresetBaseline("lumina", "Lumina-Image-2.0"),
         _PresetBaseline("wan", "Wan 2.2", capabilities=frozenset({"multi_reference", "video"}), max_references=1),
         _PresetBaseline("pid", "PiD", capabilities=frozenset({"distilled_cfg1"}), quant_formats=("bf16", "fp8")),
@@ -306,7 +306,6 @@ def capability_summary_for_preset(
         or getattr(sd_model, "is_fibo_turbo", False)
         or getattr(sd_model, "is_fibo_distilled", False)
         or (override is not None and "distilled_cfg1" in override.add_capabilities)
-        or (getattr(sd_model, "is_qwen21_engine", False) and not getattr(sd_model, "use_dynamic_shifting", True))
     )
     badges = detect_model_badges(
         norm,
