@@ -196,12 +196,46 @@ class ServerThread:
 
     def _run(self) -> None:
         try:
-            self.server.run()
+            serve = getattr(self.server, "serve", None)
+            if callable(serve):
+                self._serve(serve)
+            else:
+                self.server.run()
         except BaseException as exc:
             if not self.server.started:
                 self._error = exc
                 return
             raise
+
+    def _serve(self, serve: Any) -> None:
+        import asyncio
+
+        get_loop_factory = getattr(self.server.config, "get_loop_factory", None)
+        loop = get_loop_factory()() if callable(get_loop_factory) else asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(serve())
+        finally:
+            try:
+                pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    # AnyIO >= 4.17 shields sync endpoint worker threads from native task
+                    # cancellation (abandon_on_cancel=False), so asyncio.run()'s unconditional
+                    # gather() waits until every blocked thread returns. Give cancelled tasks a
+                    # brief moment to unwind, then close the loop so stop() frees the port.
+                    done, _ = loop.run_until_complete(asyncio.wait(pending, timeout=0.5))
+                    for task in done:
+                        if not task.cancelled():
+                            task.exception()
+                loop.run_until_complete(loop.shutdown_asyncgens())
+                loop.run_until_complete(asyncio.wait_for(loop.shutdown_default_executor(), timeout=0.5))
+            except TimeoutError:
+                pass
+            finally:
+                asyncio.set_event_loop(None)
+                loop.close()
 
     def start(self, timeout: float = 60) -> None:
         self.thread.start()
