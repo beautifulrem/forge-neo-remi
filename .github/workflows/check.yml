@@ -143,6 +143,12 @@ jobs:
           # tests/test_remi_extensions_e2e.py needs for its tiny detector; torch stays the CPU build
           uv pip install --python .venv/bin/python ultralytics==8.3.253
 
+      - name: Audit Remi Python dependencies
+        run: |
+          grep -Ei '^(fastapi|python-multipart|pytz|requests|starlette|uvicorn|websockets)==' requirements.txt > "${RUNNER_TEMP:-/tmp}/remi-server-pins.txt"
+          test "$(wc -l < "${RUNNER_TEMP:-/tmp}/remi-server-pins.txt")" -eq 7
+          uvx --from pip-audit==2.10.1 pip-audit --disable-pip --no-deps -r "${RUNNER_TEMP:-/tmp}/remi-server-pins.txt" -r requirements-dev.txt
+
       - name: Checks
         env:
           PYTHON: .venv/bin/python
@@ -202,6 +208,9 @@ jobs:
 
       - name: Install
         run: pnpm install --frozen-lockfile
+
+      - name: Audit SPA dependencies
+        run: pnpm audit --audit-level=high
 
       - name: Checks
         working-directory: .
