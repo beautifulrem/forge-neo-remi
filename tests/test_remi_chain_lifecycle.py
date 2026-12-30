@@ -764,9 +764,22 @@ def test_fingerprint_an_unchanged_run_is_reused(tmp_path, monkeypatch, clean_dyn
         ("moss", "moss_negative_vision", False, True),
         ("anima", "anima_semantic_negative", False, True),
         ("qwen", "qwen_edit_prompt_format", "first", "second"),
+        ("qwen", "qwen_edit_ref_timestep", "Auto", "Zero (2511)"),
+        ("qwen", "qwen_shift", 1.15, 2.0),
         ("zit", "zimage_do_reference", True, False),
     ],
-    ids=["do_reference", "vision_size", "ref_strength", "kv_cache", "negative_vision", "anima_semantic_negative", "qwen_edit_prompt_format", "zimage_do_reference"],
+    ids=[
+        "do_reference",
+        "vision_size",
+        "ref_strength",
+        "kv_cache",
+        "negative_vision",
+        "anima_semantic_negative",
+        "qwen_edit_prompt_format",
+        "qwen_edit_ref_timestep",
+        "qwen_shift",
+        "zimage_do_reference",
+    ],
 )
 def test_fingerprint_a_conditioning_setting_change_is_a_preview_miss_and_a_rerun(tmp_path, monkeypatch, clean_dynamic_args, preset, key, old, new):
     """Changing one of the family's conditioning settings changes the stage hash:
@@ -870,6 +883,78 @@ def test_fingerprint_zimage_omni_flag_includes_zimage_and_edit_settings(tmp_path
         second = r.wait(r.runner.create_chain(seeded(42)[:1]).id)
         assert second.stages[0].status == "completed"
         assert len(r.executed) == 2
+
+
+def test_fingerprint_qwen_flag_includes_qwen_settings_under_non_qwen_preset(tmp_path, monkeypatch, clean_dynamic_args):
+    """When ``dynamic_args.qwen`` is live (plain T2I Qwen-Image, ``edit=False``),
+    ``_default_model_fingerprint`` hashes all Qwen conditioning settings even under an ``sd`` preset."""
+
+    import json
+
+    from backend.args import dynamic_args
+    from remi.jobs import fingerprint as fp
+
+    values = dict(
+        _FP_OPTS,
+        forge_preset="sd",
+        qwen_edit_prompt_format="Auto",
+        qwen_edit_ref_timestep="Auto",
+        qwen_shift=1.15,
+        reference_max_side=1024,
+        img2img_background_color="#ffffff",
+    )
+    monkeypatch.setattr("remi.setting_values.setting", _stub_setting(values))
+
+    # With both qwen and edit off under preset="sd", Qwen settings do not affect the fingerprint
+    sd_before = fp._default_model_fingerprint()
+    assert json.loads(sd_before)["conditioning"] == {}
+    values["qwen_edit_ref_timestep"] = "Zero (2511)"
+    values["qwen_shift"] = 2.0
+    assert fp._default_model_fingerprint() == sd_before
+
+    # With dynamic_args.qwen=True and edit=False, Qwen settings participate
+    values["qwen_edit_ref_timestep"] = "Auto"
+    values["qwen_shift"] = 1.15
+    monkeypatch.setattr(dynamic_args, "qwen", True)
+    qwen_on = fp._default_model_fingerprint()
+    cond = json.loads(qwen_on)["conditioning"]
+    assert cond["qwen_edit_prompt_format"] == "Auto"
+    assert cond["qwen_edit_ref_timestep"] == "Auto"
+    assert cond["qwen_shift"] == 1.15
+
+    values["qwen_edit_ref_timestep"] = "Zero (2511)"
+    qwen_ts = fp._default_model_fingerprint()
+    assert qwen_ts != qwen_on
+
+    values["qwen_shift"] = 2.0
+    qwen_shift_changed = fp._default_model_fingerprint()
+    assert qwen_shift_changed != qwen_ts
+
+    # End-to-end chain cache invalidation on qwen_shift and qwen_edit_ref_timestep
+    with rig(tmp_path) as r:
+        _fingerprint_rig(r, monkeypatch, values)
+        first = r.wait(r.runner.create_chain(seeded(42)[:1]).id)
+        assert first.stages[0].status == "completed"
+
+        values["qwen_shift"] = 1.5
+        assert r.runner.plan_chain(seeded(42)[:1])[0]["cache_hit"] is False
+        second = r.wait(r.runner.create_chain(seeded(42)[:1]).id)
+        assert second.stages[0].status == "completed"
+        assert len(r.executed) == 2
+
+        values["qwen_edit_ref_timestep"] = "Noisy (2509)"
+        assert r.runner.plan_chain(seeded(42)[:1])[0]["cache_hit"] is False
+        third = r.wait(r.runner.create_chain(seeded(42)[:1]).id)
+        assert third.stages[0].status == "completed"
+        assert len(r.executed) == 3
+
+    # Backward compatibility: toggling only dynamic_args.edit also tracks Qwen settings
+    monkeypatch.setattr(dynamic_args, "qwen", False)
+    monkeypatch.setattr(dynamic_args, "edit", True)
+    edit_only = fp._default_model_fingerprint()
+    edit_cond = json.loads(edit_only)["conditioning"]
+    assert edit_cond["qwen_edit_ref_timestep"] == "Noisy (2509)"
+    assert edit_cond["qwen_shift"] == 1.5
 
 
 def test_fingerprint_an_unreliable_fingerprint_disables_reuse(tmp_path):

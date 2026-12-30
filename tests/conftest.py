@@ -77,7 +77,7 @@ def clean_pages_registry():
     pages.clear()
 
 
-_DYNAMIC_ARG_FLAGS = ("kontext", "edit", "qwen21", "nunchaku", "klein", "wan", "pid", "anima", "krea2", "moss", "flux3", "fibo", "zimage_omni")
+_DYNAMIC_ARG_FLAGS = ("kontext", "qwen", "edit", "qwen21", "nunchaku", "klein", "wan", "pid", "anima", "krea2", "moss", "flux3", "fibo", "zimage_omni")
 
 
 @pytest.fixture

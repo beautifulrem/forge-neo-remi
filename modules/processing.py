@@ -488,7 +488,7 @@ class StableDiffusionProcessing:
             krea2_edit.cache_token(),  # the reference fit / grounding size it encodes, and its infotext
             getattr(opts, "fibo_do_reference", None) if args.dynamic_args.fibo else None,  # Fibo 2.0 encodes the images to edit in the prompt
             conditioning_settings("zit", lambda key: getattr(opts, key, None)) if getattr(args.dynamic_args, "zimage_omni", False) else None,  # Z-Image-Omni / Edit: the prompt layout around the references
-            conditioning_settings("qwen", lambda key: getattr(opts, key, None)) if args.dynamic_args.edit else None,  # Qwen-Image-Edit: the prompt layout around the references
+            conditioning_settings("qwen", lambda key: getattr(opts, key, None)) if getattr(args.dynamic_args, "qwen", False) or args.dynamic_args.edit else None,  # Qwen-Image / Qwen-Image-Edit: prompt format, ref timestep, and flow shift
             conditioning_settings("moss", lambda key: getattr(opts, key, None)) if args.dynamic_args.moss else None,
             # Qwen-Image-2.1 img2img: the image is encoded into the prompt as an edit reference or not (the option,
             # or a Fun ControlNet-Union unit turning it off for its job); a hit across that change kept the other
