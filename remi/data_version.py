@@ -1,14 +1,15 @@
 """Versioned Remi data: the stamp in ``remi-data/``, the snapshot taken before an update or a
 rollback changes the data, the data migrations, and restoring a snapshot.
 
-``remi-data/remi-version.json`` records the Remi version and the data generation
-(:data:`DATA_GENERATION`) that last opened the folder. When a different Remi
-starts on it (an update, a switch of channel, a rollback), :func:`prepare` first
-copies the databases and the settings file into ``remi-data/backups/`` (the
-newest :data:`KEEP` are kept), then runs the migrations up to this Remi's
-generation. A Remi older than the data's generation refuses to start rather than
-write into a layout it does not know: restore the snapshot taken before the
-update (``python -m remi.data_version restore NAME``) or start a newer Remi.
+``remi-data/remi-version.json`` records the Remi version (or Nightly build),
+release channel, commit, and the data generation (:data:`DATA_GENERATION`) that
+last opened the folder. When a different Remi starts on it (an update, a switch
+of channel, a rollback), :func:`prepare` first copies the databases and the
+settings file into ``remi-data/backups/`` (the newest :data:`KEEP` are kept),
+then runs the migrations up to this Remi's generation. A Remi older than the
+data's generation refuses to start rather than write into a layout it does not
+know: restore the snapshot taken before the update
+(``python -m remi.data_version restore NAME``) or start a newer Remi.
 
 The stores still add their own columns as they open (``JobStore._migrate``): an
 additive change an older Remi ignores needs no new generation. Raise
@@ -81,12 +82,35 @@ class Stamp:
     version: str
     generation: int
     commit: str | None = None
+    channel: str | None = None
+
+
+def _infer_channel(version: str, channel: str | None) -> str:
+    if channel:
+        return channel
+    return "nightly" if "-nightly." in version else "stable"
+
+
+def _same_channel(stamp: Stamp, channel: str | None) -> bool:
+    if channel is None or channel == "unknown":
+        return True
+    return _infer_channel(stamp.version, stamp.channel) == channel
+
+
+def _format_version(version: str, channel: object) -> str:
+    return f"{version} ({channel})" if isinstance(channel, str) and channel else version
 
 
 def read_stamp(root: Path) -> Stamp | None:
     try:
         data = json.loads((root / STAMP).read_text(encoding="utf-8"))
-        return Stamp(str(data["version"]), int(data["generation"]), data.get("commit"))
+        channel = data.get("channel")
+        return Stamp(
+            str(data["version"]),
+            int(data["generation"]),
+            data.get("commit"),
+            str(channel) if isinstance(channel, str) and channel else None,
+        )
     except FileNotFoundError:
         return None
     except (OSError, ValueError, KeyError, TypeError):
@@ -96,7 +120,7 @@ def read_stamp(root: Path) -> Stamp | None:
 
 def write_stamp(root: Path, stamp: Stamp) -> None:
     root.mkdir(parents=True, exist_ok=True)
-    payload = (json.dumps({"version": stamp.version, "generation": stamp.generation, "commit": stamp.commit, "updated": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, indent=2) + "\n").encode("utf-8")
+    payload = (json.dumps({"version": stamp.version, "generation": stamp.generation, "commit": stamp.commit, "channel": stamp.channel, "updated": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, indent=2) + "\n").encode("utf-8")
     with replacing(root / STAMP) as handle:
         handle.write(payload)
 
@@ -111,11 +135,17 @@ def _safe(text: str) -> str:
     return "".join(ch if ch.isalnum() or ch in ".-_" else "_" for ch in text)
 
 
-def snapshot(root: Path, settings_file: Path | None, *, from_stamp: Stamp | None, to_version: str, to_generation: int, reason: str = "update") -> Path:
+def snapshot(root: Path, settings_file: Path | None, *, from_stamp: Stamp | None, to_version: str, to_generation: int, to_channel: str | None = None, reason: str = "update") -> Path:
     """Copy the databases and the settings file into ``backups/<time>-<from>-to-<to>/``."""
 
     from_version = from_stamp.version if from_stamp else UNVERSIONED
-    name = f"{time.strftime('%Y%m%d-%H%M%S')}-{_safe(from_version)}-to-{_safe(to_version)}"
+    from_channel = from_stamp.channel if from_stamp else None
+    if from_stamp is not None and from_channel is None and to_channel is not None:
+        from_channel = _infer_channel(from_stamp.version, None)
+    same_version_channel_switch = from_version == to_version and from_channel != to_channel
+    from_label = f"{from_version}-{from_channel}" if same_version_channel_switch and from_channel else from_version
+    to_label = f"{to_version}-{to_channel}" if same_version_channel_switch and to_channel else to_version
+    name = f"{time.strftime('%Y%m%d-%H%M%S')}-{_safe(from_label)}-to-{_safe(to_label)}"
     target = root / BACKUPS / name
     suffix = 1
     while target.exists():
@@ -137,8 +167,10 @@ def snapshot(root: Path, settings_file: Path | None, *, from_stamp: Stamp | None
         "from_version": from_version,
         "from_generation": from_stamp.generation if from_stamp else 1,
         "from_commit": from_stamp.commit if from_stamp else None,
+        "from_channel": from_channel,
         "to_version": to_version,
         "to_generation": to_generation,
+        "to_channel": to_channel,
         "settings_file": str(settings_file) if settings_file else None,
         "files": files,
     }
@@ -184,6 +216,7 @@ def prepare(
     version: str = REMI_VERSION,
     generation: int = DATA_GENERATION,
     commit: str | None = None,
+    channel: str | None = None,
     migrations: dict[int, Callable[[Path], None]] | None = None,
     allow_newer: bool | None = None,
 ) -> Path | None:
@@ -198,22 +231,24 @@ def prepare(
     stamp = read_stamp(root)
     has_data = any((root / database).is_file() for database in DATABASES)
     if stamp is None and not has_data:
-        write_stamp(root, Stamp(version, generation, commit))
+        write_stamp(root, Stamp(version, generation, commit, channel))
         return None
     if stamp is not None and stamp.generation > generation and not allow_newer:
         raise NewerDataError(f"{root} was last used by Remi {stamp.version} (data generation {stamp.generation}); this Remi {version} reads generation {generation}. Start Remi {stamp.version} or newer, or restore the snapshot taken before that update: python -m remi.data_version list, then restore NAME (set {ALLOW_NEWER_ENV}=1 to start anyway).")
-    if stamp is not None and stamp.version == version and stamp.generation == generation:
-        if stamp.commit != commit:
-            write_stamp(root, Stamp(version, generation, commit))
+    if stamp is not None and stamp.version == version and stamp.generation == generation and _same_channel(stamp, channel):
+        target_channel = channel if channel is not None else stamp.channel
+        if stamp.commit != commit or stamp.channel != target_channel:
+            write_stamp(root, Stamp(version, generation, commit, target_channel))
         return None
-    taken = snapshot(root, settings, from_stamp=stamp, to_version=version, to_generation=generation)
-    log.info("Remi data snapshot before %s -> %s: %s", stamp.version if stamp else UNVERSIONED, version, taken)
+    taken = snapshot(root, settings, from_stamp=stamp, to_version=version, to_generation=generation, to_channel=channel)
+    from_channel = _infer_channel(stamp.version, stamp.channel) if stamp and (stamp.channel or channel is not None) else None
+    log.info("Remi data snapshot before %s -> %s: %s", _format_version(stamp.version, from_channel) if stamp else UNVERSIONED, _format_version(version, channel), taken)
     start = stamp.generation if stamp else 1
     for step in range(start + 1, generation + 1):
         if step in migrations:
             log.info("migrating %s to data generation %d", root, step)
             migrations[step](root)
-    write_stamp(root, Stamp(version, max(generation, start), commit))
+    write_stamp(root, Stamp(version, max(generation, start), commit, channel))
     prune(root)
     return taken
 
@@ -229,7 +264,9 @@ def restore(root: str | Path, name: str, *, settings_file: str | Path | None = N
     manifest = json.loads((source / MANIFEST).read_text(encoding="utf-8"))
     settings = Path(settings_file) if settings_file else (Path(manifest["settings_file"]) if manifest.get("settings_file") else None)
     current = read_stamp(root)
-    safety = snapshot(root, settings, from_stamp=current, to_version=manifest["from_version"], to_generation=int(manifest["from_generation"]), reason="restore")
+    raw_from_channel = manifest.get("from_channel")
+    from_channel = str(raw_from_channel) if isinstance(raw_from_channel, str) and raw_from_channel else None
+    safety = snapshot(root, settings, from_stamp=current, to_version=manifest["from_version"], to_generation=int(manifest["from_generation"]), to_channel=from_channel, reason="restore")
     for database in manifest["files"]:
         if database == "config.json":
             continue
@@ -241,7 +278,7 @@ def restore(root: str | Path, name: str, *, settings_file: str | Path | None = N
     if manifest["from_version"] == UNVERSIONED:
         (root / STAMP).unlink(missing_ok=True)
     else:
-        write_stamp(root, Stamp(manifest["from_version"], int(manifest["from_generation"]), manifest.get("from_commit")))
+        write_stamp(root, Stamp(manifest["from_version"], int(manifest["from_generation"]), manifest.get("from_commit"), from_channel))
     return safety
 
 
@@ -263,12 +300,18 @@ def main(argv: list[str] | None = None) -> int:
     settings = Path(args.ui_settings_file) if args.ui_settings_file else Path(args.data_dir) / "config.json"
     stamp = read_stamp(root)
     if args.command == "list":
-        _say(f"{root}: Remi {stamp.version} (data generation {stamp.generation})" if stamp else f"{root}: unversioned")
+        if stamp:
+            details = f"{stamp.channel}, data generation {stamp.generation}" if stamp.channel else f"data generation {stamp.generation}"
+            _say(f"{root}: Remi {stamp.version} ({details})")
+        else:
+            _say(f"{root}: unversioned")
         for directory, manifest in snapshots(root):
-            _say(f"  {directory.name}  [{manifest.get('reason', 'update')}] {manifest['from_version']} -> {manifest['to_version']}  {', '.join(manifest['files']) or '(empty)'}")
+            src = _format_version(manifest["from_version"], manifest.get("from_channel"))
+            dst = _format_version(manifest["to_version"], manifest.get("to_channel"))
+            _say(f"  {directory.name}  [{manifest.get('reason', 'update')}] {src} -> {dst}  {', '.join(manifest['files']) or '(empty)'}")
         return 0
     if args.command == "snapshot":
-        _say(str(snapshot(root, settings, from_stamp=stamp, to_version=stamp.version if stamp else UNVERSIONED, to_generation=stamp.generation if stamp else 1, reason="manual")))
+        _say(str(snapshot(root, settings, from_stamp=stamp, to_version=stamp.version if stamp else UNVERSIONED, to_generation=stamp.generation if stamp else 1, to_channel=stamp.channel if stamp else None, reason="manual")))
         return 0
     try:
         safety = restore(root, args.name, settings_file=settings)
