@@ -387,6 +387,74 @@ def test_the_command_line_lists_and_restores(tmp_path: Path, capsys):
     assert data_version.main(["--data-dir", str(data_dir), "restore", "missing"]) == 1
 
 
+def test_restore_recovers_when_live_database_is_corrupt(tmp_path: Path, caplog):
+    root = tmp_path / "remi-data"
+    root.mkdir()
+    settings = tmp_path / "config.json"
+    settings.write_text('{"v": 1}', encoding="utf-8")
+    _database(root / "jobs.db", rows=3)
+    _database(root / "files.db", rows=2)
+    taken = data_version.prepare(root, settings_file=settings, version="0.0.1")
+    assert taken is not None
+
+    corrupt_bytes = b"not a sqlite database"
+    for sidecar in ("jobs.db-wal", "jobs.db-shm"):
+        (root / sidecar).unlink(missing_ok=True)
+    (root / "jobs.db").write_bytes(corrupt_bytes)
+
+    # Normal snapshots stay strict on corrupted live databases
+    with pytest.raises(sqlite3.DatabaseError):
+        data_version.snapshot(root, settings, from_stamp=data_version.read_stamp(root), to_version="0.0.2", to_generation=data_version.DATA_GENERATION)
+
+    with caplog.at_level("WARNING", logger=data_version.log.name):
+        safety = data_version.restore(root, taken.name, settings_file=settings)
+
+    assert _rows(root / "jobs.db") == 3
+    assert _rows(root / "files.db") == 2
+    assert (safety / "jobs.db").read_bytes() == corrupt_bytes
+    assert not (safety / "jobs.db-wal").exists()
+    assert not (safety / "jobs.db-shm").exists()
+    assert _rows(safety / "files.db") == 2
+
+    manifest = json.loads((safety / data_version.MANIFEST).read_text(encoding="utf-8"))
+    assert manifest["files"] == ["files.db", "config.json"]
+    assert manifest["unreadable_files"] == ["jobs.db"]
+    assert any("jobs.db" in record.message and "unreadable" in record.message for record in caplog.records)
+    assert safety in [directory for directory, _ in data_version.snapshots(root)]
+
+
+def test_restore_recovers_corrupt_database_with_wal_sidecars_and_cli(tmp_path: Path, capsys):
+    data_dir = tmp_path
+    root = data_dir / "remi-data"
+    root.mkdir()
+    _database(root / "jobs.db", rows=4)
+    taken = data_version.prepare(root, version="0.0.1")
+    assert taken is not None
+
+    corrupt_db = b"corrupt-main-db"
+    corrupt_wal = b"corrupt-wal-sidecar"
+    corrupt_shm = b"corrupt-shm-sidecar"
+    (root / "jobs.db").write_bytes(corrupt_db)
+    (root / "jobs.db-wal").write_bytes(corrupt_wal)
+    (root / "jobs.db-shm").write_bytes(corrupt_shm)
+
+    assert data_version.main(["--data-dir", str(data_dir), "restore", taken.name]) == 0
+    out = capsys.readouterr().out
+    assert f"restored {taken.name}" in out
+    assert _rows(root / "jobs.db") == 4
+    assert not (root / "jobs.db-wal").exists()
+    assert not (root / "jobs.db-shm").exists()
+
+    safety, manifest = data_version.snapshots(root)[-1]
+    assert manifest["reason"] == "restore"
+    assert manifest["files"] == []
+    assert manifest["unreadable_files"] == ["jobs.db", "jobs.db-wal", "jobs.db-shm"]
+    assert (safety / "jobs.db").read_bytes() == corrupt_db
+    assert (safety / "jobs.db-wal").read_bytes() == corrupt_wal
+    assert (safety / "jobs.db-shm").read_bytes() == corrupt_shm
+    assert data_version.main(["--data-dir", str(data_dir), "list"]) == 0
+
+
 def test_generation_2_upgrades_a_generation_1_folder_in_place(tmp_path):
     """Generation 1 ignored a queued job's ``mlx_model`` (it would run on
     Forge); generation 2 adds the stage-cache identity column to the same
