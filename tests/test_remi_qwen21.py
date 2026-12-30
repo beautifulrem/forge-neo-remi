@@ -661,6 +661,39 @@ def test_on_the_fly_quantization_and_sensitive_layer_protection(fused_mlp):
     assert "modulation.1.comfy_quant" not in int8_sd
 
 
+def test_qwen21_state_dict_detection_rejects_partial_dicts():
+    from huggingface_guess import detection
+
+    minimal_fused = {
+        "txt_in.text_norm.weight": torch.empty(4096),
+        "modulation.1.weight": torch.empty(3072, 3072),
+        "img_in.weight": torch.empty(3072, 64),
+        "proj_out.weight": torch.empty(64, 3072),
+        "transformer_blocks.0.attn.norm_q.weight": torch.empty(128),
+        "transformer_blocks.0.img_mlp.gate_up.weight": torch.empty(24576, 3072),
+    }
+    minimal_unfused = {
+        **{k: v for k, v in minimal_fused.items() if k != "transformer_blocks.0.img_mlp.gate_up.weight"},
+        "transformer_blocks.0.img_mlp.proj.weight": torch.empty(12288, 3072),
+    }
+    assert capability_for_state_dict(minimal_fused) is get_dit_capability("qwen21")
+    assert detection.detect_unet_config(minimal_fused, "") is not None
+    assert capability_for_state_dict(minimal_unfused) is get_dit_capability("qwen21")
+    assert detection.detect_unet_config(minimal_unfused, "") is not None
+
+    partial_two_keys = {
+        "txt_in.text_norm.weight": torch.empty(4096),
+        "modulation.1.weight": torch.empty(3072, 3072),
+    }
+    assert capability_for_state_dict(partial_two_keys) is None
+    assert detection.detect_unet_config(partial_two_keys, "") is None
+
+    for drop_key in minimal_fused:
+        partial = {k: v for k, v in minimal_fused.items() if k != drop_key}
+        assert capability_for_state_dict(partial) is None
+        assert detection.detect_unet_config(partial, "") is None
+
+
 def test_bidirectional_lora_key_map_and_load_lora():
     from modules_forge.packages.comfy.lora import SplitTargets, load_lora, model_lora_keys_unet
     from modules_forge.packages.comfy.weight_adapter.base import SlicedWeightAdapter
