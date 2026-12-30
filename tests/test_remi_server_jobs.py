@@ -1648,7 +1648,16 @@ def test_storage_pending_jobs_are_listed_until_the_terminal_write_lands(server, 
 # region Incomplete and skipped batch image filtering
 
 
-def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str], pause_at: tuple[str, int, int] | None = None, reached: threading.Event | None = None, resume: threading.Event | None = None):
+def _install_simulated_txt2img(
+    monkeypatch,
+    out_dir,
+    *,
+    started_order: list[str],
+    pause_at: tuple[str, int, int] | None = None,
+    reached: threading.Event | None = None,
+    resume: threading.Event | None = None,
+    on_step=None,
+):
     """Install a ``modules.txt2img.run_txt2img`` stand-in that mirrors
     ``modules/processing.py``'s save/skip/interrupt/grid lifecycle inside
     ``remi.core.job.job_state`` so ``remi.jobs.runner.run_job`` and ``JobQueue``
@@ -1661,7 +1670,7 @@ def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str]
     from modules import images as mod_images
     from modules import shared, txt2img
     from modules.processing import OutputImageMeta
-    from remi.core.job import job_state
+    from remi.core.job import consume_worker_skip, job_state
     from remi.setting_values import setting
 
     state = FakeState()
@@ -1696,15 +1705,25 @@ def _install_simulated_txt2img(monkeypatch, out_dir, *, started_order: list[str]
                     break
                 state.job_no = n
                 state.sampling_step = 0
+                has_latent = False
                 for step in range(steps):
                     if pause_at is not None and (prompt, n, step) == pause_at:
                         if reached is not None:
                             reached.set()
                         if resume is not None:
                             resume.wait(5)
+                    if on_step is not None:
+                        on_step(prompt, n, step)
                     if state.interrupted or state.skipped:
                         break
                     state.sampling_step = step + 1
+                    has_latent = True
+                    consume_worker_skip(state)
+
+                if not has_latent:
+                    raise TypeError("'NoneType' object is not iterable")
+
+                consume_worker_skip(state)
 
                 # Mirror modules/processing.py:save_samples() and iteration_complete
                 iteration_complete = not state.interrupted and not state.skipped
@@ -1997,6 +2016,127 @@ def test_skip_only_with_samples_save_false_filters_skipped_iteration(webui, tmp_
             "skip unsaved\nSteps: 8, Seed: 1",
             "skip unsaved\nSteps: 8, Seed: 2",
         ]
+
+
+def test_inprocess_early_skip_before_begin_defers_until_first_latent(webui, tmp_path, monkeypatch):
+    """A skip arriving before _on_begin (while the job waits on the generation lock)
+    is deferred through worker_skips until step 0 stores a latent instead of crashing."""
+
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+
+    lock = threading.Lock()
+    started_order: list[str] = []
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job, lock=lock) as server:
+        with lock:
+            job_id = _submit_batch(server, "pre begin skip", batch_count=3, steps=8)
+            assert wait_until(lambda: server.services.queue.busy)
+            assert server.client.post(f"/api/v2/jobs/{job_id}/skip").status_code == 204
+            assert not shared.state.skipped
+        assert server.services.queue.wait_idle()
+
+        job = server.client.get(f"/api/v2/jobs/{job_id}").json()
+        assert job["status"] == COMPLETED
+        assert job["error"] is None
+        assert len(job["outputs"]) == 3
+        assert [output.get("role") for output in job["outputs"]] == ["grid", None, None]
+        assert [output["infotext"] for output in job["outputs"][1:]] == [
+            "pre begin skip\nSteps: 8, Seed: 1",
+            "pre begin skip\nSteps: 8, Seed: 2",
+        ]
+
+
+def test_inprocess_early_skip_at_step_zero_finishes_batch_and_queued_followup(webui, tmp_path, monkeypatch):
+    """An early skip at job_no=0, step=0 on an in-process 3-image batch skips only
+    the first image, finishes the remaining 2 images, and runs queued follow-up job B."""
+
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+
+    started_order: list[str] = []
+    reached, resume = threading.Event(), threading.Event()
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, pause_at=("prompt A", 0, 0), reached=reached, resume=resume)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        a_id = _submit_batch(server, "prompt A", batch_count=3, steps=8)
+        b_id = _submit_batch(server, "prompt B", batch_count=1, steps=4)
+        assert reached.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{a_id}/skip").status_code == 204
+        assert not shared.state.skipped
+        resume.set()
+        assert server.services.queue.wait_idle()
+
+        job_a = server.client.get(f"/api/v2/jobs/{a_id}").json()
+        assert job_a["status"] == COMPLETED
+        assert job_a["error"] is None
+        assert len(job_a["outputs"]) == 3
+        assert [output.get("role") for output in job_a["outputs"]] == ["grid", None, None]
+        assert [output["infotext"] for output in job_a["outputs"][1:]] == [
+            "prompt A\nSteps: 8, Seed: 1",
+            "prompt A\nSteps: 8, Seed: 2",
+        ]
+
+        job_b = server.client.get(f"/api/v2/jobs/{b_id}").json()
+        assert job_b["status"] == COMPLETED
+        assert job_b["error"] is None
+        assert len(job_b["outputs"]) == 1
+        assert job_b["outputs"][0]["infotext"] == "prompt B\nSteps: 4, Seed: 0"
+        assert started_order == [f"task(remi-{a_id})", f"task(remi-{b_id})"]
+
+
+def test_inprocess_repeated_skips_across_iterations_rearm_skip_event(webui, tmp_path, monkeypatch):
+    """Skipping iteration 0 and iteration 1 at step 0 re-arms the per-job skip event
+    cleanly and completes iteration 2 without error."""
+
+    from modules import shared
+    from remi.jobs import runner
+
+    monkeypatch.setitem(shared.opts.data, "save_incomplete_images", False)
+    monkeypatch.setitem(shared.opts.data, "samples_save", True)
+    monkeypatch.setitem(shared.opts.data, "grid_only_if_multiple", True)
+
+    started_order: list[str] = []
+    reached_0, resume_0 = threading.Event(), threading.Event()
+    reached_1, resume_1 = threading.Event(), threading.Event()
+
+    def _on_step(prompt: str, n: int, step: int) -> None:
+        if (prompt, n, step) == ("repeat skip", 0, 0):
+            reached_0.set()
+            resume_0.wait(5)
+        elif (prompt, n, step) == ("repeat skip", 1, 0):
+            reached_1.set()
+            resume_1.wait(5)
+
+    _install_simulated_txt2img(monkeypatch, tmp_path / "saved", started_order=started_order, on_step=_on_step)
+
+    with server_app(tmp_path, state=shared.state, executor=runner.run_job) as server:
+        job_id = _submit_batch(server, "repeat skip", batch_count=3, steps=8)
+        assert reached_0.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{job_id}/skip").status_code == 204
+        resume_0.set()
+
+        assert reached_1.wait(5)
+        assert server.client.post(f"/api/v2/jobs/{job_id}/skip").status_code == 204
+        resume_1.set()
+
+        assert server.services.queue.wait_idle()
+
+        job = server.client.get(f"/api/v2/jobs/{job_id}").json()
+        assert job["status"] == COMPLETED
+        assert job["error"] is None
+        assert len(job["outputs"]) == 1
+        assert [output.get("role") for output in job["outputs"]] == [None]
+        assert job["outputs"][0]["infotext"] == "repeat skip\nSteps: 8, Seed: 2"
 
 
 # endregion

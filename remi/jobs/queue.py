@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 import remi.jobs.completion as completion
 from remi.core import JobContext
+from remi.core.job import worker_skips
 from remi.files import FileStore
 from remi.jobs.runner import Executor, JobResult, RegisteredOutputs, register_result_outputs, run_job, run_on_main_thread
 from remi.jobs.store import CANCELLED, COMPLETED, FAILED, FINISHED, INTERRUPTED, QUEUED, RUNNING, Job, JobError, JobStore
@@ -359,6 +360,7 @@ class JobQueue:
         """interrupts that stop after the current image (``interrupt_after_current``)"""
         self._cancelled: set[str] = set()
         self._skips: set[str] = set()
+        self._skip_event: threading.Event | None = None
         self._settling: set[str] = set()
         """jobs whose outcome is still being persisted after a store failure"""
         self._holds = 0
@@ -948,11 +950,20 @@ class JobQueue:
         if not isinstance(job_count, int) or job_count <= 0:
             job_count = self._requested_job_count(self._current or self._claimed)
         if job_id in self._interrupted and job_id not in self._cancelled and after_current and job_count > 1 and not getattr(state, "stopping_generation", False):
+            self._skips.discard(job_id)
+            if self._skip_event is not None:
+                self._skip_event.clear()
             state.stop_generating()
         elif job_id in self._interrupted or job_id in self._cancelled:
+            self._skips.discard(job_id)
+            if self._skip_event is not None:
+                self._skip_event.clear()
             state.interrupt()
         elif job_id in self._skips:
             self._skips.discard(job_id)
+            if self._skip_event is not None:
+                self._skip_event.set()
+                return
             if self._current_ctx is not None:
                 self._current_ctx.skipped = True
             state.skip()
@@ -1095,6 +1106,7 @@ class JobQueue:
                 if self._current is job:
                     self._current = None
                     self._current_ctx = None
+                    self._skip_event = None
                 self._begun = False
                 self._interrupted.discard(job.id)
                 self._after_current.discard(job.id)
@@ -1170,13 +1182,15 @@ class JobQueue:
         self.bus.publish("job.started", job_id=job.id, seq=job.seq, tab=job.tab)
         self._changed()
         ctx = JobContext(id_task=job.id_task, user=job.user, resolve_upload=self.files.resolve_upload, on_begin=lambda: self._on_begin(job.id))
+        skip_event = threading.Event() if self.executor is run_job else None
         with self._cv:
             self._current_ctx = ctx
+            self._skip_event = skip_event
         self._note_model_loading()
         warnings: list[dict[str, Any]] = []
 
         def _execute(j: Job, c: JobContext) -> Any:
-            with script_errors(warnings):
+            with worker_skips(skip_event), script_errors(warnings):
                 return self.executor(j, c)
 
         try:
@@ -1196,6 +1210,8 @@ class JobQueue:
             with self._cv:
                 if self._current_ctx is ctx:
                     self._current_ctx = None
+                if self._skip_event is skip_event:
+                    self._skip_event = None
             self.poll()
         report = self._register(job, result or JobResult())
         outputs = report.outputs
