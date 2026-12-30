@@ -5,6 +5,7 @@ thread belongs to ``modules_forge.main_thread``), and the serve loop of
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import errno
 import logging
@@ -195,8 +196,36 @@ class ServerThread:
         self.url = f"{'https' if ssl_certfile else 'http'}://{f'[{shown}]' if ':' in shown else shown}:{port}{root}/"
 
     def _run(self) -> None:
+        # Run serve() on a managed loop instead of uvicorn.Server.run() (which uses
+        # asyncio.run()): anyio >= 4.17 shields sync-endpoint threadpool tasks against
+        # native task cancellation until the worker thread returns, which makes
+        # asyncio.Runner.close()'s unbounded _cancel_all_tasks() block shutdown.
         try:
-            self.server.run()
+            if not callable(getattr(self.server, "serve", None)):
+                self.server.run()
+                return
+            get_factory = getattr(self.server.config, "get_loop_factory", None)
+            loop_factory = get_factory() if callable(get_factory) else None
+            loop = loop_factory() if callable(loop_factory) else asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                loop.run_until_complete(self.server.serve())
+            finally:
+                pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    done, _ = loop.run_until_complete(asyncio.wait(pending, timeout=0.5))
+                    for task in done:
+                        if not task.cancelled():
+                            with contextlib.suppress(BaseException):
+                                task.exception()
+                with contextlib.suppress(BaseException):
+                    loop.run_until_complete(loop.shutdown_asyncgens())
+                with contextlib.suppress(BaseException):
+                    loop.run_until_complete(loop.shutdown_default_executor())
+                asyncio.set_event_loop(None)
+                loop.close()
         except BaseException as exc:
             if not self.server.started:
                 self._error = exc
