@@ -1318,5 +1318,14 @@
   "{{name}}: not a model folder this WebUI can load": "{{name}}：不是此 WebUI 可加载的模型文件夹",
   "{{name}}: the Nunchaku (AWQ INT4) T5 needs the nunchaku package; {{hint}}": "{{name}}：Nunchaku（AWQ INT4）T5 需要 nunchaku 包；{{hint}}",
   "{{name}}: {{model}} checkpoints are not supported yet": "{{name}}：暂不支持 {{model}} 模型",
-  "{{name}}: {{model}} checkpoints are not supported yet (see ROADMAP.md)": "{{name}}：暂不支持 {{model}} 模型（见 ROADMAP.md）"
+  "{{name}}: {{model}} checkpoints are not supported yet (see ROADMAP.md)": "{{name}}：暂不支持 {{model}} 模型（见 ROADMAP.md）",
+  "Incomplete Qwen3.5 4B GGUF for Anima-3.8B: missing {{count}} keys ({{keys}})": "Anima-3.8B 的 Qwen3.5 4B GGUF 不完整：缺少 {{count}} 个键（{{keys}}）",
+  "Incomplete quantized Qwen3.5 4B for Anima-3.8B: missing {{count}} keys ({{keys}})": "Anima-3.8B 的量化 Qwen3.5 4B 不完整：缺少 {{count}} 个键（{{keys}}）",
+  "Not Anima-3.8B's Qwen3.5 4B: missing {{missing}}, unexpected {{unexpected}}": "不是 Anima-3.8B 的 Qwen3.5 4B：缺少 {{missing}}，多余 {{unexpected}}",
+  "Anima-3.8B checkpoint without its semantic connector weights: missing {{count}} ({{keys}}...)": "Anima-3.8B 模型缺少语义连接器权重：缺少 {{count}} 个（{{keys}}...）",
+  "Official Base/Aesthetic — Safe (Recommended)": "官方 Base/Aesthetic — 稳妥（推荐）",
+  "Official Turbo — Fast (CFG 1 · 10 steps)": "官方 Turbo — 快速（CFG 1 · 10 步）",
+  "Turbo + NAG negative prompt (CFG 1 · 10 steps)": "Turbo + NAG 反向提示词（CFG 1 · 10 步）",
+  "Anima-2.9B (Euler · SGM Uniform · 30 steps · CFG 4)": "Anima-2.9B（Euler · SGM Uniform · 30 步 · CFG 4）",
+  "Anima-3.8B (Res Multistep · Beta · 32 steps · CFG 5)": "Anima-3.8B（Res Multistep · Beta · 32 步 · CFG 5）"
 }

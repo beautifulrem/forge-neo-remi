@@ -181,6 +181,62 @@ def _loader_refusal(monkeypatch, tmp_path, kind: str):
         with pytest.raises(loader.UnsupportedModelError) as exc:
             loader.refuse_unsupported_diffusers_dir(str(folder))
         return exc.value
+    if kind in ("anima-38b-qwen35-gguf", "anima-38b-qwen35-quantized", "anima-38b-qwen35-mismatch"):
+        from backend.nn import anima_qwen35
+
+        class _TinyQwen35(torch.nn.Module):
+            def __init__(self, include_head: bool = False):
+                super().__init__()
+                self.embed_tokens = torch.nn.Embedding(4, 4)
+                self.extra_weight = torch.nn.Parameter(torch.zeros(4))
+
+        monkeypatch.setattr(anima_qwen35, "AnimaQwen35", _TinyQwen35)
+        monkeypatch.setattr(anima_qwen35, "normalize_qwen35_4b_state_dict", lambda sd: (dict(sd), False))
+        monkeypatch.setattr(loader.memory_management, "text_encoder_dtype", lambda **_k: torch.float32)
+        if kind == "anima-38b-qwen35-gguf":
+            monkeypatch.setattr(loader.utils, "weight_dtype", lambda _sd: "gguf")
+            monkeypatch.setattr(loader, "detect_quantization", lambda _sd: None)
+            monkeypatch.setattr(loader, "_detect_component_dtype", lambda *_a, **_k: "gguf")
+            sd = {"embed_tokens.weight": torch.zeros(4, 4)}
+        elif kind == "anima-38b-qwen35-quantized":
+            monkeypatch.setattr(loader.utils, "weight_dtype", lambda _sd: torch.float32)
+            monkeypatch.setattr(loader, "detect_quantization", lambda _sd: {"layout": "fp8"})
+            monkeypatch.setattr(loader, "_detect_component_dtype", lambda *_a, **_k: torch.float32)
+            sd = {"embed_tokens.weight": torch.zeros(4, 4)}
+        else:
+            monkeypatch.setattr(loader.utils, "weight_dtype", lambda _sd: torch.float32)
+            monkeypatch.setattr(loader, "detect_quantization", lambda _sd: None)
+            monkeypatch.setattr(loader, "_detect_component_dtype", lambda *_a, **_k: torch.float32)
+            sd = {"embed_tokens.weight": torch.zeros(4, 4), "bogus.weight": torch.zeros(4)}
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader._load_anima_qwen35(sd, "AnimaQwen35")
+        return exc.value
+    if kind == "anima-38b-missing-connector":
+        import types
+
+        from backend.nn import anima_connector
+
+        class _TinyAnimaDiT(torch.nn.Module):
+            def __init__(self, **_kwargs):
+                super().__init__()
+                self.anima_v2_connector = object()
+
+        guess = types.SimpleNamespace(
+            unet_config={"semantic_connector": {"version": 1}},
+            nunchaku=False,
+            supported_inference_dtypes=[torch.float32],
+        )
+        monkeypatch.setattr(loader, "_import_attr", lambda *_a: _TinyAnimaDiT)
+        monkeypatch.setattr(loader.memory_management, "get_torch_device", lambda: torch.device("cpu"))
+        monkeypatch.setattr(loader.memory_management, "unet_offload_device", lambda: torch.device("cpu"))
+        monkeypatch.setattr(loader.memory_management, "unet_dtype", lambda **_k: torch.float32)
+        monkeypatch.setattr(loader.memory_management, "inference_cast", lambda **_k: torch.float32)
+        monkeypatch.setattr(loader.memory_management, "unet_initial_load_device", lambda **_k: torch.device("cpu"))
+        monkeypatch.setattr(anima_connector, "connector_state_keys", lambda _cfg: {"anima_v2_connector.a.weight", "anima_v2_connector.b.weight"})
+        sd = {f"dummy.{i}": torch.zeros(1) for i in range(20)}
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader._load_dit_component(guess, "CosmosTransformer3DModel", sd, torch.float32)
+        return exc.value
     return _svdq_refusal(monkeypatch, kind)
 
 
@@ -215,6 +271,10 @@ def test_unusable_model_preserves_sentence_and_defaults_for_plain_str():
         ("svdq-fp4-gpu", {"name": "svdq-fp4_r32-z-image-turbo.safetensors", "gpu": "NVIDIA L4"}),
         ("svdq-int4-flux-on-fp4", {"name": "svdq-int4_r32-flux.1-dev.safetensors", "gpu": "RTX 5090"}),
         ("diffusers-pipeline", {"name": "Some-Model", "pipeline": "SomeUnknownPipeline"}),
+        ("anima-38b-qwen35-gguf", {"count": "1", "keys": "extra_weight"}),
+        ("anima-38b-qwen35-quantized", {"count": "1", "keys": "extra_weight"}),
+        ("anima-38b-qwen35-mismatch", {"missing": "extra_weight", "unexpected": "bogus.weight"}),
+        ("anima-38b-missing-connector", {"count": "2", "keys": "anima_v2_connector.a.weight, anima_v2_connector.b.weight"}),
     ],
 )
 def test_422_model_load_refusals_emit_localized_error_fields(sdapi_client, webui, tmp_path, monkeypatch, kind, expected_params):
