@@ -5,6 +5,7 @@ thread belongs to ``modules_forge.main_thread``), and the serve loop of
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import errno
 import logging
@@ -195,13 +196,40 @@ class ServerThread:
         self.url = f"{'https' if ssl_certfile else 'http'}://{f'[{shown}]' if ':' in shown else shown}:{port}{root}/"
 
     def _run(self) -> None:
+        serve = getattr(self.server, "serve", None)
         try:
-            self.server.run()
+            if serve is None:
+                self.server.run()
+            else:
+                self._run_serve(serve)
         except BaseException as exc:
             if not self.server.started:
                 self._error = exc
                 return
             raise
+
+    def _run_serve(self, serve: Any) -> None:
+        get_loop_factory = getattr(self.server.config, "get_loop_factory", None)
+        loop_factory = get_loop_factory() if get_loop_factory is not None else None
+        loop = loop_factory() if loop_factory is not None else asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(serve())
+        finally:
+            try:
+                # anyio >= 4.17 shields sync-endpoint worker threads from native task
+                # cancellation (run_sync_in_worker_thread loops until the worker finishes),
+                # which makes asyncio.run()'s unbounded _cancel_all_tasks hang after
+                # uvicorn.Server.serve() has already closed its sockets and shut down.
+                pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    loop.run_until_complete(asyncio.wait(pending, timeout=0.5))
+                loop.run_until_complete(loop.shutdown_asyncgens())
+            finally:
+                asyncio.set_event_loop(None)
+                loop.close()
 
     def start(self, timeout: float = 60) -> None:
         self.thread.start()
