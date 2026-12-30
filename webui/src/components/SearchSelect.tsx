@@ -52,6 +52,7 @@ export function SearchSelect(props: SearchSelectProps) {
   const collisionPadding = useCollisionPadding()
   const { t } = useTranslation()
   const { options, value, onValueChange, allowCustom = false, size = "default" } = props
+  const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const trigger = useRef<HTMLButtonElement>(null)
   const [popupName, setPopupName] = useState("")
@@ -60,7 +61,11 @@ export function SearchSelect(props: SearchSelectProps) {
   const offerCustom = allowCustom && trimmed !== "" && !options.some((o) => o.label === trimmed || o.value === trimmed)
   const exact = trimmed ? options.find((o) => o.label.toLowerCase() === trimmed.toLowerCase()) : undefined
   const items = exact ? [exact, ...options.filter((o) => o !== exact)] : options
-  const commitCustom = () => { onValueChange(trimmed); setQuery("") }
+  const commitCustom = () => {
+    onValueChange(trimmed)
+    setQuery("")
+    setOpen(false)
+  }
 
   return (
     <Combobox.Root<SelectOption>
@@ -74,7 +79,12 @@ export function SearchSelect(props: SearchSelectProps) {
       isItemEqualToValue={(a, b) => a.value === b.value}
       disabled={props.disabled}
       autoHighlight={!allowCustom}
-      onOpenChange={(open) => (open ? setPopupName(triggerName(trigger.current)) : setQuery(""))}
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen)
+        if (nextOpen) setPopupName(triggerName(trigger.current))
+        else setQuery("")
+      }}
     >
       <Combobox.Trigger
         ref={trigger}
@@ -102,10 +112,11 @@ export function SearchSelect(props: SearchSelectProps) {
           >
             <div className="border-b p-1">
               <Combobox.Input
+                aria-label={t("Search…")}
                 placeholder={t("Search…")}
                 className="h-8 w-full rounded-md bg-input/30 px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-focus-ring"
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && offerCustom && !isComposing(e)) {
+                  if (e.key === "Enter" && offerCustom && !isComposing(e) && !e.currentTarget.getAttribute("aria-activedescendant")) {
                     e.preventDefault()
                     commitCustom()
                   }
@@ -113,7 +124,11 @@ export function SearchSelect(props: SearchSelectProps) {
               />
             </div>
             {offerCustom ? (
-              <button type="button" className="mx-1 mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent" onClick={commitCustom}>
+              <button
+                type="button"
+                className="mx-1 mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-focus-ring"
+                onClick={commitCustom}
+              >
                 <CornerDownLeft className="size-3.5 text-muted-foreground" aria-hidden />
                 <span className="truncate">{t("Use “{{value}}”", { value: trimmed })}</span>
               </button>
@@ -121,7 +136,7 @@ export function SearchSelect(props: SearchSelectProps) {
             {options.length === 0 && props.emptyContent ? (
               <div className="p-3">{props.emptyContent}</div>
             ) : (
-              <Combobox.Empty className="px-3 py-5 text-center text-sm text-muted-foreground empty:hidden">{t("No matches")}</Combobox.Empty>
+              <Combobox.Empty className="px-3 py-5 text-center text-sm text-muted-foreground empty:p-0">{t("No matches")}</Combobox.Empty>
             )}
             <Combobox.List className="min-h-0 flex-1 scroll-py-1 overflow-y-auto overscroll-contain p-1 empty:hidden">
               {(option: SelectOption, index: number) => (
