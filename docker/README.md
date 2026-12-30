@@ -70,3 +70,15 @@ Bind individual subfolders when stored separately (e.g. `-v /mnt/models:/home/re
 | Python | `3.13` via **uv** |
 | PyTorch | Launcher Linux pin (`torch==2.14.0+cu130`; ROCm: `torch==2.14.0+rocm7.2`) |
 | User / Port | `remi` (UID 99 / GID 100) · `7860` |
+
+### Base Image Lifecycle (Ubuntu 24.04 Migration)
+
+Both default server base images (`nvidia/cuda:13.0.0-runtime-ubuntu22.04` and `ubuntu:22.04`) are based on Ubuntu 22.04 LTS, whose standard security support ends in **April 2027** (Ubuntu 24.04 LTS standard support runs through May 2029). Dependabot's `docker` ecosystem monitors literal image references (such as `ghcr.io/astral-sh/uv`), but cannot resolve parameterized `FROM ${BASE_IMAGE}` lines automatically, so the base-image transition is tracked explicitly here.
+
+You can already opt into Ubuntu 24.04 at build time by overriding `BASE_IMAGE` with `--build-arg BASE_IMAGE=nvidia/cuda:13.0.0-runtime-ubuntu24.04` (NVIDIA) or `--build-arg BASE_IMAGE=ubuntu:24.04` (ROCm).
+
+Checklist before switching the default `BASE_IMAGE` to Ubuntu 24.04 (target: before April 2027):
+
+- Verify `apt-get` package names on Ubuntu 24.04 (for example, `libglib2.0-0` was renamed to `libglib2.0-0t64` with transitional provides).
+- Verify CUDA (`nvidia/cuda:13.0.0-runtime-ubuntu24.04`) and ROCm (`ubuntu:24.04`) PyTorch wheel compatibility.
+- Update the default `ARG BASE_IMAGE` in `docker/Dockerfile` and `docker/Dockerfile.rocm`, the defaults listed in `docker/README.md`, and the expected defaults in `tests/test_remi_docker.py`.

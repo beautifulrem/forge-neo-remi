@@ -52,3 +52,13 @@ updates:
       actions:
         patterns: ["*"]
     open-pull-requests-limit: 2
+
+  # The Docker recipes pin image references (such as ghcr.io/astral-sh/uv): kept current here.
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: weekly
+    groups:
+      docker:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
