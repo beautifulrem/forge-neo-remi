@@ -1902,6 +1902,44 @@ test.describe("overlays on a phone held sideways", () => {
   })
 })
 
+// In Simplified Chinese ("第 {{index}} 张，共 {{count}} 张"), the Lightbox counter expanded past 118 px
+// and pushed Close and Actual size past the right edge of narrow viewports.
+test.describe("the image viewer toolbar fits on narrow viewports in zh-CN", () => {
+  for (const width of [320, 360]) {
+    test(`keeps toolbar controls inside the viewport at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await presetStorage(page, { locale: "zh-CN" })
+      await page.goto("/#/gallery")
+      const tile = page.getByRole("list", { name: "图片" }).getByRole("listitem").first()
+      await tile.getByRole("button").first().click()
+      const viewer = page.getByRole("dialog", { name: "图像查看器" })
+      const close = viewer.getByRole("button", { name: "关闭" })
+      const zoom = viewer.getByRole("button", { name: /^(实际大小|适应屏幕)$/ })
+      const tilePreview = viewer.getByRole("button", { name: "平铺预览" })
+      await expect(close).toBeVisible()
+      await expect(zoom).toBeVisible()
+      await expect(tilePreview).toBeVisible()
+
+      const toolbar = viewer.locator('[class*="@container/actions"]').first()
+      const overflow = await toolbar.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
+      expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth)
+
+      for (const [label, button] of [
+        ["Close", close],
+        ["Actual size", zoom],
+        ["Tile preview", tilePreview],
+      ] as const) {
+        const box = (await button.boundingBox())!
+        expect(box, `${label} boundingBox`).not.toBeNull()
+        expect(box.x, `${label} left edge`).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width, `${label} right edge`).toBeLessThanOrEqual(width + 0.5)
+        expect(box.y, `${label} top edge`).toBeGreaterThanOrEqual(0)
+        expect(box.y + box.height, `${label} bottom edge`).toBeLessThanOrEqual(800 + 0.5)
+      }
+    })
+  }
+})
+
 // The JSON Builder's send bar was pinned within the column under the canvas, which starts low on a
 // phone held sideways: the page opened with the send buttons half below the screen.
 test("the JSON Builder's send buttons are on screen when it opens on a phone held sideways", async ({ page }) => {

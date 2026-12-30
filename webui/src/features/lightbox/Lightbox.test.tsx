@@ -116,4 +116,27 @@ describe("lightbox", () => {
     touch("pointerUp", 2, 150)
     expect(zoomText()).toContain("200%")
   })
+
+  it("keeps the full localized counter in aria-live alongside the compact counter", () => {
+    renderViewer()
+    const full = screen.getByText("1 of 3")
+    expect(full).toHaveAttribute("aria-live", "polite")
+    expect(full).toHaveClass("sr-only", "@[28rem]/actions:not-sr-only")
+
+    const compact = screen.getByText("1 / 3")
+    expect(compact).toHaveAttribute("aria-hidden", "true")
+    expect(compact).toHaveClass("@[28rem]/actions:hidden")
+  })
+
+  it("renders live preview text directly in aria-live without a compact counter", () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Lightbox open onOpenChange={vi.fn()} items={items} current="job:0" onNavigate={vi.fn()} live="data:image/png;base64," tab="txt2img" />
+      </QueryClientProvider>,
+    )
+    const liveLabel = screen.getByText("Live preview")
+    expect(liveLabel).toHaveAttribute("aria-live", "polite")
+    expect(liveLabel).not.toHaveClass("sr-only")
+    expect(screen.queryByText("1 / 3")).not.toBeInTheDocument()
+  })
 })

@@ -62,7 +62,7 @@ export function ResultActions({ item, tab, tone, removable = true, upscalable = 
     })
   }
 
-  const divider = <span aria-hidden className={cn("mx-1 h-4 w-px shrink-0", tone === "light" ? "bg-white/25" : "bg-border")} />
+  const divider = <span aria-hidden className={cn("mx-1 h-4 w-px shrink-0", tone === "light" ? "bg-white/25" : "bg-border", collapsible && "hidden @[24rem]/actions:block")} />
 
   return (
     <div role="toolbar" aria-label={t("Image actions")} className={cn("flex items-center gap-0.5", className)}>

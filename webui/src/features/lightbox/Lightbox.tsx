@@ -150,10 +150,17 @@ export function Lightbox({ open, onOpenChange, items, current, onNavigate, live,
           <Dialog.Title className="sr-only">{t("Image viewer")}</Dialog.Title>
           <div
             style={dim(toolbarOpacity)}
-            className="dark @container/actions flex h-12 shrink-0 items-center gap-2 bg-gradient-to-b from-black/60 to-transparent px-3 opacity-(--lightbox-dim) transition-opacity focus-within:opacity-100 hover:opacity-100"
+            className="dark @container/actions flex h-12 shrink-0 items-center gap-1.5 bg-gradient-to-b from-black/60 to-transparent px-2 opacity-(--lightbox-dim) transition-opacity focus-within:opacity-100 hover:opacity-100 sm:gap-2 sm:px-3"
           >
-            <span className="shrink-0 text-sm whitespace-nowrap text-white/75 tabular-nums" aria-live="polite">
-              {live ? t("Live preview") : items.length > 0 ? t("{{index}} of {{count}}", { index: index + 1, count: items.length }) : ""}
+            <span className="min-w-0 truncate text-sm whitespace-nowrap text-white/75 tabular-nums">
+              <span className={live ? undefined : "sr-only @[28rem]/actions:not-sr-only"} aria-live="polite">
+                {live ? t("Live preview") : items.length > 0 ? t("{{index}} of {{count}}", { index: index + 1, count: items.length }) : ""}
+              </span>
+              {!live && items.length > 0 ? (
+                <span aria-hidden="true" className="@[28rem]/actions:hidden">
+                  {index + 1} / {items.length}
+                </span>
+              ) : null}
             </span>
             {natural ? (
               <span className="hidden gap-3 text-xs text-white/50 tabular-nums sm:inline-flex">
@@ -161,7 +168,7 @@ export function Lightbox({ open, onOpenChange, items, current, onNavigate, live,
                 <span>{Math.round(view.scale * 100)}%</span>
               </span>
             ) : null}
-            <div className="ml-auto flex min-w-0 items-center gap-0.5">
+            <div className="ml-auto flex shrink-0 items-center gap-0.5">
               {!live ? <ResultActions item={item} tab={tab} tone="light" removable={false} upscalable={upscalable} collapsible onSent={() => onOpenChange(false)} /> : null}
               <BackdropPicker value={backdrop} onChange={setBackdrop} tone="light" className="mx-1 hidden sm:inline-flex" />
               <Button variant="ghost" size="icon-sm" aria-pressed={tiled} aria-label={t("Tile preview")} aria-keyshortcuts="T" className={cn(ON_BACKDROP, ON_BACKDROP_PRESSED)} onClick={() => setTiled((v) => !v)}>
