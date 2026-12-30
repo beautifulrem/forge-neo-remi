@@ -350,3 +350,281 @@ def test_ws_interleave_measures_the_cost_of_unmuted_windows(tmp_path, monkeypatc
     assert calls.count(("POST", "/api/v2/jobs")) == 2
     printed = capsys.readouterr().out
     assert "job 1: 4 pairs mean 10.0" in printed and "pooled: n 8 mean 10.0 %" in printed
+
+
+def _load_serve_traced(tmp_path, monkeypatch, name="remi_perf_serve_traced_test", stages_env=None):
+    monkeypatch.setenv("REMI_PERF_TRACE", str(tmp_path / "trace.jsonl"))
+    if stages_env is None:
+        monkeypatch.delenv("REMI_PERF_STAGES", raising=False)
+    else:
+        monkeypatch.setenv("REMI_PERF_STAGES", stages_env)
+    spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / "perf" / "serve_traced.py")
+    traced = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(traced)
+    return traced
+
+
+def test_serve_traced_sample_memory_across_backends_and_os_rss(tmp_path, monkeypatch):
+    traced = _load_serve_traced(tmp_path, monkeypatch, "remi_perf_serve_traced_mem")
+    try:
+        mib = 2**20
+        fake_resource = SimpleNamespace(RUSAGE_SELF=0, getrusage=lambda _who: SimpleNamespace(ru_maxrss=512 * 1024))
+        monkeypatch.setitem(sys.modules, "resource", fake_resource)
+
+        # Linux: ru_maxrss is in KiB (512 * 1024 KiB == 512 MiB)
+        monkeypatch.setattr(traced.sys, "platform", "linux")
+        assert traced._rss_peak_mb() == 512
+
+        # macOS: ru_maxrss is in bytes (256 * 2**20 bytes == 256 MiB)
+        fake_resource.getrusage = lambda _who: SimpleNamespace(ru_maxrss=256 * mib)
+        monkeypatch.setattr(traced.sys, "platform", "darwin")
+        assert traced._rss_peak_mb() == 256
+
+        # CUDA
+        cuda_torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: True, max_memory_allocated=lambda: 3072 * mib, max_memory_reserved=lambda: 4096 * mib),
+            xpu=SimpleNamespace(is_available=lambda: False),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        )
+        assert traced.sample_memory(cuda_torch) == {"peak_mb": 3072, "peak_reserved_mb": 4096, "rss_peak_mb": 256}
+
+        # XPU
+        xpu_torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False),
+            xpu=SimpleNamespace(is_available=lambda: True, max_memory_allocated=lambda: 2048 * mib, max_memory_reserved=lambda: 2560 * mib),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        )
+        assert traced.sample_memory(xpu_torch) == {"peak_mb": 2048, "peak_reserved_mb": 2560, "rss_peak_mb": 256}
+
+        # MPS
+        mps_torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+            mps=SimpleNamespace(current_allocated_memory=lambda: 1536 * mib, driver_allocated_memory=lambda: 2048 * mib),
+        )
+        assert traced.sample_memory(mps_torch) == {"peak_mb": 1536, "peak_reserved_mb": 2048, "rss_peak_mb": 256}
+
+        # CPU (no accelerator available, xpu attribute absent)
+        cpu_torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        )
+        assert traced.sample_memory(cpu_torch) == {"peak_mb": None, "peak_reserved_mb": None, "rss_peak_mb": 256}
+    finally:
+        traced._out.close()
+
+
+def test_stage_clock_now_synchronizes_cuda_xpu_mps_and_skips_cpu(tmp_path, monkeypatch):
+    traced = _load_serve_traced(tmp_path, monkeypatch, "remi_perf_serve_traced_sync")
+    try:
+        synced: list[str] = []
+
+        cuda_torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: True, synchronize=lambda: synced.append("cuda")),
+            xpu=SimpleNamespace(is_available=lambda: False, synchronize=lambda: synced.append("xpu")),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+            mps=SimpleNamespace(synchronize=lambda: synced.append("mps")),
+        )
+        monkeypatch.setitem(sys.modules, "torch", cuda_torch)
+        traced.StageClock.now()
+
+        xpu_torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False, synchronize=lambda: synced.append("cuda")),
+            xpu=SimpleNamespace(is_available=lambda: True, synchronize=lambda: synced.append("xpu")),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+            mps=SimpleNamespace(synchronize=lambda: synced.append("mps")),
+        )
+        monkeypatch.setitem(sys.modules, "torch", xpu_torch)
+        traced.StageClock.now()
+
+        mps_torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+            mps=SimpleNamespace(synchronize=lambda: synced.append("mps")),
+        )
+        monkeypatch.setitem(sys.modules, "torch", mps_torch)
+        traced.StageClock.now()
+
+        cpu_torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        )
+        monkeypatch.setitem(sys.modules, "torch", cpu_torch)
+        traced.StageClock.now()
+
+        assert synced == ["cuda", "xpu", "mps"]
+    finally:
+        traced._out.close()
+
+
+@pytest.mark.parametrize("backend", ["cuda", "xpu", "mps"])
+def test_stage_clock_tracks_nested_stage_peaks_and_preserves_outer_peak(tmp_path, monkeypatch, backend):
+    traced = _load_serve_traced(tmp_path, monkeypatch, f"remi_perf_serve_traced_peaks_{backend}")
+    try:
+        mib = 2**20
+        state = {"curr": 1000 * mib, "peak": 1000 * mib, "res": 1500 * mib, "res_peak": 1500 * mib}
+
+        def spike(alloc_mb: int, reserved_mb: int, after_mb: int):
+            state["peak"] = max(state["peak"], alloc_mb * mib)
+            state["res_peak"] = max(state["res_peak"], reserved_mb * mib)
+            # On MPS there is no hardware high-water mark counter, so keep curr at the stage's peak at exit
+            state["curr"] = (alloc_mb if backend == "mps" else after_mb) * mib
+            state["res"] = (reserved_mb if backend == "mps" else max(after_mb, 2000)) * mib
+
+        def reset_peak():
+            state["peak"] = state["curr"]
+            state["res_peak"] = state["res"]
+
+        if backend == "cuda":
+            fake_torch = SimpleNamespace(
+                cuda=SimpleNamespace(
+                    is_available=lambda: True,
+                    synchronize=lambda: None,
+                    max_memory_allocated=lambda: state["peak"],
+                    max_memory_reserved=lambda: state["res_peak"],
+                    reset_peak_memory_stats=reset_peak,
+                ),
+                backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+            )
+        elif backend == "xpu":
+            fake_torch = SimpleNamespace(
+                cuda=SimpleNamespace(is_available=lambda: False),
+                xpu=SimpleNamespace(
+                    is_available=lambda: True,
+                    synchronize=lambda: None,
+                    max_memory_allocated=lambda: state["peak"],
+                    max_memory_reserved=lambda: state["res_peak"],
+                    reset_peak_memory_stats=reset_peak,
+                ),
+                backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+            )
+        else:
+            fake_torch = SimpleNamespace(
+                cuda=SimpleNamespace(is_available=lambda: False),
+                backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+                mps=SimpleNamespace(
+                    synchronize=lambda: None,
+                    current_allocated_memory=lambda: state["curr"],
+                    driver_allocated_memory=lambda: state["res"],
+                ),
+            )
+        monkeypatch.setitem(sys.modules, "torch", fake_torch)
+        monkeypatch.setattr(traced, "_rss_peak_mb", lambda: 1024)
+
+        clock = traced._clock
+        text = clock.wrap("text", lambda: spike(8000, 9000, 2000))
+        dit = clock.wrap("dit", lambda: spike(5000, 6000, 2000))
+        load = clock.wrap("load", lambda: spike(6000, 6500, 4000))
+
+        def _vae_decode():
+            load()
+            spike(4500, 5000, 2000)
+
+        vae_decode = clock.wrap("vae_decode", _vae_decode)
+
+        def process_images(p):
+            text()
+            if backend == "mps":
+                state["curr"] = 2000 * mib
+            dit()
+            if backend == "mps":
+                state["curr"] = 2000 * mib
+            vae_decode()
+            return p
+
+        module = SimpleNamespace(__name__="modules.processing", process_images=process_images)
+        monkeypatch.setitem(traced.STAGES, "modules.processing", ())
+        traced._patch_stages(module)
+        assert module.process_images("ok") == "ok"
+
+        record = json.loads((tmp_path / "trace.jsonl").read_text().splitlines()[-1])
+        assert record["e"] == "stages"
+        assert record["peak_mb"] == 8000
+        assert record["peak_reserved_mb"] == 9000
+        assert record["rss_peak_mb"] == 1024
+        assert record["stage_peak_mb"] == {"text": 8000, "dit": 5000, "load": 6000, "vae_decode": 6000}
+    finally:
+        traced._out.close()
+
+
+def test_top_level_reload_emits_record_with_quantize_on_load_and_survives_reset(tmp_path, monkeypatch):
+    traced = _load_serve_traced(tmp_path, monkeypatch, "remi_perf_serve_traced_reload")
+    try:
+        ticks = iter([0.0, 1.0, 3.5, 5.0, 10.0, 11.0, 14.0, 15.0])
+        monkeypatch.setattr(traced._clock, "now", lambda: next(ticks))
+        cpu_torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        )
+        monkeypatch.setitem(sys.modules, "torch", cpu_torch)
+        monkeypatch.setattr(traced, "_rss_peak_mb", lambda: 768)
+
+        quant_mod = SimpleNamespace(__name__="backend.nn.anima_quant", quantize_on_load=lambda: None)
+        traced._patch_stages(quant_mod)
+
+        def reload_fn():
+            quant_mod.quantize_on_load()
+
+        sd_models_mod = SimpleNamespace(__name__="modules.sd_models", forge_model_reload=reload_fn)
+        traced._patch_stages(sd_models_mod)
+
+        step = traced._clock.wrap("dit", lambda: None)
+
+        def process_images(p):
+            step()
+            return p
+
+        proc_mod = SimpleNamespace(__name__="modules.processing", process_images=process_images)
+        monkeypatch.setitem(traced.STAGES, "modules.processing", ())
+        traced._patch_stages(proc_mod)
+
+        # Top-level reload (as triggered by POST /api/v2/models/reload) followed by process_images (which resets _clock)
+        sd_models_mod.forge_model_reload()
+        proc_mod.process_images("p")
+
+        records = [json.loads(line) for line in (tmp_path / "trace.jsonl").read_text().splitlines()]
+        assert [r["e"] for r in records] == ["reload", "stages"]
+        assert records[0]["total"] == 5.0
+        assert records[0]["stages"] == {"quantize_on_load": 2.5, "load": 2.5}
+        assert records[0]["peak_mb"] is None
+        assert records[0]["peak_reserved_mb"] is None
+        assert records[0]["rss_peak_mb"] == 768
+        assert records[0]["stage_peak_mb"] == {}
+        assert records[1]["total"] == 5.0
+        assert records[1]["stages"] == {"dit": 3.0, "other": 2.0}
+
+        # Nested reload inside process_images stays inside the "stages" record without emitting a separate "reload" event
+        nested_ticks = iter([0.0, 1.0, 2.0, 4.0, 5.0, 6.0])
+        monkeypatch.setattr(traced._clock, "now", lambda: next(nested_ticks))
+
+        def process_images_with_reload(p):
+            sd_models_mod.forge_model_reload()
+            return p
+
+        nested_proc_mod = SimpleNamespace(__name__="modules.processing", process_images=process_images_with_reload)
+        traced._patch_stages(nested_proc_mod)
+        nested_proc_mod.process_images("nested")
+
+        all_records = [json.loads(line) for line in (tmp_path / "trace.jsonl").read_text().splitlines()]
+        assert [r["e"] for r in all_records] == ["reload", "stages", "stages"]
+        assert all_records[2]["stages"] == {"quantize_on_load": 2.0, "load": 2.0, "other": 2.0}
+    finally:
+        traced._out.close()
+
+
+def test_stages_not_patched_when_remi_perf_stages_unset(tmp_path, monkeypatch):
+    traced_off = _load_serve_traced(tmp_path, monkeypatch, "remi_perf_serve_traced_off", stages_env=None)
+    try:
+        assert "backend.nn.anima_quant" not in traced_off.PATCHES
+        assert "modules.sd_models" not in traced_off.PATCHES
+        assert traced_off._patch_stages not in traced_off.PATCHES["modules.processing"]
+    finally:
+        traced_off._out.close()
+
+    traced_on = _load_serve_traced(tmp_path, monkeypatch, "remi_perf_serve_traced_on", stages_env="1")
+    try:
+        assert traced_on._patch_stages in traced_on.PATCHES["backend.nn.anima_quant"]
+        assert traced_on._patch_stages in traced_on.PATCHES["modules.sd_models"]
+        assert traced_on._patch_stages in traced_on.PATCHES["modules.processing"]
+    finally:
+        traced_on._out.close()
