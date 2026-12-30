@@ -27,6 +27,7 @@ from pillow_heif import register_heif_opener
 from modules import errors, script_callbacks, shared
 from modules.paths_internal import roboto_ttf_file
 from modules.shared import opts
+from remi.sqlite_util import atomic_replace, replacing
 
 register_heif_opener()
 LANCZOS = Image.Resampling.LANCZOS
@@ -642,8 +643,8 @@ def _write_txt_sidecar(base_without_ext, info, *, folder=None):
     txt_fullfn = f"{base_without_ext}.txt"
     if folder is not None:
         _ensure_path_inside_folder(txt_fullfn, folder)
-    with open(txt_fullfn, "w", encoding="utf8") as file:
-        file.write(f"{info}\n")
+    with replacing(txt_fullfn, fsync=True) as file:
+        file.write(f"{info}\n".encode("utf-8"))
     return txt_fullfn
 
 
@@ -1093,6 +1094,10 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
             "copy",
         ]
 
+    fullfn_dir, fullfn_name = os.path.split(fullfn)
+    fullfn_stem, fullfn_ext = os.path.splitext(fullfn_name)
+    temp_fullfn = os.path.join(fullfn_dir, f".{fullfn_stem}.{uuid.uuid4().hex}.tmp{fullfn_ext}")
+
     cmd += [
         "-vcodec",
         "h264",
@@ -1106,25 +1111,49 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
         profile,
         "-metadata",
         f"description={str(info)}",
-        fullfn,
+        temp_fullfn,
     ]
 
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    assert proc.stdin is not None
+    proc = None
     try:
-        for frame in frames:
-            proc.stdin.write(frame.tobytes())
-    except BrokenPipeError:
-        pass
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        assert proc.stdin is not None
+        try:
+            for frame in frames:
+                proc.stdin.write(frame.tobytes())
+        except BrokenPipeError:
+            pass
+        try:
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"ffmpeg failed with exit status {rc}")
+        atomic_replace(temp_fullfn, fullfn)
     except BaseException:
-        proc.stdin.close()
-        proc.kill()
-        proc.wait()
+        if proc is not None:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            try:
+                proc.wait()
+            except OSError:
+                pass
         raise
-    proc.stdin.close()
-    rc = proc.wait()
-    if rc != 0:
-        raise RuntimeError(f"ffmpeg failed with exit status {rc}")
+    finally:
+        if os.path.exists(temp_fullfn):
+            try:
+                os.unlink(temp_fullfn)
+            except OSError:
+                pass
 
     _write_txt_sidecar(os.path.splitext(fullfn)[0], info, folder=folder)
 
