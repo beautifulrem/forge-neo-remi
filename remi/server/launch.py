@@ -5,6 +5,7 @@ thread belongs to ``modules_forge.main_thread``), and the serve loop of
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import errno
 import logging
@@ -196,7 +197,33 @@ class ServerThread:
 
     def _run(self) -> None:
         try:
-            self.server.run()
+            serve = getattr(self.server, "serve", None)
+            get_loop_factory = getattr(self.server.config, "get_loop_factory", None)
+            if callable(serve) and callable(get_loop_factory):
+                loop_factory: Any = get_loop_factory()
+                loop = loop_factory()
+                asyncio.set_event_loop(loop)
+                try:
+                    loop.run_until_complete(serve())
+                finally:
+                    try:
+                        # Cancel any remaining tasks (e.g. a sync route blocked in
+                        # anyio >= 4.17's non-abandoning worker-thread wait) with a
+                        # bounded wait instead of hanging inside asyncio.Runner.close().
+                        pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+                        for task in pending:
+                            task.cancel()
+                        if pending:
+                            loop.run_until_complete(asyncio.wait(pending, timeout=1.0))
+                        loop.run_until_complete(loop.shutdown_asyncgens())
+                        loop.run_until_complete(asyncio.wait_for(loop.shutdown_default_executor(), timeout=1.0))
+                    except Exception:
+                        pass
+                    finally:
+                        asyncio.set_event_loop(None)
+                        loop.close()
+            else:
+                self.server.run()
         except BaseException as exc:
             if not self.server.started:
                 self._error = exc
