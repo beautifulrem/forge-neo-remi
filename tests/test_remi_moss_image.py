@@ -324,8 +324,8 @@ def test_moss_diffusers_dir_sharded_transformer_and_language_model_prefix_qwen35
     import safetensors.torch
 
     from backend.loader import replace_state_dict, split_state_dict
+    from backend.nn.dit_registry import diffusers_checkpoint_info
     from backend.nn.moss_diffusers import (
-        diffusers_checkpoint_info,
         is_moss_diffusers_dir,
         is_sharded_moss_transformer_dir,
     )

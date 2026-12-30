@@ -5,14 +5,11 @@ Handles:
   Diffusers directories (``model_index.json`` + sharded ``transformer/`` +
   sharded ``text_encoder/`` + ``vae/``);
 - standalone sharded MOSS-Image transformer folders (e.g.
-  ``lodestones/MOSS-Image-SFT-8-steps-dmd/transformer``);
-- unified checkpoint-directory discovery shared by ``modules.sd_models`` for
-  both Anima and MOSS-Image Diffusers folders.
+  ``lodestones/MOSS-Image-SFT-8-steps-dmd/transformer``).
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 
 import torch
@@ -24,10 +21,6 @@ from backend.nn.anima_diffusers import (
     register_dit_lora_key,
     register_fused_dit_lora_slices,
     register_split_dit_lora_key,
-)
-from backend.nn.dit_registry import (  # noqa: F401 -- backward-compat re-export
-    diffusers_checkpoint_info,
-    is_diffusers_checkpoint_dir,
 )
 
 moss_diffusers_primary_file = diffusers_primary_file
@@ -48,36 +41,7 @@ is_sharded_moss_transformer_dir = _DIR_SPEC.is_sharded
 load_moss_diffusers_dir = _DIR_SPEC.load
 
 
-# region Kromoss & 8-step DMD/DMD2 detection and LoRA key mapping
-
-_KROMOSS_RE = re.compile(r"(?:^|[-_ /])(?:kromoss|moss[-_ ]?image[-_ ]?sft[-_ ]?8[-_ ]?steps?[-_ ]?dmd2?)(?:$|[-_ /.])", re.IGNORECASE)
-_DMD2_RE = re.compile(r"(?:^|[-_ /])(?:dmd2?|8[-_]?steps?[-_ ]?dmd2?|turbo)(?:$|[-_ /.])", re.IGNORECASE)
-
-
-def is_kromoss_variant(name: str = "", metadata: Mapping | None = None) -> bool:
-    """True when a checkpoint name or safetensors metadata identifies a
-    ``lodestones/Kromoss`` or 8-step MOSS-Image DMD/DMD2 variant."""
-
-    if name and _KROMOSS_RE.search(name):
-        return True
-    if metadata:
-        joined = " ".join(str(v) for v in metadata.values() if isinstance(v, (str, int, float)))
-        if joined and _KROMOSS_RE.search(joined):
-            return True
-    return False
-
-
-def is_dmd2_lora(name: str = "", state_dict: Mapping | None = None) -> bool:
-    """True when a LoRA filename or state dict matches an 8-step MOSS/Kromoss
-    DMD/DMD2 distillation adapter."""
-
-    if name and _DMD2_RE.search(name):
-        if state_dict is None:
-            return True
-        # Confirm MOSS-Image layer structure if tensors are supplied
-        if any(".proj." in k or "shared_block_modulation" in k for k in state_dict):
-            return True
-    return False
+# region MOSS-Image & Kromoss LoRA key mapping
 
 
 def moss_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:

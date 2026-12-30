@@ -229,10 +229,6 @@ def test_moss_ernie_zimage_and_fibo_diffusers_helpers(tmp_path):
     msd, _ = md.load_moss_diffusers_dir(moss_dir)
     assert "vae.post_quant_conv.weight" in msd and "vae.quant_conv.weight" in msd
 
-    assert md.is_kromoss_variant("", metadata={"title": "Kromoss 8-step"}) is True
-    assert md.is_dmd2_lora("moss_dmd2.safetensors", state_dict={"x": torch.zeros(1)}) is False
-    assert md.is_dmd2_lora("moss_dmd2.safetensors", state_dict={"layers.0.proj.q.weight": torch.zeros(1)}) is True
-
     split_km = md.moss_lora_key_map(
         {
             "other.weight": torch.zeros(2, 2),

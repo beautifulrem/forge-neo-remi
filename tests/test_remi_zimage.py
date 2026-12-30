@@ -31,11 +31,7 @@ from backend.nn.dit_registry import (
     resolve_spectrum_capture_module,
 )
 from backend.nn.lumina import NextDiT
-from backend.nn.moss_diffusers import (
-    is_dmd2_lora,
-    is_kromoss_variant,
-    moss_lora_key_map,
-)
+from backend.nn.moss_diffusers import moss_lora_key_map
 from backend.nn.zimage_diffusers import (
     convert_diffusers_zimage_transformer,
     fast_forward_zimage,
@@ -309,11 +305,6 @@ def test_zimage_bidirectional_lora_compile_and_workflow_advice():
 
 
 def test_moss_kromoss_dmd2_detection_lora_mapping_and_advice():
-    assert is_kromoss_variant("lodestones/Kromoss-fp8.safetensors") is True
-    assert is_kromoss_variant("MOSS-Image-SFT-8-steps-dmd2") is True
-    assert is_kromoss_variant("MOSS-Image-SFT.safetensors") is False
-    assert is_dmd2_lora("moss_8_steps_dmd2_lora.safetensors") is True
-
     # Bidirectional fused qkv + split ffn_up/ffn_gate onto fused ffn_up_gate
     sd = {
         "diffusion_model.layers.0.proj.qkv.weight": torch.zeros(96, 32),
