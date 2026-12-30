@@ -59,9 +59,9 @@ If a Nightly was missed (a cancelled run, a fixed failure), a maintainer republi
 
 ## Data migrations
 
-[`remi/data_version.py`](../../remi/data_version.py) stamps `remi-data/` (`remi-version.json`: version, data generation, commit). On startup, before any store opens:
+[`remi/data_version.py`](../../remi/data_version.py) stamps `remi-data/` (`remi-version.json`: version/build, channel, data generation, commit). On startup, before any store opens:
 
-- a different version than the stamp (update, channel switch, rollback) → snapshot `jobs.db`, `files.db`, `recipes.db`, `prompt-tools.db` (sqlite backup API: consistent under WAL) and `config.json` into `remi-data/backups/`, keep the newest three;
+- a different version or channel than the stamp (update, channel switch, rollback) → snapshot `jobs.db`, `files.db`, `recipes.db`, `prompt-tools.db` (sqlite backup API: consistent under WAL) and `config.json` into `remi-data/backups/`, keep the newest three;
 - an older data generation → run each migration in `MIGRATIONS` up to `DATA_GENERATION`, then stamp;
 - a newer data generation → refuse to start, naming the snapshot command (`REMI_ALLOW_NEWER_DATA=1` overrides).
 

@@ -438,4 +438,150 @@ def test_generation_2_upgrades_a_generation_1_folder_in_place(tmp_path):
     assert "output_identities" not in columns(root / "jobs.db")
 
 
+def test_channel_switch_stable_to_nightly_and_restore(tmp_path: Path):
+    root = tmp_path / "remi-data"
+    root.mkdir()
+    settings = tmp_path / "config.json"
+    settings.write_text('{"forge_unet_storage_dtype": "bnb-nf4 (Anima scaled)"}', encoding="utf-8")
+    _database(root / "jobs.db", rows=2)
+    assert data_version.prepare(root, settings_file=settings, version="0.1.0", channel="stable", commit="514bc5b83") is not None
+    assert data_version.read_stamp(root) == data_version.Stamp("0.1.0", data_version.DATA_GENERATION, "514bc5b83", "stable")
+
+    taken = data_version.prepare(root, settings_file=settings, version="0.1.1-nightly.261", channel="nightly", commit="c5894b2ef")
+    assert taken is not None
+    assert taken.name.endswith("-0.1.0-to-0.1.1-nightly.261")
+    manifest = json.loads((taken / data_version.MANIFEST).read_text(encoding="utf-8"))
+    assert manifest["from_version"] == "0.1.0"
+    assert manifest["from_channel"] == "stable"
+    assert manifest["to_version"] == "0.1.1-nightly.261"
+    assert manifest["to_channel"] == "nightly"
+    assert set(manifest["files"]) == {"jobs.db", "config.json"}
+    assert data_version.read_stamp(root) == data_version.Stamp("0.1.1-nightly.261", data_version.DATA_GENERATION, "c5894b2ef", "nightly")
+
+    # Simulate nightly rewriting config.json and adding DB rows
+    settings.write_text('{"forge_unet_storage_dtype": "bnb-nf4 (scaled)"}', encoding="utf-8")
+    _database(root / "jobs.db", rows=3)
+
+    safety = data_version.restore(root, taken.name, settings_file=settings)
+    assert _rows(root / "jobs.db") == 2
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"forge_unet_storage_dtype": "bnb-nf4 (Anima scaled)"}
+    assert data_version.read_stamp(root) == data_version.Stamp("0.1.0", data_version.DATA_GENERATION, "514bc5b83", "stable")
+    safety_manifest = json.loads((safety / data_version.MANIFEST).read_text(encoding="utf-8"))
+    assert safety_manifest["reason"] == "restore"
+    assert safety_manifest["from_channel"] == "nightly"
+    assert safety_manifest["to_channel"] == "stable"
+
+
+def test_channel_switch_stable_to_dev_and_dev_to_dev_updates(tmp_path: Path, capsys):
+    root = tmp_path / "remi-data"
+    root.mkdir()
+    settings = tmp_path / "config.json"
+    settings.write_text('{"a": 1}', encoding="utf-8")
+    _database(root / "jobs.db", rows=2)
+    data_version.write_stamp(root, data_version.Stamp("0.1.0", data_version.DATA_GENERATION, "514bc5b83", "stable"))
+
+    taken = data_version.prepare(root, settings_file=settings, version="0.1.0", channel="dev", commit="aaaa11111")
+    assert taken is not None
+    assert taken.name.endswith("-0.1.0-stable-to-0.1.0-dev")
+    manifest = json.loads((taken / data_version.MANIFEST).read_text(encoding="utf-8"))
+    assert manifest["from_channel"] == "stable" and manifest["to_channel"] == "dev"
+    assert data_version.read_stamp(root) == data_version.Stamp("0.1.0", data_version.DATA_GENERATION, "aaaa11111", "dev")
+
+    assert data_version.main(["--data-dir", str(tmp_path), "list"]) == 0
+    out = capsys.readouterr().out
+    assert f"Remi 0.1.0 (dev, data generation {data_version.DATA_GENERATION})" in out
+    assert "[update] 0.1.0 (stable) -> 0.1.0 (dev)" in out
+
+    # Same-channel dev commits update commit without taking new snapshots
+    for sha in ("bbbb22222", "cccc33333"):
+        assert data_version.prepare(root, settings_file=settings, version="0.1.0", channel="dev", commit=sha) is None
+        assert data_version.read_stamp(root) == data_version.Stamp("0.1.0", data_version.DATA_GENERATION, sha, "dev")
+    assert len(data_version.snapshots(root)) == 1
+
+    # Restore returns to stable and records a channel-qualified safety snapshot
+    safety = data_version.restore(root, taken.name, settings_file=settings)
+    assert safety.name.endswith("-0.1.0-dev-to-0.1.0-stable")
+    assert data_version.read_stamp(root) == data_version.Stamp("0.1.0", data_version.DATA_GENERATION, "514bc5b83", "stable")
+
+
+def test_legacy_stamp_channel_inference_and_unknown_restarts(tmp_path: Path):
+    def _write_legacy_stamp(folder: Path, version: str, commit: str | None = "514bc5b83") -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        payload = {"version": version, "generation": data_version.DATA_GENERATION, "commit": commit, "updated": "2026-12-01T00:00:00+0000"}
+        (folder / data_version.STAMP).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    # Legacy v0.1.0 stamp restarting on stable 0.1.0: no snapshot, backfills channel
+    stable_root = tmp_path / "stable" / "remi-data"
+    _write_legacy_stamp(stable_root, "0.1.0")
+    _database(stable_root / "jobs.db")
+    assert data_version.prepare(stable_root, version="0.1.0", channel="stable", commit="514bc5b83") is None
+    assert data_version.read_stamp(stable_root) == data_version.Stamp("0.1.0", data_version.DATA_GENERATION, "514bc5b83", "stable")
+
+    # Legacy v0.1.0 stamp restarting on unknown 0.1.0 (no .git): no snapshot, backfills channel
+    unknown_root = tmp_path / "unknown" / "remi-data"
+    _write_legacy_stamp(unknown_root, "0.1.0")
+    _database(unknown_root / "jobs.db")
+    assert data_version.prepare(unknown_root, version="0.1.0", channel="unknown", commit=None) is None
+    assert data_version.read_stamp(unknown_root) == data_version.Stamp("0.1.0", data_version.DATA_GENERATION, None, "unknown")
+
+    # Legacy v0.1.0 stamp switching to dev 0.1.0: takes snapshot with inferred stable source channel
+    dev_root = tmp_path / "dev" / "remi-data"
+    _write_legacy_stamp(dev_root, "0.1.0")
+    _database(dev_root / "jobs.db")
+    taken = data_version.prepare(dev_root, version="0.1.0", channel="dev", commit="deadbeef0")
+    assert taken is not None and taken.name.endswith("-0.1.0-stable-to-0.1.0-dev")
+    manifest = json.loads((taken / data_version.MANIFEST).read_text(encoding="utf-8"))
+    assert manifest["from_channel"] == "stable" and manifest["to_channel"] == "dev"
+
+    # Legacy nightly stamp restarting on nightly: infers nightly, no snapshot, backfills channel
+    nightly_root = tmp_path / "nightly" / "remi-data"
+    _write_legacy_stamp(nightly_root, "0.1.1-nightly.261", commit="c5894b2ef")
+    _database(nightly_root / "jobs.db")
+    assert data_version.prepare(nightly_root, version="0.1.1-nightly.261", channel="nightly", commit="c5894b2ef") is None
+    assert data_version.read_stamp(nightly_root) == data_version.Stamp("0.1.1-nightly.261", data_version.DATA_GENERATION, "c5894b2ef", "nightly")
+
+    # Legacy snapshot manifest without channel fields restores cleanly
+    legacy_snap = stable_root / data_version.BACKUPS / "20261201-000000-0.0.9-to-0.1.0"
+    legacy_snap.mkdir(parents=True)
+    _database(legacy_snap / "jobs.db", rows=4)
+    (legacy_snap / data_version.MANIFEST).write_text(
+        json.dumps({"reason": "update", "created_ns": 1, "from_version": "0.0.9", "from_generation": data_version.DATA_GENERATION, "from_commit": "000000000", "to_version": "0.1.0", "to_generation": data_version.DATA_GENERATION, "files": ["jobs.db"]}),
+        encoding="utf-8",
+    )
+    data_version.restore(stable_root, legacy_snap.name)
+    assert _rows(stable_root / "jobs.db") == 4
+    assert data_version.read_stamp(stable_root) == data_version.Stamp("0.0.9", data_version.DATA_GENERATION, "000000000", None)
+
+
+def test_prepare_data_passes_release_build_channel_and_commit(tmp_path: Path, monkeypatch):
+    import sys
+    import types
+
+    from remi.server import services
+
+    settings = tmp_path / "config.json"
+    calls: list[dict] = []
+
+    def fake_prepare(root, **kwargs):
+        calls.append({"root": root, **kwargs})
+        return None
+
+    fake_cmd_opts = types.SimpleNamespace(ui_settings_file=str(settings))
+    monkeypatch.setitem(sys.modules, "modules.shared_cmd_options", types.SimpleNamespace(cmd_opts=fake_cmd_opts))
+    monkeypatch.setattr(data_version, "prepare", fake_prepare)
+
+    nightly = release.Release("0.1.0", "alpha", "nightly", "c5894b2ef", "0.1.1-nightly.261")
+    monkeypatch.setattr(release, "current", lambda: nightly)
+    services.prepare_data(tmp_path / "remi-data")
+
+    dev = release.Release("0.1.0", "alpha", "dev", "deadbeef0", None)
+    monkeypatch.setattr(release, "current", lambda: dev)
+    services.prepare_data(tmp_path / "remi-data")
+
+    assert calls == [
+        {"root": tmp_path / "remi-data", "settings_file": str(settings), "version": "0.1.1-nightly.261", "channel": "nightly", "commit": "c5894b2ef"},
+        {"root": tmp_path / "remi-data", "settings_file": str(settings), "version": "0.1.0", "channel": "dev", "commit": "deadbeef0"},
+    ]
+
+
 # endregion

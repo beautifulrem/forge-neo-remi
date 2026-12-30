@@ -367,7 +367,14 @@ def prepare_data(root: Path) -> None:
     from remi import data_version
     from remi.release import current
 
-    taken = data_version.prepare(root, settings_file=getattr(cmd_opts, "ui_settings_file", None), commit=current().commit)
+    rel = current()
+    taken = data_version.prepare(
+        root,
+        settings_file=getattr(cmd_opts, "ui_settings_file", None),
+        version=rel.build or rel.version,
+        channel=rel.channel,
+        commit=rel.commit,
+    )
     if taken is not None:
         log.warning("Remi data from another version: a snapshot was saved to %s (python -m remi.data_version list)", taken)
 
