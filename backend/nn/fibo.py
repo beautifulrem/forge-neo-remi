@@ -1,4 +1,4 @@
-"""Bria Fibo 2.0 license metadata, VGL 2.0 JSON prompt helpers, detection aliases and workflow advice.
+"""Bria Fibo 2.0 license metadata, VGL 2.0 JSON prompt helpers, detection and LoRA key mapping.
 
 The DiT is ``backend.nn.fibo2.Fibo2Transformer`` (the released architecture); the text encoder and
 caption cleaning are in ``backend.text_processing.fibo2_engine``. Fibo 2.0 weights are distributed
@@ -16,17 +16,9 @@ import torch
 
 from backend.nn.anima_diffusers import dit_lora_key_map
 from backend.nn.fibo2 import (
-    DIFFUSERS_CLASS,  # noqa: F401  (re-exported)
-    DIFFUSERS_PIPELINE_CLASSES,  # noqa: F401
     FIBO2_MAX_REFERENCES,
-    fast_forward_fibo2,
-    fibo2_diffusers_primary_file,
     is_diffusers_fibo2_transformer,
-    is_fibo2_checkpoint_dir,
-    is_fibo2_diffusers_dir,
     is_fibo2_state_dict,
-    is_sharded_fibo2_transformer_dir,
-    load_fibo2_diffusers_dir,
 )
 
 FIBO_LICENSE = "CC-BY-NC-4.0"
@@ -106,21 +98,10 @@ def validate_vgl_prompt(vgl: Mapping[str, Any]) -> list[str]:
     return issues
 
 
-def format_vgl_for_encoder(prompt: str) -> str:
-    """The text Qwen3-VL-4B reads for a VGL JSON caption (a generation), or plain prose untouched."""
-
-    from backend.text_processing.fibo2_engine import build_prompt
-
-    if parse_vgl_prompt(prompt) is None:
-        return prompt
-    # as the pipeline: keys in their order, empty values and scores dropped, compact
-    return build_prompt(_CODE_FENCE_RE.sub("", prompt.strip()).strip())[0]
-
-
 # endregion
 
 
-# region Detection, Diffusers dir loading, LoRA, Spectrum & workflow advice
+# region Detection and LoRA
 
 
 def is_fibo_state_dict(state_dict: Mapping[str, torch.Tensor]) -> bool:
@@ -128,20 +109,8 @@ def is_fibo_state_dict(state_dict: Mapping[str, torch.Tensor]) -> bool:
     return is_fibo2_state_dict(state_dict) or is_diffusers_fibo2_transformer(state_dict)
 
 
-fibo_diffusers_primary_file = fibo2_diffusers_primary_file
-is_fibo_diffusers_dir = is_fibo2_diffusers_dir
-is_sharded_fibo_transformer_dir = is_sharded_fibo2_transformer_dir
-is_fibo_checkpoint_dir = is_fibo2_checkpoint_dir
-load_fibo_diffusers_dir = load_fibo2_diffusers_dir
-
-
 def fibo_lora_key_map(sd: Mapping[str, torch.Tensor]) -> dict[str, object]:
     return dit_lora_key_map(sd)
-
-
-fast_forward_fibo = fast_forward_fibo2
-
-from backend.nn.dit_advice import fibo_workflow_advice as fibo_workflow_advice  # noqa: E402
 
 
 # endregion

@@ -23,6 +23,7 @@ from backend.nn.anima_quant import (
     quantize_int8_convrot_state_dict,
     scale_fp8_state_dict,
 )
+from backend.nn.dit_advice import fibo_workflow_advice
 from backend.nn.dit_registry import (
     capability_for_compile_preset,
     capability_for_dit_cls,
@@ -36,17 +37,17 @@ from backend.nn.fibo import (
     FIBO_LICENSE,
     FIBO_LICENSE_NOTICE,
     VGL_REQUIRED_FIELDS,
-    fast_forward_fibo,
     fibo_lora_key_map,
-    fibo_workflow_advice,
-    format_vgl_for_encoder,
-    is_fibo_diffusers_dir,
     is_fibo_state_dict,
-    load_fibo_diffusers_dir,
     parse_vgl_prompt,
     validate_vgl_prompt,
 )
-from backend.nn.fibo2 import Fibo2Transformer
+from backend.nn.fibo2 import (
+    Fibo2Transformer,
+    fast_forward_fibo2,
+    is_fibo2_diffusers_dir,
+    load_fibo2_diffusers_dir,
+)
 from remi.testing import extended_dit_capabilities
 
 REPO = Path(__file__).resolve().parents[1]
@@ -91,10 +92,6 @@ def test_fibo_vgl_json_protocol_and_license_metadata():
     raw_json = json.dumps(vgl, indent=2)
     parsed = parse_vgl_prompt(f"```json\n{raw_json}\n```")
     assert parsed == vgl
-    canonical = format_vgl_for_encoder(raw_json)
-    assert json.loads(canonical) == vgl
-    assert "\n" not in canonical
-    assert format_vgl_for_encoder("plain text prompt") == "plain text prompt"
 
     # Invalid VGL detects missing fields & bad object items
     bad_issues = validate_vgl_prompt({"short_description": "", "objects": [{"location": "left"}]})
@@ -148,7 +145,7 @@ def test_fibo_dit_forward_caches_multiref_and_spectrum():
         with torch.inference_mode():
             full = turbo_model(x, t, ctx, ref_latents=[])
             predictor = SimpleNamespace(timestep=lambda s: s, calculate_denoised=lambda s, pred, inp: pred)
-            fast = fast_forward_fibo(turbo_model, predictor, t, x, captured["feat"])
+            fast = fast_forward_fibo2(turbo_model, predictor, t, x, captured["feat"])
         torch.testing.assert_close(fast, full, atol=1e-5, rtol=1e-5)
     finally:
         h.remove()
@@ -197,8 +194,8 @@ def test_fibo_quantization_diffusers_dir_lora_compile_and_engine(tmp_path, monke
     save_file({"language_model.embed_tokens.weight": torch.zeros(8, 2560)}, str(pipe_dir / "text_encoder" / "model.safetensors"))
     save_file({"decoder.post_quant_conv.weight": torch.zeros(32, 32, 1, 1)}, str(pipe_dir / "vae" / "diffusion_pytorch_model.safetensors"))
 
-    assert is_fibo_diffusers_dir(pipe_dir) is True
-    loaded_sd, meta = load_fibo_diffusers_dir(pipe_dir)
+    assert is_fibo2_diffusers_dir(pipe_dir) is True
+    loaded_sd, meta = load_fibo2_diffusers_dir(pipe_dir)
     assert meta["license"] == "CC-BY-NC-4.0" and meta["commercial_use"] == "false" and meta["fibo_variant"] == "edit_turbo"
     assert "text_encoders.qwen3vl_4b.transformer.model.language_model.embed_tokens.weight" in loaded_sd
     assert "vae.post_quant_conv.weight" in loaded_sd

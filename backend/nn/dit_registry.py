@@ -794,7 +794,7 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             block_linear_filter=_wfilter(_FIBO2_PREFIXES),
             fp8_rowwise=True,
             int8_convrot_filter=_wfilter(_FIBO2_PREFIXES, _FIBO2_INT8),
-            **_diffusers("backend.nn.fibo", "fibo", "fibo-2.0/diffusers", single_mod="backend.nn.fibo2", single_prefix="fibo2"),
+            **_diffusers("backend.nn.fibo2", "fibo2", "fibo-2.0/diffusers", single_prefix="fibo2"),
             **_compile("layers", "Fibo-2.0 per-block", "is_fibo_engine", cls_name="Fibo2", reason_label="Bria Fibo 2.0"),
             spectrum_required_attrs=("fibo_final_input", "final_layer", "t_embedder", "compute_fibo_final"),
             spectrum_capture_attr="fibo_final_input",
