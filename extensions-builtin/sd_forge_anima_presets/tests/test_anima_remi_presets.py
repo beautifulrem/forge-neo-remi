@@ -57,17 +57,29 @@ def test_process_takes_the_param():
 
     SCRIPT_MODULE.AnimaRemiPresetScript().process(SimpleNamespace(sd_model=None), SCRIPT_MODULE.SAFE_BASE_AESTHETIC_LABEL)
 
-    # On Anima, actionable advice is surfaced via p.comment() as well as logged
+    # On Anima, actionable advice is logged; SkipLayerGuidance emits p.comment via dit_registry.collect_workflow_advice
     comments = []
-    p = SimpleNamespace(
-        sd_model=SimpleNamespace(is_anima_engine=True, sd_checkpoint_info=SimpleNamespace(name="anima-turbo-v1.1.safetensors")),
-        cfg_scale=5.0,
-        steps=32,
-        prompt="1girl",
-        comment=comments.append,
-    )
-    SCRIPT_MODULE.AnimaRemiPresetScript().process(p, SCRIPT_MODULE.SAFE_BASE_AESTHETIC_LABEL)
-    assert len(comments) == 1 and "Turbo" in comments[0]
+    logged: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            logged.append(record.getMessage())
+
+    handler = _Capture()
+    SCRIPT_MODULE.logger.addHandler(handler)
+    try:
+        p = SimpleNamespace(
+            sd_model=SimpleNamespace(is_anima_engine=True, sd_checkpoint_info=SimpleNamespace(name="anima-turbo-v1.1.safetensors")),
+            cfg_scale=5.0,
+            steps=32,
+            prompt="1girl",
+            comment=comments.append,
+        )
+        SCRIPT_MODULE.AnimaRemiPresetScript().process(p, SCRIPT_MODULE.SAFE_BASE_AESTHETIC_LABEL)
+    finally:
+        SCRIPT_MODULE.logger.removeHandler(handler)
+    assert comments == []
+    assert len(logged) == 1 and "Turbo" in logged[0]
 
 
 def test_owner_relative_patch():

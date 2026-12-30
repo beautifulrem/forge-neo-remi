@@ -1390,3 +1390,45 @@ def test_preview_from_stage_forces_the_suffix(tmp_path):
             url="/api/v2/chains",
         )
         assert fresh[0]["output_file_ids"] != stages[0]["output_file_ids"]
+
+
+def test_model_fingerprint_tracks_anima_speed_switch_sigma(tmp_path, monkeypatch):
+    """Changing ``anima_speed_switch_sigma`` invalidates ``_default_model_fingerprint``
+    for both an Anima UI preset and a live Anima engine."""
+
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    from remi.jobs import fingerprint as fp_mod
+
+    ckpt = tmp_path / "anima.safetensors"
+    ckpt.write_bytes(b"ckpt")
+    values: dict[str, object] = {
+        "forge_preset": "anima",
+        "sd_model_checkpoint": str(ckpt),
+        "forge_additional_modules": [],
+        "sd_vae": "Automatic",
+        "sd_lora": "None",
+        "anima_speed_switch_sigma": 0.4,
+    }
+    monkeypatch.setattr("remi.setting_values.setting", lambda key, default=None: values.get(key, default))
+    monkeypatch.setattr("remi.model_selection.held", lambda: False)
+    fake_args = SimpleNamespace(dynamic_args=SimpleNamespace(anima=False, moss=False, edit=False, qwen21=False, zimage_omni=False))
+    monkeypatch.setitem(sys.modules, "backend.args", fake_args)
+
+    fp_preset_1 = fp_mod._default_model_fingerprint()
+    assert fp_preset_1 and json.loads(fp_preset_1)["conditioning"]["anima_speed_switch_sigma"] == 0.4
+    values["anima_speed_switch_sigma"] = 0.6
+    fp_preset_2 = fp_mod._default_model_fingerprint()
+    assert fp_preset_2 and fp_preset_2 != fp_preset_1
+
+    # Also changes for a live Anima engine even when forge_preset is non-Anima
+    values["forge_preset"] = "sd"
+    fake_args.dynamic_args.anima = True
+    values["anima_speed_switch_sigma"] = 0.4
+    fp_live_1 = fp_mod._default_model_fingerprint()
+    assert fp_live_1 and json.loads(fp_live_1)["conditioning"]["anima_speed_switch_sigma"] == 0.4
+    values["anima_speed_switch_sigma"] = 0.65
+    fp_live_2 = fp_mod._default_model_fingerprint()
+    assert fp_live_2 and fp_live_2 != fp_live_1

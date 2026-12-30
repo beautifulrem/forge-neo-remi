@@ -942,14 +942,14 @@ def test_tab_schema_and_validation_follow_the_ui_preset(webui):
         webui.opts.data.update(forge_preset="anima", anima_t2i_width=832, anima_t2i_height=1216)
         schema = tab_schema("txt2img")
         core = schema["core"]["defaults"]
-        assert (core["width"], core["height"], core["cfg_scale"], core["hr_second_pass_steps"]) == (832, 1216, 4.0, 32)
+        assert (core["width"], core["height"], core["cfg_scale"], core["hr_second_pass_steps"]) == (832, 1216, 4.5, 36)
         distilled = _find(schema["core"]["layout"], "distilled_cfg_scale")
         assert distilled["label"] == "Shift" and "visible_if" not in distilled
         sampler = next(entry for entry in schema["scripts"] if entry["id"] == "sampler")
-        assert sampler["defaults"]["steps"] == 32 and sampler["defaults"]["scheduler"] == "Beta"
+        assert sampler["defaults"]["steps"] == 36 and sampler["defaults"]["scheduler"] == "Automatic"
         # Missing names take the same defaults
         core_args, script_args = processing_args("txt2img", {}, {})
-        assert core_args["width"] == 832 and script_args[webui.txt2img.by_id["sampler"].args_from] == 32
+        assert core_args["width"] == 832 and script_args[webui.txt2img.by_id["sampler"].args_from] == 36
 
         webui.opts.data.update(forge_preset="wan")
         batch = _find(tab_schema("img2img")["core"]["layout"], "batch_size")
@@ -1025,7 +1025,7 @@ def test_forge_preset_action_switches_the_model_on_the_server(webui, monkeypatch
         patch = ui.call_action(core_actions, "__forge_preset__", ui.ActionContext(tab="txt2img", extra={"preset": "anima"}), {})
         assert calls == [("dtype", "Automatic", False, False), ("modules", [], False, False), ("checkpoint", "anima.safetensors", False, False), ("save",), ("refresh",)]
         assert patch["__settings__"]["forge_preset"] == "anima" and webui.opts.forge_preset == "anima"
-        assert patch["cfg_scale"] == {"value": 4.0} and "sampler.steps" in patch
+        assert patch["cfg_scale"] == {"value": 4.5} and "sampler.steps" in patch
         assert isinstance(patch["__advice__"], list) and isinstance(patch["__capabilities__"], dict)
         for extra in ({}, {"preset": "nope"}):
             with pytest.raises(ui.ValidationError):
