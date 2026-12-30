@@ -33,12 +33,14 @@ from backend.nn.dit_registry import (
     diffusers_checkpoint_info,
     get_dit_capability,
     is_diffusers_checkpoint_dir,
+    is_rejected_diffusers_dir,
     load_diffusers_checkpoint_dir,
     match_spectrum_capability,
     per_block_compile_presets,
     register_dit_capability,
     registered_block_attrs,
     unregister_dit_capability,
+    unsupported_diffusers_dir_name,
 )
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -98,6 +100,9 @@ def test_registering_a_fourth_dit_flows_through_every_consumer(tmp_path):
     toy_dir.mkdir()
     toy_marker = toy_dir / "toy_model.safetensors"
     toy_marker.write_bytes(b"placeholder")
+    rejected_toy_dir = tmp_path / "ToyDiT-Unsupported"
+    rejected_toy_dir.mkdir()
+    (rejected_toy_dir / "config.json").write_text("{}", encoding="utf-8")
 
     def _toy_fast_forward(dit, predictor, sigma, input_x, feature):
         return dit.compute_toy_head(feature, predictor.timestep(sigma))
@@ -115,6 +120,8 @@ def test_registering_a_fourth_dit_flows_through_every_consumer(tmp_path):
         int8_convrot_filter=lambda k: k.startswith("toy_blocks.") and k.endswith(".weight"),
         diffusers_arch="toy-dit/diffusers",
         is_diffusers_dir=lambda p: pathlib.Path(p) == toy_dir,
+        is_rejected_diffusers_dir=lambda p: pathlib.Path(p) == rejected_toy_dir,
+        unsupported_diffusers_dir_name=lambda p: "ToyDiT-Unsupported" if pathlib.Path(p) == rejected_toy_dir else None,
         diffusers_primary_file=lambda p: str(toy_marker),
         load_diffusers_dir=lambda p: ({"model.diffusion_model.toy_in.weight": torch.zeros(4, 4)}, {"toy": "1"}),
         is_diffusers_single_file=lambda sd: "diffusers_toy_in.weight" in sd,
@@ -156,6 +163,9 @@ def test_registering_a_fourth_dit_flows_through_every_consumer(tmp_path):
 
         # 2. Diffusers dir & single-file converter via comfy.utils.convert_diffusers_mmdit
         assert is_diffusers_checkpoint_dir(toy_dir) is True
+        assert is_rejected_diffusers_dir(toy_dir) is False
+        assert is_rejected_diffusers_dir(rejected_toy_dir) is True
+        assert unsupported_diffusers_dir_name(rejected_toy_dir) == "ToyDiT-Unsupported"
         assert diffusers_checkpoint_info(toy_dir) == ("toy-dit/diffusers", str(toy_marker))
         loaded_sd, loaded_meta = load_diffusers_checkpoint_dir(toy_dir)
         assert "model.diffusion_model.toy_in.weight" in loaded_sd and loaded_meta == {"toy": "1"}

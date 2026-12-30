@@ -174,6 +174,31 @@ def _loader_refusal(monkeypatch, tmp_path, kind: str):
         with pytest.raises(loader.UnsupportedModelError) as exc:
             loader.refuse_unsupported_layouts(sd, "newbie.safetensors")
         return exc.value
+    if kind == "cosmos-predict2-single-file":
+        import safetensors.torch
+
+        ckpt = tmp_path / "cosmos_predict2_14b_diffusers.safetensors"
+        ckpt.parent.mkdir(parents=True, exist_ok=True)
+        safetensors.torch.save_file(
+            {
+                "patch_embed.proj.weight": torch.zeros(5120, 68),
+                "time_embed.t_embedder.linear_1.weight": torch.zeros(16, 16),
+                "transformer_blocks.0.attn1.to_q.weight": torch.zeros(16, 16),
+                "transformer_blocks.0.norm1.linear_1.weight": torch.zeros(16, 16),
+                "transformer_blocks.0.ff.net.0.proj.weight": torch.zeros(16, 16),
+            },
+            str(ckpt),
+        )
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader.split_state_dict(str(ckpt))
+        return exc.value
+    if kind == "cosmos-predict2-dir":
+        root = tmp_path / "Cosmos-Predict2-2B-Text2Image"
+        (root / "transformer").mkdir(parents=True)
+        (root / "model_index.json").write_text(json.dumps({"_class_name": "Cosmos2TextToImagePipeline"}), encoding="utf-8")
+        with pytest.raises(loader.UnsupportedModelError) as exc:
+            loader.refuse_unsupported_diffusers_dir(str(root))
+        return exc.value
     if kind == "diffusers-pipeline":
         folder = tmp_path / "Some-Model"
         folder.mkdir(parents=True)
@@ -209,6 +234,8 @@ def test_unusable_model_preserves_sentence_and_defaults_for_plain_str():
     [
         ("ming-image", {"name": "ming_image_0.2_design_bf16.safetensors", "model": "Ming-Image"}),
         ("ming-image-dir", {"name": "Ming-Image-0.2-Design", "model": "Ming-Image"}),
+        ("cosmos-predict2-single-file", {"name": "cosmos_predict2_14b_diffusers.safetensors", "model": "Cosmos-Predict2"}),
+        ("cosmos-predict2-dir", {"name": "Cosmos-Predict2-2B-Text2Image", "model": "Cosmos-Predict2"}),
         ("newbie-image", {"name": "newbie.safetensors", "model": "NewBie-Image"}),
         ("svdq-no-package", {"name": "svdq-int4_r32-z-image-turbo.safetensors", "hint": "relaunch with --nunchaku"}),
         ("svdq-no-gpu", {"name": "svdq-int4_r32-z-image-turbo.safetensors"}),

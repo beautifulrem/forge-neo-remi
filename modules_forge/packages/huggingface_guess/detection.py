@@ -172,28 +172,32 @@ def detect_unet_config(state_dict: dict, key_prefix: str) -> dict:
             dit_config.update({"guidance_embed": has("guidance_in.in_layer.weight"), "yak_mlp": has("double_blocks.0.img_mlp.gate_proj.weight"), "txt_norm": has("txt_norm.scale")})
         return dit_config
 
-    if has("blocks.0.mlp.layer1.weight"):  # Anima
-        assert has("llm_adapter.blocks.0.cross_attn.q_proj.weight") or (has("x_embedder.proj.1.weight") and has("blocks.0.adaln_modulation_self_attn.1.weight"))
+    if (
+        has("blocks.0.mlp.layer1.weight")
+        and has("x_embedder.proj.1.weight")
+        and (has("llm_adapter.blocks.0.cross_attn.q_proj.weight") or has("blocks.0.adaln_modulation_self_attn.1.weight"))
+    ):  # Anima
         x_shape = shape("x_embedder.proj.1.weight")
-        in_channels = int(x_shape[1] / 4) - 1
-        model_channels = int(x_shape[0])
-        assert in_channels == 16 and model_channels == 2048
-        return {
-            "image_model": "anima",
-            "in_channels": in_channels,
-            "out_channels": 16,
-            "patch_spatial": 2,
-            "patch_temporal": 1,
-            "model_channels": model_channels,
-            "concat_padding_mask": True,
-            "crossattn_emb_channels": 1024,
-            "adaln_lora_dim": 256,
-            "num_blocks": blocks("blocks"),
-            "num_heads": 16,
-            "rope_h_extrapolation_ratio": 4.0,
-            "rope_w_extrapolation_ratio": 4.0,
-            "rope_t_extrapolation_ratio": 1.0,
-        }
+        if len(x_shape) >= 2:
+            in_channels = int(x_shape[1] / 4) - 1
+            model_channels = int(x_shape[0])
+            if in_channels == 16 and model_channels == 2048:
+                return {
+                    "image_model": "anima",
+                    "in_channels": in_channels,
+                    "out_channels": 16,
+                    "patch_spatial": 2,
+                    "patch_temporal": 1,
+                    "model_channels": model_channels,
+                    "concat_padding_mask": True,
+                    "crossattn_emb_channels": 1024,
+                    "adaln_lora_dim": 256,
+                    "num_blocks": blocks("blocks"),
+                    "num_heads": 16,
+                    "rope_h_extrapolation_ratio": 4.0,
+                    "rope_w_extrapolation_ratio": 4.0,
+                    "rope_t_extrapolation_ratio": 1.0,
+                }
 
     if has("lq_proj.latent_proj.0.weight"):  # PiD
         lq_shape = shape("lq_proj.latent_proj.0.weight")
