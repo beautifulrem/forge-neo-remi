@@ -1155,3 +1155,200 @@ def test_shard_identity_includes_index_and_every_part(bench, tmp_path, linked):
             bench._merge_or_validate_provenance({"checkpoints": [prior]}, {"checkpoints": [current]}, tmp_path)
     index.write_text(index.read_text() + " ")
     assert all(old["sha256"] != new["sha256"] for old, new in zip(after, snapshot(), strict=True))
+
+
+def test_per_round_rgb_hashing_and_save_all_rounds(bench, tmp_path, monkeypatch):
+    import base64
+    import io
+
+    from PIL import PngImagePlugin
+
+    path = plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=2, variants={"base": {}})
+    call_count = {"n": 0}
+
+    def encode_with_meta(img: Image.Image, tag: str) -> str:
+        buf = io.BytesIO()
+        info = PngImagePlugin.PngInfo()
+        info.add_text("comment", tag)
+        img.save(buf, format="PNG", pnginfo=info)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+
+    class Server:
+        def __init__(self, python, port, data_dir, *args, env, launcher):
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, req_path, body, timeout):
+            if req_path.endswith(("options", "models/reload")):
+                return {"ok": True, "message": "fixture.ckpt"}
+            call_count["n"] += 1
+            self.trace.write_text(json.dumps({"e": "stages", "total": 1.0, "stages": {"dit": 1.0}, "dit_steps": [0.5], "peak_mb": 64}) + "\n")
+            # Different PNG metadata on each round, identical RGB pixels -> must produce identical image_sha256
+            img = Image.new("RGB", (8, 8), (12, 34, 56))
+            return {"images": [encode_with_meta(img, f"round-tag-{call_count['n']}")], "info": json.dumps({"infotexts": ["Steps: 4"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", Server)
+    # Default: round 0 PNG saved, no round-<r> folders, every round has matching image_sha256
+    out_default = tmp_path / "default"
+    assert bench.main([str(path), str(out_default), "--warmup-images", "0"]) == 0
+    rows = bench.read_rows(out_default)
+    assert len(rows) == 2
+    assert rows[0]["image_sha256"] == rows[1]["image_sha256"]
+    assert len(rows[0]["image_sha256"]) == 64
+    assert (out_default / "images" / "base" / "anime-1.png").is_file()
+    assert not (out_default / "images" / "base" / "round-0").exists()
+    assert not (out_default / "images" / "base" / "round-1").exists()
+
+    # --save-all-rounds: preserves round-0 path and saves images/<variant>/round-<r>/<prompt>-<seed>.png
+    out_all = tmp_path / "all-rounds"
+    assert bench.main([str(path), str(out_all), "--warmup-images", "0", "--save-all-rounds"]) == 0
+    assert (out_all / "images" / "base" / "anime-1.png").is_file()
+    assert (out_all / "images" / "base" / "round-0" / "anime-1.png").is_file()
+    assert (out_all / "images" / "base" / "round-1" / "anime-1.png").is_file()
+
+
+def test_report_warnings_and_strict_gate(bench, tmp_path, capsys):
+    path = plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=2, variants={"base": {}, "fast": {}})
+
+    def run_report(name: str, rows: list[dict], *, strict: bool = False) -> tuple[int, str]:
+        out = tmp_path / name
+        out.mkdir()
+        (out / "results.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        argv = [str(path), str(out), "--report"]
+        if strict:
+            argv.append("--strict-gate")
+        rc = bench.main(argv)
+        return rc, capsys.readouterr().out
+
+    def mkrow(variant: str, round_no: int, wall: float, **extra) -> dict:
+        return {"variant": variant, "prompt": "anime", "seed": 1, "round": round_no, "wall": wall, "total": wall, "stages": {"dit": wall}, "dit_steps": [0.5], "peak_mb": 512, **extra}
+
+    # Clean run (matching hashes, spread <= 3%, 0 fallbacks) passes --strict-gate
+    clean = [
+        mkrow("base", 0, 10.0, image_sha256="aaa"),
+        mkrow("base", 1, 10.2, image_sha256="aaa"),
+        mkrow("fast", 0, 5.0, image_sha256="bbb", rowwise_fallback_count=0),
+        mkrow("fast", 1, 5.1, image_sha256="bbb", rowwise_fallback_count=0),
+    ]
+    rc, text = run_report("clean", clean, strict=True)
+    assert rc == 0 and "Warning:" not in text
+
+    # Cross-round image_sha256 mismatch warns, exits 0 by default, exits 1 with --strict-gate
+    mismatch = [
+        mkrow("base", 0, 10.0, image_sha256="aaa"),
+        mkrow("base", 1, 10.1, image_sha256="zzz"),
+    ]
+    rc_default, text_default = run_report("mismatch-default", mismatch, strict=False)
+    assert rc_default == 0 and "cross-round image_sha256 mismatch" in text_default
+    rc_strict, _ = run_report("mismatch-strict", mismatch, strict=True)
+    assert rc_strict == 1
+
+    # Inter-round spread > 3.0% warns and fails --strict-gate
+    noisy = [mkrow("base", 0, 10.0, image_sha256="aaa"), mkrow("base", 1, 10.5, image_sha256="aaa")]
+    rc_noisy, text_noisy = run_report("noisy", noisy, strict=True)
+    assert rc_noisy == 1 and "inter-round spread exceeds 3.0%" in text_noisy
+
+    # rowwise_fallback_count > 0 warns and fails --strict-gate
+    fallback = [mkrow("base", 0, 10.0, image_sha256="aaa", rowwise_fallback_count=2)]
+    rc_fb, text_fb = run_report("fallback", fallback, strict=True)
+    assert rc_fb == 1 and "rowwise_fallback_count > 0" in text_fb
+
+    # Unverified or unsupported INT8 backend fails --strict-gate
+    int8_path = plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=1, variants={"int8": {"options": {"forge_unet_storage_dtype": "int8 (ConvRot)"}}})
+    out_int8 = tmp_path / "int8-unverified"
+    out_int8.mkdir()
+    (out_int8 / "results.jsonl").write_text(json.dumps(mkrow("int8", 0, 5.0, image_sha256="ccc")) + "\n", encoding="utf-8")
+    assert bench.main([str(int8_path), str(out_int8), "--report", "--strict-gate"]) == 1
+    assert "no recorded INT8 backend" in capsys.readouterr().out
+
+
+def test_score_images_gate_equivalent_and_altering_modes(monkeypatch, tmp_path):
+    score = load("score_images", monkeypatch, tmp_path)
+
+    def write_results(folder: Path, rows: list[dict]) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "results.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    # 1. Equivalent mode: PASS
+    eq_pass = tmp_path / "eq-pass"
+    write_results(
+        eq_pass,
+        [
+            {"variant": "ref", "prompt": "anime", "seed": 1, "round": 0, "wall": 10.0, "image_sha256": "h1"},
+            {"variant": "ref", "prompt": "anime", "seed": 1, "round": 1, "wall": 10.2, "image_sha256": "h1"},
+            {"variant": "opt", "prompt": "anime", "seed": 1, "round": 0, "wall": 8.0, "image_sha256": "h2", "rowwise_fallback_count": 0},
+            {"variant": "opt", "prompt": "anime", "seed": 1, "round": 1, "wall": 8.1, "image_sha256": "h2", "rowwise_fallback_count": 0},
+        ],
+    )
+    (eq_pass / "scores-same.json").write_text(json.dumps({"opt": {"anime-1": {"psnr": 30.5, "ssim": 0.96, "lpips": 0.04}}}), encoding="utf-8")
+    assert score.main(["gate", str(eq_pass), "--gate-mode", "equivalent"]) == 0
+    rep = json.loads((eq_pass / "gate-report.json").read_text(encoding="utf-8"))
+    assert rep["passed"] is True and rep["mode"] == "equivalent"
+    assert all(check["passed"] for check in rep["checks"])
+
+    # 2. Equivalent mode: FAIL on PSNR, LPIPS, determinism, spread, fallback, and speedup
+    eq_fail = tmp_path / "eq-fail"
+    write_results(
+        eq_fail,
+        [
+            {"variant": "ref", "prompt": "anime", "seed": 1, "round": 0, "wall": 10.0, "image_sha256": "h1"},
+            {"variant": "ref", "prompt": "anime", "seed": 1, "round": 1, "wall": 10.1, "image_sha256": "h1"},
+            {"variant": "opt", "prompt": "anime", "seed": 1, "round": 0, "wall": 9.8, "image_sha256": "h2", "rowwise_fallback_count": 1},
+            {"variant": "opt", "prompt": "anime", "seed": 1, "round": 1, "wall": 10.5, "image_sha256": "h3", "rowwise_fallback_count": 0},
+        ],
+    )
+    (eq_fail / "scores-same.json").write_text(json.dumps({"opt": {"anime-1": {"psnr": 20.0, "ssim": 0.80, "lpips": 0.15}}}), encoding="utf-8")
+    assert score.main(["gate", str(eq_fail), "--gate-mode", "equivalent"]) == 1
+    rep_fail = json.loads((eq_fail / "gate-report.json").read_text(encoding="utf-8"))
+    assert rep_fail["passed"] is False
+    failed_names = {(c["variant"], c["name"]) for c in rep_fail["checks"] if not c["passed"]}
+    assert {("opt", "determinism"), ("opt", "spread"), ("opt", "fallbacks"), ("opt", "speedup"), ("opt", "psnr"), ("opt", "lpips")}.issubset(failed_names)
+
+    # 3. Altering mode: PASS
+    alt_pass = tmp_path / "alt-pass"
+    write_results(
+        alt_pass,
+        [
+            {"variant": "baseline", "prompt": "anime", "seed": 1, "round": 0, "wall": 12.0, "image_sha256": "a1"},
+            {"variant": "baseline", "prompt": "anime", "seed": 1, "round": 1, "wall": 12.1, "image_sha256": "a1"},
+            {"variant": "adaptive_cfg_on", "prompt": "anime", "seed": 1, "round": 0, "wall": 9.5, "image_sha256": "b1"},
+            {"variant": "adaptive_cfg_on", "prompt": "anime", "seed": 1, "round": 1, "wall": 9.6, "image_sha256": "b1"},
+        ],
+    )
+    (alt_pass / "scores-prompt.json").write_text(
+        json.dumps({"baseline": {"anime-1": {"prompt": 0.90}}, "adaptive_cfg_on": {"anime-1": {"prompt": 0.88}}}),
+        encoding="utf-8",
+    )
+    assert score.main(["gate", str(alt_pass), "--gate-mode", "altering"]) == 0
+    alt_rep = json.loads((alt_pass / "gate-report.json").read_text(encoding="utf-8"))
+    assert alt_rep["passed"] is True and alt_rep["mode"] == "altering"
+
+    # 4. Altering mode: FAIL on VLM prompt-score drop > 3%
+    (alt_pass / "scores-prompt.json").write_text(
+        json.dumps({"baseline": {"anime-1": {"prompt": 0.90}}, "adaptive_cfg_on": {"anime-1": {"prompt": 0.80}}}),
+        encoding="utf-8",
+    )
+    assert score.main(["gate", str(alt_pass), "--gate-mode", "altering"]) == 1
+    alt_fail = json.loads((alt_pass / "gate-report.json").read_text(encoding="utf-8"))
+    assert alt_fail["passed"] is False
+    assert any(c["name"] == "prompt_drop" and not c["passed"] for c in alt_fail["checks"])
+
+    # 5. Missing --gate-mode rejected by CLI parser
+    with pytest.raises(SystemExit):
+        score.main(["gate", str(alt_pass)])
+
+
+def test_adaptive_cfg_ab_anima_plan_validates(bench):
+    plan_path = PERF / "plans" / "adaptive_cfg_ab_anima.json"
+    plan = bench.load_plan(plan_path)
+    assert plan["gate_mode"] == "altering"
+    assert plan["rounds"] >= 2
+    assert set(plan["variants"]) == {"baseline", "adaptive_cfg_on"}
+    assert bench.server_groups(plan) == [["baseline"], ["adaptive_cfg_on"]]
+    assert plan["variants"]["baseline"]["env"]["REMI_ADAPTIVE_CFG_CACHE"] == "0"
+    assert plan["variants"]["adaptive_cfg_on"]["env"]["REMI_ADAPTIVE_CFG_CACHE"] == "1"

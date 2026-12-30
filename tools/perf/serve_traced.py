@@ -33,7 +33,8 @@ GPU-bound sampling loop without the model (``browser.mjs --only interleaved``); 
 serves another SPA build (to compare two frontends against the same server).
 
 ``REMI_PERF_STAGES=1`` also splits every ``process_images`` call into its stages (``STAGES``) and
-emits ``{"e": "stages", "t", "total", "stages", "dit_steps", "peak_mb", "fp8_mode", "int8_backend", "rowwise_fallback_count"}``,
+emits ``{"e": "stages", "t", "total", "stages", "dit_steps", "peak_mb", "fp8_mode", "int8_backend", "rowwise_fallback_count"}``
+(plus ``"adaptive_cfg": {"total_steps", "uncond_skipped", "skip_ratio"}`` when ``REMI_ADAPTIVE_CFG_CACHE=1`` is active),
 in seconds. ``fp8_mode`` records the load-time selected DiT FP8 execution mode / operation class
 (e.g. ``native_fp8`` or ``dequant_bf16``; plain-FP8 layers with LoRA ``weight_function`` /
 ``bias_function`` patches still execute dequantized without incrementing ``rowwise_fallback_count``,
@@ -287,6 +288,7 @@ class StageClock:
 
 
 _clock = StageClock()
+_adaptive_cfg_caches: list = []
 
 STAGES = {
     "backend.memory_management": (("load", "load_models_gpu"),),
@@ -312,6 +314,39 @@ def _fp8_trace_snapshot() -> dict:
     }
 
 
+def _adaptive_cfg_snapshot(caches: list) -> dict[str, int | float] | None:
+    if not caches and os.environ.get("REMI_ADAPTIVE_CFG_CACHE") != "1":
+        return None
+    total_steps = 0
+    uncond_skipped = 0
+    for cache in caches:
+        st = cache.stats()
+        total_steps += int(st.get("total_steps", 0))
+        uncond_skipped += int(st.get("uncond_skipped", 0))
+    skip_ratio = round(uncond_skipped / total_steps, 4) if total_steps > 0 else 0.0
+    return {
+        "total_steps": total_steps,
+        "uncond_skipped": uncond_skipped,
+        "skip_ratio": skip_ratio,
+    }
+
+
+def _patch_adaptive_cfg(module) -> None:
+    new_run_cache = getattr(module, "new_run_cache", None)
+    if new_run_cache is None or getattr(new_run_cache, "_remi_traced_wrapped", False):
+        return
+
+    @functools.wraps(new_run_cache)
+    def wrapped_new_run_cache(*args, **kwargs):
+        cache = new_run_cache(*args, **kwargs)
+        if cache is not None:
+            _adaptive_cfg_caches.append(cache)
+        return cache
+
+    wrapped_new_run_cache._remi_traced_wrapped = True
+    module.new_run_cache = wrapped_new_run_cache
+
+
 def _patch_stages(module) -> None:
     for name, path in STAGES[module.__name__]:
         *parents, attribute = path.split(".")
@@ -329,6 +364,7 @@ def _patch_stages(module) -> None:
             return timed(p)
         cuda = torch.cuda.is_available()
         _clock.reset()
+        _adaptive_cfg_caches.clear()
         if cuda:
             torch.cuda.reset_peak_memory_stats()
         before_fallbacks = _fp8_trace_snapshot()["rowwise_fallback_total"]
@@ -339,6 +375,9 @@ def _patch_stages(module) -> None:
             peak = round(torch.cuda.max_memory_allocated() / 2**20) if cuda else None
             after_fp8 = _fp8_trace_snapshot()
             rowwise_fallbacks = after_fp8["rowwise_fallback_total"] - before_fallbacks
+            adaptive_cfg_stats = _adaptive_cfg_snapshot(_adaptive_cfg_caches)
+            _adaptive_cfg_caches.clear()
+            extra = {"adaptive_cfg": adaptive_cfg_stats} if adaptive_cfg_stats is not None else {}
             emit(
                 e="stages",
                 t=time.time(),
@@ -349,6 +388,7 @@ def _patch_stages(module) -> None:
                 fp8_mode=after_fp8["fp8_mode"],
                 int8_backend=after_fp8["int8_backend"],
                 rowwise_fallback_count=rowwise_fallbacks,
+                **extra,
             )
 
     module.process_images = process_images
@@ -386,6 +426,7 @@ PATCHES = {
 if os.environ.get("REMI_PERF_STAGES") == "1":
     for _name in STAGES:
         PATCHES.setdefault(_name, []).append(_patch_stages)
+    PATCHES.setdefault("backend.sampling.adaptive_cfg", []).append(_patch_adaptive_cfg)
 
 
 class _PostImport(importlib.abc.MetaPathFinder):
