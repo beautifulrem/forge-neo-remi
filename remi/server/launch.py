@@ -5,6 +5,7 @@ thread belongs to ``modules_forge.main_thread``), and the serve loop of
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import errno
 import logging
@@ -194,9 +195,37 @@ class ServerThread:
         shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
         self.url = f"{'https' if ssl_certfile else 'http'}://{f'[{shown}]' if ':' in shown else shown}:{port}{root}/"
 
+    def _run_server(self) -> None:
+        serve = getattr(self.server, "serve", None)
+        if not callable(serve):
+            self.server.run()
+            return
+        # Run serve() on a managed loop instead of uvicorn.Server.run() (asyncio.run):
+        # anyio >= 4.17 shields sync threadpool endpoints from native Task.cancel(), which
+        # would otherwise make asyncio.run()'s final task cleanup block until every blocked
+        # worker thread returns even after uvicorn has closed the listening socket.
+        get_loop_factory = getattr(self.server.config, "get_loop_factory", None)
+        loop_factory = get_loop_factory() if callable(get_loop_factory) else None
+        loop = loop_factory() if loop_factory is not None else asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(serve())
+        finally:
+            try:
+                pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    loop.run_until_complete(asyncio.wait(pending, timeout=0.5))
+                with contextlib.suppress(BaseException):
+                    loop.run_until_complete(loop.shutdown_asyncgens())
+            finally:
+                asyncio.set_event_loop(None)
+                loop.close()
+
     def _run(self) -> None:
         try:
-            self.server.run()
+            self._run_server()
         except BaseException as exc:
             if not self.server.started:
                 self._error = exc

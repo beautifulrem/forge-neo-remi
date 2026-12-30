@@ -66,3 +66,11 @@ def test_the_workflows_pinned_actions_are_kept_current():
     workflow = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
     uses = re.findall(r"uses: (\S+)", workflow)
     assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", use) for use in uses), uses
+
+
+def test_docker_images_are_updated_in_one_group():
+    (docker,) = _updates("docker")
+    assert docker["directory"] == "/docker"
+    assert docker["schedule"]["interval"] in {"weekly", "monthly"}
+    assert any(group.get("patterns") == ["*"] for group in docker["groups"].values())
+    assert docker["open-pull-requests-limit"] == 2
