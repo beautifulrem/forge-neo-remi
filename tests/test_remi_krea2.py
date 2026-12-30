@@ -121,6 +121,7 @@ def _native_to_diffusers_krea2(native_sd: dict[str, torch.Tensor]) -> dict[str, 
 
 def test_krea2_diffusers_dir_sharded_transformer_and_qwen3vl_variants(tmp_path, monkeypatch):
     from backend import loader, memory_management
+    from backend.nn.dit_registry import diffusers_checkpoint_info, is_diffusers_checkpoint_dir
     from backend.nn.krea import SingleStreamDiT
     from backend.nn.krea_diffusers import (
         convert_diffusers_krea2_transformer,
@@ -129,7 +130,6 @@ def test_krea2_diffusers_dir_sharded_transformer_and_qwen3vl_variants(tmp_path, 
         is_sharded_krea2_transformer_dir,
         load_krea2_diffusers_dir,
     )
-    from backend.nn.moss_diffusers import diffusers_checkpoint_info, is_diffusers_checkpoint_dir
 
     # Use realistic head_dim=128 (features=256, heads=2, kvheads=2)
     ref_dit = _tiny_krea2_dit(features=256, heads=2, kvheads=2, layers=2)
