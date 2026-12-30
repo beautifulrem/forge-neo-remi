@@ -1,12 +1,17 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { queryClient } from "@/api/queries"
 import { useHeaderSlotTarget } from "@/app/commands"
 import type { GalleryItem } from "@/api/types"
 import { useGalleryView } from "@/features/library/filters"
 import { daysAgo } from "@/features/library/labels"
+import { i18n } from "@/i18n"
+import zhCN from "@/locales/zh-CN.json"
 import GalleryPage from "./index"
+
+i18n.addResourceBundle("zh-CN", "chrome", zhCN, true, true)
 
 type Call = { method: string; path: string; query: URLSearchParams; body: unknown }
 
@@ -65,9 +70,10 @@ describe("gallery page", { timeout: 20_000 }, () => {
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(700)
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(700)
   })
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks()
     queryClient.clear()
+    await act(() => i18n.changeLanguage("en"))
   })
 
   // On a phone the Rescan button showed its icon alone in a 36 px box beside the header's 28 px
@@ -410,5 +416,106 @@ describe("gallery page", { timeout: 20_000 }, () => {
     fireEvent.click(await screen.findByTitle("Jump to missing-99.png"))
     await waitFor(() => expect(location.hash).toBe("#/png-info?file=missing-99"))
     location.hash = ""
+  })
+
+  const locales = [
+    {
+      name: "en",
+      lng: "en",
+      removeAction: "Remove…",
+      removeButton: "Remove",
+      deleteFileButton: "Delete file",
+      emptyTitle: "No images yet",
+      scanButton: "Scan output folders",
+    },
+    {
+      name: "zh_CN",
+      lng: "zh-CN",
+      removeAction: "移除…",
+      removeButton: "移除",
+      deleteFileButton: "删除文件",
+      emptyTitle: "暂无图片",
+      scanButton: "扫描输出文件夹",
+    },
+  ] as const
+
+  it.each(locales)("resets disk deletion after Delete + Space + Escape and reaches empty state on confirm ($name)", async ({ lng, removeButton, deleteFileButton, emptyTitle, scanButton }) => {
+    await act(() => i18n.changeLanguage(lng))
+    const user = userEvent.setup()
+    const calls = mockServer([item(1)])
+    renderPage()
+
+    const tile = await screen.findByRole("button", { name: "prompt number 1" })
+    tile.focus()
+    fireEvent.keyDown(tile, { key: " " })
+    fireEvent.keyDown(window, { key: "Delete" })
+
+    const dialog = await screen.findByRole("alertdialog")
+    const checkbox = within(dialog).getByRole("checkbox")
+    expect(checkbox).toHaveAttribute("aria-checked", "false")
+    checkbox.focus()
+    await user.keyboard(" ")
+    expect(checkbox).toHaveAttribute("aria-checked", "true")
+    expect(within(dialog).getByRole("button", { name: deleteFileButton })).toBeInTheDocument()
+
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument())
+
+    fireEvent.keyDown(window, { key: "Delete" })
+    const reopened = await screen.findByRole("alertdialog")
+    expect(within(reopened).getByRole("checkbox")).toHaveAttribute("aria-checked", "false")
+    const confirm = within(reopened).getByRole("button", { name: removeButton })
+    fireEvent.click(confirm)
+
+    await waitFor(() => expect(calls.find((call) => call.path === "/gallery/delete")?.body).toEqual({ ids: ["img1"], delete_files: false }))
+    expect(await screen.findByText(emptyTitle)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: scanButton })).toBeInTheDocument()
+  })
+
+  it.each(locales)("keeps Lightbox on failed image after HTTP 500, resets disk option, and advances on retry ($name)", async ({ lng, removeAction, removeButton, deleteFileButton }) => {
+    await act(() => i18n.changeLanguage(lng))
+    let deleteAttempts = 0
+    const deleteBodies: unknown[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = typeof input === "string" ? new Request(new URL(input, location.origin), init) : (input as Request)
+      const url = new URL(request.url)
+      const path = url.pathname.replace("/api/v2", "")
+      if (path === "/gallery") return Response.json({ items: [item(1), item(2)], next_cursor: null, total: 2 })
+      if (path === "/gallery/facets") return Response.json({ models: [{ name: "anima", count: 2 }], categories: [{ name: "txt2img", count: 2 }], folders: [], oldest: null, newest: null, total: 2, starred: 0 })
+      if (path === "/boards") return Response.json({ items: [], total: 0 })
+      if (path === "/gallery/delete") {
+        deleteAttempts++
+        deleteBodies.push(JSON.parse(await request.text()))
+        if (deleteAttempts === 1) return Response.json({ detail: "disk error" }, { status: 500 })
+        return Response.json({ count: 1 })
+      }
+      return Response.json({})
+    })
+
+    renderPage()
+    fireEvent.click(await screen.findByRole("button", { name: "prompt number 1" }))
+    const lightbox = await screen.findByRole("dialog")
+    expect(within(lightbox).getByText("00001.png")).toBeInTheDocument()
+
+    fireEvent.click(within(lightbox).getByRole("button", { name: removeAction }))
+    const firstDialog = await screen.findByRole("alertdialog")
+    fireEvent.click(within(firstDialog).getByRole("checkbox"))
+    fireEvent.click(within(firstDialog).getByRole("button", { name: deleteFileButton }))
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument())
+    expect(deleteBodies).toEqual([{ ids: ["img1"], delete_files: true }])
+    expect(within(lightbox).getByText("00001.png")).toBeInTheDocument()
+    expect(within(lightbox).queryByText("00002.png")).not.toBeInTheDocument()
+
+    fireEvent.click(within(lightbox).getByRole("button", { name: removeAction }))
+    const retryDialog = await screen.findByRole("alertdialog")
+    expect(within(retryDialog).getByRole("checkbox")).toHaveAttribute("aria-checked", "false")
+    fireEvent.click(within(retryDialog).getByRole("button", { name: removeButton }))
+
+    await waitFor(() => expect(within(lightbox).getByText("00002.png")).toBeInTheDocument())
+    expect(deleteBodies).toEqual([
+      { ids: ["img1"], delete_files: true },
+      { ids: ["img1"], delete_files: false },
+    ])
   })
 })

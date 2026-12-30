@@ -37,4 +37,34 @@ describe("DeleteDialog", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete files" }))
     expect(onConfirm).toHaveBeenCalledWith(["a", "b"], true)
   })
+
+  it("resets the disk deletion option when closed and reopened with new ids", () => {
+    const onConfirm = vi.fn()
+    const { rerender } = render(<DeleteDialog ids={["a"]} onCancel={vi.fn()} onConfirm={onConfirm} />)
+    const dialog = screen.getByRole("alertdialog")
+    const checkbox = within(dialog).getByRole("checkbox")
+    fireEvent.click(checkbox)
+    expect(checkbox).toHaveAttribute("aria-checked", "true")
+    expect(within(dialog).getByRole("button", { name: "Delete file" })).toBeInTheDocument()
+
+    rerender(<DeleteDialog ids={null} onCancel={vi.fn()} onConfirm={onConfirm} />)
+    rerender(<DeleteDialog ids={["b"]} onCancel={vi.fn()} onConfirm={onConfirm} />)
+
+    const reopened = screen.getByRole("alertdialog")
+    expect(within(reopened).getByRole("checkbox")).toHaveAttribute("aria-checked", "false")
+    expect(within(reopened).getByRole("button", { name: "Remove" })).toBeInTheDocument()
+  })
+
+  it("blocks cancel and disables controls while pending", () => {
+    const onCancel = vi.fn()
+    const onConfirm = vi.fn()
+    render(<DeleteDialog ids={["a"]} pending onCancel={onCancel} onConfirm={onConfirm} />)
+    const dialog = screen.getByRole("alertdialog")
+    expect(within(dialog).getByRole("button", { name: "Remove" })).toBeDisabled()
+    expect(within(dialog).getByRole("checkbox")).toHaveAttribute("aria-disabled", "true")
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    fireEvent.keyDown(dialog, { key: "Escape" })
+    expect(onCancel).not.toHaveBeenCalled()
+    expect(onConfirm).not.toHaveBeenCalled()
+  })
 })

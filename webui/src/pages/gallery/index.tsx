@@ -104,6 +104,7 @@ export default function GalleryPage() {
   const [extraViewed, setExtraViewed] = useState<Record<string, GalleryItem>>({})
   const lineageRequest = useRef(0)
   const [deleting, setDeleting] = useState<readonly string[] | null>(null)
+  const [removing, setRemoving] = useState(false)
   const [comparing, setComparing] = useState<readonly [CompareImage, CompareImage] | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -288,19 +289,34 @@ export default function GalleryPage() {
 
       <DeleteDialog
         ids={deleting}
-        onCancel={() => setDeleting(null)}
+        pending={removing}
+        onCancel={() => {
+          if (!removing) setDeleting(null)
+        }}
         onConfirm={(ids, deleteFiles) => {
-          setDeleting(null)
-          setExtraViewed((prev) => {
-            if (!ids.some((id) => id in prev)) return prev
-            const next = { ...prev }
-            for (const id of ids) delete next[id]
-            return next
-          })
-          if (viewing && ids.includes(viewing)) {
-            setViewing(order.find((id, i) => i > order.indexOf(viewing) && !ids.includes(id)) ?? order.find((id) => !ids.includes(id)) ?? null)
-          }
-          void removeOutputs(ids, deleteFiles)
+          if (removing) return
+          const snapshot = order
+          setRemoving(true)
+          void (async () => {
+            try {
+              const ok = await removeOutputs(ids, deleteFiles)
+              if (!ok) return
+              setExtraViewed((prev) => {
+                if (!ids.some((id) => id in prev)) return prev
+                const next = { ...prev }
+                for (const id of ids) delete next[id]
+                return next
+              })
+              setViewing((cur) => {
+                if (!cur || !ids.includes(cur)) return cur
+                const idx = snapshot.indexOf(cur)
+                return snapshot.find((id, i) => i > idx && !ids.includes(id)) ?? snapshot.find((id) => !ids.includes(id)) ?? null
+              })
+            } finally {
+              setRemoving(false)
+              setDeleting(null)
+            }
+          })()
         }}
       />
       {comparing !== null ? (
