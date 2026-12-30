@@ -560,7 +560,11 @@ def _quantized_linear(kind):
         return layer, dequantize_tensor(packed).float()
     from backend.operations_mixed_precision import mixed_precision_ops
 
-    state_dict = {"blocks.1.mlp.layer1.weight": weight, "blocks.1.mlp.layer1.bias": bias}
+    state_dict = {
+        "x_embedder.proj.1.weight": torch.zeros(256, 20),
+        "blocks.1.mlp.layer1.weight": weight,
+        "blocks.1.mlp.layer1.bias": bias,
+    }
     if kind == "fp8":
         assert scale_fp8_state_dict(state_dict, fp8_matmul=False) == 1
     else:

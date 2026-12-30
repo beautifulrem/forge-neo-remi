@@ -174,10 +174,7 @@ def capability_for_model(model: nn.Module) -> DiTCapability | None:
 def capability_for_state_dict(state_dict: dict[str, torch.Tensor]) -> DiTCapability | None:
     """Identify the registered DiT family matching ``state_dict``."""
 
-    found = _find(lambda c: c.matches_state_dict is not None and c.matches_state_dict(state_dict))
-    if found is not None:
-        return found
-    return _REGISTRY.get("anima") if any(k.startswith("blocks.") for k in state_dict) else None
+    return _find(lambda c: c.matches_state_dict is not None and c.matches_state_dict(state_dict))
 
 
 def default_sensitive_prefixes() -> tuple[str, ...]:
@@ -503,7 +500,33 @@ def _wfilter(prefixes: str | tuple[str, ...], suffixes: str | tuple[str, ...] = 
 
 
 def _is_anima_state_dict(sd: dict[str, torch.Tensor]) -> bool:
-    return "x_embedder.proj.1.weight" in sd or any(k.startswith("blocks.") and (".self_attn." in k or ".mlp.layer1." in k or ".adaln_modulation_" in k) for k in sd)
+    x_embedder: torch.Tensor | None = None
+    has_x_embedder = False
+    has_adapter = False
+    has_block_marker = False
+    for raw_key, value in sd.items():
+        if raw_key.startswith("model.diffusion_model."):
+            key = raw_key[len("model.diffusion_model.") :]
+        elif raw_key.startswith("net."):
+            key = raw_key[len("net.") :]
+        else:
+            key = raw_key
+
+        if key == "x_embedder.proj.1.weight":
+            has_x_embedder = True
+            x_embedder = value
+        elif key.startswith(("llm_adapter.", "anima_v2_connector.")):
+            has_adapter = True
+        elif key.startswith("blocks.") and (".adaln_modulation_" in key or ".mlp.layer1." in key):
+            has_block_marker = True
+
+    if not has_x_embedder or not (has_adapter or has_block_marker):
+        return False
+    if not has_adapter:
+        shape = getattr(x_embedder, "shape", None)
+        if shape is not None and len(shape) == 2 and (int(shape[0]) > 2048 or int(shape[1]) == 72):
+            return False
+    return True
 
 
 def _is_moss_state_dict(sd: dict[str, torch.Tensor]) -> bool:
