@@ -744,6 +744,9 @@ class Bench:
             "http_base64_delta": round(wall - record["total"], 4),
             **{key: record[key] for key in ("total", "stages", "dit_steps", "peak_mb")},
         }
+        for key in ("peak_reserved_mb", "rss_peak_mb", "stage_peak_mb"):
+            if key in record:
+                row[key] = record[key]
         if "fp8_mode" in record:
             row["fp8_mode"] = record["fp8_mode"]
         if "int8_backend" in record:
@@ -808,13 +811,26 @@ class Bench:
             if not server.wait_ready(900):
                 raise RuntimeError(f"the server did not start: {server.log_path}")
             server.request("PATCH", "/api/v2/options", {"live_previews_enable": False, **self.plan["options"], **variant.get("options", {})}, timeout=1800)
+            self.trace.write_text("", encoding="utf-8")
             reload_start = time.perf_counter()
             reload_result = server.request("POST", "/api/v2/models/reload", {"force": False}, timeout=1800)
             reload_wall_s = round(time.perf_counter() - reload_start, 4)
+            reload_records = [json.loads(line) for line in self.trace.read_text(encoding="utf-8").splitlines() if line.strip()]
+            reload_trace = next((entry for entry in reversed(reload_records) if entry.get("e") == "reload"), None)
             loaded = reload_result.get("message") if isinstance(reload_result, dict) else None
             self._confirm_checkpoint(loaded if isinstance(loaded, str) else None, names, variant)
             reload_id = uuid.uuid4().hex
-            self.group_metadata.append({"round": round_no, "group": list(names), "reload_wall_s": reload_wall_s})
+            group_entry: dict[str, Any] = {"round": round_no, "group": list(names), "reload_wall_s": reload_wall_s}
+            reload_extra: dict[str, Any] = {}
+            if reload_trace is not None:
+                reload_stages = dict(reload_trace.get("stages") or {})
+                reload_extra["reload_stages"] = reload_stages
+                group_entry["reload_stages"] = reload_stages
+                if reload_trace.get("stage_peak_mb"):
+                    reload_stage_peak = dict(reload_trace["stage_peak_mb"])
+                    reload_extra["reload_stage_peak_mb"] = reload_stage_peak
+                    group_entry["reload_stage_peak_mb"] = reload_stage_peak
+            self.group_metadata.append(group_entry)
             self._warmup(server, list(dict.fromkeys(name for name, _, _ in todo)))
             with open(self.out / "results.jsonl", "a", encoding="utf-8") as results:
                 for name, prompt, seed in todo:
@@ -823,7 +839,7 @@ class Bench:
                     if round_no == 0:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         smoke_real.decode(image).save(target)
-                    results.write(json.dumps({"variant": name, "prompt": prompt["id"], "seed": seed, "round": round_no, "reload_id": reload_id, "reload_wall_s": reload_wall_s, **row, "infotext": infotext}, ensure_ascii=False) + "\n")
+                    results.write(json.dumps({"variant": name, "prompt": prompt["id"], "seed": seed, "round": round_no, "reload_id": reload_id, "reload_wall_s": reload_wall_s, **reload_extra, **row, "infotext": infotext}, ensure_ascii=False) + "\n")
                     results.flush()
                     if row.get("quant_unsupported"):
                         suffix = " [UNSUPPORTED: INT8 fell back to full precision]"
@@ -890,10 +906,65 @@ def _variant_reload_events(mine: list[dict]) -> list[float]:
     return events
 
 
+def _variant_reload_stage_events(mine: list[dict], stage: str) -> list[float]:
+    """Return one reload sub-stage duration per distinct reload event for a variant."""
+
+    seen_ids: set[str] = set()
+    seen_legacy: set[tuple[Any, Any, float]] = set()
+    events: list[float] = []
+    for row in mine:
+        reload_stages = row.get("reload_stages")
+        if not isinstance(reload_stages, dict) or reload_stages.get(stage) is None:
+            continue
+        stage_val = float(reload_stages[stage])
+        reload_id = row.get("reload_id")
+        if reload_id is not None:
+            key = str(reload_id)
+            if key in seen_ids:
+                continue
+            seen_ids.add(key)
+        else:
+            legacy_key = (row.get("round"), row.get("reload_wall_s"), stage_val)
+            if legacy_key in seen_legacy:
+                continue
+            seen_legacy.add(legacy_key)
+        events.append(stage_val)
+    return events
+
+
+def _format_stage_peaks(mine: list[dict]) -> str:
+    peaks: dict[str, int] = {}
+    for row in mine:
+        stage_peaks = row.get("stage_peak_mb")
+        if not isinstance(stage_peaks, dict):
+            continue
+        for stage_name, val in stage_peaks.items():
+            if val is not None:
+                prev = peaks.get(stage_name)
+                peaks[stage_name] = int(val) if prev is None else max(prev, int(val))
+    if not peaks:
+        return "-"
+    order = [*STAGES, "quantize_on_load"]
+    ordered = [name for name in order if name in peaks] + sorted(name for name in peaks if name not in order)
+    return ", ".join(f"{name}:{peaks[name]}" for name in ordered)
+
+
 def report(plan: dict, rows: list[dict]) -> str:
     """Medians per variant: the request, its stages, a DiT step, peak memory, model reload wall time (``POST /api/v2/models/reload``), and HTTP/base64 delta."""
 
     headers = ["Variant", "Images", "Request (s)", "Speed-up", "Spread", *STAGES, "DiT step (ms)", "Peak (MiB)", "reload_wall_s", "http_base64_delta"]
+    has_peak_reserved = any(row.get("peak_reserved_mb") is not None for row in rows)
+    has_rss_peak = any(row.get("rss_peak_mb") is not None for row in rows)
+    has_stage_peak = any(isinstance(row.get("stage_peak_mb"), dict) and any(val is not None for val in row["stage_peak_mb"].values()) for row in rows)
+    has_quantize_on_load = any((isinstance(row.get("reload_stages"), dict) and row["reload_stages"].get("quantize_on_load") is not None) or (isinstance(row.get("stages"), dict) and row["stages"].get("quantize_on_load") is not None) for row in rows)
+    if has_peak_reserved:
+        headers.append("peak_reserved_mb")
+    if has_rss_peak:
+        headers.append("rss_peak_mb")
+    if has_stage_peak:
+        headers.append("stage_peak_mb")
+    if has_quantize_on_load:
+        headers.append("quantize_on_load")
     has_quant = any("fp8_mode" in row or "int8_backend" in row or "rowwise_fallback_count" in row or "quant_unsupported" in row for row in rows)
     has_quant = has_quant or any(_variant_requests_int8(plan, row["variant"]) for row in rows)
     if has_quant:
@@ -912,12 +983,26 @@ def report(plan: dict, rows: list[dict]) -> str:
         speed_up = "-" if baseline is None or baseline in excluded or name in excluded else f"{walls[baseline] / walls[name]:.2f}x"
         stages = [f"{statistics.median(row['stages'].get(stage, 0.0) for row in mine):.2f}" for stage in STAGES]
         step = statistics.median(seconds for row in mine for seconds in row["dit_steps"]) * 1000
-        peak = max(row["peak_mb"] or 0 for row in mine)
+        peaks = [row["peak_mb"] for row in mine if row.get("peak_mb") is not None]
+        peak_str = str(max(peaks)) if peaks else "-"
         reloads = _variant_reload_events(mine)
         deltas = [delta for row in mine if (delta := _row_http_base64_delta(row)) is not None]
         reload_str = f"{statistics.median(reloads):.2f}" if reloads else "-"
         delta_str = f"{statistics.median(deltas):.2f}" if deltas else "-"
-        cells = [name, str(len(mine)), f"{walls[name]:.2f}", speed_up, f"{spread(mine):.1f}%", *stages, f"{step:.0f}", str(peak), reload_str, delta_str]
+        cells = [name, str(len(mine)), f"{walls[name]:.2f}", speed_up, f"{spread(mine):.1f}%", *stages, f"{step:.0f}", peak_str, reload_str, delta_str]
+        if has_peak_reserved:
+            reserved = [row["peak_reserved_mb"] for row in mine if row.get("peak_reserved_mb") is not None]
+            cells.append(str(max(reserved)) if reserved else "-")
+        if has_rss_peak:
+            rss = [row["rss_peak_mb"] for row in mine if row.get("rss_peak_mb") is not None]
+            cells.append(str(max(rss)) if rss else "-")
+        if has_stage_peak:
+            cells.append(_format_stage_peaks(mine))
+        if has_quantize_on_load:
+            q_events = _variant_reload_stage_events(mine, "quantize_on_load")
+            if not q_events:
+                q_events = [float(row["stages"]["quantize_on_load"]) for row in mine if isinstance(row.get("stages"), dict) and row["stages"].get("quantize_on_load") is not None]
+            cells.append(f"{statistics.median(q_events):.2f}" if q_events else "-")
         if has_quant:
             labels: list[str] = []
             for row in mine:

@@ -1155,3 +1155,150 @@ def test_shard_identity_includes_index_and_every_part(bench, tmp_path, linked):
             bench._merge_or_validate_provenance({"checkpoints": [prior]}, {"checkpoints": [current]}, tmp_path)
     index.write_text(index.read_text() + " ")
     assert all(old["sha256"] != new["sha256"] for old, new in zip(after, snapshot(), strict=True))
+
+
+def test_run_group_and_draw_capture_memory_and_reload_substage_fields(bench, tmp_path, monkeypatch):
+    path = plan_file(tmp_path, prompts=["anime"], seeds=[1], rounds=1, variants={"base": {}})
+
+    class Server:
+        def __init__(self, python, port, data_dir, *args, env, launcher):
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, req_path, body, timeout):
+            if req_path == "/api/v2/options":
+                return None
+            if req_path == "/api/v2/models/reload":
+                self.trace.write_text(
+                    json.dumps(
+                        {
+                            "e": "reload",
+                            "total": 3.5,
+                            "stages": {"load": 2.1, "quantize_on_load": 1.4},
+                            "peak_mb": 4096,
+                            "peak_reserved_mb": 4608,
+                            "rss_peak_mb": 1200,
+                            "stage_peak_mb": {"load": 4096, "quantize_on_load": 3800},
+                        }
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                return {"ok": True, "message": "fixture.ckpt"}
+            self.trace.write_text(
+                json.dumps(
+                    {
+                        "e": "stages",
+                        "total": 5.0,
+                        "stages": {"text": 0.5, "dit": 4.2, "vae_decode": 0.3},
+                        "dit_steps": [0.42],
+                        "peak_mb": 6144,
+                        "peak_reserved_mb": 7168,
+                        "rss_peak_mb": 1500,
+                        "stage_peak_mb": {"text": 2048, "dit": 6144, "vae_decode": 3072},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8)))], "info": json.dumps({"infotexts": ["Steps: 4"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", Server)
+    out = tmp_path / "out"
+    out.mkdir()
+    runner = bench.Bench(bench.load_plan(path), out, sys.executable, 7893, warmup_images=0)
+    runner.run()
+
+    rows = bench.read_rows(out)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["peak_mb"] == 6144
+    assert row["peak_reserved_mb"] == 7168
+    assert row["rss_peak_mb"] == 1500
+    assert row["stage_peak_mb"] == {"text": 2048, "dit": 6144, "vae_decode": 3072}
+    assert row["reload_stages"] == {"load": 2.1, "quantize_on_load": 1.4}
+    assert row["reload_stage_peak_mb"] == {"load": 4096, "quantize_on_load": 3800}
+    assert runner.group_metadata[0]["reload_stages"] == {"load": 2.1, "quantize_on_load": 1.4}
+
+
+def test_report_renders_none_peak_as_dash_and_conditional_columns(bench):
+    # Non-CUDA / CPU legacy rows with peak_mb=None must render "-" instead of "0"
+    cpu_rows = [
+        {"variant": "cpu_only", "round": 0, "wall": 10.0, "total": 9.8, "stages": {"dit": 9.5}, "dit_steps": [1.0], "peak_mb": None},
+    ]
+    cpu_lines = bench.report({"variants": {"cpu_only": {}}}, cpu_rows).splitlines()
+    assert "peak_reserved_mb" not in cpu_lines[0]
+    assert "rss_peak_mb" not in cpu_lines[0]
+    assert "stage_peak_mb" not in cpu_lines[0]
+    assert "quantize_on_load" not in cpu_lines[0]
+    assert "| 1000 | - | - | 0.20 |" in cpu_lines[2]
+
+    # Mixed rows with new memory & reload fields + reload_id deduplication for quantize_on_load
+    rich_rows = [
+        {
+            "variant": "fp8",
+            "round": 0,
+            "reload_id": "r1",
+            "reload_wall_s": 4.0,
+            "reload_stages": {"load": 2.5, "quantize_on_load": 1.5},
+            "wall": 5.0,
+            "total": 4.8,
+            "stages": {"dit": 4.5},
+            "dit_steps": [0.5],
+            "peak_mb": 4096,
+            "peak_reserved_mb": 4608,
+            "rss_peak_mb": 1400,
+            "stage_peak_mb": {"text": 1500, "dit": 4096},
+        },
+        {
+            "variant": "fp8",
+            "round": 0,
+            "reload_id": "r1",
+            "reload_wall_s": 4.0,
+            "reload_stages": {"load": 2.5, "quantize_on_load": 1.5},
+            "wall": 5.0,
+            "total": 4.8,
+            "stages": {"dit": 4.5},
+            "dit_steps": [0.5],
+            "peak_mb": 3900,
+            "peak_reserved_mb": 4500,
+            "rss_peak_mb": 1450,
+            "stage_peak_mb": {"text": 1600, "dit": 3900},
+        },
+        {
+            "variant": "fp8",
+            "round": 1,
+            "reload_id": "r2",
+            "reload_wall_s": 3.0,
+            "reload_stages": {"load": 2.5, "quantize_on_load": 0.5},
+            "wall": 5.0,
+            "total": 4.8,
+            "stages": {"dit": 4.5},
+            "dit_steps": [0.5],
+            "peak_mb": 4000,
+            "peak_reserved_mb": 4600,
+            "rss_peak_mb": 1420,
+            "stage_peak_mb": {"dit": 4000},
+        },
+        {
+            "variant": "cpu",
+            "round": 0,
+            "wall": 10.0,
+            "total": 9.8,
+            "stages": {"dit": 9.5},
+            "dit_steps": [1.0],
+            "peak_mb": None,
+            "rss_peak_mb": 900,
+        },
+    ]
+    rich_lines = bench.report({"variants": {"fp8": {}, "cpu": {}}}, rich_rows).splitlines()
+    assert "| peak_reserved_mb | rss_peak_mb | stage_peak_mb | quantize_on_load |" in rich_lines[0]
+    # fp8: peak=4096, reload_wall_s median([4.0, 3.0])=3.50, peak_reserved_mb=4608, rss_peak_mb=1450, stage_peak_mb="text:1600, dit:4096", quantize_on_load median([1.5, 0.5])=1.00
+    assert "| 4096 | 3.50 | 0.20 | 4608 | 1450 | text:1600, dit:4096 | 1.00 |" in rich_lines[2]
+    # cpu: peak_mb=None -> "-", peak_reserved_mb missing -> "-", rss_peak_mb=900, stage_peak_mb -> "-", quantize_on_load -> "-"
+    assert "| - | - | 0.20 | - | 900 | - | - |" in rich_lines[3]
