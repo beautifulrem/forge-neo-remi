@@ -5,6 +5,7 @@ thread belongs to ``modules_forge.main_thread``), and the serve loop of
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import errno
 import logging
@@ -194,9 +195,34 @@ class ServerThread:
         shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
         self.url = f"{'https' if ssl_certfile else 'http'}://{f'[{shown}]' if ':' in shown else shown}:{port}{root}/"
 
+    def _run_server(self) -> None:
+        serve = getattr(self.server, "serve", None)
+        get_loop_factory = getattr(self.server.config, "get_loop_factory", None)
+        if not (callable(serve) and callable(get_loop_factory)):
+            self.server.run()
+            return
+        loop = get_loop_factory()()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(serve())
+        finally:
+            pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
+            for task in pending:
+                task.cancel()
+            if pending:
+                # AnyIO >= 4.17 shields sync worker-thread tasks against native Task.cancel(), so
+                # asyncio.run()'s unbounded _cancel_all_tasks() would block until every blocked
+                # sync endpoint returns. Bound the drain so ServerThread.stop() exits after shutdown.
+                with contextlib.suppress(BaseException):
+                    loop.run_until_complete(asyncio.wait(pending, timeout=0.5))
+            with contextlib.suppress(BaseException):
+                loop.run_until_complete(loop.shutdown_asyncgens())
+            asyncio.set_event_loop(None)
+            loop.close()
+
     def _run(self) -> None:
         try:
-            self.server.run()
+            self._run_server()
         except BaseException as exc:
             if not self.server.started:
                 self._error = exc
