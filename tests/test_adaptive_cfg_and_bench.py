@@ -264,3 +264,117 @@ def test_adaptive_cfg_prompt_schedule_refresh_and_exception_safety():
     c_timed = [{"c": torch.randn(1, 4, 8), "timestep_start": 0.5}]
     u_arg3, tok3 = cache.before_eval(c_timed, u1_b, x, sigmas[2:3], 5.0, opts)
     assert u_arg3 is u1_b and tok3 is None
+
+
+def test_serve_traced_emits_adaptive_cfg_telemetry_for_skipped_and_zero_skip_runs(monkeypatch, tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    perf_dir = Path(__file__).resolve().parents[1] / "tools" / "perf"
+    trace_path = tmp_path / "trace.jsonl"
+    monkeypatch.setenv("REMI_PERF_TRACE", str(trace_path))
+    monkeypatch.setenv("REMI_PERF_STAGES", "1")
+    spec = importlib.util.spec_from_file_location("remi_traced_acfg_test", perf_dir / "serve_traced.py")
+    traced = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(traced)
+    try:
+        fake_acfg = SimpleNamespace(new_run_cache=acfg.new_run_cache)
+        traced._patch_adaptive_cfg(fake_acfg)
+
+        def make_processing(steps_seen: int, skipped: int):
+            def process_images(p):
+                cache = fake_acfg.new_run_cache(steps_seen)
+                if cache is not None:
+                    cache.total_steps_seen = steps_seen
+                    cache.uncond_skipped = skipped
+                return p
+
+            module = SimpleNamespace(__name__="modules.processing", process_images=process_images)
+            monkeypatch.setitem(traced.STAGES, "modules.processing", ())
+            traced._patch_stages(module)
+            return module
+
+        # 1. Skipped run: REMI_ADAPTIVE_CFG_CACHE=1 with uncond_skipped > 0
+        monkeypatch.setenv("REMI_ADAPTIVE_CFG_CACHE", "1")
+        make_processing(20, 6).process_images("p1")
+
+        # 2. Zero-skip run: REMI_ADAPTIVE_CFG_CACHE=1 with uncond_skipped == 0 (still emitted!)
+        make_processing(20, 0).process_images("p2")
+
+        # 3. Default-off run: REMI_ADAPTIVE_CFG_CACHE unset -> adaptive_cfg omitted
+        monkeypatch.delenv("REMI_ADAPTIVE_CFG_CACHE", raising=False)
+        make_processing(20, 0).process_images("p3")
+
+        records = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines() if '"stages"' in line]
+        assert len(records) == 3
+        assert records[0]["adaptive_cfg"] == {"total_steps": 20, "uncond_skipped": 6, "skip_ratio": 0.3}
+        assert records[1]["adaptive_cfg"] == {"total_steps": 20, "uncond_skipped": 0, "skip_ratio": 0.0}
+        assert "adaptive_cfg" not in records[2]
+    finally:
+        traced._out.close()
+
+
+def test_bench_draw_and_report_propagate_adaptive_cfg_metrics(monkeypatch, tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    from PIL import Image
+
+    perf_dir = Path(__file__).resolve().parents[1] / "tools" / "perf"
+    spec = importlib.util.spec_from_file_location("remi_bench_acfg_test", perf_dir / "bench_models.py")
+    bench = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench)
+
+    model = tmp_path / "anima.safetensors"
+    model.write_bytes(b"weights")
+    plan = {
+        "options": {"sd_model_checkpoint": model.name},
+        "request": {"steps": 20, "cfg_scale": 4.0},
+        "prompts": [{"id": "anime", "prompt": "a cat"}],
+        "seeds": [1001],
+        "rounds": 1,
+        "variants": {
+            "baseline": {"args": ["--ckpt-dirs", str(tmp_path)], "env": {"REMI_ADAPTIVE_CFG_CACHE": "0"}},
+            "adaptive_cfg_on": {"args": ["--ckpt-dirs", str(tmp_path)], "env": {"REMI_ADAPTIVE_CFG_CACHE": "1"}},
+            "adaptive_cfg_zero": {"args": ["--ckpt-dirs", str(tmp_path)], "env": {"REMI_ADAPTIVE_CFG_CACHE": "1", "EXTRA": "1"}},
+        },
+    }
+
+    class Server:
+        def __init__(self, python, port, data_dir, *args, env, launcher):
+            self.variant = data_dir.name
+            self.trace = Path(env["REMI_PERF_TRACE"])
+
+        def wait_ready(self, timeout):
+            return True
+
+        def request(self, method, req_path, body, timeout):
+            if req_path.endswith(("options", "models/reload")):
+                return {"ok": True, "message": model.name}
+            rec = {"e": "stages", "total": 2.0, "stages": {"dit": 1.8}, "dit_steps": [0.1], "peak_mb": 256}
+            if self.variant == "adaptive_cfg_on":
+                rec["adaptive_cfg"] = {"total_steps": 20, "uncond_skipped": 8, "skip_ratio": 0.4}
+            elif self.variant == "adaptive_cfg_zero":
+                rec["adaptive_cfg"] = {"total_steps": 20, "uncond_skipped": 0, "skip_ratio": 0.0}
+            self.trace.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+            return {"images": [bench.smoke_real.b64png(Image.new("RGB", (8, 8), "red"))], "info": json.dumps({"infotexts": ["Steps: 20"]})}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(bench.smoke_real, "Server", Server)
+    monkeypatch.setattr(bench, "_probe_server_env", lambda *a, **kw: dict.fromkeys(["python_version", "torch_version", "cuda_version", "device"]))
+    out = tmp_path / "out"
+    out.mkdir()
+    bench.Bench(plan, out, "python", 7893, warmup_images=0).run()
+
+    rows = bench.read_rows(out)
+    by_var = {r["variant"]: r for r in rows}
+    assert "adaptive_cfg" not in by_var["baseline"]
+    assert by_var["adaptive_cfg_on"]["adaptive_cfg"] == {"total_steps": 20, "uncond_skipped": 8, "skip_ratio": 0.4}
+    assert by_var["adaptive_cfg_zero"]["adaptive_cfg"] == {"total_steps": 20, "uncond_skipped": 0, "skip_ratio": 0.0}
+
+    table = bench.report(plan, rows)
+    assert "| Adaptive CFG skip |" in table
+    assert "| 8/20 (40.0%) |" in table
+    assert "| 0/20 (0.0%) |" in table

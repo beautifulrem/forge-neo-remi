@@ -688,6 +688,7 @@ class Bench:
         warmup_images: int = 3,
         warmup_seconds: float = 0.0,
         alternate_groups: bool = True,
+        save_all_rounds: bool = False,
         cli_args: list[str] | None = None,
     ) -> None:
         if warmup_images < 0:
@@ -698,6 +699,7 @@ class Bench:
         self.warmup_images = warmup_images
         self.warmup_seconds = warmup_seconds
         self.alternate_groups = alternate_groups
+        self.save_all_rounds = save_all_rounds
         self.cli_args = list(cli_args) if cli_args is not None else []
         self.trace = out / "trace.jsonl"
         self.group_metadata: list[dict[str, Any]] = []
@@ -750,6 +752,8 @@ class Bench:
             row["int8_backend"] = record["int8_backend"]
         if "rowwise_fallback_count" in record:
             row["rowwise_fallback_count"] = record["rowwise_fallback_count"]
+        if isinstance(record.get("adaptive_cfg"), dict):
+            row["adaptive_cfg"] = record["adaptive_cfg"]
         if _variant_requests_int8(self.plan, name) and row.get("int8_backend") == "unsupported":
             row["quant_unsupported"] = True
         return row, answer["images"][0], json.loads(answer["info"])["infotexts"][0]
@@ -819,11 +823,17 @@ class Bench:
             with open(self.out / "results.jsonl", "a", encoding="utf-8") as results:
                 for name, prompt, seed in todo:
                     row, image, infotext = self.draw(server, name, prompt, seed)
-                    target = self.out / "images" / name / f"{prompt['id']}-{seed}.png"
+                    decoded = smoke_real.decode(image)
+                    image_sha256 = _image_sha256(decoded)
                     if round_no == 0:
+                        target = self.out / "images" / name / f"{prompt['id']}-{seed}.png"
                         target.parent.mkdir(parents=True, exist_ok=True)
-                        smoke_real.decode(image).save(target)
-                    results.write(json.dumps({"variant": name, "prompt": prompt["id"], "seed": seed, "round": round_no, "reload_id": reload_id, "reload_wall_s": reload_wall_s, **row, "infotext": infotext}, ensure_ascii=False) + "\n")
+                        decoded.save(target)
+                    if self.save_all_rounds:
+                        round_target = self.out / "images" / name / f"round-{round_no}" / f"{prompt['id']}-{seed}.png"
+                        round_target.parent.mkdir(parents=True, exist_ok=True)
+                        decoded.save(round_target)
+                    results.write(json.dumps({"variant": name, "prompt": prompt["id"], "seed": seed, "round": round_no, "reload_id": reload_id, "reload_wall_s": reload_wall_s, "image_sha256": image_sha256, **row, "infotext": infotext}, ensure_ascii=False) + "\n")
                     results.flush()
                     if row.get("quant_unsupported"):
                         suffix = " [UNSUPPORTED: INT8 fell back to full precision]"
@@ -846,6 +856,12 @@ class Bench:
                 self.run_group(names, round_no)
 
 
+def _image_sha256(image) -> str:
+    """SHA-256 digest of decoded RGB pixel bytes (ignores PNG metadata/compression)."""
+
+    return hashlib.sha256(image.convert("RGB").tobytes()).hexdigest()
+
+
 def spread(rows: list[dict]) -> float:
     """How far apart the rounds' medians are, in percent (0 for a single round)."""
 
@@ -853,7 +869,53 @@ def spread(rows: list[dict]) -> float:
     for row in rows:
         rounds[row["round"]].append(row["wall"])
     medians = [statistics.median(walls) for walls in rounds.values()]
+    if not medians or min(medians) <= 0:
+        return 0.0
     return (max(medians) / min(medians) - 1) * 100
+
+
+def _cross_round_hash_mismatches(rows: list[dict]) -> dict[str, list[str]]:
+    """Return ``{variant: ["prompt-seed", ...]}`` for any ``(variant, prompt, seed)`` with >1 distinct ``image_sha256``."""
+
+    grouped: dict[tuple[str, Any, Any], set[str]] = defaultdict(set)
+    for row in rows:
+        digest = row.get("image_sha256")
+        if not digest:
+            continue
+        grouped[(row["variant"], row.get("prompt"), row.get("seed"))].add(str(digest))
+    mismatches: dict[str, list[str]] = defaultdict(list)
+    for (variant, prompt, seed), digests in sorted(grouped.items(), key=lambda item: (str(item[0][0]), str(item[0][1]), str(item[0][2]))):
+        if len(digests) > 1:
+            mismatches[variant].append(f"{prompt}-{seed}")
+    return dict(mismatches)
+
+
+def collect_report_warnings(plan: dict, rows: list[dict], *, max_spread_pct: float = 3.0) -> list[str]:
+    """Return all warning messages for ``report`` and ``--strict-gate``."""
+
+    found = {name: [row for row in rows if row["variant"] == name] for name in plan["variants"]}
+    found = {name: mine for name, mine in found.items() if mine}
+    unverified = {name for name, mine in found.items() if _variant_requests_int8(plan, name) and any(not row.get("int8_backend") for row in mine)}
+    unsupported = {name for name, mine in found.items() if any(row.get("quant_unsupported") or row.get("int8_backend") == "unsupported" for row in mine)}
+    warnings: list[str] = []
+    if unverified:
+        warnings.append(f"Warning: {', '.join(sorted(unverified))} has no recorded INT8 backend. Rerun before comparing performance.")
+    if unsupported:
+        joined = ", ".join(sorted(unsupported))
+        warnings.append(f"Warning: {joined} fell back to full precision (no active INT8 GEMM backend); exclude from FP8 vs INT8 comparisons.")
+    mismatches = _cross_round_hash_mismatches([row for mine in found.values() for row in mine])
+    if mismatches:
+        details = ", ".join(f"{variant} ({', '.join(items)})" for variant, items in sorted(mismatches.items()))
+        warnings.append(f"Warning: cross-round image_sha256 mismatch detected for {details}.")
+    high_spread = [(name, spread(mine)) for name, mine in found.items() if spread(mine) > max_spread_pct]
+    if high_spread:
+        details = ", ".join(f"{name} ({pct:.1f}%)" for name, pct in high_spread)
+        warnings.append(f"Warning: inter-round spread exceeds {max_spread_pct:.1f}% for {details}.")
+    rowwise_fallbacks = [(name, total) for name, mine in found.items() if (total := sum(int(row.get("rowwise_fallback_count") or 0) for row in mine)) > 0]
+    if rowwise_fallbacks:
+        details = ", ".join(f"{name} ({total})" for name, total in rowwise_fallbacks)
+        warnings.append(f"Warning: rowwise_fallback_count > 0 for {details}.")
+    return warnings
 
 
 def _row_http_base64_delta(row: dict) -> float | None:
@@ -896,8 +958,11 @@ def report(plan: dict, rows: list[dict]) -> str:
     headers = ["Variant", "Images", "Request (s)", "Speed-up", "Spread", *STAGES, "DiT step (ms)", "Peak (MiB)", "reload_wall_s", "http_base64_delta"]
     has_quant = any("fp8_mode" in row or "int8_backend" in row or "rowwise_fallback_count" in row or "quant_unsupported" in row for row in rows)
     has_quant = has_quant or any(_variant_requests_int8(plan, row["variant"]) for row in rows)
+    has_adaptive_cfg = any(isinstance(row.get("adaptive_cfg"), dict) for row in rows)
     if has_quant:
         headers.extend(["Quant mode", "Rowwise fallbacks"])
+    if has_adaptive_cfg:
+        headers.append("Adaptive CFG skip")
     lines = [f"| {' | '.join(headers)} |", "|---|" + "---:|" * (len(headers) - 1)]
     found = {name: [row for row in rows if row["variant"] == name] for name in plan["variants"]}
     found = {name: mine for name, mine in found.items() if mine}
@@ -933,12 +998,18 @@ def report(plan: dict, rows: list[dict]) -> str:
             mode_str = ",".join(modes) if modes else "-"
             fallbacks = sum(int(row.get("rowwise_fallback_count") or 0) for row in mine)
             cells.extend([mode_str, str(fallbacks)])
+        if has_adaptive_cfg:
+            acfg_rows = [row["adaptive_cfg"] for row in mine if isinstance(row.get("adaptive_cfg"), dict)]
+            if acfg_rows:
+                total_steps = sum(int(entry.get("total_steps") or 0) for entry in acfg_rows)
+                uncond_skipped = sum(int(entry.get("uncond_skipped") or 0) for entry in acfg_rows)
+                ratio = (uncond_skipped / total_steps * 100.0) if total_steps > 0 else 0.0
+                cells.append(f"{uncond_skipped}/{total_steps} ({ratio:.1f}%)")
+            else:
+                cells.append("-")
         lines.append(f"| {' | '.join(cells)} |")
-    if unverified:
-        lines.append(f"\nWarning: {', '.join(sorted(unverified))} has no recorded INT8 backend. Rerun before comparing performance.")
-    if unsupported:
-        joined = ", ".join(sorted(unsupported))
-        lines.append(f"\nWarning: {joined} fell back to full precision (no active INT8 GEMM backend); exclude from FP8 vs INT8 comparisons.")
+    for warning in collect_report_warnings(plan, rows):
+        lines.append(f"\n{warning}")
     return "\n".join(lines)
 
 
@@ -952,6 +1023,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--warmup-images", type=int, default=3, help="warmup images to discard per variant before timing (default: 3)")
     parser.add_argument("--warmup-seconds", type=float, default=0.0, help="optional minimum warmup duration in seconds per server group")
     parser.add_argument("--alternate-groups", action=argparse.BooleanOptionalAction, default=True, help="reverse server_groups order on odd rounds (default: enabled)")
+    parser.add_argument("--save-all-rounds", action="store_true", help="persist per-round PNGs under images/<variant>/round-<r>/ in addition to round-0 paths")
+    parser.add_argument("--strict-gate", action="store_true", help="exit non-zero if any report warning or gate violation is present")
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
     options = parser.parse_args(argv)
     if options.warmup_images < 0:
@@ -972,9 +1045,13 @@ def main(argv: list[str] | None = None) -> int:
             warmup_images=options.warmup_images,
             warmup_seconds=options.warmup_seconds,
             alternate_groups=options.alternate_groups,
+            save_all_rounds=options.save_all_rounds,
             cli_args=raw_argv,
         ).run()
-    print(report(plan, read_rows(out)))
+    rows = read_rows(out)
+    print(report(plan, rows))
+    if options.strict_gate and collect_report_warnings(plan, rows):
+        return 1
     return 0
 
 

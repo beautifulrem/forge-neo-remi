@@ -30,7 +30,7 @@ Copy the applicable section(s) into the PR description and attach real-checkpoin
 - [ ] **Cleanup:** Replaced/deprecated modes removed when the new method strictly dominates.
 - [ ] **Scope guard:** P3 few-step recipes are tracked separately and excluded from this checklist's new measurement runs.
 
-> **Known harness limitation:** `tools/perf/bench_models.py` saves PNGs only on round 0 (`round_no == 0`), so cross-round image determinism hashing is not yet automated. If determinism across rounds is in question, run a dedicated repeated-seed comparison and record the `score_images.py same` output below.
+> **Automated cross-round determinism hashing:** `tools/perf/bench_models.py` computes and records a decoded RGB pixel SHA-256 digest (`image_sha256`) on every round in `results.jsonl`, while keeping round-0 PNG saving (`images/<variant>/<prompt>-<seed>.png`) as the default. `bench_models.py --report` warns on any cross-round `image_sha256` mismatch, inter-round spread `> 3%`, or `rowwise_fallback_count > 0` (pass `--strict-gate` to fail with a non-zero exit code). To inspect mismatched round 0 vs round 1+ images side by side, rerun with `--save-all-rounds` to persist `images/<variant>/round-<r>/<prompt>-<seed>.png`.
 
 ---
 
@@ -64,12 +64,13 @@ Use `"variants": {"baseline": {}}` in the parity plan. An explicit off value wou
 
 ## 2. `equivalence` (Same-Image Optimizations)
 
-Applies to optimizations intended to preserve composition and image identity (e.g., P2 INT8 ConvRot, P5 step caches, Adaptive CFG Cache `REMI_ADAPTIVE_CFG_CACHE=1`).
+Applies to optimizations intended to preserve composition and image identity (e.g., P2 INT8 ConvRot, FP8 quantization, pixel-equivalent step caches). Note: `REMI_ADAPTIVE_CFG_CACHE=1` alters pixels via FasterCache 2D FFT frequency compensation (`backend/sampling/adaptive_cfg.py`) and should be gated under Section 3 (`image_altering`).
 
 ```bash
 python tools/perf/bench_models.py <plan.json> <out_dir>
-python tools/perf/bench_models.py <plan.json> <out_dir> --report
+python tools/perf/bench_models.py <plan.json> <out_dir> --report --strict-gate
 python tools/perf/score_images.py same <out_dir> --device auto
+python tools/perf/score_images.py gate <out_dir> --gate-mode equivalent
 ```
 
 - [ ] **Speedup `>= 10%`** (end-to-end request median vs. reference, unless change is trivial):
@@ -88,13 +89,14 @@ python tools/perf/score_images.py same <out_dir> --device auto
 
 ## 3. `image_altering` (Different-Image Optimizations)
 
-Applies to optimizations that change the sampling trajectory or image pixels (e.g., P1 multi-resolution staged sampling, P4 schedules).
+Applies to optimizations that change the sampling trajectory or image pixels (e.g., P1 multi-resolution staged sampling, P4 schedules, and Adaptive CFG Cache `REMI_ADAPTIVE_CFG_CACHE=1` which reconstructs skipped unconditional steps via 2D FFT frequency compensation in `backend/sampling/adaptive_cfg.py`).
 
 ```bash
 python tools/perf/bench_models.py <plan.json> <out_dir>
-python tools/perf/bench_models.py <plan.json> <out_dir> --report
+python tools/perf/bench_models.py <plan.json> <out_dir> --report --strict-gate
 python tools/perf/score_images.py prompt <out_dir> --device auto   # or --device cuda|mps|cpu
 python tools/perf/score_images.py sheet <out_dir> --blind --sheets <out_dir>/review
+python tools/perf/score_images.py gate <out_dir> --gate-mode altering
 ```
 
 - [ ] **Speedup `>= 10%`** (end-to-end request median vs. reference):
@@ -168,22 +170,22 @@ Covers Roadmap P1 validation and the hires-fix CPU/PIL round-trip path in [`modu
 
 4. Complete Section 1 (`default_off`) and Section 3 (`image_altering`), verifying round spread `<= 3%`, speedup `>= 10%`, VLM prompt-score drop `<= 3%`, and blind A/B baseline preference `<= 60%`.
 
-### B. Adaptive CFG Cache (`REMI_ADAPTIVE_CFG_CACHE=1`, `equivalence`)
+### B. Adaptive CFG Cache (`REMI_ADAPTIVE_CFG_CACHE=1`, `image_altering`)
 
-Covers [`backend/sampling/adaptive_cfg.py`](../backend/sampling/adaptive_cfg.py) (lines 1–40) on real CFG-guided checkpoints (`cfg_scale > 1`, e.g., Anima, SDXL, or Qwen-Image).
+Covers [`backend/sampling/adaptive_cfg.py`](../backend/sampling/adaptive_cfg.py) (which alters pixels via FasterCache 2D FFT frequency compensation in `frequency_compensate_delta`) on real CFG-guided checkpoints (`cfg_scale > 1`, e.g., Anima, SDXL, or Qwen-Image). Use the checked-in real-GPU plan [`tools/perf/plans/adaptive_cfg_ab_anima.json`](../tools/perf/plans/adaptive_cfg_ab_anima.json) (adjust `options.sd_model_checkpoint` to match the local checkpoint filename).
 
-1. For Section 1, copy the options, request, seeds and rounds below into `parity-plan.json` and use only `"variants": {"baseline": {}}`. For Section 2, use the following `adaptive-cfg-plan.json` with explicit off and on groups. Each distinct environment starts a separate server.
+1. For Section 1 (`default_off`), copy the options, request, seeds, and rounds into `parity-plan.json` with only `"variants": {"baseline": {}}` and `REMI_ADAPTIVE_CFG_CACHE` unset. For Section 3 (`image_altering`), use `tools/perf/plans/adaptive_cfg_ab_anima.json` (which isolates `baseline` and `adaptive_cfg_on` into separate server groups):
 
    ```json
    {
      "options": {
-       "sd_model_checkpoint": "<real-cfg-checkpoint-name>"
+       "sd_model_checkpoint": "anima-base.safetensors"
      },
      "request": {
        "width": 1024,
        "height": 1024,
-       "steps": 25,
-       "cfg_scale": 5.0
+       "steps": 30,
+       "cfg_scale": 4.0
      },
      "variants": {
        "baseline": {
@@ -191,7 +193,7 @@ Covers [`backend/sampling/adaptive_cfg.py`](../backend/sampling/adaptive_cfg.py)
            "REMI_ADAPTIVE_CFG_CACHE": "0"
          }
        },
-       "adaptive_cfg_cache": {
+       "adaptive_cfg_on": {
          "env": {
            "REMI_ADAPTIVE_CFG_CACHE": "1"
          }
@@ -202,17 +204,19 @@ Covers [`backend/sampling/adaptive_cfg.py`](../backend/sampling/adaptive_cfg.py)
    }
    ```
 
-2. Run the comparison on each GPU after warmup. Check the server order in the log for each round. If this version of the harness always uses plan order across groups, repeat with the two entries in `variants` reversed and a fresh output folder. Keep `baseline` as the explicit reference for scoring and compare the raw median times for each order.
+2. Run the comparison on each GPU (L4 plus T4 or A100) after warmup. `--alternate-groups` is enabled by default in `tools/perf/bench_models.py`, so the harness automatically reverses server-group order on odd rounds without manual variant reordering. `serve_traced.py` records `adaptive_cfg` (`total_steps`, `uncond_skipped`, `skip_ratio`) on every request even when zero steps are skipped:
 
    ```bash
-   python tools/perf/bench_models.py adaptive-cfg-plan.json /tmp/bench-acfg-l4
-   python tools/perf/bench_models.py adaptive-cfg-plan.json /tmp/bench-acfg-l4 --report
+   python tools/perf/bench_models.py tools/perf/plans/adaptive_cfg_ab_anima.json /tmp/bench-acfg-l4
+   python tools/perf/bench_models.py tools/perf/plans/adaptive_cfg_ab_anima.json /tmp/bench-acfg-l4 --report --strict-gate
    ```
 
-3. Score image equivalence and pixel parity:
+3. Score prompt adherence, generate blind A/B review sheets, and run the programmatic `altering` gate:
 
    ```bash
-   python tools/perf/score_images.py same /tmp/bench-acfg-l4 --reference baseline --variants adaptive_cfg_cache --device auto
+   python tools/perf/score_images.py prompt /tmp/bench-acfg-l4 --device auto
+   python tools/perf/score_images.py sheet /tmp/bench-acfg-l4 --blind --sheets /tmp/bench-acfg-l4/review
+   python tools/perf/score_images.py gate /tmp/bench-acfg-l4 --gate-mode altering
    ```
 
-4. Complete Section 1 (`default_off`, verifying `REMI_ADAPTIVE_CFG_CACHE` unset produces `max_abs_diff == 0` and `exact_match_ratio == 1.0`) and Section 2 (`equivalence`), verifying round spread `<= 3%`, speedup `>= 10%`, and PSNR/SSIM/LPIPS parity on both GPUs.
+4. Complete Section 1 (`default_off`, verifying `REMI_ADAPTIVE_CFG_CACHE` unset produces `max_abs_diff == 0` and `exact_match_ratio == 1.0`) and Section 3 (`image_altering`), verifying cross-round `image_sha256` determinism, round spread `<= 3%`, speedup `>= 10%`, VLM prompt-score drop `<= 3%`, and blind A/B baseline preference `<= 60%` on both GPUs.

@@ -1,0 +1,29 @@
+{
+  "gate_mode": "altering",
+  "notes": "Image-altering real-GPU acceptance plan for REMI_ADAPTIVE_CFG_CACHE=1 (FasterCache 2D FFT compensation). Requires real Anima checkpoint on L4 plus T4 or A100; do not extrapolate from CPU or synthetic models.",
+  "options": {
+    "sd_model_checkpoint": "anima-base.safetensors"
+  },
+  "request": {
+    "width": 1024,
+    "height": 1024,
+    "steps": 30,
+    "cfg_scale": 4.0,
+    "batch_size": 1,
+    "n_iter": 1
+  },
+  "seeds": [1001, 2002],
+  "rounds": 2,
+  "variants": {
+    "baseline": {
+      "env": {
+        "REMI_ADAPTIVE_CFG_CACHE": "0"
+      }
+    },
+    "adaptive_cfg_on": {
+      "env": {
+        "REMI_ADAPTIVE_CFG_CACHE": "1"
+      }
+    }
+  }
+}
