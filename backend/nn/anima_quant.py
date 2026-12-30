@@ -217,10 +217,18 @@ def quantize_on_load(state_dict: dict[str, torch.Tensor], mode: str, load_device
             return
         fp8_matmul = args.fast_fp8 and memory_management.supports_fp8_compute(load_device)
         quantized = scale_fp8_state_dict(state_dict, fp8_matmul=fp8_matmul, device=load_device)
-        from backend.quant_ops import reset_fp8_telemetry
+        from backend.quant_ops import has_scaled_mm_v2, reset_fp8_telemetry
 
-        if fp8_matmul:
+        uses_rowwise = cap is None or cap.fp8_rowwise
+        rowwise_missing_scaled_mm_v2 = fp8_matmul and uses_rowwise and not has_scaled_mm_v2()
+        if fp8_matmul and not rowwise_missing_scaled_mm_v2:
             reset_fp8_telemetry(execution_mode="native_fp8")
+        elif rowwise_missing_scaled_mm_v2:
+            logger.warning(
+                f"{label}: scaled FP8 rowwise matmul requires PyTorch scaled_mm v2 (has_scaled_mm_v2() is false); "
+                "running in fp8_dequant_fallback mode. Upgrade PyTorch to >= 2.10 for native rowwise FP8 matmul or consider int8 (ConvRot)."
+            )
+            reset_fp8_telemetry(execution_mode="fp8_dequant_fallback")
         else:
             reason = "--fast-fp8 is disabled" if not args.fast_fp8 else "supports_fp8_compute is false"
             logger.warning(
@@ -228,7 +236,7 @@ def quantize_on_load(state_dict: dict[str, torch.Tensor], mode: str, load_device
                 "compute will not speed up. Consider int8 (ConvRot) on SM 8.0+ GPUs or pass --fast-fp8 on Ada/Hopper (SM 8.9+) GPUs."
             )
             reset_fp8_telemetry(execution_mode="dequant_bf16")
-        logger.info(f"{label}: stored {quantized} weights as scaled FP8" + (" (FP8 matmul)" if fp8_matmul else ""))
+        logger.info(f"{label}: stored {quantized} weights as scaled FP8" + (" (FP8 matmul)" if (fp8_matmul and not rowwise_missing_scaled_mm_v2) else ""))
     elif mode == ANIMA_QUANT_INT8_CONVROT:
         from backend.quant_ops import set_int8_backend
 

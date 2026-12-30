@@ -170,7 +170,26 @@ class RowWiseFP8LayoutBase(QuantizedLayout):
 
         def _validate_tensor_fields(self):
             if isinstance(self.scale, torch.Tensor):
-                object.__setattr__(self, "scale", self.scale.to(dtype=torch.float32, non_blocking=True))
+                scale_fp32 = self.scale.to(dtype=torch.float32, non_blocking=True)
+                object.__setattr__(self, "scale", scale_fp32)
+                object.__setattr__(self, "_scale_t", scale_fp32.t() if scale_fp32.dim() == 2 else None)
+            else:
+                object.__setattr__(self, "_scale_t", None)
+
+        def copy_from(self, src: BaseLayoutParams, non_blocking: bool = False) -> None:
+            super().copy_from(src, non_blocking=non_blocking)
+            if isinstance(self.scale, torch.Tensor) and self.scale.dim() == 2:
+                object.__setattr__(self, "_scale_t", self.scale.t())
+            else:
+                object.__setattr__(self, "_scale_t", None)
+
+        def get_scale_t(self, device: torch.device) -> torch.Tensor:
+            scale_t = getattr(self, "_scale_t", None)
+            if scale_t is not None and scale_t.device == device and scale_t.dtype == torch.float32:
+                return scale_t
+            scale_t = self.scale.to(device=device, dtype=torch.float32).t()
+            object.__setattr__(self, "_scale_t", scale_t)
+            return scale_t
 
     @classmethod
     def quantize(cls, tensor, scale=None, stochastic_rounding=0, inplace_ops=False, **kwargs):
@@ -197,10 +216,10 @@ class RowWiseFP8LayoutBase(QuantizedLayout):
 
     @classmethod
     def dequantize(cls, qdata: torch.Tensor, params: Params) -> torch.Tensor:
-        out = qdata.to(dtype=torch.float32) * params.scale.to(device=qdata.device, dtype=torch.float32)
+        out = qdata.to(dtype=params.orig_dtype) * params.scale.to(device=qdata.device, dtype=params.orig_dtype)
         if getattr(params, "transposed", False):
             out = out.t()
-        return out.to(dtype=params.orig_dtype)
+        return out
 
     @classmethod
     def get_plain_tensors(cls, qtensor: QuantizedTensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -221,11 +240,15 @@ class RowWiseFP8E5M2Layout(RowWiseFP8LayoutBase):
 
 logger = logging.getLogger("quant_ops")
 
+_ROWWISE_FALLBACK_REASONS = ("transposed", "precondition", "alignment", "exception")
+
 _fp8_telemetry_lock = threading.Lock()
 _fp8_execution_mode: str | None = None
 _int8_backend: str | None = None
 _rowwise_fp8_fallback_count: int = 0
 _rowwise_fp8_fallback_total: int = 0
+_rowwise_fp8_fallback_reasons: dict[str, int] = {r: 0 for r in _ROWWISE_FALLBACK_REASONS}
+_rowwise_fp8_fallback_reasons_total: dict[str, int] = {r: 0 for r in _ROWWISE_FALLBACK_REASONS}
 _rowwise_fp8_warned_signatures: set[tuple[str, tuple[int, int, int]]] = set()
 
 
@@ -258,6 +281,8 @@ def reset_fp8_telemetry(*, execution_mode: str | None = None, int8_backend: str 
         _fp8_execution_mode = execution_mode
         _int8_backend = int8_backend
         _rowwise_fp8_fallback_count = 0
+        for reason in _ROWWISE_FALLBACK_REASONS:
+            _rowwise_fp8_fallback_reasons[reason] = 0
         _rowwise_fp8_warned_signatures.clear()
 
 
@@ -298,7 +323,18 @@ def get_fp8_telemetry() -> dict[str, object]:
             "int8_backend": _int8_backend,
             "rowwise_fallback_count": _rowwise_fp8_fallback_count,
             "rowwise_fallback_total": _rowwise_fp8_fallback_total,
+            "rowwise_fallback_reasons": dict(_rowwise_fp8_fallback_reasons),
+            "rowwise_fallback_reasons_total": dict(_rowwise_fp8_fallback_reasons_total),
         }
+
+
+def _record_rowwise_fp8_fallback_reason(reason: str) -> None:
+    global _rowwise_fp8_fallback_count, _rowwise_fp8_fallback_total
+    with _fp8_telemetry_lock:
+        _rowwise_fp8_fallback_count += 1
+        _rowwise_fp8_fallback_total += 1
+        _rowwise_fp8_fallback_reasons[reason] = _rowwise_fp8_fallback_reasons.get(reason, 0) + 1
+        _rowwise_fp8_fallback_reasons_total[reason] = _rowwise_fp8_fallback_reasons_total.get(reason, 0) + 1
 
 
 def _record_rowwise_fp8_fallback(exc: Exception, m: int, k: int, n: int, compute_dtype: torch.dtype | None = None) -> None:
@@ -307,6 +343,8 @@ def _record_rowwise_fp8_fallback(exc: Exception, m: int, k: int, n: int, compute
     with _fp8_telemetry_lock:
         _rowwise_fp8_fallback_count += 1
         _rowwise_fp8_fallback_total += 1
+        _rowwise_fp8_fallback_reasons["exception"] = _rowwise_fp8_fallback_reasons.get("exception", 0) + 1
+        _rowwise_fp8_fallback_reasons_total["exception"] = _rowwise_fp8_fallback_reasons_total.get("exception", 0) + 1
         should_warn = signature not in _rowwise_fp8_warned_signatures
         if should_warn:
             _rowwise_fp8_warned_signatures.add(signature)
@@ -337,10 +375,26 @@ def _can_use_rowwise_scaled_mm(input_tensor: torch.Tensor, w_qdata: torch.Tensor
     )
 
 
+def _quantize_activations_rowwise_fp8(x2d: torch.Tensor, fp8_dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
+    """Dynamically quantize 2D activations per row to FP8 without mutating ``x2d``."""
+    fmax = torch.finfo(fp8_dtype).max
+    amin, amax = torch.aminmax(x2d, dim=-1, keepdim=True)
+    scale_a = torch.maximum(amax.abs(), amin.abs()).to(dtype=torch.float32)
+    scale_a.clamp_min_(1e-12).div_(fmax)
+    inv_scale_a = scale_a.reciprocal()
+    x_scaled = x2d.to(dtype=torch.float32, copy=True)
+    x_scaled.mul_(inv_scale_a).clamp_(-fmax, fmax)
+    x_q = x_scaled.to(dtype=fp8_dtype)
+    if not x_q.is_contiguous():
+        x_q = x_q.contiguous()
+    return x_q, scale_a
+
+
 def _rowwise_fp8_linear(input_tensor: torch.Tensor, weight: QuantizedTensor, bias: torch.Tensor | None = None, out_dtype: torch.dtype | None = None) -> torch.Tensor:
     if isinstance(input_tensor, QuantizedTensor):
         input_tensor = input_tensor.dequantize()
     if getattr(weight._params, "transposed", False):
+        _record_rowwise_fp8_fallback_reason("transposed")
         return torch.nn.functional.linear(input_tensor, weight.dequantize().to(dtype=input_tensor.dtype), bias)
 
     w_qdata, w_scale = RowWiseFP8LayoutBase.get_plain_tensors(weight)
@@ -353,16 +407,15 @@ def _rowwise_fp8_linear(input_tensor: torch.Tensor, weight: QuantizedTensor, bia
         n = w_qdata.shape[0]
         if m > 0 and (m % 16 == 0) and (k % 16 == 0) and (n % 16 == 0):
             try:
-                fmax = torch.finfo(w_qdata.dtype).max
-                scale_a = x2d.abs().amax(dim=-1, keepdim=True).to(dtype=torch.float32).clamp_min(1e-12) / fmax
-                x_q = (x2d.to(dtype=torch.float32) / scale_a).clamp(-fmax, fmax).to(dtype=w_qdata.dtype).contiguous()
+                x_q, scale_a = _quantize_activations_rowwise_fp8(x2d, w_qdata.dtype)
+                scale_b = weight._params.get_scale_t(w_qdata.device)
                 mm_bias = bias.to(device=w_qdata.device, dtype=target_dtype) if bias is not None else None
                 out = torch.nn.functional.scaled_mm(
                     x_q,
                     w_qdata.t(),
                     scale_a=scale_a,
                     scale_recipe_a=ScalingType.RowWise,
-                    scale_b=w_scale.to(device=w_qdata.device, dtype=torch.float32).t(),
+                    scale_b=scale_b,
                     scale_recipe_b=ScalingType.RowWise,
                     bias=mm_bias,
                     output_dtype=target_dtype,
@@ -371,8 +424,12 @@ def _rowwise_fp8_linear(input_tensor: torch.Tensor, weight: QuantizedTensor, bia
                 return out.reshape((*orig_shape[:-1], n))
             except (RuntimeError, TypeError) as exc:
                 _record_rowwise_fp8_fallback(exc, m, k, n, compute_dtype=input_tensor.dtype)
+        else:
+            _record_rowwise_fp8_fallback_reason("alignment")
+    else:
+        _record_rowwise_fp8_fallback_reason("precondition")
 
-    w_deq = (w_qdata.to(dtype=torch.float32) * w_scale.to(device=w_qdata.device, dtype=torch.float32)).to(dtype=input_tensor.dtype)
+    w_deq = w_qdata.to(dtype=input_tensor.dtype) * w_scale.to(device=w_qdata.device, dtype=input_tensor.dtype)
     return torch.nn.functional.linear(input_tensor, w_deq, bias)
 
 
