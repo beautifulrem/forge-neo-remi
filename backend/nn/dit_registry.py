@@ -82,6 +82,8 @@ class DiTCapability:
     int8_convrot_filter: Callable[[str], bool] | None = None
     diffusers_arch: str | None = None
     is_diffusers_dir: Callable[[os.PathLike | str], bool] | None = None
+    is_rejected_diffusers_dir: Callable[[os.PathLike | str], bool] | None = None
+    unsupported_diffusers_dir_name: Callable[[os.PathLike | str], str | None] | None = None
     diffusers_primary_file: Callable[[os.PathLike | str], str | None] | None = None
     load_diffusers_dir: Callable[[os.PathLike | str], tuple[dict[str, torch.Tensor], dict]] | None = None
     is_diffusers_single_file: Callable[[dict[str, torch.Tensor]], bool] | None = None
@@ -231,10 +233,23 @@ def is_rejected_diffusers_dir(path: os.PathLike | str) -> bool:
     if not _might_be_diffusers_dir(path):
         return False
     from backend.nn.anima_diffusers import dir_probe_cache
-    from backend.nn.zimage_diffusers import is_rejected_zimage_dir
 
+    _ensure_ext_capabilities()
     with dir_probe_cache():
-        return is_rejected_zimage_dir(path)
+        return _find(lambda c: c.is_rejected_diffusers_dir is not None and c.is_rejected_diffusers_dir(path)) is not None
+
+
+def unsupported_diffusers_dir_name(path: os.PathLike | str) -> str | None:
+    """Return the unsupported model family name for a rejected Diffusers folder, or ``None``."""
+
+    from backend.nn.anima_diffusers import dir_probe_cache
+
+    _ensure_ext_capabilities()
+    with dir_probe_cache():
+        for cap in _REGISTRY.values():
+            if cap.unsupported_diffusers_dir_name is not None and (name := cap.unsupported_diffusers_dir_name(path)) is not None:
+                return name
+        return None
 
 
 def load_diffusers_checkpoint_dir(path: os.PathLike | str) -> tuple[dict[str, torch.Tensor], dict]:
@@ -461,6 +476,7 @@ def _lazy(module: str, *attrs: str) -> Callable[..., Any]:
 
 
 _SHARD_INDEX_NAMES = ("diffusion_pytorch_model.safetensors.index.json", "model.safetensors.index.json")
+_DIFFUSERS_INDEX_NAMES = ("model_index.json", "modular_model_index.json")
 
 
 def _might_be_diffusers_dir(path: os.PathLike | str) -> bool:
@@ -468,7 +484,7 @@ def _might_be_diffusers_dir(path: os.PathLike | str) -> bool:
     return os.path.isdir(root) and (
         os.path.isdir(os.path.join(root, "transformer"))
         or os.path.isfile(os.path.join(root, "config.json"))
-        or any(os.path.isfile(os.path.join(root, name)) for name in _SHARD_INDEX_NAMES)
+        or any(os.path.isfile(os.path.join(root, name)) for name in (*_DIFFUSERS_INDEX_NAMES, *_SHARD_INDEX_NAMES))
     )
 
 
@@ -536,6 +552,8 @@ for _cap in (
         fp8_full_precision_matmul_filter=lambda k: k.endswith("mlp.layer2.weight") or ".adaln_modulation_" in k,
         int8_convrot_filter=lambda k: k.endswith(_ANIMA_INT8),
         **_diffusers("backend.nn.anima_diffusers", "anima", "anima/diffusers", dir_fns=("is_anima_diffusers_dir",), single_prefix="anima"),
+        is_rejected_diffusers_dir=_lazy("backend.nn.anima_diffusers", "is_rejected_anima_dir"),
+        unsupported_diffusers_dir_name=_lazy("backend.nn.anima_diffusers", "unsupported_anima_dir_name"),
         block_attr="blocks",
         compile_preset="Anima per-block",
         matches_engine=_lazy("modules.anima_support", "is_anima_engine"),
@@ -743,6 +761,8 @@ def register_extended_dit_capabilities() -> tuple[DiTCapability, ...]:
             fp8_rowwise=True,
             int8_convrot_filter=_wfilter(_ZIMAGE_PREFIXES, _ZIMAGE_INT8),
             **_diffusers("backend.nn.zimage_diffusers", "zimage", "z-image/diffusers", single_prefix="zimage"),
+            is_rejected_diffusers_dir=_lazy("backend.nn.zimage_diffusers", "is_rejected_zimage_dir"),
+            unsupported_diffusers_dir_name=_lazy("backend.nn.zimage_diffusers", "unsupported_zimage_dir_name"),
             **_compile("layers", "Z-Image per-block", "is_zimage_engine", cls_name="ZImage"),
             spectrum_required_attrs=("zimage_final_input", "final_layer", "t_embedder", "compute_zimage_final"),
             spectrum_capture_attr="zimage_final_input",

@@ -255,6 +255,45 @@ def is_anima_diffusers_dir(path: os.PathLike | str) -> bool:
     return bool(t_cfg and t_cfg.get("_class_name") == "CosmosTransformer3DModel" and os.path.isdir(os.path.join(path, "text_conditioner")))
 
 
+_COSMOS_PREDICT2_PIPELINES = ("Cosmos2TextToImagePipeline", "Cosmos2VideoToWorldPipeline")
+
+
+def unsupported_anima_dir_name(path: os.PathLike | str) -> str | None:
+    """Return ``"Cosmos-Predict2"`` when ``path`` is an unsupported Cosmos-Predict2
+    Diffusers pipeline or standalone ``CosmosTransformer3DModel`` directory."""
+
+    root = os.fspath(path)
+    if not os.path.isdir(root) or is_anima_diffusers_dir(root):
+        return None
+    for index_name in _DIFFUSERS_INDEX_FILES:
+        index = _read_json(os.path.join(root, index_name))
+        if not index:
+            continue
+        cls_name = str(index.get("_class_name", ""))
+        if cls_name in _COSMOS_PREDICT2_PIPELINES:
+            return "Cosmos-Predict2"
+        if "Anima" in cls_name or "text_conditioner" in index:
+            return None
+    if os.path.isdir(os.path.join(root, "text_conditioner")):
+        return None
+    transformer_dir = os.path.join(root, "transformer")
+    if os.path.isdir(transformer_dir):
+        t_cfg = _read_json(os.path.join(transformer_dir, "config.json"))
+        if t_cfg and t_cfg.get("_class_name") == "CosmosTransformer3DModel":
+            return "Cosmos-Predict2"
+    cfg = _read_json(os.path.join(root, "config.json"))
+    if cfg and cfg.get("_class_name") == "CosmosTransformer3DModel":
+        return "Cosmos-Predict2"
+    return None
+
+
+def is_rejected_anima_dir(path: os.PathLike | str) -> bool:
+    """True when ``path`` is an unsupported Cosmos-Predict2 Diffusers folder
+    that checkpoint scanning should prune instead of listing individual shards."""
+
+    return unsupported_anima_dir_name(path) is not None
+
+
 def _component_weight_source(component_dir: str) -> str | None:
     for name in _SHARD_INDEX_FILES:
         candidate = os.path.join(component_dir, name)

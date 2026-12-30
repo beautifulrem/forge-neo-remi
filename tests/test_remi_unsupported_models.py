@@ -609,3 +609,124 @@ def test_is_zimage_state_dict_accepts_base_turbo_and_omni_fixtures(prefix, pad_k
         f"{prefix}siglip_pad_token": torch.empty(1, 3840, device="meta"),
     }
     assert is_zimage_state_dict(omni_sd) is True
+
+
+def _diffusers_cosmos_sd(width: int, inputs: int) -> dict[str, torch.Tensor]:
+    return {
+        "patch_embed.proj.weight": torch.zeros(width, inputs),
+        "time_embed.t_embedder.linear_1.weight": torch.zeros(width, width),
+        "transformer_blocks.0.attn1.to_q.weight": torch.zeros(width, width),
+        "transformer_blocks.0.norm1.linear_1.weight": torch.zeros(64, width),
+        "transformer_blocks.0.ff.net.0.proj.weight": torch.zeros(width, width),
+    }
+
+
+@pytest.mark.parametrize(
+    ("filename", "width", "inputs"),
+    [
+        ("cosmos_predict2_14b_diffusers.safetensors", 5120, 68),
+        ("cosmos_predict2_video2world_diffusers.safetensors", 2048, 72),
+    ],
+)
+def test_diffusers_single_file_cosmos_predict2_is_refused_by_name(tmp_path, filename, width, inputs):
+    ckpt = tmp_path / filename
+    safetensors.torch.save_file(_diffusers_cosmos_sd(width, inputs), str(ckpt))
+    with pytest.raises(loader.UnsupportedModelError, match=rf"{filename}: Cosmos-Predict2 checkpoints are not supported yet \(see ROADMAP\.md\)"):
+        loader.split_state_dict(str(ckpt))
+
+
+def test_incomplete_or_unknown_width_anima_weights_raise_module_not_found_not_assertion(tmp_path):
+    import huggingface_guess
+
+    # L_I2: partial blocks.0..5.mlp.layer1.weight without x_embedder
+    partial_sd = {f"blocks.{i}.mlp.layer1.weight": torch.zeros(2048, 2048) for i in range(6)}
+    with pytest.raises(ModuleNotFoundError):
+        huggingface_guess.guess(partial_sd)
+    partial_path = tmp_path / "partial_anima.safetensors"
+    safetensors.torch.save_file(partial_sd, str(partial_path))
+    with pytest.raises(ModuleNotFoundError):
+        loader.split_state_dict(str(partial_path))
+
+    # L_I3: unknown x_embedder width (1024 instead of 2048)
+    unknown_width_sd = {
+        "blocks.0.mlp.layer1.weight": torch.zeros(1024, 1024),
+        "blocks.0.adaln_modulation_self_attn.1.weight": torch.zeros(64, 1024),
+        "x_embedder.proj.1.weight": torch.zeros(1024, 68),
+    }
+    with pytest.raises(ModuleNotFoundError):
+        huggingface_guess.guess(unknown_width_sd)
+    unknown_path = tmp_path / "unknown_width_anima.safetensors"
+    safetensors.torch.save_file(unknown_width_sd, str(unknown_path))
+    with pytest.raises(ModuleNotFoundError):
+        loader.split_state_dict(str(unknown_path))
+
+
+def _write_anima_dir(root, *, with_model_index: bool):
+    (root / "transformer").mkdir(parents=True)
+    (root / "text_conditioner").mkdir(parents=True)
+    if with_model_index:
+        (root / "model_index.json").write_text(
+            json.dumps({"_class_name": "AnimaPipeline", "transformer": ["diffusers", "CosmosTransformer3DModel"], "text_conditioner": ["diffusers", "AnimaTextConditioner"]}),
+            encoding="utf-8",
+        )
+    (root / "transformer" / "config.json").write_text(json.dumps({"_class_name": "CosmosTransformer3DModel"}), encoding="utf-8")
+    safetensors.torch.save_file({"patch_embed.proj.weight": torch.zeros(4, 4)}, str(root / "transformer" / "diffusion_pytorch_model.safetensors"))
+    return root
+
+
+def test_cosmos_predict2_diffusers_dirs_are_pruned_and_named_while_valid_anima_passes(tmp_path, monkeypatch):
+    from backend.nn import dit_registry
+    from remi.testing import webui_state
+
+    ckpt_root = tmp_path / "Stable-diffusion"
+    ckpt_root.mkdir()
+
+    # L_U6: Cosmos2TextToImagePipeline
+    t2i_dir = ckpt_root / "Cosmos-Predict2-2B-Text2Image"
+    _write_sharded_dir(t2i_dir / "transformer", {"patch_embed.proj.weight": torch.zeros(4, 4)}, config={"_class_name": "CosmosTransformer3DModel"}, shards=2)
+    (t2i_dir / "model_index.json").write_text(json.dumps({"_class_name": "Cosmos2TextToImagePipeline", "transformer": ["diffusers", "CosmosTransformer3DModel"]}), encoding="utf-8")
+
+    # L_U7: Cosmos2VideoToWorldPipeline
+    v2w_dir = ckpt_root / "Cosmos-Predict2-2B-Video2World"
+    _write_sharded_dir(v2w_dir / "transformer", {"patch_embed.proj.weight": torch.zeros(4, 4)}, config={"_class_name": "CosmosTransformer3DModel"}, shards=2)
+    (v2w_dir / "model_index.json").write_text(json.dumps({"_class_name": "Cosmos2VideoToWorldPipeline", "transformer": ["diffusers", "CosmosTransformer3DModel"]}), encoding="utf-8")
+
+    # L_U8: Standalone CosmosTransformer3DModel folder (root config.json and transformer/config.json without text_conditioner/)
+    standalone_root = ckpt_root / "Cosmos-Transformer-Standalone"
+    _write_sharded_dir(standalone_root, {"patch_embed.proj.weight": torch.zeros(4, 4)}, config={"_class_name": "CosmosTransformer3DModel"}, shards=2)
+
+    standalone_nested = ckpt_root / "Cosmos-Transformer-Nested"
+    _write_sharded_dir(standalone_nested / "transformer", {"patch_embed.proj.weight": torch.zeros(4, 4)}, config={"_class_name": "CosmosTransformer3DModel"}, shards=2)
+
+    # L_S5 & L_S6: Valid Anima Diffusers directories (with and without model_index.json)
+    anima_with_index = _write_anima_dir(ckpt_root / "Anima-With-Index", with_model_index=True)
+    anima_without_index = _write_anima_dir(ckpt_root / "Anima-Without-Index", with_model_index=False)
+
+    for rejected in (t2i_dir, v2w_dir, standalone_root, standalone_nested):
+        assert dit_registry.is_diffusers_checkpoint_dir(rejected) is False
+        assert dit_registry.is_rejected_diffusers_dir(rejected) is True
+        assert dit_registry.unsupported_diffusers_dir_name(rejected) == "Cosmos-Predict2"
+        with pytest.raises(loader.UnsupportedModelError, match=rf"{rejected.name}: Cosmos-Predict2 checkpoints are not supported yet \(see ROADMAP\.md\)"):
+            loader.refuse_unsupported_diffusers_dir(str(rejected))
+        with pytest.raises(loader.UnsupportedModelError, match=rf"{rejected.name}: Cosmos-Predict2 checkpoints are not supported yet \(see ROADMAP\.md\)"):
+            loader.split_state_dict(str(rejected))
+
+    for valid in (anima_with_index, anima_without_index):
+        assert dit_registry.is_diffusers_checkpoint_dir(valid) is True
+        assert dit_registry.is_rejected_diffusers_dir(valid) is False
+        assert dit_registry.unsupported_diffusers_dir_name(valid) is None
+
+    with webui_state():
+        from modules import sd_models
+        from modules.shared import cmd_opts
+
+        monkeypatch.setattr(sd_models, "model_path", str(ckpt_root))
+        monkeypatch.setattr(cmd_opts, "ckpt_dirs", [], raising=False)
+        monkeypatch.setattr(sd_models, "checkpoints_list", sd_models.OrderedDict())
+        monkeypatch.setattr(sd_models, "checkpoint_aliases", sd_models.OrderedDict())
+        monkeypatch.setattr(sd_models.cache, "cached_data_for_file", lambda _sub, _title, _file, fn: fn())
+        monkeypatch.setattr(sd_models.hashes, "sha256_from_cache", lambda *_a, **_kw: None)
+
+        sd_models.list_models()
+        listed = {info.name for info in sd_models.checkpoints_list.values()}
+        assert listed == {"Anima-With-Index", "Anima-Without-Index"}
