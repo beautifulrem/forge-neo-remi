@@ -196,12 +196,43 @@ class ServerThread:
 
     def _run(self) -> None:
         try:
-            self.server.run()
+            self._serve_bounded()
         except BaseException as exc:
             if not self.server.started:
                 self._error = exc
                 return
             raise
+
+    def _serve_bounded(self) -> None:
+        serve = getattr(self.server, "serve", None)
+        if not callable(serve):
+            self.server.run()
+            return
+
+        import asyncio
+
+        get_loop_factory = getattr(self.server.config, "get_loop_factory", None)
+        loop_factory = get_loop_factory() if callable(get_loop_factory) else None
+        loop = loop_factory() if callable(loop_factory) else asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(serve())
+        finally:
+            try:
+                pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    # anyio >= 4.17 shields sync threadpool calls against native task
+                    # cancellation until the worker finishes; bound the drain wait so
+                    # ServerThread.stop() does not hang in asyncio.run() teardown.
+                    loop.run_until_complete(asyncio.wait(pending, timeout=0.5))
+                loop.run_until_complete(loop.shutdown_asyncgens())
+                with contextlib.suppress(TimeoutError):
+                    loop.run_until_complete(asyncio.wait_for(loop.shutdown_default_executor(), timeout=0.5))
+            finally:
+                asyncio.set_event_loop(None)
+                loop.close()
 
     def start(self, timeout: float = 60) -> None:
         self.thread.start()
